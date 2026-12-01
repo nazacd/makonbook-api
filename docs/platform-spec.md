@@ -69,6 +69,7 @@ enrol).
 | D39 | **In-app notifications** (a table, the web's drawer): a new assignment notifies the group's students. Nothing outside the app yet; Telegram later. | 2026-11-08. |
 | D45 | **Gamification** (section 27): XP is awarded by the server, once per thing done, for everything it already records (answers, tests, assessments, reviews, games, reading, competitions, attendance); levels with titles, a streak of active days, three daily and three weekly quests, thirteen achievements; for every student with a phone, free accounts included; **no XP leaderboard** (ranking stays the teachers' rating, 11.5's board and competitions'). | 2026-11-20. |
 | D46 | **Mako's room** (section 28): the old MakonRoom comes over as the mascot's room. Six slots, one item each, twenty items; a default per slot and the rest unlocked by the figures gamification already has (level, XP, best streak, word reviews, quests done). **Cosmetic only, and nothing is bought**: XP is never spent. The server keeps the layout and accepts only unlocked items; the web draws the room. Earned achievements stand on the room's shelves. No visiting each other's rooms yet (the old friends feature didn't come over). | 2026-11-25. |
+| D47 | **The teachers' rating** (section 29): the old MakonBook's ranking comes over in two parts, and this is the first: teachers rate each lesson on five things, and students get a month's figure and a board. The rules are the old defaults (newest rating weighs 0.4, two ratings for a group to count, two such groups for a place, the top thirty, a week to change a lesson). The board is for enrolled students and teachers, never public, by a first name and an initial. **Operations stay out for now**: confirmed lesson calendars, the nightly deadline, reminders, missed-rating reports and penalties, and the managers' settings. | 2026-12-01. |
 | D44 | **Competitions** (section 26): editors make them in the admin panel from bank topics or reserved questions; strict (one attempt, the server's clock, answers hidden until the end); open to free accounts; prizes only as a line of text for now. | 2026-11-14. |
 | D43 | **The question bank** (section 22.8): every answer to a bank question is kept (`question_answers`) for solved counts and analytics; practice sets as a timed rush or at one's own pace with each question checked; analytics and the bank open to every student with a phone, no paid tier. | 2026-11-13. |
 | D42 | **Vocabulary, social** (section 11.4–11.6): word games (Pairs, Unscramble, Fill the gap) whose results are kept on the server and shown to teachers; a monthly **leaderboard** of everyone (names shortened) for all students, and of their own groups for enrolled students only; **students make decks**, private or shared with everyone, moderated by teachers and by students' reports. | 2026-11-11. |
@@ -1453,3 +1454,43 @@ accounts included. Teachers have none.
   `invalid_room_item`, 403 `room_item_locked`); `POST /v1/me/room/seen`. Each answers the room.
 - Not built: visiting another student's room (the old friends list and friend codes didn't come over), items
   for Mako himself, items given by staff, seasonal items.
+
+## 29. The teachers' rating (built, for the web; D47)
+
+What a teacher thinks of a student's lessons, as a number that moves: one signal beside the test scores, not a
+replacement for them. A teacher rates each student after a lesson; from a month of ratings every student has a
+figure and, with enough of them, a place on the school's board. It changes no score, grade or XP.
+- **A rating** (`lesson_ratings`): one per group, student and lesson date (the school's date), on five things,
+  each 0 to 10 in halves: **homework, progress, activity, attendance, behavior**; and a comment of at most 500
+  characters, which the student reads. Its mean is the five's average. Whoever of the group's teachers saves it
+  last is its teacher.
+- **Who and when:** a teacher of the group (the same test as assignments, 23), for a student enrolled in it now,
+  on the lesson's day or within **seven days** after; never for a future date. Inside that week it can be changed
+  or taken back; after it, it stands. The sheet lists the days the group's schedule has a lesson on, but any day
+  in the week can be rated (extra lessons happen; confirmed calendars are operations, not built).
+- **A hint, not a rule:** where the app's attendance (8) was taken for that lesson, the sheet says who was
+  present, late or absent, and the web suggests the attendance score from it. The teacher decides.
+- **The month** (school time, by lesson date), computed on read:
+  - per student and group, a running figure: the first rating's mean, then each next one weighs **0.4** and what
+    came before 0.6, in lesson order;
+  - a group **counts** with at least **2** ratings in the month;
+  - the student's rating is the mean of the groups that count (while none does, of all of them, as a first idea);
+  - with at least **2** groups that count the student has a **place**. The board orders by rating, then by more
+    ratings, then by name, and shows the first **30** as a first name and an initial ("Madina K.", a second one
+    "Madina K. 2"). Deactivated students aren't on it.
+  These are the old MakonBook's defaults; the API tells them (`rules`), so no client repeats them.
+- **Who sees what:** an enrolled student sees their own figure, groups, ratings and comments, and the board;
+  teachers see the board and their groups' sheets. Free accounts have no groups and get 403 `enrolled_only`.
+  Nobody outside sees anything.
+- **Notifications:** a student rated for the first time for a lesson is told (23.5, kind `rating`, to `/rating`);
+  a change tells nobody.
+- **API:** `GET /v1/me/rating?month=YYYY-MM` (`mine`: `rating`, `rank`, `eligible`, `ratings`, the month's mean
+  per criterion, `groups`; `board`, `participants`, `history`, `months`, `rules`). Teachers: `GET
+  /v1/teacher/groups/{id}/ratings?date=` (the sheet: students with that lesson's rating, the app's attendance and
+  their month in the group; `editable`, the `window`, `lesson_days`, `rated_days`), `PUT
+  /v1/teacher/groups/{id}/ratings/{date}` with `{ ratings: [{ client_id, the five, comment }] }` (422
+  `invalid_rating`, 409 `rating_closed`), `DELETE …/{date}/{client_id}`, `GET /v1/teacher/rating/board?month=`.
+- An account merged into another (21) brings its ratings where the other has none for that group and lesson.
+- Not built (the old "assessment operations"): lesson calendars approved by a manager, the deadline at midnight
+  of the lesson's day, evening reminders to teachers, the daily report of missed ratings and the penalties,
+  term grades, the managers' settings for the rules, hiding a student from the board, and the parents' view.

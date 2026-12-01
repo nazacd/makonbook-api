@@ -839,6 +839,24 @@ func (q *Queries) MoveStudentQuests(ctx context.Context, arg MoveStudentQuestsPa
 	return err
 }
 
+const moveStudentRatings = `-- name: MoveStudentRatings :exec
+UPDATE lesson_ratings AS r SET student_client_id = $1::int
+WHERE r.student_client_id = $2::int
+  AND NOT EXISTS (SELECT 1 FROM lesson_ratings t WHERE t.student_client_id = $1::int AND t.group_id = r.group_id AND t.lesson_date = r.lesson_date)
+`
+
+type MoveStudentRatingsParams struct {
+	ToID   int32
+	FromID int32
+}
+
+// The teachers' ratings (spec 29) come along where the other has none for
+// that group and lesson.
+func (q *Queries) MoveStudentRatings(ctx context.Context, arg MoveStudentRatingsParams) error {
+	_, err := q.db.Exec(ctx, moveStudentRatings, arg.ToID, arg.FromID)
+	return err
+}
+
 const moveStudentReports = `-- name: MoveStudentReports :exec
 UPDATE practice_reports SET student_client_id = $1 WHERE student_client_id = $2
 `

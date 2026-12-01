@@ -310,6 +310,13 @@ INSERT INTO room_layouts (student_client_id, slots, seen, updated_at)
 SELECT @to_id::int, slots, seen, updated_at FROM room_layouts WHERE student_client_id = @from_id::int
 ON CONFLICT (student_client_id) DO NOTHING;
 
+-- The teachers' ratings (spec 29) come along where the other has none for
+-- that group and lesson.
+-- name: MoveStudentRatings :exec
+UPDATE lesson_ratings AS r SET student_client_id = @to_id::int
+WHERE r.student_client_id = @from_id::int
+  AND NOT EXISTS (SELECT 1 FROM lesson_ratings t WHERE t.student_client_id = @to_id::int AND t.group_id = r.group_id AND t.lesson_date = r.lesson_date);
+
 -- Rows a teacher can't take: removed with the student.
 -- name: DeleteStudentAttempts :exec
 DELETE FROM practice_attempts WHERE student_client_id = @client_id;

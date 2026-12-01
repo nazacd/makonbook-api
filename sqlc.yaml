@@ -138,3 +138,11 @@ sql:
         package: gamificationdb
         out: internal/gamification/gamificationdb
         sql_package: pgx/v5
+  - engine: postgresql
+    schema: db/migrations
+    queries: internal/rating/queries.sql
+    gen:
+      go:
+        package: ratingdb
+        out: internal/rating/ratingdb
+        sql_package: pgx/v5

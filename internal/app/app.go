@@ -27,6 +27,7 @@ import (
 	"github.com/nazacd/makonbook-api/internal/platform/render"
 	"github.com/nazacd/makonbook-api/internal/platform/sms"
 	"github.com/nazacd/makonbook-api/internal/practice"
+	"github.com/nazacd/makonbook-api/internal/rating"
 	"github.com/nazacd/makonbook-api/internal/roadmap"
 	"github.com/nazacd/makonbook-api/internal/system"
 	"github.com/nazacd/makonbook-api/internal/system/systemdb"
@@ -105,6 +106,7 @@ func Handler(d Deps) http.Handler {
 	lessons.NewHandler(lessonsSvc, d.Location, authHandler.Require).Register(mux)
 	xpSvc := gamification.NewService(d.Pool, d.Location, d.Log)
 	gamification.NewHandler(xpSvc, authHandler.RequireContent).Register(mux)
+	rating.NewHandler(rating.NewService(d.Pool), d.Location, authHandler.Require, authHandler.RequireContent).Register(mux)
 	attendanceSvc := attendance.NewService(d.Pool, lessonsSvc).WithXP(xpSvc.Hook())
 	attendance.NewHandler(attendanceSvc, d.Location, authHandler.Require).Register(mux)
 	notifier := d.Notifier

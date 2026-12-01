@@ -1825,6 +1825,118 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/me/rating": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The student's rating for a month, with the board
+         * @description Spec 29. Teachers rate each lesson on five things; a month's ratings
+         *     make a figure per group (each new rating weighs `rules.alpha`), and
+         *     the groups with at least `rules.min_ratings` ratings count. With
+         *     `rules.min_groups` such groups the student has a place on the board,
+         *     which shows the first `rules.top` by a first name and an initial.
+         *     Enrolled students only: a registered account answers 403
+         *     `enrolled_only`.
+         */
+        get: operations["myRating"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/teacher/rating/board": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** A month's board, for teachers */
+        get: operations["ratingBoard"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/teacher/groups/{id}/ratings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * A group's lesson to rate
+         * @description The group's students now, each with that lesson's rating if there is
+         *     one, what the app's attendance says of the lesson (to suggest a score
+         *     from) and the student's month in this group. A lesson can be rated on
+         *     its day and for `rules.edit_days` after; older ones read with
+         *     `editable` false. 403 for a group the teacher doesn't teach.
+         */
+        get: operations["ratingSheet"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/teacher/groups/{id}/ratings/{date}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Save a lesson's ratings
+         * @description New ratings and changed ones, any number of the group's students at
+         *     once; the rest stay as they are. A student rated for the first time
+         *     for that lesson gets a notification. 422 `invalid_rating` for a score
+         *     that isn't 0 to 10 in halves, a comment over 500 characters or a
+         *     student not in the group; 409 `rating_closed` for a lesson in the
+         *     future or more than a week ago.
+         */
+        put: operations["saveRatings"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/teacher/groups/{id}/ratings/{date}/{client_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Take back one student's rating for a lesson
+         * @description While the lesson can still be changed (409 `rating_closed` after). 404 if there was none.
+         */
+        delete: operations["removeRating"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/me/room": {
         parameters: {
             query?: never;
@@ -4604,6 +4716,120 @@ export interface components {
             seconds: number;
             me: boolean;
         };
+        /** @description The five things a lesson is rated on, each 0 to 10 in halves */
+        RatingScores: {
+            homework: number;
+            progress: number;
+            activity: number;
+            attendance: number;
+            behavior: number;
+        };
+        RatingRules: {
+            /** @description The weight of the newest rating in a group's month figure */
+            alpha: number;
+            /** @description Ratings in a group in the month for the group to count */
+            min_ratings: number;
+            /** @description Groups that count, to have a place on the board */
+            min_groups: number;
+            /** @description Places the board shows */
+            top: number;
+            /** @description Days after a lesson a teacher may still rate or change it */
+            edit_days: number;
+        };
+        RatingBoardRow: {
+            rank: number;
+            /** @description A first name and the surname's initial */
+            name: string;
+            rating: number;
+            /** @description How many ratings in the month */
+            ratings: number;
+            me: boolean;
+        };
+        RatingGroup: {
+            group_id: number;
+            group_name: string;
+            /** @description The month's running figure in this group */
+            rating: number;
+            ratings: number;
+            /** @description Enough ratings for the group to count */
+            qualifies: boolean;
+        };
+        MyRating: {
+            /** @description YYYY-MM */
+            month: string;
+            /** @description The months with ratings, newest first, always with this one and the current one */
+            months: string[];
+            rules: components["schemas"]["RatingRules"];
+            mine: {
+                /** @description The mean of the groups that count (of all of them while none does); null with no ratings */
+                rating: number | null;
+                /** @description Null until enough groups count */
+                rank: number | null;
+                eligible: boolean;
+                ratings: number;
+                /** @description The month's mean of each of the five; null with no ratings */
+                criteria: null | components["schemas"]["RatingScores"];
+                groups: components["schemas"]["RatingGroup"][];
+            };
+            participants: number;
+            board: components["schemas"]["RatingBoardRow"][];
+            /** @description The month's ratings, newest first */
+            history: (components["schemas"]["RatingScores"] & {
+                id: number;
+                /** Format: date */
+                date: string;
+                group_id: number;
+                group_name: string;
+                teacher_name: string;
+                mean: number;
+                comment: string;
+            })[];
+        };
+        RatingSheet: {
+            group: {
+                id: number;
+                name: string;
+            };
+            /** Format: date */
+            date: string;
+            editable: boolean;
+            /** @description The dates that can be rated now */
+            window: {
+                /** Format: date */
+                from: string;
+                /** Format: date */
+                to: string;
+            };
+            /** @description The days in the window the group has a lesson on, by its schedule */
+            lesson_days: string[];
+            /** @description The days of the last five weeks with ratings */
+            rated_days: {
+                /** Format: date */
+                date: string;
+                students: number;
+            }[];
+            students: {
+                client_id: number;
+                first_name: string;
+                last_name: string;
+                /**
+                 * @description The app's attendance for that lesson, if it was taken
+                 * @enum {string|null}
+                 */
+                attendance: "present" | "late" | "absent" | null;
+                rating: null | (components["schemas"]["RatingScores"] & {
+                    comment: string;
+                    teacher_name: string;
+                    /** Format: date-time */
+                    updated_at: string;
+                });
+                /** @description The student's month in this group */
+                month: {
+                    rating: number | null;
+                    ratings: number;
+                };
+            }[];
+        };
         Room: {
             level: number;
             items_unlocked: number;
@@ -4836,8 +5062,11 @@ export interface components {
         };
         Notification: {
             id: number;
-            /** @enum {string} */
-            kind: "assignment";
+            /**
+             * @description rating: a teacher rated a lesson (spec 29)
+             * @enum {string}
+             */
+            kind: "assignment" | "rating";
             title: string;
             body: string;
             /** @description A path in the web app, e.g. /homework */
@@ -9082,6 +9311,156 @@ export interface operations {
             };
             401: components["responses"]["Error"];
             403: components["responses"]["Error"];
+        };
+    };
+    myRating: {
+        parameters: {
+            query?: {
+                /** @description YYYY-MM in school time; this month without it */
+                month?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The month */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MyRating"];
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            422: components["responses"]["Error"];
+        };
+    };
+    ratingBoard: {
+        parameters: {
+            query?: {
+                month?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The board */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        month: string;
+                        rules: components["schemas"]["RatingRules"];
+                        /** @description How many have a place */
+                        participants: number;
+                        board: components["schemas"]["RatingBoardRow"][];
+                    };
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            422: components["responses"]["Error"];
+        };
+    };
+    ratingSheet: {
+        parameters: {
+            query?: {
+                /** @description The lesson's date in school time; today without it */
+                date?: string;
+            };
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The sheet */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RatingSheet"];
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            422: components["responses"]["Error"];
+        };
+    };
+    saveRatings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+                date: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    ratings: (components["schemas"]["RatingScores"] & {
+                        client_id: number;
+                        /** @default  */
+                        comment?: string;
+                    })[];
+                };
+            };
+        };
+        responses: {
+            /** @description The sheet as it is now */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RatingSheet"];
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+            422: components["responses"]["Error"];
+        };
+    };
+    removeRating: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+                date: string;
+                client_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Removed */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
         };
     };
     room: {

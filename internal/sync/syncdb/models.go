@@ -303,6 +303,22 @@ type LessonDay struct {
 	ScheduleItemIds []int32
 }
 
+type LessonRating struct {
+	ID              int64
+	GroupID         int32
+	StudentClientID int32
+	LessonDate      pgtype.Date
+	TeacherID       int32
+	Homework        int16
+	Progress        int16
+	Activity        int16
+	Attendance      int16
+	Behavior        int16
+	Comment         string
+	CreatedAt       pgtype.Timestamptz
+	UpdatedAt       pgtype.Timestamptz
+}
+
 type LibraryBook struct {
 	ID          string
 	Title       string
