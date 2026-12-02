@@ -11547,7 +11547,10 @@ export interface operations {
     adminSaveRatingSettings: {
         parameters: {
             query?: never;
-            header?: never;
+            header: {
+                /** @description Any value. Proves the request comes from the admin panel's own page. */
+                "X-MakonBook-Admin": components["parameters"]["AdminCSRF"];
+            };
             path?: never;
             cookie?: never;
         };
@@ -11605,7 +11608,10 @@ export interface operations {
     adminSetRatingRequired: {
         parameters: {
             query?: never;
-            header?: never;
+            header: {
+                /** @description Any value. Proves the request comes from the admin panel's own page. */
+                "X-MakonBook-Admin": components["parameters"]["AdminCSRF"];
+            };
             path: {
                 id: number;
             };
@@ -11634,7 +11640,10 @@ export interface operations {
     adminSetRatingException: {
         parameters: {
             query?: never;
-            header?: never;
+            header: {
+                /** @description Any value. Proves the request comes from the admin panel's own page. */
+                "X-MakonBook-Admin": components["parameters"]["AdminCSRF"];
+            };
             path: {
                 id: number;
                 date: string;
@@ -11668,7 +11677,10 @@ export interface operations {
     adminDeleteRatingException: {
         parameters: {
             query?: never;
-            header?: never;
+            header: {
+                /** @description Any value. Proves the request comes from the admin panel's own page. */
+                "X-MakonBook-Admin": components["parameters"]["AdminCSRF"];
+            };
             path: {
                 id: number;
                 date: string;
@@ -11747,7 +11759,10 @@ export interface operations {
     adminReviewRatingPenalty: {
         parameters: {
             query?: never;
-            header?: never;
+            header: {
+                /** @description Any value. Proves the request comes from the admin panel's own page. */
+                "X-MakonBook-Admin": components["parameters"]["AdminCSRF"];
+            };
             path: {
                 id: number;
             };
@@ -11780,7 +11795,10 @@ export interface operations {
     adminSettleRatings: {
         parameters: {
             query?: never;
-            header?: never;
+            header: {
+                /** @description Any value. Proves the request comes from the admin panel's own page. */
+                "X-MakonBook-Admin": components["parameters"]["AdminCSRF"];
+            };
             path?: never;
             cookie?: never;
         };
@@ -11840,7 +11858,10 @@ export interface operations {
     adminSetRatingHidden: {
         parameters: {
             query?: never;
-            header?: never;
+            header: {
+                /** @description Any value. Proves the request comes from the admin panel's own page. */
+                "X-MakonBook-Admin": components["parameters"]["AdminCSRF"];
+            };
             path: {
                 client_id: number;
             };
@@ -11897,7 +11918,10 @@ export interface operations {
     adminSaveTermGrades: {
         parameters: {
             query?: never;
-            header?: never;
+            header: {
+                /** @description Any value. Proves the request comes from the admin panel's own page. */
+                "X-MakonBook-Admin": components["parameters"]["AdminCSRF"];
+            };
             path?: never;
             cookie?: never;
         };

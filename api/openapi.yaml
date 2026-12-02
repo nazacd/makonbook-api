@@ -3962,6 +3962,8 @@ paths:
       operationId: adminSaveRatingSettings
       tags: [admin]
       security: [{ adminCookie: [] }]
+      parameters:
+        - $ref: "#/components/parameters/AdminCSRF"
       requestBody:
         required: true
         content: { application/json: { schema: { $ref: "#/components/schemas/RatingSettings" } } }
@@ -4005,6 +4007,7 @@ paths:
       security: [{ adminCookie: [] }]
       parameters:
         - { name: id, in: path, required: true, schema: { type: integer } }
+        - $ref: "#/components/parameters/AdminCSRF"
       requestBody:
         required: true
         content:
@@ -4032,6 +4035,7 @@ paths:
       parameters:
         - { name: id, in: path, required: true, schema: { type: integer } }
         - { name: date, in: path, required: true, schema: { type: string, format: date } }
+        - $ref: "#/components/parameters/AdminCSRF"
       requestBody:
         required: true
         content:
@@ -4056,6 +4060,7 @@ paths:
       parameters:
         - { name: id, in: path, required: true, schema: { type: integer } }
         - { name: date, in: path, required: true, schema: { type: string, format: date } }
+        - $ref: "#/components/parameters/AdminCSRF"
       responses:
         "204": { description: Removed }
         "401": { $ref: "#/components/responses/Error" }
@@ -4101,6 +4106,7 @@ paths:
       security: [{ adminCookie: [] }]
       parameters:
         - { name: id, in: path, required: true, schema: { type: integer } }
+        - $ref: "#/components/parameters/AdminCSRF"
       requestBody:
         required: true
         content:
@@ -4123,6 +4129,8 @@ paths:
       operationId: adminSettleRatings
       tags: [admin]
       security: [{ adminCookie: [] }]
+      parameters:
+        - $ref: "#/components/parameters/AdminCSRF"
       responses:
         "200":
           description: How many fines are new
@@ -4175,6 +4183,7 @@ paths:
       security: [{ adminCookie: [] }]
       parameters:
         - { name: client_id, in: path, required: true, schema: { type: integer } }
+        - $ref: "#/components/parameters/AdminCSRF"
       requestBody:
         required: true
         content:
@@ -4216,6 +4225,8 @@ paths:
       operationId: adminSaveTermGrades
       tags: [admin]
       security: [{ adminCookie: [] }]
+      parameters:
+        - $ref: "#/components/parameters/AdminCSRF"
       requestBody:
         required: true
         content:

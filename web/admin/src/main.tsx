@@ -13,11 +13,16 @@ import { ApiError } from "./api/client";
 import { meKey } from "./api/hooks";
 import { Home, Shell } from "./components/Shell";
 import { AccessPage } from "./pages/Access";
+import { ActivityPage } from "./pages/Activity";
 import { CorrectionsPage } from "./pages/Corrections";
 import { IssuesPage } from "./pages/Issues";
 import { LessonsPage } from "./pages/Lessons";
 import { ParentsPage } from "./pages/Parents";
+import { RatingCalendarsPage } from "./pages/RatingCalendars";
+import { RatingMissedPage } from "./pages/RatingMissed";
+import { RatingSettingsPage } from "./pages/RatingSettings";
 import { SessionPage } from "./pages/Session";
+import { TermGradesPage } from "./pages/TermGrades";
 import { ReportsPage } from "./pages/Reports";
 import { WritesPage } from "./pages/Writes";
 import "@fontsource-variable/nunito/wght.css";
@@ -59,6 +64,12 @@ const router = createBrowserRouter([
       { path: "issues", element: <IssuesPage /> },
       { path: "data-quality", element: <Navigate to="/issues" replace /> },
       { path: "parents", element: <ParentsPage /> },
+      { path: "activity", element: <ActivityPage /> },
+      { path: "rating", element: <Navigate to="/rating/missed" replace /> },
+      { path: "rating/calendars", element: <RatingCalendarsPage /> },
+      { path: "rating/missed", element: <RatingMissedPage /> },
+      { path: "rating/settings", element: <RatingSettingsPage /> },
+      { path: "term-grades", element: <TermGradesPage /> },
       { path: "reports", element: <ReportsPage /> },
       { path: "access", element: <AccessPage /> },
       // Practice pages load on first visit: the editor's math and text
