@@ -23,21 +23,11 @@ import (
 	"github.com/nazacd/makonbook-api/internal/rating/ratingdb"
 )
 
-// The rules (spec 29). They were settings in the old MakonBook; here they
-// are the defaults it shipped with.
 const (
-	// Alpha is the weight of the newest rating in a group's running month figure.
-	Alpha = 0.4
-	// MinRatings in a group in the month for that group to count.
-	MinRatings = 2
-	// MinGroups that count, to be on the board.
-	MinGroups = 2
-	// Top is how many places the board shows.
-	Top = 30
-	// EditDays is how far back a teacher may still rate or change a lesson.
-	EditDays = 7
 	// CommentMax in characters.
 	CommentMax = 500
+	// WindowDays is how far back the teacher's sheet lists days to look at.
+	WindowDays = 7
 
 	ratedDaysBack = 35
 	boardTTL      = 30 * time.Second
@@ -48,8 +38,10 @@ var (
 	ErrNotFound = errors.New("rating: not found")
 	// ErrForbidden: the teacher doesn't teach the group.
 	ErrForbidden = errors.New("rating: forbidden")
-	// ErrClosed: the lesson is in the future, or too long ago to rate.
+	// ErrClosed: the lesson is in the future, or its time to be rated is over.
 	ErrClosed = errors.New("rating: closed")
+	// ErrNotLesson: the group has no lesson on that day.
+	ErrNotLesson = errors.New("rating: not a lesson day")
 )
 
 // InputError is a rating the teacher can fix.
@@ -91,22 +83,95 @@ func scoresOf(homework, progress, activity, attendance, behavior int16) Scores {
 	return Scores{float64(homework) / 2, float64(progress) / 2, float64(activity) / 2, float64(attendance) / 2, float64(behavior) / 2}
 }
 
-// Rules, as the API tells them, so no client hard-codes them.
-type Rules struct {
-	Alpha      float64 `json:"alpha"`
-	MinRatings int     `json:"min_ratings"`
-	MinGroups  int     `json:"min_groups"`
-	Top        int     `json:"top"`
-	EditDays   int     `json:"edit_days"`
+// Settings are the rules (spec 29.6), one row that super admins change. The
+// defaults are the old MakonBook's.
+type Settings struct {
+	// Alpha is the weight of the newest rating in a group's running month figure.
+	Alpha float64 `json:"alpha"`
+	// MinRatings in a group in the month for that group to count.
+	MinRatings int `json:"min_ratings"`
+	// MinGroups that count, to be on the board.
+	MinGroups int `json:"min_groups"`
+	// Top is how many places the board shows.
+	Top int `json:"top"`
+	// EditDays after the lesson's own day that it can still be rated or changed.
+	EditDays int `json:"edit_days"`
+	// RequiredPerWeek: a required group's first lessons of the week that must be rated.
+	RequiredPerWeek int `json:"required_per_week"`
+	// FineUZS for each rating that was due and not given.
+	FineUZS int `json:"fine_uzs"`
+	// ReminderHour of the evening reminder, school time.
+	ReminderHour int       `json:"reminder_hour"`
+	UpdatedBy    string    `json:"updated_by"`
+	UpdatedAt    time.Time `json:"updated_at"`
 }
 
-var rules = Rules{Alpha: Alpha, MinRatings: MinRatings, MinGroups: MinGroups, Top: Top, EditDays: EditDays}
+// Rules, as the API tells students and teachers, so no client hard-codes them.
+type Rules struct {
+	Alpha           float64 `json:"alpha"`
+	MinRatings      int     `json:"min_ratings"`
+	MinGroups       int     `json:"min_groups"`
+	Top             int     `json:"top"`
+	EditDays        int     `json:"edit_days"`
+	RequiredPerWeek int     `json:"required_per_week"`
+	FineUZS         int     `json:"fine_uzs"`
+}
+
+func (c Settings) rules() Rules {
+	return Rules{Alpha: c.Alpha, MinRatings: c.MinRatings, MinGroups: c.MinGroups, Top: c.Top, EditDays: c.EditDays, RequiredPerWeek: c.RequiredPerWeek, FineUZS: c.FineUZS}
+}
 
 type Service struct {
 	pool *pgxpool.Pool
 
-	mu     sync.Mutex
-	boards map[string]cached // by month, "2006-01"
+	mu       sync.Mutex
+	boards   map[string]cached // by month, "2006-01"
+	cfg      Settings
+	cfgAt    time.Time
+	hidden   map[int32]bool // students kept off the board
+	hiddenAt time.Time
+}
+
+// settings reads the rules, kept for a moment.
+func (s *Service) settings(ctx context.Context) (Settings, error) {
+	s.mu.Lock()
+	c, at := s.cfg, s.cfgAt
+	s.mu.Unlock()
+	if !at.IsZero() && time.Since(at) < boardTTL {
+		return c, nil
+	}
+	r, err := ratingdb.New(s.pool).Settings(ctx)
+	if err != nil {
+		return Settings{}, err
+	}
+	c = Settings{Alpha: r.Alpha, MinRatings: int(r.MinRatings), MinGroups: int(r.MinGroups), Top: int(r.Top), EditDays: int(r.EditDays),
+		RequiredPerWeek: int(r.RequiredPerWeek), FineUZS: int(r.FineUzs), ReminderHour: int(r.ReminderHour), UpdatedBy: r.UpdatedBy, UpdatedAt: r.UpdatedAt.Time.UTC()}
+	s.mu.Lock()
+	s.cfg, s.cfgAt = c, time.Now()
+	s.mu.Unlock()
+	return c, nil
+}
+
+// hiddenSet reads the students kept off the board, kept for a moment.
+func (s *Service) hiddenSet(ctx context.Context) (map[int32]bool, error) {
+	s.mu.Lock()
+	h, at := s.hidden, s.hiddenAt
+	s.mu.Unlock()
+	if h != nil && time.Since(at) < boardTTL {
+		return h, nil
+	}
+	ids, err := ratingdb.New(s.pool).HiddenIDs(ctx)
+	if err != nil {
+		return nil, err
+	}
+	h = make(map[int32]bool, len(ids))
+	for _, id := range ids {
+		h[id] = true
+	}
+	s.mu.Lock()
+	s.hidden, s.hiddenAt = h, time.Now()
+	s.mu.Unlock()
+	return h, nil
 }
 
 type cached struct {
@@ -149,6 +214,7 @@ type standing struct {
 	rating      float64
 	ratings     int
 	eligible    bool
+	hidden      bool // kept off the board by an admin
 	rank        int
 	sums        [5]float64
 }
@@ -166,8 +232,9 @@ type stream struct {
 	student, group int32
 }
 
-// compute builds a month from its ratings, oldest first.
-func compute(rows []ratingdb.SpanRatingsRow) *monthBoard {
+// compute builds a month from its ratings, oldest first, by the rules; the
+// hidden have their figure but no place.
+func compute(rows []ratingdb.SpanRatingsRow, cfg Settings, hidden map[int32]bool) *monthBoard {
 	b := &monthBoard{by: map[int32]*standing{}, groups: map[[2]int32]*stream{}}
 	var order [][2]int32
 	for _, r := range rows {
@@ -189,14 +256,14 @@ func compute(rows []ratingdb.SpanRatingsRow) *monthBoard {
 			b.groups[key] = g
 			order = append(order, key)
 		} else {
-			g.value = Alpha*mean + (1-Alpha)*g.value
+			g.value = cfg.Alpha*mean + (1-cfg.Alpha)*g.value
 		}
 		g.count++
 	}
 	for _, key := range order {
 		g := b.groups[key]
 		st := b.by[g.student]
-		st.streams = append(st.streams, GroupStream{GroupID: g.group, GroupName: g.name, Rating: round2(g.value), Ratings: g.count, Qualifies: g.count >= MinRatings})
+		st.streams = append(st.streams, GroupStream{GroupID: g.group, GroupName: g.name, Rating: round2(g.value), Ratings: g.count, Qualifies: g.count >= cfg.MinRatings})
 	}
 	for _, st := range b.by {
 		sort.Slice(st.streams, func(i, j int) bool {
@@ -219,8 +286,9 @@ func compute(rows []ratingdb.SpanRatingsRow) *monthBoard {
 		if n > 0 {
 			st.rating = round2(sum / float64(n))
 		}
-		st.eligible = counting >= MinGroups
-		if st.eligible {
+		st.eligible = counting >= cfg.MinGroups
+		st.hidden = hidden[st.student]
+		if st.eligible && !st.hidden {
 			b.ranked = append(b.ranked, st)
 		}
 	}
@@ -274,20 +342,30 @@ func (s *Service) month(ctx context.Context, month time.Time) (*monthBoard, erro
 	if ok && time.Since(c.at) < boardTTL {
 		return c.board, nil
 	}
+	cfg, err := s.settings(ctx)
+	if err != nil {
+		return nil, err
+	}
+	hidden, err := s.hiddenSet(ctx)
+	if err != nil {
+		return nil, err
+	}
 	rows, err := ratingdb.New(s.pool).SpanRatings(ctx, ratingdb.SpanRatingsParams{Since: date(month), Until: date(month.AddDate(0, 1, 0))})
 	if err != nil {
 		return nil, err
 	}
-	b := compute(rows)
+	b := compute(rows, cfg, hidden)
 	s.mu.Lock()
 	s.boards[key] = cached{at: time.Now(), board: b}
 	s.mu.Unlock()
 	return b, nil
 }
 
+// forget drops what was kept: after a rating, a rule or the hidden changed.
 func (s *Service) forget() {
 	s.mu.Lock()
 	s.boards = map[string]cached{}
+	s.cfgAt, s.hiddenAt = time.Time{}, time.Time{}
 	s.mu.Unlock()
 }
 
@@ -310,10 +388,10 @@ type Board struct {
 	Board        []BoardRow `json:"board"`
 }
 
-func boardOf(b *monthBoard, me int32) []BoardRow {
-	out := make([]BoardRow, 0, min(len(b.ranked), Top))
+func boardOf(b *monthBoard, me int32, top int) []BoardRow {
+	out := make([]BoardRow, 0, min(len(b.ranked), top))
 	for _, st := range b.ranked {
-		if st.rank > Top {
+		if st.rank > top {
 			break
 		}
 		out = append(out, BoardRow{Rank: st.rank, Name: st.name, Rating: st.rating, Ratings: st.ratings, Me: st.student == me})
@@ -323,20 +401,26 @@ func boardOf(b *monthBoard, me int32) []BoardRow {
 
 // Board reads a month's board.
 func (s *Service) Board(ctx context.Context, month time.Time) (Board, error) {
+	cfg, err := s.settings(ctx)
+	if err != nil {
+		return Board{}, err
+	}
 	b, err := s.month(ctx, month)
 	if err != nil {
 		return Board{}, err
 	}
-	return Board{Month: month.Format(monthLayout), Rules: rules, Participants: len(b.ranked), Board: boardOf(b, 0)}, nil
+	return Board{Month: month.Format(monthLayout), Rules: cfg.rules(), Participants: len(b.ranked), Board: boardOf(b, 0, cfg.Top)}, nil
 }
 
 // Standing is a student's month.
 type Standing struct {
 	// Rating is null with no ratings in the month.
 	Rating *float64 `json:"rating"`
-	// Rank is null until enough groups count (Eligible).
-	Rank     *int          `json:"rank"`
-	Eligible bool          `json:"eligible"`
+	// Rank is null until enough groups count (Eligible), and for the hidden.
+	Rank     *int `json:"rank"`
+	Eligible bool `json:"eligible"`
+	// Hidden: an admin keeps this student off the board.
+	Hidden   bool          `json:"hidden"`
 	Ratings  int           `json:"ratings"`
 	Criteria *Scores       `json:"criteria"`
 	Groups   []GroupStream `json:"groups"`
@@ -364,22 +448,28 @@ type Mine struct {
 	Participants int        `json:"participants"`
 	Board        []BoardRow `json:"board"`
 	History      []Entry    `json:"history"`
+	// TermGrades: every official term result (spec 30), newest first.
+	TermGrades []TermGrade `json:"term_grades"`
 }
 
 // Mine reads a student's month: their figure, their groups, their ratings
 // and the board. today is the school's date.
 func (s *Service) Mine(ctx context.Context, student int32, month, today time.Time) (Mine, error) {
+	cfg, err := s.settings(ctx)
+	if err != nil {
+		return Mine{}, err
+	}
 	b, err := s.month(ctx, month)
 	if err != nil {
 		return Mine{}, err
 	}
 	q := ratingdb.New(s.pool)
-	out := Mine{Month: month.Format(monthLayout), Rules: rules, Participants: len(b.ranked), Board: boardOf(b, student), Mine: Standing{Groups: []GroupStream{}}, History: []Entry{}}
+	out := Mine{Month: month.Format(monthLayout), Rules: cfg.rules(), Participants: len(b.ranked), Board: boardOf(b, student, cfg.Top), Mine: Standing{Groups: []GroupStream{}}, History: []Entry{}}
 	if st := b.by[student]; st != nil {
 		rating := st.rating
 		crit := Scores{round2(st.sums[0] / float64(st.ratings)), round2(st.sums[1] / float64(st.ratings)), round2(st.sums[2] / float64(st.ratings)), round2(st.sums[3] / float64(st.ratings)), round2(st.sums[4] / float64(st.ratings))}
-		out.Mine = Standing{Rating: &rating, Eligible: st.eligible, Ratings: st.ratings, Criteria: &crit, Groups: st.streams}
-		if st.eligible {
+		out.Mine = Standing{Rating: &rating, Eligible: st.eligible, Hidden: st.hidden, Ratings: st.ratings, Criteria: &crit, Groups: st.streams}
+		if st.eligible && !st.hidden {
 			rank := st.rank
 			out.Mine.Rank = &rank
 		}
@@ -404,6 +494,9 @@ func (s *Service) Mine(ctx context.Context, student int32, month, today time.Tim
 		}
 	}
 	sort.Sort(sort.Reverse(sort.StringSlice(out.Months)))
+	if out.TermGrades, err = s.termGrades(ctx, q, student); err != nil {
+		return Mine{}, err
+	}
 	return out, nil
 }
 
@@ -416,13 +509,20 @@ type Sheet struct {
 		Name string `json:"name"`
 	} `json:"group"`
 	Date string `json:"date"`
-	// Editable while the date is today or within EditDays before it.
+	// Lesson: the group has a lesson on that day (its schedule, with the admins' changes).
+	Lesson bool `json:"lesson"`
+	// Editable: a lesson day, not in the future, and not yet closed.
 	Editable bool `json:"editable"`
+	// ClosesOn is the last day the lesson can be rated or changed: until its midnight, school time.
+	ClosesOn string `json:"closes_on"`
+	// Required: this lesson must be rated (a required group, one of its first lessons of the week).
+	Required bool  `json:"required"`
+	Rules    Rules `json:"rules"`
 	Window   struct {
 		From string `json:"from"`
 		To   string `json:"to"`
 	} `json:"window"`
-	// The days in the window the group has a lesson on, by its schedule.
+	// The days in the window the group has a lesson on.
 	LessonDays []string       `json:"lesson_days"`
 	RatedDays  []RatedDay     `json:"rated_days"`
 	Students   []SheetStudent `json:"students"`
@@ -440,6 +540,8 @@ type SheetStudent struct {
 	// What the app's attendance says of that lesson (present, late, absent), if it was taken.
 	Attendance *string      `json:"attendance"`
 	Rating     *SheetRating `json:"rating"`
+	// Due: this student's rating is one of those that must be given (29.7).
+	Due bool `json:"due"`
 	// The student's month in this group, with this lesson's rating in it.
 	Month SheetMonth `json:"month"`
 }
@@ -475,8 +577,9 @@ func (s *Service) teaches(ctx context.Context, q *ratingdb.Queries, teacher, gro
 	return g, nil
 }
 
-func editable(day, today time.Time) bool {
-	return !day.After(today) && !day.Before(today.AddDate(0, 0, -EditDays))
+// open: a lesson can be rated from its day until editDays after, never before.
+func open(day, today time.Time, editDays int) bool {
+	return !day.After(today) && !day.Before(today.AddDate(0, 0, -editDays))
 }
 
 // Sheet reads a group's lesson for its teacher. day and today are dates (midnight UTC).
@@ -486,26 +589,52 @@ func (s *Service) Sheet(ctx context.Context, teacher, group int32, day, today ti
 	if err != nil {
 		return Sheet{}, err
 	}
-	var out Sheet
-	out.Group.ID, out.Group.Name = g.ID, g.Name
-	out.Date = day.Format(dayLayout)
-	out.Editable = editable(day, today)
-	from := today.AddDate(0, 0, -EditDays)
-	out.Window.From, out.Window.To = from.Format(dayLayout), today.Format(dayLayout)
-
-	slots, err := q.Slots(ctx, group)
+	cfg, err := s.settings(ctx)
 	if err != nil {
 		return Sheet{}, err
 	}
+	from := today.AddDate(0, 0, -WindowDays)
+	// The calendar from the Monday before the earliest day asked about, to today.
+	first := from
+	if day.Before(first) {
+		first = day
+	}
+	cal, err := s.calendar(ctx, q, group, monday(first), today.AddDate(0, 0, 7))
+	if err != nil {
+		return Sheet{}, err
+	}
+	var out Sheet
+	out.Group.ID, out.Group.Name = g.ID, g.Name
+	out.Date = day.Format(dayLayout)
+	out.Lesson = cal.lesson(day)
+	out.Editable = out.Lesson && open(day, today, cfg.EditDays)
+	out.ClosesOn = day.AddDate(0, 0, cfg.EditDays).Format(dayLayout)
+	out.Rules = cfg.rules()
+	out.Window.From, out.Window.To = from.Format(dayLayout), today.Format(dayLayout)
 	out.LessonDays = []string{}
 	for d := from; !d.After(today); d = d.AddDate(0, 0, 1) {
-		bit := int16(1) << ((int(d.Weekday()) + 6) % 7) // Mon = 1 … Sun = 64
-		for _, sl := range slots {
-			if sl.Weekdays&bit != 0 && (!sl.BeginDate.Valid || !sl.BeginDate.Time.After(d)) && (!sl.EndDate.Valid || !sl.EndDate.Time.Before(d)) {
-				out.LessonDays = append(out.LessonDays, d.Format(dayLayout))
-				break
-			}
+		if cal.lesson(d) {
+			out.LessonDays = append(out.LessonDays, d.Format(dayLayout))
 		}
+	}
+	// What is due for today's lesson exists from the moment its teacher looks.
+	required, err := q.IsRequired(ctx, group)
+	if err != nil {
+		return Sheet{}, err
+	}
+	out.Required = required && out.Lesson && cal.mandatory(day, cfg.RequiredPerWeek)
+	if out.Required && day.Equal(today) {
+		if _, err := s.prepareGroup(ctx, q, group, cal, today, cfg); err != nil {
+			return Sheet{}, err
+		}
+	}
+	dueIDs, err := q.DayObligations(ctx, ratingdb.DayObligationsParams{GroupID: group, LessonDate: date(day)})
+	if err != nil {
+		return Sheet{}, err
+	}
+	due := map[int32]bool{}
+	for _, id := range dueIDs {
+		due[id] = true
 	}
 	rated, err := q.RatedDays(ctx, ratingdb.RatedDaysParams{GroupID: group, Since: date(today.AddDate(0, 0, -ratedDaysBack)), Until: date(today.AddDate(0, 0, 1))})
 	if err != nil {
@@ -544,10 +673,10 @@ func (s *Service) Sheet(ctx context.Context, teacher, group int32, day, today ti
 	if err != nil {
 		return Sheet{}, err
 	}
-	b := compute(rows)
+	b := compute(rows, cfg, nil)
 	out.Students = make([]SheetStudent, 0, len(roster))
 	for _, st := range roster {
-		sv := SheetStudent{ClientID: st.ClientID, FirstName: st.FirstName, LastName: st.LastName}
+		sv := SheetStudent{ClientID: st.ClientID, FirstName: st.FirstName, LastName: st.LastName, Due: due[st.ClientID]}
 		if a, ok := state[st.ClientID]; ok {
 			sv.Attendance = &a
 		}
@@ -561,6 +690,25 @@ func (s *Service) Sheet(ctx context.Context, teacher, group int32, day, today ti
 		out.Students = append(out.Students, sv)
 	}
 	return out, nil
+}
+
+// ratable: the day is a lesson of the group's and still open. ErrClosed or ErrNotLesson otherwise.
+func (s *Service) ratable(ctx context.Context, q *ratingdb.Queries, group int32, day, today time.Time) error {
+	cfg, err := s.settings(ctx)
+	if err != nil {
+		return err
+	}
+	if !open(day, today, cfg.EditDays) {
+		return ErrClosed
+	}
+	cal, err := s.calendar(ctx, q, group, day, day)
+	if err != nil {
+		return err
+	}
+	if !cal.lesson(day) {
+		return ErrNotLesson
+	}
+	return nil
 }
 
 // Input is one student's rating from the teacher.
@@ -580,8 +728,8 @@ func (s *Service) Save(ctx context.Context, teacher, group int32, day, today tim
 	if err != nil {
 		return Sheet{}, err
 	}
-	if !editable(day, today) {
-		return Sheet{}, ErrClosed
+	if err := s.ratable(ctx, q, group, day, today); err != nil {
+		return Sheet{}, err
 	}
 	if len(in) == 0 {
 		return Sheet{}, &InputError{"no ratings to save"}
@@ -660,8 +808,8 @@ func (s *Service) Remove(ctx context.Context, teacher, group int32, day, today t
 	if _, err := s.teaches(ctx, q, teacher, group, today); err != nil {
 		return err
 	}
-	if !editable(day, today) {
-		return ErrClosed
+	if err := s.ratable(ctx, q, group, day, today); err != nil {
+		return err
 	}
 	n, err := q.DeleteRating(ctx, ratingdb.DeleteRatingParams{GroupID: group, StudentClientID: student, LessonDate: date(day)})
 	if err != nil {

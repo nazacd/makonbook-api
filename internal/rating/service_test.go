@@ -26,8 +26,11 @@ func row(id int64, student, group int32, date string, v float64, first, last str
 		LessonDate: pgtype.Date{Time: day(date), Valid: true}, Homework: h, Progress: h, Activity: h, Attendance: h, Behavior: h}
 }
 
+// defaults are the rules as the migration sets them.
+var defaults = Settings{Alpha: 0.4, MinRatings: 2, MinGroups: 2, Top: 30, EditDays: 0, RequiredPerWeek: 3, FineUZS: 5000, ReminderHour: 21}
+
 func TestCompute(t *testing.T) {
-	b := compute([]ratingdb.SpanRatingsRow{
+	rows := []ratingdb.SpanRatingsRow{
 		// Ali: Math 6 then 10 (0.4·10 + 0.6·6 = 7.6), English 8, 8, 9 (8.4): both count, (7.6 + 8.4) / 2 = 8.
 		row(1, 11, 7, "2026-12-01", 6, "Ali", "Valiyev"), row(2, 11, 7, "2026-12-03", 10, "Ali", "Valiyev"),
 		row(3, 11, 8, "2026-12-01", 8, "Ali", "Valiyev"), row(4, 11, 8, "2026-12-02", 8, "Ali", "Valiyev"), row(5, 11, 8, "2026-12-04", 9, "Ali", "Valiyev"),
@@ -38,7 +41,8 @@ func TestCompute(t *testing.T) {
 		row(13, 13, 7, "2026-12-01", 9, "Madina", "Kadirova"), row(14, 13, 7, "2026-12-02", 9, "Madina", "Kadirova"), row(15, 13, 8, "2026-12-01", 9, "Madina", "Kadirova"), row(16, 13, 8, "2026-12-02", 9, "Madina", "Kadirova"), row(17, 13, 8, "2026-12-03", 9, "Madina", "Kadirova"),
 		// Dana: one rating, nothing counts yet: her figure is a first idea.
 		row(18, 15, 7, "2026-12-01", 7, "Dana", "Usmonova"),
-	})
+	}
+	b := compute(rows, defaults, nil)
 	ali := b.by[11]
 	if ali.rating != 8 || !ali.eligible || ali.ratings != 5 || len(ali.streams) != 2 {
 		t.Fatalf("Ali: %+v", ali)
@@ -63,6 +67,17 @@ func TestCompute(t *testing.T) {
 	}
 	if b.by[13].name != "Madina K." || b.by[14].name != "Madina K. 2" || ali.name != "Ali V." {
 		t.Fatalf("names: %q %q %q", b.by[13].name, b.by[14].name, ali.name)
+	}
+
+	// The first one kept off the board: she keeps her figure, the others move up.
+	b = compute(rows, defaults, map[int32]bool{13: true})
+	if h := b.by[13]; !h.hidden || !h.eligible || h.rating != 9 || h.rank != 0 || len(b.ranked) != 2 || b.ranked[0].student != 14 || b.by[14].name != "Madina K." || b.by[11].rank != 2 {
+		t.Fatalf("hidden: %+v, ranked %d", b.by[13], len(b.ranked))
+	}
+	// Other rules: one rating makes a group count and one group a place, the newest rating is all that counts.
+	b = compute(rows, Settings{Alpha: 1, MinRatings: 1, MinGroups: 1, Top: 30}, nil)
+	if len(b.ranked) != 5 || b.by[11].streams[1].Rating != 10 || !b.by[15].eligible || b.by[12].rating != 6 {
+		t.Fatalf("other rules: %d on the board, Ali's Math %v, Bek %v", len(b.ranked), b.by[11].streams[1].Rating, b.by[12].rating)
 	}
 }
 
@@ -89,12 +104,12 @@ func TestRating(t *testing.T) {
 	pool := testdb.New(t)
 	ctx := t.Context()
 	// Ali and Bek are in Math (7) and English (8), both taught by teacher 3; Dana is in Math only.
-	// Teacher 4 teaches neither. Math meets on Mondays and Wednesdays.
+	// Teacher 4 teaches neither. Math meets on Mondays and Wednesdays, English on Tuesdays and Thursdays.
 	if _, err := pool.Exec(ctx, `
 		INSERT INTO offices (id, name) VALUES (1, 'Main');
 		INSERT INTO groups (id, name, discipline, level, learning_type, office_id) VALUES (7, 'Math', 'SAT', '', 'GROUP', 1), (8, 'English', 'SAT', '', 'GROUP', 1);
 		INSERT INTO teachers (id, first_name, last_name, phone_raw, fired) VALUES (3, 'Sarvar', 'Karimov', '', false), (4, 'Other', 'Teacher', '', false);
-		INSERT INTO schedule_items (id, group_id, begin_time, end_time, weekdays, classroom, teacher_ids) VALUES (1, 7, '10:00', '12:00', 5, '', '{3}'), (2, 8, '14:00', '15:00', 2, '', '{3}');
+		INSERT INTO schedule_items (id, group_id, begin_time, end_time, weekdays, classroom, teacher_ids) VALUES (1, 7, '10:00', '12:00', 5, '', '{3}'), (2, 8, '14:00', '15:00', 10, '', '{3}');
 		INSERT INTO students (client_id, hh_student_id, first_name, last_name, phone_raw, office_ids)
 		VALUES (11, 1, 'Ali', 'Valiyev', '', '{1}'), (12, 2, 'Bek', 'Aliyev', '', '{1}'), (13, 3, 'Dana', 'Karimova', '', '{1}');
 		INSERT INTO enrollments (group_id, student_client_id, weekdays) VALUES (7, 11, 5), (7, 12, 5), (7, 13, 5), (8, 11, 2), (8, 12, 2);`); err != nil {
@@ -102,6 +117,12 @@ func TestRating(t *testing.T) {
 	}
 	svc := NewService(pool)
 	today := day("2026-12-09") // a Wednesday
+	// This test is about the ratings: lessons stay open for a week, as a school may set.
+	week := defaults
+	week.EditDays = 7
+	if _, err := svc.SaveSettings(ctx, "Admin", week); err != nil {
+		t.Fatal(err)
+	}
 	all := func(id int32, v float64) Input {
 		return Input{ClientID: id, Scores: Scores{v, v, v, v, v}}
 	}
@@ -111,7 +132,7 @@ func TestRating(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !sh.Editable || sh.Group.Name != "Math" || len(sh.Students) != 3 || sh.Students[0].LastName != "Aliyev" || sh.Students[0].Rating != nil || sh.Students[0].Month.Rating != nil {
+	if !sh.Editable || !sh.Lesson || sh.Required || sh.ClosesOn != "2026-12-16" || sh.Rules.EditDays != 7 || sh.Group.Name != "Math" || len(sh.Students) != 3 || sh.Students[0].LastName != "Aliyev" || sh.Students[0].Rating != nil || sh.Students[0].Month.Rating != nil {
 		t.Fatalf("an empty sheet: %+v", sh)
 	}
 	// Wed 2, Mon 7 and Wed 9 December are in the window (2 to 9).
@@ -136,11 +157,11 @@ func TestRating(t *testing.T) {
 		"twice":      {all(11, 8), all(11, 9)},
 		"long":       {{ClientID: 11, Scores: Scores{8, 8, 8, 8, 8}, Comment: string(make([]rune, 501))}},
 	} {
-		group := int32(7)
+		group, on := int32(7), today
 		if name == "dana in 8" {
-			group, in = 8, []Input{all(13, 8)}
+			group, on, in = 8, day("2026-12-08"), []Input{all(13, 8)} // English's Tuesday
 		}
-		if _, err := svc.Save(ctx, 3, group, today, today, in); !errors.As(err, &bad) {
+		if _, err := svc.Save(ctx, 3, group, on, today, in); !errors.As(err, &bad) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
@@ -149,6 +170,13 @@ func TestRating(t *testing.T) {
 	}
 	if _, err := svc.Save(ctx, 3, 7, day("2026-12-01"), today, []Input{all(11, 8)}); !errors.Is(err, ErrClosed) {
 		t.Fatalf("eight days ago: %v", err)
+	}
+	// Math has no lesson on a Tuesday: nothing to rate, and the sheet says so.
+	if _, err := svc.Save(ctx, 3, 7, day("2026-12-08"), today, []Input{all(11, 8)}); !errors.Is(err, ErrNotLesson) {
+		t.Fatalf("not a lesson day: %v", err)
+	}
+	if sh, _ := svc.Sheet(ctx, 3, 7, day("2026-12-08"), today); sh.Lesson || sh.Editable {
+		t.Fatalf("a Tuesday's sheet: %+v", sh)
 	}
 
 	// The app's attendance for today's Math lesson: Bek was late.
@@ -207,7 +235,7 @@ func TestRating(t *testing.T) {
 	if m.Criteria == nil || m.Criteria.Homework != 8.13 {
 		t.Fatalf("criteria: %+v", m.Criteria)
 	}
-	if mine.Participants != 1 || len(mine.Board) != 1 || mine.Board[0].Name != "Ali V." || !mine.Board[0].Me || mine.Month != "2026-12" || len(mine.Months) != 1 || mine.Rules.MinGroups != MinGroups {
+	if mine.Participants != 1 || len(mine.Board) != 1 || mine.Board[0].Name != "Ali V." || !mine.Board[0].Me || mine.Month != "2026-12" || len(mine.Months) != 1 || mine.Rules.MinGroups != 2 || mine.Mine.Hidden || len(mine.TermGrades) != 0 {
 		t.Fatalf("board: %+v, months %v", mine.Board, mine.Months)
 	}
 	// Newest first, with the group and the teacher.

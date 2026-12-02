@@ -1868,6 +1868,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/teacher/rating/missed": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * A teacher's fines for ratings that were due and not given
+         * @description Spec 29.8. Each is one student of one lesson. A fine of a lesson with
+         *     several teachers is split between them (`share_uzs`).
+         */
+        get: operations["missedRatings"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/teacher/groups/{id}/ratings": {
         parameters: {
             query?: never;
@@ -1880,8 +1901,11 @@ export interface paths {
          * @description The group's students now, each with that lesson's rating if there is
          *     one, what the app's attendance says of the lesson (to suggest a score
          *     from) and the student's month in this group. A lesson can be rated on
-         *     its day and for `rules.edit_days` after; older ones read with
-         *     `editable` false. 403 for a group the teacher doesn't teach.
+         *     its own day and for `rules.edit_days` after (by default none: until
+         *     midnight, school time), and only on a day the group has a lesson;
+         *     anything else reads with `editable` false. Opening today's sheet of a
+         *     lesson that must be rated writes what is due for it. 403 for a group
+         *     the teacher doesn't teach.
          */
         get: operations["ratingSheet"];
         put?: never;
@@ -1907,7 +1931,8 @@ export interface paths {
          *     for that lesson gets a notification. 422 `invalid_rating` for a score
          *     that isn't 0 to 10 in halves, a comment over 500 characters or a
          *     student not in the group; 409 `rating_closed` for a lesson in the
-         *     future or more than a week ago.
+         *     future or past its time; 409 `not_lesson_day` for a day the group has
+         *     no lesson on.
          */
         put: operations["saveRatings"];
         post?: never;
@@ -1929,7 +1954,7 @@ export interface paths {
         post?: never;
         /**
          * Take back one student's rating for a lesson
-         * @description While the lesson can still be changed (409 `rating_closed` after). 404 if there was none.
+         * @description While the lesson can still be changed (409 `rating_closed` after, `not_lesson_day` for a day without a lesson). 404 if there was none.
          */
         delete: operations["removeRating"];
         options?: never;
@@ -2698,6 +2723,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/parent/rating": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The child's month of teachers' ratings and term grades
+         * @description Spec 29.11. What the student sees at `GET /v1/me/rating` (the figure
+         *     and the place, the five things, the groups, each lesson with its
+         *     comment, the term grades), with `board` always empty: a parent sees
+         *     their child, not the other children.
+         */
+        get: operations["parentRating"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/parent/reports": {
         parameters: {
             query?: never;
@@ -2747,6 +2795,247 @@ export interface paths {
         put?: never;
         /** Mark a parent's report handled, with an optional answer the parent sees */
         post: operations["adminHandleParentReport"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/rating/settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The rating's rules */
+        get: operations["adminRatingSettings"];
+        /**
+         * Change the rating's rules (super admins)
+         * @description Spec 29.6. They apply from now: to the months as they are computed,
+         *     and to what closes and is fined afterwards. 422 `invalid_rating` for
+         *     a value out of range.
+         */
+        put: operations["adminSaveRatingSettings"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/rating/groups": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The groups with lessons, whether they must be rated, and their lesson days
+         * @description Spec 29.7. A group's lesson days are its schedule's (from HolliHop),
+         *     with the changes made here: a day cancelled or a lesson added. A
+         *     group that is `required` has ratings due for its first lessons of
+         *     each week.
+         */
+        get: operations["adminRatingGroups"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/rating/groups/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Switch a group's lessons to "must be rated", or back */
+        put: operations["adminSetRatingRequired"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/rating/groups/{id}/exceptions/{date}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Cancel a group's lesson on a day, or add one
+         * @description Today and later days only (422 `invalid_rating` for a past one: its
+         *     fines are waived instead). A cancelled lesson can't be rated and
+         *     nothing is due for it; an added one is a lesson day like any other.
+         */
+        put: operations["adminSetRatingException"];
+        post?: never;
+        /** Take a change to a group's lesson days back */
+        delete: operations["adminDeleteRatingException"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/rating/report": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** A month of ratings due, given and missed, with the fines */
+        get: operations["adminRatingReport"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/rating/penalties.csv": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * A month's fines as a sheet a spreadsheet opens
+         * @description A line a fine, then a line a teacher with what they are to pay. UTF-8 with a byte-order mark.
+         */
+        get: operations["adminRatingPenaltiesCsv"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/rating/penalties/{id}/review": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Waive a fine, or open it again */
+        post: operations["adminReviewRatingPenalty"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/rating/settle": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Fine what has closed now, without waiting for the worker */
+        post: operations["adminSettleRatings"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/rating/hidden": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The students kept off the board; with q, students found by name */
+        get: operations["adminRatingHidden"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/rating/hidden/{client_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Keep a student off the board, or let them back
+         * @description They keep their own figure and see that they aren't shown.
+         */
+        put: operations["adminSetRatingHidden"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/term-grades": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** A group's students with one term's grades */
+        get: operations["adminTermGrades"];
+        /**
+         * Enter a term's grades of a group
+         * @description Spec 30. All out of the same `maximum` and awarded on the same day;
+         *     a null score takes a grade away; students left out stay as they are.
+         *     422 `invalid_rating` for a score out of range, a student not in the
+         *     group or a date ahead.
+         */
+        put: operations["adminSaveTermGrades"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/reports/activity": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * How many people use the platform
+         * @description Spec 31. Different people who were signed in and used it: today, in
+         *     the last 15 and 30 days, in the month before this one, and each of
+         *     the last 30 days by kind. A parent counts by their child. Counted
+         *     from the day this was deployed; the whole school, not by branch.
+         */
+        get: operations["adminActivityReport"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -4724,6 +5013,7 @@ export interface components {
             attendance: number;
             behavior: number;
         };
+        /** @description The rating's rules as they are now (super admins change them, spec 29.6) */
         RatingRules: {
             /** @description The weight of the newest rating in a group's month figure */
             alpha: number;
@@ -4733,8 +5023,12 @@ export interface components {
             min_groups: number;
             /** @description Places the board shows */
             top: number;
-            /** @description Days after a lesson a teacher may still rate or change it */
+            /** @description Days after a lesson's own day that it can still be rated or changed (0: that day only) */
             edit_days: number;
+            /** @description A required group's first lessons of the week that must be rated */
+            required_per_week: number;
+            /** @description The fine for a rating that was due and not given */
+            fine_uzs: number;
         };
         RatingBoardRow: {
             rank: number;
@@ -4755,6 +5049,8 @@ export interface components {
             qualifies: boolean;
         };
         MyRating: {
+            /** @description Every official term result (spec 30), newest first */
+            term_grades: components["schemas"]["TermGrade"][];
             /** @description YYYY-MM */
             month: string;
             /** @description The months with ratings, newest first, always with this one and the current one */
@@ -4763,9 +5059,11 @@ export interface components {
             mine: {
                 /** @description The mean of the groups that count (of all of them while none does); null with no ratings */
                 rating: number | null;
-                /** @description Null until enough groups count */
+                /** @description Null until enough groups count, and for a student kept off the board */
                 rank: number | null;
                 eligible: boolean;
+                /** @description An admin keeps this student off the board (29.10) */
+                hidden: boolean;
                 ratings: number;
                 /** @description The month's mean of each of the five; null with no ratings */
                 criteria: null | components["schemas"]["RatingScores"];
@@ -4786,21 +5084,32 @@ export interface components {
             })[];
         };
         RatingSheet: {
+            /** @description The group has a lesson on that day: its schedule, with the admins' changes */
+            lesson: boolean;
+            /**
+             * Format: date
+             * @description The last day the lesson can be rated or changed, until its midnight in school time
+             */
+            closes_on: string;
+            /** @description This lesson must be rated: a required group, one of its first lessons of the week (29.7) */
+            required: boolean;
+            rules: components["schemas"]["RatingRules"];
             group: {
                 id: number;
                 name: string;
             };
             /** Format: date */
             date: string;
+            /** @description A lesson day, not in the future and not yet closed */
             editable: boolean;
-            /** @description The dates that can be rated now */
+            /** @description The days the sheet lists to look at (the last week) */
             window: {
                 /** Format: date */
                 from: string;
                 /** Format: date */
                 to: string;
             };
-            /** @description The days in the window the group has a lesson on, by its schedule */
+            /** @description The days in the window the group has a lesson on */
             lesson_days: string[];
             /** @description The days of the last five weeks with ratings */
             rated_days: {
@@ -4809,6 +5118,8 @@ export interface components {
                 students: number;
             }[];
             students: {
+                /** @description This student's rating is one of those that must be given */
+                due: boolean;
                 client_id: number;
                 first_name: string;
                 last_name: string;
@@ -4829,6 +5140,129 @@ export interface components {
                     ratings: number;
                 };
             }[];
+        };
+        /** @description An official term result of a group (spec 30) */
+        TermGrade: {
+            group_id: number;
+            group_name: string;
+            /** @description Like 2026/2027 */
+            academic_year: string;
+            /** @enum {string} */
+            term: "midterm" | "final";
+            score: number;
+            maximum: number;
+            percent: number;
+            /** Format: date */
+            awarded_on: string;
+        };
+        TermGradeSheet: {
+            group: {
+                id: number;
+                name: string;
+            };
+            academic_year: string;
+            /** @enum {string} */
+            term: "midterm" | "final";
+            students: {
+                client_id: number;
+                first_name: string;
+                last_name: string;
+                score: number | null;
+                maximum: number | null;
+                /** Format: date */
+                awarded_on: string | null;
+                updated_by: string | null;
+                /** Format: date-time */
+                updated_at: string | null;
+            }[];
+        };
+        RatingSettings: {
+            /** @description The weight of the newest rating in a group's month figure */
+            alpha: number;
+            min_ratings: number;
+            min_groups: number;
+            top: number;
+            edit_days: number;
+            required_per_week: number;
+            fine_uzs: number;
+            /** @description School time */
+            reminder_hour: number;
+            updated_by: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        AdminRatingGroup: {
+            id: number;
+            name: string;
+            office: string;
+            required: boolean;
+            /** @description Who switched it last; empty if never */
+            updated_by: string;
+            /** @description Its schedule's weekdays now */
+            weekdays: ("mon" | "tue" | "wed" | "thu" | "fri" | "sat" | "sun")[];
+            teachers: string[];
+            /** @description This week's lessons, after the changes */
+            week: {
+                /** Format: date */
+                date: string;
+                /** @description One of the first lessons of the week: rated or fined, when the group is required */
+                mandatory: boolean;
+            }[];
+            /** @description Changes to its lesson days from a week ago on */
+            exceptions: {
+                /** Format: date */
+                date: string;
+                /** @enum {string} */
+                action: "cancelled" | "added";
+                reason: string;
+                created_by: string;
+            }[];
+        };
+        AdminRatingReport: {
+            month: string;
+            /** @description The fine as it is set now */
+            fine_uzs: number;
+            /** @description Newest first; cancelled lessons are left out */
+            days: {
+                /** Format: date */
+                date: string;
+                expected: number;
+                completed: number;
+                missed: number;
+            }[];
+            /** @description The most to pay first. A fine of a lesson with several teachers is split between them. */
+            teachers: {
+                teacher_id: number;
+                name: string;
+                fines: number;
+                /** @description Not waived */
+                open: number;
+                open_uzs: number;
+            }[];
+            penalties: {
+                id: number;
+                /** Format: date */
+                date: string;
+                group_id: number;
+                group_name: string;
+                office: string;
+                student_name: string;
+                teachers: string[];
+                amount_uzs: number;
+                /** @enum {string} */
+                status: "open" | "waived";
+                reviewed_by: string | null;
+                /** Format: date-time */
+                reviewed_at: string | null;
+                note: string;
+            }[];
+            totals: {
+                expected: number;
+                completed: number;
+                missed: number;
+                open_uzs: number;
+                waived_uzs: number;
+            };
         };
         Room: {
             level: number;
@@ -9370,6 +9804,48 @@ export interface operations {
             422: components["responses"]["Error"];
         };
     };
+    missedRatings: {
+        parameters: {
+            query?: {
+                /** @description YYYY-MM in school time; this month without it */
+                month?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The month's fines, newest first */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        month: string;
+                        rules: components["schemas"]["RatingRules"];
+                        /** @description This teacher's share of the fines not waived */
+                        open_uzs: number;
+                        items: {
+                            id: number;
+                            /** Format: date */
+                            date: string;
+                            group_id: number;
+                            group_name: string;
+                            student_name: string;
+                            /** @enum {string} */
+                            status: "open" | "waived";
+                            share_uzs: number;
+                        }[];
+                    };
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            422: components["responses"]["Error"];
+        };
+    };
     ratingSheet: {
         parameters: {
             query?: {
@@ -10887,6 +11363,31 @@ export interface operations {
             401: components["responses"]["Error"];
         };
     };
+    parentRating: {
+        parameters: {
+            query?: {
+                /** @description YYYY-MM in school time; this month without it */
+                month?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The child's month */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MyRating"];
+                };
+            };
+            401: components["responses"]["Error"];
+            422: components["responses"]["Error"];
+        };
+    };
     parentReports: {
         parameters: {
             query?: never;
@@ -11020,6 +11521,454 @@ export interface operations {
                 };
             };
             422: components["responses"]["Error"];
+        };
+    };
+    adminRatingSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The rules */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RatingSettings"];
+                };
+            };
+            401: components["responses"]["Error"];
+        };
+    };
+    adminSaveRatingSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RatingSettings"];
+            };
+        };
+        responses: {
+            /** @description The rules as saved */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RatingSettings"];
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            422: components["responses"]["Error"];
+        };
+    };
+    adminRatingGroups: {
+        parameters: {
+            query?: {
+                /** @description One of the admin's branches */
+                office_id?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The groups of the admin's branches, by branch and name */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /**
+                         * Format: date
+                         * @description The school's date
+                         */
+                        today: string;
+                        groups: components["schemas"]["AdminRatingGroup"][];
+                    };
+                };
+            };
+            401: components["responses"]["Error"];
+        };
+    };
+    adminSetRatingRequired: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    required: boolean;
+                };
+            };
+        };
+        responses: {
+            /** @description Saved */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    adminSetRatingException: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+                date: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @enum {string} */
+                    action: "cancelled" | "added";
+                    /** @default  */
+                    reason?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Saved */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            422: components["responses"]["Error"];
+        };
+    };
+    adminDeleteRatingException: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+                date: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Removed */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            422: components["responses"]["Error"];
+        };
+    };
+    adminRatingReport: {
+        parameters: {
+            query?: {
+                /** @description YYYY-MM in school time; this month without it */
+                month?: string;
+                /** @description One of the admin's branches */
+                office_id?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The month, for the admin's branches */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminRatingReport"];
+                };
+            };
+            401: components["responses"]["Error"];
+            422: components["responses"]["Error"];
+        };
+    };
+    adminRatingPenaltiesCsv: {
+        parameters: {
+            query?: {
+                /** @description YYYY-MM in school time; this month without it */
+                month?: string;
+                /** @description One of the admin's branches */
+                office_id?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The sheet */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/csv": string;
+                };
+            };
+            401: components["responses"]["Error"];
+            422: components["responses"]["Error"];
+        };
+    };
+    adminReviewRatingPenalty: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @enum {string} */
+                    status: "open" | "waived";
+                    /** @default  */
+                    note?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Saved */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            422: components["responses"]["Error"];
+        };
+    };
+    adminSettleRatings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description How many fines are new */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        fines: number;
+                    };
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+        };
+    };
+    adminRatingHidden: {
+        parameters: {
+            query?: {
+                /** @description Part of a name, two letters or more: then the answer is the students found, hidden or not */
+                q?: string;
+                /** @description One of the admin's branches */
+                office_id?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Students of the admin's branches */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        students: {
+                            client_id: number;
+                            first_name: string;
+                            last_name: string;
+                            hidden: boolean;
+                            hidden_by: string | null;
+                            /** Format: date-time */
+                            hidden_at: string | null;
+                        }[];
+                    };
+                };
+            };
+            401: components["responses"]["Error"];
+        };
+    };
+    adminSetRatingHidden: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                client_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    hidden: boolean;
+                };
+            };
+        };
+        responses: {
+            /** @description Saved */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    adminTermGrades: {
+        parameters: {
+            query: {
+                group_id: number;
+                /** @description The academic year, like 2026/2027 */
+                year: string;
+                term: "midterm" | "final";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The group's students now */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TermGradeSheet"];
+                };
+            };
+            401: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            422: components["responses"]["Error"];
+        };
+    };
+    adminSaveTermGrades: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    group_id: number;
+                    academic_year: string;
+                    /** @enum {string} */
+                    term: "midterm" | "final";
+                    maximum: number;
+                    /** Format: date */
+                    awarded_on: string;
+                    grades: {
+                        client_id: number;
+                        score: number | null;
+                    }[];
+                };
+            };
+        };
+        responses: {
+            /** @description The sheet as it is now */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TermGradeSheet"];
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            422: components["responses"]["Error"];
+        };
+    };
+    adminActivityReport: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The figures */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        today: number;
+                        last_15: number;
+                        last_30: number;
+                        /** @description YYYY-MM */
+                        previous_month: string;
+                        previous_count: number;
+                        /** @description The last 30 days, newest first */
+                        days: {
+                            /** Format: date */
+                            date: string;
+                            students: number;
+                            teachers: number;
+                            parents: number;
+                            total: number;
+                        }[];
+                    };
+                };
+            };
+            401: components["responses"]["Error"];
         };
     };
     adminParentCodes: {

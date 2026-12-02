@@ -8,6 +8,13 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+type ActivityDay struct {
+	PersonKind  string
+	PersonID    int32
+	Day         pgtype.Date
+	FirstSeenAt pgtype.Timestamptz
+}
+
 type AdminAccess struct {
 	MemberType  string
 	MemberID    int32
@@ -595,6 +602,78 @@ type QuestionVersion struct {
 	CreatedAt  pgtype.Timestamptz
 }
 
+type RatingDailyReport struct {
+	Date      pgtype.Date
+	Expected  int32
+	Completed int32
+	Missed    int32
+	SentAt    pgtype.Timestamptz
+}
+
+type RatingException struct {
+	ID        int64
+	GroupID   int32
+	Date      pgtype.Date
+	Action    string
+	Reason    string
+	CreatedBy string
+	CreatedAt pgtype.Timestamptz
+}
+
+type RatingGroup struct {
+	GroupID   int32
+	Required  bool
+	UpdatedBy string
+	UpdatedAt pgtype.Timestamptz
+}
+
+type RatingHidden struct {
+	StudentClientID int32
+	HiddenBy        string
+	HiddenAt        pgtype.Timestamptz
+}
+
+type RatingObligation struct {
+	ID              int64
+	GroupID         int32
+	StudentClientID int32
+	LessonDate      pgtype.Date
+	TeacherIds      []int32
+	CreatedAt       pgtype.Timestamptz
+}
+
+type RatingPenalty struct {
+	ID           int64
+	ObligationID int64
+	AmountUzs    int32
+	Status       string
+	CreatedAt    pgtype.Timestamptz
+	ReviewedBy   pgtype.Text
+	ReviewedAt   pgtype.Timestamptz
+	ReviewNote   string
+}
+
+type RatingReminder struct {
+	TeacherID int32
+	Date      pgtype.Date
+	Pending   int32
+	SentAt    pgtype.Timestamptz
+}
+
+type RatingSetting struct {
+	ID              bool
+	Alpha           float64
+	MinRatings      int16
+	MinGroups       int16
+	Top             int16
+	EditDays        int16
+	RequiredPerWeek int16
+	FineUzs         int32
+	ReminderHour    int16
+	UpdatedBy       string
+	UpdatedAt       pgtype.Timestamptz
+}
+
 type ReviewBot struct {
 	ID              bool
 	Paused          bool
@@ -754,6 +833,19 @@ type TelegramPhoneCheck struct {
 	ExpiresAt       pgtype.Timestamptz
 	VerifiedAt      pgtype.Timestamptz
 	UsedAt          pgtype.Timestamptz
+}
+
+type TermGrade struct {
+	ID              int64
+	StudentClientID int32
+	GroupID         int32
+	AcademicYear    string
+	Term            string
+	Score           float64
+	Maximum         int16
+	AwardedOn       pgtype.Date
+	UpdatedBy       string
+	UpdatedAt       pgtype.Timestamptz
 }
 
 type University struct {

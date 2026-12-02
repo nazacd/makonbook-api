@@ -2790,6 +2790,45 @@ paths:
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
         "422": { $ref: "#/components/responses/Error" }
+  /v1/teacher/rating/missed:
+    get:
+      summary: A teacher's fines for ratings that were due and not given
+      description: |
+        Spec 29.8. Each is one student of one lesson. A fine of a lesson with
+        several teachers is split between them (`share_uzs`).
+      operationId: missedRatings
+      tags: [rating]
+      security: [{ bearer: [] }]
+      parameters:
+        - { name: month, in: query, required: false, schema: { type: string, pattern: "^\\d{4}-\\d{2}$" }, description: "YYYY-MM in school time; this month without it" }
+      responses:
+        "200":
+          description: The month's fines, newest first
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [month, rules, items, open_uzs]
+                properties:
+                  month: { type: string }
+                  rules: { $ref: "#/components/schemas/RatingRules" }
+                  open_uzs: { type: integer, description: "This teacher's share of the fines not waived" }
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      required: [id, date, group_id, group_name, student_name, status, share_uzs]
+                      properties:
+                        id: { type: integer }
+                        date: { type: string, format: date }
+                        group_id: { type: integer }
+                        group_name: { type: string }
+                        student_name: { type: string }
+                        status: { type: string, enum: [open, waived] }
+                        share_uzs: { type: integer }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
   /v1/teacher/groups/{id}/ratings:
     get:
       summary: A group's lesson to rate
@@ -2797,8 +2836,11 @@ paths:
         The group's students now, each with that lesson's rating if there is
         one, what the app's attendance says of the lesson (to suggest a score
         from) and the student's month in this group. A lesson can be rated on
-        its day and for `rules.edit_days` after; older ones read with
-        `editable` false. 403 for a group the teacher doesn't teach.
+        its own day and for `rules.edit_days` after (by default none: until
+        midnight, school time), and only on a day the group has a lesson;
+        anything else reads with `editable` false. Opening today's sheet of a
+        lesson that must be rated writes what is due for it. 403 for a group
+        the teacher doesn't teach.
       operationId: ratingSheet
       tags: [rating]
       security: [{ bearer: [] }]
@@ -2822,7 +2864,8 @@ paths:
         for that lesson gets a notification. 422 `invalid_rating` for a score
         that isn't 0 to 10 in halves, a comment over 500 characters or a
         student not in the group; 409 `rating_closed` for a lesson in the
-        future or more than a week ago.
+        future or past its time; 409 `not_lesson_day` for a day the group has
+        no lesson on.
       operationId: saveRatings
       tags: [rating]
       security: [{ bearer: [] }]
@@ -2860,7 +2903,7 @@ paths:
   /v1/teacher/groups/{id}/ratings/{date}/{client_id}:
     delete:
       summary: Take back one student's rating for a lesson
-      description: While the lesson can still be changed (409 `rating_closed` after). 404 if there was none.
+      description: While the lesson can still be changed (409 `rating_closed` after, `not_lesson_day` for a day without a lesson). 404 if there was none.
       operationId: removeRating
       tags: [rating]
       security: [{ bearer: [] }]
@@ -3787,6 +3830,26 @@ paths:
                   groups: { type: array, items: { type: object, additionalProperties: true } }
         "401": { $ref: "#/components/responses/Error" }
 
+  /v1/parent/rating:
+    get:
+      summary: The child's month of teachers' ratings and term grades
+      description: |
+        Spec 29.11. What the student sees at `GET /v1/me/rating` (the figure
+        and the place, the five things, the groups, each lesson with its
+        comment, the term grades), with `board` always empty: a parent sees
+        their child, not the other children.
+      operationId: parentRating
+      tags: [parents]
+      security: [{ parent: [] }]
+      parameters:
+        - { name: month, in: query, required: false, schema: { type: string, pattern: "^\\d{4}-\\d{2}$" }, description: "YYYY-MM in school time; this month without it" }
+      responses:
+        "200":
+          description: The child's month
+          content: { application/json: { schema: { $ref: "#/components/schemas/MyRating" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+
   /v1/parent/reports:
     get:
       summary: This phone's reports about the child, newest first
@@ -3879,6 +3942,347 @@ paths:
           content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
         "422": { $ref: "#/components/responses/Error" }
 
+  /v1/admin/rating/settings:
+    get:
+      summary: The rating's rules
+      operationId: adminRatingSettings
+      tags: [admin]
+      security: [{ adminCookie: [] }]
+      responses:
+        "200":
+          description: The rules
+          content: { application/json: { schema: { $ref: "#/components/schemas/RatingSettings" } } }
+        "401": { $ref: "#/components/responses/Error" }
+    put:
+      summary: Change the rating's rules (super admins)
+      description: |
+        Spec 29.6. They apply from now: to the months as they are computed,
+        and to what closes and is fined afterwards. 422 `invalid_rating` for
+        a value out of range.
+      operationId: adminSaveRatingSettings
+      tags: [admin]
+      security: [{ adminCookie: [] }]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/RatingSettings" } } }
+      responses:
+        "200":
+          description: The rules as saved
+          content: { application/json: { schema: { $ref: "#/components/schemas/RatingSettings" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /v1/admin/rating/groups:
+    get:
+      summary: The groups with lessons, whether they must be rated, and their lesson days
+      description: |
+        Spec 29.7. A group's lesson days are its schedule's (from HolliHop),
+        with the changes made here: a day cancelled or a lesson added. A
+        group that is `required` has ratings due for its first lessons of
+        each week.
+      operationId: adminRatingGroups
+      tags: [admin]
+      security: [{ adminCookie: [] }]
+      parameters:
+        - { name: office_id, in: query, required: false, schema: { type: integer }, description: "One of the admin's branches" }
+      responses:
+        "200":
+          description: The groups of the admin's branches, by branch and name
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [today, groups]
+                properties:
+                  today: { type: string, format: date, description: "The school's date" }
+                  groups: { type: array, items: { $ref: "#/components/schemas/AdminRatingGroup" } }
+        "401": { $ref: "#/components/responses/Error" }
+  /v1/admin/rating/groups/{id}:
+    put:
+      summary: Switch a group's lessons to "must be rated", or back
+      operationId: adminSetRatingRequired
+      tags: [admin]
+      security: [{ adminCookie: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [required]
+              properties:
+                required: { type: boolean }
+      responses:
+        "204": { description: Saved }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+  /v1/admin/rating/groups/{id}/exceptions/{date}:
+    put:
+      summary: Cancel a group's lesson on a day, or add one
+      description: |
+        Today and later days only (422 `invalid_rating` for a past one: its
+        fines are waived instead). A cancelled lesson can't be rated and
+        nothing is due for it; an added one is a lesson day like any other.
+      operationId: adminSetRatingException
+      tags: [admin]
+      security: [{ adminCookie: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer } }
+        - { name: date, in: path, required: true, schema: { type: string, format: date } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [action]
+              properties:
+                action: { type: string, enum: [cancelled, added] }
+                reason: { type: string, maxLength: 220, default: "" }
+      responses:
+        "204": { description: Saved }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+    delete:
+      summary: Take a change to a group's lesson days back
+      operationId: adminDeleteRatingException
+      tags: [admin]
+      security: [{ adminCookie: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer } }
+        - { name: date, in: path, required: true, schema: { type: string, format: date } }
+      responses:
+        "204": { description: Removed }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /v1/admin/rating/report:
+    get:
+      summary: A month of ratings due, given and missed, with the fines
+      operationId: adminRatingReport
+      tags: [admin]
+      security: [{ adminCookie: [] }]
+      parameters:
+        - { name: month, in: query, required: false, schema: { type: string, pattern: "^\\d{4}-\\d{2}$" }, description: "YYYY-MM in school time; this month without it" }
+        - { name: office_id, in: query, required: false, schema: { type: integer }, description: "One of the admin's branches" }
+      responses:
+        "200":
+          description: The month, for the admin's branches
+          content: { application/json: { schema: { $ref: "#/components/schemas/AdminRatingReport" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /v1/admin/rating/penalties.csv:
+    get:
+      summary: A month's fines as a sheet a spreadsheet opens
+      description: A line a fine, then a line a teacher with what they are to pay. UTF-8 with a byte-order mark.
+      operationId: adminRatingPenaltiesCsv
+      tags: [admin]
+      security: [{ adminCookie: [] }]
+      parameters:
+        - { name: month, in: query, required: false, schema: { type: string, pattern: "^\\d{4}-\\d{2}$" }, description: "YYYY-MM in school time; this month without it" }
+        - { name: office_id, in: query, required: false, schema: { type: integer }, description: "One of the admin's branches" }
+      responses:
+        "200":
+          description: The sheet
+          content: { text/csv: { schema: { type: string } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /v1/admin/rating/penalties/{id}/review:
+    post:
+      summary: Waive a fine, or open it again
+      operationId: adminReviewRatingPenalty
+      tags: [admin]
+      security: [{ adminCookie: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [status]
+              properties:
+                status: { type: string, enum: [open, waived] }
+                note: { type: string, maxLength: 500, default: "" }
+      responses:
+        "204": { description: Saved }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /v1/admin/rating/settle:
+    post:
+      summary: Fine what has closed now, without waiting for the worker
+      operationId: adminSettleRatings
+      tags: [admin]
+      security: [{ adminCookie: [] }]
+      responses:
+        "200":
+          description: How many fines are new
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [fines]
+                properties:
+                  fines: { type: integer }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+  /v1/admin/rating/hidden:
+    get:
+      summary: The students kept off the board; with q, students found by name
+      operationId: adminRatingHidden
+      tags: [admin]
+      security: [{ adminCookie: [] }]
+      parameters:
+        - { name: q, in: query, required: false, schema: { type: string }, description: "Part of a name, two letters or more: then the answer is the students found, hidden or not" }
+        - { name: office_id, in: query, required: false, schema: { type: integer }, description: "One of the admin's branches" }
+      responses:
+        "200":
+          description: Students of the admin's branches
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [students]
+                properties:
+                  students:
+                    type: array
+                    items:
+                      type: object
+                      required: [client_id, first_name, last_name, hidden, hidden_by, hidden_at]
+                      properties:
+                        client_id: { type: integer }
+                        first_name: { type: string }
+                        last_name: { type: string }
+                        hidden: { type: boolean }
+                        hidden_by: { type: [string, "null"] }
+                        hidden_at: { type: [string, "null"], format: date-time }
+        "401": { $ref: "#/components/responses/Error" }
+  /v1/admin/rating/hidden/{client_id}:
+    put:
+      summary: Keep a student off the board, or let them back
+      description: They keep their own figure and see that they aren't shown.
+      operationId: adminSetRatingHidden
+      tags: [admin]
+      security: [{ adminCookie: [] }]
+      parameters:
+        - { name: client_id, in: path, required: true, schema: { type: integer } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [hidden]
+              properties:
+                hidden: { type: boolean }
+      responses:
+        "204": { description: Saved }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+  /v1/admin/term-grades:
+    get:
+      summary: A group's students with one term's grades
+      operationId: adminTermGrades
+      tags: [admin]
+      security: [{ adminCookie: [] }]
+      parameters:
+        - { name: group_id, in: query, required: true, schema: { type: integer } }
+        - { name: year, in: query, required: true, schema: { type: string }, description: "The academic year, like 2026/2027" }
+        - { name: term, in: query, required: true, schema: { type: string, enum: [midterm, final] } }
+      responses:
+        "200":
+          description: The group's students now
+          content: { application/json: { schema: { $ref: "#/components/schemas/TermGradeSheet" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+    put:
+      summary: Enter a term's grades of a group
+      description: |
+        Spec 30. All out of the same `maximum` and awarded on the same day;
+        a null score takes a grade away; students left out stay as they are.
+        422 `invalid_rating` for a score out of range, a student not in the
+        group or a date ahead.
+      operationId: adminSaveTermGrades
+      tags: [admin]
+      security: [{ adminCookie: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [group_id, academic_year, term, maximum, awarded_on, grades]
+              properties:
+                group_id: { type: integer }
+                academic_year: { type: string }
+                term: { type: string, enum: [midterm, final] }
+                maximum: { type: integer, minimum: 1, maximum: 1600 }
+                awarded_on: { type: string, format: date }
+                grades:
+                  type: array
+                  items:
+                    type: object
+                    required: [client_id, score]
+                    properties:
+                      client_id: { type: integer }
+                      score: { type: [number, "null"] }
+      responses:
+        "200":
+          description: The sheet as it is now
+          content: { application/json: { schema: { $ref: "#/components/schemas/TermGradeSheet" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /v1/admin/reports/activity:
+    get:
+      summary: How many people use the platform
+      description: |
+        Spec 31. Different people who were signed in and used it: today, in
+        the last 15 and 30 days, in the month before this one, and each of
+        the last 30 days by kind. A parent counts by their child. Counted
+        from the day this was deployed; the whole school, not by branch.
+      operationId: adminActivityReport
+      tags: [admin]
+      security: [{ adminCookie: [] }]
+      responses:
+        "200":
+          description: The figures
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [today, last_15, last_30, previous_month, previous_count, days]
+                properties:
+                  today: { type: integer }
+                  last_15: { type: integer }
+                  last_30: { type: integer }
+                  previous_month: { type: string, description: "YYYY-MM" }
+                  previous_count: { type: integer }
+                  days:
+                    type: array
+                    description: The last 30 days, newest first
+                    items:
+                      type: object
+                      required: [date, students, teachers, parents, total]
+                      properties:
+                        date: { type: string, format: date }
+                        students: { type: integer }
+                        teachers: { type: integer }
+                        parents: { type: integer }
+                        total: { type: integer }
+        "401": { $ref: "#/components/responses/Error" }
   /v1/admin/parent-codes:
     get:
       summary: Find a student's parent code (for a parent who asks the office)
@@ -6107,13 +6511,16 @@ components:
         behavior: { type: number, minimum: 0, maximum: 10, multipleOf: 0.5 }
     RatingRules:
       type: object
-      required: [alpha, min_ratings, min_groups, top, edit_days]
+      description: The rating's rules as they are now (super admins change them, spec 29.6)
+      required: [alpha, min_ratings, min_groups, top, edit_days, required_per_week, fine_uzs]
       properties:
         alpha: { type: number, description: "The weight of the newest rating in a group's month figure" }
         min_ratings: { type: integer, description: "Ratings in a group in the month for the group to count" }
         min_groups: { type: integer, description: "Groups that count, to have a place on the board" }
         top: { type: integer, description: "Places the board shows" }
-        edit_days: { type: integer, description: "Days after a lesson a teacher may still rate or change it" }
+        edit_days: { type: integer, description: "Days after a lesson's own day that it can still be rated or changed (0: that day only)" }
+        required_per_week: { type: integer, description: "A required group's first lessons of the week that must be rated" }
+        fine_uzs: { type: integer, description: "The fine for a rating that was due and not given" }
     RatingBoardRow:
       type: object
       required: [rank, name, rating, ratings, me]
@@ -6134,18 +6541,20 @@ components:
         qualifies: { type: boolean, description: "Enough ratings for the group to count" }
     MyRating:
       type: object
-      required: [month, months, rules, mine, participants, board, history]
+      required: [month, months, rules, mine, participants, board, history, term_grades]
       properties:
+        term_grades: { type: array, description: "Every official term result (spec 30), newest first", items: { $ref: "#/components/schemas/TermGrade" } }
         month: { type: string, description: "YYYY-MM" }
         months: { type: array, items: { type: string }, description: "The months with ratings, newest first, always with this one and the current one" }
         rules: { $ref: "#/components/schemas/RatingRules" }
         mine:
           type: object
-          required: [rating, rank, eligible, ratings, criteria, groups]
+          required: [rating, rank, eligible, hidden, ratings, criteria, groups]
           properties:
             rating: { type: [number, "null"], description: "The mean of the groups that count (of all of them while none does); null with no ratings" }
-            rank: { type: [integer, "null"], description: "Null until enough groups count" }
+            rank: { type: [integer, "null"], description: "Null until enough groups count, and for a student kept off the board" }
             eligible: { type: boolean }
+            hidden: { type: boolean, description: "An admin keeps this student off the board (29.10)" }
             ratings: { type: integer }
             criteria:
               description: The month's mean of each of the five; null with no ratings
@@ -6173,8 +6582,12 @@ components:
                   comment: { type: string }
     RatingSheet:
       type: object
-      required: [group, date, editable, window, lesson_days, rated_days, students]
+      required: [group, date, lesson, editable, closes_on, required, rules, window, lesson_days, rated_days, students]
       properties:
+        lesson: { type: boolean, description: "The group has a lesson on that day: its schedule, with the admins' changes" }
+        closes_on: { type: string, format: date, description: "The last day the lesson can be rated or changed, until its midnight in school time" }
+        required: { type: boolean, description: "This lesson must be rated: a required group, one of its first lessons of the week (29.7)" }
+        rules: { $ref: "#/components/schemas/RatingRules" }
         group:
           type: object
           required: [id, name]
@@ -6182,15 +6595,15 @@ components:
             id: { type: integer }
             name: { type: string }
         date: { type: string, format: date }
-        editable: { type: boolean }
+        editable: { type: boolean, description: "A lesson day, not in the future and not yet closed" }
         window:
           type: object
-          description: The dates that can be rated now
+          description: The days the sheet lists to look at (the last week)
           required: [from, to]
           properties:
             from: { type: string, format: date }
             to: { type: string, format: date }
-        lesson_days: { type: array, items: { type: string, format: date }, description: "The days in the window the group has a lesson on, by its schedule" }
+        lesson_days: { type: array, items: { type: string, format: date }, description: "The days in the window the group has a lesson on" }
         rated_days:
           type: array
           description: The days of the last five weeks with ratings
@@ -6204,8 +6617,9 @@ components:
           type: array
           items:
             type: object
-            required: [client_id, first_name, last_name, attendance, rating, month]
+            required: [client_id, first_name, last_name, attendance, rating, due, month]
             properties:
+              due: { type: boolean, description: "This student's rating is one of those that must be given" }
               client_id: { type: integer }
               first_name: { type: string }
               last_name: { type: string }
@@ -6228,6 +6642,146 @@ components:
                 properties:
                   rating: { type: [number, "null"] }
                   ratings: { type: integer }
+    TermGrade:
+      type: object
+      description: An official term result of a group (spec 30)
+      required: [group_id, group_name, academic_year, term, score, maximum, percent, awarded_on]
+      properties:
+        group_id: { type: integer }
+        group_name: { type: string }
+        academic_year: { type: string, description: "Like 2026/2027" }
+        term: { type: string, enum: [midterm, final] }
+        score: { type: number }
+        maximum: { type: integer }
+        percent: { type: integer }
+        awarded_on: { type: string, format: date }
+    TermGradeSheet:
+      type: object
+      required: [group, academic_year, term, students]
+      properties:
+        group:
+          type: object
+          required: [id, name]
+          properties:
+            id: { type: integer }
+            name: { type: string }
+        academic_year: { type: string }
+        term: { type: string, enum: [midterm, final] }
+        students:
+          type: array
+          items:
+            type: object
+            required: [client_id, first_name, last_name, score, maximum, awarded_on, updated_by, updated_at]
+            properties:
+              client_id: { type: integer }
+              first_name: { type: string }
+              last_name: { type: string }
+              score: { type: [number, "null"] }
+              maximum: { type: [integer, "null"] }
+              awarded_on: { type: [string, "null"], format: date }
+              updated_by: { type: [string, "null"] }
+              updated_at: { type: [string, "null"], format: date-time }
+    RatingSettings:
+      type: object
+      required: [alpha, min_ratings, min_groups, top, edit_days, required_per_week, fine_uzs, reminder_hour, updated_by, updated_at]
+      properties:
+        alpha: { type: number, exclusiveMinimum: 0, maximum: 1, description: "The weight of the newest rating in a group's month figure" }
+        min_ratings: { type: integer, minimum: 1, maximum: 31 }
+        min_groups: { type: integer, minimum: 1, maximum: 10 }
+        top: { type: integer, minimum: 3, maximum: 200 }
+        edit_days: { type: integer, minimum: 0, maximum: 14 }
+        required_per_week: { type: integer, minimum: 1, maximum: 7 }
+        fine_uzs: { type: integer, minimum: 0 }
+        reminder_hour: { type: integer, minimum: 0, maximum: 23, description: "School time" }
+        updated_by: { type: string }
+        updated_at: { type: string, format: date-time }
+    AdminRatingGroup:
+      type: object
+      required: [id, name, office, required, updated_by, weekdays, teachers, week, exceptions]
+      properties:
+        id: { type: integer }
+        name: { type: string }
+        office: { type: string }
+        required: { type: boolean }
+        updated_by: { type: string, description: "Who switched it last; empty if never" }
+        weekdays: { type: array, items: { type: string, enum: [mon, tue, wed, thu, fri, sat, sun] }, description: "Its schedule's weekdays now" }
+        teachers: { type: array, items: { type: string } }
+        week:
+          type: array
+          description: This week's lessons, after the changes
+          items:
+            type: object
+            required: [date, mandatory]
+            properties:
+              date: { type: string, format: date }
+              mandatory: { type: boolean, description: "One of the first lessons of the week: rated or fined, when the group is required" }
+        exceptions:
+          type: array
+          description: Changes to its lesson days from a week ago on
+          items:
+            type: object
+            required: [date, action, reason, created_by]
+            properties:
+              date: { type: string, format: date }
+              action: { type: string, enum: [cancelled, added] }
+              reason: { type: string }
+              created_by: { type: string }
+    AdminRatingReport:
+      type: object
+      required: [month, fine_uzs, days, teachers, penalties, totals]
+      properties:
+        month: { type: string }
+        fine_uzs: { type: integer, description: "The fine as it is set now" }
+        days:
+          type: array
+          description: Newest first; cancelled lessons are left out
+          items:
+            type: object
+            required: [date, expected, completed, missed]
+            properties:
+              date: { type: string, format: date }
+              expected: { type: integer }
+              completed: { type: integer }
+              missed: { type: integer }
+        teachers:
+          type: array
+          description: The most to pay first. A fine of a lesson with several teachers is split between them.
+          items:
+            type: object
+            required: [teacher_id, name, fines, open, open_uzs]
+            properties:
+              teacher_id: { type: integer }
+              name: { type: string }
+              fines: { type: integer }
+              open: { type: integer, description: "Not waived" }
+              open_uzs: { type: integer }
+        penalties:
+          type: array
+          items:
+            type: object
+            required: [id, date, group_id, group_name, office, student_name, teachers, amount_uzs, status, reviewed_by, reviewed_at, note]
+            properties:
+              id: { type: integer }
+              date: { type: string, format: date }
+              group_id: { type: integer }
+              group_name: { type: string }
+              office: { type: string }
+              student_name: { type: string }
+              teachers: { type: array, items: { type: string } }
+              amount_uzs: { type: integer }
+              status: { type: string, enum: [open, waived] }
+              reviewed_by: { type: [string, "null"] }
+              reviewed_at: { type: [string, "null"], format: date-time }
+              note: { type: string }
+        totals:
+          type: object
+          required: [expected, completed, missed, open_uzs, waived_uzs]
+          properties:
+            expected: { type: integer }
+            completed: { type: integer }
+            missed: { type: integer }
+            open_uzs: { type: integer }
+            waived_uzs: { type: integer }
     Room:
       type: object
       required: [level, items_unlocked, items_total, slots]

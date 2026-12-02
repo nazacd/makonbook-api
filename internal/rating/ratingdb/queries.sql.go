@@ -11,6 +11,317 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const activeTeachers = `-- name: ActiveTeachers :many
+SELECT id FROM teachers WHERE id = ANY ($1::int[]) AND deactivated_at IS NULL ORDER BY id
+`
+
+// The teachers among these who can still sign in.
+func (q *Queries) ActiveTeachers(ctx context.Context, ids []int32) ([]int32, error) {
+	rows, err := q.db.Query(ctx, activeTeachers, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []int32
+	for rows.Next() {
+		var id int32
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const adminDays = `-- name: AdminDays :many
+SELECT o.lesson_date,
+       count(*)::int AS expected,
+       (count(*) FILTER (WHERE EXISTS (SELECT 1 FROM lesson_ratings r WHERE r.group_id = o.group_id AND r.student_client_id = o.student_client_id AND r.lesson_date = o.lesson_date)))::int AS completed,
+       (count(*) FILTER (WHERE EXISTS (SELECT 1 FROM rating_penalties p WHERE p.obligation_id = o.id)))::int AS missed
+FROM rating_obligations o JOIN groups g ON g.id = o.group_id
+WHERE o.lesson_date >= $1::date AND o.lesson_date < $2::date
+  AND ($3::bool OR g.office_id = ANY ($4::int[]))
+  AND NOT EXISTS (SELECT 1 FROM rating_exceptions e WHERE e.group_id = o.group_id AND e.date = o.lesson_date AND e.action = 'cancelled')
+GROUP BY o.lesson_date ORDER BY o.lesson_date DESC
+`
+
+type AdminDaysParams struct {
+	Since      pgtype.Date
+	Until      pgtype.Date
+	AllOffices bool
+	OfficeIds  []int32
+}
+
+type AdminDaysRow struct {
+	LessonDate pgtype.Date
+	Expected   int32
+	Completed  int32
+	Missed     int32
+}
+
+// A month's due ratings by day, in the admin's branches.
+func (q *Queries) AdminDays(ctx context.Context, arg AdminDaysParams) ([]AdminDaysRow, error) {
+	rows, err := q.db.Query(ctx, adminDays,
+		arg.Since,
+		arg.Until,
+		arg.AllOffices,
+		arg.OfficeIds,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []AdminDaysRow
+	for rows.Next() {
+		var i AdminDaysRow
+		if err := rows.Scan(
+			&i.LessonDate,
+			&i.Expected,
+			&i.Completed,
+			&i.Missed,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const adminExceptions = `-- name: AdminExceptions :many
+SELECT e.group_id, e.date, e.action, e.reason, e.created_by
+FROM rating_exceptions e JOIN groups g ON g.id = e.group_id
+WHERE ($1::bool OR g.office_id = ANY ($2::int[])) AND e.date >= $3::date
+ORDER BY e.date
+`
+
+type AdminExceptionsParams struct {
+	AllOffices bool
+	OfficeIds  []int32
+	Since      pgtype.Date
+}
+
+type AdminExceptionsRow struct {
+	GroupID   int32
+	Date      pgtype.Date
+	Action    string
+	Reason    string
+	CreatedBy string
+}
+
+func (q *Queries) AdminExceptions(ctx context.Context, arg AdminExceptionsParams) ([]AdminExceptionsRow, error) {
+	rows, err := q.db.Query(ctx, adminExceptions, arg.AllOffices, arg.OfficeIds, arg.Since)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []AdminExceptionsRow
+	for rows.Next() {
+		var i AdminExceptionsRow
+		if err := rows.Scan(
+			&i.GroupID,
+			&i.Date,
+			&i.Action,
+			&i.Reason,
+			&i.CreatedBy,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const adminGroups = `-- name: AdminGroups :many
+
+SELECT g.id, g.name, COALESCE(o.name, '') AS office, COALESCE(rg.required, false)::bool AS required,
+       COALESCE(rg.updated_by, '') AS updated_by
+FROM groups g
+LEFT JOIN offices o ON o.id = g.office_id
+LEFT JOIN rating_groups rg ON rg.group_id = g.id
+WHERE g.removed_at IS NULL AND ($1::bool OR g.office_id = ANY ($2::int[]))
+  AND EXISTS (SELECT 1 FROM schedule_items s WHERE s.group_id = g.id AND (s.end_date IS NULL OR s.end_date >= $3::date))
+ORDER BY office, g.name, g.id
+`
+
+type AdminGroupsParams struct {
+	AllOffices bool
+	OfficeIds  []int32
+	Today      pgtype.Date
+}
+
+type AdminGroupsRow struct {
+	ID        int32
+	Name      string
+	Office    string
+	Required  bool
+	UpdatedBy string
+}
+
+// For the admins ---------------------------------------------------------------
+// The groups of the admin's branches that have lessons now or later.
+func (q *Queries) AdminGroups(ctx context.Context, arg AdminGroupsParams) ([]AdminGroupsRow, error) {
+	rows, err := q.db.Query(ctx, adminGroups, arg.AllOffices, arg.OfficeIds, arg.Today)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []AdminGroupsRow
+	for rows.Next() {
+		var i AdminGroupsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Name,
+			&i.Office,
+			&i.Required,
+			&i.UpdatedBy,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const adminPenalties = `-- name: AdminPenalties :many
+SELECT p.id, p.amount_uzs, p.status, p.created_at, p.reviewed_by, p.reviewed_at, p.review_note,
+       o.lesson_date, o.group_id, g.name AS group_name, COALESCE(f.name, '') AS office,
+       o.student_client_id, st.first_name, st.last_name, o.teacher_ids
+FROM rating_penalties p
+JOIN rating_obligations o ON o.id = p.obligation_id
+JOIN groups g ON g.id = o.group_id
+LEFT JOIN offices f ON f.id = g.office_id
+JOIN students st ON st.client_id = o.student_client_id
+WHERE o.lesson_date >= $1::date AND o.lesson_date < $2::date
+  AND ($3::bool OR g.office_id = ANY ($4::int[]))
+ORDER BY o.lesson_date DESC, g.name, st.last_name, st.first_name, p.id
+`
+
+type AdminPenaltiesParams struct {
+	Since      pgtype.Date
+	Until      pgtype.Date
+	AllOffices bool
+	OfficeIds  []int32
+}
+
+type AdminPenaltiesRow struct {
+	ID              int64
+	AmountUzs       int32
+	Status          string
+	CreatedAt       pgtype.Timestamptz
+	ReviewedBy      pgtype.Text
+	ReviewedAt      pgtype.Timestamptz
+	ReviewNote      string
+	LessonDate      pgtype.Date
+	GroupID         int32
+	GroupName       string
+	Office          string
+	StudentClientID int32
+	FirstName       string
+	LastName        string
+	TeacherIds      []int32
+}
+
+// A month's fines, in the admin's branches.
+func (q *Queries) AdminPenalties(ctx context.Context, arg AdminPenaltiesParams) ([]AdminPenaltiesRow, error) {
+	rows, err := q.db.Query(ctx, adminPenalties,
+		arg.Since,
+		arg.Until,
+		arg.AllOffices,
+		arg.OfficeIds,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []AdminPenaltiesRow
+	for rows.Next() {
+		var i AdminPenaltiesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.AmountUzs,
+			&i.Status,
+			&i.CreatedAt,
+			&i.ReviewedBy,
+			&i.ReviewedAt,
+			&i.ReviewNote,
+			&i.LessonDate,
+			&i.GroupID,
+			&i.GroupName,
+			&i.Office,
+			&i.StudentClientID,
+			&i.FirstName,
+			&i.LastName,
+			&i.TeacherIds,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const adminSlots = `-- name: AdminSlots :many
+SELECT s.group_id, s.begin_date, s.end_date, s.weekdays, s.teacher_ids
+FROM schedule_items s JOIN groups g ON g.id = s.group_id
+WHERE g.removed_at IS NULL AND ($1::bool OR g.office_id = ANY ($2::int[]))
+  AND (s.end_date IS NULL OR s.end_date >= $3::date)
+`
+
+type AdminSlotsParams struct {
+	AllOffices bool
+	OfficeIds  []int32
+	Today      pgtype.Date
+}
+
+type AdminSlotsRow struct {
+	GroupID    int32
+	BeginDate  pgtype.Date
+	EndDate    pgtype.Date
+	Weekdays   int16
+	TeacherIds []int32
+}
+
+func (q *Queries) AdminSlots(ctx context.Context, arg AdminSlotsParams) ([]AdminSlotsRow, error) {
+	rows, err := q.db.Query(ctx, adminSlots, arg.AllOffices, arg.OfficeIds, arg.Today)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []AdminSlotsRow
+	for rows.Next() {
+		var i AdminSlotsRow
+		if err := rows.Scan(
+			&i.GroupID,
+			&i.BeginDate,
+			&i.EndDate,
+			&i.Weekdays,
+			&i.TeacherIds,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const dayAttendance = `-- name: DayAttendance :many
 SELECT m.student_client_id, m.state
 FROM attendance_sessions s JOIN attendance_marks m ON m.session_id = s.id
@@ -41,6 +352,36 @@ func (q *Queries) DayAttendance(ctx context.Context, arg DayAttendanceParams) ([
 			return nil, err
 		}
 		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const dayObligations = `-- name: DayObligations :many
+SELECT student_client_id FROM rating_obligations WHERE group_id = $1 AND lesson_date = $2
+`
+
+type DayObligationsParams struct {
+	GroupID    int32
+	LessonDate pgtype.Date
+}
+
+// The students a lesson's rating is due for.
+func (q *Queries) DayObligations(ctx context.Context, arg DayObligationsParams) ([]int32, error) {
+	rows, err := q.db.Query(ctx, dayObligations, arg.GroupID, arg.LessonDate)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []int32
+	for rows.Next() {
+		var student_client_id int32
+		if err := rows.Scan(&student_client_id); err != nil {
+			return nil, err
+		}
+		items = append(items, student_client_id)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -105,6 +446,23 @@ func (q *Queries) DayRatings(ctx context.Context, arg DayRatingsParams) ([]DayRa
 	return items, nil
 }
 
+const deleteException = `-- name: DeleteException :execrows
+DELETE FROM rating_exceptions WHERE group_id = $1 AND date = $2
+`
+
+type DeleteExceptionParams struct {
+	GroupID int32
+	Date    pgtype.Date
+}
+
+func (q *Queries) DeleteException(ctx context.Context, arg DeleteExceptionParams) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteException, arg.GroupID, arg.Date)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const deleteRating = `-- name: DeleteRating :execrows
 DELETE FROM lesson_ratings WHERE group_id = $1 AND student_client_id = $2 AND lesson_date = $3
 `
@@ -123,6 +481,154 @@ func (q *Queries) DeleteRating(ctx context.Context, arg DeleteRatingParams) (int
 	return result.RowsAffected(), nil
 }
 
+const deleteTermGrade = `-- name: DeleteTermGrade :exec
+DELETE FROM term_grades WHERE student_client_id = $1 AND group_id = $2 AND academic_year = $3 AND term = $4
+`
+
+type DeleteTermGradeParams struct {
+	StudentClientID int32
+	GroupID         int32
+	AcademicYear    string
+	Term            string
+}
+
+func (q *Queries) DeleteTermGrade(ctx context.Context, arg DeleteTermGradeParams) error {
+	_, err := q.db.Exec(ctx, deleteTermGrade,
+		arg.StudentClientID,
+		arg.GroupID,
+		arg.AcademicYear,
+		arg.Term,
+	)
+	return err
+}
+
+const dueStudents = `-- name: DueStudents :many
+SELECT DISTINCT st.client_id
+FROM enrollments e JOIN students st ON st.client_id = e.student_client_id
+WHERE e.group_id = $1 AND st.deactivated_at IS NULL
+  AND (e.begin_date IS NULL OR e.begin_date < $2::date)
+  AND (e.end_date IS NULL OR e.end_date >= $2::date)
+ORDER BY st.client_id
+`
+
+type DueStudentsParams struct {
+	GroupID int32
+	Day     pgtype.Date
+}
+
+// Who a lesson's rating is due for: enrolled before that day and still in.
+func (q *Queries) DueStudents(ctx context.Context, arg DueStudentsParams) ([]int32, error) {
+	rows, err := q.db.Query(ctx, dueStudents, arg.GroupID, arg.Day)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []int32
+	for rows.Next() {
+		var client_id int32
+		if err := rows.Scan(&client_id); err != nil {
+			return nil, err
+		}
+		items = append(items, client_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const exceptions = `-- name: Exceptions :many
+SELECT date, action, reason, created_by FROM rating_exceptions
+WHERE group_id = $1 AND date >= $2::date AND date <= $3::date ORDER BY date
+`
+
+type ExceptionsParams struct {
+	GroupID int32
+	Since   pgtype.Date
+	Until   pgtype.Date
+}
+
+type ExceptionsRow struct {
+	Date      pgtype.Date
+	Action    string
+	Reason    string
+	CreatedBy string
+}
+
+// Changes to a group's lesson days in a span of dates.
+func (q *Queries) Exceptions(ctx context.Context, arg ExceptionsParams) ([]ExceptionsRow, error) {
+	rows, err := q.db.Query(ctx, exceptions, arg.GroupID, arg.Since, arg.Until)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ExceptionsRow
+	for rows.Next() {
+		var i ExceptionsRow
+		if err := rows.Scan(
+			&i.Date,
+			&i.Action,
+			&i.Reason,
+			&i.CreatedBy,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const findStudents = `-- name: FindStudents :many
+SELECT st.client_id, st.first_name, st.last_name,
+       EXISTS (SELECT 1 FROM rating_hidden h WHERE h.student_client_id = st.client_id)::bool AS hidden
+FROM students st
+WHERE st.deactivated_at IS NULL AND ($1::bool OR st.office_ids && $2::int[])
+  AND (st.first_name || ' ' || st.last_name ILIKE '%' || $3::text || '%' OR st.last_name || ' ' || st.first_name ILIKE '%' || $3::text || '%')
+ORDER BY st.last_name, st.first_name LIMIT 20
+`
+
+type FindStudentsParams struct {
+	AllOffices bool
+	OfficeIds  []int32
+	Q          string
+}
+
+type FindStudentsRow struct {
+	ClientID  int32
+	FirstName string
+	LastName  string
+	Hidden    bool
+}
+
+// Active students of the admin's branches by name, to hide one.
+func (q *Queries) FindStudents(ctx context.Context, arg FindStudentsParams) ([]FindStudentsRow, error) {
+	rows, err := q.db.Query(ctx, findStudents, arg.AllOffices, arg.OfficeIds, arg.Q)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []FindStudentsRow
+	for rows.Next() {
+		var i FindStudentsRow
+		if err := rows.Scan(
+			&i.ClientID,
+			&i.FirstName,
+			&i.LastName,
+			&i.Hidden,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const getGroup = `-- name: GetGroup :one
 SELECT id, name FROM groups WHERE id = $1 AND removed_at IS NULL
 `
@@ -139,6 +645,201 @@ func (q *Queries) GetGroup(ctx context.Context, id int32) (GetGroupRow, error) {
 	return i, err
 }
 
+const groupInScope = `-- name: GroupInScope :one
+SELECT EXISTS (SELECT 1 FROM groups g WHERE g.id = $1 AND g.removed_at IS NULL
+    AND ($2::bool OR g.office_id = ANY ($3::int[])))::bool
+`
+
+type GroupInScopeParams struct {
+	ID         int32
+	AllOffices bool
+	OfficeIds  []int32
+}
+
+// Whether a group is one the admin may change.
+func (q *Queries) GroupInScope(ctx context.Context, arg GroupInScopeParams) (bool, error) {
+	row := q.db.QueryRow(ctx, groupInScope, arg.ID, arg.AllOffices, arg.OfficeIds)
+	var column_1 bool
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
+const groupTermGrades = `-- name: GroupTermGrades :many
+
+SELECT st.client_id, st.first_name, st.last_name, t.score, t.maximum, t.awarded_on, t.updated_by, t.updated_at
+FROM (SELECT DISTINCT e.student_client_id FROM enrollments e
+      WHERE e.group_id = $1 AND (e.begin_date IS NULL OR e.begin_date <= $2::date) AND (e.end_date IS NULL OR e.end_date >= $2::date)) m
+JOIN students st ON st.client_id = m.student_client_id AND st.deactivated_at IS NULL
+LEFT JOIN term_grades t ON t.student_client_id = st.client_id AND t.group_id = $1 AND t.academic_year = $3 AND t.term = $4
+ORDER BY st.last_name, st.first_name, st.client_id
+`
+
+type GroupTermGradesParams struct {
+	GroupID      int32
+	Today        pgtype.Date
+	AcademicYear string
+	Term         string
+}
+
+type GroupTermGradesRow struct {
+	ClientID  int32
+	FirstName string
+	LastName  string
+	Score     pgtype.Float8
+	Maximum   pgtype.Int2
+	AwardedOn pgtype.Date
+	UpdatedBy pgtype.Text
+	UpdatedAt pgtype.Timestamptz
+}
+
+// Term grades (spec 30) --------------------------------------------------------
+// A group's students now, each with the grade of that year and term if entered.
+func (q *Queries) GroupTermGrades(ctx context.Context, arg GroupTermGradesParams) ([]GroupTermGradesRow, error) {
+	rows, err := q.db.Query(ctx, groupTermGrades,
+		arg.GroupID,
+		arg.Today,
+		arg.AcademicYear,
+		arg.Term,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []GroupTermGradesRow
+	for rows.Next() {
+		var i GroupTermGradesRow
+		if err := rows.Scan(
+			&i.ClientID,
+			&i.FirstName,
+			&i.LastName,
+			&i.Score,
+			&i.Maximum,
+			&i.AwardedOn,
+			&i.UpdatedBy,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const hiddenIDs = `-- name: HiddenIDs :many
+SELECT student_client_id FROM rating_hidden
+`
+
+// Students kept off the board.
+func (q *Queries) HiddenIDs(ctx context.Context) ([]int32, error) {
+	rows, err := q.db.Query(ctx, hiddenIDs)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []int32
+	for rows.Next() {
+		var student_client_id int32
+		if err := rows.Scan(&student_client_id); err != nil {
+			return nil, err
+		}
+		items = append(items, student_client_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const hiddenStudents = `-- name: HiddenStudents :many
+SELECT st.client_id, st.first_name, st.last_name, h.hidden_by, h.hidden_at
+FROM rating_hidden h JOIN students st ON st.client_id = h.student_client_id
+WHERE ($1::bool OR st.office_ids && $2::int[])
+ORDER BY st.last_name, st.first_name
+`
+
+type HiddenStudentsParams struct {
+	AllOffices bool
+	OfficeIds  []int32
+}
+
+type HiddenStudentsRow struct {
+	ClientID  int32
+	FirstName string
+	LastName  string
+	HiddenBy  string
+	HiddenAt  pgtype.Timestamptz
+}
+
+// The students kept off the board, in the admin's branches.
+func (q *Queries) HiddenStudents(ctx context.Context, arg HiddenStudentsParams) ([]HiddenStudentsRow, error) {
+	rows, err := q.db.Query(ctx, hiddenStudents, arg.AllOffices, arg.OfficeIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []HiddenStudentsRow
+	for rows.Next() {
+		var i HiddenStudentsRow
+		if err := rows.Scan(
+			&i.ClientID,
+			&i.FirstName,
+			&i.LastName,
+			&i.HiddenBy,
+			&i.HiddenAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const hide = `-- name: Hide :exec
+INSERT INTO rating_hidden (student_client_id, hidden_by) VALUES ($1, $2)
+ON CONFLICT DO NOTHING
+`
+
+type HideParams struct {
+	StudentClientID int32
+	HiddenBy        string
+}
+
+func (q *Queries) Hide(ctx context.Context, arg HideParams) error {
+	_, err := q.db.Exec(ctx, hide, arg.StudentClientID, arg.HiddenBy)
+	return err
+}
+
+const insertDailyReport = `-- name: InsertDailyReport :execrows
+INSERT INTO rating_daily_reports (date, expected, completed, missed) VALUES ($1, $2, $3, $4)
+ON CONFLICT DO NOTHING
+`
+
+type InsertDailyReportParams struct {
+	Date      pgtype.Date
+	Expected  int32
+	Completed int32
+	Missed    int32
+}
+
+func (q *Queries) InsertDailyReport(ctx context.Context, arg InsertDailyReportParams) (int64, error) {
+	result, err := q.db.Exec(ctx, insertDailyReport,
+		arg.Date,
+		arg.Expected,
+		arg.Completed,
+		arg.Missed,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const insertNotification = `-- name: InsertNotification :exec
 INSERT INTO notifications (person_kind, person_id, kind, title, body, link)
 VALUES ('student', $1, 'rating', $2, $3, '/rating')
@@ -153,6 +854,115 @@ type InsertNotificationParams struct {
 func (q *Queries) InsertNotification(ctx context.Context, arg InsertNotificationParams) error {
 	_, err := q.db.Exec(ctx, insertNotification, arg.PersonID, arg.Title, arg.Body)
 	return err
+}
+
+const insertObligations = `-- name: InsertObligations :execrows
+INSERT INTO rating_obligations (group_id, student_client_id, lesson_date, teacher_ids)
+SELECT $1, s, $2, $3::int[] FROM unnest($4::int[]) AS s
+ON CONFLICT DO NOTHING
+`
+
+type InsertObligationsParams struct {
+	GroupID    int32
+	LessonDate pgtype.Date
+	TeacherIds []int32
+	Students   []int32
+}
+
+func (q *Queries) InsertObligations(ctx context.Context, arg InsertObligationsParams) (int64, error) {
+	result, err := q.db.Exec(ctx, insertObligations,
+		arg.GroupID,
+		arg.LessonDate,
+		arg.TeacherIds,
+		arg.Students,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const insertReminder = `-- name: InsertReminder :execrows
+INSERT INTO rating_reminders (teacher_id, date, pending) VALUES ($1, $2, $3)
+ON CONFLICT DO NOTHING
+`
+
+type InsertReminderParams struct {
+	TeacherID int32
+	Date      pgtype.Date
+	Pending   int32
+}
+
+func (q *Queries) InsertReminder(ctx context.Context, arg InsertReminderParams) (int64, error) {
+	result, err := q.db.Exec(ctx, insertReminder, arg.TeacherID, arg.Date, arg.Pending)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const isRequired = `-- name: IsRequired :one
+SELECT COALESCE((SELECT required FROM rating_groups WHERE group_id = $1), false)::bool
+`
+
+func (q *Queries) IsRequired(ctx context.Context, groupID int32) (bool, error) {
+	row := q.db.QueryRow(ctx, isRequired, groupID)
+	var column_1 bool
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
+const notifyTeacher = `-- name: NotifyTeacher :exec
+INSERT INTO notifications (person_kind, person_id, kind, title, body, link)
+VALUES ('teacher', $1, 'rating', $2, $3, '/rating')
+`
+
+type NotifyTeacherParams struct {
+	PersonID int32
+	Title    string
+	Body     string
+}
+
+func (q *Queries) NotifyTeacher(ctx context.Context, arg NotifyTeacherParams) error {
+	_, err := q.db.Exec(ctx, notifyTeacher, arg.PersonID, arg.Title, arg.Body)
+	return err
+}
+
+const pendingToday = `-- name: PendingToday :many
+SELECT t.id AS teacher_id, count(*)::int AS pending
+FROM rating_obligations o
+JOIN teachers t ON t.id = ANY (o.teacher_ids) AND t.deactivated_at IS NULL
+WHERE o.lesson_date = $1::date
+  AND NOT EXISTS (SELECT 1 FROM lesson_ratings r WHERE r.group_id = o.group_id AND r.student_client_id = o.student_client_id AND r.lesson_date = o.lesson_date)
+  AND NOT EXISTS (SELECT 1 FROM rating_exceptions e WHERE e.group_id = o.group_id AND e.date = o.lesson_date AND e.action = 'cancelled')
+  AND NOT EXISTS (SELECT 1 FROM rating_reminders m WHERE m.teacher_id = t.id AND m.date = o.lesson_date)
+GROUP BY t.id ORDER BY t.id
+`
+
+type PendingTodayRow struct {
+	TeacherID int32
+	Pending   int32
+}
+
+// Teachers with ratings still due today and no reminder yet.
+func (q *Queries) PendingToday(ctx context.Context, day pgtype.Date) ([]PendingTodayRow, error) {
+	rows, err := q.db.Query(ctx, pendingToday, day)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []PendingTodayRow
+	for rows.Next() {
+		var i PendingTodayRow
+		if err := rows.Scan(&i.TeacherID, &i.Pending); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const ratedDays = `-- name: RatedDays :many
@@ -191,6 +1001,63 @@ func (q *Queries) RatedDays(ctx context.Context, arg RatedDaysParams) ([]RatedDa
 		return nil, err
 	}
 	return items, nil
+}
+
+const requiredGroups = `-- name: RequiredGroups :many
+SELECT g.id FROM rating_groups rg JOIN groups g ON g.id = rg.group_id
+WHERE rg.required AND g.removed_at IS NULL ORDER BY g.id
+`
+
+// The groups whose lessons must be rated.
+func (q *Queries) RequiredGroups(ctx context.Context) ([]int32, error) {
+	rows, err := q.db.Query(ctx, requiredGroups)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []int32
+	for rows.Next() {
+		var id int32
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const reviewPenalty = `-- name: ReviewPenalty :execrows
+UPDATE rating_penalties p SET status = $1, reviewed_by = $2, reviewed_at = now(), review_note = $3
+FROM rating_obligations o JOIN groups g ON g.id = o.group_id
+WHERE p.id = $4 AND o.id = p.obligation_id AND ($5::bool OR g.office_id = ANY ($6::int[]))
+`
+
+type ReviewPenaltyParams struct {
+	Status     string
+	ReviewedBy pgtype.Text
+	ReviewNote string
+	ID         int64
+	AllOffices bool
+	OfficeIds  []int32
+}
+
+// Waives a fine, or opens it again; only one of the admin's branches.
+func (q *Queries) ReviewPenalty(ctx context.Context, arg ReviewPenaltyParams) (int64, error) {
+	result, err := q.db.Exec(ctx, reviewPenalty,
+		arg.Status,
+		arg.ReviewedBy,
+		arg.ReviewNote,
+		arg.ID,
+		arg.AllOffices,
+		arg.OfficeIds,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const roster = `-- name: Roster :many
@@ -234,17 +1101,153 @@ func (q *Queries) Roster(ctx context.Context, arg RosterParams) ([]RosterRow, er
 	return items, nil
 }
 
+const saveSettings = `-- name: SaveSettings :exec
+UPDATE rating_settings SET alpha = $1, min_ratings = $2, min_groups = $3, top = $4, edit_days = $5,
+    required_per_week = $6, fine_uzs = $7, reminder_hour = $8, updated_by = $9, updated_at = now()
+`
+
+type SaveSettingsParams struct {
+	Alpha           float64
+	MinRatings      int16
+	MinGroups       int16
+	Top             int16
+	EditDays        int16
+	RequiredPerWeek int16
+	FineUzs         int32
+	ReminderHour    int16
+	UpdatedBy       string
+}
+
+func (q *Queries) SaveSettings(ctx context.Context, arg SaveSettingsParams) error {
+	_, err := q.db.Exec(ctx, saveSettings,
+		arg.Alpha,
+		arg.MinRatings,
+		arg.MinGroups,
+		arg.Top,
+		arg.EditDays,
+		arg.RequiredPerWeek,
+		arg.FineUzs,
+		arg.ReminderHour,
+		arg.UpdatedBy,
+	)
+	return err
+}
+
+const setException = `-- name: SetException :exec
+INSERT INTO rating_exceptions (group_id, date, action, reason, created_by) VALUES ($1, $2, $3, $4, $5)
+ON CONFLICT (group_id, date) DO UPDATE SET action = EXCLUDED.action, reason = EXCLUDED.reason, created_by = EXCLUDED.created_by, created_at = now()
+`
+
+type SetExceptionParams struct {
+	GroupID   int32
+	Date      pgtype.Date
+	Action    string
+	Reason    string
+	CreatedBy string
+}
+
+func (q *Queries) SetException(ctx context.Context, arg SetExceptionParams) error {
+	_, err := q.db.Exec(ctx, setException,
+		arg.GroupID,
+		arg.Date,
+		arg.Action,
+		arg.Reason,
+		arg.CreatedBy,
+	)
+	return err
+}
+
+const setRequired = `-- name: SetRequired :exec
+INSERT INTO rating_groups (group_id, required, updated_by) VALUES ($1, $2, $3)
+ON CONFLICT (group_id) DO UPDATE SET required = EXCLUDED.required, updated_by = EXCLUDED.updated_by, updated_at = now()
+`
+
+type SetRequiredParams struct {
+	GroupID   int32
+	Required  bool
+	UpdatedBy string
+}
+
+func (q *Queries) SetRequired(ctx context.Context, arg SetRequiredParams) error {
+	_, err := q.db.Exec(ctx, setRequired, arg.GroupID, arg.Required, arg.UpdatedBy)
+	return err
+}
+
+const settings = `-- name: Settings :one
+
+SELECT alpha, min_ratings, min_groups, top, edit_days, required_per_week, fine_uzs, reminder_hour, updated_by, updated_at
+FROM rating_settings
+`
+
+type SettingsRow struct {
+	Alpha           float64
+	MinRatings      int16
+	MinGroups       int16
+	Top             int16
+	EditDays        int16
+	RequiredPerWeek int16
+	FineUzs         int32
+	ReminderHour    int16
+	UpdatedBy       string
+	UpdatedAt       pgtype.Timestamptz
+}
+
+// Operations (spec 29.6 on) ----------------------------------------------------
+func (q *Queries) Settings(ctx context.Context) (SettingsRow, error) {
+	row := q.db.QueryRow(ctx, settings)
+	var i SettingsRow
+	err := row.Scan(
+		&i.Alpha,
+		&i.MinRatings,
+		&i.MinGroups,
+		&i.Top,
+		&i.EditDays,
+		&i.RequiredPerWeek,
+		&i.FineUzs,
+		&i.ReminderHour,
+		&i.UpdatedBy,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const settleMissed = `-- name: SettleMissed :execrows
+INSERT INTO rating_penalties (obligation_id, amount_uzs)
+SELECT o.id, $1::int FROM rating_obligations o
+WHERE o.lesson_date < $2::date
+  AND NOT EXISTS (SELECT 1 FROM rating_penalties p WHERE p.obligation_id = o.id)
+  AND NOT EXISTS (SELECT 1 FROM rating_exceptions e WHERE e.group_id = o.group_id AND e.date = o.lesson_date AND e.action = 'cancelled')
+  AND NOT EXISTS (SELECT 1 FROM lesson_ratings r WHERE r.group_id = o.group_id AND r.student_client_id = o.student_client_id AND r.lesson_date = o.lesson_date)
+ON CONFLICT DO NOTHING
+`
+
+type SettleMissedParams struct {
+	AmountUzs    int32
+	ClosedBefore pgtype.Date
+}
+
+// Every due rating of a closed lesson that wasn't given becomes a fine, once.
+// A lesson cancelled before then is not billed.
+func (q *Queries) SettleMissed(ctx context.Context, arg SettleMissedParams) (int64, error) {
+	result, err := q.db.Exec(ctx, settleMissed, arg.AmountUzs, arg.ClosedBefore)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const slots = `-- name: Slots :many
-SELECT begin_date, end_date, weekdays FROM schedule_items WHERE group_id = $1
+SELECT begin_date, end_date, weekdays, teacher_ids FROM schedule_items WHERE group_id = $1
 `
 
 type SlotsRow struct {
-	BeginDate pgtype.Date
-	EndDate   pgtype.Date
-	Weekdays  int16
+	BeginDate  pgtype.Date
+	EndDate    pgtype.Date
+	Weekdays   int16
+	TeacherIds []int32
 }
 
-// The group's lesson slots: which weekdays, and between which dates.
+// The group's lesson slots: which weekdays, between which dates, with whom.
 func (q *Queries) Slots(ctx context.Context, groupID int32) ([]SlotsRow, error) {
 	rows, err := q.db.Query(ctx, slots, groupID)
 	if err != nil {
@@ -254,7 +1257,12 @@ func (q *Queries) Slots(ctx context.Context, groupID int32) ([]SlotsRow, error) 
 	var items []SlotsRow
 	for rows.Next() {
 		var i SlotsRow
-		if err := rows.Scan(&i.BeginDate, &i.EndDate, &i.Weekdays); err != nil {
+		if err := rows.Scan(
+			&i.BeginDate,
+			&i.EndDate,
+			&i.Weekdays,
+			&i.TeacherIds,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -393,6 +1401,24 @@ func (q *Queries) StudentHistory(ctx context.Context, arg StudentHistoryParams) 
 	return items, nil
 }
 
+const studentInScope = `-- name: StudentInScope :one
+SELECT EXISTS (SELECT 1 FROM students st WHERE st.client_id = $1
+    AND ($2::bool OR st.office_ids && $3::int[]))::bool
+`
+
+type StudentInScopeParams struct {
+	ID         int32
+	AllOffices bool
+	OfficeIds  []int32
+}
+
+func (q *Queries) StudentInScope(ctx context.Context, arg StudentInScopeParams) (bool, error) {
+	row := q.db.QueryRow(ctx, studentInScope, arg.ID, arg.AllOffices, arg.OfficeIds)
+	var column_1 bool
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const studentMonths = `-- name: StudentMonths :many
 SELECT DISTINCT date_trunc('month', lesson_date)::date AS month FROM lesson_ratings
 WHERE student_client_id = $1 ORDER BY month DESC LIMIT 24
@@ -412,6 +1438,143 @@ func (q *Queries) StudentMonths(ctx context.Context, student int32) ([]pgtype.Da
 			return nil, err
 		}
 		items = append(items, month)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const studentTermGrades = `-- name: StudentTermGrades :many
+SELECT t.group_id, g.name AS group_name, t.academic_year, t.term, t.score, t.maximum, t.awarded_on
+FROM term_grades t JOIN groups g ON g.id = t.group_id
+WHERE t.student_client_id = $1
+ORDER BY t.awarded_on DESC, t.academic_year DESC, t.term, g.name
+`
+
+type StudentTermGradesRow struct {
+	GroupID      int32
+	GroupName    string
+	AcademicYear string
+	Term         string
+	Score        float64
+	Maximum      int16
+	AwardedOn    pgtype.Date
+}
+
+// A student's term grades, newest first.
+func (q *Queries) StudentTermGrades(ctx context.Context, student int32) ([]StudentTermGradesRow, error) {
+	rows, err := q.db.Query(ctx, studentTermGrades, student)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []StudentTermGradesRow
+	for rows.Next() {
+		var i StudentTermGradesRow
+		if err := rows.Scan(
+			&i.GroupID,
+			&i.GroupName,
+			&i.AcademicYear,
+			&i.Term,
+			&i.Score,
+			&i.Maximum,
+			&i.AwardedOn,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const teacherNames = `-- name: TeacherNames :many
+SELECT id, first_name, last_name FROM teachers WHERE id = ANY ($1::int[])
+`
+
+type TeacherNamesRow struct {
+	ID        int32
+	FirstName string
+	LastName  string
+}
+
+func (q *Queries) TeacherNames(ctx context.Context, ids []int32) ([]TeacherNamesRow, error) {
+	rows, err := q.db.Query(ctx, teacherNames, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []TeacherNamesRow
+	for rows.Next() {
+		var i TeacherNamesRow
+		if err := rows.Scan(&i.ID, &i.FirstName, &i.LastName); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const teacherPenalties = `-- name: TeacherPenalties :many
+SELECT p.id, p.amount_uzs, p.status, o.lesson_date, o.group_id, g.name AS group_name, st.first_name, st.last_name,
+       cardinality(o.teacher_ids)::int AS sharers
+FROM rating_penalties p
+JOIN rating_obligations o ON o.id = p.obligation_id
+JOIN groups g ON g.id = o.group_id
+JOIN students st ON st.client_id = o.student_client_id
+WHERE $1::int = ANY (o.teacher_ids) AND o.lesson_date >= $2::date AND o.lesson_date < $3::date
+ORDER BY o.lesson_date DESC, g.name, st.last_name, st.first_name
+`
+
+type TeacherPenaltiesParams struct {
+	TeacherID int32
+	Since     pgtype.Date
+	Until     pgtype.Date
+}
+
+type TeacherPenaltiesRow struct {
+	ID         int64
+	AmountUzs  int32
+	Status     string
+	LessonDate pgtype.Date
+	GroupID    int32
+	GroupName  string
+	FirstName  string
+	LastName   string
+	Sharers    int32
+}
+
+// A teacher's fines in a span, newest first. sharers: how many teachers that
+// lesson had, between whom the fine is split.
+func (q *Queries) TeacherPenalties(ctx context.Context, arg TeacherPenaltiesParams) ([]TeacherPenaltiesRow, error) {
+	rows, err := q.db.Query(ctx, teacherPenalties, arg.TeacherID, arg.Since, arg.Until)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []TeacherPenaltiesRow
+	for rows.Next() {
+		var i TeacherPenaltiesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.AmountUzs,
+			&i.Status,
+			&i.LessonDate,
+			&i.GroupID,
+			&i.GroupName,
+			&i.FirstName,
+			&i.LastName,
+			&i.Sharers,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -440,6 +1603,65 @@ func (q *Queries) TeachesGroup(ctx context.Context, arg TeachesGroupParams) (boo
 	var exists bool
 	err := row.Scan(&exists)
 	return exists, err
+}
+
+const unhide = `-- name: Unhide :exec
+DELETE FROM rating_hidden WHERE student_client_id = $1
+`
+
+func (q *Queries) Unhide(ctx context.Context, studentClientID int32) error {
+	_, err := q.db.Exec(ctx, unhide, studentClientID)
+	return err
+}
+
+const unreportedDays = `-- name: UnreportedDays :many
+SELECT o.lesson_date,
+       count(*)::int AS expected,
+       (count(*) FILTER (WHERE EXISTS (SELECT 1 FROM lesson_ratings r WHERE r.group_id = o.group_id AND r.student_client_id = o.student_client_id AND r.lesson_date = o.lesson_date)))::int AS completed,
+       (count(*) FILTER (WHERE EXISTS (SELECT 1 FROM rating_penalties p WHERE p.obligation_id = o.id)))::int AS missed
+FROM rating_obligations o
+WHERE o.lesson_date < $1::date AND o.lesson_date >= $2::date
+  AND NOT EXISTS (SELECT 1 FROM rating_exceptions e WHERE e.group_id = o.group_id AND e.date = o.lesson_date AND e.action = 'cancelled')
+  AND NOT EXISTS (SELECT 1 FROM rating_daily_reports d WHERE d.date = o.lesson_date)
+GROUP BY o.lesson_date ORDER BY o.lesson_date
+`
+
+type UnreportedDaysParams struct {
+	ClosedBefore pgtype.Date
+	Since        pgtype.Date
+}
+
+type UnreportedDaysRow struct {
+	LessonDate pgtype.Date
+	Expected   int32
+	Completed  int32
+	Missed     int32
+}
+
+// Closed lesson dates the admins haven't had their summary of.
+func (q *Queries) UnreportedDays(ctx context.Context, arg UnreportedDaysParams) ([]UnreportedDaysRow, error) {
+	rows, err := q.db.Query(ctx, unreportedDays, arg.ClosedBefore, arg.Since)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []UnreportedDaysRow
+	for rows.Next() {
+		var i UnreportedDaysRow
+		if err := rows.Scan(
+			&i.LessonDate,
+			&i.Expected,
+			&i.Completed,
+			&i.Missed,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const upsertRating = `-- name: UpsertRating :one
@@ -481,4 +1703,36 @@ func (q *Queries) UpsertRating(ctx context.Context, arg UpsertRatingParams) (boo
 	var created bool
 	err := row.Scan(&created)
 	return created, err
+}
+
+const upsertTermGrade = `-- name: UpsertTermGrade :exec
+INSERT INTO term_grades (student_client_id, group_id, academic_year, term, score, maximum, awarded_on, updated_by)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+ON CONFLICT (student_client_id, group_id, academic_year, term) DO UPDATE
+    SET score = EXCLUDED.score, maximum = EXCLUDED.maximum, awarded_on = EXCLUDED.awarded_on, updated_by = EXCLUDED.updated_by, updated_at = now()
+`
+
+type UpsertTermGradeParams struct {
+	StudentClientID int32
+	GroupID         int32
+	AcademicYear    string
+	Term            string
+	Score           float64
+	Maximum         int16
+	AwardedOn       pgtype.Date
+	UpdatedBy       string
+}
+
+func (q *Queries) UpsertTermGrade(ctx context.Context, arg UpsertTermGradeParams) error {
+	_, err := q.db.Exec(ctx, upsertTermGrade,
+		arg.StudentClientID,
+		arg.GroupID,
+		arg.AcademicYear,
+		arg.Term,
+		arg.Score,
+		arg.Maximum,
+		arg.AwardedOn,
+		arg.UpdatedBy,
+	)
+	return err
 }

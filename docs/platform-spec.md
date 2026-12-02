@@ -70,6 +70,7 @@ enrol).
 | D45 | **Gamification** (section 27): XP is awarded by the server, once per thing done, for everything it already records (answers, tests, assessments, reviews, games, reading, competitions, attendance); levels with titles, a streak of active days, three daily and three weekly quests, thirteen achievements; for every student with a phone, free accounts included; **no XP leaderboard** (ranking stays the teachers' rating, 11.5's board and competitions'). | 2026-11-20. |
 | D46 | **Mako's room** (section 28): the old MakonRoom comes over as the mascot's room. Six slots, one item each, twenty items; a default per slot and the rest unlocked by the figures gamification already has (level, XP, best streak, word reviews, quests done). **Cosmetic only, and nothing is bought**: XP is never spent. The server keeps the layout and accepts only unlocked items; the web draws the room. Earned achievements stand on the room's shelves. No visiting each other's rooms yet (the old friends feature didn't come over). | 2026-11-25. |
 | D47 | **The teachers' rating** (section 29): the old MakonBook's ranking comes over in two parts, and this is the first: teachers rate each lesson on five things, and students get a month's figure and a board. The rules are the old defaults (newest rating weighs 0.4, two ratings for a group to count, two such groups for a place, the top thirty, a week to change a lesson). The board is for enrolled students and teachers, never public, by a first name and an initial. **Operations stay out for now**: confirmed lesson calendars, the nightly deadline, reminders, missed-rating reports and penalties, and the managers' settings. | 2026-12-01. |
+| D48 | **The rating's operations** (29.6 to 29.11), **term grades** (30) and **who uses the platform** (31). The old MakonBook made sure ratings were given: lessons rated on their own day, the week's first three mandatory, an evening reminder, a fine for each one missed, a daily summary and a month's report with an export, and the rules as settings. All of it comes over, with two changes for this platform. **Lesson days are HolliHop's schedule** (which attendance already runs on), not a second calendar entered by hand: admins only cancel a day or add one. **Nothing is due until an admin switches a group on**, so no teacher is fined for a group nobody meant. The fine stays at 5,000 UZS (the owner's decision, 2026-12-02); a fine of a lesson with several teachers is split between them. Admins work in the admin panel. The summary goes to the admins' Telegram chat (the panel has no notifications). The export is CSV, which spreadsheets open. | 2026-12-02. |
 | D44 | **Competitions** (section 26): editors make them in the admin panel from bank topics or reserved questions; strict (one attempt, the server's clock, answers hidden until the end); open to free accounts; prizes only as a line of text for now. | 2026-11-14. |
 | D43 | **The question bank** (section 22.8): every answer to a bank question is kept (`question_answers`) for solved counts and analytics; practice sets as a timed rush or at one's own pace with each question checked; analytics and the bank open to every student with a phone, no paid tier. | 2026-11-13. |
 | D42 | **Vocabulary, social** (section 11.4–11.6): word games (Pairs, Unscramble, Fill the gap) whose results are kept on the server and shown to teachers; a monthly **leaderboard** of everyone (names shortened) for all students, and of their own groups for enrolled students only; **students make decks**, private or shared with everyone, moderated by teachers and by students' reports. | 2026-11-11. |
@@ -525,6 +526,7 @@ the rest of the app stays English.
 ### 12.3 What parents see
 - `GET /v1/parent/child`: the child and their groups, as in `/v1/me` (schedule, rooms, teachers).
 - `GET /v1/parent/attendance`: the table the student sees (`/v1/me/attendance`).
+- `GET /v1/parent/rating?month=`: the child's month of teachers' ratings and their term grades (29.11, 30).
 - The app: the next class, a card per group with its schedule and attendance (one tap: every lesson), the
   child switcher, the language, add or remove a child. A student can still sign in on a parent's phone (a
   shared phone); signed out, the phone goes back to the parent's screens.
@@ -1455,7 +1457,7 @@ accounts included. Teachers have none.
 - Not built: visiting another student's room (the old friends list and friend codes didn't come over), items
   for Mako himself, items given by staff, seasonal items.
 
-## 29. The teachers' rating (built, for the web; D47)
+## 29. The teachers' rating (built, for the web; D47, D48)
 
 What a teacher thinks of a student's lessons, as a number that moves: one signal beside the test scores, not a
 replacement for them. A teacher rates each student after a lesson; from a month of ratings every student has a
@@ -1465,9 +1467,9 @@ figure and, with enough of them, a place on the school's board. It changes no sc
   characters, which the student reads. Its mean is the five's average. Whoever of the group's teachers saves it
   last is its teacher.
 - **Who and when:** a teacher of the group (the same test as assignments, 23), for a student enrolled in it now,
-  on the lesson's day or within **seven days** after; never for a future date. Inside that week it can be changed
-  or taken back; after it, it stands. The sheet lists the days the group's schedule has a lesson on, but any day
-  in the week can be rated (extra lessons happen; confirmed calendars are operations, not built).
+  **on a day the group has a lesson** (29.7) and **on that day itself, until midnight** in school time; never for
+  a future date. Until then it can be changed or taken back; after it, it stands. Super admins can leave lessons
+  open for some days more (`edit_days`, 29.6). 409 `not_lesson_day`, 409 `rating_closed`.
 - **A hint, not a rule:** where the app's attendance (8) was taken for that lesson, the sheet says who was
   present, late or absent, and the web suggests the attendance score from it. The teacher decides.
 - **The month** (school time, by lesson date), computed on read:
@@ -1478,7 +1480,8 @@ figure and, with enough of them, a place on the school's board. It changes no sc
   - with at least **2** groups that count the student has a **place**. The board orders by rating, then by more
     ratings, then by name, and shows the first **30** as a first name and an initial ("Madina K.", a second one
     "Madina K. 2"). Deactivated students aren't on it.
-  These are the old MakonBook's defaults; the API tells them (`rules`), so no client repeats them.
+  These are the old MakonBook's defaults, and settings (29.6); the API tells them (`rules`), so no client
+  repeats them.
 - **Who sees what:** an enrolled student sees their own figure, groups, ratings and comments, and the board;
   teachers see the board and their groups' sheets. Free accounts have no groups and get 403 `enrolled_only`.
   Nobody outside sees anything.
@@ -1490,7 +1493,81 @@ figure and, with enough of them, a place on the school's board. It changes no sc
   their month in the group; `editable`, the `window`, `lesson_days`, `rated_days`), `PUT
   /v1/teacher/groups/{id}/ratings/{date}` with `{ ratings: [{ client_id, the five, comment }] }` (422
   `invalid_rating`, 409 `rating_closed`), `DELETE …/{date}/{client_id}`, `GET /v1/teacher/rating/board?month=`.
-- An account merged into another (21) brings its ratings where the other has none for that group and lesson.
-- Not built (the old "assessment operations"): lesson calendars approved by a manager, the deadline at midnight
-  of the lesson's day, evening reminders to teachers, the daily report of missed ratings and the penalties,
-  term grades, the managers' settings for the rules, hiding a student from the board, and the parents' view.
+- An account merged into another (21) brings its ratings, what was due for it and its term grades, where the
+  other has none for the same lesson (or group, year and term).
+
+### 29.6 The rules as settings
+`rating_settings`, one row; super admins change it in the panel (`GET|PUT /v1/admin/rating/settings`), and every
+answer to students and teachers tells the rules as they are. The newest rating's weight (0.4), ratings for a
+group to count (2), groups for a place (2), the board's length (30), days a lesson stays open after its own
+(**0**), a required group's lessons a week that must be rated (**3**), the fine (**5,000 UZS**), the hour of
+the evening reminder (**21**). A change applies from then on: months are computed with the rules of the moment,
+and a fine keeps the amount it was made with.
+
+### 29.7 Lesson days, and what is due
+- **Lesson days** are the group's schedule from HolliHop (`schedule_items`, what attendance runs on), with the
+  admins' changes over it (`rating_exceptions`): a day **cancelled** (a holiday, the teacher away) or a lesson
+  **added**. Changes are for today and later; a past lesson is dealt with by waiving its fines.
+- **Required groups** (`rating_groups`): nothing is due for a group until an admin of its branch switches it on.
+  A group that isn't on can still be rated, on its lesson days.
+- **What is due** (`rating_obligations`): for a required group, the **first three lessons of each Monday-to-Sunday
+  week** must be rated, for every student **enrolled before that day**. The rows are written on the lesson's own
+  day (by the worker, every ten minutes, and when the teacher opens the sheet) with that lesson's teachers (the
+  schedule's for that weekday; for an added day without one, everyone on the group's schedule), and **never
+  afterwards**: a day the worker didn't run leaves nothing due, so nothing is fined for it.
+- The teacher's sheet says whether the lesson must be rated (`required`), who it is due for (`due`), and when it
+  closes (`closes_on`).
+
+### 29.8 Missed ratings and fines
+- **Settling** (the worker, and `POST /v1/admin/rating/settle`): when a lesson has closed, each rating that was
+  due and not given becomes a fine (`rating_penalties`, the amount of the settings at that moment, `open`), once.
+  A lesson cancelled before then isn't billed.
+- **Review:** an admin of the group's branch waives a fine with a note, or opens it again
+  (`POST /v1/admin/rating/penalties/{id}/review`). Nothing is deleted.
+- **Several teachers:** a lesson with more than one teacher on the schedule is their shared duty: the fine is
+  split between them equally, in the teachers' own lists and in the per-teacher totals.
+- **Teachers see theirs:** `GET /v1/teacher/rating/missed?month=` (each fine with the group, the student, the
+  status and their share; what is still to pay).
+- **The month for admins:** `GET /v1/admin/rating/report?month=&office_id=`: by day what was due, given and
+  missed; by teacher the fines and what is to pay; every fine. `GET /v1/admin/rating/penalties.csv` is the same as
+  a sheet (a line a fine, then a line a teacher).
+
+### 29.9 The reminder and the daily summary
+- **21:00** (school time, a setting): each teacher who still has ratings due today gets one notification (23.5,
+  kind `rating`): how many are missing, and that they close at midnight. Once per teacher and day
+  (`rating_reminders`).
+- **The day after:** once a lesson date has closed and is settled, the admins' Telegram chat gets one message for
+  it: due, given, missed, the fines to review, a link to the panel's report (`rating_daily_reports`, once a date;
+  an outage is caught up for 90 days).
+
+### 29.10 Kept off the board
+An admin can keep a student off the board (`rating_hidden`; `GET /v1/admin/rating/hidden?q=`,
+`PUT /v1/admin/rating/hidden/{client_id}`). The student keeps their figure and their page, with `hidden: true`
+and no rank; the others move up.
+
+### 29.11 Parents
+`GET /v1/parent/rating?month=` (a parent's token, 12): the child's month as the student sees it, with the board
+always empty, and the term grades (30). The phone app's parents' screens show it.
+
+Not built: an XP or other reward for ratings, a public board, and letting a teacher ask for a closed lesson to
+be opened again (an admin waives the fine).
+
+## 30. Term grades (built; D48)
+
+The official mid-term and final results, a record entered by hand and never worked out from practice scores.
+- `term_grades`: one per student, group, academic year (`2026/2027`) and term (`midterm`, `final`): a score out
+  of a maximum (100 unless said otherwise), and the day it was awarded.
+- **Admins** enter them in the panel for a group of their branches: `GET /v1/admin/term-grades?group_id=&year=&term=`
+  (the group's students now, each with the grade if there is one), `PUT /v1/admin/term-grades` (any number of
+  students at once, one maximum and one date; a null score takes a grade away).
+- **Students** see theirs on the Rating page (`term_grades` in `GET /v1/me/rating`), **parents** in
+  `GET /v1/parent/rating`. Teachers don't enter them.
+
+## 31. Who uses the platform (built; D48)
+
+How many different people actually use it, for the admins: nothing about what they do.
+- `activity_days`: one row per person and school day, written the first time a signed-in request of theirs is
+  let in that day (students, teachers; a parent by their child, so a family counts once). No address, no device,
+  no page. Counted from the day this was deployed; earlier days are simply not known.
+- `GET /v1/admin/reports/activity`: today, the last 15 days, the last 30, the month before this one, and each of
+  the last 30 days by kind. The whole school; every admin sees it.

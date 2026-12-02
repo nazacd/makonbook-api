@@ -16,6 +16,7 @@ const (
 	CodeEnrolledOnly  = "enrolled_only"
 	CodeInvalidRating = "invalid_rating"
 	CodeRatingClosed  = "rating_closed"
+	CodeNotLessonDay  = "not_lesson_day"
 	CodeInvalidDate   = "invalid_date"
 )
 
@@ -35,6 +36,7 @@ func NewHandler(svc *Service, location *time.Location, require, requireContent f
 func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/me/rating", h.requireContent(h.mine))
 	mux.HandleFunc("GET /v1/teacher/rating/board", h.require(h.teacher(h.board)))
+	mux.HandleFunc("GET /v1/teacher/rating/missed", h.require(h.teacher(h.missed)))
 	mux.HandleFunc("GET /v1/teacher/groups/{id}/ratings", h.require(h.teacher(h.sheet)))
 	mux.HandleFunc("PUT /v1/teacher/groups/{id}/ratings/{date}", h.require(h.teacher(h.save)))
 	mux.HandleFunc("DELETE /v1/teacher/groups/{id}/ratings/{date}/{client_id}", h.require(h.teacher(h.remove)))
@@ -112,6 +114,36 @@ func (h *Handler) board(w http.ResponseWriter, r *http.Request, _ int32) {
 		h.fail(w, r, "rating board", err)
 		return
 	}
+	httpx.WriteJSON(w, r, http.StatusOK, out)
+}
+
+func (h *Handler) missed(w http.ResponseWriter, r *http.Request, teacher int32) {
+	month, ok := h.monthOf(w, r)
+	if !ok {
+		return
+	}
+	out, err := h.svc.Missed(r.Context(), teacher, month)
+	if err != nil {
+		h.fail(w, r, "missed ratings", err)
+		return
+	}
+	httpx.WriteJSON(w, r, http.StatusOK, out)
+}
+
+// ForParent answers a child's month for the parents' API (spec 12): the
+// student's own view without the board.
+func (h *Handler) ForParent(w http.ResponseWriter, r *http.Request, student int32) {
+	month, ok := h.monthOf(w, r)
+	if !ok {
+		return
+	}
+	out, err := h.svc.Mine(r.Context(), student, month, h.today())
+	if err != nil {
+		h.fail(w, r, "a child's rating", err)
+		return
+	}
+	// A parent sees their child, not the other children.
+	out.Board = []BoardRow{}
 	httpx.WriteJSON(w, r, http.StatusOK, out)
 }
 
@@ -198,7 +230,9 @@ func (h *Handler) fail(w http.ResponseWriter, r *http.Request, what string, err 
 	case errors.Is(err, ErrForbidden):
 		httpx.WriteError(w, r, http.StatusForbidden, httpx.CodeForbidden, "not your group")
 	case errors.Is(err, ErrClosed):
-		httpx.WriteError(w, r, http.StatusConflict, CodeRatingClosed, "a lesson can be rated on its day and for a week after")
+		httpx.WriteError(w, r, http.StatusConflict, CodeRatingClosed, "this lesson's time to be rated is over, or hasn't come")
+	case errors.Is(err, ErrNotLesson):
+		httpx.WriteError(w, r, http.StatusConflict, CodeNotLessonDay, "the group has no lesson on that day")
 	default:
 		slog.ErrorContext(r.Context(), what, "error", err)
 		httpx.WriteError(w, r, http.StatusInternalServerError, httpx.CodeInternal, "something went wrong")

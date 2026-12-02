@@ -317,6 +317,18 @@ UPDATE lesson_ratings AS r SET student_client_id = @to_id::int
 WHERE r.student_client_id = @from_id::int
   AND NOT EXISTS (SELECT 1 FROM lesson_ratings t WHERE t.student_client_id = @to_id::int AND t.group_id = r.group_id AND t.lesson_date = r.lesson_date);
 
+-- What was due for them (29.7) and their term grades (30) come along where the
+-- other has none for the same lesson, or the same group, year and term.
+-- name: MoveStudentObligations :exec
+UPDATE rating_obligations AS o SET student_client_id = @to_id::int
+WHERE o.student_client_id = @from_id::int
+  AND NOT EXISTS (SELECT 1 FROM rating_obligations t WHERE t.student_client_id = @to_id::int AND t.group_id = o.group_id AND t.lesson_date = o.lesson_date);
+
+-- name: MoveStudentTermGrades :exec
+UPDATE term_grades AS t SET student_client_id = @to_id::int
+WHERE t.student_client_id = @from_id::int
+  AND NOT EXISTS (SELECT 1 FROM term_grades x WHERE x.student_client_id = @to_id::int AND x.group_id = t.group_id AND x.academic_year = t.academic_year AND x.term = t.term);
+
 -- Rows a teacher can't take: removed with the student.
 -- name: DeleteStudentAttempts :exec
 DELETE FROM practice_attempts WHERE student_client_id = @client_id;

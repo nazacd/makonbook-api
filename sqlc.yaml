@@ -146,3 +146,11 @@ sql:
         package: ratingdb
         out: internal/rating/ratingdb
         sql_package: pgx/v5
+  - engine: postgresql
+    schema: db/migrations
+    queries: internal/activity/queries.sql
+    gen:
+      go:
+        package: activitydb
+        out: internal/activity/activitydb
+        sql_package: pgx/v5
