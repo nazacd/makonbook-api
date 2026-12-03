@@ -10,6 +10,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/nazacd/makonbook-api/internal/activity"
 	"github.com/nazacd/makonbook-api/internal/admin"
 	"github.com/nazacd/makonbook-api/internal/assignments"
 	"github.com/nazacd/makonbook-api/internal/attendance"
@@ -27,6 +28,7 @@ import (
 	"github.com/nazacd/makonbook-api/internal/platform/render"
 	"github.com/nazacd/makonbook-api/internal/platform/sms"
 	"github.com/nazacd/makonbook-api/internal/practice"
+	"github.com/nazacd/makonbook-api/internal/rating"
 	"github.com/nazacd/makonbook-api/internal/roadmap"
 	"github.com/nazacd/makonbook-api/internal/system"
 	"github.com/nazacd/makonbook-api/internal/system/systemdb"
@@ -110,12 +112,15 @@ func Handler(d Deps) http.Handler {
 		signIn.WebOrigin = d.Telegram.WebOrigin
 	}
 	system.NewHandler(systemdb.New(d.Pool), d.Pool).WithSignIn(signIn).Register(mux)
-	authHandler := auth.NewHandler(authSvc, d.Location, d.TrustProxy)
+	seen := activity.NewRecorder(d.Pool, d.Location) // who used the platform today (spec 31)
+	authHandler := auth.NewHandler(authSvc, d.Location, d.TrustProxy).WithActivity(seen.Seen)
 	authHandler.Register(mux)
 	lessonsSvc := lessons.NewService(d.Pool, d.Location)
 	lessons.NewHandler(lessonsSvc, d.Location, authHandler.Require).Register(mux)
 	xpSvc := gamification.NewService(d.Pool, d.Location, d.Log)
 	gamification.NewHandler(xpSvc, authHandler.RequireContent).Register(mux)
+	ratingHandler := rating.NewHandler(rating.NewService(d.Pool), d.Location, authHandler.Require, authHandler.RequireContent)
+	ratingHandler.Register(mux)
 	attendanceSvc := attendance.NewService(d.Pool, lessonsSvc).WithXP(xpSvc.Hook())
 	attendance.NewHandler(attendanceSvc, d.Location, authHandler.Require).Register(mux)
 	notifier := d.Notifier
@@ -127,7 +132,7 @@ func Handler(d Deps) http.Handler {
 		adminURL = "https://" + d.AdminHost
 	}
 	parentsSvc := parents.NewService(d.Pool, directory, attendanceSvc, notifier, adminURL)
-	parents.NewHandler(parentsSvc, d.Location, authHandler.Require, d.TrustProxy, d.Log).Register(mux)
+	parents.NewHandler(parentsSvc, d.Location, authHandler.Require, d.TrustProxy, d.Log).WithActivity(seen.Seen).WithRating(ratingHandler.ForParent).Register(mux)
 	var logos universities.Store // the uploads bucket, where the import put the logos
 	if d.Uploads != nil {
 		logos = d.Uploads
@@ -155,6 +160,8 @@ func Handler(d Deps) http.Handler {
 	}
 	adminHandler := admin.NewHandler(admin.NewService(d.Pool, d.HolliHop), panel, d.TrustProxy, d.SecureCookies)
 	adminHandler.Register(mux)
+	ratingHandler.RegisterAdmin(mux, adminHandler.Require, adminHandler.RequireSuper)
+	seen.RegisterAdmin(mux, adminHandler.Require)
 	competitions.NewHandler(roadmapSvc, authHandler.Require, authHandler.RequireContent, adminHandler.RequireEditor).Register(mux)
 
 	var root http.Handler = mux

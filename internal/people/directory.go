@@ -200,6 +200,15 @@ func MergeSelfStudent(ctx context.Context, db peopledb.DBTX, from, toStudent int
 			func(ctx context.Context) error {
 				return q.MoveStudentRoom(ctx, peopledb.MoveStudentRoomParams{ToID: toStudent, FromID: from})
 			},
+			func(ctx context.Context) error {
+				return q.MoveStudentRatings(ctx, peopledb.MoveStudentRatingsParams{ToID: toStudent, FromID: from})
+			},
+			func(ctx context.Context) error {
+				return q.MoveStudentObligations(ctx, peopledb.MoveStudentObligationsParams{ToID: toStudent, FromID: from})
+			},
+			func(ctx context.Context) error {
+				return q.MoveStudentTermGrades(ctx, peopledb.MoveStudentTermGradesParams{ToID: toStudent, FromID: from})
+			},
 		} {
 			if err := move(ctx); err != nil {
 				return fmt.Errorf("merge %d into %d: %w", from, toStudent, err)

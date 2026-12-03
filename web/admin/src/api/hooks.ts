@@ -572,3 +572,222 @@ export function useReservable(f: {
     placeholderData: keepPreviousData,
   });
 }
+
+// The teachers' rating for admins (spec 29.6 on), term grades (30) and who
+// uses the platform (31).
+
+export type RatingSettings = Schemas["RatingSettings"];
+export type RatingGroup = Schemas["AdminRatingGroup"];
+export type RatingReport = Schemas["AdminRatingReport"];
+export type RatingPenalty = RatingReport["penalties"][number];
+export type TermGradeSheet = Schemas["TermGradeSheet"];
+
+export function useRatingSettings() {
+  return useQuery({
+    queryKey: ["rating", "settings"],
+    queryFn: () => call(api.GET("/v1/admin/rating/settings")),
+  });
+}
+
+export function useSaveRatingSettings() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: RatingSettings) =>
+      call(
+        api.PUT("/v1/admin/rating/settings", {
+          params: { header: CSRF },
+          body,
+        }),
+      ),
+    onSuccess: (saved) => {
+      qc.setQueryData(["rating", "settings"], saved);
+      void qc.invalidateQueries({ queryKey: ["rating"] });
+    },
+  });
+}
+
+export function useRatingGroups(officeId: number | undefined) {
+  return useQuery({
+    queryKey: ["rating", "groups", officeId],
+    queryFn: () =>
+      call(
+        api.GET("/v1/admin/rating/groups", {
+          params: { query: { office_id: officeId } },
+        }),
+      ),
+    placeholderData: keepPreviousData,
+  });
+}
+
+export function useSetRatingRequired() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ ids, required }: { ids: number[]; required: boolean }) =>
+      Promise.all(
+        ids.map((id) =>
+          call(
+            api.PUT("/v1/admin/rating/groups/{id}", {
+              params: { header: CSRF, path: { id } },
+              body: { required },
+            }),
+          ),
+        ),
+      ),
+    onSettled: () => qc.invalidateQueries({ queryKey: ["rating", "groups"] }),
+  });
+}
+
+export function useSetRatingException() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({
+      id,
+      date,
+      action,
+      reason,
+    }: {
+      id: number;
+      date: string;
+      action: "cancelled" | "added";
+      reason: string;
+    }) =>
+      call(
+        api.PUT("/v1/admin/rating/groups/{id}/exceptions/{date}", {
+          params: { header: CSRF, path: { id, date } },
+          body: { action, reason },
+        }),
+      ),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["rating", "groups"] }),
+  });
+}
+
+export function useDeleteRatingException() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, date }: { id: number; date: string }) =>
+      call(
+        api.DELETE("/v1/admin/rating/groups/{id}/exceptions/{date}", {
+          params: { header: CSRF, path: { id, date } },
+        }),
+      ),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["rating", "groups"] }),
+  });
+}
+
+export function useRatingReport(month: string, officeId: number | undefined) {
+  return useQuery({
+    queryKey: ["rating", "report", month, officeId],
+    queryFn: () =>
+      call(
+        api.GET("/v1/admin/rating/report", {
+          params: { query: { month, office_id: officeId } },
+        }),
+      ),
+    placeholderData: keepPreviousData,
+  });
+}
+
+export function useReviewPenalty() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({
+      id,
+      status,
+      note,
+    }: {
+      id: number;
+      status: "open" | "waived";
+      note: string;
+    }) =>
+      call(
+        api.POST("/v1/admin/rating/penalties/{id}/review", {
+          params: { header: CSRF, path: { id } },
+          body: { status, note },
+        }),
+      ),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["rating", "report"] }),
+  });
+}
+
+export function useSettleRatings() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () =>
+      call(api.POST("/v1/admin/rating/settle", { params: { header: CSRF } })),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["rating", "report"] }),
+  });
+}
+
+export function useRatingHidden(q: string) {
+  return useQuery({
+    queryKey: ["rating", "hidden", q],
+    queryFn: () =>
+      call(
+        api.GET("/v1/admin/rating/hidden", {
+          params: { query: q ? { q } : {} },
+        }),
+      ),
+    placeholderData: keepPreviousData,
+  });
+}
+
+export function useSetRatingHidden() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ clientId, hidden }: { clientId: number; hidden: boolean }) =>
+      call(
+        api.PUT("/v1/admin/rating/hidden/{client_id}", {
+          params: { header: CSRF, path: { client_id: clientId } },
+          body: { hidden },
+        }),
+      ),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["rating", "hidden"] }),
+  });
+}
+
+export function useTermGrades(
+  groupId: number | undefined,
+  year: string,
+  term: "midterm" | "final",
+) {
+  return useQuery({
+    queryKey: ["term-grades", groupId, year, term],
+    enabled: groupId !== undefined,
+    queryFn: () =>
+      call(
+        api.GET("/v1/admin/term-grades", {
+          params: { query: { group_id: groupId!, year, term } },
+        }),
+      ),
+  });
+}
+
+export function useSaveTermGrades() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: {
+      group_id: number;
+      academic_year: string;
+      term: "midterm" | "final";
+      maximum: number;
+      awarded_on: string;
+      grades: { client_id: number; score: number | null }[];
+    }) =>
+      call(
+        api.PUT("/v1/admin/term-grades", { params: { header: CSRF }, body }),
+      ),
+    onSuccess: (sheet, body) =>
+      qc.setQueryData(
+        ["term-grades", body.group_id, body.academic_year, body.term],
+        sheet,
+      ),
+  });
+}
+
+export function useActivityReport() {
+  return useQuery({
+    queryKey: ["activity"],
+    queryFn: () => call(api.GET("/v1/admin/reports/activity")),
+    refetchInterval: 60_000,
+  });
+}

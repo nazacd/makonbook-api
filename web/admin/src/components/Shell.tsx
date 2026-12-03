@@ -1,14 +1,19 @@
 import {
+  Activity,
   BookOpenCheck,
   CalendarCheck,
+  CalendarRange,
   CircleAlert,
   Flag,
+  GraduationCap,
   ListChecks,
   LogOut,
   Moon,
   PenLine,
+  ReceiptText,
   Send,
   ShieldCheck,
+  SlidersHorizontal,
   Sun,
   Users,
   Trophy,
@@ -83,9 +88,25 @@ export function Shell() {
               <Item to="/issues" icon={CircleAlert}>
                 HolliHop issues
               </Item>
+              <div className="nav-label">Rating</div>
+              <Item to="/rating/calendars" icon={CalendarRange}>
+                Lesson calendars
+              </Item>
+              <Item to="/rating/missed" icon={ReceiptText}>
+                Missed ratings
+              </Item>
+              <Item to="/term-grades" icon={GraduationCap}>
+                Term grades
+              </Item>
+              <Item to="/rating/settings" icon={SlidersHorizontal}>
+                Rating rules
+              </Item>
               <div className="nav-label">People</div>
               <Item to="/parents" icon={Users}>
                 Parents
+              </Item>
+              <Item to="/activity" icon={Activity}>
+                Who uses it
               </Item>
             </>
           )}

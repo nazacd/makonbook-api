@@ -793,6 +793,24 @@ func (q *Queries) MoveStudentNotifications(ctx context.Context, arg MoveStudentN
 	return err
 }
 
+const moveStudentObligations = `-- name: MoveStudentObligations :exec
+UPDATE rating_obligations AS o SET student_client_id = $1::int
+WHERE o.student_client_id = $2::int
+  AND NOT EXISTS (SELECT 1 FROM rating_obligations t WHERE t.student_client_id = $1::int AND t.group_id = o.group_id AND t.lesson_date = o.lesson_date)
+`
+
+type MoveStudentObligationsParams struct {
+	ToID   int32
+	FromID int32
+}
+
+// What was due for them (29.7) and their term grades (30) come along where the
+// other has none for the same lesson, or the same group, year and term.
+func (q *Queries) MoveStudentObligations(ctx context.Context, arg MoveStudentObligationsParams) error {
+	_, err := q.db.Exec(ctx, moveStudentObligations, arg.ToID, arg.FromID)
+	return err
+}
+
 const moveStudentOnboarding = `-- name: MoveStudentOnboarding :exec
 UPDATE onboarding AS o SET student_client_id = $1::int
 WHERE o.student_client_id = $2::int
@@ -836,6 +854,24 @@ type MoveStudentQuestsParams struct {
 
 func (q *Queries) MoveStudentQuests(ctx context.Context, arg MoveStudentQuestsParams) error {
 	_, err := q.db.Exec(ctx, moveStudentQuests, arg.ToID, arg.FromID)
+	return err
+}
+
+const moveStudentRatings = `-- name: MoveStudentRatings :exec
+UPDATE lesson_ratings AS r SET student_client_id = $1::int
+WHERE r.student_client_id = $2::int
+  AND NOT EXISTS (SELECT 1 FROM lesson_ratings t WHERE t.student_client_id = $1::int AND t.group_id = r.group_id AND t.lesson_date = r.lesson_date)
+`
+
+type MoveStudentRatingsParams struct {
+	ToID   int32
+	FromID int32
+}
+
+// The teachers' ratings (spec 29) come along where the other has none for
+// that group and lesson.
+func (q *Queries) MoveStudentRatings(ctx context.Context, arg MoveStudentRatingsParams) error {
+	_, err := q.db.Exec(ctx, moveStudentRatings, arg.ToID, arg.FromID)
 	return err
 }
 
@@ -913,6 +949,22 @@ type MoveStudentSavedUniversitiesParams struct {
 
 func (q *Queries) MoveStudentSavedUniversities(ctx context.Context, arg MoveStudentSavedUniversitiesParams) error {
 	_, err := q.db.Exec(ctx, moveStudentSavedUniversities, arg.ToID, arg.FromID)
+	return err
+}
+
+const moveStudentTermGrades = `-- name: MoveStudentTermGrades :exec
+UPDATE term_grades AS t SET student_client_id = $1::int
+WHERE t.student_client_id = $2::int
+  AND NOT EXISTS (SELECT 1 FROM term_grades x WHERE x.student_client_id = $1::int AND x.group_id = t.group_id AND x.academic_year = t.academic_year AND x.term = t.term)
+`
+
+type MoveStudentTermGradesParams struct {
+	ToID   int32
+	FromID int32
+}
+
+func (q *Queries) MoveStudentTermGrades(ctx context.Context, arg MoveStudentTermGradesParams) error {
+	_, err := q.db.Exec(ctx, moveStudentTermGrades, arg.ToID, arg.FromID)
 	return err
 }
 

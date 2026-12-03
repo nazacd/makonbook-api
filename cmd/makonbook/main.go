@@ -53,6 +53,7 @@ import (
 	"github.com/nazacd/makonbook-api/internal/platform/render"
 	"github.com/nazacd/makonbook-api/internal/platform/sms"
 	"github.com/nazacd/makonbook-api/internal/practice"
+	"github.com/nazacd/makonbook-api/internal/rating"
 	"github.com/nazacd/makonbook-api/internal/roadmap"
 	hhsync "github.com/nazacd/makonbook-api/internal/sync"
 )
@@ -347,6 +348,19 @@ func worker(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 			}
 		}
 	}()
+	// The rating's day (spec 29.7 on): what is due today, the fines for lessons
+	// that closed, the admins' summary and the teachers' evening reminder.
+	{
+		var notifier alert.Notifier = alert.Log{Logger: log}
+		if cfg.TelegramBotToken != "" {
+			notifier = alert.NewTelegram(cfg.TelegramBotToken, cfg.TelegramAlertChatID)
+		}
+		adminURL := ""
+		if cfg.AdminHost != "" {
+			adminURL = "https://" + cfg.AdminHost
+		}
+		go rating.NewService(pool).OpsLoop(ctx, 10*time.Minute, cfg.Location, notifier, adminURL, log)
+	}
 	// Old sign-up codes and tickets go (spec 21).
 	go func() {
 		for {

@@ -42,6 +42,11 @@ type Handler struct {
 	byDevice   *ratelimit.Limiter
 	log        *slog.Logger
 
+	// seen is told that a child's parent used the app (spec 31).
+	seen func(ctx context.Context, kind string, id int32)
+	// rating answers a child's month of teachers' ratings (spec 29.11).
+	rating func(w http.ResponseWriter, r *http.Request, student int32)
+
 	mu        gosync.Mutex
 	wrongHour time.Time      // the hour wrong codes are counted in
 	wrong     map[string]int // wrong codes per network this hour
@@ -57,7 +62,26 @@ func NewHandler(svc *Service, location *time.Location, requireMe func(http.Handl
 	}
 }
 
+// WithActivity has every request of a parent's session noted for the daily
+// count of people who use the platform, by the child.
+func (h *Handler) WithActivity(seen func(ctx context.Context, kind string, id int32)) *Handler {
+	h.seen = seen
+	return h
+}
+
+// WithRating adds GET /v1/parent/rating: the child's month as the student
+// sees it, without the board.
+func (h *Handler) WithRating(rating func(w http.ResponseWriter, r *http.Request, student int32)) *Handler {
+	h.rating = rating
+	return h
+}
+
 func (h *Handler) Register(mux *http.ServeMux) {
+	if h.rating != nil {
+		mux.HandleFunc("GET /v1/parent/rating", h.require(func(w http.ResponseWriter, r *http.Request, sess Session) {
+			h.rating(w, r, sess.Student)
+		}))
+	}
 	mux.HandleFunc("POST /v1/parent/login", h.login)
 	mux.HandleFunc("POST /v1/parent/logout", h.require(h.logout))
 	mux.HandleFunc("GET /v1/parent/child", h.require(h.child))
@@ -79,6 +103,9 @@ func (h *Handler) require(next func(http.ResponseWriter, *http.Request, Session)
 		if err != nil {
 			h.internal(w, r, "authenticate", err)
 			return
+		}
+		if h.seen != nil {
+			h.seen(r.Context(), "parent", sess.Student)
 		}
 		next(w, r, sess)
 	}

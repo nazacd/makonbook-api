@@ -38,6 +38,15 @@ type Handler struct {
 	limiter    *ratelimit.Limiter
 	trustProxy bool
 	location   *time.Location // school time zone, for "today"
+	// seen is told who used the platform (spec 31), once a request is let in.
+	seen func(ctx context.Context, kind string, id int32)
+}
+
+// WithActivity has every signed-in request noted for the daily count of
+// people who use the platform.
+func (h *Handler) WithActivity(seen func(ctx context.Context, kind string, id int32)) *Handler {
+	h.seen = seen
+	return h
 }
 
 // NewHandler serves the auth endpoints. trustProxy says the API runs behind a
@@ -98,6 +107,9 @@ func (h *Handler) authenticate(next http.HandlerFunc, allowDefault bool) http.Ha
 		if p.MustChangePassword && !allowDefault {
 			httpx.WriteError(w, r, http.StatusForbidden, CodePasswordChangeRequired, "choose your own password first")
 			return
+		}
+		if h.seen != nil {
+			h.seen(r.Context(), p.Kind, p.ID)
 		}
 		next(w, r.WithContext(context.WithValue(r.Context(), ctxKey{}, p)))
 	}
