@@ -409,6 +409,13 @@ section (College Board uses IRT; we can't reproduce it exactly).
   newest first, 200 at most, with the student and the test's title) and resolves or reopens one
   (`PUT /v1/admin/practice/reports/{id} {status}`; resolving keeps who resolved it first); the panel has no page
   for them yet. No Telegram message: there is no editors' chat (the review bot's group is the teachers' vote).
+  **From a set too** (2026-12, migration 00054): the same report from a set of bank questions (a practice
+  set, homework, a level check, a competition), `POST /v1/me/assessments/{id}/reports` with `question_id`
+  in place of the test and place. The set must be the student's (`404 not_found` otherwise) and the question
+  one of its questions (`422 invalid_report`). Stored in the same table with `set_kind` (the set's kind) and
+  no test, version, module or place; the subject is the question's. The report outlives its set (a discarded
+  practice set is deleted). In the admins' list both kinds come together: a report from a set has `test`,
+  `version`, `module` and `position` null and `set_kind` set, and opens the same question in the editor.
 - **Goals** (`student_goals`, one row per student), for the dashboard: a Math and a Reading and Writing target
   (200–800, steps of 10) and the exam date, each optional. `GET /v1/me/goals` (all null until set, with
   `target_total` when both targets are set); `PUT /v1/me/goals {target_math, target_rw, exam_date}` replaces
@@ -763,6 +770,7 @@ GET  /v1/me/parked                     the student's parked questions ("Ask late
 PUT|DELETE /v1/me/parked/{id}          park or change one (idempotent by client UUID); remove one
 GET  /v1/teacher/groups/{id}/parked    a group's students' parked questions
 POST /v1/practice/reports              "Report an issue" on a question; idempotent by client UUID
+POST /v1/me/assessments/{id}/reports   the same from a set of bank questions (9.6)
 GET|PUT /v1/me/goals                   the student's SAT targets and exam date (9.6)
 
 # roadmaps (22)

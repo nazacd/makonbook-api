@@ -48,6 +48,7 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("DELETE /v1/me/parked/{id}", h.require(h.student(h.deleteParked)))
 	mux.HandleFunc("GET /v1/teacher/groups/{id}/parked", h.require(h.groupParked))
 	mux.HandleFunc("POST /v1/practice/reports", h.require(h.student(h.sendReport)))
+	mux.HandleFunc("POST /v1/me/assessments/{id}/reports", h.require(h.student(h.sendSetReport)))
 	mux.HandleFunc("GET /v1/me/goals", h.require(h.student(h.myGoals)))
 	mux.HandleFunc("PUT /v1/me/goals", h.require(h.student(h.setGoals)))
 }
@@ -244,6 +245,29 @@ func (h *Handler) sendReport(w http.ResponseWriter, r *http.Request, student int
 		httpx.WriteError(w, r, http.StatusConflict, CodeReportTaken, err.Error())
 	case err != nil:
 		h.internal(w, r, "send report", err)
+	case created:
+		httpx.WriteJSON(w, r, http.StatusCreated, map[string]string{"id": id})
+	default: // sent before
+		httpx.WriteJSON(w, r, http.StatusOK, map[string]string{"id": id})
+	}
+}
+
+func (h *Handler) sendSetReport(w http.ResponseWriter, r *http.Request, student int32) {
+	var in SetReportInput
+	if !httpx.DecodeJSON(w, r, &in) {
+		return
+	}
+	id, created, err := h.svc.SendSetReport(r.Context(), student, r.PathValue("id"), in)
+	var bad *ReportError
+	switch {
+	case errors.Is(err, ErrNotFound):
+		httpx.WriteError(w, r, http.StatusNotFound, httpx.CodeNotFound, "no such set")
+	case errors.As(err, &bad):
+		httpx.WriteError(w, r, http.StatusUnprocessableEntity, CodeInvalidReport, bad.Reason)
+	case errors.Is(err, ErrReportTaken):
+		httpx.WriteError(w, r, http.StatusConflict, CodeReportTaken, err.Error())
+	case err != nil:
+		h.internal(w, r, "send set report", err)
 	case created:
 		httpx.WriteJSON(w, r, http.StatusCreated, map[string]string{"id": id})
 	default: // sent before
