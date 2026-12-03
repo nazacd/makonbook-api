@@ -42,6 +42,14 @@ type AppSetting struct {
 	UpdatedAt pgtype.Timestamptz
 }
 
+type AppleLink struct {
+	Sub        string
+	PersonKind string
+	PersonID   int32
+	Email      pgtype.Text
+	CreatedAt  pgtype.Timestamptz
+}
+
 type Assignment struct {
 	ID            pgtype.UUID
 	GroupID       int32
