@@ -279,6 +279,11 @@ export interface paths {
          *     Google sends the browser back to `/v1/auth/google/callback` on the
          *     web's origin (`WEB_ORIGIN`), which redirects to the web's
          *     `/auth/google` page.
+         *
+         *     The phone app opens this address in the phone's browser, on the web's
+         *     origin (`web_origin` in `/v1/app/config`: the cookie must be set where
+         *     the callback is read), with `return=app`; the callback then ends in a
+         *     link into the app instead.
          */
         get: operations["googleStart"];
         put?: never;
@@ -304,6 +309,13 @@ export interface paths {
          *     the ticket is single-use and good for 10 minutes, for
          *     `/v1/auth/google/ticket` — or `#error=google_denied` (cancelled at
          *     Google) or `#error=google_failed` (anything else).
+         *
+         *     Started with `return=app`: instead of the redirect, a small page
+         *     (`200`, HTML, not cached) that opens
+         *     `makonbookmobile://auth/google?ticket=<ticket>` (or `?error=…`, the
+         *     same two codes) by itself and offers it as a button, since browsers
+         *     don't always follow a redirect into another app. The ticket is traded
+         *     the same way.
          */
         get: operations["googleCallback"];
         put?: never;
@@ -332,6 +344,37 @@ export interface paths {
          *     accounts.
          */
         post: operations["googleTicket"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/auth/apple": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Sign in with Apple (the phone app on iPhones)
+         * @description No browser and no ticket: iOS shows Apple's own sheet and gives the
+         *     app an identity token (a JWT signed by Apple), sent here as it is.
+         *     Checked: Apple's signature (its published keys), issuer
+         *     `https://appleid.apple.com`, audience (the app's bundle id,
+         *     `APPLE_CLIENT_ID`), expiry. Then it always signs in: the Apple account
+         *     linked to someone active; else whoever active has its (verified)
+         *     email, with Apple linked to them; else a new registered student with
+         *     no phone (the names sent here, the email if Apple shared one, Apple
+         *     linked). Apple gives the names to the app only the first time, and
+         *     never in the token, so the app passes them on; without them the name
+         *     comes from the email, or is "Student". The email may be Apple's
+         *     private relay address.
+         */
+        post: operations["appleSignIn"];
         delete?: never;
         options?: never;
         head?: never;
@@ -378,6 +421,13 @@ export interface paths {
          *     single-use ticket for 5 minutes. Then redirects to
          *     `WEB_ORIGIN/auth/telegram?ticket=<ticket>&purpose=signin|verify&return=<path>`,
          *     or `?error=telegram_denied` (declined) / `?error=telegram_failed`.
+         *
+         *     Started with `return: "app"`: instead of the redirect, a small page
+         *     (`200`, HTML, not cached) that opens the phone app by itself and
+         *     offers the link as a button: `makonbookmobile://auth/telegram?ticket=<ticket>`
+         *     for `signin`, `makonbookmobile://phone?ticket=<ticket>` for `verify`,
+         *     or the same with `?error=…` (the same two codes). The tickets are
+         *     traded the same way.
          */
         get: operations["telegramCallback"];
         put?: never;
@@ -576,7 +626,19 @@ export interface paths {
         get: operations["getMe"];
         put?: never;
         post?: never;
-        delete?: never;
+        /**
+         * Delete your own account, for good
+         * @description For an account the person made themselves (`status: registered`),
+         *     with or without a phone or a password of their own. Removes every way
+         *     in (password, email, the Google, Apple and Telegram links, the photo,
+         *     every session) and everything the student did (attempts, reviews,
+         *     games, decks, goals, roadmaps, XP…). There is no way back; the email,
+         *     number and linked accounts are free for a new account afterwards.
+         *     SAT MAKON's own students and teachers (`status: enrolled`, teachers)
+         *     get `403 school_account`: they are in the school's records and only
+         *     the office removes them.
+         */
+        delete: operations["deleteMe"];
         options?: never;
         head?: never;
         patch?: never;
@@ -3878,6 +3940,13 @@ export interface components {
             };
             /** @description The dream university (spec 24.3): a listed university's id; left out or null keeps the one already chosen */
             university_id?: string | null;
+            /** @description Where the phone app's quick check put them (spec 22.3): the level of a subject they have no score for */
+            placement?: {
+                /** @enum {string} */
+                math?: "foundation" | "pre-sat" | "advanced";
+                /** @enum {string} */
+                english?: "foundation" | "pre-sat" | "advanced";
+            };
         };
         Onboarding: components["schemas"]["OnboardingInput"] & {
             /** Format: date-time */
@@ -5238,6 +5307,16 @@ export interface components {
             google?: boolean;
             /** @description Telegram sign-in is available */
             telegram?: boolean;
+            /** @description Sign in with Apple is available (the phone app shows it on iPhones) */
+            apple?: boolean;
+            /**
+             * @description The web app's origin (`https://sat.makonbook.uz`), where Google's
+             *     and Telegram's callbacks live; empty when neither is configured.
+             *     The phone app opens `{web_origin}/v1/auth/google/start?return=app`
+             *     there, because that start sets a cookie its callback must read.
+             * @example https://sat.makonbook.uz
+             */
+            web_origin?: string;
             min_app_version: {
                 /** @example 1.0.0 */
                 android: string;
@@ -5251,7 +5330,7 @@ export interface components {
                  * @description Stable machine-readable code.
                  * @enum {string}
                  */
-                code: "not_found" | "internal" | "unavailable" | "bad_request" | "unauthorized" | "forbidden" | "rate_limited" | "invalid_credentials" | "account_locked" | "password_change_required" | "wrong_password" | "weak_password" | "invalid_username" | "username_taken" | "attendance_disabled" | "too_early" | "lesson_over" | "session_closed" | "invalid_code" | "code_expired" | "not_in_roster" | "device_already_used" | "marked_absent" | "edit_window_closed" | "not_admin" | "set_by_admin" | "super_admin_protected" | "fired" | "version_conflict" | "invalid_question" | "invalid_attempt" | "attempt_id_taken" | "invalid_reviews" | "invalid_parent_code" | "invalid_report" | "test_not_found" | "invalid_parked" | "report_id_taken" | "invalid_goals" | "sms_unavailable" | "invalid_phone" | "too_many_tries" | "invalid_ticket" | "invalid_profile" | "no_account" | "google_taken" | "invalid_email" | "email_taken" | "email_unavailable" | "telegram_unavailable" | "telegram_no_phone" | "phone_already_set" | "phone_required" | "photo_too_large" | "invalid_photo" | "google_unavailable" | "enrolled_only" | "invalid_onboarding" | "not_needed" | "lesson_locked" | "no_questions" | "finished" | "invalid_answers" | "invalid_assessment" | "invalid_assignment" | "assignment_closed" | "not_open" | "not_an_assessment" | "has_work" | "invalid_page" | "invalid_games" | "invalid_deck" | "too_many_decks" | "deck_too_small" | "own_deck" | "invalid_practice" | "practice_open" | "already_checked" | "not_mergeable" | "competition_locked" | "invalid_competition" | "time_up" | "already_attempted" | "not_live" | "not_checkable";
+                code: "not_found" | "internal" | "unavailable" | "bad_request" | "unauthorized" | "forbidden" | "rate_limited" | "invalid_credentials" | "account_locked" | "password_change_required" | "wrong_password" | "weak_password" | "invalid_username" | "username_taken" | "attendance_disabled" | "too_early" | "lesson_over" | "session_closed" | "invalid_code" | "code_expired" | "not_in_roster" | "device_already_used" | "marked_absent" | "edit_window_closed" | "not_admin" | "set_by_admin" | "super_admin_protected" | "fired" | "version_conflict" | "invalid_question" | "invalid_attempt" | "attempt_id_taken" | "invalid_reviews" | "invalid_parent_code" | "invalid_report" | "test_not_found" | "invalid_parked" | "report_id_taken" | "invalid_goals" | "sms_unavailable" | "invalid_phone" | "too_many_tries" | "invalid_ticket" | "invalid_profile" | "no_account" | "google_taken" | "invalid_email" | "email_taken" | "email_unavailable" | "telegram_unavailable" | "telegram_no_phone" | "phone_already_set" | "phone_required" | "photo_too_large" | "invalid_photo" | "google_unavailable" | "apple_unavailable" | "school_account" | "enrolled_only" | "invalid_onboarding" | "not_needed" | "lesson_locked" | "no_questions" | "finished" | "invalid_answers" | "invalid_assessment" | "invalid_assignment" | "assignment_closed" | "not_open" | "not_an_assessment" | "has_work" | "invalid_page" | "invalid_games" | "invalid_deck" | "too_many_decks" | "deck_too_small" | "own_deck" | "invalid_practice" | "practice_open" | "already_checked" | "not_mergeable" | "competition_locked" | "invalid_competition" | "time_up" | "already_attempted" | "not_live" | "not_checkable";
                 /** @description Human-readable explanation; may change. */
                 message: string;
                 /** @description For a rejected form (`invalid_question`): what is wrong, per field (e.g. `stem`, `choices.B`). */
@@ -5917,7 +5996,10 @@ export interface operations {
     googleStart: {
         parameters: {
             query?: {
-                /** @description A path on the web's origin to go back to afterwards (anything else becomes `/`) */
+                /**
+                 * @description A path on the web's origin to go back to afterwards, or `app`:
+                 *     back into the phone app. Anything else becomes `/`.
+                 */
                 return?: string;
             };
             header?: never;
@@ -5957,6 +6039,15 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description Started with `return=app`: a page that opens the phone app */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/html": string;
+                };
+            };
             /** @description To the web's /auth/google page */
             302: {
                 headers: {
@@ -6012,6 +6103,57 @@ export interface operations {
             };
         };
     };
+    appleSignIn: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @description Apple's identity token (`identityToken` of the credential) */
+                    identity_token: string;
+                    /** @description The given name Apple handed the app, if it did */
+                    first_name?: string;
+                    /** @description The family name Apple handed the app, if it did */
+                    last_name?: string;
+                    device_id?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Signed in */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LoginResponse"];
+                };
+            };
+            400: components["responses"]["Error"];
+            /** @description `invalid_ticket`: the token didn't check out (forged, expired, for another app) */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description `apple_unavailable`: Sign in with Apple isn't configured */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
     telegramStart: {
         parameters: {
             query?: never;
@@ -6025,7 +6167,7 @@ export interface operations {
                     /** @enum {string} */
                     purpose: "signin" | "verify";
                     /**
-                     * @description A path on the web's origin to go back to (anything else becomes `/`)
+                     * @description A path on the web's origin to go back to, or `app`: back into the phone app (anything else becomes `/`)
                      * @example /practice
                      */
                     return?: string;
@@ -6080,6 +6222,15 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description Started with `return: "app"`: a page that opens the phone app */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/html": string;
+                };
+            };
             /** @description To the web's /auth/telegram page */
             302: {
                 headers: {
@@ -6501,6 +6652,34 @@ export interface operations {
                 };
             };
             401: components["responses"]["Error"];
+        };
+    };
+    deleteMe: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted; the token no longer works */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Error"];
+            /** @description `school_account`: the account is SAT MAKON's, ask the office */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
         };
     };
     getTeacherLessons: {

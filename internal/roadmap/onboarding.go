@@ -38,6 +38,10 @@ type Onboarding struct {
 	// UniversityID is the dream university (spec 24.3); left out or null
 	// keeps the one already chosen.
 	UniversityID *string `json:"university_id,omitempty"`
+	// Placement is where the app's quick check (ten questions, before there
+	// is an account) put them, per subject. It gives the level of a subject
+	// they have no score for; a score always wins.
+	Placement *Placement `json:"placement,omitempty"`
 	// UpdatedAt is when they were last sent (only in answers read back).
 	UpdatedAt *time.Time `json:"updated_at,omitempty"`
 }
@@ -47,6 +51,12 @@ type Scores struct {
 	Total *int `json:"total,omitempty"`
 	Math  *int `json:"math,omitempty"`
 	RW    *int `json:"rw,omitempty"`
+}
+
+// Placement is a quick check's level per subject; an empty one says nothing.
+type Placement struct {
+	Math    string `json:"math,omitempty"`
+	English string `json:"english,omitempty"`
 }
 
 // Schedule is when the student can study.
@@ -145,6 +155,16 @@ func (o *Onboarding) check() error {
 	if !slices.Contains([]int{15, 30, 45, 60}, o.Schedule.Minutes) {
 		return &OnboardingError{"schedule.minutes must be 15, 30, 45 or 60"}
 	}
+	if p := o.Placement; p != nil {
+		for _, l := range []string{p.Math, p.English} {
+			if l != "" && !slices.Contains(Levels, l) {
+				return &OnboardingError{"placement levels must be foundation, pre-sat or advanced"}
+			}
+		}
+		if p.Math == "" && p.English == "" {
+			o.Placement = nil
+		}
+	}
 	o.UpdatedAt = nil
 	return nil
 }
@@ -163,7 +183,8 @@ func LevelFor(score *int) string {
 }
 
 // courses are the roadmaps the answers give: one per subject in focus, at
-// the level of that section's current score (a total counts half for each).
+// the level of that section's current score (a total counts half for each);
+// with no score for it, at the level the quick check placed them, if it did.
 func (o *Onboarding) courses() []string {
 	var math, rw *int
 	if c := o.Current; c != nil {
@@ -174,12 +195,22 @@ func (o *Onboarding) courses() []string {
 			math, rw = c.Math, c.RW
 		}
 	}
+	level := func(score *int, placed string) string {
+		if score == nil && placed != "" {
+			return placed
+		}
+		return LevelFor(score)
+	}
+	var placed Placement
+	if o.Placement != nil {
+		placed = *o.Placement
+	}
 	var out []string
 	if o.Focus == "math" || o.Focus == "both" {
-		out = append(out, "math-"+LevelFor(math))
+		out = append(out, "math-"+level(math, placed.Math))
 	}
 	if o.Focus == "english" || o.Focus == "both" {
-		out = append(out, "english-"+LevelFor(rw))
+		out = append(out, "english-"+level(rw, placed.English))
 	}
 	return out
 }

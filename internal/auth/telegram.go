@@ -105,7 +105,8 @@ type TelegramAccount struct {
 
 // TelegramStart begins Telegram's flow: the address to send the browser to.
 // verify needs the signed-in person (pr), whom the flow is tied to. The state
-// and the PKCE verifier stay on the server for 10 minutes.
+// and the PKCE verifier stay on the server for 10 minutes. returnPath is a
+// path on the web's origin, or ReturnApp for the phone app (appreturn.go).
 func (s *Service) TelegramStart(ctx context.Context, purpose string, pr *Principal, returnPath string) (string, error) {
 	t := s.telegram
 	if t == nil {
@@ -121,7 +122,7 @@ func (s *Service) TelegramStart(ctx context.Context, purpose string, pr *Princip
 	}
 	now := s.now()
 	p := authdb.InsertOAuthStateParams{StateHash: hashToken(state), Purpose: purpose, Verifier: verifier,
-		ReturnPath: safeReturn(returnPath), CreatedAt: timestamp(now), ExpiresAt: timestamp(now.Add(telegramStateTTL))}
+		ReturnPath: returnTarget(returnPath), CreatedAt: timestamp(now), ExpiresAt: timestamp(now.Add(telegramStateTTL))}
 	if purpose == TelegramVerify {
 		p.PersonKind = pgtype.Text{String: pr.Kind, Valid: true}
 		p.PersonID = pgtype.Int4{Int32: pr.ID, Valid: true}
@@ -144,10 +145,18 @@ func (s *Service) TelegramStart(ctx context.Context, purpose string, pr *Princip
 
 // TelegramCallback finishes the round trip at Telegram and answers where to
 // send the browser: the web's /auth/telegram with ?ticket=…&purpose=…&return=…
-// or ?error=…; reason explains a failure, for the log.
+// or ?error=…, or, when the phone app started it, the app's link with
+// ?ticket=… or ?error=… (appreturn.go: its sign-in screen, or its phone
+// screen for verify); reason explains a failure, for the log.
 func (s *Service) TelegramCallback(ctx context.Context, query url.Values) (location string, reason error) {
 	t := s.telegram
+	// Who started it is in the stored state: until that is read (and when
+	// there is none), a failure goes to the web's page.
+	appScreen := ""
 	fail := func(code string, err error) (string, error) {
+		if appScreen != "" {
+			return appLink(appScreen, "error", code), err
+		}
 		return t.WebOrigin + telegramWebPath + "?error=" + code, err
 	}
 	now := s.now()
@@ -157,6 +166,12 @@ func (s *Service) TelegramCallback(ctx context.Context, query url.Values) (locat
 	}
 	if err != nil {
 		return fail(TelegramFailed, err)
+	}
+	if st.ReturnPath == ReturnApp {
+		appScreen = appTelegramScreen
+		if st.Purpose == TelegramVerify {
+			appScreen = appPhoneScreen
+		}
 	}
 	if e := query.Get("error"); e != "" {
 		if e == "access_denied" {
@@ -179,6 +194,9 @@ func (s *Service) TelegramCallback(ctx context.Context, query url.Values) (locat
 	ticket, err := s.newTicket(ctx, s.q, td, telegramTicketTTL)
 	if err != nil {
 		return fail(TelegramFailed, err)
+	}
+	if appScreen != "" {
+		return appLink(appScreen, "ticket", ticket), nil
 	}
 	q := url.Values{"ticket": {ticket}, "purpose": {st.Purpose}, "return": {st.ReturnPath}}
 	return t.WebOrigin + telegramWebPath + "?" + q.Encode(), nil

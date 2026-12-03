@@ -11,6 +11,24 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const appleLinkBySub = `-- name: AppleLinkBySub :one
+
+SELECT person_kind, person_id FROM apple_links WHERE sub = $1
+`
+
+type AppleLinkBySubRow struct {
+	PersonKind string
+	PersonID   int32
+}
+
+// Apple (spec 21.9)  ---------------------------------------------------------------
+func (q *Queries) AppleLinkBySub(ctx context.Context, sub string) (AppleLinkBySubRow, error) {
+	row := q.db.QueryRow(ctx, appleLinkBySub, sub)
+	var i AppleLinkBySubRow
+	err := row.Scan(&i.PersonKind, &i.PersonID)
+	return i, err
+}
+
 const choosePhoto = `-- name: ChoosePhoto :exec
 INSERT INTO credentials (person_kind, person_id, photo_id, photo_chosen)
 VALUES ($1, $2, $3, true)
@@ -97,6 +115,15 @@ func (q *Queries) CreateSession(ctx context.Context, arg CreateSessionParams) (C
 	return i, err
 }
 
+const deleteAppleLink = `-- name: DeleteAppleLink :exec
+DELETE FROM apple_links WHERE sub = $1
+`
+
+func (q *Queries) DeleteAppleLink(ctx context.Context, sub string) error {
+	_, err := q.db.Exec(ctx, deleteAppleLink, sub)
+	return err
+}
+
 const deleteCredential = `-- name: DeleteCredential :exec
 DELETE FROM credentials WHERE person_kind = $1 AND person_id = $2
 `
@@ -166,6 +193,34 @@ func (q *Queries) DeleteOldTickets(ctx context.Context, before pgtype.Timestampt
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const deletePersonApple = `-- name: DeletePersonApple :exec
+DELETE FROM apple_links WHERE person_kind = $1 AND person_id = $2
+`
+
+type DeletePersonAppleParams struct {
+	PersonKind string
+	PersonID   int32
+}
+
+func (q *Queries) DeletePersonApple(ctx context.Context, arg DeletePersonAppleParams) error {
+	_, err := q.db.Exec(ctx, deletePersonApple, arg.PersonKind, arg.PersonID)
+	return err
+}
+
+const deletePersonGoogle = `-- name: DeletePersonGoogle :exec
+DELETE FROM google_links WHERE person_kind = $1 AND person_id = $2
+`
+
+type DeletePersonGoogleParams struct {
+	PersonKind string
+	PersonID   int32
+}
+
+func (q *Queries) DeletePersonGoogle(ctx context.Context, arg DeletePersonGoogleParams) error {
+	_, err := q.db.Exec(ctx, deletePersonGoogle, arg.PersonKind, arg.PersonID)
+	return err
 }
 
 const deletePersonTelegram = `-- name: DeletePersonTelegram :exec
@@ -403,6 +458,28 @@ func (q *Queries) HasTelegramLink(ctx context.Context, arg HasTelegramLinkParams
 	var exists bool
 	err := row.Scan(&exists)
 	return exists, err
+}
+
+const insertAppleLink = `-- name: InsertAppleLink :exec
+INSERT INTO apple_links (sub, person_kind, person_id, email)
+VALUES ($1, $2, $3, $4)
+`
+
+type InsertAppleLinkParams struct {
+	Sub        string
+	PersonKind string
+	PersonID   int32
+	Email      pgtype.Text
+}
+
+func (q *Queries) InsertAppleLink(ctx context.Context, arg InsertAppleLinkParams) error {
+	_, err := q.db.Exec(ctx, insertAppleLink,
+		arg.Sub,
+		arg.PersonKind,
+		arg.PersonID,
+		arg.Email,
+	)
+	return err
 }
 
 const insertEmailCode = `-- name: InsertEmailCode :exec
@@ -693,6 +770,28 @@ func (q *Queries) LockPhone(ctx context.Context, phone string) error {
 	return err
 }
 
+const moveAppleLinks = `-- name: MoveAppleLinks :exec
+UPDATE apple_links SET person_kind = $1, person_id = $2
+WHERE person_kind = $3 AND person_id = $4
+`
+
+type MoveAppleLinksParams struct {
+	ToKind   string
+	ToID     int32
+	FromKind string
+	FromID   int32
+}
+
+func (q *Queries) MoveAppleLinks(ctx context.Context, arg MoveAppleLinksParams) error {
+	_, err := q.db.Exec(ctx, moveAppleLinks,
+		arg.ToKind,
+		arg.ToID,
+		arg.FromKind,
+		arg.FromID,
+	)
+	return err
+}
+
 const moveGoogleLinks = `-- name: MoveGoogleLinks :exec
 
 UPDATE google_links SET person_kind = $1, person_id = $2
@@ -714,6 +813,21 @@ func (q *Queries) MoveGoogleLinks(ctx context.Context, arg MoveGoogleLinksParams
 		arg.FromKind,
 		arg.FromID,
 	)
+	return err
+}
+
+const moveStudentApple = `-- name: MoveStudentApple :exec
+UPDATE apple_links SET person_id = $1
+WHERE person_kind = 'student' AND person_id = $2
+`
+
+type MoveStudentAppleParams struct {
+	ToID   int32
+	FromID int32
+}
+
+func (q *Queries) MoveStudentApple(ctx context.Context, arg MoveStudentAppleParams) error {
+	_, err := q.db.Exec(ctx, moveStudentApple, arg.ToID, arg.FromID)
 	return err
 }
 

@@ -35,6 +35,11 @@ type SignIn struct {
 	Email    bool // sign-up can start with an email code
 	Google   bool // Google sign-in
 	Telegram bool // Telegram sign-in
+	Apple    bool // Sign in with Apple (the phone app on iPhones)
+	// WebOrigin is the web app's origin, where Google's and Telegram's
+	// sign-in come back ("" when neither is on). The phone app starts
+	// Google's sign-in there, since its state is a cookie of that origin.
+	WebOrigin string
 }
 
 func NewHandler(store Store, db Pinger) *Handler {
@@ -88,6 +93,10 @@ type AppConfig struct {
 	Email    bool `json:"email"`
 	Google   bool `json:"google"`
 	Telegram bool `json:"telegram"`
+	Apple    bool `json:"apple"`
+	// WebOrigin: the web app's origin ("" when neither Google nor Telegram
+	// is on). The phone app opens Google's sign-in on it.
+	WebOrigin string `json:"web_origin"`
 }
 
 func (h *Handler) appConfig(w http.ResponseWriter, r *http.Request) {
@@ -98,7 +107,8 @@ func (h *Handler) appConfig(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	cfg := AppConfig{Signup: h.signIn.Signup, Reset: h.signIn.Reset, Email: h.signIn.Email, Google: h.signIn.Google, Telegram: h.signIn.Telegram}
+	cfg := AppConfig{Signup: h.signIn.Signup, Reset: h.signIn.Reset, Email: h.signIn.Email, Google: h.signIn.Google, Telegram: h.signIn.Telegram,
+		Apple: h.signIn.Apple, WebOrigin: h.signIn.WebOrigin}
 	if err := json.Unmarshal(raw, &cfg.MinAppVersion); err != nil {
 		httpx.Logger(r.Context()).Error("decode min_app_version", slog.Any("err", err))
 		httpx.WriteError(w, r, http.StatusInternalServerError, httpx.CodeInternal, "internal error")

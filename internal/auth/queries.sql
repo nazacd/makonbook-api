@@ -97,6 +97,10 @@ WHERE person_kind = 'student' AND person_id = @from_id;
 UPDATE google_links SET person_id = @to_id
 WHERE person_kind = 'student' AND person_id = @from_id;
 
+-- name: MoveStudentApple :exec
+UPDATE apple_links SET person_id = @to_id
+WHERE person_kind = 'student' AND person_id = @from_id;
+
 -- Accounts (spec 21) ------------------------------------------------------------
 -- Times come from the service's clock (@now), so tests can move it.
 
@@ -180,6 +184,24 @@ VALUES (@sub, @person_kind, @person_id, @email);
 
 -- name: SetGoogleEmail :exec
 UPDATE google_links SET email = @email WHERE sub = @sub AND email <> @email;
+
+-- name: DeletePersonGoogle :exec
+DELETE FROM google_links WHERE person_kind = @person_kind AND person_id = @person_id;
+
+-- Apple (spec 21.9)  ---------------------------------------------------------------
+
+-- name: AppleLinkBySub :one
+SELECT person_kind, person_id FROM apple_links WHERE sub = @sub;
+
+-- name: DeleteAppleLink :exec
+DELETE FROM apple_links WHERE sub = @sub;
+
+-- name: InsertAppleLink :exec
+INSERT INTO apple_links (sub, person_kind, person_id, email)
+VALUES (@sub, @person_kind, @person_id, @email);
+
+-- name: DeletePersonApple :exec
+DELETE FROM apple_links WHERE person_kind = @person_kind AND person_id = @person_id;
 
 -- Emails ------------------------------------------------------------------------
 
@@ -290,6 +312,10 @@ ON CONFLICT (person_kind, person_id) DO UPDATE SET photo_id = EXCLUDED.photo_id;
 
 -- name: MoveGoogleLinks :exec
 UPDATE google_links SET person_kind = @to_kind, person_id = @to_id
+WHERE person_kind = @from_kind AND person_id = @from_id;
+
+-- name: MoveAppleLinks :exec
+UPDATE apple_links SET person_kind = @to_kind, person_id = @to_id
 WHERE person_kind = @from_kind AND person_id = @from_id;
 
 -- name: MoveTelegramLink :exec

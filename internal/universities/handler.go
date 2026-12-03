@@ -23,8 +23,10 @@ func NewHandler(svc *Service, require func(http.HandlerFunc) http.HandlerFunc) *
 }
 
 func (h *Handler) Register(mux *http.ServeMux) {
-	mux.HandleFunc("GET /v1/universities", h.require(h.list))
-	mux.HandleFunc("GET /v1/universities/{id}", h.require(h.get))
+	// The list and a university's page need no sign-in: the apps ask for a
+	// dream university before there is an account (spec 24.3).
+	mux.HandleFunc("GET /v1/universities", h.list)
+	mux.HandleFunc("GET /v1/universities/{id}", h.get)
 	mux.HandleFunc("GET /v1/universities/{id}/logo", h.logo)
 	mux.HandleFunc("GET /v1/me/universities", h.require(h.student(h.saved)))
 	mux.HandleFunc("PUT /v1/me/universities/{id}", h.require(h.student(h.save(true))))
@@ -70,7 +72,7 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
 	}
 	etag := `"` + l.Version + `"`
 	w.Header().Set("ETag", etag)
-	w.Header().Set("Cache-Control", "private, no-cache")
+	w.Header().Set("Cache-Control", "no-cache")
 	if r.Header.Get("If-None-Match") == etag {
 		w.WriteHeader(http.StatusNotModified)
 		return

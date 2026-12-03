@@ -134,6 +134,9 @@ func mergeInto(ctx context.Context, q *authdb.Queries, tx pgx.Tx, u, o people.Pe
 	if err := q.MoveGoogleLinks(ctx, authdb.MoveGoogleLinksParams{FromKind: u.Kind, FromID: u.ID, ToKind: o.Kind, ToID: o.ID}); err != nil {
 		return fmt.Errorf("merge: google: %w", err)
 	}
+	if err := q.MoveAppleLinks(ctx, authdb.MoveAppleLinksParams{FromKind: u.Kind, FromID: u.ID, ToKind: o.Kind, ToID: o.ID}); err != nil {
+		return fmt.Errorf("merge: apple: %w", err)
+	}
 	uc, err := q.GetCredential(ctx, authdb.GetCredentialParams{PersonKind: u.Kind, PersonID: u.ID})
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return fmt.Errorf("merge: credential: %w", err)

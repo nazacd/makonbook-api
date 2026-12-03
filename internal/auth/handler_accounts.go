@@ -36,6 +36,8 @@ const (
 	CodePhoneRequired       = "phone_required"
 	CodePhotoTooLarge       = "photo_too_large"
 	CodeInvalidPhoto        = "invalid_photo"
+	CodeAppleUnavailable    = "apple_unavailable"
+	CodeSchoolAccount       = "school_account"
 )
 
 func (h *Handler) registerAccounts(mux *http.ServeMux) {
@@ -48,6 +50,7 @@ func (h *Handler) registerAccounts(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/auth/google/start", h.googleStart)
 	mux.HandleFunc("GET "+GoogleCallbackPath, h.googleCallback)
 	mux.HandleFunc("POST /v1/auth/google/ticket", h.googleTicket)
+	mux.HandleFunc("POST /v1/auth/apple", h.appleSignIn)
 	mux.HandleFunc("POST /v1/auth/telegram/start", h.telegramStart)
 	mux.HandleFunc("GET "+TelegramCallbackPath, h.telegramCallback)
 	mux.HandleFunc("POST /v1/auth/telegram/ticket", h.telegramTicket)
@@ -59,6 +62,8 @@ func (h *Handler) registerAccounts(mux *http.ServeMux) {
 	// Everyone signed in, with or without a phone or a password of their own.
 	mux.HandleFunc("PUT /v1/me/photo", h.RequireAllowingDefaultPassword(h.setPhoto))
 	mux.HandleFunc("DELETE /v1/me/photo", h.RequireAllowingDefaultPassword(h.removePhoto))
+	// A person can always leave: with or without a phone or their own password.
+	mux.HandleFunc("DELETE /v1/me", h.RequireAllowingDefaultPassword(h.deleteAccount))
 }
 
 // RequireContent is Require for the content (practice, vocabulary): a
@@ -308,9 +313,7 @@ func (h *Handler) googleCallback(w http.ResponseWriter, r *http.Request) {
 		httpx.Logger(r.Context()).Warn("google sign-in failed", slog.Any("err", reason))
 	}
 	http.SetCookie(w, googleCookieFor("", -1))
-	w.Header().Set("Cache-Control", "no-store")
-	w.Header().Set("Referrer-Policy", "no-referrer")
-	http.Redirect(w, r, location, http.StatusFound) //nolint:gosec // G710: always WEB_ORIGIN's page; the request's path goes in the fragment, checked by safeReturn
+	sendBack(w, r, location)
 }
 
 // googleCookieFor keeps the sign-in's state between start and callback: only
@@ -336,6 +339,40 @@ func (h *Handler) googleTicket(w http.ResponseWriter, r *http.Request) {
 	}
 	res, err := h.svc.GoogleTicket(r.Context(), req.Ticket, req.DeviceID)
 	h.answerLogin(w, r, "google ticket", res, err)
+}
+
+// --- Apple ------------------------------------------------------------------------
+
+type appleRequest struct {
+	IdentityToken string `json:"identity_token"`
+	// The names iOS gave the app, the first time only; used for a new account.
+	FirstName string `json:"first_name"`
+	LastName  string `json:"last_name"`
+	DeviceID  string `json:"device_id"`
+}
+
+func (h *Handler) appleSignIn(w http.ResponseWriter, r *http.Request) {
+	var req appleRequest
+	if !httpx.DecodeJSON(w, r, &req) {
+		return
+	}
+	if len(req.DeviceID) > 100 || len(req.FirstName) > 400 || len(req.LastName) > 400 {
+		httpx.WriteError(w, r, http.StatusBadRequest, httpx.CodeBadRequest, "device_id or a name is too long")
+		return
+	}
+	res, err := h.svc.AppleSignIn(r.Context(), req.IdentityToken, req.FirstName, req.LastName, req.DeviceID)
+	h.answerLogin(w, r, "apple sign-in", res, err)
+}
+
+// --- Leaving ----------------------------------------------------------------------
+
+// deleteAccount removes the signed-in person's own account for good.
+func (h *Handler) deleteAccount(w http.ResponseWriter, r *http.Request) {
+	p, _ := PrincipalFrom(r.Context())
+	if h.accountsError(w, r, "delete account", h.svc.DeleteAccount(r.Context(), p)) {
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 // --- Telegram ---------------------------------------------------------------------
@@ -388,9 +425,7 @@ func (h *Handler) telegramCallback(w http.ResponseWriter, r *http.Request) {
 	if reason != nil {
 		httpx.Logger(r.Context()).Warn("telegram sign-in failed", slog.Any("err", reason))
 	}
-	w.Header().Set("Cache-Control", "no-store")
-	w.Header().Set("Referrer-Policy", "no-referrer")
-	http.Redirect(w, r, location, http.StatusFound) //nolint:gosec // G710: always WEB_ORIGIN's page; the return path is checked by safeReturn
+	sendBack(w, r, location)
 }
 
 func (h *Handler) telegramTicket(w http.ResponseWriter, r *http.Request) {
@@ -521,6 +556,12 @@ func (h *Handler) accountsError(w http.ResponseWriter, r *http.Request, what str
 		httpx.WriteError(w, r, http.StatusServiceUnavailable, CodeGoogleUnavailable, err.Error())
 	case errors.Is(err, ErrTelegramOff):
 		httpx.WriteError(w, r, http.StatusServiceUnavailable, CodeTelegramUnavailable, err.Error())
+	case errors.Is(err, ErrAppleOff):
+		httpx.WriteError(w, r, http.StatusServiceUnavailable, CodeAppleUnavailable, err.Error())
+	case errors.Is(err, ErrSchoolAccount):
+		httpx.WriteError(w, r, http.StatusForbidden, CodeSchoolAccount, err.Error())
+	case errors.Is(err, ErrUnauthenticated):
+		httpx.WriteError(w, r, http.StatusUnauthorized, httpx.CodeUnauthorized, "log in again")
 	case errors.Is(err, ErrMailOff):
 		httpx.WriteError(w, r, http.StatusServiceUnavailable, CodeEmailUnavailable, err.Error())
 	case errors.Is(err, ErrMailFailed):

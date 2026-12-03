@@ -75,6 +75,7 @@ All configuration comes from environment variables (see `.env.example`).
 | `MAIL_FROM` | — | Required with a mail server, e.g. `SATMAKON <no-reply@makonbook.uz>` |
 | `TELEGRAM_CLIENT_ID`, `TELEGRAM_CLIENT_SECRET` | — (off) | Telegram sign-in (OpenID Connect; @BotFather → Login Widget); set both, with `WEB_ORIGIN`. The secret is a secret |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | — (off) | Google sign-in; set both. The secret is a secret |
+| `APPLE_CLIENT_ID` | — (off) | Sign in with Apple for the phone app: its bundle id (`uz.makonbook.app`), several separated by commas. Not a secret |
 | `WEB_ORIGIN` | — | The web app's origin (`https://sat.makonbook.uz`), required with Google: the redirect URI is `${WEB_ORIGIN}/v1/auth/google/callback` |
 | `TEST_DATABASE_URL` | — | Tests only; database tests are skipped without it |
 
@@ -141,8 +142,12 @@ starts again from the default password. Details: spec section 7.
 
 ## Accounts in one paragraph
 
-Anyone can sign in or sign up on the web as a student with an email code,
-Google or Telegram (which can share a verified phone). An account without a
+Anyone can sign in or sign up on the web or in the phone app as a student with
+an email code, Google or Telegram (which can share a verified phone), or, on an
+iPhone, with Apple. The phone app's Google and Telegram sign-ins come back into
+it by a `makonbookmobile://` link (`return=app`). A person can delete an account
+they made themselves (`DELETE /v1/me`); the school's own students and teachers
+are removed by the office. An account without a
 phone is locked from practice and vocabulary until it adds one (an SMS code
 via Eskiz.uz, or Telegram); proving a number someone else has merges the two
 accounts. These "registered" students are rows of `students` with

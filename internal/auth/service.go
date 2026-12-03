@@ -100,6 +100,7 @@ type Service struct {
 	google     *GoogleConfig
 	mail       mail.Sender
 	telegram   *telegramOIDC
+	apple      *appleSignIn
 	photos     photoFetcher
 	photoLimit *ratelimit.Limiter // own photo uploads per person
 

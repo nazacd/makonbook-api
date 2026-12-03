@@ -72,6 +72,9 @@ type Deps struct {
 	Mail mail.Sender
 	// Telegram turns on Telegram sign-in (OpenID Connect); nil leaves it off.
 	Telegram *auth.TelegramConfig
+	// Apple turns on Sign in with Apple (the phone app on iPhones); nil
+	// leaves it off.
+	Apple *auth.AppleConfig
 }
 
 // Handler builds the complete HTTP handler: every feature's routes behind the
@@ -94,9 +97,17 @@ func Handler(d Deps) http.Handler {
 	if d.Telegram != nil {
 		authSvc.WithTelegram(*d.Telegram)
 	}
+	if d.Apple != nil {
+		authSvc.WithApple(*d.Apple)
+	}
 	signIn := system.SignIn{
 		Signup: authSvc.SignupEnabled(), Reset: authSvc.ResetEnabled(), Email: authSvc.MailEnabled(), Google: authSvc.GoogleEnabled(),
-		Telegram: authSvc.TelegramEnabled(),
+		Telegram: authSvc.TelegramEnabled(), Apple: authSvc.AppleEnabled(),
+	}
+	if d.Google != nil {
+		signIn.WebOrigin = d.Google.WebOrigin
+	} else if d.Telegram != nil {
+		signIn.WebOrigin = d.Telegram.WebOrigin
 	}
 	system.NewHandler(systemdb.New(d.Pool), d.Pool).WithSignIn(signIn).Register(mux)
 	authHandler := auth.NewHandler(authSvc, d.Location, d.TrustProxy)

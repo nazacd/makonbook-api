@@ -464,12 +464,19 @@ paths:
         Google sends the browser back to `/v1/auth/google/callback` on the
         web's origin (`WEB_ORIGIN`), which redirects to the web's
         `/auth/google` page.
+
+        The phone app opens this address in the phone's browser, on the web's
+        origin (`web_origin` in `/v1/app/config`: the cookie must be set where
+        the callback is read), with `return=app`; the callback then ends in a
+        link into the app instead.
       operationId: googleStart
       tags: [accounts]
       parameters:
         - name: return
           in: query
-          description: A path on the web's origin to go back to afterwards (anything else becomes `/`)
+          description: |
+            A path on the web's origin to go back to afterwards, or `app`:
+            back into the phone app. Anything else becomes `/`.
           schema: { type: string, example: /practice }
       responses:
         "302": { description: To Google }
@@ -487,6 +494,13 @@ paths:
         the ticket is single-use and good for 10 minutes, for
         `/v1/auth/google/ticket` — or `#error=google_denied` (cancelled at
         Google) or `#error=google_failed` (anything else).
+
+        Started with `return=app`: instead of the redirect, a small page
+        (`200`, HTML, not cached) that opens
+        `makonbookmobile://auth/google?ticket=<ticket>` (or `?error=…`, the
+        same two codes) by itself and offers it as a button, since browsers
+        don't always follow a redirect into another app. The ticket is traded
+        the same way.
       operationId: googleCallback
       tags: [accounts]
       parameters:
@@ -494,6 +508,9 @@ paths:
         - { name: state, in: query, schema: { type: string } }
         - { name: error, in: query, schema: { type: string } }
       responses:
+        "200":
+          description: "Started with `return=app`: a page that opens the phone app"
+          content: { text/html: { schema: { type: string } } }
         "302": { description: To the web's /auth/google page }
         "503":
           description: "`google_unavailable`"
@@ -531,6 +548,50 @@ paths:
           description: "`invalid_ticket`"
           content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
 
+  /v1/auth/apple:
+    post:
+      summary: Sign in with Apple (the phone app on iPhones)
+      description: |
+        No browser and no ticket: iOS shows Apple's own sheet and gives the
+        app an identity token (a JWT signed by Apple), sent here as it is.
+        Checked: Apple's signature (its published keys), issuer
+        `https://appleid.apple.com`, audience (the app's bundle id,
+        `APPLE_CLIENT_ID`), expiry. Then it always signs in: the Apple account
+        linked to someone active; else whoever active has its (verified)
+        email, with Apple linked to them; else a new registered student with
+        no phone (the names sent here, the email if Apple shared one, Apple
+        linked). Apple gives the names to the app only the first time, and
+        never in the token, so the app passes them on; without them the name
+        comes from the email, or is "Student". The email may be Apple's
+        private relay address.
+      operationId: appleSignIn
+      tags: [accounts]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [identity_token]
+              properties:
+                identity_token: { type: string, description: "Apple's identity token (`identityToken` of the credential)" }
+                first_name: { type: string, maxLength: 400, description: "The given name Apple handed the app, if it did" }
+                last_name: { type: string, maxLength: 400, description: "The family name Apple handed the app, if it did" }
+                device_id: { type: string, maxLength: 100 }
+      responses:
+        "200":
+          description: Signed in
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/LoginResponse" }
+        "400": { $ref: "#/components/responses/Error" }
+        "422":
+          description: "`invalid_ticket`: the token didn't check out (forged, expired, for another app)"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "503":
+          description: "`apple_unavailable`: Sign in with Apple isn't configured"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+
   /v1/auth/telegram/start:
     post:
       summary: Start Telegram sign-in (OpenID Connect); answers the address to send the browser to
@@ -551,7 +612,7 @@ paths:
               required: [purpose]
               properties:
                 purpose: { type: string, enum: [signin, verify] }
-                return: { type: string, description: "A path on the web's origin to go back to (anything else becomes `/`)", example: /practice }
+                return: { type: string, description: "A path on the web's origin to go back to, or `app`: back into the phone app (anything else becomes `/`)", example: /practice }
       responses:
         "200":
           description: The address at oauth.telegram.org
@@ -582,6 +643,13 @@ paths:
         single-use ticket for 5 minutes. Then redirects to
         `WEB_ORIGIN/auth/telegram?ticket=<ticket>&purpose=signin|verify&return=<path>`,
         or `?error=telegram_denied` (declined) / `?error=telegram_failed`.
+
+        Started with `return: "app"`: instead of the redirect, a small page
+        (`200`, HTML, not cached) that opens the phone app by itself and
+        offers the link as a button: `makonbookmobile://auth/telegram?ticket=<ticket>`
+        for `signin`, `makonbookmobile://phone?ticket=<ticket>` for `verify`,
+        or the same with `?error=…` (the same two codes). The tickets are
+        traded the same way.
       operationId: telegramCallback
       tags: [accounts]
       parameters:
@@ -589,6 +657,9 @@ paths:
         - { name: state, in: query, schema: { type: string } }
         - { name: error, in: query, schema: { type: string } }
       responses:
+        "200":
+          description: "Started with `return: \"app\"`: a page that opens the phone app"
+          content: { text/html: { schema: { type: string } } }
         "302": { description: To the web's /auth/telegram page }
         "503":
           description: "`telegram_unavailable`"
@@ -884,6 +955,27 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Profile" }
         "401": { $ref: "#/components/responses/Error" }
+    delete:
+      summary: Delete your own account, for good
+      description: |
+        For an account the person made themselves (`status: registered`),
+        with or without a phone or a password of their own. Removes every way
+        in (password, email, the Google, Apple and Telegram links, the photo,
+        every session) and everything the student did (attempts, reviews,
+        games, decks, goals, roadmaps, XP…). There is no way back; the email,
+        number and linked accounts are free for a new account afterwards.
+        SAT MAKON's own students and teachers (`status: enrolled`, teachers)
+        get `403 school_account`: they are in the school's records and only
+        the office removes them.
+      operationId: deleteMe
+      tags: [accounts]
+      security: [{ bearer: [] }]
+      responses:
+        "204": { description: Deleted; the token no longer works }
+        "401": { $ref: "#/components/responses/Error" }
+        "403":
+          description: "`school_account`: the account is SAT MAKON's, ask the office"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
 
   /v1/teacher/lessons:
     get:
@@ -2930,7 +3022,7 @@ paths:
         changes only when an import changes something.
       operationId: listUniversities
       tags: [universities]
-      security: [{ bearer: [] }]
+      security: []
       responses:
         "200":
           description: The universities
@@ -2951,7 +3043,7 @@ paths:
         chosen it).
       operationId: getUniversity
       tags: [universities]
-      security: [{ bearer: [] }]
+      security: []
       parameters:
         - { name: id, in: path, required: true, schema: { type: string, example: imperial-college-london } }
       responses:
@@ -5200,6 +5292,12 @@ components:
         university_id:
           type: [string, "null"]
           description: "The dream university (spec 24.3): a listed university's id; left out or null keeps the one already chosen"
+        placement:
+          type: object
+          description: "Where the phone app's quick check put them (spec 22.3): the level of a subject they have no score for"
+          properties:
+            math: { type: string, enum: [foundation, pre-sat, advanced] }
+            english: { type: string, enum: [foundation, pre-sat, advanced] }
 
     Onboarding:
       allOf:
@@ -6611,6 +6709,15 @@ components:
         email: { type: boolean, description: Sign-up can start with an email code }
         google: { type: boolean, description: Google sign-in is available }
         telegram: { type: boolean, description: Telegram sign-in is available }
+        apple: { type: boolean, description: "Sign in with Apple is available (the phone app shows it on iPhones)" }
+        web_origin:
+          type: string
+          description: |
+            The web app's origin (`https://sat.makonbook.uz`), where Google's
+            and Telegram's callbacks live; empty when neither is configured.
+            The phone app opens `{web_origin}/v1/auth/google/start?return=app`
+            there, because that start sets a cookie its callback must read.
+          example: https://sat.makonbook.uz
         min_app_version:
           type: object
           required: [android, ios]
@@ -6686,6 +6793,8 @@ components:
                 - photo_too_large
                 - invalid_photo
                 - google_unavailable
+                - apple_unavailable
+                - school_account
                 - enrolled_only
                 - invalid_onboarding
                 - not_needed

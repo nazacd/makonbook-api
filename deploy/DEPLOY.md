@@ -724,6 +724,19 @@ The edge nginx block of sat.makonbook.uz (in makonbook-web's `deploy/`) sends
 `/v1/` to this API, so the callback is on the web's own origin. To turn Google
 off, empty the two `GOOGLE_*` settings.
 
+**The phone app and Google or Telegram**: nothing to set. The app starts the
+same sign-ins with `return=app` and the callbacks answer a page that opens it
+(`makonbookmobile://…`); the redirect URIs at Google and Telegram stay as they
+are. The app finds this origin in `/v1/app/config` (`web_origin`).
+
+**Sign in with Apple** (the phone app on iPhones; Apple requires it beside
+Google and Telegram). In the Apple Developer account, turn on the *Sign in
+with Apple* capability for the App ID `uz.makonbook.app` (the iOS build then
+carries the entitlement). In `.env`: `APPLE_CLIENT_ID=uz.makonbook.app`,
+`docker compose up -d`. No key or secret: the app sends Apple's signed
+identity token and the API checks it against Apple's published keys. To turn
+it off, empty the setting; the app hides the button.
+
 **Telegram sign-in** (Telegram's OpenID Connect login; it can share the
 person's verified phone, so no SMS is needed). A bot of its own, not the
 alerts' bot (`TELEGRAM_BOT_TOKEN`) or the review bot.

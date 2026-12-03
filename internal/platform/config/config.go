@@ -109,6 +109,10 @@ type Config struct {
 	// @BotFather → the bot → Login Widget (the secret is a secret); both or
 	// neither. It needs WebOrigin, like Google.
 	TelegramClientID, TelegramClientSecret string
+	// Sign in with Apple (the phone app on iPhones): the app's bundle id
+	// (uz.makonbook.app), which Apple's identity tokens are for. Several,
+	// comma-separated, if more than one build signs in. Empty is off.
+	AppleClientIDs []string
 }
 
 // DefaultSMSText is the SMS with a sign-up or reset code ({code}).
@@ -308,6 +312,11 @@ func (c *Config) loadAccounts(getenv func(string) string) (errs []error) {
 		c.WebOrigin = o
 	} else if c.GoogleClientID != "" || c.TelegramClientID != "" {
 		errs = append(errs, errors.New("WEB_ORIGIN is required for Google and Telegram sign-in (e.g. https://sat.makonbook.uz)"))
+	}
+	for id := range strings.SplitSeq(getenv("APPLE_CLIENT_ID"), ",") {
+		if id = strings.TrimSpace(id); id != "" {
+			c.AppleClientIDs = append(c.AppleClientIDs, id)
+		}
 	}
 	return errs
 }

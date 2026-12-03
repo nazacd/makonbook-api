@@ -97,6 +97,14 @@ func TestAppConfigSignIn(t *testing.T) {
 	if !strings.Contains(rec.Body.String(), `"telegram":true`) {
 		t.Errorf("telegram: %s", rec.Body)
 	}
+	// Off, the phone app's two still answer: false, and no origin.
+	if !strings.Contains(rec.Body.String(), `"apple":false`) || !strings.Contains(rec.Body.String(), `"web_origin":""`) {
+		t.Errorf("apple and web_origin when off: %s", rec.Body)
+	}
+	rec = serve(t, system.NewHandler(store, fakePinger{}).WithSignIn(system.SignIn{Apple: true, Google: true, WebOrigin: "https://sat.example"}), "/v1/app/config")
+	if !strings.Contains(rec.Body.String(), `"apple":true`) || !strings.Contains(rec.Body.String(), `"web_origin":"https://sat.example"`) {
+		t.Errorf("apple and web_origin: %s", rec.Body)
+	}
 }
 
 func TestUnknownRouteIsJSON404(t *testing.T) {

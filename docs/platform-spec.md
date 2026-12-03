@@ -974,8 +974,50 @@ student. A phone is added afterwards (21.4) unless Telegram shared it.
 - `Profile` gains `status` (`enrolled` | `registered`), `phone` (the login phone, E.164, or null), `email`
   (theirs, or null), `google` and `telegram` (an account is linked), `has_password` (their own password, not
   the default one) and `photo_url`.
-- `GET /v1/app/config` gains `signup` (email codes), `reset` (SMS), `email`, `google` and `telegram`
-  (booleans); the web shows those options only when true.
+- `GET /v1/app/config` gains `signup` (email codes), `reset` (SMS), `email`, `google`, `telegram` and `apple`
+  (booleans); the web and the phone app show those options only when true. It also has `web_origin` (21.7).
+
+### 21.7 Google and Telegram from the phone app
+- The phone app (`makonbook-mobile`, link scheme `makonbookmobile`) runs the same two flows in the phone's
+  browser and must get back out of it. It asks with the return value **`app`** (not a path, so never one of the
+  web's): `GET /v1/auth/google/start?return=app`, `POST /v1/auth/telegram/start {purpose, return: "app"}`.
+- The callbacks then answer, instead of the 302 to the web's page, a small HTML page (`200`, `no-store`, no
+  referrer, a CSP that allows nothing but its own styles) that opens the app by itself (a meta refresh) and
+  offers the same link as a button, because browsers don't always follow a redirect into another app:
+  `makonbookmobile://auth/google?ticket=…`, `makonbookmobile://auth/telegram?ticket=…` (signin),
+  `makonbookmobile://phone?ticket=…` (verify), or the same with `?error=` and the web's codes
+  (`google_denied | google_failed`, `telegram_denied | telegram_failed`). Tickets are traded exactly as on the
+  web (`POST …/ticket`, `POST /v1/me/phone/telegram`); a ticket in a link is single-use and short-lived like any.
+- Google's start sets a cookie its callback reads, and the callback is on `WEB_ORIGIN`, so the app must open
+  the start there too (`${WEB_ORIGIN}/v1/auth/google/start?return=app`), not on the API's own host. It learns
+  the address from `GET /v1/app/config` → **`web_origin`** ("" when neither Google nor Telegram is configured).
+  A Google callback without its cookie can't know the app started it and falls back to the web's page.
+- Nothing new to configure at Google or Telegram: the redirect URIs are the same.
+
+### 21.8 Deleting an account
+- `DELETE /v1/me` → `204`: the signed-in person removes their own account for good (the app stores require a
+  way to do it inside the app). Only an account the person made (`status: registered`), with or without a phone
+  or their own password. In one transaction: the photo, the Google, Apple and Telegram links, every session and
+  the credential go, then the student and everything they did (attempts, reviews, games, decks, goals,
+  roadmaps, XP…), the same removal as folding a web account into a teacher (`people.MergeSelfStudent` with no
+  target). No grace period and no way back; the email, number and linked accounts can start a new account.
+- An enrolled student or a teacher: `403 school_account`. They are HolliHop's and would come back with the next
+  sync; the office removes them there.
+
+### 21.9 Sign in with Apple
+- For the phone app on iPhones, where Apple requires it beside Google and Telegram. `APPLE_CLIENT_ID` (the
+  app's bundle id, `uz.makonbook.app`; several separated by commas; empty = off, `503 apple_unavailable`).
+  `GET /v1/app/config` → `apple`.
+- No browser and no ticket: iOS shows Apple's sheet and gives the app an identity token; `POST /v1/auth/apple
+  {identity_token, first_name?, last_name?, device_id?}` → a login. The token is checked here: signature by
+  Apple's keys (`https://appleid.apple.com/auth/keys`, kept an hour), issuer `https://appleid.apple.com`,
+  audience (one of `APPLE_CLIENT_ID`), expiry, `sub`; anything wrong is `422 invalid_ticket` (why goes to the log).
+- Who signs in: the linked account (`apple_links`, by `sub`); else whoever active has the token's verified email,
+  with Apple linked; else a new registered student with no phone (the names sent in the body, since Apple gives
+  them to the app only the first time and never in the token; else the email's first part, else "Student"; the
+  email if shared, which may be a private relay address). Then 21.4 as for anyone without a phone.
+- Links move with a merge (21.4) and go with a deleted account (21.8). No client secret is needed: nothing is
+  traded at Apple.
 
 ## 22. Roadmaps (built)
 
@@ -1024,13 +1066,16 @@ university stop), each unit a few **lessons**. A lesson has notes, examples and 
 - `POST /v1/me/onboarding {graduation ("2027" … "2034" | "graduated"), sat_dates: [dates] (empty: not
   decided), current: null | {total: 400–1600} | {math, rw: 200–800}, target: {total, math, rw}, focus: math |
   english | both, schedule: {days: [mon … sun] (≥ 1), minutes: 15 | 30 | 45 | 60}, university_id (optional: the
-  dream university, section 24.3)}`. Scores are multiples of
+  dream university, section 24.3), placement (optional: `{math, english}`, each foundation | pre-sat |
+  advanced, from the phone app's quick check)}`. Scores are multiples of
   10 and `target.total = target.math + target.rw`; anything else is `422 invalid_onboarding` with a message.
   Anyone else gets `409 not_needed`.
 - It stores the answers (`onboarding`), sets the goals (9.6: the two targets, and `exam_date` = the first SAT
   date from today on, or null) and gives a roadmap per subject in focus, at the level of that section's
   current score: **below 450 Foundation, 450–590 Pre-SAT, 600+ Advanced**; a total counts half for each; no
-  score, Foundation. Sending again replaces the answers and those roadmaps; progress stays. It answers
+  score, the level `placement` gives that subject, else Foundation (a score always wins: the phone app asks
+  the questions and runs a ten-question check before there is an account, and sends both once there is
+  one). Sending again replaces the answers and those roadmaps; progress stays. It answers
   `{profile, roadmaps}`. `GET /v1/me/onboarding` reads the answers back (404 before).
 - `Profile.onboarded`: registered students, whether they have sent it; always true for everyone else.
 
@@ -1265,11 +1310,12 @@ universities also feed a university section later (its cards are already served)
   the students who chose it. `updated_at` moves only when something changed, so the list's version does too.
 
 ### 24.3 The API
-- `GET /v1/universities` (signed in): every listed university in the data's order: id, name, short name,
+- `GET /v1/universities` (no sign-in: the phone app asks for a dream university before there is an account):
+  every listed university in the data's order: id, name, short name,
   country, city, location, QS (`rank`, the lower end of a band, and `display` as QS shows it), `logo_url`,
   `sat` (the record's admissions.sat: policy, 25th–75th percentiles, a published minimum) and `has_details`.
   `ETag` is the list's version (304 when unchanged); the apps load it once.
-- `GET /v1/universities/{id}` (signed in): the summary, `details` (the whole record without the collectors'
+- `GET /v1/universities/{id}` (no sign-in): the summary, `details` (the whole record without the collectors'
   `doubts`, or null) and `country_details`. `404 not_found`.
 - `GET /v1/universities` also gives each university's `facts` for browsing (24.5).
 - `GET /v1/universities/{id}/logo` (no sign-in, for `<img>`): from the bucket; `logo_url` carries `?v=` (the

@@ -98,13 +98,14 @@ type googleState struct {
 
 // GoogleStart begins a sign-in: the address at Google to send the browser
 // to, and the cookie value the callback checks. returnPath is where the web
-// goes afterwards: a path on the web's origin, "/" otherwise.
+// goes afterwards: a path on the web's origin, "/" otherwise; or ReturnApp,
+// for the phone app (appreturn.go).
 func (s *Service) GoogleStart(returnPath string) (redirect, cookie string, err error) {
 	g := s.google
 	if g == nil {
 		return "", "", ErrGoogleOff
 	}
-	st := googleState{Return: safeReturn(returnPath), Expires: s.now().Add(googleStateTTL).Unix()}
+	st := googleState{Return: returnTarget(returnPath), Expires: s.now().Add(googleStateTTL).Unix()}
 	if st.State, err = randomString(); err != nil {
 		return "", "", err
 	}
@@ -132,11 +133,19 @@ var ErrGoogleOff = errors.New("sign-in with Google isn't available")
 
 // GoogleCallback finishes the round trip at Google: query is what Google
 // sent back, cookie what GoogleStart set. It returns where to send the
-// browser: the web's page with #ticket=…&return=… or #error=…; reason
-// explains a failure, for the log.
+// browser: the web's page with #ticket=…&return=… or #error=…, or, when the
+// phone app started it, the app's link with ?ticket=… or ?error=…
+// (appreturn.go); reason explains a failure, for the log.
 func (s *Service) GoogleCallback(ctx context.Context, cookie string, query url.Values) (location string, reason error) {
 	g := s.google
+	// Who started it is in the cookie: until that is read (and when it can't
+	// be), a failure goes to the web's page.
+	st, stateErr := s.readState(cookie)
+	app := stateErr == nil && st.Return == ReturnApp
 	fail := func(code string, err error) (string, error) {
+		if app {
+			return appLink(appGoogleScreen, "error", code), err
+		}
 		return g.WebOrigin + googleWebPath + "#error=" + code, err
 	}
 	if e := query.Get("error"); e != "" {
@@ -145,10 +154,10 @@ func (s *Service) GoogleCallback(ctx context.Context, cookie string, query url.V
 		}
 		return fail(GoogleFailed, fmt.Errorf("google answered %q", e))
 	}
-	st, err := s.readState(cookie)
-	if err != nil {
-		return fail(GoogleFailed, err)
+	if stateErr != nil {
+		return fail(GoogleFailed, stateErr)
 	}
+	var err error
 	if subtle.ConstantTimeCompare([]byte(query.Get("state")), []byte(st.State)) != 1 {
 		return fail(GoogleFailed, errors.New("state doesn't match the cookie's"))
 	}
@@ -163,6 +172,9 @@ func (s *Service) GoogleCallback(ctx context.Context, cookie string, query url.V
 	ticket, err := s.newTicket(ctx, s.q, ticketData{purpose: ticketGoogle, google: &account}, GoogleTicketTTL)
 	if err != nil {
 		return fail(GoogleFailed, err)
+	}
+	if app {
+		return appLink(appGoogleScreen, "ticket", ticket), nil
 	}
 	return g.WebOrigin + googleWebPath + "#ticket=" + ticket + "&return=" + url.QueryEscape(st.Return), nil
 }

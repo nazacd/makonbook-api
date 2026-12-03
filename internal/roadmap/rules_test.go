@@ -141,7 +141,33 @@ func TestOnboardingLevels(t *testing.T) {
 		}
 	}
 
+	// The quick check's level stands in where there is no score, and only there.
+	for _, tc := range []struct {
+		current *Scores
+		placed  Placement
+		want    []string
+	}{
+		{nil, Placement{Math: "pre-sat", English: "advanced"}, []string{"math-pre-sat", "english-advanced"}},
+		{nil, Placement{English: "pre-sat"}, []string{"math-foundation", "english-pre-sat"}},
+		{&Scores{Total: n(1200)}, Placement{Math: "foundation", English: "foundation"}, []string{"math-advanced", "english-advanced"}},
+	} {
+		o := valid()
+		o.Current, o.Placement = tc.current, &tc.placed
+		if err := o.check(); err != nil {
+			t.Fatalf("%+v: %v", tc.placed, err)
+		}
+		if got := o.courses(); !slices.Equal(got, tc.want) {
+			t.Errorf("placed %+v with %+v: %v, want %v", tc.placed, tc.current, got, tc.want)
+		}
+	}
+	o = valid()
+	o.Placement = &Placement{}
+	if err := o.check(); err != nil || o.Placement != nil {
+		t.Errorf("an empty placement should be dropped: %v %+v", err, o.Placement)
+	}
+
 	for name, change := range map[string]func(o *Onboarding){
+		"placement":       func(o *Onboarding) { o.Placement = &Placement{Math: "expert"} },
 		"graduation":      func(o *Onboarding) { o.Graduation = "2026" },
 		"date":            func(o *Onboarding) { o.SATDates = []string{"2027-13-01"} },
 		"current both":    func(o *Onboarding) { o.Current = &Scores{Total: n(1000), Math: n(500)} },

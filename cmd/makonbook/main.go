@@ -268,6 +268,9 @@ func serve(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 	if cfg.GoogleClientID != "" {
 		deps.Google = &auth.GoogleConfig{ClientID: cfg.GoogleClientID, ClientSecret: cfg.GoogleClientSecret, WebOrigin: cfg.WebOrigin}
 	}
+	if len(cfg.AppleClientIDs) > 0 {
+		deps.Apple = &auth.AppleConfig{ClientIDs: cfg.AppleClientIDs}
+	}
 
 	handler := app.Handler(deps)
 	return httpx.Serve(ctx, ln, handler, log, cfg.ShutdownTimeout)
