@@ -73,3 +73,78 @@ func TestReports(t *testing.T) {
 		t.Errorf("unknown status: %v", err)
 	}
 }
+
+// A report from a set of bank questions names the set and the question, not
+// a test and a place.
+func TestSetReports(t *testing.T) {
+	svc, pkg := published(t)
+	ctx := t.Context()
+	q1, q2, other := ref(pkg, "math", 1, 1).QuestionID, ref(pkg, "math", 1, 2).QuestionID, ref(pkg, "english", 1, 1).QuestionID
+	var set, theirs string
+	const add = `INSERT INTO roadmap_assessments (student_client_id, lesson_id, kind, question_ids) VALUES ($1, 'l1', 'level_check', $2::uuid[]) RETURNING id::text`
+	if err := svc.pool.QueryRow(ctx, add, 11, []string{q1, q2}).Scan(&set); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.pool.QueryRow(ctx, add, 12, []string{q1}).Scan(&theirs); err != nil {
+		t.Fatal(err)
+	}
+	typo := "typo"
+	in := SetReportInput{ID: "5c6d7e8f-9a0b-4c1d-8e2f-3a4b5c6d7e8f", QuestionID: q2, Kind: "question", Reason: &typo, Text: " x is missing "}
+
+	id, created, err := svc.SendSetReport(ctx, 11, set, in)
+	if err != nil || !created || id != in.ID {
+		t.Fatalf("send: %q %v %v", id, created, err)
+	}
+	if _, created, err := svc.SendSetReport(ctx, 11, set, in); err != nil || created {
+		t.Errorf("sent again: %v %v", created, err)
+	}
+	if _, _, err := svc.SendSetReport(ctx, 12, theirs, in); !errors.Is(err, ErrReportTaken) {
+		t.Errorf("another student's id: %v", err)
+	}
+	fresh := in
+	fresh.ID = "6d7e8f9a-0b1c-4d2e-9f3a-4b5c6d7e8f9a"
+	if _, _, err := svc.SendSetReport(ctx, 12, set, fresh); !errors.Is(err, ErrNotFound) {
+		t.Errorf("someone else's set: %v", err)
+	}
+	if _, _, err := svc.SendSetReport(ctx, 11, "nope", fresh); !errors.Is(err, ErrNotFound) {
+		t.Errorf("no such set: %v", err)
+	}
+	invalid := (*ReportError)(nil)
+	for name, mod := range map[string]func(*SetReportInput){
+		"not in the set": func(in *SetReportInput) { in.QuestionID = other },
+		"no question":    func(in *SetReportInput) { in.QuestionID = "" },
+		"kind":           func(in *SetReportInput) { in.Kind = "bug" },
+		"says naught":    func(in *SetReportInput) { in.Reason, in.Text = nil, "" },
+	} {
+		c := fresh
+		mod(&c)
+		if _, _, err := svc.SendSetReport(ctx, 11, set, c); !errors.As(err, &invalid) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+
+	// Next to a report from a test in the admins' list.
+	key := "answer_key_wrong"
+	if _, _, err := svc.SendReport(ctx, 11, ReportInput{ID: "7e8f9a0b-1c2d-4e3f-8a4b-5c6d7e8f9a0b", QuestionRef: ref(pkg, "math", 1, 4), Kind: "question", Reason: &key}); err != nil {
+		t.Fatal(err)
+	}
+	open, err := svc.Reports(ctx, "open")
+	if err != nil || len(open) != 2 {
+		t.Fatalf("open: %+v %v", open, err)
+	}
+	fromTest, fromSet := open[0], open[1]
+	if fromSet.ID != in.ID || fromSet.SetKind == nil || *fromSet.SetKind != "level_check" || fromSet.Test != nil || fromSet.Version != nil ||
+		fromSet.Module != nil || fromSet.Position != nil || fromSet.Subject != "math" || fromSet.QuestionID != q2 || fromSet.TestTitle != "" || fromSet.Text != "x is missing" {
+		t.Errorf("from a set: %+v", fromSet)
+	}
+	if fromTest.SetKind != nil || fromTest.Test == nil || *fromTest.Test != pkg.Code || fromTest.Position == nil || *fromTest.Position != 4 || fromTest.Version == nil {
+		t.Errorf("from a test: %+v", fromTest)
+	}
+	// The set goes (a discarded practice set); the report stays.
+	if _, err := svc.pool.Exec(ctx, `DELETE FROM roadmap_assessments WHERE id = $1`, set); err != nil {
+		t.Fatal(err)
+	}
+	if r, err := svc.SetReportStatus(ctx, in.ID, "resolved", "Boss B"); err != nil || r.Status != "resolved" || *r.SetKind != "level_check" {
+		t.Errorf("resolved after the set went: %+v %v", r, err)
+	}
+}

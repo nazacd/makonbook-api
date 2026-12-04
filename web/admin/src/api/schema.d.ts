@@ -2163,6 +2163,32 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/me/assessments/{id}/reports": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Report an issue with a question of a set (students)
+         * @description "Report an issue" from a set of bank questions (a practice set,
+         *     homework, a level check, a competition): as `POST /v1/practice/reports`
+         *     for a test's question, with the set and the question instead of a
+         *     test and a place. The device makes the id: sending it again answers
+         *     200 with the same id. The set must be the student's own and the
+         *     question one of its questions. The admins see it in the panel, next
+         *     to the reports from tests.
+         */
+        post: operations["sendSetReport"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/me/assessments/{id}/submit": {
         parameters: {
             query?: never;
@@ -3456,6 +3482,35 @@ export interface paths {
         get: operations["adminPracticeTest"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/practice/tests/{code}/approval": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Apply the AI's fixes to the test's questions and approve them (editors)
+         * @description An editor's "Apply fix, Save, Approve" for every question of the test
+         *     still in review, in the editor's name. A question nobody has edited
+         *     (version 1) first gets the AI's fix from this test's review (the fix
+         *     step's `fix`, else the first review's `proposed_fix`), saved as a
+         *     version of its own with source `ai_fix`; a question somebody already
+         *     edited is approved as it stands. Left in review and listed in `left`:
+         *     a red or yellow question the AI has no fix for, one where the fix
+         *     asks for a person (`needs_person`), a fix that can't be applied
+         *     whole, and a question that fails the checks a save runs. Safe to
+         *     send again: approved questions are skipped.
+         */
+        post: operations["adminPracticeApproveTest"];
         delete?: never;
         options?: never;
         head?: never;
@@ -5579,11 +5634,28 @@ export interface components {
             /** Format: date-time */
             read_at: string | null;
         };
-        AdminPracticeReport: components["schemas"]["PracticeQuestionRef"] & {
+        /**
+         * @description A report from a test's question (`test`, `version`, `module` and
+         *     `position` say where; `set_kind` is null) or from a set of bank
+         *     questions (`set_kind` says which kind; the four are null).
+         */
+        AdminPracticeReport: {
             /** Format: uuid */
             id: string;
-            /** @description Empty if the test is gone */
+            /** @description Empty if the test is gone, or the report is from a set */
             test_title: string;
+            /** @description The test's code */
+            test: string | null;
+            version: number | null;
+            /** @enum {string} */
+            subject: "english" | "math";
+            /** @enum {integer|null} */
+            module: 1 | 2 | null;
+            position: number | null;
+            /** Format: uuid */
+            question_id: string;
+            /** @enum {string|null} */
+            set_kind: "level_check" | "homework" | "practice" | "competition" | null;
             /** @enum {string} */
             kind: "question" | "technical";
             /** @enum {string|null} */
@@ -10348,6 +10420,97 @@ export interface operations {
             };
         };
     };
+    sendSetReport: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The assessment's id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** Format: uuid */
+                    id: string;
+                    /** Format: uuid */
+                    question_id: string;
+                    /** @enum {string} */
+                    kind: "question" | "technical";
+                    /** @enum {string|null} */
+                    reason?: "answer_key_wrong" | "typo" | "unclear" | "image_broken" | "formatting" | "other" | null;
+                    /** @default  */
+                    text?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Stored before (a repeat) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** Format: uuid */
+                        id: string;
+                    };
+                };
+            };
+            /** @description Stored */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** Format: uuid */
+                        id: string;
+                    };
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            /** @description `forbidden`: not a student */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description `not_found`: no such set of the student's */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description `report_id_taken`: another student sent a report with this id */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description `invalid_report`: a value is wrong (the message says which), neither a reason nor a text, or the question isn't one of the set's */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
     submitAssessment: {
         parameters: {
             query?: never;
@@ -12752,6 +12915,51 @@ export interface operations {
                     "application/json": components["schemas"]["PracticeTestSummary"] & {
                         /** @description The test's questions in order (each with its `position`) */
                         slots: components["schemas"]["PracticeQuestionSummary"][];
+                    };
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    adminPracticeApproveTest: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Any value. Proves the request comes from the admin panel's own page. */
+                "X-MakonBook-Admin": components["parameters"]["AdminCSRF"];
+            };
+            path: {
+                /** @description e.g. DAY12 */
+                code: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description What was done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @description Questions approved by this call */
+                        approved: number;
+                        /** @description Of those, the ones whose AI fix was applied first */
+                        fixed: number;
+                        /** @description Questions still in review, in the test's order */
+                        left: {
+                            /** Format: uuid */
+                            id: string;
+                            /** @enum {string} */
+                            subject: "english" | "math";
+                            module: number;
+                            position: number;
+                            /** @description Why it was left */
+                            reason: string;
+                        }[];
                     };
                 };
             };

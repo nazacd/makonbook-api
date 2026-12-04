@@ -414,6 +414,23 @@ VALUES (@id, @student_client_id, @test, @version, @subject, @module, @position, 
         @kind, sqlc.narg('reason'), @text)
 ON CONFLICT (id) DO NOTHING;
 
+-- A report from a set of bank questions: no test or place, the kind of set instead.
+-- name: InsertSetReport :execrows
+INSERT INTO practice_reports (id, student_client_id, subject, question_id, set_kind, assessment_id, kind, reason, text)
+VALUES (@id, @student_client_id, @subject, @question_id, @set_kind, @assessment_id, @kind, sqlc.narg('reason'), @text)
+ON CONFLICT (id) DO NOTHING;
+
+-- The student's set with that id, if the question is one of its questions: the
+-- set's kind and the question's subject.
+-- name: SetQuestion :one
+SELECT a.kind, q.subject
+FROM roadmap_assessments a
+JOIN questions q ON q.id = @question_id
+WHERE a.id = @assessment_id AND a.student_client_id = @student_client_id AND @question_id = ANY (a.question_ids);
+
+-- name: SetOwned :one
+SELECT EXISTS (SELECT 1 FROM roadmap_assessments WHERE id = @assessment_id AND student_client_id = @student_client_id);
+
 -- name: ReportOwner :one
 SELECT student_client_id FROM practice_reports WHERE id = @id;
 

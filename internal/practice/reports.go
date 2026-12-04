@@ -15,8 +15,9 @@ import (
 )
 
 // Issue reports (spec 9.6): "Report an issue" on a question of the test
-// screen, for the admins. The device makes the id, so sending it again is
-// harmless.
+// screen, or of a set of bank questions (a practice set, homework, a level
+// check, a competition), for the admins. The device makes the id, so sending
+// it again is harmless.
 
 // ErrReportTaken means another student already sent a report with this id.
 var ErrReportTaken = errors.New("a report with this id belongs to someone else")
@@ -59,16 +60,9 @@ func (s *Service) SendReport(ctx context.Context, student int32, in ReportInput)
 	} else if !errors.Is(err, pgx.ErrNoRows) {
 		return "", false, err
 	}
-	text := strings.TrimSpace(in.Text)
-	switch {
-	case in.Kind != "question" && in.Kind != "technical":
-		return "", false, &ReportError{"kind must be question or technical"}
-	case in.Reason != nil && !reportReasons[*in.Reason]:
-		return "", false, &ReportError{"reason must be null, answer_key_wrong, typo, unclear, image_broken, formatting or other"}
-	case utf8.RuneCountInString(text) > MaxReportText || strings.ContainsRune(text, 0):
-		return "", false, &ReportError{fmt.Sprintf("the text must be at most %d characters", MaxReportText)}
-	case in.Reason == nil && text == "":
-		return "", false, &ReportError{"say what is wrong: a reason or a text"}
+	text, why, err := reportWords(in.Kind, in.Reason, in.Text)
+	if err != nil {
+		return "", false, err
 	}
 	question, reason, err := in.check(ctx, q)
 	if err != nil {
@@ -77,18 +71,42 @@ func (s *Service) SendReport(ctx context.Context, student int32, in ReportInput)
 	if reason != "" {
 		return "", false, &ReportError{reason}
 	}
-	var why pgtype.Text
-	if in.Reason != nil {
-		why = pgtype.Text{String: *in.Reason, Valid: true}
-	}
 	n, err := q.InsertReport(ctx, practicedb.InsertReportParams{
-		ID: uid, StudentClientID: student, Test: in.Test, Version: in.Version, Subject: in.Subject, Module: in.Module,
-		Position: in.Position, QuestionID: question, Kind: in.Kind, Reason: why, Text: text,
+		ID: uid, StudentClientID: student, Test: pgtype.Text{String: in.Test, Valid: true}, Version: pgtype.Int4{Int32: in.Version, Valid: true},
+		Subject: in.Subject, Module: pgtype.Int2{Int16: in.Module, Valid: true}, Position: pgtype.Int2{Int16: in.Position, Valid: true},
+		QuestionID: question, Kind: in.Kind, Reason: why, Text: text,
 	})
 	if err != nil {
 		return "", false, err
 	}
-	if n == 0 { // another request stored it first
+	return stored(ctx, q, uid, student, n)
+}
+
+// reportWords checks what a report says and returns its text, trimmed, and
+// its reason as stored.
+func reportWords(kind string, reason *string, text string) (string, pgtype.Text, error) {
+	text = strings.TrimSpace(text)
+	switch {
+	case kind != "question" && kind != "technical":
+		return "", pgtype.Text{}, &ReportError{"kind must be question or technical"}
+	case reason != nil && !reportReasons[*reason]:
+		return "", pgtype.Text{}, &ReportError{"reason must be null, answer_key_wrong, typo, unclear, image_broken, formatting or other"}
+	case utf8.RuneCountInString(text) > MaxReportText || strings.ContainsRune(text, 0):
+		return "", pgtype.Text{}, &ReportError{fmt.Sprintf("the text must be at most %d characters", MaxReportText)}
+	case reason == nil && text == "":
+		return "", pgtype.Text{}, &ReportError{"say what is wrong: a reason or a text"}
+	}
+	var why pgtype.Text
+	if reason != nil {
+		why = pgtype.Text{String: *reason, Valid: true}
+	}
+	return text, why, nil
+}
+
+// stored answers an insert of n rows: when another request stored the report
+// first (n is 0), it must have been this student's.
+func stored(ctx context.Context, q *practicedb.Queries, uid pgtype.UUID, student int32, n int64) (string, bool, error) {
+	if n == 0 {
 		owner, err := q.ReportOwner(ctx, uid)
 		if err != nil {
 			return "", false, err
@@ -100,11 +118,80 @@ func (s *Service) SendReport(ctx context.Context, student int32, in ReportInput)
 	return uuidString(uid), n == 1, nil
 }
 
-// AdminReport is a report as the admin panel shows it.
+// SetReportInput is a report on a question of a set, as the device sends it.
+type SetReportInput struct {
+	ID         string  `json:"id"` // the device's UUID
+	QuestionID string  `json:"question_id"`
+	Kind       string  `json:"kind"`   // question | technical
+	Reason     *string `json:"reason"` // optional
+	Text       string  `json:"text"`
+}
+
+// SendSetReport stores a student's report about a question of one of their
+// sets of bank questions (the assessment with that id). created is false for
+// a repeat; ErrNotFound if the set isn't theirs; ErrReportTaken if the id is
+// another student's; *ReportError if a value is wrong or the question isn't
+// in the set.
+func (s *Service) SendSetReport(ctx context.Context, student int32, assessment string, in SetReportInput) (id string, created bool, err error) {
+	set, ok := parseUUID(assessment)
+	if !ok {
+		return "", false, ErrNotFound
+	}
+	uid, ok := parseUUID(in.ID)
+	if !ok {
+		return "", false, &ReportError{"id must be a UUID"}
+	}
+	q := practicedb.New(s.pool)
+	if owner, err := q.ReportOwner(ctx, uid); err == nil {
+		if owner != student {
+			return "", false, ErrReportTaken
+		}
+		return uuidString(uid), false, nil
+	} else if !errors.Is(err, pgx.ErrNoRows) {
+		return "", false, err
+	}
+	if owned, err := q.SetOwned(ctx, practicedb.SetOwnedParams{AssessmentID: set, StudentClientID: student}); err != nil {
+		return "", false, err
+	} else if !owned {
+		return "", false, ErrNotFound
+	}
+	text, why, err := reportWords(in.Kind, in.Reason, in.Text)
+	if err != nil {
+		return "", false, err
+	}
+	question, ok := parseUUID(in.QuestionID)
+	if !ok {
+		return "", false, &ReportError{"question_id must be a UUID"}
+	}
+	at, err := q.SetQuestion(ctx, practicedb.SetQuestionParams{QuestionID: question, AssessmentID: set, StudentClientID: student})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", false, &ReportError{"the question isn't one of this set's"}
+	}
+	if err != nil {
+		return "", false, err
+	}
+	n, err := q.InsertSetReport(ctx, practicedb.InsertSetReportParams{
+		ID: uid, StudentClientID: student, Subject: at.Subject, QuestionID: question,
+		SetKind: pgtype.Text{String: at.Kind, Valid: true}, AssessmentID: set, Kind: in.Kind, Reason: why, Text: text,
+	})
+	if err != nil {
+		return "", false, err
+	}
+	return stored(ctx, q, uid, student, n)
+}
+
+// AdminReport is a report as the admin panel shows it: from a test (its
+// code, version and place) or from a set of bank questions (SetKind; no test).
 type AdminReport struct {
-	ID        string `json:"id"`
-	TestTitle string `json:"test_title"` // empty if the test is gone
-	QuestionRef
+	ID         string     `json:"id"`
+	TestTitle  string     `json:"test_title"` // empty if the test is gone, or there is none
+	Test       *string    `json:"test"`       // the code
+	Version    *int32     `json:"version"`
+	Subject    string     `json:"subject"`
+	Module     *int16     `json:"module"`
+	Position   *int16     `json:"position"`
+	QuestionID string     `json:"question_id"`
+	SetKind    *string    `json:"set_kind"` // level_check | homework | practice | competition
 	Kind       string     `json:"kind"`
 	Reason     *string    `json:"reason"`
 	Text       string     `json:"text"`
@@ -117,12 +204,20 @@ type AdminReport struct {
 
 func adminReportOf(r practicedb.AdminReportRow) AdminReport {
 	a := AdminReport{
-		ID: uuidString(r.ID), TestTitle: r.TestTitle,
-		QuestionRef: QuestionRef{Test: r.Test, Version: r.Version, Subject: r.Subject, Module: r.Module, Position: r.Position,
-			QuestionID: uuidString(r.QuestionID)},
+		ID: uuidString(r.ID), TestTitle: r.TestTitle, Test: textPtr(r.Test), Subject: r.Subject,
+		QuestionID: uuidString(r.QuestionID), SetKind: textPtr(r.SetKind),
 		Kind: r.Kind, Reason: textPtr(r.Reason), Text: r.Text, Status: r.Status, CreatedAt: r.CreatedAt.Time.UTC(),
 		ResolvedBy: textPtr(r.ResolvedBy),
 		Student:    Student{ID: r.StudentClientID, FirstName: r.FirstName, LastName: r.LastName},
+	}
+	if r.Version.Valid {
+		a.Version = &r.Version.Int32
+	}
+	if r.Module.Valid {
+		a.Module = &r.Module.Int16
+	}
+	if r.Position.Valid {
+		a.Position = &r.Position.Int16
 	}
 	if r.ResolvedAt.Valid {
 		t := r.ResolvedAt.Time.UTC()

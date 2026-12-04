@@ -12,7 +12,7 @@ import (
 )
 
 const adminReport = `-- name: AdminReport :one
-SELECT r.id, r.student_client_id, r.test, r.version, r.subject, r.module, r.position, r.question_id, r.kind, r.reason, r.text, r.status, r.created_at, r.resolved_at, r.resolved_by, s.first_name, s.last_name, coalesce(t.title, '')::text AS test_title
+SELECT r.id, r.student_client_id, r.test, r.version, r.subject, r.module, r.position, r.question_id, r.kind, r.reason, r.text, r.status, r.created_at, r.resolved_at, r.resolved_by, r.set_kind, r.assessment_id, s.first_name, s.last_name, coalesce(t.title, '')::text AS test_title
 FROM practice_reports r
 JOIN students s ON s.client_id = r.student_client_id
 LEFT JOIN practice_tests t ON t.code = r.test
@@ -22,11 +22,11 @@ WHERE r.id = $1
 type AdminReportRow struct {
 	ID              pgtype.UUID
 	StudentClientID int32
-	Test            string
-	Version         int32
+	Test            pgtype.Text
+	Version         pgtype.Int4
 	Subject         string
-	Module          int16
-	Position        int16
+	Module          pgtype.Int2
+	Position        pgtype.Int2
 	QuestionID      pgtype.UUID
 	Kind            string
 	Reason          pgtype.Text
@@ -35,6 +35,8 @@ type AdminReportRow struct {
 	CreatedAt       pgtype.Timestamptz
 	ResolvedAt      pgtype.Timestamptz
 	ResolvedBy      pgtype.Text
+	SetKind         pgtype.Text
+	AssessmentID    pgtype.UUID
 	FirstName       string
 	LastName        string
 	TestTitle       string
@@ -59,6 +61,8 @@ func (q *Queries) AdminReport(ctx context.Context, id pgtype.UUID) (AdminReportR
 		&i.CreatedAt,
 		&i.ResolvedAt,
 		&i.ResolvedBy,
+		&i.SetKind,
+		&i.AssessmentID,
 		&i.FirstName,
 		&i.LastName,
 		&i.TestTitle,
@@ -67,7 +71,7 @@ func (q *Queries) AdminReport(ctx context.Context, id pgtype.UUID) (AdminReportR
 }
 
 const adminReports = `-- name: AdminReports :many
-SELECT r.id, r.student_client_id, r.test, r.version, r.subject, r.module, r.position, r.question_id, r.kind, r.reason, r.text, r.status, r.created_at, r.resolved_at, r.resolved_by, s.first_name, s.last_name, coalesce(t.title, '')::text AS test_title
+SELECT r.id, r.student_client_id, r.test, r.version, r.subject, r.module, r.position, r.question_id, r.kind, r.reason, r.text, r.status, r.created_at, r.resolved_at, r.resolved_by, r.set_kind, r.assessment_id, s.first_name, s.last_name, coalesce(t.title, '')::text AS test_title
 FROM practice_reports r
 JOIN students s ON s.client_id = r.student_client_id
 LEFT JOIN practice_tests t ON t.code = r.test
@@ -79,11 +83,11 @@ LIMIT 200
 type AdminReportsRow struct {
 	ID              pgtype.UUID
 	StudentClientID int32
-	Test            string
-	Version         int32
+	Test            pgtype.Text
+	Version         pgtype.Int4
 	Subject         string
-	Module          int16
-	Position        int16
+	Module          pgtype.Int2
+	Position        pgtype.Int2
 	QuestionID      pgtype.UUID
 	Kind            string
 	Reason          pgtype.Text
@@ -92,6 +96,8 @@ type AdminReportsRow struct {
 	CreatedAt       pgtype.Timestamptz
 	ResolvedAt      pgtype.Timestamptz
 	ResolvedBy      pgtype.Text
+	SetKind         pgtype.Text
+	AssessmentID    pgtype.UUID
 	FirstName       string
 	LastName        string
 	TestTitle       string
@@ -123,6 +129,8 @@ func (q *Queries) AdminReports(ctx context.Context, status string) ([]AdminRepor
 			&i.CreatedAt,
 			&i.ResolvedAt,
 			&i.ResolvedBy,
+			&i.SetKind,
+			&i.AssessmentID,
 			&i.FirstName,
 			&i.LastName,
 			&i.TestTitle,
@@ -1068,11 +1076,11 @@ ON CONFLICT (id) DO NOTHING
 type InsertReportParams struct {
 	ID              pgtype.UUID
 	StudentClientID int32
-	Test            string
-	Version         int32
+	Test            pgtype.Text
+	Version         pgtype.Int4
 	Subject         string
-	Module          int16
-	Position        int16
+	Module          pgtype.Int2
+	Position        pgtype.Int2
 	QuestionID      pgtype.UUID
 	Kind            string
 	Reason          pgtype.Text
@@ -1090,6 +1098,43 @@ func (q *Queries) InsertReport(ctx context.Context, arg InsertReportParams) (int
 		arg.Module,
 		arg.Position,
 		arg.QuestionID,
+		arg.Kind,
+		arg.Reason,
+		arg.Text,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const insertSetReport = `-- name: InsertSetReport :execrows
+INSERT INTO practice_reports (id, student_client_id, subject, question_id, set_kind, assessment_id, kind, reason, text)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+ON CONFLICT (id) DO NOTHING
+`
+
+type InsertSetReportParams struct {
+	ID              pgtype.UUID
+	StudentClientID int32
+	Subject         string
+	QuestionID      pgtype.UUID
+	SetKind         pgtype.Text
+	AssessmentID    pgtype.UUID
+	Kind            string
+	Reason          pgtype.Text
+	Text            string
+}
+
+// A report from a set of bank questions: no test or place, the kind of set instead.
+func (q *Queries) InsertSetReport(ctx context.Context, arg InsertSetReportParams) (int64, error) {
+	result, err := q.db.Exec(ctx, insertSetReport,
+		arg.ID,
+		arg.StudentClientID,
+		arg.Subject,
+		arg.QuestionID,
+		arg.SetKind,
+		arg.AssessmentID,
 		arg.Kind,
 		arg.Reason,
 		arg.Text,
@@ -1724,6 +1769,49 @@ func (q *Queries) SetGoals(ctx context.Context, arg SetGoalsParams) (StudentGoal
 		&i.UpdatedAt,
 		&i.UniversityID,
 	)
+	return i, err
+}
+
+const setOwned = `-- name: SetOwned :one
+SELECT EXISTS (SELECT 1 FROM roadmap_assessments WHERE id = $1 AND student_client_id = $2)
+`
+
+type SetOwnedParams struct {
+	AssessmentID    pgtype.UUID
+	StudentClientID int32
+}
+
+func (q *Queries) SetOwned(ctx context.Context, arg SetOwnedParams) (bool, error) {
+	row := q.db.QueryRow(ctx, setOwned, arg.AssessmentID, arg.StudentClientID)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
+const setQuestion = `-- name: SetQuestion :one
+SELECT a.kind, q.subject
+FROM roadmap_assessments a
+JOIN questions q ON q.id = $1
+WHERE a.id = $2 AND a.student_client_id = $3 AND $1 = ANY (a.question_ids)
+`
+
+type SetQuestionParams struct {
+	QuestionID      pgtype.UUID
+	AssessmentID    pgtype.UUID
+	StudentClientID int32
+}
+
+type SetQuestionRow struct {
+	Kind    string
+	Subject string
+}
+
+// The student's set with that id, if the question is one of its questions: the
+// set's kind and the question's subject.
+func (q *Queries) SetQuestion(ctx context.Context, arg SetQuestionParams) (SetQuestionRow, error) {
+	row := q.db.QueryRow(ctx, setQuestion, arg.QuestionID, arg.AssessmentID, arg.StudentClientID)
+	var i SetQuestionRow
+	err := row.Scan(&i.Kind, &i.Subject)
 	return i, err
 }
 

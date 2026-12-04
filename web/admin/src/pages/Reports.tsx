@@ -7,9 +7,10 @@ import { Empty, ErrorNotice, Loading, PageIcon } from '../components/ui';
 import { dateTime } from '../lib/dates';
 import { SUBJECT } from '../practice/common';
 
-// Students' issue reports on questions (spec 9.6), from the test screen's
-// "Report an issue": the open ones to look at, the resolved ones kept.
-// Editors open the question in the editor to fix it.
+// Students' issue reports on questions (spec 9.6), from "Report an issue"
+// on the test screen and in the sets of bank questions (practice sets,
+// homework, level checks, competitions): the open ones to look at, the
+// resolved ones kept. Editors open the question in the editor to fix it.
 
 const REASON: Record<string, string> = {
   answer_key_wrong: 'Answer key looks wrong',
@@ -19,6 +20,9 @@ const REASON: Record<string, string> = {
   formatting: 'Math or formatting',
   other: 'Something else',
 };
+
+/** Where a report from a set of bank questions was sent from. */
+const SET: Record<string, string> = { practice: 'A practice set', homework: 'Homework', level_check: 'A level check', competition: 'A competition' };
 
 type Status = 'open' | 'resolved';
 
@@ -38,7 +42,7 @@ export function ReportsPage() {
             <PageIcon icon={Flag} />
             Issue reports
           </h1>
-          <p className="muted">What students flagged on questions while taking a test. Fix the question, then resolve the report.</p>
+          <p className="muted">What students flagged on questions, in a test or in the question bank. Fix the question, then resolve the report.</p>
         </div>
         <div className="seg" role="tablist" aria-label="Which reports">
           {(['open', 'resolved'] as const).map((s) => {
@@ -66,7 +70,7 @@ export function ReportsPage() {
         <ErrorNotice error={list.error} title="Couldn’t load the reports" />
       ) : list.data.length === 0 ? (
         <div className="table-wrap">
-          <Empty>{status === 'open' ? 'Nothing open. Reports students send from the test screen show up here.' : 'Nothing resolved yet.'}</Empty>
+          <Empty>{status === 'open' ? 'Nothing open. Reports students send from a test or a set of questions show up here.' : 'Nothing resolved yet.'}</Empty>
         </div>
       ) : (
         <div className="table-wrap">
@@ -94,15 +98,15 @@ export function ReportsPage() {
 }
 
 function Row({ r, editor, busy, onStatus }: { r: PracticeReport; editor: boolean; busy: boolean; onStatus: (s: Status) => void }) {
-  const place = `${r.test} · ${SUBJECT[r.subject] ?? r.subject} M${r.module} #${r.position}`;
+  const subject = SUBJECT[r.subject] ?? r.subject;
+  const place = r.test != null ? `${r.test} · ${subject} M${r.module} #${r.position}` : `Question bank · ${subject}`;
+  const to = `/practice/questions/${r.question_id}${r.test != null ? `?test=${encodeURIComponent(r.test)}` : ''}`;
   return (
     <tr>
       <td className="small muted nowrap">{dateTime(r.created_at)}</td>
       <td>
-        <div>{editor ? <Link to={`/practice/questions/${r.question_id}?test=${encodeURIComponent(r.test)}`}>{place}</Link> : place}</div>
-        <div className="small faint">
-          {r.test_title || 'Test removed'} · version {r.version}
-        </div>
+        <div>{editor ? <Link to={to}>{place}</Link> : place}</div>
+        <div className="small faint">{r.test != null ? `${r.test_title || 'Test removed'} · version ${r.version}` : (SET[r.set_kind ?? ''] ?? 'A set of questions')}</div>
       </td>
       <td>
         <div className="toolbar" style={{ marginBottom: r.text ? 6 : 0 }}>

@@ -503,11 +503,11 @@ type PracticePublishedImage struct {
 type PracticeReport struct {
 	ID              pgtype.UUID
 	StudentClientID int32
-	Test            string
-	Version         int32
+	Test            pgtype.Text
+	Version         pgtype.Int4
 	Subject         string
-	Module          int16
-	Position        int16
+	Module          pgtype.Int2
+	Position        pgtype.Int2
 	QuestionID      pgtype.UUID
 	Kind            string
 	Reason          pgtype.Text
@@ -516,6 +516,8 @@ type PracticeReport struct {
 	CreatedAt       pgtype.Timestamptz
 	ResolvedAt      pgtype.Timestamptz
 	ResolvedBy      pgtype.Text
+	SetKind         pgtype.Text
+	AssessmentID    pgtype.UUID
 }
 
 type PracticeTest struct {

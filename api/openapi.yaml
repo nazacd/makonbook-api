@@ -3152,6 +3152,63 @@ paths:
           description: "`invalid_answers`: a question that isn't the assessment's, or an answer over 32 characters"
           content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
 
+  /v1/me/assessments/{id}/reports:
+    post:
+      summary: Report an issue with a question of a set (students)
+      description: |
+        "Report an issue" from a set of bank questions (a practice set,
+        homework, a level check, a competition): as `POST /v1/practice/reports`
+        for a test's question, with the set and the question instead of a
+        test and a place. The device makes the id: sending it again answers
+        200 with the same id. The set must be the student's own and the
+        question one of its questions. The admins see it in the panel, next
+        to the reports from tests.
+      operationId: sendSetReport
+      tags: [practice]
+      security: [{ bearer: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid }, description: The assessment's id }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [id, question_id, kind]
+              properties:
+                id: { type: string, format: uuid }
+                question_id: { type: string, format: uuid }
+                kind: { type: string, enum: [question, technical] }
+                reason:
+                  type: [string, "null"]
+                  enum: [answer_key_wrong, typo, unclear, image_broken, formatting, other, null]
+                text: { type: string, maxLength: 2000, default: "" }
+      responses:
+        "201":
+          description: Stored
+          content:
+            application/json:
+              schema: { type: object, required: [id], properties: { id: { type: string, format: uuid } } }
+        "200":
+          description: Stored before (a repeat)
+          content:
+            application/json:
+              schema: { type: object, required: [id], properties: { id: { type: string, format: uuid } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403":
+          description: "`forbidden`: not a student"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "404":
+          description: "`not_found`: no such set of the student's"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "409":
+          description: "`report_id_taken`: another student sent a report with this id"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "422":
+          description: "`invalid_report`: a value is wrong (the message says which), neither a reason nor a text, or the question isn't one of the set's"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+
   /v1/me/assessments/{id}/submit:
     post:
       summary: Submit and grade
@@ -4841,6 +4898,53 @@ paths:
                         type: array
                         description: The test's questions in order (each with its `position`)
                         items: { $ref: "#/components/schemas/PracticeQuestionSummary" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+
+  /v1/admin/practice/tests/{code}/approval:
+    post:
+      summary: Apply the AI's fixes to the test's questions and approve them (editors)
+      description: |
+        An editor's "Apply fix, Save, Approve" for every question of the test
+        still in review, in the editor's name. A question nobody has edited
+        (version 1) first gets the AI's fix from this test's review (the fix
+        step's `fix`, else the first review's `proposed_fix`), saved as a
+        version of its own with source `ai_fix`; a question somebody already
+        edited is approved as it stands. Left in review and listed in `left`:
+        a red or yellow question the AI has no fix for, one where the fix
+        asks for a person (`needs_person`), a fix that can't be applied
+        whole, and a question that fails the checks a save runs. Safe to
+        send again: approved questions are skipped.
+      operationId: adminPracticeApproveTest
+      tags: [admin]
+      security: [{ adminCookie: [] }]
+      parameters:
+        - $ref: "#/components/parameters/AdminCSRF"
+        - { name: code, in: path, required: true, schema: { type: string }, description: "e.g. DAY12" }
+      responses:
+        "200":
+          description: What was done
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [approved, fixed, left]
+                properties:
+                  approved: { type: integer, description: Questions approved by this call }
+                  fixed: { type: integer, description: "Of those, the ones whose AI fix was applied first" }
+                  left:
+                    type: array
+                    description: Questions still in review, in the test's order
+                    items:
+                      type: object
+                      required: [id, subject, module, position, reason]
+                      properties:
+                        id: { type: string, format: uuid }
+                        subject: { type: string, enum: [english, math] }
+                        module: { type: integer }
+                        position: { type: integer }
+                        reason: { type: string, description: Why it was left, in words for the editor }
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
@@ -7168,23 +7272,34 @@ components:
         read_at: { type: [string, "null"], format: date-time }
 
     AdminPracticeReport:
-      allOf:
-        - $ref: "#/components/schemas/PracticeQuestionRef"
-        - type: object
-          required: [id, test_title, kind, reason, text, status, created_at, resolved_at, resolved_by, student]
-          properties:
-            id: { type: string, format: uuid }
-            test_title: { type: string, description: Empty if the test is gone }
-            kind: { type: string, enum: [question, technical] }
-            reason:
-              type: [string, "null"]
-              enum: [answer_key_wrong, typo, unclear, image_broken, formatting, other, null]
-            text: { type: string }
-            status: { type: string, enum: [open, resolved] }
-            created_at: { type: string, format: date-time }
-            resolved_at: { type: [string, "null"], format: date-time }
-            resolved_by: { type: [string, "null"], description: The admin's name }
-            student: { $ref: "#/components/schemas/PracticeStudent" }
+      type: object
+      description: |
+        A report from a test's question (`test`, `version`, `module` and
+        `position` say where; `set_kind` is null) or from a set of bank
+        questions (`set_kind` says which kind; the four are null).
+      required: [id, test_title, test, version, subject, module, position, question_id, set_kind, kind, reason, text, status, created_at, resolved_at, resolved_by, student]
+      properties:
+        id: { type: string, format: uuid }
+        test_title: { type: string, description: "Empty if the test is gone, or the report is from a set" }
+        test: { type: [string, "null"], description: The test's code }
+        version: { type: [integer, "null"] }
+        subject: { type: string, enum: [english, math] }
+        module: { type: [integer, "null"], enum: [1, 2, null] }
+        position: { type: [integer, "null"] }
+        question_id: { type: string, format: uuid }
+        set_kind:
+          type: [string, "null"]
+          enum: [level_check, homework, practice, competition, null]
+        kind: { type: string, enum: [question, technical] }
+        reason:
+          type: [string, "null"]
+          enum: [answer_key_wrong, typo, unclear, image_broken, formatting, other, null]
+        text: { type: string }
+        status: { type: string, enum: [open, resolved] }
+        created_at: { type: string, format: date-time }
+        resolved_at: { type: [string, "null"], format: date-time }
+        resolved_by: { type: [string, "null"], description: The admin's name }
+        student: { $ref: "#/components/schemas/PracticeStudent" }
 
     PracticeStudent:
       type: object

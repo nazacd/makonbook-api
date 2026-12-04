@@ -154,6 +154,33 @@ func TestPracticeEditor(t *testing.T) {
 	}
 }
 
+// The bulk approval of a test: editors only; what the AI has no fix for
+// stays in review and is named.
+func TestPracticeApproveTest(t *testing.T) {
+	e := setup(t)
+	e.loadTest("DAY5")
+	_, _, boss := e.login("boss", "pw-boss")
+	_, _, novza := e.login("novza", "pw-novza")
+
+	if status, _, _ := e.do("POST", "/v1/admin/practice/tests/DAY5/approval", novza, nil, true); status != 403 {
+		t.Errorf("branch admin: %d", status)
+	}
+	if status, _, _ := e.do("POST", "/v1/admin/practice/tests/DAY5/approval", boss, nil, false); status != 403 {
+		t.Errorf("without the admin header: %d", status)
+	}
+	if status, _, _ := e.do("POST", "/v1/admin/practice/tests/DAY9/approval", boss, nil, true); status != 404 {
+		t.Errorf("unknown test: %d", status)
+	}
+	status, body, _ := e.do("POST", "/v1/admin/practice/tests/DAY5/approval", boss, nil, true)
+	left, _ := body["left"].([]any)
+	if status != 200 || body["approved"] != float64(0) || body["fixed"] != float64(0) || len(left) != 1 {
+		t.Fatalf("approve all: %d %v", status, body)
+	}
+	if l := left[0].(map[string]any); l["subject"] != "math" || l["module"] != float64(1) || l["position"] != float64(1) || l["reason"] == "" {
+		t.Errorf("left: %v", l)
+	}
+}
+
 func TestPracticeFigures(t *testing.T) {
 	e := setup(t)
 	e.figs["media/sat/g.png"] = r2.Object{Body: []byte("PNG"), ContentType: "image/png"}
