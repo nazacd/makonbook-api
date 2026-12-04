@@ -491,17 +491,17 @@ func (h *Handler) RegisterAdmin(mux *http.ServeMux, require, requireSuper func(h
 
 // adminScope is the signed-in admin's branches, narrowed to ?office_id= when
 // the page asks for one (one outside their branches yields nothing).
-func adminScope(r *http.Request) (admin.Principal, scope.Offices) {
+func adminScope(r *http.Request) scope.Offices {
 	p, _ := admin.PrincipalFrom(r.Context())
 	sc := p.Scope()
 	if v := r.URL.Query().Get("office_id"); v != "" {
 		id, err := strconv.ParseInt(v, 10, 32)
 		if err != nil || !sc.Has(int32(id)) {
-			return p, scope.Offices{IDs: []int32{}}
+			return scope.Offices{IDs: []int32{}}
 		}
-		return p, scope.Offices{IDs: []int32{int32(id)}}
+		return scope.Offices{IDs: []int32{int32(id)}}
 	}
-	return p, sc
+	return sc
 }
 
 func (h *Handler) adminSettings(w http.ResponseWriter, r *http.Request) {
@@ -528,7 +528,7 @@ func (h *Handler) adminSaveSettings(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) adminGroups(w http.ResponseWriter, r *http.Request) {
-	_, sc := adminScope(r)
+	sc := adminScope(r)
 	out, err := h.svc.AdminGroups(r.Context(), sc, h.today())
 	if err != nil {
 		h.fail(w, r, "rating groups", err)
@@ -602,7 +602,7 @@ func (h *Handler) adminReport(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	_, sc := adminScope(r)
+	sc := adminScope(r)
 	out, err := h.svc.AdminReport(r.Context(), sc, month)
 	if err != nil {
 		h.fail(w, r, "rating report", err)
@@ -616,7 +616,7 @@ func (h *Handler) adminCSV(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	_, sc := adminScope(r)
+	sc := adminScope(r)
 	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
 	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="missed-ratings-%s.csv"`, month.Format(monthLayout)))
 	if err := h.svc.PenaltiesCSV(r.Context(), sc, month, w); err != nil {
@@ -656,7 +656,7 @@ func (h *Handler) adminSettle(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) adminHidden(w http.ResponseWriter, r *http.Request) {
-	_, sc := adminScope(r)
+	sc := adminScope(r)
 	out, err := h.svc.Hidden(r.Context(), sc, r.URL.Query().Get("q"))
 	if err != nil {
 		h.fail(w, r, "hidden students", err)

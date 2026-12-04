@@ -179,7 +179,7 @@ func (s *Service) room(ctx context.Context, q *gamificationdb.Queries, student i
 	if err != nil {
 		return Room{}, err
 	}
-	out := Room{Level: int32(f.of(keyLevel)), ItemsTotal: len(RoomItems), Slots: make([]RoomSlot, 0, len(RoomSlots))}
+	out := Room{Level: int32(f.of(keyLevel)), ItemsTotal: len(RoomItems), Slots: make([]RoomSlot, 0, len(RoomSlots))} //nolint:gosec // a level, from Level()
 	for _, slot := range RoomSlots {
 		// The chosen item, if it is this slot's and still unlocked; else the default.
 		equipped := roomDefault(slot.Key)
