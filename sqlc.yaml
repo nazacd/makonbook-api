@@ -154,3 +154,11 @@ sql:
         package: activitydb
         out: internal/activity/activitydb
         sql_package: pgx/v5
+  - engine: postgresql
+    schema: db/migrations
+    queries: internal/arena/queries.sql
+    gen:
+      go:
+        package: arenadb
+        out: internal/arena/arenadb
+        sql_package: pgx/v5

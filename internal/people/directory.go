@@ -209,6 +209,9 @@ func MergeSelfStudent(ctx context.Context, db peopledb.DBTX, from, toStudent int
 			func(ctx context.Context) error {
 				return q.MoveStudentTermGrades(ctx, peopledb.MoveStudentTermGradesParams{ToID: toStudent, FromID: from})
 			},
+			func(ctx context.Context) error {
+				return q.MoveStudentArena(ctx, peopledb.MoveStudentArenaParams{ToID: toStudent, FromID: from})
+			},
 		} {
 			if err := move(ctx); err != nil {
 				return fmt.Errorf("merge %d into %d: %w", from, toStudent, err)
@@ -224,6 +227,11 @@ func MergeSelfStudent(ctx context.Context, db peopledb.DBTX, from, toStudent int
 		if err := q.DeleteStudentNotifications(ctx, from); err != nil {
 			return fmt.Errorf("merge %d: %w", from, err)
 		}
+	}
+	// Their Arena player, if it didn't move (spec 32): no foreign key removes
+	// it with the student.
+	if err := q.DeleteStudentArena(ctx, from); err != nil {
+		return fmt.Errorf("merge %d: %w", from, err)
 	}
 	// Their library rows (copied above when the other is a student) go: no
 	// foreign key removes them with the student.

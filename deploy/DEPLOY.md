@@ -487,6 +487,21 @@ the admin panel before publishing:
 docker compose run --rm -v /tmp/cup.jsonl:/cup.jsonl api practice add /cup.jsonl
 ```
 
+## The Arena (migration 00055)
+
+Live duels (spec 32). Nothing to configure: `migrate up`, then `up -d`. Two
+things to know:
+
+- The duels are played by the `api` container itself (`makonbook serve`),
+  which keeps the queue and the matches in memory: run **one** `api`
+  container, as the compose file does. A restart is fine: matches being
+  played are read back from the database and go on (the open question is
+  asked again).
+- The browser keeps a stream open (`/v1/arena/stream`, server-sent events).
+  The API tells nginx not to buffer it (`X-Accel-Buffering: no`) and sends a
+  line every 15 seconds, so the edge's `proxy_read_timeout 60s` never closes
+  it. No nginx change is needed.
+
 ## The question bank's answers (migration 00045, once)
 
 After `migrate up` has applied 00045, fill the question bank's answers from

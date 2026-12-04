@@ -2,6 +2,7 @@
 package app
 
 import (
+	"context"
 	"log/slog"
 	"net"
 	"net/http"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/nazacd/makonbook-api/internal/activity"
 	"github.com/nazacd/makonbook-api/internal/admin"
+	"github.com/nazacd/makonbook-api/internal/arena"
 	"github.com/nazacd/makonbook-api/internal/assignments"
 	"github.com/nazacd/makonbook-api/internal/attendance"
 	"github.com/nazacd/makonbook-api/internal/auth"
@@ -39,6 +41,9 @@ import (
 
 // Deps are the shared resources features are built from.
 type Deps struct {
+	// Ctx is the process's: background work started by the handler (the
+	// Arena's engine) stops when it ends. nil: context.Background().
+	Ctx        context.Context
 	Pool       *pgxpool.Pool
 	Log        *slog.Logger
 	Location   *time.Location // school time zone
@@ -163,6 +168,14 @@ func Handler(d Deps) http.Handler {
 	ratingHandler.RegisterAdmin(mux, adminHandler.Require, adminHandler.RequireSuper)
 	seen.RegisterAdmin(mux, adminHandler.Require)
 	competitions.NewHandler(roadmapSvc, authHandler.Require, authHandler.RequireContent, adminHandler.RequireEditor).Register(mux)
+	// The Arena (spec 32): live duels, played by an engine in this process.
+	engine := arena.NewEngine(d.Pool, practiceSvc, d.Location, d.Log).WithXP(xpSvc.Hook())
+	ctx := d.Ctx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	go engine.Run(ctx)
+	arena.NewHandler(engine, authHandler.RequireContent).Register(mux)
 
 	var root http.Handler = mux
 	if d.AdminHost != "" {

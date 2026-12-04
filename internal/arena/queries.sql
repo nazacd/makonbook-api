@@ -1,0 +1,194 @@
+-- The Arena (spec 32).
+
+-- Players ---------------------------------------------------------------------
+
+-- name: EnsurePlayer :one
+INSERT INTO arena_players (person_kind, person_id) VALUES (@person_kind, @person_id)
+ON CONFLICT (person_kind, person_id) DO UPDATE SET person_kind = EXCLUDED.person_kind
+RETURNING *;
+
+-- name: GetPlayer :one
+SELECT * FROM arena_players WHERE id = @id;
+
+-- name: UpdateSettings :one
+UPDATE arena_players SET challenge = @challenge, show_live = @show_live WHERE id = @id
+RETURNING *;
+
+-- Who the players are: their names as they chose them (21.6), their username
+-- and photo. present is false once the person is gone.
+-- name: PlayerCards :many
+SELECT p.id, p.person_kind, p.person_id,
+       coalesce(s.first_name_custom, s.first_name, t.first_name_custom, t.first_name, '')::text AS first_name,
+       coalesce(s.last_name_custom, s.last_name, t.last_name_custom, t.last_name, '')::text AS last_name,
+       c.username, c.photo_id,
+       (s.client_id IS NOT NULL AND s.deactivated_at IS NULL OR t.id IS NOT NULL AND t.deactivated_at IS NULL)::bool AS present
+FROM arena_players p
+LEFT JOIN students s ON p.person_kind = 'student' AND s.client_id = p.person_id
+LEFT JOIN teachers t ON p.person_kind = 'teacher' AND t.id = p.person_id
+LEFT JOIN credentials c ON c.person_kind = p.person_kind AND c.person_id = p.person_id
+WHERE p.id = ANY (@ids::bigint[]);
+
+-- name: EnsureRating :exec
+INSERT INTO arena_ratings (player_id, subject) VALUES (@player_id, @subject)
+ON CONFLICT DO NOTHING;
+
+-- name: Ratings :many
+SELECT * FROM arena_ratings WHERE player_id = ANY (@ids::bigint[]);
+
+-- name: LockRating :one
+SELECT * FROM arena_ratings WHERE player_id = @player_id AND subject = @subject FOR UPDATE;
+
+-- name: SaveRating :exec
+UPDATE arena_ratings
+SET rating = @rating, best = greatest(best, @rating), games = games + 1,
+    wins = wins + @win, losses = losses + @loss, draws = draws + @draw, updated_at = now()
+WHERE player_id = @player_id AND subject = @subject;
+
+-- Ranked players come in order of rating, then more games, then who got there
+-- first; a place counts those ahead.
+-- name: Rank :one
+SELECT (count(*) FILTER (WHERE r.rating > @rating::int
+          OR r.rating = @rating::int AND (r.games > @games::int OR r.games = @games::int AND r.player_id < @player_id::bigint)) + 1)::int AS rank,
+       count(*)::int AS total
+FROM arena_ratings r JOIN arena_players p ON p.id = r.player_id
+WHERE r.subject = @subject AND r.games > 0;
+
+-- The leaderboard: ranked players (only), optionally those whose name or
+-- username has q, or only these ids (friends).
+-- name: Board :many
+SELECT r.player_id, r.rating, r.games, r.wins, r.losses, r.draws,
+       (SELECT count(*) FROM arena_ratings x WHERE x.subject = r.subject AND x.games > 0
+          AND (x.rating > r.rating OR x.rating = r.rating AND (x.games > r.games OR x.games = r.games AND x.player_id < r.player_id)))::int + 1 AS rank
+FROM arena_ratings r
+JOIN arena_players p ON p.id = r.player_id
+LEFT JOIN students s ON p.person_kind = 'student' AND s.client_id = p.person_id
+LEFT JOIN teachers t ON p.person_kind = 'teacher' AND t.id = p.person_id
+LEFT JOIN credentials c ON c.person_kind = p.person_kind AND c.person_id = p.person_id
+WHERE r.subject = @subject AND r.games > 0
+  AND (s.client_id IS NOT NULL AND s.deactivated_at IS NULL OR t.id IS NOT NULL AND t.deactivated_at IS NULL)
+  AND (cardinality(@only_ids::bigint[]) = 0 OR r.player_id = ANY (@only_ids::bigint[]))
+  AND (@q::text = '' OR
+       concat_ws(' ', coalesce(s.first_name_custom, s.first_name, t.first_name_custom, t.first_name),
+                      coalesce(s.last_name_custom, s.last_name, t.last_name_custom, t.last_name), c.username) ILIKE @q::text)
+ORDER BY r.rating DESC, r.games DESC, r.player_id
+LIMIT @lim OFFSET @off;
+
+-- name: BoardCount :one
+SELECT count(*)::int FROM arena_ratings r JOIN arena_players p ON p.id = r.player_id
+WHERE r.subject = @subject AND r.games > 0 AND (cardinality(@only_ids::bigint[]) = 0 OR r.player_id = ANY (@only_ids::bigint[]));
+
+-- Matches of a player ---------------------------------------------------------
+
+-- Finished matches, newest first, before a time (paging).
+-- name: PlayerMatches :many
+SELECT m.id, m.subject, m.format, m.kind, m.best_of, m.result, m.finished_at, me.seat
+FROM arena_match_players me JOIN arena_matches m ON m.id = me.match_id
+WHERE me.player_id = @player_id AND m.status = 'finished' AND m.finished_at < @before
+ORDER BY m.finished_at DESC
+LIMIT @lim;
+
+-- Every finished match's outcome for the player, newest first: their record
+-- and their run of wins.
+-- name: Outcomes :many
+SELECT m.result, me.seat, m.finished_at, m.kind
+FROM arena_match_players me JOIN arena_matches m ON m.id = me.match_id
+WHERE me.player_id = @player_id AND m.status = 'finished'
+ORDER BY m.finished_at DESC;
+
+-- name: RatingHistory :many
+SELECT m.subject, m.finished_at, me.rating_after::int AS rating
+FROM arena_match_players me JOIN arena_matches m ON m.id = me.match_id
+WHERE me.player_id = @player_id AND m.status = 'finished' AND m.kind = 'ranked' AND me.rating_after IS NOT NULL
+ORDER BY m.finished_at;
+
+-- Finished matches per school day since a day.
+-- name: Activity :many
+SELECT (m.finished_at AT TIME ZONE @tz::text)::date AS day, count(*)::int AS n
+FROM arena_match_players me JOIN arena_matches m ON m.id = me.match_id
+WHERE me.player_id = @player_id AND m.status = 'finished' AND m.finished_at >= @since
+GROUP BY 1 ORDER BY 1;
+
+-- The player's match still being played, if any.
+-- name: PlayingMatchOf :one
+SELECT m.id FROM arena_match_players me JOIN arena_matches m ON m.id = me.match_id
+WHERE me.player_id = @player_id AND m.status = 'playing'
+ORDER BY m.created_at DESC LIMIT 1;
+
+-- Matches ---------------------------------------------------------------------
+
+-- name: InsertMatch :one
+INSERT INTO arena_matches (subject, format, questions, seconds, best_of, kind, topics, public, state)
+VALUES (@subject, @format, @questions, @seconds, @best_of, @kind, @topics, @public, @state)
+RETURNING *;
+
+-- name: InsertMatchPlayer :exec
+INSERT INTO arena_match_players (match_id, seat, player_id, bot, rating_before)
+VALUES (@match_id, @seat, @player_id, @bot, @rating_before);
+
+-- name: InsertGame :exec
+INSERT INTO arena_games (match_id, game, question_ids, started_at) VALUES (@match_id, @game, @question_ids, @started_at)
+ON CONFLICT (match_id, game) DO UPDATE SET question_ids = EXCLUDED.question_ids, started_at = EXCLUDED.started_at;
+
+-- name: InsertAnswer :execrows
+INSERT INTO arena_answers (match_id, game, idx, seat, question_id, choice, correct, ms, points, answered_at)
+VALUES (@match_id, @game, @idx, @seat, @question_id, @choice, @correct, @ms, @points, @answered_at)
+ON CONFLICT DO NOTHING;
+
+-- name: DeleteAnswers :exec
+DELETE FROM arena_answers WHERE match_id = @match_id AND game = @game AND idx >= @idx;
+
+-- name: SaveState :exec
+UPDATE arena_matches SET state = @state WHERE id = @id AND status = 'playing';
+
+-- name: FinishGame :exec
+UPDATE arena_games SET points1 = @points1, points2 = @points2, finished_at = @finished_at
+WHERE match_id = @match_id AND game = @game;
+
+-- name: SaveSeat :exec
+UPDATE arena_match_players
+SET points = @points, games_won = @games_won, rating_after = @rating_after, resigned = @resigned
+WHERE match_id = @match_id AND seat = @seat;
+
+-- name: FinishMatch :execrows
+UPDATE arena_matches SET status = 'finished', result = @result, finished_at = @finished_at, state = @state
+WHERE id = @id AND status = 'playing';
+
+-- name: AbortMatch :exec
+UPDATE arena_matches SET status = 'aborted', finished_at = now() WHERE id = @id AND status = 'playing';
+
+-- name: GetMatch :one
+SELECT * FROM arena_matches WHERE id = @id;
+
+-- name: PlayingMatches :many
+SELECT * FROM arena_matches WHERE status = 'playing' ORDER BY created_at;
+
+-- name: MatchSeats :many
+SELECT * FROM arena_match_players WHERE match_id = ANY (@ids::uuid[]) ORDER BY match_id, seat;
+
+-- name: MatchGames :many
+SELECT * FROM arena_games WHERE match_id = @match_id ORDER BY game;
+
+-- name: MatchAnswers :many
+SELECT * FROM arena_answers WHERE match_id = @match_id ORDER BY game, idx, seat;
+
+-- Questions -------------------------------------------------------------------
+
+-- The duel's pool: approved multiple-choice questions of the bank (what the
+-- question bank offers, 22.8), out of any competition that holds them.
+-- name: Candidates :many
+SELECT id, coalesce(difficulty, '')::text AS difficulty FROM questions
+WHERE status = 'approved' AND type = 'mcq' AND subject = @subject
+  AND (cardinality(@skills::text[]) = 0 OR lower(skill) = ANY (@skills::text[]))
+  AND id NOT IN (SELECT question_id FROM held_questions);
+
+-- Questions these players met in the Arena lately.
+-- name: SeenQuestions :many
+SELECT DISTINCT a.question_id
+FROM arena_answers a JOIN arena_match_players p ON p.match_id = a.match_id AND p.seat = a.seat
+WHERE p.player_id = ANY (@players::bigint[]) AND a.answered_at > @since;
+
+-- name: Topics :many
+SELECT domain, skill, count(*)::int AS n FROM questions
+WHERE status = 'approved' AND type = 'mcq' AND subject = @subject
+  AND id NOT IN (SELECT question_id FROM held_questions)
+GROUP BY domain, skill ORDER BY domain, skill;

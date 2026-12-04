@@ -71,6 +71,7 @@ enrol).
 | D46 | **Mako's room** (section 28): the old MakonRoom comes over as the mascot's room. Six slots, one item each, twenty items; a default per slot and the rest unlocked by the figures gamification already has (level, XP, best streak, word reviews, quests done). **Cosmetic only, and nothing is bought**: XP is never spent. The server keeps the layout and accepts only unlocked items; the web draws the room. Earned achievements stand on the room's shelves. No visiting each other's rooms yet (the old friends feature didn't come over). | 2026-11-25. |
 | D47 | **The teachers' rating** (section 29): the old MakonBook's ranking comes over in two parts, and this is the first: teachers rate each lesson on five things, and students get a month's figure and a board. The rules are the old defaults (newest rating weighs 0.4, two ratings for a group to count, two such groups for a place, the top thirty, a week to change a lesson). The board is for enrolled students and teachers, never public, by a first name and an initial. **Operations stay out for now**: confirmed lesson calendars, the nightly deadline, reminders, missed-rating reports and penalties, and the managers' settings. | 2026-12-01. |
 | D48 | **The rating's operations** (29.6 to 29.11), **term grades** (30) and **who uses the platform** (31). The old MakonBook made sure ratings were given: lessons rated on their own day, the week's first three mandatory, an evening reminder, a fine for each one missed, a daily summary and a month's report with an export, and the rules as settings. All of it comes over, with two changes for this platform. **Lesson days are HolliHop's schedule** (which attendance already runs on), not a second calendar entered by hand: admins only cancel a day or add one. **Nothing is due until an admin switches a group on**, so no teacher is fined for a group nobody meant. The fine stays at 5,000 UZS (the owner's decision, 2026-12-02); a fine of a lesson with several teachers is split between them. Admins work in the admin panel. The summary goes to the admins' Telegram chat (the panel has no notifications). The export is CSV, which spreadsheets open. | 2026-12-02. |
+| D49 | **The Arena** (section 32): SatTashkent's Duels, built into the web app (no separate site, no single sign-on) and named Arena. Live **1-on-1 duels** on approved multiple-choice bank questions, the same questions for both at the same time; **students, free accounts included, and teachers** play, teachers marked as such everywhere; a player shows as their **username, else first name and initial**. Ranked matches move an **Elo rating per subject**; bots, rooms, friends, Live spectating (**no camera**), chat and student-made cups are part of it; cups unmoderated at first. Duels earn **XP** (daily cap) and their own achievements. Web first; the phone later. | 2026-12-04. |
 | D44 | **Competitions** (section 26): editors make them in the admin panel from bank topics or reserved questions; strict (one attempt, the server's clock, answers hidden until the end); open to free accounts; prizes only as a line of text for now. | 2026-11-14. |
 | D43 | **The question bank** (section 22.8): every answer to a bank question is kept (`question_answers`) for solved counts and analytics; practice sets as a timed rush or at one's own pace with each question checked; analytics and the bank open to every student with a phone, no paid tier. | 2026-11-13. |
 | D42 | **Vocabulary, social** (section 11.4–11.6): word games (Pairs, Unscramble, Fill the gap) whose results are kept on the server and shown to teachers; a monthly **leaderboard** of everyone (names shortened) for all students, and of their own groups for enrolled students only; **students make decks**, private or shared with everyone, moderated by teachers and by students' reports. | 2026-11-11. |
@@ -1641,3 +1642,85 @@ How many different people actually use it, for the admins: nothing about what th
   no page. Counted from the day this was deployed; earlier days are simply not known.
 - `GET /v1/admin/reports/activity`: today, the last 15 days, the last 30, the month before this one, and each of
   the last 30 days by kind. The whole school; every admin sees it.
+
+## 32. The Arena (being built, for the web; D49)
+
+Head-to-head SAT practice, live: two seats answer the same questions at the same time, and the faster right
+answer scores more. The old SatTashkent Duels' rules and screens (their separate site, here a section of the web
+app with its own look). Students with a phone (free accounts included) and teachers play; the content rules of
+21.4 apply (`403 phone_required` without a phone). Built in `internal/arena`.
+
+### 32.1 Players and ratings
+- **A player** (`arena_players`) is a person as the Arena knows them, made on first use: who may challenge them
+  (`everyone`, `friends`, `nobody`) and whether their matches show on Live (`show_live`).
+- **The card** others see: the **username** if they set one, else "Madina K." from their own names (21.6), the
+  photo, and `teacher: true` for teachers, which every screen marks.
+- **Ratings** (`arena_ratings`): one per subject, Elo from **1000**, moved by **ranked** matches only: K 48 for
+  a player's first ten ranked matches, then 32; a draw scores half; never below 100. Tiers: bronze < 900, silver
+  900–1099, gold 1100–1299, platinum 1300–1499, diamond 1500–1699, master 1700+. A player has a **rank** once they
+  played a ranked match: by rating, then more ranked matches, then who started first.
+- An account merged into another (21.4) brings its player unless the other has one; otherwise (or into a teacher,
+  or a deleted account) the player goes, and their matches stay in the opponents' histories without them.
+
+### 32.2 Formats and scoring
+- **Bullet**: 7 questions, 30 s each, mostly easy (5 easy, 2 medium). **Blitz**: 5 questions, 1 min each (1 easy,
+  3 medium, 1 hard). **Rapid**: 3 questions, 2 min each (1 medium, 2 hard). **Custom** (bots and rooms): 1–15
+  questions of 10–300 s, the difficulties in turn. A match is **one game or a best of three**.
+- **Questions**: approved multiple-choice questions of the bank (the question bank's pool, 22.8: no question a
+  competition holds), of the topics chosen (skills; none: the whole subject), the difficulties asked, preferring
+  questions neither player met in the Arena in the last 30 days, never one already in the match; short of a
+  difficulty a neighbouring one, then any; easy to hard.
+- **Points**: a right answer is `round(100 + 50 × (1 − t / limit))` (100 at the limit, 150 at once); wrong or
+  none, 0. A game is won on points; a best of three on games won (then points, then a draw); one game on points
+  (equal: a draw). Resigning gives the other seat the match.
+
+### 32.3 Kinds of match
+`ranked` (from the queue, ranked), `casual` (the queue, unranked), `bot` (always casual), `friendly` (rooms and
+challenges, 32.6) and `cup` (32.8). Only ranked moves ratings.
+
+### 32.4 The engine
+- One engine in the API process (`makonbook serve`, **one instance**: it holds the queue and the live matches in
+  memory) plays every match and writes each step through to the database (`arena_matches.state`, `arena_games`,
+  `arena_answers`), so a restart takes the matches up again: the question that was open is asked again after a
+  countdown, the games before stand. A match still playing three hours on is called off at a restart.
+- **Phases**: `countdown` (3 s), `question` (its time limit; closes early once both answered), `reveal` (2.5 s:
+  the key and both answers with their points), `break` (5 s between the games of a best of three), `finished`.
+- A player is in one match at a time (`409 in_match` with `match_id`).
+- **Bots** (30, made-up local names, ratings 720–1700 per subject): a bot answers right with the chance its
+  rating gives against the question's difficulty (easy 850, medium 1050, hard 1250 in Elo terms; between 15 % and
+  95 %), after part of the time limit that grows with difficulty and shrinks with its rating, and now and then not
+  at all (4 %).
+- **XP** (27) for students, once the match is stored: 10 a match, 2 a right answer, 10 for a win, up to **150 a
+  day** (`arena:<day>`); its right answers count for the quests.
+
+### 32.5 The queue
+`POST /v1/arena/queue` (subject, bullet/blitz/rapid, best of, ranked, topics, bots): two tickets with the same ask
+meet, nearest rating first, both within their range (±100, widening by 50 every 3 s, anyone after 45 s), oldest
+first. With bots on, a ticket that waited 12 s meets the bot nearest its rating (a `bot` match). A ticket whose
+player has had no stream open for 20 s leaves the queue. `DELETE` leaves it.
+
+### 32.9 The stream
+`GET /v1/arena/stream`: server-sent events (`hello`, `queue`, `match`; later invitations, messages and cups),
+a comment every 15 s, `X-Accel-Buffering: no` so nginx passes it through at once; the server's write timeout is
+lifted for it. With `?watch=<match>` it also brings that match as a spectator sees it. A player sees their own
+choice at once and the other's only at the reveal; nobody sees a key before it.
+
+### 32.10 The API
+`GET /v1/arena/me`, `PUT /v1/arena/me/settings`, `GET /v1/arena/stream`, `GET /v1/arena/topics`, `GET|POST|DELETE
+/v1/arena/queue`, `GET /v1/arena/bots`, `POST /v1/arena/bots/{code}/play`, `GET /v1/arena/matches/{id}`, `POST
+…/answer` (`game`, `index`, `choice`: `409 question_closed` for one no longer open), `POST …/resign`, `GET
+…/review` (finished matches: each question reached with its key, explanation and both answers), `GET
+/v1/arena/players/{id|me}` (card, ratings with rank, record and win streaks, rating history, 26 weeks of activity),
+`GET /v1/arena/players/{id}/matches`, `GET /v1/arena/leaderboard?subject=&scope=&q=&offset=` (ranked players, 50 a
+page, the reader's own standing).
+
+### 32.11 Tables
+```
+arena_players       (id, person_kind, person_id, challenge, show_live, created_at)      UNIQUE (person_kind, person_id)
+arena_ratings       (player_id, subject, rating, best, games, wins, losses, draws)      PK (player_id, subject)
+arena_matches       (id, subject, format, questions, seconds, best_of, kind, topics, public, state, status, result, …)
+arena_match_players (match_id, seat, player_id | bot, rating_before, rating_after, points, games_won, resigned)
+arena_games         (match_id, game, question_ids, points1, points2, started_at, finished_at)
+arena_answers       (match_id, game, idx, seat, question_id, choice, correct, ms, points, answered_at)
+```
+

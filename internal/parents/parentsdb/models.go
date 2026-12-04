@@ -50,6 +50,79 @@ type AppleLink struct {
 	CreatedAt  pgtype.Timestamptz
 }
 
+type ArenaAnswer struct {
+	MatchID    pgtype.UUID
+	Game       int16
+	Idx        int16
+	Seat       int16
+	QuestionID pgtype.UUID
+	Choice     pgtype.Text
+	Correct    bool
+	Ms         int32
+	Points     int32
+	AnsweredAt pgtype.Timestamptz
+}
+
+type ArenaGame struct {
+	MatchID     pgtype.UUID
+	Game        int16
+	QuestionIds []pgtype.UUID
+	Points1     int32
+	Points2     int32
+	StartedAt   pgtype.Timestamptz
+	FinishedAt  pgtype.Timestamptz
+}
+
+type ArenaMatch struct {
+	ID         pgtype.UUID
+	Subject    string
+	Format     string
+	Questions  int16
+	Seconds    int16
+	BestOf     int16
+	Kind       string
+	Topics     []string
+	Public     bool
+	State      []byte
+	Status     string
+	Result     pgtype.Int2
+	CreatedAt  pgtype.Timestamptz
+	FinishedAt pgtype.Timestamptz
+}
+
+type ArenaMatchPlayer struct {
+	MatchID      pgtype.UUID
+	Seat         int16
+	PlayerID     pgtype.Int8
+	Bot          pgtype.Text
+	RatingBefore int32
+	RatingAfter  pgtype.Int4
+	Points       int32
+	GamesWon     int16
+	Resigned     bool
+}
+
+type ArenaPlayer struct {
+	ID         int64
+	PersonKind string
+	PersonID   int32
+	Challenge  string
+	ShowLive   bool
+	CreatedAt  pgtype.Timestamptz
+}
+
+type ArenaRating struct {
+	PlayerID  int64
+	Subject   string
+	Rating    int32
+	Best      int32
+	Games     int32
+	Wins      int32
+	Losses    int32
+	Draws     int32
+	UpdatedAt pgtype.Timestamptz
+}
+
 type Assignment struct {
 	ID            pgtype.UUID
 	GroupID       int32
