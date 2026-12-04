@@ -487,7 +487,7 @@ the admin panel before publishing:
 docker compose run --rm -v /tmp/cup.jsonl:/cup.jsonl api practice add /cup.jsonl
 ```
 
-## The Arena (migration 00055)
+## The Arena (migrations 00055, 00056)
 
 Live duels (spec 32). Nothing to configure: `migrate up`, then `up -d`. Two
 things to know:

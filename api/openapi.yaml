@@ -5264,8 +5264,12 @@ paths:
         `data` a JSON object: `hello` (`ArenaHello`, first), `queue`
         (`ArenaQueueStatus`: the search, or `match_id` once it found a match),
         `match` (`ArenaMatch` as the reader sees it, on every change of a
-        match they play or, with `watch`, spectate). On a dropped stream,
-        reconnect and read the state again.
+        match they play or, with `watch`, spectate), `chat` (`ArenaMessage`,
+        new, edited or deleted, in a chat they read), `friends` (their lists
+        changed: read them again), `challenge` (`{room}` a challenge to them,
+        or `{room_id, closed}`), `room` (`{room_id, match_id}` their room was
+        joined, `{room_id, declined}`, `{room_id, expired}`). On a dropped
+        stream, reconnect and read the state again.
       operationId: arenaStream
       tags: [arena]
       security: [{ bearer: [] }]
@@ -5525,6 +5529,324 @@ paths:
         "200":
           description: The board
           content: { application/json: { schema: { $ref: "#/components/schemas/ArenaBoard" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+
+  /v1/arena/players:
+    get:
+      summary: Find players by part of a name or username (two letters at least, 20 at most)
+      operationId: arenaSearch
+      tags: [arena]
+      security: [{ bearer: [] }]
+      parameters:
+      - { name: q, in: query, required: true, schema: { type: string, maxLength: 60 } }
+      responses:
+        "200":
+          description: The players (none blocked either way)
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [players]
+                properties:
+                  players: { type: array, items: { $ref: "#/components/schemas/ArenaHit" } }
+        "401": { $ref: "#/components/responses/Error" }
+
+  /v1/arena/friends:
+    get:
+      summary: Friends, requests both ways, and whom the reader blocked
+      operationId: arenaFriends
+      tags: [arena]
+      security: [{ bearer: [] }]
+      responses:
+        "200":
+          description: The lists
+          content: { application/json: { schema: { $ref: "#/components/schemas/ArenaFriendList" } } }
+        "401": { $ref: "#/components/responses/Error" }
+
+  /v1/arena/friends/{id}:
+    put:
+      summary: Ask a player to be friends, or accept their request
+      description: "`403 blocked` when one blocked the other; `422 yourself`."
+      operationId: arenaBefriend
+      tags: [arena]
+      security: [{ bearer: [] }]
+      parameters:
+      - { name: id, in: path, required: true, schema: { type: integer, format: int64 } }
+      responses:
+        "200":
+          description: Where the two stand now
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [relation]
+                properties:
+                  relation: { type: string, enum: [requested, friends] }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+    delete:
+      summary: End a friendship, or a request either way
+      operationId: arenaUnfriend
+      tags: [arena]
+      security: [{ bearer: [] }]
+      parameters:
+      - { name: id, in: path, required: true, schema: { type: integer, format: int64 } }
+      responses:
+        "204": { description: Done }
+        "401": { $ref: "#/components/responses/Error" }
+
+  /v1/arena/blocks/{id}:
+    put:
+      summary: Block a player (ends a friendship and their challenges; hides their messages)
+      operationId: arenaBlock
+      tags: [arena]
+      security: [{ bearer: [] }]
+      parameters:
+      - { name: id, in: path, required: true, schema: { type: integer, format: int64 } }
+      responses:
+        "204": { description: Blocked }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+    delete:
+      summary: Unblock a player
+      operationId: arenaUnblock
+      tags: [arena]
+      security: [{ bearer: [] }]
+      parameters:
+      - { name: id, in: path, required: true, schema: { type: integer, format: int64 } }
+      responses:
+        "204": { description: Unblocked }
+        "401": { $ref: "#/components/responses/Error" }
+
+  /v1/arena/rooms:
+    get:
+      summary: The reader's room, the open rooms, the challenges to the reader
+      operationId: arenaRooms
+      tags: [arena]
+      security: [{ bearer: [] }]
+      responses:
+        "200":
+          description: The rooms
+          content: { application/json: { schema: { $ref: "#/components/schemas/ArenaRooms" } } }
+        "401": { $ref: "#/components/responses/Error" }
+    post:
+      summary: Open a room (closing the reader's last one), or challenge a player
+      description: |
+        A room is joined with its code, or from the open rooms when `open`.
+        With `invite` it is a challenge to that player only (`403
+        not_accepting` by their setting, `403 blocked`); they get a
+        `challenge` event. Rooms close after 30 minutes, or a minute after
+        the host's last stream closed. `409 in_match` while playing.
+      operationId: arenaOpenRoom
+      tags: [arena]
+      security: [{ bearer: [] }]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/ArenaRoomInput" } } }
+      responses:
+        "201":
+          description: The room
+          content: { application/json: { schema: { $ref: "#/components/schemas/ArenaRoom" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/ArenaInMatch" }
+        "422": { $ref: "#/components/responses/Error" }
+
+  /v1/arena/rooms/join:
+    post:
+      summary: Join a room by its code; a friendly match starts at once
+      operationId: arenaJoinRoom
+      tags: [arena]
+      security: [{ bearer: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [code]
+              properties:
+                code: { type: string, maxLength: 12 }
+      responses:
+        "200":
+          description: The match, starting (the reader is seat 2)
+          content: { application/json: { schema: { $ref: "#/components/schemas/ArenaMatch" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/ArenaInMatch" }
+
+  /v1/arena/rooms/{id}:
+    delete:
+      summary: Close the reader's room, or decline a challenge
+      operationId: arenaCloseRoom
+      tags: [arena]
+      security: [{ bearer: [] }]
+      parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        "204": { description: Closed }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+
+  /v1/arena/live:
+    get:
+      summary: Matches being played that may be watched, most watched first
+      operationId: arenaLive
+      tags: [arena]
+      security: [{ bearer: [] }]
+      responses:
+        "200":
+          description: The matches
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [matches]
+                properties:
+                  matches: { type: array, items: { $ref: "#/components/schemas/ArenaLiveMatch" } }
+        "401": { $ref: "#/components/responses/Error" }
+
+  /v1/arena/chat:
+    get:
+      summary: The reader's chats - the global one, then one per friend
+      operationId: arenaChats
+      tags: [arena]
+      security: [{ bearer: [] }]
+      responses:
+        "200":
+          description: The chats
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [chats]
+                properties:
+                  chats: { type: array, items: { $ref: "#/components/schemas/ArenaChatEntry" } }
+        "401": { $ref: "#/components/responses/Error" }
+
+  /v1/arena/chat/{channel}:
+    get:
+      summary: A chat's messages before an id, oldest first (50)
+      description: "`global`, `dm-<player id>` (friends only: `403 not_friends`), `match-<match id>`. A blocked person's messages are left out."
+      operationId: arenaMessages
+      tags: [arena]
+      security: [{ bearer: [] }]
+      parameters:
+      - { name: channel, in: path, required: true, schema: { type: string } }
+      - { name: before, in: query, required: false, schema: { type: integer, format: int64 } }
+      responses:
+        "200":
+          description: The messages
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [messages]
+                properties:
+                  messages: { type: array, items: { $ref: "#/components/schemas/ArenaMessage" } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+    post:
+      summary: Write to a chat (1-500 characters; five in ten seconds at most)
+      description: Delivered as a `chat` event. In a match's chat, a spectator's message reaches the players only once the open question closes. `429 slow_down`.
+      operationId: arenaSend
+      tags: [arena]
+      security: [{ bearer: [] }]
+      parameters:
+      - { name: channel, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [body]
+              properties:
+                body: { type: string, maxLength: 500 }
+      responses:
+        "201":
+          description: The message
+          content: { application/json: { schema: { $ref: "#/components/schemas/ArenaMessage" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+
+  /v1/arena/chat/{channel}/read:
+    post:
+      summary: Mark a chat read up to a message
+      operationId: arenaMarkRead
+      tags: [arena]
+      security: [{ bearer: [] }]
+      parameters:
+      - { name: channel, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [last_id]
+              properties:
+                last_id: { type: integer, format: int64 }
+      responses:
+        "204": { description: Marked }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+
+  /v1/arena/messages/{id}:
+    patch:
+      summary: Edit one's own message
+      operationId: arenaEditMessage
+      tags: [arena]
+      security: [{ bearer: [] }]
+      parameters:
+      - { name: id, in: path, required: true, schema: { type: integer, format: int64 } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [body]
+              properties:
+                body: { type: string, maxLength: 500 }
+      responses:
+        "200":
+          description: The message
+          content: { application/json: { schema: { $ref: "#/components/schemas/ArenaMessage" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+    delete:
+      summary: Delete one's own message
+      operationId: arenaDeleteMessage
+      tags: [arena]
+      security: [{ bearer: [] }]
+      parameters:
+      - { name: id, in: path, required: true, schema: { type: integer, format: int64 } }
+      responses:
+        "204": { description: Deleted }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+
+  /v1/arena/reports:
+    post:
+      summary: Report a message, a player or a cup to the office
+      operationId: arenaReport
+      tags: [arena]
+      security: [{ bearer: [] }]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/ArenaReportInput" } } }
+      responses:
+        "204": { description: Reported }
         "401": { $ref: "#/components/responses/Error" }
         "422": { $ref: "#/components/responses/Error" }
 
@@ -8081,6 +8403,12 @@ components:
                 - already_answered
                 - invalid_choice
                 - match_not_over
+                - blocked
+                - not_friends
+                - not_accepting
+                - no_room
+                - slow_down
+                - yourself
             message:
               type: string
               description: Human-readable explanation; may change.
@@ -8354,7 +8682,7 @@ components:
 
     ArenaProfile:
       type: object
-      required: [player, ratings, record, history, activity, since, me, playing, settings]
+      required: [player, ratings, record, history, activity, since, me, playing, settings, relation, blocked, can_challenge, online]
       properties:
         player: { $ref: "#/components/schemas/ArenaCard" }
         ratings: { type: array, items: { $ref: "#/components/schemas/ArenaRating" } }
@@ -8387,6 +8715,10 @@ components:
           - { $ref: "#/components/schemas/ArenaSettings" }
           - { type: "null" }
           description: Their own page only
+        relation: { type: string, enum: [none, requested, incoming, friends], description: Where the reader stands with them }
+        blocked: { type: boolean, description: The reader blocked them }
+        can_challenge: { type: boolean, description: Their setting lets the reader challenge them }
+        online: { type: boolean }
 
     ArenaBoard:
       type: object
@@ -8413,6 +8745,140 @@ components:
           - { $ref: "#/components/schemas/ArenaRating" }
           - { type: "null" }
         offset: { type: integer }
+
+    ArenaHit:
+      type: object
+      required: [player, ratings, relation, online]
+      properties:
+        player: { $ref: "#/components/schemas/ArenaCard" }
+        ratings: { type: object, additionalProperties: { type: integer } }
+        relation: { type: string, enum: [none, requested, incoming, friends] }
+        online: { type: boolean }
+
+    ArenaFriendList:
+      type: object
+      required: [friends, incoming, outgoing, blocked]
+      properties:
+        friends:
+          type: array
+          items:
+            type: object
+            required: [player, ratings, online, playing]
+            properties:
+              player: { $ref: "#/components/schemas/ArenaCard" }
+              ratings: { type: object, additionalProperties: { type: integer } }
+              online: { type: boolean }
+              playing: { type: [string, "null"], format: uuid }
+        incoming: { type: array, items: { $ref: "#/components/schemas/ArenaCard" } }
+        outgoing: { type: array, items: { $ref: "#/components/schemas/ArenaCard" } }
+        blocked: { type: array, items: { $ref: "#/components/schemas/ArenaCard" } }
+
+    ArenaRoomInput:
+      type: object
+      required: [subject, format]
+      properties:
+        subject: { type: string, enum: [math, english] }
+        format: { type: string, enum: [bullet, blitz, rapid, custom] }
+        questions: { type: integer, minimum: 1, maximum: 15 }
+        seconds: { type: integer, minimum: 10, maximum: 300 }
+        best_of: { type: integer, enum: [1, 3] }
+        topics: { type: array, items: { type: string }, maxItems: 40 }
+        open: { type: boolean, description: Listed among the open rooms }
+        invite: { type: [integer, "null"], format: int64, description: A player to challenge }
+
+    ArenaRoom:
+      type: object
+      required: [id, code, host, invited, subject, format, questions, seconds, best_of, topics, open, created_at, expires_at]
+      properties:
+        id: { type: string }
+        code: { type: string }
+        host:
+          oneOf:
+          - { $ref: "#/components/schemas/ArenaCard" }
+          - { type: "null" }
+        invited:
+          oneOf:
+          - { $ref: "#/components/schemas/ArenaCard" }
+          - { type: "null" }
+        subject: { type: string, enum: [math, english] }
+        format: { type: string, enum: [bullet, blitz, rapid, custom] }
+        questions: { type: integer }
+        seconds: { type: integer }
+        best_of: { type: integer }
+        topics: { type: array, items: { type: string } }
+        open: { type: boolean }
+        created_at: { type: string, format: date-time }
+        expires_at: { type: string, format: date-time }
+
+    ArenaRooms:
+      type: object
+      required: [mine, open, invites]
+      properties:
+        mine:
+          oneOf:
+          - { $ref: "#/components/schemas/ArenaRoom" }
+          - { type: "null" }
+        open: { type: array, items: { $ref: "#/components/schemas/ArenaRoom" } }
+        invites: { type: array, items: { $ref: "#/components/schemas/ArenaRoom" } }
+
+    ArenaLiveMatch:
+      type: object
+      required: [id, subject, format, kind, best_of, seats, game, index, count, spectators, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        subject: { type: string, enum: [math, english] }
+        format: { type: string, enum: [bullet, blitz, rapid, custom] }
+        kind: { type: string, enum: [ranked, casual, bot, friendly, cup] }
+        best_of: { type: integer }
+        seats: { type: array, items: { $ref: "#/components/schemas/ArenaSeat" } }
+        game: { type: integer }
+        index: { type: integer }
+        count: { type: integer }
+        spectators: { type: integer }
+        created_at: { type: string, format: date-time }
+
+    ArenaMessage:
+      type: object
+      required: [id, channel, player, body, data, created_at, edited_at, deleted, mine]
+      properties:
+        id: { type: integer, format: int64 }
+        channel: { type: string, description: "As the reader names it: global, dm-<their id>, match-<id>" }
+        player:
+          oneOf:
+          - { $ref: "#/components/schemas/ArenaCard" }
+          - { type: "null" }
+          description: null for a system card
+        body: { type: string }
+        data: { description: "A system card's content (a cup's news); null otherwise" }
+        created_at: { type: string, format: date-time }
+        edited_at: { type: [string, "null"], format: date-time }
+        deleted: { type: boolean }
+        mine: { type: boolean }
+
+    ArenaChatEntry:
+      type: object
+      required: [channel, player, online, last, unread]
+      properties:
+        channel: { type: string }
+        player:
+          oneOf:
+          - { $ref: "#/components/schemas/ArenaCard" }
+          - { type: "null" }
+        online: { type: boolean }
+        last:
+          oneOf:
+          - { $ref: "#/components/schemas/ArenaMessage" }
+          - { type: "null" }
+        unread: { type: integer }
+
+    ArenaReportInput:
+      type: object
+      required: [kind, target, reason]
+      properties:
+        kind: { type: string, enum: [message, player, cup] }
+        target: { type: string, maxLength: 64 }
+        reason: { type: string, enum: [rude, cheating, spam, name, other] }
+        note: { type: string, maxLength: 500 }
 
   parameters:
     OfficeFilter:

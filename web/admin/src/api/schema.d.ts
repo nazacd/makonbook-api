@@ -3756,8 +3756,12 @@ export interface paths {
          *     `data` a JSON object: `hello` (`ArenaHello`, first), `queue`
          *     (`ArenaQueueStatus`: the search, or `match_id` once it found a match),
          *     `match` (`ArenaMatch` as the reader sees it, on every change of a
-         *     match they play or, with `watch`, spectate). On a dropped stream,
-         *     reconnect and read the state again.
+         *     match they play or, with `watch`, spectate), `chat` (`ArenaMessage`,
+         *     new, edited or deleted, in a chat they read), `friends` (their lists
+         *     changed: read them again), `challenge` (`{room}` a challenge to them,
+         *     or `{room_id, closed}`), `room` (`{room_id, match_id}` their room was
+         *     joined, `{room_id, declined}`, `{room_id, expired}`). On a dropped
+         *     stream, reconnect and read the state again.
          */
         get: operations["arenaStream"];
         put?: never;
@@ -3965,6 +3969,248 @@ export interface paths {
         get: operations["arenaLeaderboard"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/arena/players": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Find players by part of a name or username (two letters at least, 20 at most) */
+        get: operations["arenaSearch"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/arena/friends": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Friends, requests both ways, and whom the reader blocked */
+        get: operations["arenaFriends"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/arena/friends/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Ask a player to be friends, or accept their request
+         * @description `403 blocked` when one blocked the other; `422 yourself`.
+         */
+        put: operations["arenaBefriend"];
+        post?: never;
+        /** End a friendship, or a request either way */
+        delete: operations["arenaUnfriend"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/arena/blocks/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Block a player (ends a friendship and their challenges; hides their messages) */
+        put: operations["arenaBlock"];
+        post?: never;
+        /** Unblock a player */
+        delete: operations["arenaUnblock"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/arena/rooms": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The reader's room, the open rooms, the challenges to the reader */
+        get: operations["arenaRooms"];
+        put?: never;
+        /**
+         * Open a room (closing the reader's last one), or challenge a player
+         * @description A room is joined with its code, or from the open rooms when `open`.
+         *     With `invite` it is a challenge to that player only (`403
+         *     not_accepting` by their setting, `403 blocked`); they get a
+         *     `challenge` event. Rooms close after 30 minutes, or a minute after
+         *     the host's last stream closed. `409 in_match` while playing.
+         */
+        post: operations["arenaOpenRoom"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/arena/rooms/join": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Join a room by its code; a friendly match starts at once */
+        post: operations["arenaJoinRoom"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/arena/rooms/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Close the reader's room, or decline a challenge */
+        delete: operations["arenaCloseRoom"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/arena/live": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Matches being played that may be watched, most watched first */
+        get: operations["arenaLive"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/arena/chat": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The reader's chats - the global one, then one per friend */
+        get: operations["arenaChats"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/arena/chat/{channel}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * A chat's messages before an id, oldest first (50)
+         * @description `global`, `dm-<player id>` (friends only: `403 not_friends`), `match-<match id>`. A blocked person's messages are left out.
+         */
+        get: operations["arenaMessages"];
+        put?: never;
+        /**
+         * Write to a chat (1-500 characters; five in ten seconds at most)
+         * @description Delivered as a `chat` event. In a match's chat, a spectator's message reaches the players only once the open question closes. `429 slow_down`.
+         */
+        post: operations["arenaSend"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/arena/chat/{channel}/read": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Mark a chat read up to a message */
+        post: operations["arenaMarkRead"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/arena/messages/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete one's own message */
+        delete: operations["arenaDeleteMessage"];
+        options?: never;
+        head?: never;
+        /** Edit one's own message */
+        patch: operations["arenaEditMessage"];
+        trace?: never;
+    };
+    "/v1/arena/reports": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Report a message, a player or a cup to the office */
+        post: operations["arenaReport"];
         delete?: never;
         options?: never;
         head?: never;
@@ -6332,7 +6578,7 @@ export interface components {
                  * @description Stable machine-readable code.
                  * @enum {string}
                  */
-                code: "not_found" | "internal" | "unavailable" | "bad_request" | "unauthorized" | "forbidden" | "rate_limited" | "invalid_credentials" | "account_locked" | "password_change_required" | "wrong_password" | "weak_password" | "invalid_username" | "username_taken" | "attendance_disabled" | "too_early" | "lesson_over" | "session_closed" | "invalid_code" | "code_expired" | "not_in_roster" | "device_already_used" | "marked_absent" | "edit_window_closed" | "not_admin" | "set_by_admin" | "super_admin_protected" | "fired" | "version_conflict" | "invalid_question" | "invalid_attempt" | "attempt_id_taken" | "invalid_reviews" | "invalid_parent_code" | "invalid_report" | "test_not_found" | "invalid_parked" | "report_id_taken" | "invalid_goals" | "sms_unavailable" | "invalid_phone" | "too_many_tries" | "invalid_ticket" | "invalid_profile" | "no_account" | "google_taken" | "invalid_email" | "email_taken" | "email_unavailable" | "telegram_unavailable" | "telegram_no_phone" | "phone_already_set" | "phone_required" | "photo_too_large" | "invalid_photo" | "google_unavailable" | "apple_unavailable" | "school_account" | "enrolled_only" | "invalid_onboarding" | "not_needed" | "lesson_locked" | "no_questions" | "finished" | "invalid_answers" | "invalid_assessment" | "invalid_assignment" | "assignment_closed" | "not_open" | "not_an_assessment" | "has_work" | "invalid_page" | "invalid_games" | "invalid_deck" | "too_many_decks" | "deck_too_small" | "own_deck" | "invalid_practice" | "practice_open" | "already_checked" | "not_mergeable" | "competition_locked" | "invalid_competition" | "time_up" | "already_attempted" | "not_live" | "not_checkable" | "in_match" | "invalid_arena" | "not_your_match" | "match_over" | "question_closed" | "already_answered" | "invalid_choice" | "match_not_over";
+                code: "not_found" | "internal" | "unavailable" | "bad_request" | "unauthorized" | "forbidden" | "rate_limited" | "invalid_credentials" | "account_locked" | "password_change_required" | "wrong_password" | "weak_password" | "invalid_username" | "username_taken" | "attendance_disabled" | "too_early" | "lesson_over" | "session_closed" | "invalid_code" | "code_expired" | "not_in_roster" | "device_already_used" | "marked_absent" | "edit_window_closed" | "not_admin" | "set_by_admin" | "super_admin_protected" | "fired" | "version_conflict" | "invalid_question" | "invalid_attempt" | "attempt_id_taken" | "invalid_reviews" | "invalid_parent_code" | "invalid_report" | "test_not_found" | "invalid_parked" | "report_id_taken" | "invalid_goals" | "sms_unavailable" | "invalid_phone" | "too_many_tries" | "invalid_ticket" | "invalid_profile" | "no_account" | "google_taken" | "invalid_email" | "email_taken" | "email_unavailable" | "telegram_unavailable" | "telegram_no_phone" | "phone_already_set" | "phone_required" | "photo_too_large" | "invalid_photo" | "google_unavailable" | "apple_unavailable" | "school_account" | "enrolled_only" | "invalid_onboarding" | "not_needed" | "lesson_locked" | "no_questions" | "finished" | "invalid_answers" | "invalid_assessment" | "invalid_assignment" | "assignment_closed" | "not_open" | "not_an_assessment" | "has_work" | "invalid_page" | "invalid_games" | "invalid_deck" | "too_many_decks" | "deck_too_small" | "own_deck" | "invalid_practice" | "practice_open" | "already_checked" | "not_mergeable" | "competition_locked" | "invalid_competition" | "time_up" | "already_attempted" | "not_live" | "not_checkable" | "in_match" | "invalid_arena" | "not_your_match" | "match_over" | "question_closed" | "already_answered" | "invalid_choice" | "match_not_over" | "blocked" | "not_friends" | "not_accepting" | "no_room" | "slow_down" | "yourself";
                 /** @description Human-readable explanation; may change. */
                 message: string;
                 /** @description For a rejected form (`invalid_question`): what is wrong, per field (e.g. `stem`, `choices.B`). */
@@ -6640,6 +6886,16 @@ export interface components {
             playing: string | null;
             /** @description Their own page only */
             settings: components["schemas"]["ArenaSettings"] | null;
+            /**
+             * @description Where the reader stands with them
+             * @enum {string}
+             */
+            relation: "none" | "requested" | "incoming" | "friends";
+            /** @description The reader blocked them */
+            blocked: boolean;
+            /** @description Their setting lets the reader challenge them */
+            can_challenge: boolean;
+            online: boolean;
         };
         ArenaBoard: {
             /** @enum {string} */
@@ -6657,6 +6913,121 @@ export interface components {
             total: number;
             me: components["schemas"]["ArenaRating"] | null;
             offset: number;
+        };
+        ArenaHit: {
+            player: components["schemas"]["ArenaCard"];
+            ratings: {
+                [key: string]: number;
+            };
+            /** @enum {string} */
+            relation: "none" | "requested" | "incoming" | "friends";
+            online: boolean;
+        };
+        ArenaFriendList: {
+            friends: {
+                player: components["schemas"]["ArenaCard"];
+                ratings: {
+                    [key: string]: number;
+                };
+                online: boolean;
+                /** Format: uuid */
+                playing: string | null;
+            }[];
+            incoming: components["schemas"]["ArenaCard"][];
+            outgoing: components["schemas"]["ArenaCard"][];
+            blocked: components["schemas"]["ArenaCard"][];
+        };
+        ArenaRoomInput: {
+            /** @enum {string} */
+            subject: "math" | "english";
+            /** @enum {string} */
+            format: "bullet" | "blitz" | "rapid" | "custom";
+            questions?: number;
+            seconds?: number;
+            /** @enum {integer} */
+            best_of?: 1 | 3;
+            topics?: string[];
+            /** @description Listed among the open rooms */
+            open?: boolean;
+            /**
+             * Format: int64
+             * @description A player to challenge
+             */
+            invite?: number | null;
+        };
+        ArenaRoom: {
+            id: string;
+            code: string;
+            host: components["schemas"]["ArenaCard"] | null;
+            invited: components["schemas"]["ArenaCard"] | null;
+            /** @enum {string} */
+            subject: "math" | "english";
+            /** @enum {string} */
+            format: "bullet" | "blitz" | "rapid" | "custom";
+            questions: number;
+            seconds: number;
+            best_of: number;
+            topics: string[];
+            open: boolean;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            expires_at: string;
+        };
+        ArenaRooms: {
+            mine: components["schemas"]["ArenaRoom"] | null;
+            open: components["schemas"]["ArenaRoom"][];
+            invites: components["schemas"]["ArenaRoom"][];
+        };
+        ArenaLiveMatch: {
+            /** Format: uuid */
+            id: string;
+            /** @enum {string} */
+            subject: "math" | "english";
+            /** @enum {string} */
+            format: "bullet" | "blitz" | "rapid" | "custom";
+            /** @enum {string} */
+            kind: "ranked" | "casual" | "bot" | "friendly" | "cup";
+            best_of: number;
+            seats: components["schemas"]["ArenaSeat"][];
+            game: number;
+            index: number;
+            count: number;
+            spectators: number;
+            /** Format: date-time */
+            created_at: string;
+        };
+        ArenaMessage: {
+            /** Format: int64 */
+            id: number;
+            /** @description As the reader names it: global, dm-<their id>, match-<id> */
+            channel: string;
+            /** @description null for a system card */
+            player: components["schemas"]["ArenaCard"] | null;
+            body: string;
+            /** @description A system card's content (a cup's news); null otherwise */
+            data: unknown;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            edited_at: string | null;
+            deleted: boolean;
+            mine: boolean;
+        };
+        ArenaChatEntry: {
+            channel: string;
+            player: components["schemas"]["ArenaCard"] | null;
+            online: boolean;
+            last: components["schemas"]["ArenaMessage"] | null;
+            unread: number;
+        };
+        ArenaReportInput: {
+            /** @enum {string} */
+            kind: "message" | "player" | "cup";
+            target: string;
+            /** @enum {string} */
+            reason: "rude" | "cheating" | "spam" | "name" | "other";
+            note?: string;
         };
     };
     responses: {
@@ -14330,6 +14701,460 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["ArenaBoard"];
                 };
+            };
+            401: components["responses"]["Error"];
+            422: components["responses"]["Error"];
+        };
+    };
+    arenaSearch: {
+        parameters: {
+            query: {
+                q: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The players (none blocked either way) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        players: components["schemas"]["ArenaHit"][];
+                    };
+                };
+            };
+            401: components["responses"]["Error"];
+        };
+    };
+    arenaFriends: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The lists */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArenaFriendList"];
+                };
+            };
+            401: components["responses"]["Error"];
+        };
+    };
+    arenaBefriend: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Where the two stand now */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        relation: "requested" | "friends";
+                    };
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            422: components["responses"]["Error"];
+        };
+    };
+    arenaUnfriend: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Done */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Error"];
+        };
+    };
+    arenaBlock: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Blocked */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            422: components["responses"]["Error"];
+        };
+    };
+    arenaUnblock: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Unblocked */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Error"];
+        };
+    };
+    arenaRooms: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The rooms */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArenaRooms"];
+                };
+            };
+            401: components["responses"]["Error"];
+        };
+    };
+    arenaOpenRoom: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ArenaRoomInput"];
+            };
+        };
+        responses: {
+            /** @description The room */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArenaRoom"];
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            409: components["responses"]["ArenaInMatch"];
+            422: components["responses"]["Error"];
+        };
+    };
+    arenaJoinRoom: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    code: string;
+                };
+            };
+        };
+        responses: {
+            /** @description The match, starting (the reader is seat 2) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArenaMatch"];
+                };
+            };
+            401: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            409: components["responses"]["ArenaInMatch"];
+        };
+    };
+    arenaCloseRoom: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Closed */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    arenaLive: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The matches */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        matches: components["schemas"]["ArenaLiveMatch"][];
+                    };
+                };
+            };
+            401: components["responses"]["Error"];
+        };
+    };
+    arenaChats: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The chats */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        chats: components["schemas"]["ArenaChatEntry"][];
+                    };
+                };
+            };
+            401: components["responses"]["Error"];
+        };
+    };
+    arenaMessages: {
+        parameters: {
+            query?: {
+                before?: number;
+            };
+            header?: never;
+            path: {
+                channel: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The messages */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        messages: components["schemas"]["ArenaMessage"][];
+                    };
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    arenaSend: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                channel: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    body: string;
+                };
+            };
+        };
+        responses: {
+            /** @description The message */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArenaMessage"];
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            422: components["responses"]["Error"];
+            429: components["responses"]["Error"];
+        };
+    };
+    arenaMarkRead: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                channel: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** Format: int64 */
+                    last_id: number;
+                };
+            };
+        };
+        responses: {
+            /** @description Marked */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+        };
+    };
+    arenaDeleteMessage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    arenaEditMessage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    body: string;
+                };
+            };
+        };
+        responses: {
+            /** @description The message */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArenaMessage"];
+                };
+            };
+            401: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            422: components["responses"]["Error"];
+        };
+    };
+    arenaReport: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ArenaReportInput"];
+            };
+        };
+        responses: {
+            /** @description Reported */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             401: components["responses"]["Error"];
             422: components["responses"]["Error"];

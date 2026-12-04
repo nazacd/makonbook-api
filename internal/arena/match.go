@@ -146,6 +146,7 @@ type live struct {
 	status     string
 	result     int // the winning seat, 0 a draw (once finished)
 	finishedAt time.Time
+	held       []heldMessage // spectators' messages waiting for the question to close
 }
 
 // seatOf is a player's seat (1 or 2), 0 for anyone else.
@@ -295,6 +296,9 @@ func (l *live) setPhase(phase string, d time.Duration) int {
 	l.phase = phase
 	l.endsAt = l.e.now().Add(d)
 	l.saveState()
+	if phase != phaseQuestion {
+		l.flushHeld()
+	}
 	return l.seq
 }
 
@@ -634,6 +638,7 @@ func (l *live) finish(resigned int) {
 		l.e.log.Error("arena: finish a match", "match", l.id, "err", err)
 	}
 	l.e.release(l)
+	l.flushHeld()
 	l.publish()
 	go l.award()
 	id := l.id

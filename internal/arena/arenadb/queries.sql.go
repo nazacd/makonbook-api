@@ -20,6 +20,24 @@ func (q *Queries) AbortMatch(ctx context.Context, id pgtype.UUID) error {
 	return err
 }
 
+const acceptFriend = `-- name: AcceptFriend :execrows
+UPDATE arena_friends SET accepted_at = now()
+WHERE requester = $1 AND addressee = $2 AND accepted_at IS NULL
+`
+
+type AcceptFriendParams struct {
+	Requester int64
+	Addressee int64
+}
+
+func (q *Queries) AcceptFriend(ctx context.Context, arg AcceptFriendParams) (int64, error) {
+	result, err := q.db.Exec(ctx, acceptFriend, arg.Requester, arg.Addressee)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const activity = `-- name: Activity :many
 SELECT (m.finished_at AT TIME ZONE $1::text)::date AS day, count(*)::int AS n
 FROM arena_match_players me JOIN arena_matches m ON m.id = me.match_id
@@ -52,6 +70,90 @@ func (q *Queries) Activity(ctx context.Context, arg ActivityParams) ([]ActivityR
 			return nil, err
 		}
 		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const areFriends = `-- name: AreFriends :one
+SELECT EXISTS (SELECT 1 FROM arena_friends
+  WHERE (requester = $1 AND addressee = $2 OR requester = $2 AND addressee = $1) AND accepted_at IS NOT NULL)::bool
+`
+
+type AreFriendsParams struct {
+	A int64
+	B int64
+}
+
+func (q *Queries) AreFriends(ctx context.Context, arg AreFriendsParams) (bool, error) {
+	row := q.db.QueryRow(ctx, areFriends, arg.A, arg.B)
+	var column_1 bool
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
+const block = `-- name: Block :exec
+INSERT INTO arena_blocks (player_id, blocked_id) VALUES ($1, $2)
+ON CONFLICT DO NOTHING
+`
+
+type BlockParams struct {
+	PlayerID  int64
+	BlockedID int64
+}
+
+func (q *Queries) Block(ctx context.Context, arg BlockParams) error {
+	_, err := q.db.Exec(ctx, block, arg.PlayerID, arg.BlockedID)
+	return err
+}
+
+const blocked = `-- name: Blocked :many
+SELECT blocked_id FROM arena_blocks WHERE player_id = $1 ORDER BY created_at DESC
+`
+
+// Whom the player blocked.
+func (q *Queries) Blocked(ctx context.Context, playerID int64) ([]int64, error) {
+	rows, err := q.db.Query(ctx, blocked, playerID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []int64
+	for rows.Next() {
+		var blocked_id int64
+		if err := rows.Scan(&blocked_id); err != nil {
+			return nil, err
+		}
+		items = append(items, blocked_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const blockedEitherWay = `-- name: BlockedEitherWay :many
+SELECT b.blocked_id AS id FROM arena_blocks b WHERE b.player_id = $1::bigint
+UNION
+SELECT x.player_id AS id FROM arena_blocks x WHERE x.blocked_id = $1::bigint
+`
+
+// Everyone between whom and the player there is a block, either way.
+func (q *Queries) BlockedEitherWay(ctx context.Context, player int64) ([]int64, error) {
+	rows, err := q.db.Query(ctx, blockedEitherWay, player)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -205,6 +307,104 @@ func (q *Queries) DeleteAnswers(ctx context.Context, arg DeleteAnswersParams) er
 	return err
 }
 
+const deleteMessage = `-- name: DeleteMessage :one
+UPDATE arena_messages SET deleted_at = now()
+WHERE id = $1 AND player_id = $2 AND deleted_at IS NULL
+RETURNING id, channel, player_id, body, data, created_at, edited_at, deleted_at
+`
+
+type DeleteMessageParams struct {
+	ID       int64
+	PlayerID pgtype.Int8
+}
+
+func (q *Queries) DeleteMessage(ctx context.Context, arg DeleteMessageParams) (ArenaMessage, error) {
+	row := q.db.QueryRow(ctx, deleteMessage, arg.ID, arg.PlayerID)
+	var i ArenaMessage
+	err := row.Scan(
+		&i.ID,
+		&i.Channel,
+		&i.PlayerID,
+		&i.Body,
+		&i.Data,
+		&i.CreatedAt,
+		&i.EditedAt,
+		&i.DeletedAt,
+	)
+	return i, err
+}
+
+const directChannels = `-- name: DirectChannels :many
+SELECT DISTINCT ON (channel) channel, id, player_id, body, created_at
+FROM arena_messages
+WHERE (channel LIKE 'dm:' || $1::text || ':%' OR channel LIKE 'dm:%:' || $1::text)
+  AND deleted_at IS NULL
+ORDER BY channel, id DESC
+`
+
+type DirectChannelsRow struct {
+	Channel   string
+	ID        int64
+	PlayerID  pgtype.Int8
+	Body      string
+	CreatedAt pgtype.Timestamptz
+}
+
+// The direct channels a player is in, newest message first.
+func (q *Queries) DirectChannels(ctx context.Context, who string) ([]DirectChannelsRow, error) {
+	rows, err := q.db.Query(ctx, directChannels, who)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []DirectChannelsRow
+	for rows.Next() {
+		var i DirectChannelsRow
+		if err := rows.Scan(
+			&i.Channel,
+			&i.ID,
+			&i.PlayerID,
+			&i.Body,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const editMessage = `-- name: EditMessage :one
+UPDATE arena_messages SET body = $1, edited_at = now()
+WHERE id = $2 AND player_id = $3 AND deleted_at IS NULL
+RETURNING id, channel, player_id, body, data, created_at, edited_at, deleted_at
+`
+
+type EditMessageParams struct {
+	Body     string
+	ID       int64
+	PlayerID pgtype.Int8
+}
+
+func (q *Queries) EditMessage(ctx context.Context, arg EditMessageParams) (ArenaMessage, error) {
+	row := q.db.QueryRow(ctx, editMessage, arg.Body, arg.ID, arg.PlayerID)
+	var i ArenaMessage
+	err := row.Scan(
+		&i.ID,
+		&i.Channel,
+		&i.PlayerID,
+		&i.Body,
+		&i.Data,
+		&i.CreatedAt,
+		&i.EditedAt,
+		&i.DeletedAt,
+	)
+	return i, err
+}
+
 const ensurePlayer = `-- name: EnsurePlayer :one
 
 
@@ -298,6 +498,66 @@ func (q *Queries) FinishMatch(ctx context.Context, arg FinishMatchParams) (int64
 	return result.RowsAffected(), nil
 }
 
+const friendIDs = `-- name: FriendIDs :many
+SELECT CASE WHEN requester = $1 THEN addressee ELSE requester END::bigint AS id
+FROM arena_friends
+WHERE (requester = $1 OR addressee = $1) AND accepted_at IS NOT NULL
+`
+
+func (q *Queries) FriendIDs(ctx context.Context, playerID int64) ([]int64, error) {
+	rows, err := q.db.Query(ctx, friendIDs, playerID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const friendRows = `-- name: FriendRows :many
+
+SELECT requester, addressee, accepted_at, created_at FROM arena_friends
+WHERE requester = $1 OR addressee = $1
+ORDER BY created_at
+`
+
+// Friends and blocks (32.6) ------------------------------------------------
+// Every friendship row a player is in, either way, accepted or not.
+func (q *Queries) FriendRows(ctx context.Context, playerID int64) ([]ArenaFriend, error) {
+	rows, err := q.db.Query(ctx, friendRows, playerID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ArenaFriend
+	for rows.Next() {
+		var i ArenaFriend
+		if err := rows.Scan(
+			&i.Requester,
+			&i.Addressee,
+			&i.AcceptedAt,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const getMatch = `-- name: GetMatch :one
 SELECT id, subject, format, questions, seconds, best_of, kind, topics, public, state, status, result, created_at, finished_at FROM arena_matches WHERE id = $1
 `
@@ -320,6 +580,26 @@ func (q *Queries) GetMatch(ctx context.Context, id pgtype.UUID) (ArenaMatch, err
 		&i.Result,
 		&i.CreatedAt,
 		&i.FinishedAt,
+	)
+	return i, err
+}
+
+const getMessage = `-- name: GetMessage :one
+SELECT id, channel, player_id, body, data, created_at, edited_at, deleted_at FROM arena_messages WHERE id = $1
+`
+
+func (q *Queries) GetMessage(ctx context.Context, id int64) (ArenaMessage, error) {
+	row := q.db.QueryRow(ctx, getMessage, id)
+	var i ArenaMessage
+	err := row.Scan(
+		&i.ID,
+		&i.Channel,
+		&i.PlayerID,
+		&i.Body,
+		&i.Data,
+		&i.CreatedAt,
+		&i.EditedAt,
+		&i.DeletedAt,
 	)
 	return i, err
 }
@@ -478,6 +758,88 @@ func (q *Queries) InsertMatchPlayer(ctx context.Context, arg InsertMatchPlayerPa
 	return err
 }
 
+const insertMessage = `-- name: InsertMessage :one
+
+INSERT INTO arena_messages (channel, player_id, body, data) VALUES ($1, $2, $3, $4)
+RETURNING id, channel, player_id, body, data, created_at, edited_at, deleted_at
+`
+
+type InsertMessageParams struct {
+	Channel  string
+	PlayerID pgtype.Int8
+	Body     string
+	Data     []byte
+}
+
+// Chat (32.7) ----------------------------------------------------------------
+func (q *Queries) InsertMessage(ctx context.Context, arg InsertMessageParams) (ArenaMessage, error) {
+	row := q.db.QueryRow(ctx, insertMessage,
+		arg.Channel,
+		arg.PlayerID,
+		arg.Body,
+		arg.Data,
+	)
+	var i ArenaMessage
+	err := row.Scan(
+		&i.ID,
+		&i.Channel,
+		&i.PlayerID,
+		&i.Body,
+		&i.Data,
+		&i.CreatedAt,
+		&i.EditedAt,
+		&i.DeletedAt,
+	)
+	return i, err
+}
+
+const insertReport = `-- name: InsertReport :one
+INSERT INTO arena_reports (reporter, kind, target, reason, note) VALUES ($1, $2, $3, $4, $5)
+RETURNING id
+`
+
+type InsertReportParams struct {
+	Reporter pgtype.Int8
+	Kind     string
+	Target   string
+	Reason   string
+	Note     string
+}
+
+func (q *Queries) InsertReport(ctx context.Context, arg InsertReportParams) (int64, error) {
+	row := q.db.QueryRow(ctx, insertReport,
+		arg.Reporter,
+		arg.Kind,
+		arg.Target,
+		arg.Reason,
+		arg.Note,
+	)
+	var id int64
+	err := row.Scan(&id)
+	return id, err
+}
+
+const lastMessage = `-- name: LastMessage :one
+SELECT id, channel, player_id, body, data, created_at, edited_at, deleted_at FROM arena_messages WHERE channel = $1 AND deleted_at IS NULL ORDER BY id DESC LIMIT 1
+`
+
+// The latest message of a channel.
+func (q *Queries) LastMessage(ctx context.Context, channel string) (ArenaMessage, error) {
+	row := q.db.QueryRow(ctx, lastMessage, channel)
+	var i ArenaMessage
+	err := row.Scan(
+		&i.ID,
+		&i.Channel,
+		&i.PlayerID,
+		&i.Body,
+		&i.Data,
+		&i.CreatedAt,
+		&i.EditedAt,
+		&i.DeletedAt,
+	)
+	return i, err
+}
+
 const lockRating = `-- name: LockRating :one
 SELECT player_id, subject, rating, best, games, wins, losses, draws, updated_at FROM arena_ratings WHERE player_id = $1 AND subject = $2 FOR UPDATE
 `
@@ -502,6 +864,22 @@ func (q *Queries) LockRating(ctx context.Context, arg LockRatingParams) (ArenaRa
 		&i.UpdatedAt,
 	)
 	return i, err
+}
+
+const markRead = `-- name: MarkRead :exec
+INSERT INTO arena_reads (player_id, channel, last_id) VALUES ($1, $2, $3)
+ON CONFLICT (player_id, channel) DO UPDATE SET last_id = greatest(arena_reads.last_id, EXCLUDED.last_id)
+`
+
+type MarkReadParams struct {
+	PlayerID int64
+	Channel  string
+	LastID   int64
+}
+
+func (q *Queries) MarkRead(ctx context.Context, arg MarkReadParams) error {
+	_, err := q.db.Exec(ctx, markRead, arg.PlayerID, arg.Channel, arg.LastID)
+	return err
 }
 
 const matchAnswers = `-- name: MatchAnswers :many
@@ -603,6 +981,66 @@ func (q *Queries) MatchSeats(ctx context.Context, ids []pgtype.UUID) ([]ArenaMat
 		return nil, err
 	}
 	return items, nil
+}
+
+const messages = `-- name: Messages :many
+SELECT id, channel, player_id, body, data, created_at, edited_at, deleted_at FROM arena_messages
+WHERE channel = $1 AND id < $2 AND deleted_at IS NULL
+ORDER BY id DESC
+LIMIT $3
+`
+
+type MessagesParams struct {
+	Channel string
+	Before  int64
+	Lim     int32
+}
+
+// A channel's messages before an id, newest first.
+func (q *Queries) Messages(ctx context.Context, arg MessagesParams) ([]ArenaMessage, error) {
+	rows, err := q.db.Query(ctx, messages, arg.Channel, arg.Before, arg.Lim)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ArenaMessage
+	for rows.Next() {
+		var i ArenaMessage
+		if err := rows.Scan(
+			&i.ID,
+			&i.Channel,
+			&i.PlayerID,
+			&i.Body,
+			&i.Data,
+			&i.CreatedAt,
+			&i.EditedAt,
+			&i.DeletedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const messagesSince = `-- name: MessagesSince :one
+SELECT count(*)::int FROM arena_messages WHERE player_id = $1 AND created_at > $2
+`
+
+type MessagesSinceParams struct {
+	PlayerID pgtype.Int8
+	Since    pgtype.Timestamptz
+}
+
+// How many messages a player wrote since a moment (the pace limit).
+func (q *Queries) MessagesSince(ctx context.Context, arg MessagesSinceParams) (int32, error) {
+	row := q.db.QueryRow(ctx, messagesSince, arg.PlayerID, arg.Since)
+	var column_1 int32
+	err := row.Scan(&column_1)
+	return column_1, err
 }
 
 const outcomes = `-- name: Outcomes :many
@@ -912,6 +1350,42 @@ func (q *Queries) Ratings(ctx context.Context, ids []int64) ([]ArenaRating, erro
 	return items, nil
 }
 
+const removeFriend = `-- name: RemoveFriend :execrows
+DELETE FROM arena_friends
+WHERE requester = $1 AND addressee = $2 OR requester = $2 AND addressee = $1
+`
+
+type RemoveFriendParams struct {
+	A int64
+	B int64
+}
+
+func (q *Queries) RemoveFriend(ctx context.Context, arg RemoveFriendParams) (int64, error) {
+	result, err := q.db.Exec(ctx, removeFriend, arg.A, arg.B)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const requestFriend = `-- name: RequestFriend :execrows
+INSERT INTO arena_friends (requester, addressee) VALUES ($1, $2)
+ON CONFLICT DO NOTHING
+`
+
+type RequestFriendParams struct {
+	Requester int64
+	Addressee int64
+}
+
+func (q *Queries) RequestFriend(ctx context.Context, arg RequestFriendParams) (int64, error) {
+	result, err := q.db.Exec(ctx, requestFriend, arg.Requester, arg.Addressee)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const saveRating = `-- name: SaveRating :exec
 UPDATE arena_ratings
 SET rating = $1, best = greatest(best, $1), games = games + 1,
@@ -981,6 +1455,45 @@ func (q *Queries) SaveState(ctx context.Context, arg SaveStateParams) error {
 	return err
 }
 
+const searchPlayers = `-- name: SearchPlayers :many
+SELECT p.id FROM arena_players p
+LEFT JOIN students s ON p.person_kind = 'student' AND s.client_id = p.person_id
+LEFT JOIN teachers t ON p.person_kind = 'teacher' AND t.id = p.person_id
+LEFT JOIN credentials c ON c.person_kind = p.person_kind AND c.person_id = p.person_id
+WHERE (s.client_id IS NOT NULL AND s.deactivated_at IS NULL OR t.id IS NOT NULL AND t.deactivated_at IS NULL)
+  AND p.id <> $1
+  AND concat_ws(' ', coalesce(s.first_name_custom, s.first_name, t.first_name_custom, t.first_name),
+                     coalesce(s.last_name_custom, s.last_name, t.last_name_custom, t.last_name), c.username) ILIKE $2::text
+ORDER BY p.id DESC
+LIMIT 20
+`
+
+type SearchPlayersParams struct {
+	Viewer int64
+	Q      string
+}
+
+// Players by part of their name or username (those who opened the Arena).
+func (q *Queries) SearchPlayers(ctx context.Context, arg SearchPlayersParams) ([]int64, error) {
+	rows, err := q.db.Query(ctx, searchPlayers, arg.Viewer, arg.Q)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const seenQuestions = `-- name: SeenQuestions :many
 SELECT DISTINCT a.question_id
 FROM arena_answers a JOIN arena_match_players p ON p.match_id = a.match_id AND p.seat = a.seat
@@ -1036,6 +1549,63 @@ func (q *Queries) Topics(ctx context.Context, subject string) ([]TopicsRow, erro
 	for rows.Next() {
 		var i TopicsRow
 		if err := rows.Scan(&i.Domain, &i.Skill, &i.N); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const unblock = `-- name: Unblock :execrows
+DELETE FROM arena_blocks WHERE player_id = $1 AND blocked_id = $2
+`
+
+type UnblockParams struct {
+	PlayerID  int64
+	BlockedID int64
+}
+
+func (q *Queries) Unblock(ctx context.Context, arg UnblockParams) (int64, error) {
+	result, err := q.db.Exec(ctx, unblock, arg.PlayerID, arg.BlockedID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const unread = `-- name: Unread :many
+SELECT m.channel, count(*)::int AS n
+FROM arena_messages m
+LEFT JOIN arena_reads r ON r.player_id = $1 AND r.channel = m.channel
+WHERE m.channel = ANY ($2::text[]) AND m.id > coalesce(r.last_id, 0)
+  AND m.player_id IS DISTINCT FROM $1 AND m.deleted_at IS NULL
+GROUP BY m.channel
+`
+
+type UnreadParams struct {
+	PlayerID int64
+	Channels []string
+}
+
+type UnreadRow struct {
+	Channel string
+	N       int32
+}
+
+// Messages from others the player hasn't read, per channel.
+func (q *Queries) Unread(ctx context.Context, arg UnreadParams) ([]UnreadRow, error) {
+	rows, err := q.db.Query(ctx, unread, arg.PlayerID, arg.Channels)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []UnreadRow
+	for rows.Next() {
+		var i UnreadRow
+		if err := rows.Scan(&i.Channel, &i.N); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

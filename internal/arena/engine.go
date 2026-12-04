@@ -72,6 +72,7 @@ type Engine struct {
 	queue   map[int64]*ticket
 	inMatch map[int64]string // players in a match being played
 	playing map[string]bool  // matches being played
+	rooms   map[string]*room // open rooms and challenges, by id
 }
 
 // NewEngine makes an engine; Run starts it.
@@ -84,6 +85,7 @@ func NewEngine(pool *pgxpool.Pool, bank Bank, loc *time.Location, log *slog.Logg
 		ctx: context.Background(), done: make(chan struct{}),
 		matches: map[string]*live{}, conns: map[int64]map[*conn]struct{}{}, watch: map[string]map[*conn]struct{}{},
 		gone: map[int64]time.Time{}, queue: map[int64]*ticket{}, inMatch: map[int64]string{}, playing: map[string]bool{},
+		rooms: map[string]*room{},
 	}
 }
 
@@ -109,6 +111,7 @@ func (e *Engine) Run(ctx context.Context) {
 			return
 		case <-t.C:
 			e.matchmake()
+			e.expireRooms()
 		}
 	}
 }
@@ -217,11 +220,13 @@ type QueueInput struct {
 }
 
 type ticket struct {
-	player int64
-	in     QueueInput
-	key    string // what two tickets must share to meet
-	rating int
-	since  time.Time
+	player   int64
+	in       QueueInput
+	key      string // what two tickets must share to meet
+	rating   int
+	since    time.Time
+	blocked  map[int64]bool // never paired with these (a block either way)
+	showLive bool
 }
 
 // QueueStatus is the player's place in the queue.
@@ -265,11 +270,11 @@ func (e *Engine) leaveQueue(player int64) bool {
 	return ok
 }
 
-func (e *Engine) joinQueue(player int64, in QueueInput, rating int) QueueStatus {
+func (e *Engine) joinQueue(player int64, in QueueInput, rating int, blocked map[int64]bool, showLive bool) QueueStatus {
 	topics := slices.Clone(in.Topics)
 	slices.Sort(topics)
 	key := strings.Join([]string{in.Subject, in.Format, strconv.Itoa(in.BestOf), boolKey(in.Ranked), strings.Join(topics, "|")}, "/")
-	t := &ticket{player: player, in: in, key: key, rating: rating, since: e.now()}
+	t := &ticket{player: player, in: in, key: key, rating: rating, since: e.now(), blocked: blocked, showLive: showLive}
 	e.mu.Lock()
 	e.queue[player] = t
 	e.mu.Unlock()
@@ -314,7 +319,7 @@ func (e *Engine) matchmake() {
 		}
 		var best *ticket
 		for _, b := range tickets[i+1:] {
-			if used[b.player] || b.key != a.key {
+			if used[b.player] || b.key != a.key || a.blocked[b.player] || b.blocked[a.player] {
 				continue
 			}
 			wa, wb := window(now.Sub(a.since)), window(now.Sub(b.since))
@@ -350,7 +355,7 @@ func (e *Engine) startPairing(p pairing) {
 	ctx, cancel := context.WithTimeout(e.ctx, 20*time.Second)
 	defer cancel()
 	in := p.a.in
-	spec := MatchSpec{Subject: in.Subject, Format: in.Format, BestOf: in.BestOf, Topics: in.Topics, Public: true}
+	spec := MatchSpec{Subject: in.Subject, Format: in.Format, BestOf: in.BestOf, Topics: in.Topics, Public: p.a.showLive && (p.b == nil || p.b.showLive)}
 	spec.Seats[0] = SeatSpec{Player: p.a.player}
 	switch {
 	case p.bot != nil:

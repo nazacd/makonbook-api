@@ -192,3 +192,121 @@ SELECT domain, skill, count(*)::int AS n FROM questions
 WHERE status = 'approved' AND type = 'mcq' AND subject = @subject
   AND id NOT IN (SELECT question_id FROM held_questions)
 GROUP BY domain, skill ORDER BY domain, skill;
+
+-- Friends and blocks (32.6) ------------------------------------------------
+
+-- Every friendship row a player is in, either way, accepted or not.
+-- name: FriendRows :many
+SELECT requester, addressee, accepted_at, created_at FROM arena_friends
+WHERE requester = @player_id OR addressee = @player_id
+ORDER BY created_at;
+
+-- name: RequestFriend :execrows
+INSERT INTO arena_friends (requester, addressee) VALUES (@requester, @addressee)
+ON CONFLICT DO NOTHING;
+
+-- name: AcceptFriend :execrows
+UPDATE arena_friends SET accepted_at = now()
+WHERE requester = @requester AND addressee = @addressee AND accepted_at IS NULL;
+
+-- name: RemoveFriend :execrows
+DELETE FROM arena_friends
+WHERE requester = @a AND addressee = @b OR requester = @b AND addressee = @a;
+
+-- name: FriendIDs :many
+SELECT CASE WHEN requester = @player_id THEN addressee ELSE requester END::bigint AS id
+FROM arena_friends
+WHERE (requester = @player_id OR addressee = @player_id) AND accepted_at IS NOT NULL;
+
+-- name: AreFriends :one
+SELECT EXISTS (SELECT 1 FROM arena_friends
+  WHERE (requester = @a AND addressee = @b OR requester = @b AND addressee = @a) AND accepted_at IS NOT NULL)::bool;
+
+-- name: Block :exec
+INSERT INTO arena_blocks (player_id, blocked_id) VALUES (@player_id, @blocked_id)
+ON CONFLICT DO NOTHING;
+
+-- name: Unblock :execrows
+DELETE FROM arena_blocks WHERE player_id = @player_id AND blocked_id = @blocked_id;
+
+-- Whom the player blocked.
+-- name: Blocked :many
+SELECT blocked_id FROM arena_blocks WHERE player_id = @player_id ORDER BY created_at DESC;
+
+-- Everyone between whom and the player there is a block, either way.
+-- name: BlockedEitherWay :many
+SELECT b.blocked_id AS id FROM arena_blocks b WHERE b.player_id = @player::bigint
+UNION
+SELECT x.player_id AS id FROM arena_blocks x WHERE x.blocked_id = @player::bigint;
+
+-- Players by part of their name or username (those who opened the Arena).
+-- name: SearchPlayers :many
+SELECT p.id FROM arena_players p
+LEFT JOIN students s ON p.person_kind = 'student' AND s.client_id = p.person_id
+LEFT JOIN teachers t ON p.person_kind = 'teacher' AND t.id = p.person_id
+LEFT JOIN credentials c ON c.person_kind = p.person_kind AND c.person_id = p.person_id
+WHERE (s.client_id IS NOT NULL AND s.deactivated_at IS NULL OR t.id IS NOT NULL AND t.deactivated_at IS NULL)
+  AND p.id <> @viewer
+  AND concat_ws(' ', coalesce(s.first_name_custom, s.first_name, t.first_name_custom, t.first_name),
+                     coalesce(s.last_name_custom, s.last_name, t.last_name_custom, t.last_name), c.username) ILIKE @q::text
+ORDER BY p.id DESC
+LIMIT 20;
+
+-- Chat (32.7) ----------------------------------------------------------------
+
+-- name: InsertMessage :one
+INSERT INTO arena_messages (channel, player_id, body, data) VALUES (@channel, @player_id, @body, @data)
+RETURNING *;
+
+-- A channel's messages before an id, newest first.
+-- name: Messages :many
+SELECT * FROM arena_messages
+WHERE channel = @channel AND id < @before AND deleted_at IS NULL
+ORDER BY id DESC
+LIMIT @lim;
+
+-- name: GetMessage :one
+SELECT * FROM arena_messages WHERE id = @id;
+
+-- name: EditMessage :one
+UPDATE arena_messages SET body = @body, edited_at = now()
+WHERE id = @id AND player_id = @player_id AND deleted_at IS NULL
+RETURNING *;
+
+-- name: DeleteMessage :one
+UPDATE arena_messages SET deleted_at = now()
+WHERE id = @id AND player_id = @player_id AND deleted_at IS NULL
+RETURNING *;
+
+-- How many messages a player wrote since a moment (the pace limit).
+-- name: MessagesSince :one
+SELECT count(*)::int FROM arena_messages WHERE player_id = @player_id AND created_at > @since;
+
+-- The direct channels a player is in, newest message first.
+-- name: DirectChannels :many
+SELECT DISTINCT ON (channel) channel, id, player_id, body, created_at
+FROM arena_messages
+WHERE (channel LIKE 'dm:' || @who::text || ':%' OR channel LIKE 'dm:%:' || @who::text)
+  AND deleted_at IS NULL
+ORDER BY channel, id DESC;
+
+-- The latest message of a channel.
+-- name: LastMessage :one
+SELECT * FROM arena_messages WHERE channel = @channel AND deleted_at IS NULL ORDER BY id DESC LIMIT 1;
+
+-- Messages from others the player hasn't read, per channel.
+-- name: Unread :many
+SELECT m.channel, count(*)::int AS n
+FROM arena_messages m
+LEFT JOIN arena_reads r ON r.player_id = @player_id AND r.channel = m.channel
+WHERE m.channel = ANY (@channels::text[]) AND m.id > coalesce(r.last_id, 0)
+  AND m.player_id IS DISTINCT FROM @player_id AND m.deleted_at IS NULL
+GROUP BY m.channel;
+
+-- name: MarkRead :exec
+INSERT INTO arena_reads (player_id, channel, last_id) VALUES (@player_id, @channel, @last_id)
+ON CONFLICT (player_id, channel) DO UPDATE SET last_id = greatest(arena_reads.last_id, EXCLUDED.last_id);
+
+-- name: InsertReport :one
+INSERT INTO arena_reports (reporter, kind, target, reason, note) VALUES (@reporter, @kind, @target, @reason, @note)
+RETURNING id;

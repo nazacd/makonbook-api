@@ -1,7 +1,6 @@
 package arena
 
 import (
-	"context"
 	"net/http"
 	"time"
 
@@ -93,9 +92,4 @@ func firstNonEmpty(s ...string) string {
 		}
 	}
 	return ""
-}
-
-// friendIDs are a player's friends (spec 32.6); none until friends exist.
-func (e *Engine) friendIDs(_ context.Context, _ int64) ([]int64, error) {
-	return []int64{}, nil
 }

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/http"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -23,6 +24,12 @@ const (
 	CodeAnswered      = "already_answered"
 	CodeInvalidChoice = "invalid_choice"
 	CodeNotOver       = "match_not_over"
+	CodeBlocked       = "blocked"
+	CodeNotFriends    = "not_friends"
+	CodeNotAccepting  = "not_accepting"
+	CodeNoRoom        = "no_room"
+	CodeSlowDown      = "slow_down"
+	CodeSelf          = "yourself"
 )
 
 // Handler serves the Arena.
@@ -55,6 +62,25 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/arena/players/{id}", h.requireContent(h.with(h.profile)))
 	mux.HandleFunc("GET /v1/arena/players/{id}/matches", h.requireContent(h.with(h.history)))
 	mux.HandleFunc("GET /v1/arena/leaderboard", h.requireContent(h.with(h.leaderboard)))
+	// Social (spec 32.6–32.8).
+	mux.HandleFunc("GET /v1/arena/players", h.requireContent(h.with(h.search)))
+	mux.HandleFunc("GET /v1/arena/friends", h.requireContent(h.with(h.friends)))
+	mux.HandleFunc("PUT /v1/arena/friends/{id}", h.requireContent(h.with(h.befriend)))
+	mux.HandleFunc("DELETE /v1/arena/friends/{id}", h.requireContent(h.with(h.unfriend)))
+	mux.HandleFunc("PUT /v1/arena/blocks/{id}", h.requireContent(h.with(h.block)))
+	mux.HandleFunc("DELETE /v1/arena/blocks/{id}", h.requireContent(h.with(h.unblock)))
+	mux.HandleFunc("GET /v1/arena/rooms", h.requireContent(h.with(h.rooms)))
+	mux.HandleFunc("POST /v1/arena/rooms", h.requireContent(h.with(h.openRoom)))
+	mux.HandleFunc("POST /v1/arena/rooms/join", h.requireContent(h.with(h.joinRoom)))
+	mux.HandleFunc("DELETE /v1/arena/rooms/{id}", h.requireContent(h.with(h.closeRoom)))
+	mux.HandleFunc("GET /v1/arena/live", h.requireContent(h.with(h.live)))
+	mux.HandleFunc("GET /v1/arena/chat", h.requireContent(h.with(h.chats)))
+	mux.HandleFunc("GET /v1/arena/chat/{channel}", h.requireContent(h.with(h.messages)))
+	mux.HandleFunc("POST /v1/arena/chat/{channel}", h.requireContent(h.with(h.send)))
+	mux.HandleFunc("POST /v1/arena/chat/{channel}/read", h.requireContent(h.with(h.markRead)))
+	mux.HandleFunc("PATCH /v1/arena/messages/{id}", h.requireContent(h.with(h.edit)))
+	mux.HandleFunc("DELETE /v1/arena/messages/{id}", h.requireContent(h.with(h.deleteMessage)))
+	mux.HandleFunc("POST /v1/arena/reports", h.requireContent(h.with(h.report)))
 }
 
 // with finds (or makes) the signed-in person's player.
@@ -107,6 +133,19 @@ func (h *Handler) fail(w http.ResponseWriter, r *http.Request, what string, err 
 		httpx.WriteError(w, r, http.StatusUnprocessableEntity, CodeInvalidChoice, "not one of the choices")
 	case errors.Is(err, ErrNotOver):
 		httpx.WriteError(w, r, http.StatusConflict, CodeNotOver, "the match is still being played")
+	case errors.Is(err, ErrSelf):
+		httpx.WriteError(w, r, http.StatusUnprocessableEntity, CodeSelf, "that's you")
+	case errors.Is(err, ErrBlocked):
+		httpx.WriteError(w, r, http.StatusForbidden, CodeBlocked, "one of you blocked the other")
+	case errors.Is(err, ErrNotFriends):
+		httpx.WriteError(w, r, http.StatusForbidden, CodeNotFriends, "direct messages are between friends")
+	case errors.Is(err, ErrNotAccepting):
+		httpx.WriteError(w, r, http.StatusForbidden, CodeNotAccepting, "they don't take challenges from you")
+	case errors.Is(err, ErrNoRoom):
+		httpx.WriteError(w, r, http.StatusNotFound, CodeNoRoom, "no room with that code")
+	case errors.Is(err, ErrTooFast):
+		w.Header().Set("Retry-After", "10")
+		httpx.WriteError(w, r, http.StatusTooManyRequests, CodeSlowDown, "slow down a little")
 	default:
 		httpx.Logger(r.Context()).Error("arena: "+what, "err", err)
 		httpx.WriteError(w, r, http.StatusInternalServerError, httpx.CodeInternal, "something went wrong")
@@ -193,7 +232,12 @@ func (h *Handler) joinQueue(w http.ResponseWriter, r *http.Request, p arenadb.Ar
 		h.fail(w, r, "queue", err)
 		return
 	}
-	httpx.WriteJSON(w, r, http.StatusOK, h.e.joinQueue(p.ID, in, int(rating.Rating)))
+	blocked, err := h.e.blockedEitherWay(r.Context(), p.ID)
+	if err != nil {
+		h.fail(w, r, "queue", err)
+		return
+	}
+	httpx.WriteJSON(w, r, http.StatusOK, h.e.joinQueue(p.ID, in, int(rating.Rating), blocked, p.ShowLive))
 }
 
 func (h *Handler) leaveQueue(w http.ResponseWriter, r *http.Request, p arenadb.ArenaPlayer) {
@@ -358,4 +402,233 @@ func (h *Handler) leaderboard(w http.ResponseWriter, r *http.Request, p arenadb.
 		return
 	}
 	httpx.WriteJSON(w, r, http.StatusOK, b)
+}
+
+// otherID reads {id}: another player's id.
+func otherID(r *http.Request) (int64, bool) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	return id, err == nil && id > 0
+}
+
+func (h *Handler) search(w http.ResponseWriter, r *http.Request, p arenadb.ArenaPlayer) {
+	hits, err := h.e.Search(r.Context(), p.ID, r.URL.Query().Get("q"))
+	if err != nil {
+		h.fail(w, r, "search", err)
+		return
+	}
+	httpx.WriteJSON(w, r, http.StatusOK, map[string]any{"players": hits})
+}
+
+func (h *Handler) friends(w http.ResponseWriter, r *http.Request, p arenadb.ArenaPlayer) {
+	list, err := h.e.Friends(r.Context(), p.ID)
+	if err != nil {
+		h.fail(w, r, "friends", err)
+		return
+	}
+	httpx.WriteJSON(w, r, http.StatusOK, list)
+}
+
+func (h *Handler) befriend(w http.ResponseWriter, r *http.Request, p arenadb.ArenaPlayer) {
+	other, ok := otherID(r)
+	if !ok {
+		httpx.WriteError(w, r, http.StatusNotFound, httpx.CodeNotFound, "no such player")
+		return
+	}
+	rel, err := h.e.Befriend(r.Context(), p.ID, other)
+	if err != nil {
+		h.fail(w, r, "befriend", err)
+		return
+	}
+	httpx.WriteJSON(w, r, http.StatusOK, map[string]string{"relation": rel})
+}
+
+func (h *Handler) unfriend(w http.ResponseWriter, r *http.Request, p arenadb.ArenaPlayer) {
+	other, ok := otherID(r)
+	if !ok {
+		httpx.WriteError(w, r, http.StatusNotFound, httpx.CodeNotFound, "no such player")
+		return
+	}
+	if err := h.e.Unfriend(r.Context(), p.ID, other); err != nil {
+		h.fail(w, r, "unfriend", err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (h *Handler) block(w http.ResponseWriter, r *http.Request, p arenadb.ArenaPlayer) {
+	other, ok := otherID(r)
+	if !ok {
+		httpx.WriteError(w, r, http.StatusNotFound, httpx.CodeNotFound, "no such player")
+		return
+	}
+	if err := h.e.Block(r.Context(), p.ID, other); err != nil {
+		h.fail(w, r, "block", err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (h *Handler) unblock(w http.ResponseWriter, r *http.Request, p arenadb.ArenaPlayer) {
+	other, ok := otherID(r)
+	if !ok {
+		httpx.WriteError(w, r, http.StatusNotFound, httpx.CodeNotFound, "no such player")
+		return
+	}
+	if err := h.e.Unblock(r.Context(), p.ID, other); err != nil {
+		h.fail(w, r, "unblock", err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (h *Handler) rooms(w http.ResponseWriter, r *http.Request, p arenadb.ArenaPlayer) {
+	rooms, err := h.e.Rooms(r.Context(), p.ID)
+	if err != nil {
+		h.fail(w, r, "rooms", err)
+		return
+	}
+	httpx.WriteJSON(w, r, http.StatusOK, rooms)
+}
+
+func (h *Handler) openRoom(w http.ResponseWriter, r *http.Request, p arenadb.ArenaPlayer) {
+	var in RoomInput
+	if !httpx.DecodeJSON(w, r, &in) {
+		return
+	}
+	room, err := h.e.OpenRoom(r.Context(), p.ID, in)
+	if err != nil {
+		h.fail(w, r, "open a room", err)
+		return
+	}
+	httpx.WriteJSON(w, r, http.StatusCreated, room)
+}
+
+func (h *Handler) joinRoom(w http.ResponseWriter, r *http.Request, p arenadb.ArenaPlayer) {
+	var in struct {
+		Code string `json:"code"`
+	}
+	if !httpx.DecodeJSON(w, r, &in) {
+		return
+	}
+	v, err := h.e.JoinRoom(r.Context(), p.ID, strings.ToUpper(strings.TrimSpace(in.Code)))
+	if err != nil {
+		h.fail(w, r, "join a room", err)
+		return
+	}
+	httpx.WriteJSON(w, r, http.StatusOK, v)
+}
+
+func (h *Handler) closeRoom(w http.ResponseWriter, r *http.Request, p arenadb.ArenaPlayer) {
+	if err := h.e.CloseRoom(p.ID, r.PathValue("id")); err != nil {
+		h.fail(w, r, "close a room", err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (h *Handler) live(w http.ResponseWriter, r *http.Request, p arenadb.ArenaPlayer) {
+	blocked, err := h.e.blockedEitherWay(r.Context(), p.ID)
+	if err != nil {
+		h.fail(w, r, "live", err)
+		return
+	}
+	httpx.WriteJSON(w, r, http.StatusOK, map[string]any{"matches": h.e.Live(blocked)})
+}
+
+func (h *Handler) chats(w http.ResponseWriter, r *http.Request, p arenadb.ArenaPlayer) {
+	list, err := h.e.Chats(r.Context(), p.ID)
+	if err != nil {
+		h.fail(w, r, "chats", err)
+		return
+	}
+	httpx.WriteJSON(w, r, http.StatusOK, map[string]any{"chats": list})
+}
+
+func (h *Handler) messages(w http.ResponseWriter, r *http.Request, p arenadb.ArenaPlayer) {
+	before, _ := strconv.ParseInt(r.URL.Query().Get("before"), 10, 64)
+	list, err := h.e.Messages(r.Context(), p.ID, r.PathValue("channel"), before)
+	if err != nil {
+		h.fail(w, r, "messages", err)
+		return
+	}
+	httpx.WriteJSON(w, r, http.StatusOK, map[string]any{"messages": list})
+}
+
+func (h *Handler) send(w http.ResponseWriter, r *http.Request, p arenadb.ArenaPlayer) {
+	var in struct {
+		Body string `json:"body"`
+	}
+	if !httpx.DecodeJSON(w, r, &in) {
+		return
+	}
+	m, err := h.e.Send(r.Context(), p.ID, r.PathValue("channel"), in.Body)
+	if err != nil {
+		h.fail(w, r, "send", err)
+		return
+	}
+	httpx.WriteJSON(w, r, http.StatusCreated, m)
+}
+
+func (h *Handler) markRead(w http.ResponseWriter, r *http.Request, p arenadb.ArenaPlayer) {
+	var in struct {
+		LastID int64 `json:"last_id"`
+	}
+	if !httpx.DecodeJSON(w, r, &in) {
+		return
+	}
+	if err := h.e.MarkRead(r.Context(), p.ID, r.PathValue("channel"), in.LastID); err != nil {
+		h.fail(w, r, "read", err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func messageID(r *http.Request) (int64, bool) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	return id, err == nil && id > 0
+}
+
+func (h *Handler) edit(w http.ResponseWriter, r *http.Request, p arenadb.ArenaPlayer) {
+	id, ok := messageID(r)
+	if !ok {
+		httpx.WriteError(w, r, http.StatusNotFound, httpx.CodeNotFound, "no such message")
+		return
+	}
+	var in struct {
+		Body string `json:"body"`
+	}
+	if !httpx.DecodeJSON(w, r, &in) {
+		return
+	}
+	m, err := h.e.Edit(r.Context(), p.ID, id, in.Body)
+	if err != nil {
+		h.fail(w, r, "edit", err)
+		return
+	}
+	httpx.WriteJSON(w, r, http.StatusOK, m)
+}
+
+func (h *Handler) deleteMessage(w http.ResponseWriter, r *http.Request, p arenadb.ArenaPlayer) {
+	id, ok := messageID(r)
+	if !ok {
+		httpx.WriteError(w, r, http.StatusNotFound, httpx.CodeNotFound, "no such message")
+		return
+	}
+	if err := h.e.Delete(r.Context(), p.ID, id); err != nil {
+		h.fail(w, r, "delete", err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (h *Handler) report(w http.ResponseWriter, r *http.Request, p arenadb.ArenaPlayer) {
+	var in ReportInput
+	if !httpx.DecodeJSON(w, r, &in) {
+		return
+	}
+	if err := h.e.Report(r.Context(), p.ID, in); err != nil {
+		h.fail(w, r, "report", err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }

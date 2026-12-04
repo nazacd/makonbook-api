@@ -1699,8 +1699,46 @@ meet, nearest rating first, both within their range (±100, widening by 50 every
 first. With bots on, a ticket that waited 12 s meets the bot nearest its rating (a `bot` match). A ticket whose
 player has had no stream open for 20 s leaves the queue. `DELETE` leaves it.
 
+### 32.6 Friends, blocks and rooms
+- **Friends** (`arena_friends`, one row per pair): `PUT /v1/arena/friends/{id}` asks, or accepts the other's
+  request; `DELETE` ends a friendship or a request either way; `GET /v1/arena/friends` lists friends (ratings,
+  online, the match they play), requests both ways and the blocked. A `friends` event tells the other side.
+- **Blocks** (`arena_blocks`): `PUT|DELETE /v1/arena/blocks/{id}`. A block ends the friendship and the
+  challenges between them, hides the blocked one's messages, search results and matches on Live from the
+  blocker (and the blocker's from them), stops direct messages, challenges and friend requests, and keeps the
+  queue from pairing them.
+- **Search**: `GET /v1/arena/players?q=` (two letters at least): players who opened the Arena, by name or
+  username, with where the reader stands with each (`none`, `requested`, `incoming`, `friends`). A player's
+  page says the same, whether the reader blocked them and whether they may be challenged.
+- **Rooms** (Play a friend; in the engine's memory, like the queue): `POST /v1/arena/rooms` opens one with a
+  match's settings and a six-character code (closing the host's last room); `open` lists it among the open
+  rooms. **A challenge** is a room with `invite`: only that player may take it, if their setting allows
+  (`everyone`; `friends` and they are friends; `nobody` never: `403 not_accepting`), and they get a
+  `challenge` event. `POST /v1/arena/rooms/join {code}` starts a **friendly** match at once (shown on Live
+  when both allow it); `DELETE` closes a room or declines a challenge. A room closes after 30 minutes, or a
+  minute after its host's last stream closed.
+
+### 32.7 Chat
+- **Channels**, named for the reader: `global`; `dm-<player>` between **friends** only (neither blocked;
+  `403 not_friends`); `match-<id>`, a match's players and spectators. Stored in `arena_messages` (`dm:<lo>:<hi>`,
+  `match:<id>`). 1–500 characters, **five messages in ten seconds** at most (`429 slow_down`). A sender
+  edits or deletes their own (`PATCH|DELETE /v1/arena/messages/{id}`); a blocked person's messages are left out.
+- `GET /v1/arena/chat`: the global chat and one per friend (last message, unread from `arena_reads`);
+  `GET /v1/arena/chat/{channel}?before=` 50 at a time; `POST …` writes; `POST …/read` marks read. Each new,
+  edited or deleted message is a `chat` event to whoever reads the channel now.
+- **A spectator's message reaches the players only once the open question closes** (it is held during the
+  `question` phase), so nobody can whisper an answer; spectators see it at once.
+- **System cards** (no player, a card in `data`): a cup's news in the global chat (32.8).
+- **Reports** (`arena_reports`): `POST /v1/arena/reports {kind: message|player|cup, target, reason: rude |
+  cheating | spam | name | other, note}`, for the office. Nothing is moderated automatically yet (D49).
+
+### 32.8 Live
+`GET /v1/arena/live`: the matches being played whose players allow it (`show_live`; a bot match by its player;
+cup matches always), most watched first, without those of anyone blocked either way. A match is watched through
+the stream (`?watch=<id>`): as a spectator sees it, with its chat. Anyone with a match's link may watch it.
+
 ### 32.9 The stream
-`GET /v1/arena/stream`: server-sent events (`hello`, `queue`, `match`; later invitations, messages and cups),
+`GET /v1/arena/stream`: server-sent events (`hello`, `queue`, `match`, `chat`, `friends`, `challenge`, `room`),
 a comment every 15 s, `X-Accel-Buffering: no` so nginx passes it through at once; the server's write timeout is
 lifted for it. With `?watch=<match>` it also brings that match as a spectator sees it. A player sees their own
 choice at once and the other's only at the reveal; nobody sees a key before it.
@@ -1722,5 +1760,10 @@ arena_matches       (id, subject, format, questions, seconds, best_of, kind, top
 arena_match_players (match_id, seat, player_id | bot, rating_before, rating_after, points, games_won, resigned)
 arena_games         (match_id, game, question_ids, points1, points2, started_at, finished_at)
 arena_answers       (match_id, game, idx, seat, question_id, choice, correct, ms, points, answered_at)
+arena_friends       (requester, addressee, accepted_at, created_at)                     one row per pair
+arena_blocks        (player_id, blocked_id, created_at)
+arena_messages      (id, channel, player_id | data, body, created_at, edited_at, deleted_at)
+arena_reads         (player_id, channel, last_id)
+arena_reports       (id, reporter, kind, target, reason, note, created_at, resolved_at)
 ```
 

@@ -247,6 +247,12 @@ type Profile struct {
 	Me       bool                      `json:"me"`
 	Playing  *string                   `json:"playing"`  // a match they're in, if anyone may watch it
 	Settings *Settings                 `json:"settings"` // their own page only
+	// Where the reader stands with them: none, requested, incoming, friends;
+	// whether the reader blocked them, and may challenge them.
+	Relation     string `json:"relation"`
+	Blocked      bool   `json:"blocked"`
+	CanChallenge bool   `json:"can_challenge"`
+	Online       bool   `json:"online"`
 }
 
 // ErrNoPlayer: no such player (or their account is gone).
@@ -304,6 +310,21 @@ func (e *Engine) Profile(ctx context.Context, viewer, player int64) (Profile, er
 	}
 	if m := e.matchOf(player); m != "" && (out.Me || p.ShowLive) {
 		out.Playing = &m
+	}
+	out.Online = e.online(player)
+	out.Relation = "none"
+	if !out.Me {
+		if out.Relation, err = e.relation(ctx, viewer, player); err != nil {
+			return Profile{}, err
+		}
+		blocked, err := arenadb.New(e.pool).Blocked(ctx, viewer)
+		if err != nil {
+			return Profile{}, err
+		}
+		out.Blocked = slices.Contains(blocked, player)
+		if out.CanChallenge, err = e.mayChallenge(ctx, viewer, player); err != nil {
+			return Profile{}, err
+		}
 	}
 	return out, nil
 }

@@ -63,6 +63,19 @@ type ArenaAnswer struct {
 	AnsweredAt pgtype.Timestamptz
 }
 
+type ArenaBlock struct {
+	PlayerID  int64
+	BlockedID int64
+	CreatedAt pgtype.Timestamptz
+}
+
+type ArenaFriend struct {
+	Requester  int64
+	Addressee  int64
+	AcceptedAt pgtype.Timestamptz
+	CreatedAt  pgtype.Timestamptz
+}
+
 type ArenaGame struct {
 	MatchID     pgtype.UUID
 	Game        int16
@@ -102,6 +115,17 @@ type ArenaMatchPlayer struct {
 	Resigned     bool
 }
 
+type ArenaMessage struct {
+	ID        int64
+	Channel   string
+	PlayerID  pgtype.Int8
+	Body      string
+	Data      []byte
+	CreatedAt pgtype.Timestamptz
+	EditedAt  pgtype.Timestamptz
+	DeletedAt pgtype.Timestamptz
+}
+
 type ArenaPlayer struct {
 	ID         int64
 	PersonKind string
@@ -121,6 +145,23 @@ type ArenaRating struct {
 	Losses    int32
 	Draws     int32
 	UpdatedAt pgtype.Timestamptz
+}
+
+type ArenaRead struct {
+	PlayerID int64
+	Channel  string
+	LastID   int64
+}
+
+type ArenaReport struct {
+	ID         int64
+	Reporter   pgtype.Int8
+	Kind       string
+	Target     string
+	Reason     string
+	Note       string
+	CreatedAt  pgtype.Timestamptz
+	ResolvedAt pgtype.Timestamptz
 }
 
 type Assignment struct {
