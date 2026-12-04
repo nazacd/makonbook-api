@@ -115,7 +115,9 @@ h2 { font-size: 16px; font-weight: 700; color: var(--text); }
 .page-head h1 + p { padding-left: 48px; }
 .page-icon { width: 36px; height: 36px; border-radius: 10px; flex-shrink: 0; display: grid; place-items: center; background: var(--accent-soft); color: var(--primary); }
 .toolbar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.stack { display: grid; gap: 16px; }
+/* One column that can shrink: a long formula scrolls in its own box instead of
+   widening the column (and sliding under whatever is beside it). */
+.stack { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
 
 @media (max-width: 860px) {
   .shell { flex-direction: column; }
@@ -180,7 +182,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
   border: 1px solid var(--line); background: var(--surface-2); min-width: 0; color: var(--text);
 }
 .input:focus, .select:focus { outline: none; border-color: var(--accent); }
-.field { display: grid; gap: 6px; }
+.field { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; }
 .field label { font-size: 12.5px; color: var(--text-2); font-weight: 700; }
 .field-error { color: var(--danger); font-size: 12.5px; }
 
@@ -243,7 +245,7 @@ button.chip.selected { border-color: currentColor; }
 .timeline li:last-child { border-bottom: 0; }
 
 /* ---- Dialog-ish panel ---- */
-.panel { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 18px; display: grid; gap: 14px; }
+.panel { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 18px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
 .checks { display: flex; flex-wrap: wrap; gap: 8px; }
 .check { display: inline-flex; align-items: center; gap: 6px; padding: 6px 10px; border-radius: var(--radius-chip); background: var(--surface-2); border: 1px solid var(--line); cursor: pointer; }
 .check input { accent-color: var(--primary); }
@@ -274,6 +276,8 @@ button.chip.selected { border-color: currentColor; }
 @media (max-width: 700px) { .grid-3 { grid-template-columns: 1fr; } }
 .figure-edit { display: flex; gap: 12px; align-items: center; }
 .figure-edit img { width: 96px; max-height: 72px; object-fit: contain; background: #fff; border-radius: 6px; }
+/* A formula wider than its box scrolls inside it. */
+.rich, .rte-body { overflow-x: auto; }
 .rich p { margin: 0 0 10px; }
 .rich p:last-child { margin-bottom: 0; }
 .rich ul { margin: 0 0 10px; padding-left: 20px; }
@@ -298,10 +302,10 @@ button.chip.selected { border-color: currentColor; }
 .facts dt { color: var(--text-3); font-size: 12px; padding-top: 2px; }
 .facts dd { margin: 0; }
 .ai-summary { margin: 0; }
-.ai-fix { display: grid; gap: 8px; padding: 10px 12px; border: 1px solid var(--accent); border-radius: var(--radius-sm); background: var(--accent-soft); }
+.ai-fix { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; padding: 10px 12px; border: 1px solid var(--accent); border-radius: var(--radius-sm); background: var(--accent-soft); }
 .ai-fix-row { display: grid; gap: 2px; }
 .ai-fix-figure { max-width: 100%; max-height: 240px; justify-self: start; background: #fff; border-radius: 6px; }
-.ai-fix-diff { white-space: pre-wrap; line-height: 1.6; }
+.ai-fix-diff { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.6; }
 .ai-fix-old { color: var(--danger); text-decoration: line-through; background: var(--danger-soft); }
 .ai-fix-new { color: var(--success); background: var(--success-soft); }
 .issues { margin: 0; padding-left: 18px; display: grid; gap: 6px; }
