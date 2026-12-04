@@ -18,9 +18,10 @@ import (
 	"github.com/nazacd/makonbook-api/internal/practice"
 )
 
-// loadTest imports a reviewed test whose questions are plain mcqs, except
-// math module 1 #1, which has a figure.
-func (e *env) loadTest(code string) {
+// loadTest imports a reviewed test (DAY5) whose questions are plain mcqs,
+// except math module 1 #1, which has a figure.
+func (e *env) loadTest() {
+	const code = "DAY5"
 	e.t.Helper()
 	var lines []string
 	for _, subject := range []string{"english", "math"} {
@@ -62,7 +63,7 @@ func (e *env) loadTest(code string) {
 
 func TestPracticeEditor(t *testing.T) {
 	e := setup(t)
-	e.loadTest("DAY5")
+	e.loadTest()
 	_, _, boss := e.login("boss", "pw-boss")
 	_, _, novza := e.login("novza", "pw-novza")
 
@@ -158,7 +159,7 @@ func TestPracticeEditor(t *testing.T) {
 // stays in review and is named.
 func TestPracticeApproveTest(t *testing.T) {
 	e := setup(t)
-	e.loadTest("DAY5")
+	e.loadTest()
 	_, _, boss := e.login("boss", "pw-boss")
 	_, _, novza := e.login("novza", "pw-novza")
 
@@ -224,7 +225,7 @@ func TestPracticeFigures(t *testing.T) {
 
 func TestPracticeUpload(t *testing.T) {
 	e := setup(t)
-	e.loadTest("DAY5")
+	e.loadTest()
 	_, _, boss := e.login("boss", "pw-boss")
 	_, _, novza := e.login("novza", "pw-novza")
 
@@ -313,7 +314,7 @@ func TestPracticeUpload(t *testing.T) {
 
 func TestPracticeReports(t *testing.T) {
 	e := setup(t)
-	e.loadTest("DAY5")
+	e.loadTest()
 	if _, err := e.pool.Exec(e.t.Context(), `
 		INSERT INTO practice_reports (id, student_client_id, test, version, subject, module, position, question_id, kind, reason, text)
 		VALUES ('3f2b8a6e-1c4d-4e5f-9a0b-1c2d3e4f5a6b', 2, 'DAY5', 1, 'math', 1, 4, '7d1e2f3a-4b5c-4d6e-8f70-8192a3b4c5d6',

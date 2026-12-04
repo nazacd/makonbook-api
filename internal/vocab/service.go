@@ -12,10 +12,9 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
-
 	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/nazacd/makonbook-api/internal/gamification"
 
+	"github.com/nazacd/makonbook-api/internal/gamification"
 	"github.com/nazacd/makonbook-api/internal/vocab/vocabdb"
 )
 
