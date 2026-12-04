@@ -640,6 +640,9 @@ func (l *live) finish(resigned int) {
 	l.e.release(l)
 	l.flushHeld()
 	l.publish()
+	if l.kind == KindCup {
+		l.e.nudgeCups()
+	}
 	go l.award()
 	id := l.id
 	time.AfterFunc(l.e.t.KeepFinished, func() { l.e.forget(id) })

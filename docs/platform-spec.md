@@ -1738,7 +1738,8 @@ cup matches always), most watched first, without those of anyone blocked either 
 the stream (`?watch=<id>`): as a spectator sees it, with its chat. Anyone with a match's link may watch it.
 
 ### 32.9 The stream
-`GET /v1/arena/stream`: server-sent events (`hello`, `queue`, `match`, `chat`, `friends`, `challenge`, `room`),
+`GET /v1/arena/stream`: server-sent events (`hello`, `queue`, `match`, `chat`, `friends`, `challenge`, `room`,
+`cup`),
 a comment every 15 s, `X-Accel-Buffering: no` so nginx passes it through at once; the server's write timeout is
 lifted for it. With `?watch=<match>` it also brings that match as a spectator sees it. A player sees their own
 choice at once and the other's only at the reveal; nobody sees a key before it.
@@ -1750,7 +1751,7 @@ choice at once and the other's only at the reveal; nobody sees a key before it.
 …/review` (finished matches: each question reached with its key, explanation and both answers), `GET
 /v1/arena/players/{id|me}` (card, ratings with rank, record and win streaks, rating history, 26 weeks of activity),
 `GET /v1/arena/players/{id}/matches`, `GET /v1/arena/leaderboard?subject=&scope=&q=&offset=` (ranked players, 50 a
-page, the reader's own standing).
+page, the reader's own standing). The cups' calls are in 32.12.
 
 ### 32.11 Tables
 ```
@@ -1765,5 +1766,49 @@ arena_blocks        (player_id, blocked_id, created_at)
 arena_messages      (id, channel, player_id | data, body, created_at, edited_at, deleted_at)
 arena_reads         (player_id, channel, last_id)
 arena_reports       (id, reporter, kind, target, reason, note, created_at, resolved_at)
+arena_cups          (id, code, name, official, public, subject, format, best_of, size, password_hash, creator,
+                     starts_at, status, round, round_at, knockout_from, created_at, finished_at)
+arena_cup_players   (cup_id, player_id, seed, grp, place, joined_at)                    PK (cup_id, player_id)
+arena_cup_ties      (id, cup_id, stage, round, grp, slot, p1, p2, match_id, status, winner, score1, score2, forfeit)
 ```
+
+### 32.12 Cups
+Tournaments any player makes (unmoderated, D49; a cup can be reported). A **teacher's cup is official**.
+- **Making one**: a name, listed or not (an unlisted cup is joined by its 6-character code or its link), an
+  optional password, the subject, a standard format (bullet, blitz, rapid), one game or a best of three, a size
+  (4, 8, 16, 32) and the start, between a minute and two weeks away. The maker plays or only hosts; three cups
+  waiting to start at most (`409 too_many_cups`). A listed cup's card goes to the global chat.
+- **Before the start** players join (`403 wrong_password`, `409 cup_full`, `403 blocked` by its maker) and leave;
+  the maker can call it off or start it early with two players or more. At the start, fewer than two calls it off.
+- **Seeds** by rating in the cup's subject, then who joined first. **Twelve players or more** play **groups** of
+  three or four first (snake seeding: A has seeds 1, 2g, 2g+1…): a round robin over three rounds, a win 3
+  points, a draw 1; ties broken by the difference of duel points, then points scored, then the seed; the **top two**
+  go through. Then (or at once, with fewer than twelve) a **knockout** bracket of the next power of two: seed 1
+  meets the lowest, the top two only in the final; empty places are **byes** for the top seeds. Qualifiers are
+  seeded group winners first; two of the same group are kept apart in the first knockout round where a swap
+  allows. A knockout tie that ends level goes to the **higher seed**.
+- **Rounds** are played live, every tie of a round at once, as matches of kind `cup` (public, unrated). A tie
+  starts once both players have the Arena open and aren't in another match; they get a `cup` event with the match.
+  A player who isn't there **30 seconds** after the round's start loses the tie (neither: the higher seed goes
+  through in a knockout; both lose in a group). The next round starts **20 seconds** after the last tie ends.
+- **Places**: the final's winner and loser, and third the better of the semi-finals' losers who played (more duel
+  points, then the higher seed). A cup of **four players or more** gives its top three the podium XP (27: 100, 60,
+  40, as a competition's) and counts for the Podium achievement; a listed cup's result goes to the global chat.
+- **The engine** keeps cups in the database and moves them on once a second (and as soon as a cup's match ends),
+  so a restart picks up where it was; a match resumed on restart ends its tie as usual.
+- **API**: `GET|POST /v1/arena/cups` (the listed cups and the reader's own: playing, then waiting, then finished
+  in the last week), `POST /v1/arena/cups/join` (`code`, `password`), `GET|DELETE /v1/arena/cups/{id}`, `POST|DELETE
+  /v1/arena/cups/{id}/join`, `POST /v1/arena/cups/{id}/start`. A cup's page has its entrants (seed, group, place,
+  out), the groups' tables and every tie, a knockout's later rounds there from the start and empty until known.
+  `GET /v1/arena/me` carries `cup`: the one the reader is still in.
+
+### 32.13 Achievements
+Fifteen of the achievements (27) come from the Arena, computed from the duels the student finished, like the rest:
+En Garde (a first duel), First Victory (a win over a person), Hat Trick (three wins in a row, any match),
+Unstoppable (ten ranked wins in a row; secret), Gladiator (fifty wins over people), Giant Slayer (a ranked win over
+someone rated 200 or more above), Flawless (a win with every answer right, three or more), Quick Draw (a right
+answer within three seconds), Gold Tier and Diamond Tier (a best rating of 1100 and 1500 after ranked play), Beat
+the Teacher (a win over a teacher; secret), Photo Finish (a win by ten points or fewer, not by resignation;
+secret), Bot Tamer (ten different bots beaten), Bracket Debut (a match in a cup) and Champion (a cup of four or
+more won). Teachers play without XP or achievements.
 

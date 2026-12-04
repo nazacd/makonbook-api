@@ -292,6 +292,141 @@ func (q *Queries) Candidates(ctx context.Context, arg CandidatesParams) ([]Candi
 	return items, nil
 }
 
+const cupByCode = `-- name: CupByCode :one
+SELECT id, code, name, official, public, subject, format, best_of, size, password_hash, creator, starts_at, status, round, round_at, knockout_from, created_at, finished_at FROM arena_cups WHERE code = $1
+`
+
+func (q *Queries) CupByCode(ctx context.Context, code string) (ArenaCup, error) {
+	row := q.db.QueryRow(ctx, cupByCode, code)
+	var i ArenaCup
+	err := row.Scan(
+		&i.ID,
+		&i.Code,
+		&i.Name,
+		&i.Official,
+		&i.Public,
+		&i.Subject,
+		&i.Format,
+		&i.BestOf,
+		&i.Size,
+		&i.PasswordHash,
+		&i.Creator,
+		&i.StartsAt,
+		&i.Status,
+		&i.Round,
+		&i.RoundAt,
+		&i.KnockoutFrom,
+		&i.CreatedAt,
+		&i.FinishedAt,
+	)
+	return i, err
+}
+
+const cupPlayerCount = `-- name: CupPlayerCount :one
+SELECT count(*)::int FROM arena_cup_players WHERE cup_id = $1
+`
+
+func (q *Queries) CupPlayerCount(ctx context.Context, cupID pgtype.UUID) (int32, error) {
+	row := q.db.QueryRow(ctx, cupPlayerCount, cupID)
+	var column_1 int32
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
+const cupPlayers = `-- name: CupPlayers :many
+SELECT cup_id, player_id, seed, grp, place, joined_at FROM arena_cup_players WHERE cup_id = $1 ORDER BY seed NULLS LAST, joined_at
+`
+
+func (q *Queries) CupPlayers(ctx context.Context, cupID pgtype.UUID) ([]ArenaCupPlayer, error) {
+	rows, err := q.db.Query(ctx, cupPlayers, cupID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ArenaCupPlayer
+	for rows.Next() {
+		var i ArenaCupPlayer
+		if err := rows.Scan(
+			&i.CupID,
+			&i.PlayerID,
+			&i.Seed,
+			&i.Grp,
+			&i.Place,
+			&i.JoinedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const cupTies = `-- name: CupTies :many
+SELECT id, cup_id, stage, round, grp, slot, p1, p2, match_id, status, winner, score1, score2, forfeit FROM arena_cup_ties WHERE cup_id = $1 ORDER BY round, slot
+`
+
+func (q *Queries) CupTies(ctx context.Context, cupID pgtype.UUID) ([]ArenaCupTie, error) {
+	rows, err := q.db.Query(ctx, cupTies, cupID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ArenaCupTie
+	for rows.Next() {
+		var i ArenaCupTie
+		if err := rows.Scan(
+			&i.ID,
+			&i.CupID,
+			&i.Stage,
+			&i.Round,
+			&i.Grp,
+			&i.Slot,
+			&i.P1,
+			&i.P2,
+			&i.MatchID,
+			&i.Status,
+			&i.Winner,
+			&i.Score1,
+			&i.Score2,
+			&i.Forfeit,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const cupsToStart = `-- name: CupsToStart :many
+SELECT id FROM arena_cups WHERE status = 'registration' AND starts_at <= $1 ORDER BY starts_at
+`
+
+func (q *Queries) CupsToStart(ctx context.Context, now pgtype.Timestamptz) ([]pgtype.UUID, error) {
+	rows, err := q.db.Query(ctx, cupsToStart, now)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []pgtype.UUID
+	for rows.Next() {
+		var id pgtype.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const deleteAnswers = `-- name: DeleteAnswers :exec
 DELETE FROM arena_answers WHERE match_id = $1 AND game = $2 AND idx >= $3
 `
@@ -558,6 +693,36 @@ func (q *Queries) FriendRows(ctx context.Context, playerID int64) ([]ArenaFriend
 	return items, nil
 }
 
+const getCup = `-- name: GetCup :one
+SELECT id, code, name, official, public, subject, format, best_of, size, password_hash, creator, starts_at, status, round, round_at, knockout_from, created_at, finished_at FROM arena_cups WHERE id = $1
+`
+
+func (q *Queries) GetCup(ctx context.Context, id pgtype.UUID) (ArenaCup, error) {
+	row := q.db.QueryRow(ctx, getCup, id)
+	var i ArenaCup
+	err := row.Scan(
+		&i.ID,
+		&i.Code,
+		&i.Name,
+		&i.Official,
+		&i.Public,
+		&i.Subject,
+		&i.Format,
+		&i.BestOf,
+		&i.Size,
+		&i.PasswordHash,
+		&i.Creator,
+		&i.StartsAt,
+		&i.Status,
+		&i.Round,
+		&i.RoundAt,
+		&i.KnockoutFrom,
+		&i.CreatedAt,
+		&i.FinishedAt,
+	)
+	return i, err
+}
+
 const getMatch = `-- name: GetMatch :one
 SELECT id, subject, format, questions, seconds, best_of, kind, topics, public, state, status, result, created_at, finished_at FROM arena_matches WHERE id = $1
 `
@@ -658,6 +823,66 @@ func (q *Queries) InsertAnswer(ctx context.Context, arg InsertAnswerParams) (int
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const insertCup = `-- name: InsertCup :one
+
+INSERT INTO arena_cups (code, name, official, public, subject, format, best_of, size, password_hash, creator, starts_at)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+RETURNING id, code, name, official, public, subject, format, best_of, size, password_hash, creator, starts_at, status, round, round_at, knockout_from, created_at, finished_at
+`
+
+type InsertCupParams struct {
+	Code         string
+	Name         string
+	Official     bool
+	Public       bool
+	Subject      string
+	Format       string
+	BestOf       int16
+	Size         int16
+	PasswordHash pgtype.Text
+	Creator      pgtype.Int8
+	StartsAt     pgtype.Timestamptz
+}
+
+// Cups (spec 32.12) -----------------------------------------------------------
+func (q *Queries) InsertCup(ctx context.Context, arg InsertCupParams) (ArenaCup, error) {
+	row := q.db.QueryRow(ctx, insertCup,
+		arg.Code,
+		arg.Name,
+		arg.Official,
+		arg.Public,
+		arg.Subject,
+		arg.Format,
+		arg.BestOf,
+		arg.Size,
+		arg.PasswordHash,
+		arg.Creator,
+		arg.StartsAt,
+	)
+	var i ArenaCup
+	err := row.Scan(
+		&i.ID,
+		&i.Code,
+		&i.Name,
+		&i.Official,
+		&i.Public,
+		&i.Subject,
+		&i.Format,
+		&i.BestOf,
+		&i.Size,
+		&i.PasswordHash,
+		&i.Creator,
+		&i.StartsAt,
+		&i.Status,
+		&i.Round,
+		&i.RoundAt,
+		&i.KnockoutFrom,
+		&i.CreatedAt,
+		&i.FinishedAt,
+	)
+	return i, err
 }
 
 const insertGame = `-- name: InsertGame :exec
@@ -819,6 +1044,73 @@ func (q *Queries) InsertReport(ctx context.Context, arg InsertReportParams) (int
 	return id, err
 }
 
+const insertTie = `-- name: InsertTie :one
+INSERT INTO arena_cup_ties (cup_id, stage, round, grp, slot, p1, p2, status, winner)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+RETURNING id, cup_id, stage, round, grp, slot, p1, p2, match_id, status, winner, score1, score2, forfeit
+`
+
+type InsertTieParams struct {
+	CupID  pgtype.UUID
+	Stage  string
+	Round  int16
+	Grp    pgtype.Text
+	Slot   int16
+	P1     pgtype.Int8
+	P2     pgtype.Int8
+	Status string
+	Winner pgtype.Int8
+}
+
+func (q *Queries) InsertTie(ctx context.Context, arg InsertTieParams) (ArenaCupTie, error) {
+	row := q.db.QueryRow(ctx, insertTie,
+		arg.CupID,
+		arg.Stage,
+		arg.Round,
+		arg.Grp,
+		arg.Slot,
+		arg.P1,
+		arg.P2,
+		arg.Status,
+		arg.Winner,
+	)
+	var i ArenaCupTie
+	err := row.Scan(
+		&i.ID,
+		&i.CupID,
+		&i.Stage,
+		&i.Round,
+		&i.Grp,
+		&i.Slot,
+		&i.P1,
+		&i.P2,
+		&i.MatchID,
+		&i.Status,
+		&i.Winner,
+		&i.Score1,
+		&i.Score2,
+		&i.Forfeit,
+	)
+	return i, err
+}
+
+const joinCup = `-- name: JoinCup :execrows
+INSERT INTO arena_cup_players (cup_id, player_id) VALUES ($1, $2) ON CONFLICT DO NOTHING
+`
+
+type JoinCupParams struct {
+	CupID    pgtype.UUID
+	PlayerID int64
+}
+
+func (q *Queries) JoinCup(ctx context.Context, arg JoinCupParams) (int64, error) {
+	result, err := q.db.Exec(ctx, joinCup, arg.CupID, arg.PlayerID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const lastMessage = `-- name: LastMessage :one
 SELECT id, channel, player_id, body, data, created_at, edited_at, deleted_at FROM arena_messages WHERE channel = $1 AND deleted_at IS NULL ORDER BY id DESC LIMIT 1
 `
@@ -836,6 +1128,138 @@ func (q *Queries) LastMessage(ctx context.Context, channel string) (ArenaMessage
 		&i.CreatedAt,
 		&i.EditedAt,
 		&i.DeletedAt,
+	)
+	return i, err
+}
+
+const leaveCup = `-- name: LeaveCup :execrows
+DELETE FROM arena_cup_players WHERE cup_id = $1 AND player_id = $2
+`
+
+type LeaveCupParams struct {
+	CupID    pgtype.UUID
+	PlayerID int64
+}
+
+func (q *Queries) LeaveCup(ctx context.Context, arg LeaveCupParams) (int64, error) {
+	result, err := q.db.Exec(ctx, leaveCup, arg.CupID, arg.PlayerID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const listCups = `-- name: ListCups :many
+SELECT c.id, c.code, c.name, c.official, c.public, c.subject, c.format, c.best_of, c.size, c.password_hash, c.creator, c.starts_at, c.status, c.round, c.round_at, c.knockout_from, c.created_at, c.finished_at, (SELECT count(*) FROM arena_cup_players p WHERE p.cup_id = c.id)::int AS players,
+       EXISTS (SELECT 1 FROM arena_cup_players p WHERE p.cup_id = c.id AND p.player_id = $1)::bool AS joined,
+       coalesce((SELECT p.player_id FROM arena_cup_players p WHERE p.cup_id = c.id AND p.place = 1), 0)::bigint AS winner
+FROM arena_cups c
+WHERE (c.public OR c.creator = $1 OR EXISTS (SELECT 1 FROM arena_cup_players p WHERE p.cup_id = c.id AND p.player_id = $1))
+  AND (c.status IN ('registration', 'groups', 'knockout') OR coalesce(c.finished_at, c.starts_at) > $2)
+ORDER BY CASE c.status WHEN 'groups' THEN 0 WHEN 'knockout' THEN 0 WHEN 'registration' THEN 1 ELSE 2 END,
+         CASE WHEN c.status = 'registration' THEN extract(epoch FROM c.starts_at) ELSE -extract(epoch FROM coalesce(c.finished_at, c.starts_at)) END
+LIMIT 100
+`
+
+type ListCupsParams struct {
+	Player int64
+	Since  pgtype.Timestamptz
+}
+
+type ListCupsRow struct {
+	ID           pgtype.UUID
+	Code         string
+	Name         string
+	Official     bool
+	Public       bool
+	Subject      string
+	Format       string
+	BestOf       int16
+	Size         int16
+	PasswordHash pgtype.Text
+	Creator      pgtype.Int8
+	StartsAt     pgtype.Timestamptz
+	Status       string
+	Round        int16
+	RoundAt      pgtype.Timestamptz
+	KnockoutFrom pgtype.Int2
+	CreatedAt    pgtype.Timestamptz
+	FinishedAt   pgtype.Timestamptz
+	Players      int32
+	Joined       bool
+	Winner       int64
+}
+
+// The list: listed cups not finished (or finished in the last week), and
+// the reader's own (made or joined), newest first.
+func (q *Queries) ListCups(ctx context.Context, arg ListCupsParams) ([]ListCupsRow, error) {
+	rows, err := q.db.Query(ctx, listCups, arg.Player, arg.Since)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListCupsRow
+	for rows.Next() {
+		var i ListCupsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Code,
+			&i.Name,
+			&i.Official,
+			&i.Public,
+			&i.Subject,
+			&i.Format,
+			&i.BestOf,
+			&i.Size,
+			&i.PasswordHash,
+			&i.Creator,
+			&i.StartsAt,
+			&i.Status,
+			&i.Round,
+			&i.RoundAt,
+			&i.KnockoutFrom,
+			&i.CreatedAt,
+			&i.FinishedAt,
+			&i.Players,
+			&i.Joined,
+			&i.Winner,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const lockCup = `-- name: LockCup :one
+SELECT id, code, name, official, public, subject, format, best_of, size, password_hash, creator, starts_at, status, round, round_at, knockout_from, created_at, finished_at FROM arena_cups WHERE id = $1 FOR UPDATE
+`
+
+func (q *Queries) LockCup(ctx context.Context, id pgtype.UUID) (ArenaCup, error) {
+	row := q.db.QueryRow(ctx, lockCup, id)
+	var i ArenaCup
+	err := row.Scan(
+		&i.ID,
+		&i.Code,
+		&i.Name,
+		&i.Official,
+		&i.Public,
+		&i.Subject,
+		&i.Format,
+		&i.BestOf,
+		&i.Size,
+		&i.PasswordHash,
+		&i.Creator,
+		&i.StartsAt,
+		&i.Status,
+		&i.Round,
+		&i.RoundAt,
+		&i.KnockoutFrom,
+		&i.CreatedAt,
+		&i.FinishedAt,
 	)
 	return i, err
 }
@@ -949,6 +1373,33 @@ func (q *Queries) MatchGames(ctx context.Context, matchID pgtype.UUID) ([]ArenaG
 	return items, nil
 }
 
+const matchOutcome = `-- name: MatchOutcome :one
+SELECT m.status, m.result,
+       coalesce((SELECT points FROM arena_match_players WHERE match_id = m.id AND seat = 1), 0)::int AS points1,
+       coalesce((SELECT points FROM arena_match_players WHERE match_id = m.id AND seat = 2), 0)::int AS points2
+FROM arena_matches m WHERE m.id = $1
+`
+
+type MatchOutcomeRow struct {
+	Status  string
+	Result  pgtype.Int2
+	Points1 int32
+	Points2 int32
+}
+
+// How a cup's match ended: its status, result and the two seats' points.
+func (q *Queries) MatchOutcome(ctx context.Context, id pgtype.UUID) (MatchOutcomeRow, error) {
+	row := q.db.QueryRow(ctx, matchOutcome, id)
+	var i MatchOutcomeRow
+	err := row.Scan(
+		&i.Status,
+		&i.Result,
+		&i.Points1,
+		&i.Points2,
+	)
+	return i, err
+}
+
 const matchSeats = `-- name: MatchSeats :many
 SELECT match_id, seat, player_id, bot, rating_before, rating_after, points, games_won, resigned FROM arena_match_players WHERE match_id = ANY ($1::uuid[]) ORDER BY match_id, seat
 `
@@ -1043,6 +1494,58 @@ func (q *Queries) MessagesSince(ctx context.Context, arg MessagesSinceParams) (i
 	return column_1, err
 }
 
+const myActiveCup = `-- name: MyActiveCup :one
+SELECT c.id, c.code, c.name, c.official, c.public, c.subject, c.format, c.best_of, c.size, c.password_hash, c.creator, c.starts_at, c.status, c.round, c.round_at, c.knockout_from, c.created_at, c.finished_at FROM arena_cups c JOIN arena_cup_players p ON p.cup_id = c.id AND p.player_id = $1
+WHERE c.status = 'registration'
+   OR c.status = 'groups'
+   OR c.status = 'knockout'
+      AND EXISTS (SELECT 1 FROM arena_cup_ties t WHERE t.cup_id = c.id AND t.stage = 'knockout' AND (t.p1 = $1 OR t.p2 = $1))
+      AND NOT EXISTS (SELECT 1 FROM arena_cup_ties t WHERE t.cup_id = c.id AND t.stage = 'knockout' AND t.status = 'done'
+                        AND (t.p1 = $1 OR t.p2 = $1) AND t.winner IS DISTINCT FROM $1)
+ORDER BY CASE WHEN c.status = 'registration' THEN 1 ELSE 0 END, c.starts_at
+LIMIT 1
+`
+
+// The cup a player is still in, nearest first: one not started, or running
+// and not knocked out.
+func (q *Queries) MyActiveCup(ctx context.Context, player int64) (ArenaCup, error) {
+	row := q.db.QueryRow(ctx, myActiveCup, player)
+	var i ArenaCup
+	err := row.Scan(
+		&i.ID,
+		&i.Code,
+		&i.Name,
+		&i.Official,
+		&i.Public,
+		&i.Subject,
+		&i.Format,
+		&i.BestOf,
+		&i.Size,
+		&i.PasswordHash,
+		&i.Creator,
+		&i.StartsAt,
+		&i.Status,
+		&i.Round,
+		&i.RoundAt,
+		&i.KnockoutFrom,
+		&i.CreatedAt,
+		&i.FinishedAt,
+	)
+	return i, err
+}
+
+const openCupsBy = `-- name: OpenCupsBy :one
+SELECT count(*)::int FROM arena_cups WHERE creator = $1 AND status = 'registration'
+`
+
+// How many cups a player made that haven't started.
+func (q *Queries) OpenCupsBy(ctx context.Context, creator pgtype.Int8) (int32, error) {
+	row := q.db.QueryRow(ctx, openCupsBy, creator)
+	var column_1 int32
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const outcomes = `-- name: Outcomes :many
 SELECT m.result, me.seat, m.finished_at, m.kind
 FROM arena_match_players me JOIN arena_matches m ON m.id = me.match_id
@@ -1082,6 +1585,21 @@ func (q *Queries) Outcomes(ctx context.Context, playerID pgtype.Int8) ([]Outcome
 		return nil, err
 	}
 	return items, nil
+}
+
+const placeCupPlayer = `-- name: PlaceCupPlayer :exec
+UPDATE arena_cup_players SET place = $1 WHERE cup_id = $2 AND player_id = $3
+`
+
+type PlaceCupPlayerParams struct {
+	Place    pgtype.Int2
+	CupID    pgtype.UUID
+	PlayerID int64
+}
+
+func (q *Queries) PlaceCupPlayer(ctx context.Context, arg PlaceCupPlayerParams) error {
+	_, err := q.db.Exec(ctx, placeCupPlayer, arg.Place, arg.CupID, arg.PlayerID)
+	return err
 }
 
 const playerCards = `-- name: PlayerCards :many
@@ -1386,6 +1904,49 @@ func (q *Queries) RequestFriend(ctx context.Context, arg RequestFriendParams) (i
 	return result.RowsAffected(), nil
 }
 
+const runningCups = `-- name: RunningCups :many
+SELECT id, code, name, official, public, subject, format, best_of, size, password_hash, creator, starts_at, status, round, round_at, knockout_from, created_at, finished_at FROM arena_cups WHERE status IN ('groups', 'knockout') ORDER BY starts_at
+`
+
+func (q *Queries) RunningCups(ctx context.Context) ([]ArenaCup, error) {
+	rows, err := q.db.Query(ctx, runningCups)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ArenaCup
+	for rows.Next() {
+		var i ArenaCup
+		if err := rows.Scan(
+			&i.ID,
+			&i.Code,
+			&i.Name,
+			&i.Official,
+			&i.Public,
+			&i.Subject,
+			&i.Format,
+			&i.BestOf,
+			&i.Size,
+			&i.PasswordHash,
+			&i.Creator,
+			&i.StartsAt,
+			&i.Status,
+			&i.Round,
+			&i.RoundAt,
+			&i.KnockoutFrom,
+			&i.CreatedAt,
+			&i.FinishedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const saveRating = `-- name: SaveRating :exec
 UPDATE arena_ratings
 SET rating = $1, best = greatest(best, $1), games = games + 1,
@@ -1494,6 +2055,27 @@ func (q *Queries) SearchPlayers(ctx context.Context, arg SearchPlayersParams) ([
 	return items, nil
 }
 
+const seedCupPlayer = `-- name: SeedCupPlayer :exec
+UPDATE arena_cup_players SET seed = $1, grp = $2 WHERE cup_id = $3 AND player_id = $4
+`
+
+type SeedCupPlayerParams struct {
+	Seed     pgtype.Int2
+	Grp      pgtype.Text
+	CupID    pgtype.UUID
+	PlayerID int64
+}
+
+func (q *Queries) SeedCupPlayer(ctx context.Context, arg SeedCupPlayerParams) error {
+	_, err := q.db.Exec(ctx, seedCupPlayer,
+		arg.Seed,
+		arg.Grp,
+		arg.CupID,
+		arg.PlayerID,
+	)
+	return err
+}
+
 const seenQuestions = `-- name: SeenQuestions :many
 SELECT DISTINCT a.question_id
 FROM arena_answers a JOIN arena_match_players p ON p.match_id = a.match_id AND p.seat = a.seat
@@ -1524,6 +2106,112 @@ func (q *Queries) SeenQuestions(ctx context.Context, arg SeenQuestionsParams) ([
 		return nil, err
 	}
 	return items, nil
+}
+
+const setCupStatus = `-- name: SetCupStatus :exec
+UPDATE arena_cups
+SET status = $1, round = $2, round_at = $3, knockout_from = coalesce($4, knockout_from),
+    finished_at = CASE WHEN $1 IN ('finished', 'cancelled') THEN now() END
+WHERE id = $5
+`
+
+type SetCupStatusParams struct {
+	Status       string
+	Round        int16
+	RoundAt      pgtype.Timestamptz
+	KnockoutFrom pgtype.Int2
+	ID           pgtype.UUID
+}
+
+func (q *Queries) SetCupStatus(ctx context.Context, arg SetCupStatusParams) error {
+	_, err := q.db.Exec(ctx, setCupStatus,
+		arg.Status,
+		arg.Round,
+		arg.RoundAt,
+		arg.KnockoutFrom,
+		arg.ID,
+	)
+	return err
+}
+
+const startCupNow = `-- name: StartCupNow :exec
+UPDATE arena_cups SET starts_at = $1 WHERE id = $2 AND status = 'registration'
+`
+
+type StartCupNowParams struct {
+	Now pgtype.Timestamptz
+	ID  pgtype.UUID
+}
+
+func (q *Queries) StartCupNow(ctx context.Context, arg StartCupNowParams) error {
+	_, err := q.db.Exec(ctx, startCupNow, arg.Now, arg.ID)
+	return err
+}
+
+const tieDone = `-- name: TieDone :execrows
+UPDATE arena_cup_ties SET status = 'done', winner = $1, score1 = $2, score2 = $3, forfeit = $4
+WHERE id = $5 AND status <> 'done'
+`
+
+type TieDoneParams struct {
+	Winner  pgtype.Int8
+	Score1  int32
+	Score2  int32
+	Forfeit bool
+	ID      int64
+}
+
+func (q *Queries) TieDone(ctx context.Context, arg TieDoneParams) (int64, error) {
+	result, err := q.db.Exec(ctx, tieDone,
+		arg.Winner,
+		arg.Score1,
+		arg.Score2,
+		arg.Forfeit,
+		arg.ID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const tieSeat = `-- name: TieSeat :exec
+UPDATE arena_cup_ties SET p1 = CASE WHEN $1::bool THEN $2 ELSE p1 END,
+                          p2 = CASE WHEN $1::bool THEN p2 ELSE $2 END
+WHERE cup_id = $3 AND round = $4 AND slot = $5
+`
+
+type TieSeatParams struct {
+	First  bool
+	Player pgtype.Int8
+	CupID  pgtype.UUID
+	Round  int16
+	Slot   int16
+}
+
+func (q *Queries) TieSeat(ctx context.Context, arg TieSeatParams) error {
+	_, err := q.db.Exec(ctx, tieSeat,
+		arg.First,
+		arg.Player,
+		arg.CupID,
+		arg.Round,
+		arg.Slot,
+	)
+	return err
+}
+
+const tieStarted = `-- name: TieStarted :exec
+UPDATE arena_cup_ties SET match_id = $1, status = 'playing' WHERE id = $2 AND status = 'waiting'
+`
+
+type TieStartedParams struct {
+	MatchID pgtype.UUID
+	ID      int64
+}
+
+func (q *Queries) TieStarted(ctx context.Context, arg TieStartedParams) error {
+	_, err := q.db.Exec(ctx, tieStarted, arg.MatchID, arg.ID)
+	return err
 }
 
 const topics = `-- name: Topics :many

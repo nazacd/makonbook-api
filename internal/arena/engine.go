@@ -13,6 +13,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/nazacd/makonbook-api/internal/auth"
 	"github.com/nazacd/makonbook-api/internal/gamification"
 	"github.com/nazacd/makonbook-api/internal/practice"
 )
@@ -33,12 +34,16 @@ type Timing struct {
 	KeepFinished time.Duration // a finished match stays in memory for its last readers
 	BotSpeed     float64       // a bot's time to answer, scaled
 	BotSkip      float64       // how often a bot lets the time run out
+	CupTick      time.Duration // how often the cups are moved on
+	CupGrace     time.Duration // how long a round waits for a player who isn't there
+	CupBreak     time.Duration // between a cup's rounds
 }
 
 // DefaultTiming is the Arena's.
 var DefaultTiming = Timing{
 	Countdown: 3 * time.Second, Reveal: 2500 * time.Millisecond, Break: 5 * time.Second, BotFill: 12 * time.Second,
 	QueueTick: 500 * time.Millisecond, KeepFinished: 2 * time.Minute, BotSpeed: 1, BotSkip: 0.04,
+	CupTick: time.Second, CupGrace: 30 * time.Second, CupBreak: 20 * time.Second,
 }
 
 const (
@@ -53,13 +58,17 @@ const (
 // people connected. One engine per API process; its state is written through
 // to the database and read back when the process starts again.
 type Engine struct {
-	pool *pgxpool.Pool
-	bank Bank
-	log  *slog.Logger
-	loc  *time.Location
-	xp   func(context.Context, gamification.Event)
-	now  func() time.Time
-	t    Timing
+	pool   *pgxpool.Pool
+	bank   Bank
+	log    *slog.Logger
+	loc    *time.Location
+	xp     func(context.Context, gamification.Event)
+	now    func() time.Time
+	t      Timing
+	hasher *auth.Hasher // cups' passwords
+
+	cupMu    sync.Mutex // one change to the cups at a time; taken before mu and a match's
+	cupNudge chan struct{}
 
 	ctx  context.Context // the process's; set by Run
 	done chan struct{}
@@ -81,8 +90,8 @@ func NewEngine(pool *pgxpool.Pool, bank Bank, loc *time.Location, log *slog.Logg
 		log = slog.Default()
 	}
 	return &Engine{
-		pool: pool, bank: bank, log: log, loc: loc, now: time.Now, t: DefaultTiming,
-		ctx: context.Background(), done: make(chan struct{}),
+		pool: pool, bank: bank, log: log, loc: loc, now: time.Now, t: DefaultTiming, hasher: auth.NewHasher(),
+		ctx: context.Background(), done: make(chan struct{}), cupNudge: make(chan struct{}, 1),
 		matches: map[string]*live{}, conns: map[int64]map[*conn]struct{}{}, watch: map[string]map[*conn]struct{}{},
 		gone: map[int64]time.Time{}, queue: map[int64]*ticket{}, inMatch: map[int64]string{}, playing: map[string]bool{},
 		rooms: map[string]*room{},
@@ -95,13 +104,14 @@ func (e *Engine) WithXP(hook func(context.Context, gamification.Event)) *Engine 
 	return e
 }
 
-// Run resumes the matches that were playing, then pairs the queue until ctx
-// ends; streams close when it does.
+// Run resumes the matches that were playing, then pairs the queue and moves
+// the cups on until ctx ends; streams close when it does.
 func (e *Engine) Run(ctx context.Context) {
 	e.ctx = ctx
 	if err := e.recover(ctx); err != nil && ctx.Err() == nil {
 		e.log.Error("arena: resume matches", "err", err)
 	}
+	go e.cupLoop(ctx)
 	t := time.NewTicker(e.t.QueueTick)
 	defer t.Stop()
 	for {

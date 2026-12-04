@@ -159,3 +159,38 @@ INSERT INTO room_layouts (student_client_id, seen)
 VALUES (@student_client_id, @seen::text[])
 ON CONFLICT (student_client_id) DO UPDATE
     SET seen = ARRAY(SELECT DISTINCT unnest(room_layouts.seen || @seen::text[]) ORDER BY 1), updated_at = now();
+
+-- The Arena's figures for a student (spec 32.13): their finished matches,
+-- seen from their seat.
+-- name: ArenaFacts :one
+WITH me AS (
+    SELECT ap.id FROM arena_players ap WHERE ap.person_kind = 'student' AND ap.person_id = @student_client_id
+), mine AS (
+    SELECT m.id, m.kind, coalesce(m.result = mp.seat, false) AS won, mp.seat, mp.points, mp.rating_before,
+           o.points AS their_points, o.bot AS their_bot, o.player_id AS their_player, o.rating_before AS their_rating, o.resigned AS they_resigned
+    FROM arena_match_players mp
+    JOIN arena_matches m ON m.id = mp.match_id AND m.status = 'finished'
+    JOIN arena_match_players o ON o.match_id = mp.match_id AND o.seat <> mp.seat
+    WHERE mp.player_id = (SELECT id FROM me)
+)
+SELECT count(*)::int AS played,
+       count(*) FILTER (WHERE won AND their_bot IS NULL)::int AS person_wins,
+       count(*) FILTER (WHERE won AND kind = 'ranked' AND their_rating >= rating_before + 200)::int AS giant_wins,
+       count(*) FILTER (WHERE won AND NOT they_resigned AND points - their_points BETWEEN 0 AND 10)::int AS photo_finishes,
+       count(DISTINCT their_bot) FILTER (WHERE won)::int AS bots_beaten,
+       count(*) FILTER (WHERE kind = 'cup')::int AS cup_matches,
+       count(*) FILTER (WHERE won AND EXISTS (SELECT 1 FROM arena_players tp WHERE tp.id = their_player AND tp.person_kind = 'teacher'))::int AS teacher_wins,
+       count(*) FILTER (WHERE won AND (SELECT count(*) >= 3 AND bool_and(a.correct) FROM arena_answers a WHERE a.match_id = mine.id AND a.seat = mine.seat))::int AS flawless,
+       EXISTS (SELECT 1 FROM arena_answers a JOIN mine x ON a.match_id = x.id AND a.seat = x.seat WHERE a.correct AND a.ms <= 3000)::bool AS quick_draw,
+       coalesce((SELECT max(best) FROM arena_ratings r WHERE r.player_id = (SELECT id FROM me) AND r.games > 0), 0)::int AS best_rating,
+       EXISTS (SELECT 1 FROM arena_cup_players cp WHERE cp.player_id = (SELECT id FROM me) AND cp.place = 1
+               AND (SELECT count(*) FROM arena_cup_players x WHERE x.cup_id = cp.cup_id) >= 4)::bool AS champion
+FROM mine;
+
+-- A student's finished Arena matches in order: won or not, and ranked or not.
+-- name: ArenaOutcomes :many
+SELECT (m.kind = 'ranked')::bool AS ranked, coalesce(m.result = mp.seat, false)::bool AS won
+FROM arena_match_players mp
+JOIN arena_matches m ON m.id = mp.match_id AND m.status = 'finished'
+WHERE mp.player_id = (SELECT ap.id FROM arena_players ap WHERE ap.person_kind = 'student' AND ap.person_id = @student_client_id)
+ORDER BY m.finished_at, m.id;

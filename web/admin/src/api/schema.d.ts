@@ -3760,8 +3760,10 @@ export interface paths {
          *     new, edited or deleted, in a chat they read), `friends` (their lists
          *     changed: read them again), `challenge` (`{room}` a challenge to them,
          *     or `{room_id, closed}`), `room` (`{room_id, match_id}` their room was
-         *     joined, `{room_id, declined}`, `{room_id, expired}`). On a dropped
-         *     stream, reconnect and read the state again.
+         *     joined, `{room_id, declined}`, `{room_id, expired}`), `cup`
+         *     (`ArenaCupEvent`: a cup they play in moved on; with `match_id` their
+         *     tie has started). On a dropped stream, reconnect and read the state
+         *     again.
          */
         get: operations["arenaStream"];
         put?: never;
@@ -4198,6 +4200,113 @@ export interface paths {
         head?: never;
         /** Edit one's own message */
         patch: operations["arenaEditMessage"];
+        trace?: never;
+    };
+    "/v1/arena/cups": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The listed cups and the reader's own (spec 32.12)
+         * @description Cups being played, then those waiting to start (soonest first), then
+         *     those finished in the last week; unlisted cups only for their maker
+         *     and players.
+         */
+        get: operations["arenaCups"];
+        put?: never;
+        /**
+         * Make a cup (a teacher's is official)
+         * @description Players join until `starts_at` (at least a minute away, at most two
+         *     weeks); a listed cup is announced in the global chat. `409
+         *     too_many_cups` when the reader has three waiting to start.
+         */
+        post: operations["arenaMakeCup"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/arena/cups/join": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Join a cup by its code */
+        post: operations["arenaJoinCupByCode"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/arena/cups/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        /** A cup's page */
+        get: operations["arenaCup"];
+        put?: never;
+        post?: never;
+        /** Call off a cup that hasn't started (its maker) */
+        delete: operations["arenaCancelCup"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/arena/cups/{id}/join": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Join a cup that hasn't started
+         * @description `403 wrong_password`, `403 blocked` (by its maker), `409 cup_full`, `409 cup_started`.
+         */
+        post: operations["arenaJoinCup"];
+        /** Leave a cup that hasn't started */
+        delete: operations["arenaLeaveCup"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/arena/cups/{id}/start": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Start a cup now (its maker; two players or more) */
+        post: operations["arenaStartCup"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/v1/arena/reports": {
@@ -6578,7 +6687,7 @@ export interface components {
                  * @description Stable machine-readable code.
                  * @enum {string}
                  */
-                code: "not_found" | "internal" | "unavailable" | "bad_request" | "unauthorized" | "forbidden" | "rate_limited" | "invalid_credentials" | "account_locked" | "password_change_required" | "wrong_password" | "weak_password" | "invalid_username" | "username_taken" | "attendance_disabled" | "too_early" | "lesson_over" | "session_closed" | "invalid_code" | "code_expired" | "not_in_roster" | "device_already_used" | "marked_absent" | "edit_window_closed" | "not_admin" | "set_by_admin" | "super_admin_protected" | "fired" | "version_conflict" | "invalid_question" | "invalid_attempt" | "attempt_id_taken" | "invalid_reviews" | "invalid_parent_code" | "invalid_report" | "test_not_found" | "invalid_parked" | "report_id_taken" | "invalid_goals" | "sms_unavailable" | "invalid_phone" | "too_many_tries" | "invalid_ticket" | "invalid_profile" | "no_account" | "google_taken" | "invalid_email" | "email_taken" | "email_unavailable" | "telegram_unavailable" | "telegram_no_phone" | "phone_already_set" | "phone_required" | "photo_too_large" | "invalid_photo" | "google_unavailable" | "apple_unavailable" | "school_account" | "enrolled_only" | "invalid_onboarding" | "not_needed" | "lesson_locked" | "no_questions" | "finished" | "invalid_answers" | "invalid_assessment" | "invalid_assignment" | "assignment_closed" | "not_open" | "not_an_assessment" | "has_work" | "invalid_page" | "invalid_games" | "invalid_deck" | "too_many_decks" | "deck_too_small" | "own_deck" | "invalid_practice" | "practice_open" | "already_checked" | "not_mergeable" | "competition_locked" | "invalid_competition" | "time_up" | "already_attempted" | "not_live" | "not_checkable" | "in_match" | "invalid_arena" | "not_your_match" | "match_over" | "question_closed" | "already_answered" | "invalid_choice" | "match_not_over" | "blocked" | "not_friends" | "not_accepting" | "no_room" | "slow_down" | "yourself";
+                code: "not_found" | "internal" | "unavailable" | "bad_request" | "unauthorized" | "forbidden" | "rate_limited" | "invalid_credentials" | "account_locked" | "password_change_required" | "wrong_password" | "weak_password" | "invalid_username" | "username_taken" | "attendance_disabled" | "too_early" | "lesson_over" | "session_closed" | "invalid_code" | "code_expired" | "not_in_roster" | "device_already_used" | "marked_absent" | "edit_window_closed" | "not_admin" | "set_by_admin" | "super_admin_protected" | "fired" | "version_conflict" | "invalid_question" | "invalid_attempt" | "attempt_id_taken" | "invalid_reviews" | "invalid_parent_code" | "invalid_report" | "test_not_found" | "invalid_parked" | "report_id_taken" | "invalid_goals" | "sms_unavailable" | "invalid_phone" | "too_many_tries" | "invalid_ticket" | "invalid_profile" | "no_account" | "google_taken" | "invalid_email" | "email_taken" | "email_unavailable" | "telegram_unavailable" | "telegram_no_phone" | "phone_already_set" | "phone_required" | "photo_too_large" | "invalid_photo" | "google_unavailable" | "apple_unavailable" | "school_account" | "enrolled_only" | "invalid_onboarding" | "not_needed" | "lesson_locked" | "no_questions" | "finished" | "invalid_answers" | "invalid_assessment" | "invalid_assignment" | "assignment_closed" | "not_open" | "not_an_assessment" | "has_work" | "invalid_page" | "invalid_games" | "invalid_deck" | "too_many_decks" | "deck_too_small" | "own_deck" | "invalid_practice" | "practice_open" | "already_checked" | "not_mergeable" | "competition_locked" | "invalid_competition" | "time_up" | "already_attempted" | "not_live" | "not_checkable" | "in_match" | "invalid_arena" | "not_your_match" | "match_over" | "question_closed" | "already_answered" | "invalid_choice" | "match_not_over" | "blocked" | "not_friends" | "not_accepting" | "no_room" | "slow_down" | "yourself" | "no_cup" | "cup_full" | "cup_started" | "wrong_password" | "not_cup_creator" | "too_few_players" | "too_many_cups";
                 /** @description Human-readable explanation; may change. */
                 message: string;
                 /** @description For a rejected form (`invalid_question`): what is wrong, per field (e.g. `stem`, `choices.B`). */
@@ -6706,6 +6815,8 @@ export interface components {
             /** @description Matches being played */
             live: number;
             formats: components["schemas"]["ArenaFormat"][];
+            /** @description A cup the reader is still in (not started, or not knocked out) */
+            cup: components["schemas"]["ArenaCupBrief"] | null;
         };
         ArenaHello: {
             /** Format: date-time */
@@ -7028,6 +7139,160 @@ export interface components {
             /** @enum {string} */
             reason: "rude" | "cheating" | "spam" | "name" | "other";
             note?: string;
+        };
+        ArenaCupInput: {
+            name: string;
+            /** @description Listed among the cups (else joined by its code or link) */
+            public: boolean;
+            /** @description Optional, 4 to 64 characters */
+            password?: string;
+            /** @enum {string} */
+            subject: "math" | "english";
+            /** @enum {string} */
+            format: "bullet" | "blitz" | "rapid";
+            /** @enum {integer} */
+            best_of: 1 | 3;
+            /** @enum {integer} */
+            size: 4 | 8 | 16 | 32;
+            /** Format: date-time */
+            starts_at: string;
+            /** @description The maker plays too */
+            join?: boolean;
+        };
+        ArenaCupSummary: {
+            /** Format: uuid */
+            id: string;
+            /** @description For listed cups, and for an unlisted one's maker and players */
+            code: string | null;
+            name: string;
+            /** @description Made by a teacher */
+            official: boolean;
+            public: boolean;
+            has_password: boolean;
+            /** @enum {string} */
+            subject: "math" | "english";
+            /** @enum {string} */
+            format: "bullet" | "blitz" | "rapid";
+            /** @enum {integer} */
+            best_of: 1 | 3;
+            size: number;
+            players: number;
+            creator: components["schemas"]["ArenaCard"] | null;
+            /** Format: date-time */
+            starts_at: string;
+            /** @enum {string} */
+            status: "registration" | "groups" | "knockout" | "finished" | "cancelled";
+            /** @description The round being played (or next); 0 before the start */
+            round: number;
+            /**
+             * Format: date-time
+             * @description When that round starts
+             */
+            round_at: string | null;
+            joined: boolean;
+            /** @description The reader made it */
+            mine: boolean;
+            winner: components["schemas"]["ArenaCard"] | null;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            finished_at: string | null;
+        };
+        ArenaCup: components["schemas"]["ArenaCupSummary"] & {
+            /** @description The first knockout round (after the group rounds) */
+            knockout_from: number | null;
+            /** @description Rounds in all */
+            rounds: number;
+            entrants: components["schemas"]["ArenaCupEntrant"][];
+            groups: components["schemas"]["ArenaCupGroup"][];
+            /** @description By round, then slot (the bracket's order); a knockout's later rounds are there from the start, empty until their players are known */
+            ties: components["schemas"]["ArenaCupTie"][];
+            /** Format: date-time */
+            server_time: string;
+        };
+        ArenaCupEntrant: {
+            player: components["schemas"]["ArenaCard"];
+            /** @description In the cup's subject */
+            rating: number;
+            /** @description By rating */
+            seed: number | null;
+            group: string | null;
+            /** @enum {integer|null} */
+            place: 1 | 2 | 3 | null;
+            /** @description Knocked out */
+            out: boolean;
+        };
+        ArenaCupGroup: {
+            name: string;
+            /** @description Best first */
+            rows: components["schemas"]["ArenaGroupRow"][];
+        };
+        ArenaGroupRow: {
+            player: components["schemas"]["ArenaCard"] | null;
+            played: number;
+            won: number;
+            drawn: number;
+            lost: number;
+            /** @description 3 a win */
+            points: number;
+            /** @description Duel points scored */
+            for: number;
+            against: number;
+            /** @description Top two */
+            through: boolean;
+        };
+        ArenaCupTie: {
+            /** Format: int64 */
+            id: number;
+            /** @enum {string} */
+            stage: "group" | "knockout";
+            round: number;
+            group: string | null;
+            slot: number;
+            p1: components["schemas"]["ArenaCard"] | null;
+            p2: components["schemas"]["ArenaCard"] | null;
+            /** Format: uuid */
+            match_id: string | null;
+            /** @enum {string} */
+            status: "waiting" | "playing" | "done";
+            /**
+             * Format: int64
+             * @description A player's id; null when done: a draw in a group, or neither came
+             */
+            winner: number | null;
+            score1: number;
+            score2: number;
+            /** @description Decided by who came */
+            forfeit: boolean;
+            bye: boolean;
+        };
+        ArenaCupBrief: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            /** @enum {string} */
+            status: "registration" | "groups" | "knockout";
+            round: number;
+            /**
+             * Format: date-time
+             * @description Its start
+             */
+            at: string;
+        };
+        /** @description The stream's `cup` event */
+        ArenaCupEvent: {
+            /** Format: uuid */
+            cup_id: string;
+            /** @enum {string} */
+            status: "registration" | "groups" | "knockout" | "finished" | "cancelled";
+            round: number;
+            /** Format: date-time */
+            round_at: string | null;
+            /**
+             * Format: uuid
+             * @description The reader's tie has started
+             */
+            match_id: string | null;
         };
     };
     responses: {
@@ -15134,6 +15399,220 @@ export interface operations {
             401: components["responses"]["Error"];
             404: components["responses"]["Error"];
             422: components["responses"]["Error"];
+        };
+    };
+    arenaCups: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The cups */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        cups: components["schemas"]["ArenaCupSummary"][];
+                        /** Format: date-time */
+                        server_time: string;
+                    };
+                };
+            };
+            401: components["responses"]["Error"];
+        };
+    };
+    arenaMakeCup: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ArenaCupInput"];
+            };
+        };
+        responses: {
+            /** @description The cup */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArenaCup"];
+                };
+            };
+            401: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+            422: components["responses"]["Error"];
+        };
+    };
+    arenaJoinCupByCode: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    code: string;
+                    password?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description The cup */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArenaCup"];
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+        };
+    };
+    arenaCup: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The cup */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArenaCup"];
+                };
+            };
+            401: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    arenaCancelCup: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Called off */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+        };
+    };
+    arenaJoinCup: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": {
+                    password?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description The cup */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArenaCup"];
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+        };
+    };
+    arenaLeaveCup: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The cup */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArenaCup"];
+                };
+            };
+            401: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+        };
+    };
+    arenaStartCup: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The cup, started */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArenaCup"];
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
         };
     };
     arenaReport: {

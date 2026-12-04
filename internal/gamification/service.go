@@ -127,6 +127,20 @@ const (
 	keyGraduation = "graduations"
 	keyPodium     = "podiums"
 	keyPairs      = "perfect_pairs"
+	// The Arena (spec 32.13).
+	keyDuels       = "duels"
+	keyDuelWins    = "duel_wins"        // over a person
+	keyWinRun      = "duel_win_run"     // wins in a row, any match
+	keyRankedRun   = "ranked_win_run"   // ranked wins in a row
+	keyGiant       = "giant_wins"       // ranked, over someone 200 or more above
+	keyFlawless    = "flawless_duels"   // won with every answer right, three or more
+	keyQuickDraw   = "quick_draw"       // a right answer within three seconds
+	keyDuelRating  = "best_duel_rating" // the best rating after ranked play
+	keyTeacherWins = "teacher_wins"
+	keyPhoto       = "photo_finishes" // won by ten points or fewer
+	keyBots        = "bots_beaten"    // different bots
+	keyCupMatches  = "cup_matches"
+	keyChampion    = "cups_won" // a cup of four players or more
 )
 
 var Achievements = []AchievementDef{
@@ -179,6 +193,22 @@ var Achievements = []AchievementDef{
 	{"graduation", "Graduation", "A whole roadmap course finished.", keyGraduation, 1, TierChallenge, false},
 	{"sniper", "Sniper", "Twenty right in a row in one test or assessment.", keyRun, 20, TierChallenge, false},
 	{"pair_of_aces", "Pair of Aces", "A round of Pairs with no mistakes.", keyPairs, 1, TierAdvancement, false},
+	// the Arena
+	{"en_garde", "En Garde", "Play your first duel in the Arena.", keyDuels, 1, TierAdvancement, false},
+	{"first_victory", "First Victory", "Win a duel against a person.", keyDuelWins, 1, TierAdvancement, false},
+	{"hat_trick", "Hat Trick", "Win three duels in a row.", keyWinRun, 3, TierGoal, false},
+	{"unstoppable", "Unstoppable", "Win ten ranked duels in a row.", keyRankedRun, 10, TierChallenge, true},
+	{"gladiator", "Gladiator", "Win fifty duels against people.", keyDuelWins, 50, TierChallenge, false},
+	{"giant_slayer", "Giant Slayer", "Win a ranked duel against someone rated 200 or more above you.", keyGiant, 1, TierGoal, false},
+	{"flawless", "Flawless", "Win a duel with every answer right.", keyFlawless, 1, TierGoal, false},
+	{"quick_draw", "Quick Draw", "A right answer within three seconds.", keyQuickDraw, 1, TierAdvancement, false},
+	{"gold_tier", "Gold Tier", "Reach a rating of 1100.", keyDuelRating, 1100, TierGoal, false},
+	{"diamond_tier", "Diamond Tier", "Reach a rating of 1500.", keyDuelRating, 1500, TierChallenge, false},
+	{"beat_the_teacher", "Beat the Teacher", "Win a duel against a teacher.", keyTeacherWins, 1, TierGoal, true},
+	{"photo_finish", "Photo Finish", "Win a duel by ten points or fewer.", keyPhoto, 1, TierAdvancement, true},
+	{"bot_tamer", "Bot Tamer", "Beat ten different bots.", keyBots, 10, TierGoal, false},
+	{"bracket_debut", "Bracket Debut", "Play a match in a cup.", keyCupMatches, 1, TierAdvancement, false},
+	{"champion", "Champion", "Win a cup of four players or more.", keyChampion, 1, TierChallenge, false},
 }
 
 var titles = []struct {
@@ -401,6 +431,9 @@ func (s *Service) figuresOf(ctx context.Context, q *gamificationdb.Queries, stud
 	if facts.PerfectPairs {
 		f[keyPairs] = 1
 	}
+	if err := arenaFigures(ctx, q, student, f); err != nil {
+		return nil, nil, err
+	}
 	if goals.HasDream {
 		f[keyDream] = 1
 	}
@@ -408,6 +441,54 @@ func (s *Service) figuresOf(ctx context.Context, q *gamificationdb.Queries, stud
 		f[keyOnTarget] = 1
 	}
 	return f, days, nil
+}
+
+// arenaFigures adds the Arena's figures (spec 32.13).
+func arenaFigures(ctx context.Context, q *gamificationdb.Queries, student int32, f figures) error {
+	a, err := q.ArenaFacts(ctx, student)
+	if err != nil {
+		return err
+	}
+	if a.Played == 0 {
+		return nil
+	}
+	outcomes, err := q.ArenaOutcomes(ctx, student)
+	if err != nil {
+		return err
+	}
+	run, ranked := 0, 0
+	for _, o := range outcomes {
+		if o.Won {
+			run++
+		} else {
+			run = 0
+		}
+		if o.Ranked {
+			if o.Won {
+				ranked++
+			} else {
+				ranked = 0
+			}
+		}
+		f[keyWinRun] = max(f[keyWinRun], int64(run))
+		f[keyRankedRun] = max(f[keyRankedRun], int64(ranked))
+	}
+	f[keyDuels] = int64(a.Played)
+	f[keyDuelWins] = int64(a.PersonWins)
+	f[keyGiant] = int64(a.GiantWins)
+	f[keyFlawless] = int64(a.Flawless)
+	f[keyDuelRating] = int64(a.BestRating)
+	f[keyTeacherWins] = int64(a.TeacherWins)
+	f[keyPhoto] = int64(a.PhotoFinishes)
+	f[keyBots] = int64(a.BotsBeaten)
+	f[keyCupMatches] = int64(a.CupMatches)
+	if a.QuickDraw {
+		f[keyQuickDraw] = 1
+	}
+	if a.Champion {
+		f[keyChampion] = 1
+	}
+	return nil
 }
 
 // dayFacts: both days of a weekend active (1), and a return after two weeks

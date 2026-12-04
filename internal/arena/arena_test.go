@@ -67,7 +67,8 @@ func TestRules(t *testing.T) {
 
 // fastTiming runs the engine's clock quicker for a test.
 var fastTiming = Timing{Countdown: 20 * time.Millisecond, Reveal: 20 * time.Millisecond, Break: 30 * time.Millisecond, BotFill: 150 * time.Millisecond,
-	QueueTick: 10 * time.Millisecond, KeepFinished: time.Hour, BotSpeed: 0.005}
+	QueueTick: 10 * time.Millisecond, KeepFinished: time.Hour, BotSpeed: 0.005,
+	CupTick: 10 * time.Millisecond, CupGrace: 300 * time.Millisecond, CupBreak: 30 * time.Millisecond}
 
 func addQuestions(t *testing.T, pool *pgxpool.Pool, subject, difficulty string, n int) {
 	t.Helper()

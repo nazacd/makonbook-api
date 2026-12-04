@@ -184,6 +184,7 @@ type Me struct {
 	Online   int             `json:"online"`
 	Live     int             `json:"live"`
 	Formats  []Format        `json:"formats"`
+	Cup      *CupBrief       `json:"cup"` // a cup they're still in
 }
 
 func (e *Engine) Me(ctx context.Context, p arenadb.ArenaPlayer) (Me, error) {
@@ -208,6 +209,9 @@ func (e *Engine) Me(ctx context.Context, p arenadb.ArenaPlayer) (Me, error) {
 		Queue: e.queueStatus(p.ID), Online: online, Live: live, Formats: Formats}
 	if m := e.matchOf(p.ID); m != "" {
 		out.Playing = &m
+	}
+	if out.Cup, err = e.MyCup(ctx, p.ID); err != nil {
+		return Me{}, err
 	}
 	return out, nil
 }

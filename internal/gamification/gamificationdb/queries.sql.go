@@ -134,6 +134,101 @@ func (q *Queries) AdvanceQuest(ctx context.Context, arg AdvanceQuestParams) (Adv
 	return i, err
 }
 
+const arenaFacts = `-- name: ArenaFacts :one
+WITH me AS (
+    SELECT ap.id FROM arena_players ap WHERE ap.person_kind = 'student' AND ap.person_id = $1
+), mine AS (
+    SELECT m.id, m.kind, coalesce(m.result = mp.seat, false) AS won, mp.seat, mp.points, mp.rating_before,
+           o.points AS their_points, o.bot AS their_bot, o.player_id AS their_player, o.rating_before AS their_rating, o.resigned AS they_resigned
+    FROM arena_match_players mp
+    JOIN arena_matches m ON m.id = mp.match_id AND m.status = 'finished'
+    JOIN arena_match_players o ON o.match_id = mp.match_id AND o.seat <> mp.seat
+    WHERE mp.player_id = (SELECT id FROM me)
+)
+SELECT count(*)::int AS played,
+       count(*) FILTER (WHERE won AND their_bot IS NULL)::int AS person_wins,
+       count(*) FILTER (WHERE won AND kind = 'ranked' AND their_rating >= rating_before + 200)::int AS giant_wins,
+       count(*) FILTER (WHERE won AND NOT they_resigned AND points - their_points BETWEEN 0 AND 10)::int AS photo_finishes,
+       count(DISTINCT their_bot) FILTER (WHERE won)::int AS bots_beaten,
+       count(*) FILTER (WHERE kind = 'cup')::int AS cup_matches,
+       count(*) FILTER (WHERE won AND EXISTS (SELECT 1 FROM arena_players tp WHERE tp.id = their_player AND tp.person_kind = 'teacher'))::int AS teacher_wins,
+       count(*) FILTER (WHERE won AND (SELECT count(*) >= 3 AND bool_and(a.correct) FROM arena_answers a WHERE a.match_id = mine.id AND a.seat = mine.seat))::int AS flawless,
+       EXISTS (SELECT 1 FROM arena_answers a JOIN mine x ON a.match_id = x.id AND a.seat = x.seat WHERE a.correct AND a.ms <= 3000)::bool AS quick_draw,
+       coalesce((SELECT max(best) FROM arena_ratings r WHERE r.player_id = (SELECT id FROM me) AND r.games > 0), 0)::int AS best_rating,
+       EXISTS (SELECT 1 FROM arena_cup_players cp WHERE cp.player_id = (SELECT id FROM me) AND cp.place = 1
+               AND (SELECT count(*) FROM arena_cup_players x WHERE x.cup_id = cp.cup_id) >= 4)::bool AS champion
+FROM mine
+`
+
+type ArenaFactsRow struct {
+	Played        int32
+	PersonWins    int32
+	GiantWins     int32
+	PhotoFinishes int32
+	BotsBeaten    int32
+	CupMatches    int32
+	TeacherWins   int32
+	Flawless      int32
+	QuickDraw     bool
+	BestRating    int32
+	Champion      bool
+}
+
+// The Arena's figures for a student (spec 32.13): their finished matches,
+// seen from their seat.
+func (q *Queries) ArenaFacts(ctx context.Context, studentClientID int32) (ArenaFactsRow, error) {
+	row := q.db.QueryRow(ctx, arenaFacts, studentClientID)
+	var i ArenaFactsRow
+	err := row.Scan(
+		&i.Played,
+		&i.PersonWins,
+		&i.GiantWins,
+		&i.PhotoFinishes,
+		&i.BotsBeaten,
+		&i.CupMatches,
+		&i.TeacherWins,
+		&i.Flawless,
+		&i.QuickDraw,
+		&i.BestRating,
+		&i.Champion,
+	)
+	return i, err
+}
+
+const arenaOutcomes = `-- name: ArenaOutcomes :many
+SELECT (m.kind = 'ranked')::bool AS ranked, coalesce(m.result = mp.seat, false)::bool AS won
+FROM arena_match_players mp
+JOIN arena_matches m ON m.id = mp.match_id AND m.status = 'finished'
+WHERE mp.player_id = (SELECT ap.id FROM arena_players ap WHERE ap.person_kind = 'student' AND ap.person_id = $1)
+ORDER BY m.finished_at, m.id
+`
+
+type ArenaOutcomesRow struct {
+	Ranked bool
+	Won    bool
+}
+
+// A student's finished Arena matches in order: won or not, and ranked or not.
+func (q *Queries) ArenaOutcomes(ctx context.Context, studentClientID int32) ([]ArenaOutcomesRow, error) {
+	rows, err := q.db.Query(ctx, arenaOutcomes, studentClientID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ArenaOutcomesRow
+	for rows.Next() {
+		var i ArenaOutcomesRow
+		if err := rows.Scan(&i.Ranked, &i.Won); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const days = `-- name: Days :many
 SELECT day FROM student_days WHERE student_client_id = $1 ORDER BY day DESC
 `

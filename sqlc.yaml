@@ -162,3 +162,5 @@ sql:
         package: arenadb
         out: internal/arena/arenadb
         sql_package: pgx/v5
+        rename:
+          arena_cup_ty: ArenaCupTie

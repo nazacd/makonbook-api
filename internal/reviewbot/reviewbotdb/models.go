@@ -69,6 +69,53 @@ type ArenaBlock struct {
 	CreatedAt pgtype.Timestamptz
 }
 
+type ArenaCup struct {
+	ID           pgtype.UUID
+	Code         string
+	Name         string
+	Official     bool
+	Public       bool
+	Subject      string
+	Format       string
+	BestOf       int16
+	Size         int16
+	PasswordHash pgtype.Text
+	Creator      pgtype.Int8
+	StartsAt     pgtype.Timestamptz
+	Status       string
+	Round        int16
+	RoundAt      pgtype.Timestamptz
+	KnockoutFrom pgtype.Int2
+	CreatedAt    pgtype.Timestamptz
+	FinishedAt   pgtype.Timestamptz
+}
+
+type ArenaCupPlayer struct {
+	CupID    pgtype.UUID
+	PlayerID int64
+	Seed     pgtype.Int2
+	Grp      pgtype.Text
+	Place    pgtype.Int2
+	JoinedAt pgtype.Timestamptz
+}
+
+type ArenaCupTy struct {
+	ID      int64
+	CupID   pgtype.UUID
+	Stage   string
+	Round   int16
+	Grp     pgtype.Text
+	Slot    int16
+	P1      pgtype.Int8
+	P2      pgtype.Int8
+	MatchID pgtype.UUID
+	Status  string
+	Winner  pgtype.Int8
+	Score1  int32
+	Score2  int32
+	Forfeit bool
+}
+
 type ArenaFriend struct {
 	Requester  int64
 	Addressee  int64

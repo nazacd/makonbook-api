@@ -310,3 +310,109 @@ ON CONFLICT (player_id, channel) DO UPDATE SET last_id = greatest(arena_reads.la
 -- name: InsertReport :one
 INSERT INTO arena_reports (reporter, kind, target, reason, note) VALUES (@reporter, @kind, @target, @reason, @note)
 RETURNING id;
+
+-- Cups (spec 32.12) -----------------------------------------------------------
+
+-- name: InsertCup :one
+INSERT INTO arena_cups (code, name, official, public, subject, format, best_of, size, password_hash, creator, starts_at)
+VALUES (@code, @name, @official, @public, @subject, @format, @best_of, @size, @password_hash, @creator, @starts_at)
+RETURNING *;
+
+-- name: GetCup :one
+SELECT * FROM arena_cups WHERE id = @id;
+
+-- name: LockCup :one
+SELECT * FROM arena_cups WHERE id = @id FOR UPDATE;
+
+-- name: CupByCode :one
+SELECT * FROM arena_cups WHERE code = @code;
+
+-- How many cups a player made that haven't started.
+-- name: OpenCupsBy :one
+SELECT count(*)::int FROM arena_cups WHERE creator = @creator AND status = 'registration';
+
+-- name: CupsToStart :many
+SELECT id FROM arena_cups WHERE status = 'registration' AND starts_at <= @now ORDER BY starts_at;
+
+-- name: RunningCups :many
+SELECT * FROM arena_cups WHERE status IN ('groups', 'knockout') ORDER BY starts_at;
+
+-- The list: listed cups not finished (or finished in the last week), and
+-- the reader's own (made or joined), newest first.
+-- name: ListCups :many
+SELECT c.*, (SELECT count(*) FROM arena_cup_players p WHERE p.cup_id = c.id)::int AS players,
+       EXISTS (SELECT 1 FROM arena_cup_players p WHERE p.cup_id = c.id AND p.player_id = @player)::bool AS joined,
+       coalesce((SELECT p.player_id FROM arena_cup_players p WHERE p.cup_id = c.id AND p.place = 1), 0)::bigint AS winner
+FROM arena_cups c
+WHERE (c.public OR c.creator = @player OR EXISTS (SELECT 1 FROM arena_cup_players p WHERE p.cup_id = c.id AND p.player_id = @player))
+  AND (c.status IN ('registration', 'groups', 'knockout') OR coalesce(c.finished_at, c.starts_at) > @since)
+ORDER BY CASE c.status WHEN 'groups' THEN 0 WHEN 'knockout' THEN 0 WHEN 'registration' THEN 1 ELSE 2 END,
+         CASE WHEN c.status = 'registration' THEN extract(epoch FROM c.starts_at) ELSE -extract(epoch FROM coalesce(c.finished_at, c.starts_at)) END
+LIMIT 100;
+
+-- name: CupPlayers :many
+SELECT * FROM arena_cup_players WHERE cup_id = @cup_id ORDER BY seed NULLS LAST, joined_at;
+
+-- name: CupPlayerCount :one
+SELECT count(*)::int FROM arena_cup_players WHERE cup_id = @cup_id;
+
+-- name: JoinCup :execrows
+INSERT INTO arena_cup_players (cup_id, player_id) VALUES (@cup_id, @player_id) ON CONFLICT DO NOTHING;
+
+-- name: LeaveCup :execrows
+DELETE FROM arena_cup_players WHERE cup_id = @cup_id AND player_id = @player_id;
+
+-- name: SeedCupPlayer :exec
+UPDATE arena_cup_players SET seed = @seed, grp = @grp WHERE cup_id = @cup_id AND player_id = @player_id;
+
+-- name: PlaceCupPlayer :exec
+UPDATE arena_cup_players SET place = @place WHERE cup_id = @cup_id AND player_id = @player_id;
+
+-- name: SetCupStatus :exec
+UPDATE arena_cups
+SET status = @status, round = @round, round_at = @round_at, knockout_from = coalesce(@knockout_from, knockout_from),
+    finished_at = CASE WHEN @status IN ('finished', 'cancelled') THEN now() END
+WHERE id = @id;
+
+-- name: StartCupNow :exec
+UPDATE arena_cups SET starts_at = @now WHERE id = @id AND status = 'registration';
+
+-- name: InsertTie :one
+INSERT INTO arena_cup_ties (cup_id, stage, round, grp, slot, p1, p2, status, winner)
+VALUES (@cup_id, @stage, @round, @grp, @slot, @p1, @p2, @status, @winner)
+RETURNING *;
+
+-- name: CupTies :many
+SELECT * FROM arena_cup_ties WHERE cup_id = @cup_id ORDER BY round, slot;
+
+-- name: TieStarted :exec
+UPDATE arena_cup_ties SET match_id = @match_id, status = 'playing' WHERE id = @id AND status = 'waiting';
+
+-- name: TieDone :execrows
+UPDATE arena_cup_ties SET status = 'done', winner = @winner, score1 = @score1, score2 = @score2, forfeit = @forfeit
+WHERE id = @id AND status <> 'done';
+
+-- name: TieSeat :exec
+UPDATE arena_cup_ties SET p1 = CASE WHEN @first::bool THEN @player ELSE p1 END,
+                          p2 = CASE WHEN @first::bool THEN p2 ELSE @player END
+WHERE cup_id = @cup_id AND round = @round AND slot = @slot;
+
+-- How a cup's match ended: its status, result and the two seats' points.
+-- name: MatchOutcome :one
+SELECT m.status, m.result,
+       coalesce((SELECT points FROM arena_match_players WHERE match_id = m.id AND seat = 1), 0)::int AS points1,
+       coalesce((SELECT points FROM arena_match_players WHERE match_id = m.id AND seat = 2), 0)::int AS points2
+FROM arena_matches m WHERE m.id = @id;
+
+-- The cup a player is still in, nearest first: one not started, or running
+-- and not knocked out.
+-- name: MyActiveCup :one
+SELECT c.* FROM arena_cups c JOIN arena_cup_players p ON p.cup_id = c.id AND p.player_id = @player
+WHERE c.status = 'registration'
+   OR c.status = 'groups'
+   OR c.status = 'knockout'
+      AND EXISTS (SELECT 1 FROM arena_cup_ties t WHERE t.cup_id = c.id AND t.stage = 'knockout' AND (t.p1 = @player OR t.p2 = @player))
+      AND NOT EXISTS (SELECT 1 FROM arena_cup_ties t WHERE t.cup_id = c.id AND t.stage = 'knockout' AND t.status = 'done'
+                        AND (t.p1 = @player OR t.p2 = @player) AND t.winner IS DISTINCT FROM @player)
+ORDER BY CASE WHEN c.status = 'registration' THEN 1 ELSE 0 END, c.starts_at
+LIMIT 1;

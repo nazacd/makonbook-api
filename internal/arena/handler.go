@@ -30,6 +30,13 @@ const (
 	CodeNoRoom        = "no_room"
 	CodeSlowDown      = "slow_down"
 	CodeSelf          = "yourself"
+	CodeNoCup         = "no_cup"
+	CodeCupFull       = "cup_full"
+	CodeCupStarted    = "cup_started"
+	CodeWrongPassword = "wrong_password"
+	CodeNotCreator    = "not_cup_creator"
+	CodeTooFew        = "too_few_players"
+	CodeTooManyCups   = "too_many_cups"
 )
 
 // Handler serves the Arena.
@@ -81,6 +88,15 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("PATCH /v1/arena/messages/{id}", h.requireContent(h.with(h.edit)))
 	mux.HandleFunc("DELETE /v1/arena/messages/{id}", h.requireContent(h.with(h.deleteMessage)))
 	mux.HandleFunc("POST /v1/arena/reports", h.requireContent(h.with(h.report)))
+	// Cups (spec 32.12).
+	mux.HandleFunc("GET /v1/arena/cups", h.requireContent(h.with(h.cups)))
+	mux.HandleFunc("POST /v1/arena/cups", h.requireContent(h.with(h.makeCup)))
+	mux.HandleFunc("POST /v1/arena/cups/join", h.requireContent(h.with(h.joinCupByCode)))
+	mux.HandleFunc("GET /v1/arena/cups/{id}", h.requireContent(h.with(h.cup)))
+	mux.HandleFunc("DELETE /v1/arena/cups/{id}", h.requireContent(h.with(h.cancelCup)))
+	mux.HandleFunc("POST /v1/arena/cups/{id}/join", h.requireContent(h.with(h.joinCup)))
+	mux.HandleFunc("DELETE /v1/arena/cups/{id}/join", h.requireContent(h.with(h.leaveCup)))
+	mux.HandleFunc("POST /v1/arena/cups/{id}/start", h.requireContent(h.with(h.startCup)))
 }
 
 // with finds (or makes) the signed-in person's player.
@@ -143,6 +159,20 @@ func (h *Handler) fail(w http.ResponseWriter, r *http.Request, what string, err 
 		httpx.WriteError(w, r, http.StatusForbidden, CodeNotAccepting, "they don't take challenges from you")
 	case errors.Is(err, ErrNoRoom):
 		httpx.WriteError(w, r, http.StatusNotFound, CodeNoRoom, "no room with that code")
+	case errors.Is(err, ErrNoCup):
+		httpx.WriteError(w, r, http.StatusNotFound, CodeNoCup, "no such cup")
+	case errors.Is(err, ErrCupFull):
+		httpx.WriteError(w, r, http.StatusConflict, CodeCupFull, "the cup is full")
+	case errors.Is(err, ErrCupStarted):
+		httpx.WriteError(w, r, http.StatusConflict, CodeCupStarted, "the cup has started")
+	case errors.Is(err, ErrWrongPassword):
+		httpx.WriteError(w, r, http.StatusForbidden, CodeWrongPassword, "wrong password")
+	case errors.Is(err, ErrNotCreator):
+		httpx.WriteError(w, r, http.StatusForbidden, CodeNotCreator, "only the cup's maker can do that")
+	case errors.Is(err, ErrTooFewPlayers):
+		httpx.WriteError(w, r, http.StatusConflict, CodeTooFew, "a cup needs two players to start")
+	case errors.Is(err, ErrTooManyCups):
+		httpx.WriteError(w, r, http.StatusConflict, CodeTooManyCups, "you have three cups waiting to start")
 	case errors.Is(err, ErrTooFast):
 		w.Header().Set("Retry-After", "10")
 		httpx.WriteError(w, r, http.StatusTooManyRequests, CodeSlowDown, "slow down a little")
@@ -628,6 +658,96 @@ func (h *Handler) report(w http.ResponseWriter, r *http.Request, p arenadb.Arena
 	}
 	if err := h.e.Report(r.Context(), p.ID, in); err != nil {
 		h.fail(w, r, "report", err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// Cups ----------------------------------------------------------------------
+
+func (h *Handler) cups(w http.ResponseWriter, r *http.Request, p arenadb.ArenaPlayer) {
+	list, err := h.e.Cups(r.Context(), p.ID)
+	if err != nil {
+		h.fail(w, r, "cups", err)
+		return
+	}
+	httpx.WriteJSON(w, r, http.StatusOK, map[string]any{"cups": list, "server_time": h.e.now()})
+}
+
+func (h *Handler) makeCup(w http.ResponseWriter, r *http.Request, p arenadb.ArenaPlayer) {
+	var in CupInput
+	if !httpx.DecodeJSON(w, r, &in) {
+		return
+	}
+	c, err := h.e.MakeCup(r.Context(), p, in)
+	if err != nil {
+		h.fail(w, r, "make a cup", err)
+		return
+	}
+	httpx.WriteJSON(w, r, http.StatusCreated, c)
+}
+
+func (h *Handler) cup(w http.ResponseWriter, r *http.Request, p arenadb.ArenaPlayer) {
+	c, err := h.e.Cup(r.Context(), p.ID, r.PathValue("id"))
+	if err != nil {
+		h.fail(w, r, "cup", err)
+		return
+	}
+	httpx.WriteJSON(w, r, http.StatusOK, c)
+}
+
+type joinCupInput struct {
+	Code     string `json:"code"`
+	Password string `json:"password"`
+}
+
+func (h *Handler) joinCupByCode(w http.ResponseWriter, r *http.Request, p arenadb.ArenaPlayer) {
+	var in joinCupInput
+	if !httpx.DecodeJSON(w, r, &in) {
+		return
+	}
+	c, err := h.e.JoinCup(r.Context(), p.ID, "", in.Code, in.Password)
+	if err != nil {
+		h.fail(w, r, "join a cup", err)
+		return
+	}
+	httpx.WriteJSON(w, r, http.StatusOK, c)
+}
+
+func (h *Handler) joinCup(w http.ResponseWriter, r *http.Request, p arenadb.ArenaPlayer) {
+	var in joinCupInput
+	if r.ContentLength != 0 && !httpx.DecodeJSON(w, r, &in) {
+		return
+	}
+	c, err := h.e.JoinCup(r.Context(), p.ID, r.PathValue("id"), "", in.Password)
+	if err != nil {
+		h.fail(w, r, "join a cup", err)
+		return
+	}
+	httpx.WriteJSON(w, r, http.StatusOK, c)
+}
+
+func (h *Handler) leaveCup(w http.ResponseWriter, r *http.Request, p arenadb.ArenaPlayer) {
+	c, err := h.e.LeaveCup(r.Context(), p.ID, r.PathValue("id"))
+	if err != nil {
+		h.fail(w, r, "leave a cup", err)
+		return
+	}
+	httpx.WriteJSON(w, r, http.StatusOK, c)
+}
+
+func (h *Handler) startCup(w http.ResponseWriter, r *http.Request, p arenadb.ArenaPlayer) {
+	c, err := h.e.StartCupNow(r.Context(), p.ID, r.PathValue("id"))
+	if err != nil {
+		h.fail(w, r, "start a cup", err)
+		return
+	}
+	httpx.WriteJSON(w, r, http.StatusOK, c)
+}
+
+func (h *Handler) cancelCup(w http.ResponseWriter, r *http.Request, p arenadb.ArenaPlayer) {
+	if err := h.e.CancelCup(r.Context(), p.ID, r.PathValue("id")); err != nil {
+		h.fail(w, r, "cancel a cup", err)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
