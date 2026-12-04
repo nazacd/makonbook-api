@@ -158,7 +158,10 @@ func (s *Service) Settle(ctx context.Context, today time.Time) (int64, error) {
 	if err != nil {
 		return 0, err
 	}
-	return ratingdb.New(s.pool).SettleMissed(ctx, ratingdb.SettleMissedParams{AmountUzs: int32(cfg.FineUZS), ClosedBefore: date(today.AddDate(0, 0, -cfg.EditDays))})
+	return ratingdb.New(s.pool).SettleMissed(ctx, ratingdb.SettleMissedParams{
+		AmountUzs:    int32(cfg.FineUZS), //nolint:gosec // at most 10,000,000 (SaveSettings)
+		ClosedBefore: date(today.AddDate(0, 0, -cfg.EditDays)),
+	})
 }
 
 // Report sends the admins one summary for each closed lesson date that has
