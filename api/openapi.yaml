@@ -4902,6 +4902,53 @@ paths:
         "403": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
 
+  /v1/admin/practice/tests/{code}/approval:
+    post:
+      summary: Apply the AI's fixes to the test's questions and approve them (editors)
+      description: |
+        An editor's "Apply fix, Save, Approve" for every question of the test
+        still in review, in the editor's name. A question nobody has edited
+        (version 1) first gets the AI's fix from this test's review (the fix
+        step's `fix`, else the first review's `proposed_fix`), saved as a
+        version of its own with source `ai_fix`; a question somebody already
+        edited is approved as it stands. Left in review and listed in `left`:
+        a red or yellow question the AI has no fix for, one where the fix
+        asks for a person (`needs_person`), a fix that can't be applied
+        whole, and a question that fails the checks a save runs. Safe to
+        send again: approved questions are skipped.
+      operationId: adminPracticeApproveTest
+      tags: [admin]
+      security: [{ adminCookie: [] }]
+      parameters:
+        - $ref: "#/components/parameters/AdminCSRF"
+        - { name: code, in: path, required: true, schema: { type: string }, description: "e.g. DAY12" }
+      responses:
+        "200":
+          description: What was done
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [approved, fixed, left]
+                properties:
+                  approved: { type: integer, description: Questions approved by this call }
+                  fixed: { type: integer, description: "Of those, the ones whose AI fix was applied first" }
+                  left:
+                    type: array
+                    description: Questions still in review, in the test's order
+                    items:
+                      type: object
+                      required: [id, subject, module, position, reason]
+                      properties:
+                        id: { type: string, format: uuid }
+                        subject: { type: string, enum: [english, math] }
+                        module: { type: integer }
+                        position: { type: integer }
+                        reason: { type: string, description: Why it was left, in words for the editor }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+
   /v1/admin/practice/questions:
     get:
       summary: Questions to work on, red first, then yellow, then green (editors)

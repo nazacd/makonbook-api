@@ -309,6 +309,7 @@ button.chip.selected { border-color: currentColor; }
 .ai-fix-old { color: var(--danger); text-decoration: line-through; background: var(--danger-soft); }
 .ai-fix-new { color: var(--success); background: var(--success-soft); }
 .issues { margin: 0; padding-left: 18px; display: grid; gap: 6px; }
+.left-list { margin: 8px 0 0; padding-left: 18px; display: grid; gap: 4px; }
 .pre { white-space: pre-wrap; background: var(--brand); border-radius: var(--radius-sm); padding: 8px 10px; margin: 6px 0 0; }
 .originals { display: grid; gap: 10px; margin-top: 8px; }
 .originals figure { margin: 0; }

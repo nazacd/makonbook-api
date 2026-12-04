@@ -23,6 +23,7 @@ var figureKey = regexp.MustCompile(`^[\p{L}\p{N}._/ ()\-]+$`)
 func (h *Handler) registerPractice(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/admin/practice/tests", h.RequireEditor(h.practiceTests))
 	mux.HandleFunc("GET /v1/admin/practice/tests/{code}", h.RequireEditor(h.practiceTest))
+	mux.HandleFunc("POST /v1/admin/practice/tests/{code}/approval", h.RequireEditor(h.practiceApproveTest))
 	mux.HandleFunc("GET /v1/admin/practice/questions", h.RequireEditor(h.practiceQuestions))
 	mux.HandleFunc("GET /v1/admin/practice/questions/{id}", h.RequireEditor(h.practiceQuestion))
 	mux.HandleFunc("PUT /v1/admin/practice/questions/{id}", h.RequireEditor(h.practiceUpdate))
@@ -135,6 +136,23 @@ func (h *Handler) practiceTest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	httpx.WriteJSON(w, r, http.StatusOK, t)
+}
+
+// practiceApproveTest applies the AI's fixes to the test's questions still in
+// review and approves them, in the editor's name; what it can't take unseen
+// stays in review and comes back with the reason.
+func (h *Handler) practiceApproveTest(w http.ResponseWriter, r *http.Request) {
+	p, _ := PrincipalFrom(r.Context())
+	res, err := h.panel.Practice.ApproveTest(r.Context(), r.PathValue("code"), p.Name)
+	if errors.Is(err, practice.ErrNotFound) {
+		httpx.WriteError(w, r, http.StatusNotFound, httpx.CodeNotFound, "no such test")
+		return
+	}
+	if err != nil {
+		h.internal(w, r, "approve practice test", err)
+		return
+	}
+	httpx.WriteJSON(w, r, http.StatusOK, res)
 }
 
 type practiceQuestionsResponse struct {

@@ -3488,6 +3488,35 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/admin/practice/tests/{code}/approval": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Apply the AI's fixes to the test's questions and approve them (editors)
+         * @description An editor's "Apply fix, Save, Approve" for every question of the test
+         *     still in review, in the editor's name. A question nobody has edited
+         *     (version 1) first gets the AI's fix from this test's review (the fix
+         *     step's `fix`, else the first review's `proposed_fix`), saved as a
+         *     version of its own with source `ai_fix`; a question somebody already
+         *     edited is approved as it stands. Left in review and listed in `left`:
+         *     a red or yellow question the AI has no fix for, one where the fix
+         *     asks for a person (`needs_person`), a fix that can't be applied
+         *     whole, and a question that fails the checks a save runs. Safe to
+         *     send again: approved questions are skipped.
+         */
+        post: operations["adminPracticeApproveTest"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/admin/practice/questions": {
         parameters: {
             query?: never;
@@ -12886,6 +12915,51 @@ export interface operations {
                     "application/json": components["schemas"]["PracticeTestSummary"] & {
                         /** @description The test's questions in order (each with its `position`) */
                         slots: components["schemas"]["PracticeQuestionSummary"][];
+                    };
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    adminPracticeApproveTest: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Any value. Proves the request comes from the admin panel's own page. */
+                "X-MakonBook-Admin": components["parameters"]["AdminCSRF"];
+            };
+            path: {
+                /** @description e.g. DAY12 */
+                code: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description What was done */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @description Questions approved by this call */
+                        approved: number;
+                        /** @description Of those, the ones whose AI fix was applied first */
+                        fixed: number;
+                        /** @description Questions still in review, in the test's order */
+                        left: {
+                            /** Format: uuid */
+                            id: string;
+                            /** @enum {string} */
+                            subject: "english" | "math";
+                            module: number;
+                            position: number;
+                            /** @description Why it was left */
+                            reason: string;
+                        }[];
                     };
                 };
             };

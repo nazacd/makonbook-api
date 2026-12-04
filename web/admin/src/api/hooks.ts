@@ -289,6 +289,21 @@ export function usePracticeTest(code: string) {
   });
 }
 
+// Applies the AI's fixes to the test's questions still in review and
+// approves them; the answer names what was left for a person.
+export function useApproveTest(code: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () =>
+      call(
+        api.POST("/v1/admin/practice/tests/{code}/approval", {
+          params: { header: CSRF, path: { code } },
+        }),
+      ),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: ["practice"] }),
+  });
+}
+
 export type QueueFilter = {
   risk?: "red" | "yellow" | "green";
   status?: "draft" | "review" | "approved";

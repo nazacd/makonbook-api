@@ -298,6 +298,15 @@ question is red until a teacher confirms. New tests are written later in the adm
   unchanged, and the editor's checks passed. The fix is an `ai_fix` version by the AI review; `approved_by` is
   "the bulk approval of yellow fixes". The rest stay in review with the reason; red questions are never
   touched. Without `--apply` it only reports.
+- **A whole test at once** (2026-12, the product owner; the button "Apply AI fixes and approve all" on a
+  test's page, `POST /v1/admin/practice/tests/{code}/approval`, editors): an editor's Apply fix, Save and
+  Approve for every question of the test still in review, red ones too, without reading them; the editor is
+  asked first and `approved_by` is their name. A question at version 1 gets the AI's fix from this test's
+  review (the fix step's, else `proposed_fix`) as an `ai_fix` version by the AI review, whatever its kind
+  (made up or redrawn too, the answer changed too); a question somebody edited is approved as it stands. Left
+  in review and named with the reason: a red or yellow question with no fix, `needs_person`, a fix that can't
+  be applied whole, a question that fails the editor's checks. Like any approval it opens the test to
+  students once nothing is left.
 - **Approving in the editor** (beside the Telegram group vote): an editor approves the version they see
   (`POST …/questions/{id}/approval`, `409` if it changed meanwhile); it must pass the checks a save does, so
   a question without a key can't be approved. `approved_by` keeps who. An approval can be taken back.
