@@ -142,7 +142,7 @@ func (c *Course) Lesson(id string) (*Unit, *Lesson, bool) {
 }
 
 // Title is the course's name ("Math · Pre-SAT").
-func (c *Course) Title() string { return subjectNames[c.Subject] + " · " + levelNames[c.Level] }
+func (c *Course) Title() string { return levelNames[c.Level] + " " + subjectNames[c.Subject] }
 
 // ParseCourse reads a course file.
 func ParseCourse(data []byte) (Course, error) {

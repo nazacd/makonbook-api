@@ -173,7 +173,7 @@ func TestRoadmaps(t *testing.T) {
 		t.Fatalf("an enrolled student's roadmaps: %v", r)
 	}
 	mp := obj(maps[0])
-	if mp["id"] != "math-pre-sat" || mp["source"] != SourceGroup || mp["group_name"] != "Pre SAT Math 1" || mp["title"] != "Math · Pre-SAT" ||
+	if mp["id"] != "math-pre-sat" || mp["source"] != SourceGroup || mp["group_name"] != "Pre SAT Math 1" || mp["title"] != "Pre-SAT Math" ||
 		mp["free_units"] != nil || mp["lessons_total"] != 4.0 || obj(mp["current"])["lesson_id"] != "mp-1-1" ||
 		obj(mp["current"])["university"] != "Example University" || obj(maps[1])["id"] != "english-foundation" {
 		t.Errorf("enrolled roadmaps: %v", maps)

@@ -67,7 +67,7 @@ func (s *Service) ApproveByGroup(ctx context.Context, id string, version int32, 
 
 // GroupPost is what the group's post of a question says about it.
 type GroupPost struct {
-	Place   string   // e.g. "DAY3 · Reading and Writing · Module 2 · Question 4"
+	Place   string   // e.g. "DAY3, Reading and Writing, Module 2, Question 4"
 	Risk    string   // red | yellow
 	Kinds   []string // the fix's kinds: corrected, restored, invented, redrawn
 	Note    string   // the fix's note

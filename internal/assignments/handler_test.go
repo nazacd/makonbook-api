@@ -373,7 +373,7 @@ func TestAssignments(t *testing.T) {
 
 	// A level check from the curriculum: the group's students are notified.
 	r = do("POST", "/v1/teacher/assignments", teacher, levelCheck)
-	if r.status != http.StatusCreated || r.body["title"] != "Lesson mp-1-1 · Level check" || r.body["status"] != StatusOpen ||
+	if r.status != http.StatusCreated || r.body["title"] != "Level check: Lesson mp-1-1" || r.body["status"] != StatusOpen ||
 		obj(r.body["lesson"])["unit_title"] != "Unit one" || r.body["questions"] != 4.0 || len(r.list("items")) != 4 ||
 		obj(r.list("items")[0])["id"] != check[0] || r.body["group_name"] != "Pre SAT Math 1" || r.body["teacher_id"] != 10.0 ||
 		obj(r.body["summary"])["students"] != 2.0 || obj(r.body["summary"])["done"] != 0.0 || obj(r.body["mix"])["hard"] != 1.0 {
@@ -382,7 +382,7 @@ func TestAssignments(t *testing.T) {
 	lc := r.body["id"].(string)
 	r = do("GET", "/v1/me/notifications", s1, nil)
 	if n := obj(r.list("items")[0]); r.status != http.StatusOK || len(r.list("items")) != 1 || r.body["unread"] != 1.0 ||
-		n["title"] != "New level check: Lesson mp-1-1 · Level check" || n["link"] != "/level-checks" || n["kind"] != "assignment" || n["read_at"] != nil {
+		n["title"] != "New level check: Lesson mp-1-1" || n["link"] != "/level-checks" || n["kind"] != "assignment" || n["read_at"] != nil {
 		t.Errorf("a student's notification: %v", r)
 	}
 	if r := do("GET", "/v1/me/notifications", s3, nil); len(r.list("items")) != 0 {
@@ -403,7 +403,7 @@ func TestAssignments(t *testing.T) {
 		t.Errorf("a student's list: %v", r)
 	}
 	if n := obj(do("GET", "/v1/me/notifications", s1, nil).list("items")[0]); n["title"] != "New homework: Later" ||
-		!strings.Contains(n["body"].(string), " · Opens ") || !strings.Contains(n["body"].(string), " · Due ") {
+		!strings.Contains(n["body"].(string), ", opens ") || !strings.Contains(n["body"].(string), ", due ") {
 		t.Errorf("a scheduled homework's notification: %v", n)
 	}
 	if r := do("GET", "/v1/me/assignments", s3, nil); len(r.list("assignments")) != 0 {
@@ -422,7 +422,7 @@ func TestAssignments(t *testing.T) {
 	// Two students start it: the same questions; a second start continues.
 	r = do("POST", "/v1/me/assignments/"+lc+"/start", s1, nil)
 	if r.status != http.StatusOK || r.body["roadmap_id"] != "math-pre-sat" || r.body["lesson_id"] != "mp-1-1" || r.body["kind"] != "level_check" ||
-		obj(r.body["assignment"])["id"] != lc || obj(r.body["assignment"])["kind"] != "level_check" || r.body["title"] != "Lesson mp-1-1 · Level check" ||
+		obj(r.body["assignment"])["id"] != lc || obj(r.body["assignment"])["kind"] != "level_check" || r.body["title"] != "Level check: Lesson mp-1-1" ||
 		len(obj(r.body["times"])) != 0 || r.body["result"] != nil {
 		t.Fatalf("start: %v", r)
 	}
@@ -906,7 +906,7 @@ func TestAssignments(t *testing.T) {
 		}
 	}
 	r = do("GET", "/v1/teacher/curriculum", teacher, nil)
-	if cs := r.list("courses"); r.status != http.StatusOK || len(cs) != 1 || obj(cs[0])["title"] != "Math · Pre-SAT" ||
+	if cs := r.list("courses"); r.status != http.StatusOK || len(cs) != 1 || obj(cs[0])["title"] != "Pre-SAT Math" ||
 		obj(obj(list(obj(list(obj(cs[0])["units"])[0])["lessons"])[0])["level_check"])["questions"] != 4.0 ||
 		obj(list(obj(list(obj(list(obj(cs[0])["units"])[0])["lessons"])[0])["homework"])[0])["difficulty"] != "easy" {
 		t.Errorf("curriculum: %v", r)

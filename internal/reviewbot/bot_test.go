@@ -182,7 +182,7 @@ func TestGroupReview(t *testing.T) {
 	if len(tg.photos) != 1 || len(tg.photos[0]) != 2 || string(tg.photos[0][0].PNG) != "original" || string(tg.photos[0][1].PNG) != "fix" {
 		t.Fatalf("first post: %+v", tg.photos)
 	}
-	if !strings.Contains(tg.messages[0], "Module 1 · Question 1") || !strings.Contains(tg.messages[0], "AI fix: Corrected") ||
+	if !strings.Contains(tg.messages[0], "Module 1, Question 1") || !strings.Contains(tg.messages[0], "AI fix: Corrected") ||
 		!strings.Contains(tg.messages[0], "Approved at 5 ✅ or denied at 5 ❌") {
 		t.Errorf("vote message: %s", tg.messages[0])
 	}
@@ -290,7 +290,7 @@ func TestGroupReview(t *testing.T) {
 		}
 		return tg.messages[len(tg.messages)-1]
 	}
-	if r := say(11, fmt.Sprintf("/start deny_%d", red)); !strings.Contains(r, "Why?") || !strings.Contains(r, "DAY2 · Math · Module 1 · Question 2") {
+	if r := say(11, fmt.Sprintf("/start deny_%d", red)); !strings.Contains(r, "Why?") || !strings.Contains(r, "DAY2, Math, Module 1, Question 2") {
 		t.Errorf("asked why: %q", r)
 	}
 	if r := say(11, "The restored words are wrong."); !strings.Contains(r, "editors will see it") {

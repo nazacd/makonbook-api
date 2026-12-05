@@ -379,7 +379,7 @@ var levelNames = map[string]string{"foundation": "Foundation", "pre-sat": "Pre-S
 func summaryOf(a assignment, l layout, logos map[string]string) Summary {
 	c := a.course
 	sum := Summary{
-		ID: c.ID(), Subject: c.Subject, Level: c.Level, Title: subjectNames[c.Subject] + " · " + levelNames[c.Level],
+		ID: c.ID(), Subject: c.Subject, Level: c.Level, Title: levelNames[c.Level] + " " + subjectNames[c.Subject],
 		Source: a.source, GroupName: a.group, UnitsTotal: len(c.Units), FreeUnits: l.freeUnits,
 	}
 	for _, us := range l.units {

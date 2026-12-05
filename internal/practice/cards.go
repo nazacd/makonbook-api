@@ -255,13 +255,13 @@ func (s *Service) dataURL(ctx context.Context, key string) (string, error) {
 	return "data:" + ct + ";base64," + base64.StdEncoding.EncodeToString(obj.Body), nil
 }
 
-// placeLabel: "DAY3 · Reading and Writing · Module 2 · Question 4".
+// placeLabel: "DAY3, Reading and Writing, Module 2, Question 4".
 func placeLabel(p Place) string {
 	subject := "Math"
 	if p.Subject == "english" {
 		subject = "Reading and Writing"
 	}
-	return fmt.Sprintf("%s · %s · Module %d · Question %d", p.Test, subject, p.Module, p.Position)
+	return fmt.Sprintf("%s, %s, Module %d, Question %d", p.Test, subject, p.Module, p.Position)
 }
 
 // fileName: "DAY3-RW-M2-Q04-fix.png".

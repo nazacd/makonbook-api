@@ -6741,7 +6741,7 @@ components:
         id: { type: string, description: "<subject>-<level>", example: math-foundation }
         subject: { type: string, enum: [math, english] }
         level: { type: string, enum: [foundation, pre-sat, advanced] }
-        title: { type: string, example: "Math · Foundation" }
+        title: { type: string, example: "Foundation Math" }
         source: { type: string, enum: [group, onboarding] }
         group_name: { type: [string, "null"], description: "The group it comes from (source group)" }
         lessons_done: { type: integer }
@@ -7348,7 +7348,7 @@ components:
               id: { type: string, example: math-pre-sat }
               subject: { type: string, enum: [math, english] }
               level: { type: string, enum: [foundation, pre-sat, advanced] }
-              title: { type: string, example: "Math · Pre-SAT" }
+              title: { type: string, example: "Pre-SAT Math" }
               units:
                 type: array
                 items:

@@ -76,11 +76,13 @@ func (s *Service) Create(ctx context.Context, teacher int32, in Input, day time.
 	if err != nil {
 		return Detail{}, err
 	}
-	title := "New " + kindWords[r.Kind] + ": " + r.Title
-	body := group.Name + " · Due " + r.DueAt.Time.In(s.location).Format("2 January, 15:04")
+	// "New level check: Linear equations", not "New level check: Level check: Linear equations".
+	named := strings.TrimPrefix(r.Title, strings.ToUpper(kindWords[r.Kind][:1])+kindWords[r.Kind][1:]+": ")
+	title := "New " + kindWords[r.Kind] + ": " + named
+	body := group.Name + ", due " + r.DueAt.Time.In(s.location).Format("2 January at 15:04")
 	if s.now().Before(r.OpensAt.Time) {
-		body = group.Name + " · Opens " + r.OpensAt.Time.In(s.location).Format("2 January, 15:04") +
-			" · Due " + r.DueAt.Time.In(s.location).Format("2 January, 15:04")
+		body = group.Name + ", opens " + r.OpensAt.Time.In(s.location).Format("2 January at 15:04") +
+			", due " + r.DueAt.Time.In(s.location).Format("2 January at 15:04")
 	}
 	for _, st := range roster {
 		err := q.InsertNotification(ctx, assignmentsdb.InsertNotificationParams{
@@ -142,7 +144,7 @@ func (s *Service) check(ctx context.Context, in Input) (assignmentsdb.InsertAssi
 				if in.Kind == KindLevelCheck {
 					p.Skills = l.LevelCheck.Skills
 					p.Mix, _ = json.Marshal(l.LevelCheck.Mix)
-					defaultTitle = l.Title + " · Level check"
+					defaultTitle = "Level check: " + l.Title
 				} else {
 					switch {
 					case in.HomeworkIndex == nil:

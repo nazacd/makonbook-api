@@ -278,9 +278,9 @@ func (e *Engine) announceCup(ctx context.Context, c arenadb.ArenaCup) {
 		kind = "Official cup"
 	}
 	f, _ := FormatOf(c.Format)
-	meta := fmt.Sprintf("%s · %s · up to %d players", subjectName(c.Subject), f.Name, c.Size)
+	meta := fmt.Sprintf("%s %s, up to %d players", subjectName(c.Subject), f.Name, c.Size)
 	if c.BestOf == 3 {
-		meta += " · best of 3"
+		meta += ", best of 3"
 	}
 	card := map[string]any{
 		"kind": kind, "title": c.Name, "meta": meta,
@@ -1412,7 +1412,7 @@ func (e *Engine) finishCup(ctx context.Context, c arenadb.ArenaCup, ties []arena
 		}
 		f, _ := FormatOf(c.Format)
 		card := map[string]any{
-			"kind": "Cup result", "title": c.Name, "meta": fmt.Sprintf("%s · %s · %d players", subjectName(c.Subject), f.Name, len(members)),
+			"kind": "Cup result", "title": c.Name, "meta": fmt.Sprintf("%s %s, %d players", subjectName(c.Subject), f.Name, len(members)),
 			"lines": lines, "link": "/arena/cups/" + uuidString(c.ID),
 		}
 		if err := e.SystemMessage(ctx, card); err != nil {

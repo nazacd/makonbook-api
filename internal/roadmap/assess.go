@@ -671,7 +671,7 @@ func (s *Service) view(ctx context.Context, row roadmapdb.RoadmapAssessment, c *
 	case row.Kind == kindHomework:
 		out.Title = "Homework"
 	case lesson != nil:
-		out.Title = lesson.Title + " · Level check"
+		out.Title = "Level check: " + lesson.Title
 	default:
 		out.Title = "Level check"
 	}
