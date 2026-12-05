@@ -554,7 +554,7 @@ const directChannels = `-- name: DirectChannels :many
 SELECT DISTINCT ON (channel) channel, id, player_id, body, created_at
 FROM arena_messages
 WHERE (channel LIKE 'dm:' || $1::text || ':%' OR channel LIKE 'dm:%:' || $1::text)
-  AND deleted_at IS NULL AND (review IN ('none', 'ok') OR player_id = $2::bigint)
+  AND deleted_at IS NULL AND (review IN ('none', 'ok') OR (review = 'pending' AND player_id = $2::bigint))
 ORDER BY channel, id DESC
 `
 

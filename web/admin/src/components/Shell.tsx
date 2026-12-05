@@ -5,6 +5,7 @@ import {
   CalendarRange,
   CircleAlert,
   Flag,
+  ShieldAlert,
   GraduationCap,
   ListChecks,
   LogOut,
@@ -126,6 +127,10 @@ export function Shell() {
           )}
           <Item to="/reports" icon={Flag}>
             Issue reports
+          </Item>
+          <div className="nav-label">Arena</div>
+          <Item to="/arena" icon={ShieldAlert}>
+            Moderation
           </Item>
           {p.super && (
             <>

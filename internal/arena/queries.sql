@@ -356,7 +356,7 @@ SELECT count(*)::int FROM arena_messages WHERE player_id = @player_id AND create
 SELECT DISTINCT ON (channel) channel, id, player_id, body, created_at
 FROM arena_messages
 WHERE (channel LIKE 'dm:' || @who::text || ':%' OR channel LIKE 'dm:%:' || @who::text)
-  AND deleted_at IS NULL AND (review IN ('none', 'ok') OR player_id = @who_id::bigint)
+  AND deleted_at IS NULL AND (review IN ('none', 'ok') OR (review = 'pending' AND player_id = @who_id::bigint))
 ORDER BY channel, id DESC;
 
 -- The latest message of a channel that everyone may read.
