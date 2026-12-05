@@ -116,9 +116,9 @@ type Config struct {
 
 	// The automatic check of what students write (spec 33): Claude, with
 	// ANTHROPIC_API_KEY (a secret). Empty: off, nothing is checked.
-	// ModerationModel is the model (default claude-opus-5-5; claude-haiku-5-5
-	// is far cheaper and enough); ModerationDailyLimit caps the checks a day
-	// (0: no cap).
+	// ModerationModel is the model (default claude-haiku-5-5; claude-opus-5-5
+	// judges hard cases better at about forty times the price);
+	// ModerationDailyLimit caps the checks a day (0: no cap).
 	AnthropicAPIKey      string
 	ModerationModel      string
 	ModerationDailyLimit int

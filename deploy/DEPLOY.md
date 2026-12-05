@@ -514,7 +514,7 @@ is set; nothing breaks without it.
 
    ```
    ANTHROPIC_API_KEY=sk-ant-...
-   MODERATION_MODEL=                   # optional; empty is claude-opus-5-5
+   MODERATION_MODEL=                   # optional; empty is claude-haiku-5-5
    MODERATION_DAILY_LIMIT=20000        # optional; checks a day, 0 = no cap
    ```
 
@@ -525,10 +525,11 @@ is set; nothing breaks without it.
    which); texts go through unchecked until it is fixed.
 
 Cost: one check is a short request (about 1,500 tokens in, a few hundred
-out). With the default, Claude Opus 5.5, that is roughly a cent a message
-and a few seconds before others see it; `MODERATION_MODEL=claude-haiku-5-5`
-costs about forty times less and answers faster, at some loss of judgement
-on the hard cases. Your choice; it can be changed any time with a restart.
+out). With the default, Claude Haiku 5.5, that is about three hundredths of a
+cent a message (some $3 for 10,000 messages), and quick enough that chat
+feels instant. `MODERATION_MODEL=claude-opus-5-5` judges the hard cases
+better, at about a cent a message and a few seconds before others see it.
+It can be changed any time with a restart.
 The daily cap stops a flood from running up the bill: past it, texts go
 through unchecked until midnight (school time).
 

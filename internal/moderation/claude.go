@@ -14,8 +14,10 @@ import (
 )
 
 // DefaultModel is the model that checks texts unless MODERATION_MODEL says
-// another (claude-haiku-5-5 is far cheaper and faster, and enough for this).
-const DefaultModel = "claude-opus-5-5"
+// another: Claude Haiku 5.5, cheap and quick enough for every chat message
+// (the owner's choice). claude-opus-5-5 judges hard cases better, at about
+// forty times the price.
+const DefaultModel = "claude-haiku-5-5"
 
 // Claude checks texts with a Claude model. Its answer is constrained to a
 // JSON schema (structured outputs), so it parses or the check fails.

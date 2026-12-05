@@ -58,8 +58,8 @@ func TestClaudeCheck(t *testing.T) {
 	if format["type"] != "json_schema" || format["schema"] == nil {
 		t.Errorf("format %v", format)
 	}
-	if req["fallbacks"] != "default" || !strings.Contains(hdr.Get("Anthropic-Beta"), "server-side-fallback") {
-		t.Errorf("fallbacks %v, beta %q", req["fallbacks"], hdr.Get("Anthropic-Beta"))
+	if _, ok := req["fallbacks"]; ok || hdr.Get("Anthropic-Beta") != "" {
+		t.Errorf("Haiku has no server-side fallbacks: %v, beta %q", req["fallbacks"], hdr.Get("Anthropic-Beta"))
 	}
 	if _, ok := req["thinking"]; ok {
 		t.Error("thinking is left to the model")
@@ -76,15 +76,16 @@ func TestClaudeCheck(t *testing.T) {
 	}
 }
 
-func TestClaudeOtherModel(t *testing.T) {
+// Opus, if MODERATION_MODEL names it, asks for server-side fallbacks.
+func TestClaudeOpus(t *testing.T) {
 	srv, got, hdr := fakeClaude(t, `{"allowed":true,"category":"none","severity":"none","reason":"Friendly."}`, "end_turn")
-	c := NewClaude("k", "claude-haiku-5-5", option.WithBaseURL(srv.URL))
+	c := NewClaude("k", "claude-opus-5-5", option.WithBaseURL(srv.URL))
 	v, err := c.Check(context.Background(), Input{Kind: KindName, Text: "Madina"})
 	if err != nil || !v.Allowed {
 		t.Fatalf("%+v %v", v, err)
 	}
-	if _, ok := (*got)["fallbacks"]; ok || hdr.Get("Anthropic-Beta") != "" {
-		t.Error("no fallbacks for a model without them")
+	if (*got)["model"] != "claude-opus-5-5" || (*got)["fallbacks"] != "default" || !strings.Contains(hdr.Get("Anthropic-Beta"), "server-side-fallback") {
+		t.Errorf("model %v, fallbacks %v, beta %q", (*got)["model"], (*got)["fallbacks"], hdr.Get("Anthropic-Beta"))
 	}
 }
 
