@@ -104,8 +104,9 @@ func (s *Service) Open(ctx context.Context, who Who, questionID, assessmentID st
 	return out, nil
 }
 
-// Hints opens the hints up to n (1 to 3) and gives them all; opening them in
-// homework or a level check is counted for the teacher.
+// Hints opens the hints up to n (1 to 3) and gives them all; opened while a
+// set is open, they are kept (shown again) and, in homework or a level
+// check, counted for the teacher.
 func (s *Service) Hints(ctx context.Context, who Who, questionID, assessmentID string, n int) ([]string, error) {
 	c, err := s.contextOf(ctx, who, questionID, assessmentID)
 	if err != nil {
@@ -116,7 +117,7 @@ func (s *Service) Hints(ctx context.Context, who Who, questionID, assessmentID s
 		return nil, err
 	}
 	n = max(1, min(n, len(g.Hints)))
-	if c.Assessment.Valid {
+	if c.Assessment.Valid && c.Mode == ModeGuide {
 		db := tutordb.New(s.pool)
 		had, err := db.HintsOpened(ctx, tutordb.HintsOpenedParams{AssessmentID: c.Assessment, QuestionID: mustUUID(questionID)})
 		if err != nil {
@@ -268,8 +269,9 @@ func (s *Service) Send(ctx context.Context, who Who, in SendInput, ev Events) (S
 	if err := db.TouchThread(ctx, tutordb.TouchThreadParams{ID: thread.ID, Step: int16(min(step, 99))}); err != nil { //nolint:gosec // capped
 		return Sent{}, err
 	}
-	// What the teacher sees: a question asked, Solve together used.
-	if c.Counted && c.Assessment.Valid && (counted || in.Chip == "start") {
+	// What the teacher sees: a question asked, Solve together used, while
+	// the work was open (a review afterwards isn't the work).
+	if c.Counted && c.Assessment.Valid && c.Mode == ModeGuide && (counted || in.Chip == "start") {
 		p := tutordb.AddHelpParams{AssessmentID: c.Assessment, QuestionID: mustUUID(in.QuestionID), Student: who.Student}
 		if counted {
 			p.Asks = 1
