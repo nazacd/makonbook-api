@@ -238,7 +238,7 @@ func (s *Service) StartPractice(ctx context.Context, student int32, r PracticeRe
 	if err != nil {
 		return Assessment{}, err
 	}
-	return s.viewRow(ctx, row, p)
+	return s.tellStarted(ctx)(s.viewRow(ctx, row, p))
 }
 
 // drawLeavingOut is Draw without the questions in leaveOut (nil: none) and,

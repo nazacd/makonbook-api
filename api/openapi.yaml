@@ -3153,6 +3153,204 @@ paths:
           description: "`invalid_answers`: a question that isn't the assessment's, or an answer over 32 characters"
           content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
 
+  /v1/me/tutor:
+    get:
+      summary: Whether Mako the tutor is here for the reader, and today's allowance (spec 34)
+      operationId: tutorStatus
+      tags: [tutor]
+      security: [{ bearer: [] }]
+      responses:
+        "200":
+          description: The status
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [available, left, limit]
+                properties:
+                  available: { type: boolean, description: "Set up on the server, and the reader is an enrolled student" }
+                  left: { type: integer, description: Typed messages left today }
+                  limit: { type: integer }
+        "401": { $ref: "#/components/responses/Error" }
+
+  /v1/me/tutor/questions/{id}:
+    get:
+      summary: Open Mako on a question
+      description: |
+        How far Mako may go here (`guide`: the answer held back while work is
+        open or a question isn't checked; `full`: the work is over), his
+        tools, today's allowance, the hints already opened in this set, and
+        earlier conversations. `403 tutor_off` in a Question Rush, an exam or
+        a competition still being played; `403 enrolled_only` for free
+        accounts and teachers.
+      operationId: tutorOpen
+      tags: [tutor]
+      security: [{ bearer: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: assessment_id, in: query, schema: { type: string, format: uuid }, description: The set the question is in }
+      responses:
+        "200":
+          description: What Mako can do here
+          content: { application/json: { schema: { $ref: "#/components/schemas/TutorOpened" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+
+  /v1/me/tutor/questions/{id}/hints:
+    post:
+      summary: Open the hints up to n (1 to 3); they come all at once
+      description: Free (not counted against the allowance). In homework and level checks the teacher sees how many were opened.
+      operationId: tutorHints
+      tags: [tutor]
+      security: [{ bearer: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [n]
+              properties:
+                assessment_id: { type: string }
+                n: { type: integer, minimum: 1, maximum: 3 }
+      responses:
+        "200":
+          description: The hints opened
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [hints, total]
+                properties:
+                  hints: { type: array, items: { type: string } }
+                  total: { type: integer }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+
+  /v1/me/tutor/messages:
+    post:
+      summary: Write to Mako, or press one of his buttons
+      description: |
+        Server-sent events: `thread` ({thread_id}) at once, `delta` ({text})
+        as the words come (asked questions on work that is over), then `done`
+        (TutorSent), or `error` ({code, message}) if it fails after the first
+        event. A failure before any event is a plain JSON error. Buttons
+        (`chip`) cost nothing: `explain`, `why:<letter>`, and in Solve
+        together `start` and `stuck`; typed messages use the day's allowance
+        (`429 tutor_limit`; `429 tutor_busy` when the school's cap for the
+        day is reached).
+      operationId: tutorSend
+      tags: [tutor]
+      security: [{ bearer: [] }]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/TutorSendInput" } } }
+      responses:
+        "200":
+          description: The event stream
+          content:
+            text/event-stream:
+              schema: { type: string }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+
+  /v1/me/tutor/threads/{id}:
+    get:
+      summary: An earlier conversation with Mako
+      operationId: tutorThread
+      tags: [tutor]
+      security: [{ bearer: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200":
+          description: The conversation
+          content: { application/json: { schema: { $ref: "#/components/schemas/TutorThread" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+
+  /v1/me/tutor/questions/{id}/remix:
+    post:
+      summary: A remix of a question the reader is done with
+      description: |
+        A new question on the same skill, without its key. From the kept
+        remixes the reader hasn't had, else made now (checked by a blind
+        solve; up to ten new ones a day). `403 tutor_off` while the
+        question's work is open; `422 not_remixable` for a question with a
+        figure; `503 remix_failed` when a good one didn't come out.
+      operationId: tutorRemix
+      tags: [tutor]
+      security: [{ bearer: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                assessment_id: { type: string }
+      responses:
+        "200":
+          description: The remix
+          content: { application/json: { schema: { $ref: "#/components/schemas/TutorRemix" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+
+  /v1/me/tutor/remixes/{id}:
+    get:
+      summary: A remix the reader was given
+      operationId: tutorGetRemix
+      tags: [tutor]
+      security: [{ bearer: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200":
+          description: The remix
+          content: { application/json: { schema: { $ref: "#/components/schemas/TutorRemix" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+
+  /v1/me/tutor/remixes/{id}/check:
+    post:
+      summary: Answer a remix (once); its key and explanation come back
+      operationId: tutorCheckRemix
+      tags: [tutor]
+      security: [{ bearer: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [answer]
+              properties:
+                answer: { type: string, maxLength: 32 }
+      responses:
+        "200":
+          description: The remix, answered
+          content: { application/json: { schema: { $ref: "#/components/schemas/TutorRemix" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+
   /v1/me/assessments/{id}/reports:
     post:
       summary: Report an issue with a question of a set (students)
@@ -7448,15 +7646,125 @@ components:
       allOf:
         - $ref: "#/components/schemas/AssignmentStanding"
         - type: object
-          required: [client_id, first_name, last_name]
+          required: [client_id, first_name, last_name, help]
           properties:
             client_id: { type: integer }
             first_name: { type: string }
             last_name: { type: string }
+            help:
+              description: Mako's help on the counted work, summed (spec 34.5); null when none
+              oneOf:
+                - type: "null"
+                - $ref: "#/components/schemas/TutorHelp"
+
+    TutorHelp:
+      type: object
+      description: How much Mako helped. Counts only, never the words.
+      required: [hints, asks, solved_together]
+      properties:
+        hints: { type: integer, description: Hints opened }
+        asks: { type: integer, description: Questions typed to Mako }
+        solved_together: { type: boolean }
+
+    TutorOpened:
+      type: object
+      required: [mode, tools, left, limit, hints, hints_total, threads]
+      properties:
+        mode: { type: string, enum: [guide, full] }
+        tools:
+          type: object
+          required: [hint, ask, solve, remix]
+          properties:
+            hint: { type: boolean }
+            ask: { type: boolean }
+            solve: { type: boolean }
+            remix: { type: boolean }
+        left: { type: integer }
+        limit: { type: integer }
+        hints: { type: array, items: { type: string }, description: Hints already opened in this set }
+        hints_total: { type: integer }
+        threads:
+          type: array
+          items:
+            type: object
+            required: [id, kind, messages, updated_at]
+            properties:
+              id: { type: string, format: uuid }
+              kind: { type: string, enum: [ask, solve] }
+              messages: { type: integer }
+              updated_at: { type: string, format: date-time }
+
+    TutorMessage:
+      type: object
+      required: [id, role, body, created_at]
+      properties:
+        id: { type: integer, format: int64 }
+        role: { type: string, enum: [student, mako] }
+        body: { type: string, description: "The content format: paragraphs, \\( \\) formulas, **bold**" }
+        created_at: { type: string, format: date-time }
+
+    TutorThread:
+      type: object
+      required: [id, kind, step, steps, finished, messages]
+      properties:
+        id: { type: string, format: uuid }
+        kind: { type: string, enum: [ask, solve] }
+        step: { type: integer, description: "Solve together: the step being worked on, from 0" }
+        steps: { type: integer }
+        finished: { type: boolean }
+        messages: { type: array, items: { $ref: "#/components/schemas/TutorMessage" } }
+
+    TutorSendInput:
+      type: object
+      properties:
+        question_id: { type: string, format: uuid }
+        assessment_id: { type: string }
+        remix_id: { type: string, description: A remix instead of a question }
+        thread_id: { type: string, description: To go on with a conversation; empty starts one }
+        kind: { type: string, enum: [ask, solve], description: A new conversation's }
+        message: { type: string, maxLength: 600 }
+        chip: { type: string, description: "explain, why:<letter>, start, stuck" }
+        picked: { type: string, description: "What the student answered, when the work is on their device (a mock test's review)" }
+
+    TutorSent:
+      type: object
+      required: [thread_id, student, mako, left, step, steps, finished]
+      properties:
+        thread_id: { type: string, format: uuid }
+        student: { $ref: "#/components/schemas/TutorMessage" }
+        mako: { $ref: "#/components/schemas/TutorMessage" }
+        left: { type: integer }
+        step: { type: integer }
+        steps: { type: integer }
+        finished: { type: boolean }
+
+    TutorRemix:
+      type: object
+      required: [id, question_id, type, passage, stem, choices, domain, skill, answered]
+      properties:
+        id: { type: string, format: uuid }
+        question_id: { type: string, format: uuid, description: The question it remixes }
+        type: { type: string, enum: [mcq, grid_in] }
+        passage: { type: [string, "null"] }
+        stem: { type: string }
+        choices: { type: object, additionalProperties: { type: string } }
+        domain: { type: string }
+        skill: { type: string }
+        answered:
+          oneOf:
+            - type: "null"
+            - type: object
+              required: [answer, correct, correct_answer, accepted, explanation]
+              properties:
+                answer: { type: string }
+                correct: { type: boolean }
+                correct_answer: { type: string }
+                accepted: { type: array, items: { type: string } }
+                explanation: { type: string }
 
     AssignmentQuestionStats:
       type: object
-      required: [question_id, position, subject, module, skill, difficulty, answered, correct, answers, avg_seconds]
+      required: [question_id, position, subject, module, skill, difficulty, answered, correct, answers, avg_seconds, hints, asks]
       properties:
         question_id: { type: string, format: uuid }
         position: { type: integer, description: From 1, in the set's (or the test's) order }
@@ -7468,6 +7776,8 @@ components:
         correct: { type: integer }
         answers: { type: object, additionalProperties: { type: integer }, description: "mcq: A–D and blank; grid-in: correct, wrong, blank" }
         avg_seconds: { type: [number, "null"], description: Over the work with a time for it }
+        hints: { type: integer, description: "Mako's hints opened on it, across the group" }
+        asks: { type: integer, description: Questions typed to Mako about it, across the group }
 
     AssignmentResults:
       type: object
@@ -7497,8 +7807,12 @@ components:
 
     AssignmentStudentWork:
       type: object
-      required: [assessment, attempt]
+      required: [assessment, attempt, help]
       properties:
+        help:
+          type: [object, "null"]
+          description: Mako's help per question id of the assessment (spec 34.5)
+          additionalProperties: { $ref: "#/components/schemas/TutorHelp" }
         assessment:
           description: Homework and level checks
           oneOf:
@@ -8743,6 +9057,13 @@ components:
                 - too_many_cups
                 - muted
                 - name_not_allowed
+                - tutor_off
+                - tutor_limit
+                - tutor_busy
+                - tutor_unavailable
+                - not_remixable
+                - remix_failed
+                - invalid_tutor
             message:
               type: string
               description: Human-readable explanation; may change.

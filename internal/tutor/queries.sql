@@ -1,0 +1,132 @@
+-- Guides ----------------------------------------------------------------------
+
+-- name: GetGuide :one
+SELECT guide, model FROM tutor_guides WHERE question_id = @question_id AND version = @version;
+
+-- name: PutGuide :exec
+INSERT INTO tutor_guides (question_id, version, guide, model) VALUES (@question_id, @version, @guide, @model)
+ON CONFLICT (question_id, version) DO NOTHING;
+
+-- Approved questions whose current version has no guide yet (the batch).
+-- name: MissingGuides :many
+SELECT q.id FROM questions q
+WHERE q.status = 'approved'
+  AND NOT EXISTS (SELECT 1 FROM tutor_guides g WHERE g.question_id = q.id AND g.version = q.version)
+ORDER BY q.id
+LIMIT @lim;
+
+-- What a student may be helped with ---------------------------------------------
+
+-- name: AssessmentFor :one
+SELECT id, kind, finished_at, question_ids, practice, competition_id, assignment_id, answers
+FROM roadmap_assessments WHERE id = @id AND student_client_id = @student;
+
+-- Whether a competition has ended (its attempt can be reviewed then).
+-- name: CompetitionEnded :one
+SELECT (ends_at < now())::boolean FROM competitions WHERE id = @id;
+
+-- Whether a question of a practice set at one's own pace was checked.
+-- name: Checked :one
+SELECT EXISTS (SELECT 1 FROM question_answers WHERE assessment_id = @assessment_id AND question_id = @question_id)::boolean;
+
+-- Whether the student has answered a question in work that is over: a
+-- finished set, a checked one, or a mock test whose attempt reached us.
+-- name: Answered :one
+SELECT (
+  EXISTS (SELECT 1 FROM question_answers a
+          LEFT JOIN roadmap_assessments r ON r.id = a.assessment_id
+          WHERE a.student_client_id = @student AND a.question_id = @question_id
+            AND (r.id IS NULL OR r.finished_at IS NOT NULL OR r.kind = 'practice'))
+  OR EXISTS (SELECT 1 FROM practice_attempts t
+             JOIN practice_test_questions q ON q.test_id = t.test_id AND q.subject = ANY (t.sections)
+             WHERE t.student_client_id = @student AND q.question_id = @question_id)
+)::boolean;
+
+-- Conversations -----------------------------------------------------------------
+
+-- name: InsertThread :one
+INSERT INTO tutor_threads (student_client_id, question_id, remix_id, assessment_id, mode)
+VALUES (@student, @question_id, sqlc.narg('remix_id'), sqlc.narg('assessment_id'), @mode)
+RETURNING *;
+
+-- name: GetThread :one
+SELECT * FROM tutor_threads WHERE id = @id AND student_client_id = @student;
+
+-- name: TouchThread :exec
+UPDATE tutor_threads SET updated_at = now(), step = @step WHERE id = @id;
+
+-- A student's conversations about a question (or a remix), newest first.
+-- name: ThreadsFor :many
+SELECT t.*, (SELECT count(*) FROM tutor_messages m WHERE m.thread_id = t.id)::int AS messages
+FROM tutor_threads t
+WHERE t.student_client_id = @student AND t.question_id = @question_id
+  AND t.remix_id IS NOT DISTINCT FROM sqlc.narg('remix_id')::uuid
+ORDER BY t.updated_at DESC
+LIMIT 20;
+
+-- name: InsertMessage :one
+INSERT INTO tutor_messages (thread_id, role, body, model, tokens_in, tokens_out, counted)
+VALUES (@thread_id, @role, @body, @model, @tokens_in, @tokens_out, @counted)
+RETURNING *;
+
+-- name: ThreadMessages :many
+SELECT * FROM tutor_messages WHERE thread_id = @thread_id ORDER BY id;
+
+-- What a student sent today that a model answered (the day's allowance).
+-- name: CountedSince :one
+SELECT count(*)::int FROM tutor_messages m
+JOIN tutor_threads t ON t.id = m.thread_id
+WHERE t.student_client_id = @student AND m.counted AND m.created_at >= @since;
+
+-- Everyone's model answers since a moment (the school's daily cap).
+-- name: AllCountedSince :one
+SELECT count(*)::int FROM tutor_messages WHERE counted AND created_at >= @since;
+
+-- Help counts for teachers ------------------------------------------------------
+
+-- name: AddHelp :exec
+INSERT INTO tutor_help (assessment_id, question_id, student_client_id, hints, asks, solved_together)
+VALUES (@assessment_id, @question_id, @student, @hints, @asks, @solved)
+ON CONFLICT (assessment_id, question_id) DO UPDATE
+SET hints = tutor_help.hints + EXCLUDED.hints,
+    asks = tutor_help.asks + EXCLUDED.asks,
+    solved_together = tutor_help.solved_together OR EXCLUDED.solved_together;
+
+-- name: HelpFor :many
+SELECT * FROM tutor_help WHERE assessment_id = ANY (@ids::uuid[]);
+
+-- How many hints of a question a student has opened in an assessment.
+-- name: HintsOpened :one
+SELECT coalesce((SELECT hints FROM tutor_help WHERE assessment_id = @assessment_id AND question_id = @question_id), 0)::int;
+
+-- Remixes -----------------------------------------------------------------------
+
+-- A kept remix of a question the student hasn't had yet.
+-- name: UnseenRemix :one
+SELECT r.* FROM tutor_remixes r
+WHERE r.question_id = @question_id AND r.version = @version
+  AND NOT EXISTS (SELECT 1 FROM tutor_remix_seen s WHERE s.remix_id = r.id AND s.student_client_id = @student)
+ORDER BY r.created_at
+LIMIT 1;
+
+-- name: InsertRemix :one
+INSERT INTO tutor_remixes (question_id, version, content, model, made_for) VALUES (@question_id, @version, @content, @model, @made_for)
+RETURNING *;
+
+-- New remixes made for a student since a moment (their day's cap).
+-- name: RemixesMadeSince :one
+SELECT count(*)::int FROM tutor_remixes WHERE made_for = @student AND created_at >= @since;
+
+-- name: GetRemix :one
+SELECT * FROM tutor_remixes WHERE id = @id;
+
+-- name: SeeRemix :exec
+INSERT INTO tutor_remix_seen (student_client_id, remix_id) VALUES (@student, @remix_id)
+ON CONFLICT DO NOTHING;
+
+-- name: GetSeen :one
+SELECT * FROM tutor_remix_seen WHERE student_client_id = @student AND remix_id = @remix_id;
+
+-- name: AnswerRemix :exec
+UPDATE tutor_remix_seen SET answer = @answer, correct = @correct
+WHERE student_client_id = @student AND remix_id = @remix_id AND answer IS NULL;

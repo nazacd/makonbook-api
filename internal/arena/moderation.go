@@ -129,15 +129,15 @@ func (e *Engine) checkLater(row arenadb.ArenaMessage, c channel, shown bool) {
 			e.log.Error("arena: save a check", "err", err)
 			return
 		}
+		if !v.Allowed {
+			e.strike(ctx, row.PlayerID.Int64) // before the writer hears of it
+		}
 		deliver := e.deliver
 		if shown {
 			deliver = e.deliverAll
 		}
 		if err := deliver(ctx, out, c); err != nil {
 			e.log.Error("arena: deliver a checked message", "err", err)
-		}
-		if !v.Allowed {
-			e.strike(ctx, row.PlayerID.Int64)
 		}
 	}()
 }

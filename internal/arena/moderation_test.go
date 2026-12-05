@@ -152,6 +152,12 @@ func TestChatChecked(t *testing.T) {
 	// A third removal in a day mutes the writer for an hour.
 	third, _ := w.e.Send(ctx, a, "global", "BAD again")
 	w.settled(t, third.ID)
+	for range 100 { // the mute follows the removal
+		if w.count(t, `SELECT count(*) FROM arena_players WHERE id = $1 AND muted_until > now()`, a) == 1 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
 	_, err = w.e.Send(ctx, a, "global", "sorry")
 	var muted *MutedError
 	if !errors.As(err, &muted) || muted.Until.Before(time.Now().Add(50*time.Minute)) {

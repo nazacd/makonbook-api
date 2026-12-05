@@ -172,3 +172,11 @@ sql:
         package: moderationdb
         out: internal/moderation/moderationdb
         sql_package: pgx/v5
+  - engine: postgresql
+    schema: db/migrations
+    queries: internal/tutor/queries.sql
+    gen:
+      go:
+        package: tutordb
+        out: internal/tutor/tutordb
+        sql_package: pgx/v5

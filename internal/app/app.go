@@ -35,6 +35,7 @@ import (
 	"github.com/nazacd/makonbook-api/internal/roadmap"
 	"github.com/nazacd/makonbook-api/internal/system"
 	"github.com/nazacd/makonbook-api/internal/system/systemdb"
+	"github.com/nazacd/makonbook-api/internal/tutor"
 	"github.com/nazacd/makonbook-api/internal/universities"
 	"github.com/nazacd/makonbook-api/internal/vocab"
 	adminweb "github.com/nazacd/makonbook-api/web/admin"
@@ -85,6 +86,11 @@ type Deps struct {
 	Apple *auth.AppleConfig
 	// Moderation checks what students write for others (spec 33); nil: off.
 	Moderation *moderation.Service
+	// TutorBrain is Mako the tutor's models (spec 34); nil: Mako is off.
+	TutorBrain tutor.Brain
+	// TutorDailyLimit and TutorSchoolLimit: typed messages a day, per
+	// student and for everyone (0: the defaults).
+	TutorDailyLimit, TutorSchoolLimit int
 }
 
 // Handler builds the complete HTTP handler: every feature's routes behind the
@@ -156,7 +162,16 @@ func Handler(d Deps) http.Handler {
 	// The content is locked for registered students until they add a phone.
 	practice.NewHandler(practiceSvc, d.Location, authHandler.RequireContent).Register(mux)
 	vocab.NewHandler(vocab.NewService(d.Pool, signer(d.Uploads)).WithXP(xpSvc.Hook(), d.Location).WithModeration(d.Moderation), d.Location, authHandler.RequireContent).Register(mux)
-	roadmapSvc := roadmap.NewService(d.Pool, practiceSvc, directory).WithXP(xpSvc.Hook())
+	// Mako the tutor (spec 34): his guides are made as sets start.
+	tutorSvc := tutor.New(d.Pool, practiceSvc, d.TutorBrain, d.Location, d.Log)
+	if d.TutorDailyLimit > 0 {
+		tutorSvc.DailyLimit = d.TutorDailyLimit
+	}
+	if d.TutorSchoolLimit > 0 {
+		tutorSvc.SchoolLimit = d.TutorSchoolLimit
+	}
+	tutor.NewHandler(tutorSvc, authHandler.RequireContent).Register(mux)
+	roadmapSvc := roadmap.NewService(d.Pool, practiceSvc, directory).WithXP(xpSvc.Hook()).WithStarted(tutorSvc.Prepare)
 	authSvc.WithOnboarded(roadmapSvc.Onboarded)
 	roadmap.NewHandler(roadmapSvc, d.Location, authSvc.Profile, authHandler.Require, authHandler.RequireContent).Register(mux)
 	assignments.NewHandler(assignments.NewService(d.Pool, roadmapSvc, practiceSvc, d.Location), d.Location,

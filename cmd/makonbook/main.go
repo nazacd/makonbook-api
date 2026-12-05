@@ -57,6 +57,7 @@ import (
 	"github.com/nazacd/makonbook-api/internal/rating"
 	"github.com/nazacd/makonbook-api/internal/roadmap"
 	hhsync "github.com/nazacd/makonbook-api/internal/sync"
+	"github.com/nazacd/makonbook-api/internal/tutor"
 )
 
 const usage = `usage: makonbook <command>
@@ -74,7 +75,7 @@ commands:
   reset-password student|teacher <id>
                             back to the default password (last 4 digits of the phone),
                             unlock the account and log out everywhere
-` + adminUsage + practiceUsage + vocabUsage + curriculumUsage + universitiesUsage + libraryUsage + gamificationUsage + demoUsage
+` + adminUsage + practiceUsage + vocabUsage + curriculumUsage + universitiesUsage + libraryUsage + gamificationUsage + demoUsage + tutorUsage
 
 var errUsage = errors.New("invalid usage")
 
@@ -143,6 +144,8 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout,
 		return runDemo(ctx, cfg, args, log, stdout)
 	case "practice":
 		return runPractice(ctx, cfg, args, stdout)
+	case "tutor":
+		return runTutor(ctx, cfg, args, stdout)
 	case "review-bot":
 		return reviewBot(ctx, cfg, log)
 	case "reset-password":
@@ -170,6 +173,8 @@ func validArgs(args []string) bool {
 		return validPracticeArgs(args)
 	case len(args) >= 2 && args[0] == "vocab":
 		return validVocabArgs(args)
+	case len(args) >= 2 && args[0] == "tutor":
+		return validTutorArgs(args)
 	case len(args) == 3 && (args[0] == "universities" || args[0] == "library"):
 		return args[1] == "import"
 	case len(args) == 2 && args[0] == "gamification":
@@ -273,6 +278,16 @@ func serve(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 		}()
 	} else {
 		log.Warn("ANTHROPIC_API_KEY not set: what students write isn't checked")
+	}
+	// Mako the tutor (spec 34).
+	if cfg.AnthropicAPIKey != "" && !cfg.TutorOff {
+		brain := tutor.NewClaude(cfg.AnthropicAPIKey, cfg.TutorEasyModel, cfg.TutorHardModel)
+		deps.TutorBrain = brain
+		deps.TutorDailyLimit, deps.TutorSchoolLimit = cfg.TutorDailyLimit, cfg.TutorSchoolLimit
+		easy, hard := brain.Models()
+		log.Info("tutor on", "easy", easy, "hard", hard, "daily_limit", cfg.TutorDailyLimit, "school_limit", cfg.TutorSchoolLimit)
+	} else {
+		log.Warn("tutor off: ANTHROPIC_API_KEY not set, or TUTOR=off")
 	}
 	// Accounts (spec 21): sign-up and reset by SMS code, Google sign-in.
 	switch cfg.SMSProvider {

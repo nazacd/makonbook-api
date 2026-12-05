@@ -543,6 +543,36 @@ took down, and who is muted, and can undo any of it.
 The API container needs to reach `api.anthropic.com` over HTTPS (it already
 reaches the internet for Eskiz and Telegram; nothing to open).
 
+## Mako the tutor (migration 00060; spec 34)
+
+On with the same `ANTHROPIC_API_KEY` as moderation (`TUTOR=off` turns him
+off). Defaults, all optional in `.env`:
+
+```
+TUTOR_MODEL_EASY=claude-haiku-5-5     # easy questions
+TUTOR_MODEL_HARD=claude-sonnet-5-5    # medium and hard
+TUTOR_DAILY_LIMIT=30                  # typed messages a student a day
+TUTOR_SCHOOL_LIMIT=6000               # everyone's together a day (the bill's ceiling)
+```
+
+After `migrate up`, make the guides for the whole bank ahead of time, at
+half price (it waits for Claude's batch, usually under an hour):
+
+```bash
+docker compose run --rm api tutor prepare 5000
+```
+
+Without it, each guide is made the first time a student needs it (a few
+seconds' wait for that first hint), and the questions of every set are
+warmed as the set starts. Questions with a figure always get theirs then.
+
+What it costs: hints, Explain, Why not, Solve together's start and "I'm
+not sure", and remixes already made are free once a question's guide
+exists. Each guide is made once: about a tenth of a cent with Haiku, about
+a cent with Sonnet (half that through `tutor prepare`). A typed message is
+roughly 0.05 cents on an easy question and about a cent on a harder one; a
+new remix about two cents. The log names the models at start (`tutor on`).
+
 ## The question bank's answers (migration 00045, once)
 
 After `migrate up` has applied 00045, fill the question bank's answers from

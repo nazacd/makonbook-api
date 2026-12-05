@@ -1043,6 +1043,65 @@ type TermGrade struct {
 	UpdatedAt       pgtype.Timestamptz
 }
 
+type TutorGuide struct {
+	QuestionID pgtype.UUID
+	Version    int32
+	Guide      []byte
+	Model      string
+	CreatedAt  pgtype.Timestamptz
+}
+
+type TutorHelp struct {
+	AssessmentID    pgtype.UUID
+	QuestionID      pgtype.UUID
+	StudentClientID int32
+	Hints           int16
+	Asks            int16
+	SolvedTogether  bool
+}
+
+type TutorMessage struct {
+	ID        int64
+	ThreadID  pgtype.UUID
+	Role      string
+	Body      string
+	Model     string
+	TokensIn  int32
+	TokensOut int32
+	Counted   bool
+	CreatedAt pgtype.Timestamptz
+}
+
+type TutorRemix struct {
+	ID         pgtype.UUID
+	QuestionID pgtype.UUID
+	Version    int32
+	Content    []byte
+	Model      string
+	MadeFor    pgtype.Int4
+	CreatedAt  pgtype.Timestamptz
+}
+
+type TutorRemixSeen struct {
+	StudentClientID int32
+	RemixID         pgtype.UUID
+	Answer          pgtype.Text
+	Correct         pgtype.Bool
+	SeenAt          pgtype.Timestamptz
+}
+
+type TutorThread struct {
+	ID              pgtype.UUID
+	StudentClientID int32
+	QuestionID      pgtype.UUID
+	RemixID         pgtype.UUID
+	AssessmentID    pgtype.UUID
+	Mode            string
+	Step            int16
+	CreatedAt       pgtype.Timestamptz
+	UpdatedAt       pgtype.Timestamptz
+}
+
 type University struct {
 	ID         string
 	Name       string
