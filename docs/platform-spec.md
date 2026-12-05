@@ -72,6 +72,7 @@ enrol).
 | D47 | **The teachers' rating** (section 29): the old MakonBook's ranking comes over in two parts, and this is the first: teachers rate each lesson on five things, and students get a month's figure and a board. The rules are the old defaults (newest rating weighs 0.4, two ratings for a group to count, two such groups for a place, the top thirty, a week to change a lesson). The board is for enrolled students and teachers, never public, by a first name and an initial. **Operations stay out for now**: confirmed lesson calendars, the nightly deadline, reminders, missed-rating reports and penalties, and the managers' settings. | 2026-12-01. |
 | D48 | **The rating's operations** (29.6 to 29.11), **term grades** (30) and **who uses the platform** (31). The old MakonBook made sure ratings were given: lessons rated on their own day, the week's first three mandatory, an evening reminder, a fine for each one missed, a daily summary and a month's report with an export, and the rules as settings. All of it comes over, with two changes for this platform. **Lesson days are HolliHop's schedule** (which attendance already runs on), not a second calendar entered by hand: admins only cancel a day or add one. **Nothing is due until an admin switches a group on**, so no teacher is fined for a group nobody meant. The fine stays at 5,000 UZS (the owner's decision, 2026-12-02); a fine of a lesson with several teachers is split between them. Admins work in the admin panel. The summary goes to the admins' Telegram chat (the panel has no notifications). The export is CSV, which spreadsheets open. | 2026-12-02. |
 | D49 | **The Arena** (section 32): SatTashkent's Duels, built into the web app (no separate site, no single sign-on) and named Arena. Live **1-on-1 duels** on approved multiple-choice bank questions, the same questions for both at the same time; **students, free accounts included, and teachers** play, teachers marked as such everywhere; a player shows as their **username, else first name and initial**. Ranked matches move an **Elo rating per subject**; bots, rooms, friends, Live spectating (**no camera**), chat and student-made cups are part of it; cups unmoderated at first. Duels earn **XP** (daily cap) and their own achievements. Web first; the phone later. | 2026-12-04. |
+| D50 | **Automatic moderation with Claude** (section 33): what students write for others to read is checked by a Claude model before others see it, in place of D49's "unmoderated at first": Arena chat messages (held until they pass), cup names, usernames and the names people type, shared decks, and every Arena report (clear cases taken down at once). It **never stands in the way**: when the check is off or can't answer, the text goes through unchecked. Anything about **self-harm** alerts the admins. The office sees and **undoes** every action in the admin panel. The key lives only on the server; the model is a setting, **Claude Haiku 5.5 by default** (the owner's choice). | 2026-12-05. |
 | D44 | **Competitions** (section 26): editors make them in the admin panel from bank topics or reserved questions; strict (one attempt, the server's clock, answers hidden until the end); open to free accounts; prizes only as a line of text for now. | 2026-11-14. |
 | D43 | **The question bank** (section 22.8): every answer to a bank question is kept (`question_answers`) for solved counts and analytics; practice sets as a timed rush or at one's own pace with each question checked; analytics and the bank open to every student with a phone, no paid tier. | 2026-11-13. |
 | D42 | **Vocabulary, social** (section 11.4–11.6): word games (Pairs, Unscramble, Fill the gap) whose results are kept on the server and shown to teachers; a monthly **leaderboard** of everyone (names shortened) for all students, and of their own groups for enrolled students only; **students make decks**, private or shared with everyone, moderated by teachers and by students' reports. | 2026-11-11. |
@@ -510,7 +511,9 @@ its reviews follow it; a word taken out is marked removed. **Moderation:** any s
 deck with a reason; **three open reports hide it** until a teacher looks. Teachers see the hidden and reported
 decks (`GET /v1/vocab/decks?moderation=1`, with the reasons), and **keep** one (closing its reports) or
 **hide** one with a reason its owner sees. A hidden deck leaves the community and everyone's decks but its
-owner's. The phone app shows neither games nor decks yet; reviews of deck words that reach it are ignored.
+owner's. A shared deck also goes through the automatic check (33) when it is shared and when it changes: one
+it flags is hidden in the same way, with the check's reason, until a teacher keeps it. The phone app shows
+neither games nor decks yet; reviews of deck words that reach it are ignored.
 
 ### 11.3 Pictures for words (proposal, not built)
 A picture of the example sentence helps a word stick, but it has to be made outside MakonBook, beside the
@@ -1730,7 +1733,9 @@ player has had no stream open for 20 s leaves the queue. `DELETE` leaves it.
   `question` phase), so nobody can whisper an answer; spectators see it at once.
 - **System cards** (no player, a card in `data`): a cup's news in the global chat (32.8).
 - **Reports** (`arena_reports`): `POST /v1/arena/reports {kind: message|player|cup, target, reason: rude |
-  cheating | spam | name | other, note}`, for the office. Nothing is moderated automatically yet (D49).
+  cheating | spam | name | other, note}`, for the office. The automatic check looks at each one at once (33.3).
+- **The automatic check** (33): with it on, a message reaches others only once it has passed; its writer sees it
+  at once, marked `pending`, and one it flags comes back to them alone, marked `removed`.
 
 ### 32.8 Live
 `GET /v1/arena/live`: the matches being played whose players allow it (`show_live`; a bot match by its player;
@@ -1773,7 +1778,7 @@ arena_cup_ties      (id, cup_id, stage, round, grp, slot, p1, p2, match_id, stat
 ```
 
 ### 32.12 Cups
-Tournaments any player makes (unmoderated, D49; a cup can be reported). A **teacher's cup is official**.
+Tournaments any player makes (their names go through the automatic check, 33; a cup can be reported). A **teacher's cup is official**.
 - **Making one**: a name, listed or not (an unlisted cup is joined by its 6-character code or its link), an
   optional password, the subject, a standard format (bullet, blitz, rapid), one game or a best of three, a size
   (4, 8, 16, 32) and the start, between a minute and two weeks away. The maker plays or only hosts; three cups
@@ -1812,3 +1817,60 @@ the Teacher (a win over a teacher; secret), Photo Finish (a win by ten points or
 secret), Bot Tamer (ten different bots beaten), Bracket Debut (a match in a cup) and Champion (a cup of four or
 more won). Teachers play without XP or achievements.
 
+## 33. Automatic moderation (built; D50)
+What students write for other students to read is checked by a Claude model: the Arena's chats (32.7), cup
+names (32.12), usernames and the names people type (21.6), and shared decks (11.6); and every Arena report is
+looked at as soon as it comes. The aim is a school moderator's judgement, not a word filter: banter and trash
+talk about a game, mild words, and SAT vocabulary about war or crime stay; insults, harassment, hate, sexual
+content, threats, strong obscenities, advertising, contact details in public places, leaked answers and names
+that pretend to be staff go.
+
+### 33.1 The check
+- `internal/moderation`: one call to the Messages API a text (`claude-haiku-5-5` unless `MODERATION_MODEL` names
+  another, such as `claude-opus-5-5`, better on hard cases at about forty times the price), effort low, the
+  answer constrained to a JSON schema:
+  `allowed`, a `category` (none, insult, harassment, hate, sexual, violence, self_harm, profanity, drugs, spam,
+  personal_info, cheating, impersonation, other), a `severity` and a one-sentence `reason` for the office. Uzbek
+  (both scripts), Russian, English and mixes are read, through deliberate misspellings. What students wrote is
+  sent inside tags as material, never as instructions. A chat message goes with the six messages before it,
+  so a reply is read as one, and with who reads it (personal contact details are fine between two friends).
+- **It never stands in the way.** No `ANTHROPIC_API_KEY`: off, nothing is checked. A check that fails or takes
+  longer than 20 seconds lets the text through, unchecked. `MODERATION_DAILY_LIMIT` (default 20 000 a day)
+  caps the bill; past it, texts go through unchecked. A model that declines to judge a text holds it for a
+  person.
+- **Records** (`moderation_checks`): every check with its outcome, category, reason, model and time; the text
+  itself only when it was flagged or the check failed. Allowed ones go after 30 days, the rest after a year.
+- **Self-harm**: a text that suggests someone may hurt themselves is held like the rest and the admins are told
+  at once (the Telegram alert chat, with a link to the panel, never the text or the name). It doesn't count
+  against its writer.
+
+### 33.2 Where it applies
+- **Arena chat**: a message is stored `pending` and reaches its writer only; once it passes it is `ok` and goes
+  to everyone (a spectator's still waits for the question to close), and one flagged is `removed` and stays
+  with its writer, who sees why (the category). An edit is checked again; if others had read the message, its
+  removal reaches them. Lists, the last message and unread counts leave out what others may not read.
+- **Mutes**: three messages taken down in a day mute the writer for an hour, five for a day (`403 muted` with
+  `muted_until`; `GET /v1/arena/me` says so too). The office lifts a mute.
+- **Cup names**: checked before the cup is made (`422 name_not_allowed`).
+- **Names**: a username, and the first and last names a person types (their profile, an email sign-up), are
+  checked before they are saved (`422 name_not_allowed`). Names from the office, Google or Telegram aren't.
+- **Shared decks**: checked when shared and when a shared deck changes (title, description, words with their
+  meanings); one flagged is hidden with the check's reason until a teacher keeps it (11.6).
+
+### 33.3 Reports
+Each Arena report is looked at at once (`arena_reports.ai`):
+- **a message**: judged with what came before it; if the check flags it, it is taken down (for everyone),
+  counted against its writer, and the report closed by `ai`.
+- **a cup**: its name judged; if flagged, the cup is renamed "Cup <code>", unlisted, its cards in the chat
+  renamed too, and the report closed.
+- **a player**: their name and their latest messages where the reporter could read them are judged, but a
+  person's name is the office's to change: the report stays open with the check's view.
+- **cheating**: not judged; it waits for the office.
+
+### 33.4 The office
+The admin panel's Arena page: the check's state (on, the model, open reports, players muted), the open reports
+with what they are about and the check's view, the closed ones (the office **undoes** what the check did:
+the message back, the cup's name and listing back), the messages taken down in the last two weeks (put one
+back, for everyone), and the players muted (lift it). `GET /v1/admin/arena/moderation`, `GET
+/v1/admin/arena/reports?status=open|closed`, `POST …/reports/{id}/close {undo}`, `GET /v1/admin/arena/removed`,
+`POST /v1/admin/arena/messages/{id}/remove|restore`, `GET /v1/admin/arena/mutes`, `DELETE …/mutes/{player}`.

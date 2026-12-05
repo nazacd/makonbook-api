@@ -40,6 +40,7 @@ import (
 	"github.com/nazacd/makonbook-api/internal/gamification"
 	"github.com/nazacd/makonbook-api/internal/hollihop"
 	"github.com/nazacd/makonbook-api/internal/lessons"
+	"github.com/nazacd/makonbook-api/internal/moderation"
 	"github.com/nazacd/makonbook-api/internal/parents"
 	"github.com/nazacd/makonbook-api/internal/people"
 	"github.com/nazacd/makonbook-api/internal/platform/alert"
@@ -244,6 +245,35 @@ func serve(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 	} else {
 		log.Warn("TELEGRAM_BOT_TOKEN not set: parents' reports are only in the admin panel and the log")
 	}
+	// The automatic check of what students write (spec 33).
+	if cfg.AnthropicAPIKey != "" {
+		checker := moderation.NewClaude(cfg.AnthropicAPIKey, cfg.ModerationModel)
+		mod := moderation.New(pool, checker, checker.Model(), cfg.Location, log)
+		mod.DailyLimit = cfg.ModerationDailyLimit
+		if deps.Notifier != nil {
+			mod.Alert = deps.Notifier.Notify
+		}
+		if cfg.AdminHost != "" {
+			mod.AlertLink = "https://" + cfg.AdminHost + "/arena"
+		}
+		deps.Moderation = mod
+		log.Info("moderation on", "model", checker.Model(), "daily_limit", cfg.ModerationDailyLimit)
+		// One harmless check at start, so a wrong key or model shows in the log
+		// at once rather than as texts going through unchecked.
+		go func() {
+			pctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+			defer cancel()
+			if v, err := checker.Check(pctx, moderation.Input{Kind: moderation.KindChat, Where: moderation.WhereGlobal, Text: "Good luck in the cup, everyone!"}); err != nil {
+				log.Error("moderation: the check doesn't work; texts go through unchecked until it does", "err", err)
+			} else if !v.Allowed {
+				log.Warn("moderation: the start-up check flagged a harmless text", "category", v.Category, "reason", v.Reason)
+			} else {
+				log.Info("moderation: ready")
+			}
+		}()
+	} else {
+		log.Warn("ANTHROPIC_API_KEY not set: what students write isn't checked")
+	}
 	// Accounts (spec 21): sign-up and reset by SMS code, Google sign-in.
 	switch cfg.SMSProvider {
 	case "log":
@@ -368,6 +398,12 @@ func worker(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 				log.Error("accounts: clean up", "err", err)
 			} else if n > 0 {
 				log.Info("accounts: old codes and tickets deleted", "rows", n)
+			}
+			// The automatic check's old records go too (spec 33).
+			if n, err := moderation.Prune(ctx, pool); err != nil && ctx.Err() == nil {
+				log.Error("moderation: prune", "err", err)
+			} else if n > 0 {
+				log.Info("moderation: old checks deleted", "rows", n)
 			}
 			select {
 			case <-ctx.Done():

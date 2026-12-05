@@ -187,7 +187,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
         "422":
-          description: "`invalid_username`"
+          description: "`invalid_username`; `name_not_allowed` when the automatic check (spec 33) finds it unfit to show other students"
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
@@ -333,7 +333,7 @@ paths:
           description: "`email_taken`: someone took the address meanwhile"
           content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
         "422":
-          description: "`invalid_ticket`, `weak_password`, `invalid_profile`"
+          description: "`invalid_ticket`, `weak_password`, `invalid_profile`, `name_not_allowed` (the automatic check, spec 33)"
           content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
 
   /v1/auth/phone/start:
@@ -915,7 +915,8 @@ paths:
         and every sign-in); the HolliHop sync never changes them. Teachers,
         admins and parents keep seeing the names in HolliHop. null clears one,
         back to HolliHop's — only for people in HolliHop: a registered student
-        needs both.
+        needs both. A name typed here goes through the automatic check (spec
+        33): `422 name_not_allowed` when it is unfit to show other students.
       operationId: saveProfile
       tags: [accounts]
       security: [{ bearer: [] }]
@@ -939,7 +940,7 @@ paths:
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
         "422":
-          description: "`invalid_profile`"
+          description: "`invalid_profile`, `name_not_allowed`"
           content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
 
   /v1/me:
@@ -4091,6 +4092,164 @@ paths:
           content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
         "422": { $ref: "#/components/responses/Error" }
 
+  /v1/admin/arena/moderation:
+    get:
+      summary: The automatic check's setting and what waits for the office (spec 33)
+      operationId: adminArenaModeration
+      tags: [admin]
+      security: [{ adminCookie: [] }]
+      responses:
+        "200":
+          description: The state
+          content: { application/json: { schema: { $ref: "#/components/schemas/AdminModerationState" } } }
+        "401": { $ref: "#/components/responses/Error" }
+
+  /v1/admin/arena/reports:
+    get:
+      summary: Reports from the Arena, with what they are about and what the check made of them
+      description: Open reports oldest first (at most 200), or closed ones newest first (at most 100).
+      operationId: adminArenaReports
+      tags: [admin]
+      security: [{ adminCookie: [] }]
+      parameters:
+        - { name: status, in: query, schema: { type: string, enum: [open, closed], default: open } }
+      responses:
+        "200":
+          description: The reports
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [reports]
+                properties:
+                  reports: { type: array, items: { $ref: "#/components/schemas/AdminArenaReport" } }
+        "401": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+
+  /v1/admin/arena/reports/{id}/close:
+    post:
+      summary: Close a report; with undo, first put back what the check took down
+      operationId: adminArenaCloseReport
+      tags: [admin]
+      security: [{ adminCookie: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer, format: int64 } }
+        - $ref: "#/components/parameters/AdminCSRF"
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                undo: { type: boolean, description: "Put back the message removed, or the cup's name and listing" }
+      responses:
+        "200":
+          description: The report, closed
+          content: { application/json: { schema: { $ref: "#/components/schemas/AdminArenaReport" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+
+  /v1/admin/arena/removed:
+    get:
+      summary: Chat messages taken down lately (by the check or the office), newest first
+      operationId: adminArenaRemoved
+      tags: [admin]
+      security: [{ adminCookie: [] }]
+      parameters:
+        - { name: days, in: query, schema: { type: integer, minimum: 1, maximum: 90, default: 14 } }
+      responses:
+        "200":
+          description: At most 300
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [messages]
+                properties:
+                  messages: { type: array, items: { $ref: "#/components/schemas/AdminArenaMessage" } }
+        "401": { $ref: "#/components/responses/Error" }
+
+  /v1/admin/arena/messages/{id}/remove:
+    post:
+      summary: Take a chat message down (counts against its writer)
+      operationId: adminArenaRemoveMessage
+      tags: [admin]
+      security: [{ adminCookie: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer, format: int64 } }
+        - $ref: "#/components/parameters/AdminCSRF"
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                reason: { type: string, description: For the record }
+      responses:
+        "200":
+          description: The message
+          content: { application/json: { schema: { $ref: "#/components/schemas/AdminArenaMessage" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+
+  /v1/admin/arena/messages/{id}/restore:
+    post:
+      summary: Put a message taken down back, for everyone
+      operationId: adminArenaRestoreMessage
+      tags: [admin]
+      security: [{ adminCookie: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer, format: int64 } }
+        - $ref: "#/components/parameters/AdminCSRF"
+      responses:
+        "200":
+          description: The message
+          content: { application/json: { schema: { $ref: "#/components/schemas/AdminArenaMessage" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+
+  /v1/admin/arena/mutes:
+    get:
+      summary: Players who can't write in the chats now
+      operationId: adminArenaMutes
+      tags: [admin]
+      security: [{ adminCookie: [] }]
+      responses:
+        "200":
+          description: Latest end first
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [mutes]
+                properties:
+                  mutes:
+                    type: array
+                    items:
+                      type: object
+                      required: [player, until]
+                      properties:
+                        player: { $ref: "#/components/schemas/AdminArenaPerson" }
+                        until: { type: string, format: date-time }
+        "401": { $ref: "#/components/responses/Error" }
+
+  /v1/admin/arena/mutes/{id}:
+    delete:
+      summary: Let a player write again
+      operationId: adminArenaUnmute
+      tags: [admin]
+      security: [{ adminCookie: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer, format: int64 }, description: The Arena player }
+        - $ref: "#/components/parameters/AdminCSRF"
+      responses:
+        "204": { description: Unmuted }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+
   /v1/admin/rating/settings:
     get:
       summary: The rating's rules
@@ -5755,7 +5914,14 @@ paths:
         "404": { $ref: "#/components/responses/Error" }
     post:
       summary: Write to a chat (1-500 characters; five in ten seconds at most)
-      description: Delivered as a `chat` event. In a match's chat, a spectator's message reaches the players only once the open question closes. `429 slow_down`.
+      description: |
+        Delivered as a `chat` event. With the automatic check on (spec 33),
+        the writer gets it at once with `pending` and everyone else once it
+        has passed; one it flags comes back to the writer alone with
+        `removed`. In a match's chat, a spectator's message reaches the
+        players only once the open question closes. `429 slow_down`; `403
+        muted` (with `muted_until`) for a player whose messages kept being
+        taken down.
       operationId: arenaSend
       tags: [arena]
       security: [{ bearer: [] }]
@@ -5805,6 +5971,7 @@ paths:
   /v1/arena/messages/{id}:
     patch:
       summary: Edit one's own message
+      description: Checked again like a new one (spec 33); a message taken down can't be edited. `403 muted`.
       operationId: arenaEditMessage
       tags: [arena]
       security: [{ bearer: [] }]
@@ -5865,7 +6032,9 @@ paths:
       description: |
         Players join until `starts_at` (at least a minute away, at most two
         weeks); a listed cup is announced in the global chat. `409
-        too_many_cups` when the reader has three waiting to start.
+        too_many_cups` when the reader has three waiting to start; `422
+        name_not_allowed` when the automatic check (spec 33) finds the name
+        unfit to list.
       operationId: arenaMakeCup
       tags: [arena]
       security: [{ bearer: [] }]
@@ -5989,6 +6158,12 @@ paths:
   /v1/arena/reports:
     post:
       summary: Report a message, a player or a cup to the office
+      description: |
+        With the automatic check on (spec 33), the report is looked at at
+        once: a message or a cup's name that is clearly wrong is taken down
+        (a message removed, a cup renamed "Cup <code>" and unlisted) and the
+        report closed; anything else waits for the office with the check's
+        view.
       operationId: arenaReport
       tags: [arena]
       security: [{ bearer: [] }]
@@ -8566,6 +8741,8 @@ components:
                 - not_cup_creator
                 - too_few_players
                 - too_many_cups
+                - muted
+                - name_not_allowed
             message:
               type: string
               description: Human-readable explanation; may change.
@@ -8575,6 +8752,102 @@ components:
               description: "For a rejected form (`invalid_question`): what is wrong, per field (e.g. `stem`, `choices.B`)."
             request_id:
               type: string
+
+    AdminModerationState:
+      type: object
+      required: [on, model, open_reports, muted]
+      properties:
+        on: { type: boolean, description: "The check is on (ANTHROPIC_API_KEY is set)" }
+        model: { type: string, description: The model that checks, empty when off }
+        open_reports: { type: integer }
+        muted: { type: integer, description: Players muted now }
+
+    AdminArenaPerson:
+      type: object
+      required: [player_id, name, username, kind, person_id]
+      properties:
+        player_id: { type: integer, format: int64 }
+        name: { type: string, description: Their full name }
+        username: { type: [string, "null"] }
+        kind: { type: string, enum: [student, teacher] }
+        person_id: { type: integer }
+
+    AdminArenaMessage:
+      type: object
+      required: [id, where, author, body, created_at, review, category, reason, removed_by, reviewed_at, deleted]
+      properties:
+        id: { type: integer, format: int64 }
+        where: { type: string, enum: [global, match, direct] }
+        author:
+          oneOf:
+          - { $ref: "#/components/schemas/AdminArenaPerson" }
+          - { type: "null" }
+        body: { type: string }
+        created_at: { type: string, format: date-time }
+        review: { type: string, enum: [none, pending, ok, removed] }
+        category: { type: [string, "null"] }
+        reason: { type: [string, "null"], description: "The check's reason, or the office's" }
+        removed_by: { type: [string, "null"], enum: [ai, office, null] }
+        reviewed_at: { type: [string, "null"], format: date-time }
+        deleted: { type: boolean, description: Deleted by its writer }
+
+    AdminArenaReportAI:
+      type: object
+      required: [allowed, checked, category, severity, reason, action]
+      properties:
+        allowed: { type: boolean }
+        checked: { type: boolean, description: "false: the check couldn't answer" }
+        category: { type: string }
+        severity: { type: string, enum: [none, low, medium, high] }
+        reason: { type: string }
+        action:
+          type: string
+          enum: [none, removed, renamed, already, not_judged, undone]
+          description: "What the check did: removed the message, renamed the cup, found it already taken down, left it to the office (none), or didn't judge it (cheating); undone by the office"
+        text: { type: string, description: What was judged }
+        before: { type: string, description: "A renamed cup's name before" }
+        listed: { type: boolean, description: A renamed cup was listed before }
+
+    AdminArenaReport:
+      type: object
+      required: [id, created_at, kind, target, reason, note, reporter, message, player, cup, ai, resolved_at, resolved_by]
+      properties:
+        id: { type: integer, format: int64 }
+        created_at: { type: string, format: date-time }
+        kind: { type: string, enum: [message, player, cup] }
+        target: { type: string }
+        reason: { type: string, enum: [rude, cheating, spam, name, other] }
+        note: { type: string }
+        reporter:
+          oneOf:
+          - { $ref: "#/components/schemas/AdminArenaPerson" }
+          - { type: "null" }
+        message:
+          oneOf:
+          - { $ref: "#/components/schemas/AdminArenaMessage" }
+          - { type: "null" }
+        player:
+          oneOf:
+          - { $ref: "#/components/schemas/AdminArenaPerson" }
+          - { type: "null" }
+        cup:
+          oneOf:
+          - type: object
+            required: [id, code, name, public, status]
+            properties:
+              id: { type: string, format: uuid }
+              code: { type: string }
+              name: { type: string }
+              public: { type: boolean }
+              status: { type: string }
+          - { type: "null" }
+        ai:
+          oneOf:
+          - { $ref: "#/components/schemas/AdminArenaReportAI" }
+          - { type: "null" }
+          description: "What the automatic check made of it; null while it looks, or when it is off"
+        resolved_at: { type: [string, "null"], format: date-time }
+        resolved_by: { type: [string, "null"], description: "'ai', or the admin's name" }
 
     ArenaCard:
       type: object
@@ -8676,7 +8949,7 @@ components:
 
     ArenaMe:
       type: object
-      required: [player, settings, ratings, record, queue, playing, online, live, formats, cup]
+      required: [player, settings, ratings, record, queue, playing, online, live, formats, cup, muted_until]
       properties:
         player: { $ref: "#/components/schemas/ArenaCard" }
         settings: { $ref: "#/components/schemas/ArenaSettings" }
@@ -8692,6 +8965,7 @@ components:
           - { $ref: "#/components/schemas/ArenaCupBrief" }
           - { type: "null" }
           description: A cup the reader is still in (not started, or not knocked out)
+        muted_until: { type: [string, "null"], format: date-time, description: "The reader can't write in the chats until then (spec 33)" }
 
     ArenaHello:
       type: object
@@ -9001,7 +9275,7 @@ components:
 
     ArenaMessage:
       type: object
-      required: [id, channel, player, body, data, created_at, edited_at, deleted, mine]
+      required: [id, channel, player, body, data, created_at, edited_at, deleted, mine, pending, removed]
       properties:
         id: { type: integer, format: int64 }
         channel: { type: string, description: "As the reader names it: global, dm-<their id>, match-<id>" }
@@ -9014,8 +9288,13 @@ components:
         data: { description: "A system card's content (a cup's news); null otherwise" }
         created_at: { type: string, format: date-time }
         edited_at: { type: [string, "null"], format: date-time }
-        deleted: { type: boolean }
+        deleted: { type: boolean, description: "Deleted by its writer, or taken down (for everyone but its writer)" }
         mine: { type: boolean }
+        pending: { type: boolean, description: "The reader's own message, still being checked: nobody else sees it yet (spec 33)" }
+        removed:
+          type: [string, "null"]
+          enum: [none, insult, harassment, hate, sexual, violence, self_harm, profanity, drugs, spam, personal_info, cheating, impersonation, other, null]
+          description: The reader's own message taken down, and the check's category; others no longer see it
 
     ArenaChatEntry:
       type: object

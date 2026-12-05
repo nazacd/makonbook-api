@@ -39,7 +39,16 @@ type Message struct {
 	EditedAt  *time.Time      `json:"edited_at"`
 	Deleted   bool            `json:"deleted"`
 	Mine      bool            `json:"mine"`
+	// Pending: the reader's own message, still being checked; nobody else
+	// sees it until it passes (spec 33).
+	Pending bool `json:"pending"`
+	// Removed: the reader's own message taken down, and why (a category of
+	// the check); others no longer see it.
+	Removed *string `json:"removed"`
 }
+
+// visible says whether others may read a message.
+func visible(m arenadb.ArenaMessage) bool { return m.Review == "none" || m.Review == "ok" }
 
 // channel is a channel as stored, and what it is.
 type channel struct {
@@ -131,6 +140,19 @@ func (e *Engine) messageOut(ctx context.Context, m arenadb.ArenaMessage, c chann
 		}
 	}
 	out := Message{ID: m.ID, Channel: c.nameFor(reader), Body: m.Body, CreatedAt: m.CreatedAt.Time, Deleted: m.DeletedAt.Valid, Mine: m.PlayerID.Valid && m.PlayerID.Int64 == reader}
+	switch {
+	case visible(m):
+	case !out.Mine:
+		out.Deleted = true // gone for everyone but its writer
+	case m.Review == "pending":
+		out.Pending = true
+	default:
+		why := m.ReviewCategory.String
+		if why == "" {
+			why = "other"
+		}
+		out.Removed = &why
+	}
 	if m.PlayerID.Valid {
 		out.Player = cards[m.PlayerID.Int64]
 	}
@@ -157,7 +179,7 @@ func (e *Engine) Messages(ctx context.Context, reader int64, name string, before
 	if before <= 0 {
 		before = 1 << 62
 	}
-	rows, err := arenadb.New(e.pool).Messages(ctx, arenadb.MessagesParams{Channel: c.key, Before: before, Lim: chatPage})
+	rows, err := arenadb.New(e.pool).Messages(ctx, arenadb.MessagesParams{Channel: c.key, Before: before, Reader: reader, Lim: chatPage})
 	if err != nil {
 		return nil, err
 	}
@@ -190,7 +212,8 @@ func (e *Engine) Messages(ctx context.Context, reader int64, name string, before
 	return out, nil
 }
 
-// Send writes a message and delivers it.
+// Send writes a message and delivers it; with the check on, its writer sees
+// it at once and everyone else once it has passed (spec 33).
 func (e *Engine) Send(ctx context.Context, sender int64, name, body string) (Message, error) {
 	body = strings.TrimSpace(body)
 	if body == "" || len([]rune(body)) > 500 {
@@ -198,6 +221,9 @@ func (e *Engine) Send(ctx context.Context, sender int64, name, body string) (Mes
 	}
 	c, err := e.resolve(ctx, sender, name)
 	if err != nil {
+		return Message{}, err
+	}
+	if err := e.notMuted(ctx, sender); err != nil {
 		return Message{}, err
 	}
 	q := arenadb.New(e.pool)
@@ -208,14 +234,24 @@ func (e *Engine) Send(ctx context.Context, sender int64, name, body string) (Mes
 	if n >= paceCount {
 		return Message{}, ErrTooFast
 	}
-	row, err := q.InsertMessage(ctx, arenadb.InsertMessageParams{Channel: c.key, PlayerID: int8Of(sender), Body: body})
+	row, err := q.InsertMessage(ctx, arenadb.InsertMessageParams{Channel: c.key, PlayerID: int8Of(sender), Body: body, Review: e.newReview()})
 	if err != nil {
 		return Message{}, err
 	}
 	if err := e.deliver(ctx, row, c); err != nil {
 		return Message{}, err
 	}
+	e.checkLater(row, c, false)
 	return e.messageOut(ctx, row, c, sender, nil)
+}
+
+// newReview is a new or edited message's state: pending while the check is
+// on, none when it is off.
+func (e *Engine) newReview() string {
+	if e.mod.On() {
+		return "pending"
+	}
+	return "none"
 }
 
 // SystemMessage writes a card (no player) to the global chat: a cup's news.
@@ -224,7 +260,7 @@ func (e *Engine) SystemMessage(ctx context.Context, data any) error {
 	if err != nil {
 		return err
 	}
-	row, err := arenadb.New(e.pool).InsertMessage(ctx, arenadb.InsertMessageParams{Channel: "global", Data: b})
+	row, err := arenadb.New(e.pool).InsertMessage(ctx, arenadb.InsertMessageParams{Channel: "global", Data: b, Review: "none"})
 	if err != nil {
 		return err
 	}
@@ -232,8 +268,24 @@ func (e *Engine) SystemMessage(ctx context.Context, data any) error {
 }
 
 // deliver sends a message (new, edited or deleted) to whoever reads its
-// channel now, except those between whom and the sender there is a block.
+// channel now, except those between whom and the sender there is a block. A
+// message others may not read (still checked, or taken down before they saw
+// it) goes to its writer alone.
 func (e *Engine) deliver(ctx context.Context, row arenadb.ArenaMessage, c channel) error {
+	if !visible(row) && row.PlayerID.Valid {
+		m, err := e.messageOut(ctx, row, c, row.PlayerID.Int64, nil)
+		if err != nil {
+			return err
+		}
+		e.toPlayer(row.PlayerID.Int64, event("chat", m))
+		return nil
+	}
+	return e.deliverAll(ctx, row, c)
+}
+
+// deliverAll sends a message to everyone who reads its channel now (a
+// message taken down after others saw it reaches them as deleted).
+func (e *Engine) deliverAll(ctx context.Context, row arenadb.ArenaMessage, c channel) error {
 	blocked := map[int64]bool{}
 	cards := map[int64]*Card{}
 	if row.PlayerID.Valid {
@@ -355,13 +407,17 @@ func (l *live) flushHeld() {
 	}()
 }
 
-// Edit changes the sender's own message.
+// Edit changes the sender's own message (one taken down can't be); with the
+// check on, the new text reaches others once it has passed.
 func (e *Engine) Edit(ctx context.Context, player, id int64, body string) (Message, error) {
 	body = strings.TrimSpace(body)
 	if body == "" || len([]rune(body)) > 500 {
 		return Message{}, &InvalidError{"a message of 1 to 500 characters"}
 	}
-	row, err := arenadb.New(e.pool).EditMessage(ctx, arenadb.EditMessageParams{ID: id, PlayerID: int8Of(player), Body: body})
+	if err := e.notMuted(ctx, player); err != nil {
+		return Message{}, err
+	}
+	row, err := arenadb.New(e.pool).EditMessage(ctx, arenadb.EditMessageParams{ID: id, PlayerID: int8Of(player), Body: body, Review: e.newReview()})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Message{}, ErrNotFound
 	}
@@ -372,6 +428,7 @@ func (e *Engine) Edit(ctx context.Context, player, id int64, body string) (Messa
 	if err := e.deliver(ctx, row, c); err != nil {
 		return Message{}, err
 	}
+	e.checkLater(row, c, row.Review == "pending")
 	return e.messageOut(ctx, row, c, player, nil)
 }
 
@@ -431,7 +488,7 @@ func (e *Engine) Chats(ctx context.Context, reader int64) ([]ChatEntry, error) {
 		un[u.Channel] = int(u.N)
 	}
 	last := map[string]arenadb.DirectChannelsRow{}
-	rows, err := q.DirectChannels(ctx, strconv.FormatInt(reader, 10))
+	rows, err := q.DirectChannels(ctx, arenadb.DirectChannelsParams{Who: strconv.FormatInt(reader, 10), WhoID: reader})
 	if err != nil {
 		return nil, err
 	}

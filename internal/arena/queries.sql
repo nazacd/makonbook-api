@@ -255,22 +255,91 @@ LIMIT 20;
 -- Chat (32.7) ----------------------------------------------------------------
 
 -- name: InsertMessage :one
-INSERT INTO arena_messages (channel, player_id, body, data) VALUES (@channel, @player_id, @body, @data)
+INSERT INTO arena_messages (channel, player_id, body, data, review) VALUES (@channel, @player_id, @body, @data, @review)
 RETURNING *;
 
--- A channel's messages before an id, newest first.
+-- A channel's messages before an id, newest first: what others may read
+-- (none, ok), and the reader's own still being checked or taken down.
 -- name: Messages :many
 SELECT * FROM arena_messages
 WHERE channel = @channel AND id < @before AND deleted_at IS NULL
+  AND (review IN ('none', 'ok') OR player_id = @reader::bigint)
 ORDER BY id DESC
+LIMIT @lim;
+
+-- The messages before one that others could read, newest first (what a
+-- message replies to, for the check).
+-- name: MessagesBefore :many
+SELECT player_id, body FROM arena_messages
+WHERE channel = @channel AND id < @before AND deleted_at IS NULL AND player_id IS NOT NULL
+  AND review IN ('none', 'ok')
+ORDER BY id DESC
+LIMIT @lim;
+
+-- A player's latest messages others could read, newest first, in the chats
+-- another player could see: the global one, matches, and their direct one.
+-- name: RecentByPlayer :many
+SELECT channel, body FROM arena_messages
+WHERE player_id = @player_id AND deleted_at IS NULL AND review IN ('none', 'ok')
+  AND (channel = 'global' OR channel LIKE 'match:%' OR channel = @direct::text)
+ORDER BY id DESC
+LIMIT @lim;
+
+-- The check's answer on a message still being checked, if its text is
+-- still the one checked.
+-- name: SetReview :one
+UPDATE arena_messages
+SET review = @review, review_category = sqlc.narg('category'), review_reason = sqlc.narg('reason'),
+    removed_by = sqlc.narg('removed_by'), reviewed_at = now()
+WHERE id = @id AND body = @body AND review = 'pending' AND deleted_at IS NULL
+RETURNING *;
+
+-- Takes a message down (after a report, or by the office).
+-- name: RemoveMessage :one
+UPDATE arena_messages
+SET review = 'removed', review_category = @category, review_reason = @reason, removed_by = @removed_by, reviewed_at = now()
+WHERE id = @id AND player_id IS NOT NULL AND review <> 'removed' AND deleted_at IS NULL
+RETURNING *;
+
+-- Puts a message taken down back (the office).
+-- name: RestoreMessage :one
+UPDATE arena_messages
+SET review = 'ok', review_category = NULL, review_reason = NULL, removed_by = NULL, reviewed_at = now()
+WHERE id = @id AND review = 'removed' AND deleted_at IS NULL
+RETURNING *;
+
+-- How many of a player's messages were taken down since a moment (a
+-- message about self-harm doesn't count against them).
+-- name: RemovedSince :one
+SELECT count(*)::int FROM arena_messages
+WHERE player_id = @player_id AND review = 'removed' AND reviewed_at > @since
+  AND review_category IS DISTINCT FROM 'self_harm';
+
+-- name: MutePlayer :exec
+UPDATE arena_players SET muted_until = greatest(coalesce(muted_until, @until::timestamptz), @until::timestamptz)
+WHERE id = @id;
+
+-- name: UnmutePlayer :exec
+UPDATE arena_players SET muted_until = NULL WHERE id = @id;
+
+-- name: MutedPlayers :many
+SELECT id, muted_until FROM arena_players WHERE muted_until > now() ORDER BY muted_until DESC;
+
+-- Messages taken down since a moment, newest first (the office's list).
+-- name: RemovedMessages :many
+SELECT * FROM arena_messages
+WHERE review = 'removed' AND reviewed_at > @since
+ORDER BY reviewed_at DESC
 LIMIT @lim;
 
 -- name: GetMessage :one
 SELECT * FROM arena_messages WHERE id = @id;
 
+-- An edited message is checked again (review pending) when the check is on.
 -- name: EditMessage :one
-UPDATE arena_messages SET body = @body, edited_at = now()
-WHERE id = @id AND player_id = @player_id AND deleted_at IS NULL
+UPDATE arena_messages
+SET body = @body, edited_at = now(), review = @review, review_category = NULL, review_reason = NULL, removed_by = NULL
+WHERE id = @id AND player_id = @player_id AND deleted_at IS NULL AND review <> 'removed'
 RETURNING *;
 
 -- name: DeleteMessage :one
@@ -287,12 +356,14 @@ SELECT count(*)::int FROM arena_messages WHERE player_id = @player_id AND create
 SELECT DISTINCT ON (channel) channel, id, player_id, body, created_at
 FROM arena_messages
 WHERE (channel LIKE 'dm:' || @who::text || ':%' OR channel LIKE 'dm:%:' || @who::text)
-  AND deleted_at IS NULL
+  AND deleted_at IS NULL AND (review IN ('none', 'ok') OR (review = 'pending' AND player_id = @who_id::bigint))
 ORDER BY channel, id DESC;
 
--- The latest message of a channel.
+-- The latest message of a channel that everyone may read.
 -- name: LastMessage :one
-SELECT * FROM arena_messages WHERE channel = @channel AND deleted_at IS NULL ORDER BY id DESC LIMIT 1;
+SELECT * FROM arena_messages
+WHERE channel = @channel AND deleted_at IS NULL AND review IN ('none', 'ok')
+ORDER BY id DESC LIMIT 1;
 
 -- Messages from others the player hasn't read, per channel.
 -- name: Unread :many
@@ -300,7 +371,7 @@ SELECT m.channel, count(*)::int AS n
 FROM arena_messages m
 LEFT JOIN arena_reads r ON r.player_id = @player_id AND r.channel = m.channel
 WHERE m.channel = ANY (@channels::text[]) AND m.id > coalesce(r.last_id, 0)
-  AND m.player_id IS DISTINCT FROM @player_id AND m.deleted_at IS NULL
+  AND m.player_id IS DISTINCT FROM @player_id AND m.deleted_at IS NULL AND m.review IN ('none', 'ok')
 GROUP BY m.channel;
 
 -- name: MarkRead :exec
@@ -310,6 +381,43 @@ ON CONFLICT (player_id, channel) DO UPDATE SET last_id = greatest(arena_reads.la
 -- name: InsertReport :one
 INSERT INTO arena_reports (reporter, kind, target, reason, note) VALUES (@reporter, @kind, @target, @reason, @note)
 RETURNING id;
+
+-- What the check made of a report; resolved_by 'ai' closes it.
+-- name: SetReportAI :exec
+UPDATE arena_reports
+SET ai = @ai,
+    resolved_by = coalesce(sqlc.narg('resolved_by'), resolved_by),
+    resolved_at = CASE WHEN sqlc.narg('resolved_by')::text IS NOT NULL THEN now() ELSE resolved_at END
+WHERE id = @id;
+
+-- name: GetReport :one
+SELECT * FROM arena_reports WHERE id = @id;
+
+-- Reports for the office: the open ones oldest first, or the closed ones
+-- newest first.
+-- name: OpenReports :many
+SELECT * FROM arena_reports WHERE resolved_at IS NULL ORDER BY created_at LIMIT @lim;
+
+-- name: ClosedReports :many
+SELECT * FROM arena_reports WHERE resolved_at IS NOT NULL ORDER BY resolved_at DESC LIMIT @lim;
+
+-- name: CountOpenReports :one
+SELECT count(*)::int FROM arena_reports WHERE resolved_at IS NULL;
+
+-- name: CloseReport :one
+UPDATE arena_reports SET resolved_at = now(), resolved_by = @resolved_by, ai = coalesce(sqlc.narg('ai'), ai)
+WHERE id = @id
+RETURNING *;
+
+-- A cup's name changed (a reported name taken down), with the cards about
+-- it in the global chat.
+-- name: RenameCup :one
+UPDATE arena_cups SET name = @name, public = @public WHERE id = @id
+RETURNING *;
+
+-- name: RenameCupCards :exec
+UPDATE arena_messages SET data = jsonb_set(data, '{title}', to_jsonb(@title::text))
+WHERE player_id IS NULL AND data->>'link' = @link::text;
 
 -- Cups (spec 32.12) -----------------------------------------------------------
 

@@ -605,7 +605,8 @@ export interface paths {
          *     and every sign-in); the HolliHop sync never changes them. Teachers,
          *     admins and parents keep seeing the names in HolliHop. null clears one,
          *     back to HolliHop's — only for people in HolliHop: a registered student
-         *     needs both.
+         *     needs both. A name typed here goes through the automatic check (spec
+         *     33): `422 name_not_allowed` when it is unfit to show other students.
          */
         put: operations["saveProfile"];
         post?: never;
@@ -2889,6 +2890,145 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/admin/arena/moderation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The automatic check's setting and what waits for the office (spec 33) */
+        get: operations["adminArenaModeration"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/arena/reports": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Reports from the Arena, with what they are about and what the check made of them
+         * @description Open reports oldest first (at most 200), or closed ones newest first (at most 100).
+         */
+        get: operations["adminArenaReports"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/arena/reports/{id}/close": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Close a report; with undo, first put back what the check took down */
+        post: operations["adminArenaCloseReport"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/arena/removed": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Chat messages taken down lately (by the check or the office), newest first */
+        get: operations["adminArenaRemoved"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/arena/messages/{id}/remove": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Take a chat message down (counts against its writer) */
+        post: operations["adminArenaRemoveMessage"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/arena/messages/{id}/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Put a message taken down back, for everyone */
+        post: operations["adminArenaRestoreMessage"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/arena/mutes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Players who can't write in the chats now */
+        get: operations["adminArenaMutes"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/arena/mutes/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Let a player write again */
+        delete: operations["adminArenaUnmute"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/admin/rating/settings": {
         parameters: {
             query?: never;
@@ -4158,7 +4298,13 @@ export interface paths {
         put?: never;
         /**
          * Write to a chat (1-500 characters; five in ten seconds at most)
-         * @description Delivered as a `chat` event. In a match's chat, a spectator's message reaches the players only once the open question closes. `429 slow_down`.
+         * @description Delivered as a `chat` event. With the automatic check on (spec 33),
+         *     the writer gets it at once with `pending` and everyone else once it
+         *     has passed; one it flags comes back to the writer alone with
+         *     `removed`. In a match's chat, a spectator's message reaches the
+         *     players only once the open question closes. `429 slow_down`; `403
+         *     muted` (with `muted_until`) for a player whose messages kept being
+         *     taken down.
          */
         post: operations["arenaSend"];
         delete?: never;
@@ -4198,7 +4344,10 @@ export interface paths {
         delete: operations["arenaDeleteMessage"];
         options?: never;
         head?: never;
-        /** Edit one's own message */
+        /**
+         * Edit one's own message
+         * @description Checked again like a new one (spec 33); a message taken down can't be edited. `403 muted`.
+         */
         patch: operations["arenaEditMessage"];
         trace?: never;
     };
@@ -4221,7 +4370,9 @@ export interface paths {
          * Make a cup (a teacher's is official)
          * @description Players join until `starts_at` (at least a minute away, at most two
          *     weeks); a listed cup is announced in the global chat. `409
-         *     too_many_cups` when the reader has three waiting to start.
+         *     too_many_cups` when the reader has three waiting to start; `422
+         *     name_not_allowed` when the automatic check (spec 33) finds the name
+         *     unfit to list.
          */
         post: operations["arenaMakeCup"];
         delete?: never;
@@ -4318,7 +4469,14 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Report a message, a player or a cup to the office */
+        /**
+         * Report a message, a player or a cup to the office
+         * @description With the automatic check on (spec 33), the report is looked at at
+         *     once: a message or a cup's name that is clearly wrong is taken down
+         *     (a message removed, a cup renamed "Cup <code>" and unlisted) and the
+         *     report closed; anything else waits for the office with the check's
+         *     view.
+         */
         post: operations["arenaReport"];
         delete?: never;
         options?: never;
@@ -6687,7 +6845,7 @@ export interface components {
                  * @description Stable machine-readable code.
                  * @enum {string}
                  */
-                code: "not_found" | "internal" | "unavailable" | "bad_request" | "unauthorized" | "forbidden" | "rate_limited" | "invalid_credentials" | "account_locked" | "password_change_required" | "wrong_password" | "weak_password" | "invalid_username" | "username_taken" | "attendance_disabled" | "too_early" | "lesson_over" | "session_closed" | "invalid_code" | "code_expired" | "not_in_roster" | "device_already_used" | "marked_absent" | "edit_window_closed" | "not_admin" | "set_by_admin" | "super_admin_protected" | "fired" | "version_conflict" | "invalid_question" | "invalid_attempt" | "attempt_id_taken" | "invalid_reviews" | "invalid_parent_code" | "invalid_report" | "test_not_found" | "invalid_parked" | "report_id_taken" | "invalid_goals" | "sms_unavailable" | "invalid_phone" | "too_many_tries" | "invalid_ticket" | "invalid_profile" | "no_account" | "google_taken" | "invalid_email" | "email_taken" | "email_unavailable" | "telegram_unavailable" | "telegram_no_phone" | "phone_already_set" | "phone_required" | "photo_too_large" | "invalid_photo" | "google_unavailable" | "apple_unavailable" | "school_account" | "enrolled_only" | "invalid_onboarding" | "not_needed" | "lesson_locked" | "no_questions" | "finished" | "invalid_answers" | "invalid_assessment" | "invalid_assignment" | "assignment_closed" | "not_open" | "not_an_assessment" | "has_work" | "invalid_page" | "invalid_games" | "invalid_deck" | "too_many_decks" | "deck_too_small" | "own_deck" | "invalid_practice" | "practice_open" | "already_checked" | "not_mergeable" | "competition_locked" | "invalid_competition" | "time_up" | "already_attempted" | "not_live" | "not_checkable" | "in_match" | "invalid_arena" | "not_your_match" | "match_over" | "question_closed" | "already_answered" | "invalid_choice" | "match_not_over" | "blocked" | "not_friends" | "not_accepting" | "no_room" | "slow_down" | "yourself" | "no_cup" | "cup_full" | "cup_started" | "wrong_password" | "not_cup_creator" | "too_few_players" | "too_many_cups";
+                code: "not_found" | "internal" | "unavailable" | "bad_request" | "unauthorized" | "forbidden" | "rate_limited" | "invalid_credentials" | "account_locked" | "password_change_required" | "wrong_password" | "weak_password" | "invalid_username" | "username_taken" | "attendance_disabled" | "too_early" | "lesson_over" | "session_closed" | "invalid_code" | "code_expired" | "not_in_roster" | "device_already_used" | "marked_absent" | "edit_window_closed" | "not_admin" | "set_by_admin" | "super_admin_protected" | "fired" | "version_conflict" | "invalid_question" | "invalid_attempt" | "attempt_id_taken" | "invalid_reviews" | "invalid_parent_code" | "invalid_report" | "test_not_found" | "invalid_parked" | "report_id_taken" | "invalid_goals" | "sms_unavailable" | "invalid_phone" | "too_many_tries" | "invalid_ticket" | "invalid_profile" | "no_account" | "google_taken" | "invalid_email" | "email_taken" | "email_unavailable" | "telegram_unavailable" | "telegram_no_phone" | "phone_already_set" | "phone_required" | "photo_too_large" | "invalid_photo" | "google_unavailable" | "apple_unavailable" | "school_account" | "enrolled_only" | "invalid_onboarding" | "not_needed" | "lesson_locked" | "no_questions" | "finished" | "invalid_answers" | "invalid_assessment" | "invalid_assignment" | "assignment_closed" | "not_open" | "not_an_assessment" | "has_work" | "invalid_page" | "invalid_games" | "invalid_deck" | "too_many_decks" | "deck_too_small" | "own_deck" | "invalid_practice" | "practice_open" | "already_checked" | "not_mergeable" | "competition_locked" | "invalid_competition" | "time_up" | "already_attempted" | "not_live" | "not_checkable" | "in_match" | "invalid_arena" | "not_your_match" | "match_over" | "question_closed" | "already_answered" | "invalid_choice" | "match_not_over" | "blocked" | "not_friends" | "not_accepting" | "no_room" | "slow_down" | "yourself" | "no_cup" | "cup_full" | "cup_started" | "wrong_password" | "not_cup_creator" | "too_few_players" | "too_many_cups" | "muted" | "name_not_allowed";
                 /** @description Human-readable explanation; may change. */
                 message: string;
                 /** @description For a rejected form (`invalid_question`): what is wrong, per field (e.g. `stem`, `choices.B`). */
@@ -6696,6 +6854,95 @@ export interface components {
                 };
                 request_id?: string;
             };
+        };
+        AdminModerationState: {
+            /** @description The check is on (ANTHROPIC_API_KEY is set) */
+            on: boolean;
+            /** @description The model that checks */
+            model: string;
+            open_reports: number;
+            /** @description Players muted now */
+            muted: number;
+        };
+        AdminArenaPerson: {
+            /** Format: int64 */
+            player_id: number;
+            /** @description Their full name */
+            name: string;
+            username: string | null;
+            /** @enum {string} */
+            kind: "student" | "teacher";
+            person_id: number;
+        };
+        AdminArenaMessage: {
+            /** Format: int64 */
+            id: number;
+            /** @enum {string} */
+            where: "global" | "match" | "direct";
+            author: components["schemas"]["AdminArenaPerson"] | null;
+            body: string;
+            /** Format: date-time */
+            created_at: string;
+            /** @enum {string} */
+            review: "none" | "pending" | "ok" | "removed";
+            category: string | null;
+            /** @description The check's reason, or the office's */
+            reason: string | null;
+            /** @enum {string|null} */
+            removed_by: "ai" | "office" | null;
+            /** Format: date-time */
+            reviewed_at: string | null;
+            /** @description Deleted by its writer */
+            deleted: boolean;
+        };
+        AdminArenaReportAI: {
+            allowed: boolean;
+            /** @description false: the check couldn't answer */
+            checked: boolean;
+            category: string;
+            /** @enum {string} */
+            severity: "none" | "low" | "medium" | "high";
+            reason: string;
+            /**
+             * @description What the check did: removed the message, renamed the cup, found it already taken down, left it to the office (none), or didn't judge it (cheating); undone by the office
+             * @enum {string}
+             */
+            action: "none" | "removed" | "renamed" | "already" | "not_judged" | "undone";
+            /** @description What was judged */
+            text?: string;
+            /** @description A renamed cup's name before */
+            before?: string;
+            /** @description A renamed cup was listed before */
+            listed?: boolean;
+        };
+        AdminArenaReport: {
+            /** Format: int64 */
+            id: number;
+            /** Format: date-time */
+            created_at: string;
+            /** @enum {string} */
+            kind: "message" | "player" | "cup";
+            target: string;
+            /** @enum {string} */
+            reason: "rude" | "cheating" | "spam" | "name" | "other";
+            note: string;
+            reporter: components["schemas"]["AdminArenaPerson"] | null;
+            message: components["schemas"]["AdminArenaMessage"] | null;
+            player: components["schemas"]["AdminArenaPerson"] | null;
+            cup: {
+                /** Format: uuid */
+                id: string;
+                code: string;
+                name: string;
+                public: boolean;
+                status: string;
+            } | null;
+            /** @description What the automatic check made of it; null while it looks, or when it is off */
+            ai: components["schemas"]["AdminArenaReportAI"] | null;
+            /** Format: date-time */
+            resolved_at: string | null;
+            /** @description 'ai', or the admin's name */
+            resolved_by: string | null;
         };
         /** @description A player as others see them (spec 32.2) */
         ArenaCard: {
@@ -6817,6 +7064,11 @@ export interface components {
             formats: components["schemas"]["ArenaFormat"][];
             /** @description A cup the reader is still in (not started, or not knocked out) */
             cup: components["schemas"]["ArenaCupBrief"] | null;
+            /**
+             * Format: date-time
+             * @description The reader can't write in the chats until then (spec 33)
+             */
+            muted_until: string | null;
         };
         ArenaHello: {
             /** Format: date-time */
@@ -7122,8 +7374,16 @@ export interface components {
             created_at: string;
             /** Format: date-time */
             edited_at: string | null;
+            /** @description Deleted by its writer, or taken down (for everyone but its writer) */
             deleted: boolean;
             mine: boolean;
+            /** @description The reader's own message, still being checked: nobody else sees it yet (spec 33) */
+            pending: boolean;
+            /**
+             * @description The reader's own message taken down, and the check's category; others no longer see it
+             * @enum {string|null}
+             */
+            removed: "none" | "insult" | "harassment" | "hate" | "sexual" | "violence" | "self_harm" | "profanity" | "drugs" | "spam" | "personal_info" | "cheating" | "impersonation" | "other" | null;
         };
         ArenaChatEntry: {
             channel: string;
@@ -7555,7 +7815,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description `invalid_username` */
+            /** @description `invalid_username`; `name_not_allowed` when the automatic check (spec 33) finds it unfit to show other students */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -7766,7 +8026,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description `invalid_ticket`, `weak_password`, `invalid_profile` */
+            /** @description `invalid_ticket`, `weak_password`, `invalid_profile`, `name_not_allowed` (the automatic check, spec 33) */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -8589,7 +8849,7 @@ export interface operations {
             400: components["responses"]["Error"];
             401: components["responses"]["Error"];
             403: components["responses"]["Error"];
-            /** @description `invalid_profile` */
+            /** @description `invalid_profile`, `name_not_allowed` */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -13095,6 +13355,229 @@ export interface operations {
                 };
             };
             422: components["responses"]["Error"];
+        };
+    };
+    adminArenaModeration: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The state */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminModerationState"];
+                };
+            };
+            401: components["responses"]["Error"];
+        };
+    };
+    adminArenaReports: {
+        parameters: {
+            query?: {
+                status?: "open" | "closed";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The reports */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        reports: components["schemas"]["AdminArenaReport"][];
+                    };
+                };
+            };
+            401: components["responses"]["Error"];
+            422: components["responses"]["Error"];
+        };
+    };
+    adminArenaCloseReport: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Any value. Proves the request comes from the admin panel's own page. */
+                "X-MakonBook-Admin": components["parameters"]["AdminCSRF"];
+            };
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": {
+                    /** @description Put back the message removed, or the cup's name and listing */
+                    undo?: boolean;
+                };
+            };
+        };
+        responses: {
+            /** @description The report, closed */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminArenaReport"];
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    adminArenaRemoved: {
+        parameters: {
+            query?: {
+                days?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description At most 300 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        messages: components["schemas"]["AdminArenaMessage"][];
+                    };
+                };
+            };
+            401: components["responses"]["Error"];
+        };
+    };
+    adminArenaRemoveMessage: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Any value. Proves the request comes from the admin panel's own page. */
+                "X-MakonBook-Admin": components["parameters"]["AdminCSRF"];
+            };
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": {
+                    /** @description For the record */
+                    reason?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description The message */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminArenaMessage"];
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    adminArenaRestoreMessage: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Any value. Proves the request comes from the admin panel's own page. */
+                "X-MakonBook-Admin": components["parameters"]["AdminCSRF"];
+            };
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The message */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminArenaMessage"];
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    adminArenaMutes: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Latest end first */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        mutes: {
+                            player: components["schemas"]["AdminArenaPerson"];
+                            /** Format: date-time */
+                            until: string;
+                        }[];
+                    };
+                };
+            };
+            401: components["responses"]["Error"];
+        };
+    };
+    adminArenaUnmute: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Any value. Proves the request comes from the admin panel's own page. */
+                "X-MakonBook-Admin": components["parameters"]["AdminCSRF"];
+            };
+            path: {
+                /** @description The Arena player */
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Unmuted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
         };
     };
     adminRatingSettings: {

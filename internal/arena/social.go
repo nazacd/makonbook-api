@@ -346,8 +346,12 @@ func (e *Engine) Report(ctx context.Context, reporter int64, in ReportInput) err
 	if len([]rune(in.Note)) > 500 {
 		return &InvalidError{"a note of at most 500 characters"}
 	}
-	_, err := arenadb.New(e.pool).InsertReport(ctx, arenadb.InsertReportParams{
+	id, err := arenadb.New(e.pool).InsertReport(ctx, arenadb.InsertReportParams{
 		Reporter: int8Of(reporter), Kind: in.Kind, Target: in.Target, Reason: in.Reason, Note: in.Note,
 	})
-	return err
+	if err != nil {
+		return err
+	}
+	e.triage(id, reporter, in)
+	return nil
 }

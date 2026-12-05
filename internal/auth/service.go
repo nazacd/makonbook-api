@@ -20,6 +20,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/nazacd/makonbook-api/internal/auth/authdb"
+	"github.com/nazacd/makonbook-api/internal/moderation"
 	"github.com/nazacd/makonbook-api/internal/people"
 	"github.com/nazacd/makonbook-api/internal/platform/mail"
 	"github.com/nazacd/makonbook-api/internal/platform/ratelimit"
@@ -38,6 +39,9 @@ var (
 	ErrUnauthenticated    = errors.New("not logged in")
 	ErrWrongPassword      = errors.New("current password is wrong")
 	ErrUsernameTaken      = errors.New("username is taken")
+	// ErrNameNotAllowed: the automatic check (spec 33) found a name or
+	// username unfit to show other students.
+	ErrNameNotAllowed = errors.New("that name can't be used; choose another")
 )
 
 // LockedError means the account is temporarily locked after repeated
@@ -107,6 +111,24 @@ type Service struct {
 	// onboarded says whether a registered student has done onboarding
 	// (roadmaps, spec 22); nil: none has.
 	onboarded func(ctx context.Context, student int32) (bool, error)
+
+	// mod checks the names people type (spec 33); nil: not checked.
+	mod *moderation.Service
+}
+
+// WithModeration checks usernames and the names people type themselves.
+func (s *Service) WithModeration(m *moderation.Service) *Service {
+	s.mod = m
+	return s
+}
+
+// checkName asks the automatic check about a name someone typed.
+func (s *Service) checkName(ctx context.Context, kind string, id int32, label, value string) error {
+	v := s.mod.Check(ctx, moderation.Input{Kind: moderation.KindName, Text: label + ": " + value, Subject: label, PersonKind: kind, PersonID: id})
+	if !v.Allowed {
+		return ErrNameNotAllowed
+	}
+	return nil
 }
 
 func NewService(db DB, p People, h *Hasher) *Service {
@@ -372,6 +394,9 @@ func (s *Service) SetUsername(ctx context.Context, pr Principal, username string
 	u, err := normalizeUsername(username)
 	if err != nil {
 		return "", &ValidationError{Field: "username", Err: err}
+	}
+	if err := s.checkName(ctx, pr.Kind, pr.ID, "username", u); err != nil {
+		return "", err
 	}
 	err = s.q.SetUsername(ctx, authdb.SetUsernameParams{PersonKind: pr.Kind, PersonID: pr.ID, Username: pgtype.Text{String: u, Valid: true}})
 	var pgErr *pgconn.PgError

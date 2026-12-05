@@ -806,3 +806,106 @@ export function useActivityReport() {
     refetchInterval: 60_000,
   });
 }
+
+// ---- The Arena's moderation (spec 33) ----
+
+export type ArenaReport = Schemas["AdminArenaReport"];
+export type ArenaRemoved = Schemas["AdminArenaMessage"];
+
+export function useArenaModeration() {
+  return useQuery({
+    queryKey: ["arena-moderation"],
+    queryFn: () => call(api.GET("/v1/admin/arena/moderation")),
+    refetchInterval: 60_000,
+  });
+}
+
+export function useArenaReports(status: "open" | "closed") {
+  return useQuery({
+    queryKey: ["arena-reports", status],
+    queryFn: async () =>
+      (
+        await call(
+          api.GET("/v1/admin/arena/reports", {
+            params: { query: { status } },
+          }),
+        )
+      ).reports,
+    refetchInterval: 60_000,
+  });
+}
+
+export function useArenaRemoved() {
+  return useQuery({
+    queryKey: ["arena-removed"],
+    queryFn: async () =>
+      (await call(api.GET("/v1/admin/arena/removed"))).messages,
+    refetchInterval: 60_000,
+  });
+}
+
+export function useArenaMutes() {
+  return useQuery({
+    queryKey: ["arena-mutes"],
+    queryFn: async () => (await call(api.GET("/v1/admin/arena/mutes"))).mutes,
+    refetchInterval: 60_000,
+  });
+}
+
+/** After any change, everything on the page is read again. */
+function useArenaRefresh() {
+  const qc = useQueryClient();
+  return () =>
+    Promise.all(
+      ["arena-moderation", "arena-reports", "arena-removed", "arena-mutes"].map(
+        (k) => qc.invalidateQueries({ queryKey: [k] }),
+      ),
+    );
+}
+
+export function useCloseArenaReport() {
+  const refresh = useArenaRefresh();
+  return useMutation({
+    mutationFn: ({ id, undo }: { id: number; undo: boolean }) =>
+      call(
+        api.POST("/v1/admin/arena/reports/{id}/close", {
+          params: { path: { id }, header: CSRF },
+          body: { undo },
+        }),
+      ),
+    onSuccess: refresh,
+  });
+}
+
+export function useArenaMessage() {
+  const refresh = useArenaRefresh();
+  return useMutation({
+    mutationFn: ({ id, action }: { id: number; action: "remove" | "restore" }) =>
+      action === "remove"
+        ? call(
+            api.POST("/v1/admin/arena/messages/{id}/remove", {
+              params: { path: { id }, header: CSRF },
+              body: {},
+            }),
+          )
+        : call(
+            api.POST("/v1/admin/arena/messages/{id}/restore", {
+              params: { path: { id }, header: CSRF },
+            }),
+          ),
+    onSuccess: refresh,
+  });
+}
+
+export function useUnmute() {
+  const refresh = useArenaRefresh();
+  return useMutation({
+    mutationFn: (player: number) =>
+      call(
+        api.DELETE("/v1/admin/arena/mutes/{id}", {
+          params: { path: { id: player }, header: CSRF },
+        }),
+      ),
+    onSuccess: refresh,
+  });
+}

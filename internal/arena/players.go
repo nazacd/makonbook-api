@@ -185,6 +185,8 @@ type Me struct {
 	Live     int             `json:"live"`
 	Formats  []Format        `json:"formats"`
 	Cup      *CupBrief       `json:"cup"` // a cup they're still in
+	// MutedUntil: they can't write in the chats until then (spec 33).
+	MutedUntil *time.Time `json:"muted_until"`
 }
 
 func (e *Engine) Me(ctx context.Context, p arenadb.ArenaPlayer) (Me, error) {
@@ -206,7 +208,7 @@ func (e *Engine) Me(ctx context.Context, p arenadb.ArenaPlayer) (Me, error) {
 	}
 	online, live := e.Online()
 	out := Me{Card: *c, Settings: Settings{Challenge: p.Challenge, ShowLive: p.ShowLive}, Ratings: st, Record: rec,
-		Queue: e.queueStatus(p.ID), Online: online, Live: live, Formats: Formats}
+		Queue: e.queueStatus(p.ID), Online: online, Live: live, Formats: Formats, MutedUntil: e.mutedUntil(p)}
 	if m := e.matchOf(p.ID); m != "" {
 		out.Playing = &m
 	}

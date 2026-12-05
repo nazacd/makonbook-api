@@ -164,3 +164,11 @@ sql:
         sql_package: pgx/v5
         rename:
           arena_cup_ty: ArenaCupTie
+  - engine: postgresql
+    schema: db/migrations
+    queries: internal/moderation/queries.sql
+    gen:
+      go:
+        package: moderationdb
+        out: internal/moderation/moderationdb
+        sql_package: pgx/v5

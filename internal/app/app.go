@@ -21,6 +21,7 @@ import (
 	"github.com/nazacd/makonbook-api/internal/gamification"
 	"github.com/nazacd/makonbook-api/internal/lessons"
 	"github.com/nazacd/makonbook-api/internal/library"
+	"github.com/nazacd/makonbook-api/internal/moderation"
 	"github.com/nazacd/makonbook-api/internal/parents"
 	"github.com/nazacd/makonbook-api/internal/people"
 	"github.com/nazacd/makonbook-api/internal/platform/alert"
@@ -82,6 +83,8 @@ type Deps struct {
 	// Apple turns on Sign in with Apple (the phone app on iPhones); nil
 	// leaves it off.
 	Apple *auth.AppleConfig
+	// Moderation checks what students write for others (spec 33); nil: off.
+	Moderation *moderation.Service
 }
 
 // Handler builds the complete HTTP handler: every feature's routes behind the
@@ -91,7 +94,7 @@ func Handler(d Deps) http.Handler {
 	mux.HandleFunc("/", httpx.NotFound)
 
 	directory := people.NewDirectory(d.Pool)
-	authSvc := auth.NewService(d.Pool, directory, auth.NewHasher()).WithLog(d.Log)
+	authSvc := auth.NewService(d.Pool, directory, auth.NewHasher()).WithLog(d.Log).WithModeration(d.Moderation)
 	if d.SMS != nil {
 		authSvc.WithSMS(d.SMS, d.SMSText, d.Log)
 	}
@@ -152,7 +155,7 @@ func Handler(d Deps) http.Handler {
 	practiceSvc := practiceService(d).WithUniversities(universitiesSvc.SummaryOf).WithXP(xpSvc.Hook())
 	// The content is locked for registered students until they add a phone.
 	practice.NewHandler(practiceSvc, d.Location, authHandler.RequireContent).Register(mux)
-	vocab.NewHandler(vocab.NewService(d.Pool, signer(d.Uploads)).WithXP(xpSvc.Hook(), d.Location), d.Location, authHandler.RequireContent).Register(mux)
+	vocab.NewHandler(vocab.NewService(d.Pool, signer(d.Uploads)).WithXP(xpSvc.Hook(), d.Location).WithModeration(d.Moderation), d.Location, authHandler.RequireContent).Register(mux)
 	roadmapSvc := roadmap.NewService(d.Pool, practiceSvc, directory).WithXP(xpSvc.Hook())
 	authSvc.WithOnboarded(roadmapSvc.Onboarded)
 	roadmap.NewHandler(roadmapSvc, d.Location, authSvc.Profile, authHandler.Require, authHandler.RequireContent).Register(mux)
@@ -169,13 +172,15 @@ func Handler(d Deps) http.Handler {
 	seen.RegisterAdmin(mux, adminHandler.Require)
 	competitions.NewHandler(roadmapSvc, authHandler.Require, authHandler.RequireContent, adminHandler.RequireEditor).Register(mux)
 	// The Arena (spec 32): live duels, played by an engine in this process.
-	engine := arena.NewEngine(d.Pool, practiceSvc, d.Location, d.Log).WithXP(xpSvc.Hook())
+	engine := arena.NewEngine(d.Pool, practiceSvc, d.Location, d.Log).WithXP(xpSvc.Hook()).WithModeration(d.Moderation)
 	ctx := d.Ctx
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	go engine.Run(ctx)
-	arena.NewHandler(engine, authHandler.RequireContent).Register(mux)
+	arenaHandler := arena.NewHandler(engine, authHandler.RequireContent)
+	arenaHandler.Register(mux)
+	arenaHandler.RegisterAdmin(mux, adminHandler.Require)
 
 	var root http.Handler = mux
 	if d.AdminHost != "" {
