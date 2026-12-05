@@ -502,6 +502,43 @@ Live duels and cups (spec 32). Nothing to configure: `migrate up`, then
   line every 15 seconds, so the edge's `proxy_read_timeout 60s` never closes
   it. No nginx change is needed.
 
+## Automatic moderation (migration 00059; spec 33)
+
+What students write for others (Arena chat, cup names, usernames and typed
+names, shared decks, Arena reports) is checked by Claude. Off until the key
+is set; nothing breaks without it.
+
+1. Make an API key in the Claude Console (console.anthropic.com → API keys),
+   in a workspace for MakonBook, with a monthly spend limit you're happy with.
+2. On the server, in `.env` (never in the repo):
+
+   ```
+   ANTHROPIC_API_KEY=sk-ant-...
+   MODERATION_MODEL=                   # optional; empty is claude-opus-5-5
+   MODERATION_DAILY_LIMIT=20000        # optional; checks a day, 0 = no cap
+   ```
+
+3. `docker compose run --rm api migrate up`, then `docker compose up -d`.
+   The log says `moderation on` with the model.
+
+Cost: one check is a short request (about 1,500 tokens in, a few hundred
+out). With the default, Claude Opus 5.5, that is roughly a cent a message
+and a few seconds before others see it; `MODERATION_MODEL=claude-haiku-5-5`
+costs about forty times less and answers faster, at some loss of judgement
+on the hard cases. Your choice; it can be changed any time with a restart.
+The daily cap stops a flood from running up the bill: past it, texts go
+through unchecked until midnight (school time).
+
+If the check can't answer (no network, a bad key, an outage), texts go
+through unchecked and the log says `moderation: check failed`: chat never
+stops. Anything suggesting self-harm goes to the Telegram alert chat
+(`TELEGRAM_BOT_TOKEN`, `TELEGRAM_ALERT_CHAT_ID`) with a link to the admin
+panel's Arena page, where the office also sees the reports, what the check
+took down, and who is muted, and can undo any of it.
+
+The API container needs to reach `api.anthropic.com` over HTTPS (it already
+reaches the internet for Eskiz and Telegram; nothing to open).
+
 ## The question bank's answers (migration 00045, once)
 
 After `migrate up` has applied 00045, fill the question bank's answers from

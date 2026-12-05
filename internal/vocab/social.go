@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/nazacd/makonbook-api/internal/gamification"
+	"github.com/nazacd/makonbook-api/internal/moderation"
 	"github.com/nazacd/makonbook-api/internal/vocab/vocabdb"
 )
 
@@ -467,7 +468,44 @@ func (s *Service) UpdateDeck(ctx context.Context, student int32, id string, in D
 			return err
 		}
 	}
-	return tx.Commit(ctx)
+	if err := tx.Commit(ctx); err != nil {
+		return err
+	}
+	if d.PublishedAt.Valid && !d.HiddenAt.Valid && len(in.Words) >= MinPublished {
+		return s.checkShared(ctx, student, d.ID)
+	}
+	return nil
+}
+
+// checkShared asks the automatic check about a shared deck; one it flags is
+// hidden from the community until a teacher looks (Moderate puts it back).
+func (s *Service) checkShared(ctx context.Context, student int32, id pgtype.UUID) error {
+	if !s.mod.On() {
+		return nil
+	}
+	q := vocabdb.New(s.pool)
+	d, err := q.GetDeck(ctx, id)
+	if err != nil {
+		return err
+	}
+	words, err := deckWords(ctx, q, []pgtype.UUID{id})
+	if err != nil {
+		return err
+	}
+	var b strings.Builder
+	b.WriteString("Title: " + d.Title + "\nDescription: " + d.Description + "\n")
+	for _, w := range words[id.Bytes] {
+		b.WriteString(w.Word + ": " + w.Definition)
+		if w.Example != "" {
+			b.WriteString(" (" + w.Example + ")")
+		}
+		b.WriteByte('\n')
+	}
+	v := s.mod.Check(ctx, moderation.Input{Kind: moderation.KindDeck, Text: b.String(), Subject: "vocab_deck:" + uuidString(id), PersonKind: "student", PersonID: student})
+	if v.Allowed {
+		return nil
+	}
+	return q.HideDeck(ctx, vocabdb.HideDeckParams{ID: id, Reason: pgtype.Text{String: "Held by the automatic check until a teacher looks at it: " + v.Reason, Valid: true}})
 }
 
 // DeleteDeck removes a deck (its words stay for the reviews that point to them).
@@ -496,7 +534,13 @@ func (s *Service) Publish(ctx context.Context, student int32, id string, on bool
 			return ErrDeckTooSmall
 		}
 	}
-	return q.SetPublished(ctx, vocabdb.SetPublishedParams{ID: d.ID, Publish: on})
+	if err := q.SetPublished(ctx, vocabdb.SetPublishedParams{ID: d.ID, Publish: on}); err != nil {
+		return err
+	}
+	if on && !d.HiddenAt.Valid {
+		return s.checkShared(ctx, student, d.ID)
+	}
+	return nil
 }
 
 // visible loads a deck someone else is looking at: published and not hidden

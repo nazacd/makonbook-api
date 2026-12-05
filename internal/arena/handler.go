@@ -37,6 +37,8 @@ const (
 	CodeNotCreator    = "not_cup_creator"
 	CodeTooFew        = "too_few_players"
 	CodeTooManyCups   = "too_many_cups"
+	CodeMuted         = "muted"
+	CodeNameNotOK     = "name_not_allowed"
 )
 
 // Handler serves the Arena.
@@ -125,7 +127,15 @@ func (h *Handler) with(next func(http.ResponseWriter, *http.Request, arenadb.Are
 func (h *Handler) fail(w http.ResponseWriter, r *http.Request, what string, err error) {
 	var invalid *InvalidError
 	var inMatch *InMatchError
+	var muted *MutedError
 	switch {
+	case errors.As(err, &muted):
+		httpx.WriteJSON(w, r, http.StatusForbidden, map[string]any{
+			"error":       map[string]string{"code": CodeMuted, "message": "you can't write in the chats for a while", "request_id": httpx.RequestID(r.Context())},
+			"muted_until": muted.Until,
+		})
+	case errors.Is(err, ErrNameNotAllowed):
+		httpx.WriteError(w, r, http.StatusUnprocessableEntity, CodeNameNotOK, "that name can't be used; choose another")
 	case errors.As(err, &invalid):
 		httpx.WriteError(w, r, http.StatusUnprocessableEntity, CodeInvalidArena, invalid.Reason)
 	case errors.As(err, &inMatch):

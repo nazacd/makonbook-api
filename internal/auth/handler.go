@@ -212,6 +212,8 @@ func (h *Handler) setUsername(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, r, http.StatusUnprocessableEntity, CodeInvalidUsername, invalid.Error())
 	case errors.Is(err, ErrUsernameTaken):
 		httpx.WriteError(w, r, http.StatusConflict, CodeUsernameTaken, "this username is taken")
+	case errors.Is(err, ErrNameNotAllowed):
+		httpx.WriteError(w, r, http.StatusUnprocessableEntity, CodeNameNotAllowed, err.Error())
 	case err != nil:
 		h.internal(w, r, "set username", err)
 	default:

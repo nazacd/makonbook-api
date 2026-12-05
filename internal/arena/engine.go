@@ -15,6 +15,7 @@ import (
 
 	"github.com/nazacd/makonbook-api/internal/auth"
 	"github.com/nazacd/makonbook-api/internal/gamification"
+	"github.com/nazacd/makonbook-api/internal/moderation"
 	"github.com/nazacd/makonbook-api/internal/practice"
 )
 
@@ -65,7 +66,8 @@ type Engine struct {
 	xp     func(context.Context, gamification.Event)
 	now    func() time.Time
 	t      Timing
-	hasher *auth.Hasher // cups' passwords
+	hasher *auth.Hasher        // cups' passwords
+	mod    *moderation.Service // the automatic check of chat, cup names and reports; nil: off
 
 	cupMu    sync.Mutex // one change to the cups at a time; taken before mu and a match's
 	cupNudge chan struct{}
@@ -101,6 +103,13 @@ func NewEngine(pool *pgxpool.Pool, bank Bank, loc *time.Location, log *slog.Logg
 // WithXP awards XP for matches played (spec 27).
 func (e *Engine) WithXP(hook func(context.Context, gamification.Event)) *Engine {
 	e.xp = hook
+	return e
+}
+
+// WithModeration checks what players write (spec 33): chat messages before
+// others read them, cup names, and what is reported.
+func (e *Engine) WithModeration(m *moderation.Service) *Engine {
+	e.mod = m
 	return e
 }
 

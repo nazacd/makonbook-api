@@ -113,6 +113,15 @@ type Config struct {
 	// (uz.makonbook.app), which Apple's identity tokens are for. Several,
 	// comma-separated, if more than one build signs in. Empty is off.
 	AppleClientIDs []string
+
+	// The automatic check of what students write (spec 33): Claude, with
+	// ANTHROPIC_API_KEY (a secret). Empty: off, nothing is checked.
+	// ModerationModel is the model (default claude-opus-5-5; claude-haiku-5-5
+	// is far cheaper and enough); ModerationDailyLimit caps the checks a day
+	// (0: no cap).
+	AnthropicAPIKey      string
+	ModerationModel      string
+	ModerationDailyLimit int
 }
 
 // DefaultSMSText is the SMS with a sign-up or reset code ({code}).
@@ -233,6 +242,20 @@ func Load(getenv func(string) string) (Config, error) {
 	cfg.TelegramAlertChatID = getenv("TELEGRAM_ALERT_CHAT_ID")
 	if (cfg.TelegramBotToken == "") != (cfg.TelegramAlertChatID == "") {
 		errs = append(errs, errors.New("TELEGRAM_BOT_TOKEN and TELEGRAM_ALERT_CHAT_ID must be set together"))
+	}
+
+	cfg.AnthropicAPIKey = strings.TrimSpace(getenv("ANTHROPIC_API_KEY"))
+	cfg.ModerationModel = strings.TrimSpace(getenv("MODERATION_MODEL"))
+	if cfg.ModerationModel != "" && !strings.HasPrefix(cfg.ModerationModel, "claude-") {
+		errs = append(errs, errors.New("MODERATION_MODEL: want a Claude model id, e.g. claude-haiku-5-5"))
+	}
+	cfg.ModerationDailyLimit = 20000
+	if v := strings.TrimSpace(getenv("MODERATION_DAILY_LIMIT")); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 0 {
+			errs = append(errs, errors.New("MODERATION_DAILY_LIMIT: want a whole number of checks a day, 0 for no cap"))
+		}
+		cfg.ModerationDailyLimit = n
 	}
 
 	cfg.DemoPassword = getenv("DEMO_PASSWORD")

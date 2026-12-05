@@ -163,14 +163,19 @@ type ArenaMatchPlayer struct {
 }
 
 type ArenaMessage struct {
-	ID        int64
-	Channel   string
-	PlayerID  pgtype.Int8
-	Body      string
-	Data      []byte
-	CreatedAt pgtype.Timestamptz
-	EditedAt  pgtype.Timestamptz
-	DeletedAt pgtype.Timestamptz
+	ID             int64
+	Channel        string
+	PlayerID       pgtype.Int8
+	Body           string
+	Data           []byte
+	CreatedAt      pgtype.Timestamptz
+	EditedAt       pgtype.Timestamptz
+	DeletedAt      pgtype.Timestamptz
+	Review         string
+	ReviewCategory pgtype.Text
+	ReviewReason   pgtype.Text
+	RemovedBy      pgtype.Text
+	ReviewedAt     pgtype.Timestamptz
 }
 
 type ArenaPlayer struct {
@@ -180,6 +185,7 @@ type ArenaPlayer struct {
 	Challenge  string
 	ShowLive   bool
 	CreatedAt  pgtype.Timestamptz
+	MutedUntil pgtype.Timestamptz
 }
 
 type ArenaRating struct {
@@ -209,6 +215,8 @@ type ArenaReport struct {
 	Note       string
 	CreatedAt  pgtype.Timestamptz
 	ResolvedAt pgtype.Timestamptz
+	Ai         []byte
+	ResolvedBy pgtype.Text
 }
 
 type Assignment struct {
@@ -521,6 +529,22 @@ type LibraryProgress struct {
 	Page       int32
 	OpenedAt   pgtype.Timestamptz
 	UpdatedAt  pgtype.Timestamptz
+}
+
+type ModerationCheck struct {
+	ID         int64
+	Kind       string
+	Subject    string
+	PersonKind pgtype.Text
+	PersonID   pgtype.Int4
+	Outcome    string
+	Category   string
+	Severity   string
+	Reason     string
+	Body       pgtype.Text
+	Model      string
+	Ms         int32
+	CreatedAt  pgtype.Timestamptz
 }
 
 type Notification struct {

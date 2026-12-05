@@ -224,6 +224,9 @@ func (e *Engine) MakeCup(ctx context.Context, p arenadb.ArenaPlayer, in CupInput
 	if err := in.check(e.now()); err != nil {
 		return Cup{}, err
 	}
+	if err := e.checkCupName(ctx, p, in.Name); err != nil {
+		return Cup{}, err
+	}
 	var hash pgtype.Text
 	if in.Password != "" {
 		h, err := e.hasher.Hash(in.Password)

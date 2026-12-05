@@ -38,6 +38,7 @@ const (
 	CodeInvalidPhoto        = "invalid_photo"
 	CodeAppleUnavailable    = "apple_unavailable"
 	CodeSchoolAccount       = "school_account"
+	CodeNameNotAllowed      = "name_not_allowed"
 )
 
 func (h *Handler) registerAccounts(mux *http.ServeMux) {
@@ -589,6 +590,8 @@ func (h *Handler) accountsError(w http.ResponseWriter, r *http.Request, what str
 		httpx.WriteError(w, r, http.StatusRequestEntityTooLarge, CodePhotoTooLarge, err.Error())
 	case errors.Is(err, ErrInvalidPhoto):
 		httpx.WriteError(w, r, http.StatusUnprocessableEntity, CodeInvalidPhoto, err.Error())
+	case errors.Is(err, ErrNameNotAllowed):
+		httpx.WriteError(w, r, http.StatusUnprocessableEntity, CodeNameNotAllowed, err.Error())
 	case errors.Is(err, ErrPhoneSet):
 		httpx.WriteError(w, r, http.StatusConflict, CodePhoneAlreadySet, err.Error())
 	default:

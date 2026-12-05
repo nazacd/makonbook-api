@@ -15,6 +15,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/nazacd/makonbook-api/internal/gamification"
+	"github.com/nazacd/makonbook-api/internal/moderation"
 	"github.com/nazacd/makonbook-api/internal/vocab/vocabdb"
 )
 
@@ -47,6 +48,14 @@ type Service struct {
 	signer Signer                                    // nil: images not configured
 	xp     func(context.Context, gamification.Event) // nil: no XP (spec 27)
 	loc    *time.Location
+	mod    *moderation.Service // checks shared decks (spec 33); nil: not checked
+}
+
+// WithModeration checks decks as they are shared, and shared decks as they
+// change: one the check flags is hidden until a teacher looks at it.
+func (s *Service) WithModeration(m *moderation.Service) *Service {
+	s.mod = m
+	return s
 }
 
 // WithXP awards XP for reviews and game rounds (spec 27); loc is school time, for the day they count for.
