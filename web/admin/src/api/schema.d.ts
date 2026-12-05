@@ -5040,7 +5040,7 @@ export interface components {
             subject: "math" | "english";
             /** @enum {string} */
             level: "foundation" | "pre-sat" | "advanced";
-            /** @example Math · Foundation */
+            /** @example Foundation Math */
             title: string;
             /** @enum {string} */
             source: "group" | "onboarding";
@@ -5607,7 +5607,7 @@ export interface components {
                 subject: "math" | "english";
                 /** @enum {string} */
                 level: "foundation" | "pre-sat" | "advanced";
-                /** @example Math · Pre-SAT */
+                /** @example Pre-SAT Math */
                 title: string;
                 units: {
                     id: string;

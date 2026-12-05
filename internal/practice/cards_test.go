@@ -65,7 +65,7 @@ func TestPictures(t *testing.T) {
 		t.Fatalf("original: %q %v", name, err)
 	}
 	c := pics.card
-	if c.Kind != "original" || c.Place != "DAY7 · Math · Module 1 · Question 3" || c.Bank == nil || c.Bank.Question != "Which $x$?" ||
+	if c.Kind != "original" || c.Place != "DAY7, Math, Module 1, Question 3" || c.Bank == nil || c.Bank.Question != "Which $x$?" ||
 		c.Bank.Answer != "B" || !strings.HasPrefix(c.Bank.Images["question"], "data:image/png;base64,") {
 		t.Errorf("original card: %+v", c)
 	}

@@ -317,7 +317,7 @@ func TestLay(t *testing.T) {
 	}
 	sum := summaryOf(assignment{course: &c, source: SourceOnboarding}, l, nil)
 	if sum.LessonsDone != 2 || sum.UnitsDone != 1 || sum.LessonsTotal != 4 || sum.UnitsTotal != 3 || sum.Current == nil ||
-		sum.Current.LessonID != "m-2-1" || sum.Title != "Math · Foundation" {
+		sum.Current.LessonID != "m-2-1" || sum.Title != "Foundation Math" {
 		t.Errorf("free summary: %+v", sum)
 	}
 
