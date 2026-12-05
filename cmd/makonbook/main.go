@@ -258,6 +258,19 @@ func serve(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 		}
 		deps.Moderation = mod
 		log.Info("moderation on", "model", checker.Model(), "daily_limit", cfg.ModerationDailyLimit)
+		// One harmless check at start, so a wrong key or model shows in the log
+		// at once rather than as texts going through unchecked.
+		go func() {
+			pctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+			defer cancel()
+			if v, err := checker.Check(pctx, moderation.Input{Kind: moderation.KindChat, Where: moderation.WhereGlobal, Text: "Good luck in the cup, everyone!"}); err != nil {
+				log.Error("moderation: the check doesn't work; texts go through unchecked until it does", "err", err)
+			} else if !v.Allowed {
+				log.Warn("moderation: the start-up check flagged a harmless text", "category", v.Category, "reason", v.Reason)
+			} else {
+				log.Info("moderation: ready")
+			}
+		}()
 	} else {
 		log.Warn("ANTHROPIC_API_KEY not set: what students write isn't checked")
 	}

@@ -519,7 +519,10 @@ is set; nothing breaks without it.
    ```
 
 3. `docker compose run --rm api migrate up`, then `docker compose up -d`.
-   The log says `moderation on` with the model.
+   The log says `moderation on` with the model, then, once a test check has
+   gone through, `moderation: ready`. If it says `moderation: the check
+   doesn't work` instead, the key or the model is wrong (the error says
+   which); texts go through unchecked until it is fixed.
 
 Cost: one check is a short request (about 1,500 tokens in, a few hundred
 out). With the default, Claude Opus 5.5, that is roughly a cent a message
