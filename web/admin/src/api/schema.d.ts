@@ -7401,10 +7401,10 @@ export interface components {
         Notification: {
             id: number;
             /**
-             * @description rating: a teacher rated a lesson (spec 29)
+             * @description rating: a teacher rated a lesson (spec 29); exam: a mid-term or final exam, its results or a re-check (spec 35)
              * @enum {string}
              */
-            kind: "assignment" | "rating";
+            kind: "assignment" | "rating" | "exam";
             title: string;
             body: string;
             /** @description A path in the web app, e.g. /homework */
