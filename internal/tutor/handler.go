@@ -24,6 +24,7 @@ const (
 	CodeNotRemixable = "not_remixable"
 	CodeRemixFailed  = "remix_failed"
 	CodeInvalidTutor = "invalid_tutor"
+	CodeRemixLimit   = "remix_limit"
 )
 
 // Handler serves Mako to students.
@@ -216,6 +217,8 @@ func describe(err error) (string, string, int) {
 		return CodeRemixFailed, "the remix didn't come out right; try again", http.StatusServiceUnavailable
 	case errors.Is(err, ErrInvalidMessage):
 		return CodeInvalidTutor, "a message of 1 to 600 characters", http.StatusUnprocessableEntity
+	case errors.Is(err, ErrRemixLimit):
+		return CodeRemixLimit, "your new remixes are used up for now", http.StatusTooManyRequests
 	}
 	return httpx.CodeInternal, "something went wrong", http.StatusInternalServerError
 }
@@ -227,6 +230,9 @@ func (h *Handler) fail(w http.ResponseWriter, r *http.Request, what string, err 
 	}
 	if code == CodeLimit {
 		w.Header().Set("Retry-After", strconv.Itoa(int(time.Until(h.s.midnight().Add(24*time.Hour)).Seconds())))
+	}
+	if le := (*RemixLimitError)(nil); errors.As(err, &le) {
+		w.Header().Set("Retry-After", strconv.Itoa(max(int(time.Until(le.Next).Seconds()), 1)))
 	}
 	httpx.WriteError(w, r, status, code, msg)
 }

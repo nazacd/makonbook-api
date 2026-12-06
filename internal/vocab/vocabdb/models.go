@@ -1090,6 +1090,14 @@ type TutorRemixSeen struct {
 	SeenAt          pgtype.Timestamptz
 }
 
+type TutorRemixTry struct {
+	ID              int64
+	StudentClientID int32
+	QuestionID      pgtype.UUID
+	Ok              bool
+	CreatedAt       pgtype.Timestamptz
+}
+
 type TutorThread struct {
 	ID              pgtype.UUID
 	StudentClientID int32

@@ -43,8 +43,9 @@ func testQuestion(diff string) Question {
 	}, Subject: "math"}
 }
 
-// Easy questions go to the easy model (no fallbacks), the rest to the hard
-// one (with them); the question and its figure lead, the persona is cached.
+// Easy and medium questions go to the easy model (no fallbacks), hard ones
+// to the hard one (with them); the question and its figure lead, the persona
+// is cached.
 func TestClaudeRouting(t *testing.T) {
 	guide := `{"hints":["a","b","c"],"steps":[{"ask":"x?","expect":"2","explain":"subtract"}],"choices":[{"choice":"B","why":"right"}],"solution":"x = 2"}`
 	srv, bodies, headers := fake(t, guide)
@@ -84,6 +85,19 @@ func TestClaudeRouting(t *testing.T) {
 	}
 	if sys, _ := json.Marshal(hard["system"]); !strings.Contains(string(sys), "NEVER give the answer away") {
 		t.Error("guide rules missing")
+	}
+
+	for i, diff := range []string{"medium", ""} {
+		q := testQuestion(diff)
+		if diff == "" {
+			q.Difficulty = nil
+		}
+		if _, _, err := c.Guide(context.Background(), q); err != nil {
+			t.Fatal(err)
+		}
+		if got := (*bodies)[2+i]["model"]; got != DefaultEasyModel {
+			t.Errorf("a %q question went to %v", diff, got)
+		}
 	}
 }
 

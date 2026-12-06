@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -15,11 +16,12 @@ import (
 // Remixes (34.4): a new question on the same skill, for practice once the
 // original is done. Each is made once, checked by a blind solve that must
 // agree with its key, and kept: the next student gets it from the pool, and
-// only a student who has seen them all has a new one made (a few a day).
+// only a student who has seen them all has a new one made, within their
+// allowance (Service.RemixLimit in any Service.RemixDays days).
 
-// RemixDailyLimit is how many new remixes a student may have made a day
-// (the pool's are free).
-const RemixDailyLimit = 10
+// RemixFailsADay is how many tries a student may have fail in a day (the
+// blind solve disagreed twice): those don't use the allowance, but they cost.
+const RemixFailsADay = 3
 
 // RemixView is a remix as the student takes it: without its key.
 type RemixView struct {
@@ -65,17 +67,18 @@ func (s *Service) Remix(ctx context.Context, who Who, questionID, assessmentID s
 	qid := mustUUID(questionID)
 	row, err := db.UnseenRemix(ctx, tutordb.UnseenRemixParams{QuestionID: qid, Version: c.Question.Version, Student: who.Student})
 	if errors.Is(err, pgx.ErrNoRows) {
-		made, err := db.RemixesMadeSince(ctx, tutordb.RemixesMadeSinceParams{Student: int4(who.Student), Since: ts(s.midnight())})
-		if err != nil {
+		if err := s.remixAllowed(ctx, who.Student); err != nil {
 			return RemixView{}, err
-		}
-		if made >= RemixDailyLimit {
-			return RemixView{}, ErrLimit
 		}
 		if err := s.spend(ctx, who.Student, 0); err != nil { // the school's cap
 			return RemixView{}, err
 		}
 		row, err = s.makeRemix(ctx, who, c.Question)
+		if err == nil || errors.Is(err, ErrRemixFailed) {
+			if terr := db.InsertRemixTry(ctx, tutordb.InsertRemixTryParams{Student: who.Student, QuestionID: qid, Ok: err == nil, CreatedAt: ts(s.now())}); terr != nil {
+				s.log.Error("tutor: a remix try wasn't written", "err", terr)
+			}
+		}
 		if err != nil {
 			return RemixView{}, err
 		}
@@ -86,6 +89,35 @@ func (s *Service) Remix(ctx context.Context, who Who, questionID, assessmentID s
 		return RemixView{}, err
 	}
 	return remixView(row, c.Question, nil)
+}
+
+// remixAllowed says whether a new remix may be made for the student now: the
+// allowance in the last RemixDays days (none with a RemixLimit of 0), and
+// the day's failed tries.
+func (s *Service) remixAllowed(ctx context.Context, student int32) error {
+	window := time.Duration(max(s.RemixDays, 1)) * 24 * time.Hour
+	tries, err := tutordb.New(s.pool).RemixTriesSince(ctx, tutordb.RemixTriesSinceParams{Student: student, Since: ts(s.now().Add(-window))})
+	if err != nil {
+		return err
+	}
+	var kept []time.Time
+	failed, midnight := 0, s.midnight()
+	for _, t := range tries {
+		switch {
+		case t.Ok:
+			kept = append(kept, t.CreatedAt.Time)
+		case !t.CreatedAt.Time.Before(midnight):
+			failed++
+		}
+	}
+	if s.RemixLimit > 0 && len(kept) >= s.RemixLimit {
+		// Free again once enough of them are older than the window.
+		return &RemixLimitError{Next: kept[len(kept)-s.RemixLimit].Add(window)}
+	}
+	if failed >= RemixFailsADay {
+		return &RemixLimitError{Next: midnight.Add(24 * time.Hour)}
+	}
+	return nil
 }
 
 // makeRemix writes a remix and keeps it once a blind solve agrees (two tries).

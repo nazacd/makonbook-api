@@ -113,9 +113,14 @@ LIMIT 1;
 INSERT INTO tutor_remixes (question_id, version, content, model, made_for) VALUES (@question_id, @version, @content, @model, @made_for)
 RETURNING *;
 
--- New remixes made for a student since a moment (their day's cap).
--- name: RemixesMadeSince :one
-SELECT count(*)::int FROM tutor_remixes WHERE made_for = @student AND created_at >= @since;
+-- A student's remix tries since a moment, oldest first (their allowance).
+-- name: RemixTriesSince :many
+SELECT ok, created_at FROM tutor_remix_tries
+WHERE student_client_id = @student AND created_at >= @since
+ORDER BY created_at;
+
+-- name: InsertRemixTry :exec
+INSERT INTO tutor_remix_tries (student_client_id, question_id, ok, created_at) VALUES (@student, @question_id, @ok, @created_at);
 
 -- name: GetRemix :one
 SELECT * FROM tutor_remixes WHERE id = @id;

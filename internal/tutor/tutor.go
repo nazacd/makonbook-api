@@ -47,7 +47,16 @@ var (
 	ErrNotRemixable   = errors.New("tutor: this question can't be remixed")
 	ErrRemixFailed    = errors.New("tutor: the remix didn't come out right")
 	ErrInvalidMessage = errors.New("tutor: a message of 1 to 600 characters")
+	ErrRemixLimit     = errors.New("tutor: the student's new remixes are used up for now")
 )
+
+// RemixLimitError says when the student may have a new remix made again.
+type RemixLimitError struct{ Next time.Time }
+
+func (e *RemixLimitError) Error() string { return ErrRemixLimit.Error() }
+
+// Is makes errors.Is(err, ErrRemixLimit) true.
+func (e *RemixLimitError) Is(target error) bool { return target == ErrRemixLimit }
 
 // How much Mako may help with a question now.
 const (
@@ -175,8 +184,11 @@ type Service struct {
 
 	// DailyLimit: a student's typed messages a day that a model answers.
 	DailyLimit int
-	// SchoolLimit: everyone's together, a day (the bill's ceiling).
+	// SchoolLimit: everyone's together, a day (the typed messages' ceiling).
 	SchoolLimit int
+	// RemixLimit new remixes a student may have made in any RemixDays days
+	// (the pool's are free).
+	RemixLimit, RemixDays int
 
 	mu     sync.Mutex
 	making map[string]chan struct{} // guides being made, by question and version
@@ -191,7 +203,7 @@ func New(pool *pgxpool.Pool, bank Bank, brain Brain, loc *time.Location, log *sl
 		loc = time.UTC
 	}
 	return &Service{pool: pool, bank: bank, brain: brain, log: log, loc: loc, now: time.Now,
-		DailyLimit: 30, SchoolLimit: 6000, making: map[string]chan struct{}{}}
+		DailyLimit: 50, SchoolLimit: 6000, RemixLimit: 1, RemixDays: 15, making: map[string]chan struct{}{}}
 }
 
 // On says whether Mako is set up.

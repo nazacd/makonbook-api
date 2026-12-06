@@ -3284,10 +3284,13 @@ paths:
       summary: A remix of a question the reader is done with
       description: |
         A new question on the same skill, without its key. From the kept
-        remixes the reader hasn't had, else made now (checked by a blind
-        solve; up to ten new ones a day). `403 tutor_off` while the
-        question's work is open; `422 not_remixable` for a question with a
-        figure; `503 remix_failed` when a good one didn't come out.
+        remixes the reader hasn't had (free), else made now, checked by a
+        blind solve, within the reader's allowance: one new remix in any 15
+        days, and three tries a day that didn't come out (`429 remix_limit`,
+        with Retry-After in seconds until a new one may be made). `403
+        tutor_off` while the question's work is open; `422 not_remixable`
+        for a question with a figure; `503 remix_failed` when a good one
+        didn't come out.
       operationId: tutorRemix
       tags: [tutor]
       security: [{ bearer: [] }]
@@ -9063,6 +9066,7 @@ components:
                 - tutor_unavailable
                 - not_remixable
                 - remix_failed
+                - remix_limit
                 - invalid_tutor
             message:
               type: string

@@ -284,8 +284,10 @@ func serve(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 		brain := tutor.NewClaude(cfg.AnthropicAPIKey, cfg.TutorEasyModel, cfg.TutorHardModel)
 		deps.TutorBrain = brain
 		deps.TutorDailyLimit, deps.TutorSchoolLimit = cfg.TutorDailyLimit, cfg.TutorSchoolLimit
+		deps.TutorRemixLimit, deps.TutorRemixDays = cfg.TutorRemixLimit, cfg.TutorRemixDays
 		easy, hard := brain.Models()
-		log.Info("tutor on", "easy", easy, "hard", hard, "daily_limit", cfg.TutorDailyLimit, "school_limit", cfg.TutorSchoolLimit)
+		log.Info("tutor on", "easy_and_medium", easy, "hard", hard, "daily_limit", cfg.TutorDailyLimit, "school_limit", cfg.TutorSchoolLimit,
+			"remixes", cfg.TutorRemixLimit, "remix_days", cfg.TutorRemixDays)
 	} else {
 		log.Warn("tutor off: ANTHROPIC_API_KEY not set, or TUTOR=off")
 	}

@@ -91,6 +91,9 @@ type Deps struct {
 	// TutorDailyLimit and TutorSchoolLimit: typed messages a day, per
 	// student and for everyone (0: the defaults).
 	TutorDailyLimit, TutorSchoolLimit int
+	// TutorRemixLimit new remixes a student may have made in any
+	// TutorRemixDays days; zero keeps the defaults.
+	TutorRemixLimit, TutorRemixDays int
 }
 
 // Handler builds the complete HTTP handler: every feature's routes behind the
@@ -166,6 +169,9 @@ func Handler(d Deps) http.Handler {
 	tutorSvc := tutor.New(d.Pool, practiceSvc, d.TutorBrain, d.Location, d.Log)
 	if d.TutorDailyLimit > 0 {
 		tutorSvc.DailyLimit = d.TutorDailyLimit
+	}
+	if d.TutorRemixDays > 0 {
+		tutorSvc.RemixLimit, tutorSvc.RemixDays = d.TutorRemixLimit, d.TutorRemixDays
 	}
 	if d.TutorSchoolLimit > 0 {
 		tutorSvc.SchoolLimit = d.TutorSchoolLimit

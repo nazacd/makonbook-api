@@ -403,6 +403,27 @@ func (q *Queries) InsertRemix(ctx context.Context, arg InsertRemixParams) (Tutor
 	return i, err
 }
 
+const insertRemixTry = `-- name: InsertRemixTry :exec
+INSERT INTO tutor_remix_tries (student_client_id, question_id, ok, created_at) VALUES ($1, $2, $3, $4)
+`
+
+type InsertRemixTryParams struct {
+	Student    int32
+	QuestionID pgtype.UUID
+	Ok         bool
+	CreatedAt  pgtype.Timestamptz
+}
+
+func (q *Queries) InsertRemixTry(ctx context.Context, arg InsertRemixTryParams) error {
+	_, err := q.db.Exec(ctx, insertRemixTry,
+		arg.Student,
+		arg.QuestionID,
+		arg.Ok,
+		arg.CreatedAt,
+	)
+	return err
+}
+
 const insertThread = `-- name: InsertThread :one
 
 INSERT INTO tutor_threads (student_client_id, question_id, remix_id, assessment_id, mode)
@@ -493,21 +514,41 @@ func (q *Queries) PutGuide(ctx context.Context, arg PutGuideParams) error {
 	return err
 }
 
-const remixesMadeSince = `-- name: RemixesMadeSince :one
-SELECT count(*)::int FROM tutor_remixes WHERE made_for = $1 AND created_at >= $2
+const remixTriesSince = `-- name: RemixTriesSince :many
+SELECT ok, created_at FROM tutor_remix_tries
+WHERE student_client_id = $1 AND created_at >= $2
+ORDER BY created_at
 `
 
-type RemixesMadeSinceParams struct {
-	Student pgtype.Int4
+type RemixTriesSinceParams struct {
+	Student int32
 	Since   pgtype.Timestamptz
 }
 
-// New remixes made for a student since a moment (their day's cap).
-func (q *Queries) RemixesMadeSince(ctx context.Context, arg RemixesMadeSinceParams) (int32, error) {
-	row := q.db.QueryRow(ctx, remixesMadeSince, arg.Student, arg.Since)
-	var column_1 int32
-	err := row.Scan(&column_1)
-	return column_1, err
+type RemixTriesSinceRow struct {
+	Ok        bool
+	CreatedAt pgtype.Timestamptz
+}
+
+// A student's remix tries since a moment, oldest first (their allowance).
+func (q *Queries) RemixTriesSince(ctx context.Context, arg RemixTriesSinceParams) ([]RemixTriesSinceRow, error) {
+	rows, err := q.db.Query(ctx, remixTriesSince, arg.Student, arg.Since)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []RemixTriesSinceRow
+	for rows.Next() {
+		var i RemixTriesSinceRow
+		if err := rows.Scan(&i.Ok, &i.CreatedAt); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const seeRemix = `-- name: SeeRemix :exec

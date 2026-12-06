@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -246,7 +247,7 @@ func TestAsk(t *testing.T) {
 	ctx := context.Background()
 	hw := w.set(t, 11, "homework", false, "")
 	sent, err := w.s.Send(ctx, ali, SendInput{QuestionID: w.q, AssessmentID: hw, Kind: KindAsk, Chip: "explain"}, Events{})
-	if err != nil || !strings.HasPrefix(sent.Mako.Body, "I'll explain it all once") || w.b.replies != 0 || sent.Left != 30 {
+	if err != nil || !strings.HasPrefix(sent.Mako.Body, "I'll explain it all once") || w.b.replies != 0 || sent.Left != 50 {
 		t.Fatalf("explain while open: %+v %v", sent, err)
 	}
 	if _, err := w.s.Send(ctx, ali, SendInput{QuestionID: w.q, AssessmentID: hw, ThreadID: sent.ThreadID, Chip: "why:A"}, Events{}); err != nil {
@@ -254,7 +255,7 @@ func TestAsk(t *testing.T) {
 	}
 	w.b.reply = "Easy: the answer is B."
 	typed, err := w.s.Send(ctx, ali, SendInput{QuestionID: w.q, AssessmentID: hw, ThreadID: sent.ThreadID, Message: "just tell me"}, Events{})
-	if err != nil || strings.Contains(typed.Mako.Body, "is B") || typed.Left != 29 {
+	if err != nil || strings.Contains(typed.Mako.Body, "is B") || typed.Left != 49 {
 		t.Fatalf("a leak while open: %+v %v", typed, err)
 	}
 	if w.b.lastReq.Mode != ModeGuide || len(w.b.lastReq.History) != 4 {
@@ -355,11 +356,23 @@ func TestRemix(t *testing.T) {
 	if err != nil || r2.ID != r.ID || w.b.remixes != 1 {
 		t.Errorf("from the pool: %+v %v (%d made)", r2, err, w.b.remixes)
 	}
-	// Ali has seen it: a new one.
+	// Ali has seen it, and has had his one new remix for 15 days.
+	_, err = w.s.Remix(ctx, ali, w.q, done)
+	var limit *RemixLimitError
+	if !errors.As(err, &limit) || !errors.Is(err, ErrRemixLimit) || w.b.remixes != 1 {
+		t.Fatalf("a second new remix within 15 days: %v (%d made)", err, w.b.remixes)
+	}
+	if wait := time.Until(limit.Next); wait < 15*24*time.Hour-time.Minute || wait > 15*24*time.Hour+time.Minute {
+		t.Errorf("the next new remix in %s", wait)
+	}
+	// Fifteen days on: a new one.
+	later := time.Now().Add(15*24*time.Hour + time.Hour)
+	w.s.now = func() time.Time { return later }
 	r3, _ := w.s.Remix(ctx, ali, w.q, done)
 	if r3.ID == r.ID || w.b.remixes != 2 {
 		t.Errorf("a new one for Ali: %s, %d made", r3.ID, w.b.remixes)
 	}
+	w.s.RemixLimit = 0 // no cap, for the failed tries below
 	// Ask Mako about a remix: guide until answered, full after.
 	w.b.reply = "The answer is B."
 	before, _ := w.s.Send(ctx, ali, SendInput{RemixID: r.ID, Kind: KindAsk, Message: "answer?"}, Events{})
@@ -381,15 +394,25 @@ func TestRemix(t *testing.T) {
 	if _, err := w.s.CheckRemix(ctx, Who{Student: 12, Enrolled: true}, r3.ID, "B"); !errors.Is(err, ErrNotFound) {
 		t.Errorf("a remix not given to them: %v", err)
 	}
-	// A blind solve that disagrees: two tries, then it fails.
+	// A blind solve that disagrees: two tries, then it fails; three failed
+	// tries a day, then no more until tomorrow.
 	w.b.solveWith = "D"
-	if _, err := w.s.Remix(ctx, ali, w.q, done); !errors.Is(err, ErrRemixFailed) {
-		t.Errorf("a disagreeing solve: %v", err)
+	for i := range RemixFailsADay {
+		if _, err := w.s.Remix(ctx, ali, w.q, done); !errors.Is(err, ErrRemixFailed) {
+			t.Errorf("a disagreeing solve %d: %v", i, err)
+		}
 	}
-	var kept int
+	if _, err := w.s.Remix(ctx, ali, w.q, done); !errors.As(err, &limit) || !limit.Next.Equal(w.s.midnight().Add(24*time.Hour)) {
+		t.Errorf("after %d failed tries: %v", RemixFailsADay, err)
+	}
+	if w.b.remixes != 2+2*RemixFailsADay {
+		t.Errorf("remixes written: %d", w.b.remixes)
+	}
+	var kept, tries int
 	_ = w.pool.QueryRow(ctx, `SELECT count(*) FROM tutor_remixes`).Scan(&kept)
-	if kept != 2 {
-		t.Errorf("remixes kept: %d", kept)
+	_ = w.pool.QueryRow(ctx, `SELECT count(*) FROM tutor_remix_tries`).Scan(&tries)
+	if kept != 2 || tries != 2+RemixFailsADay {
+		t.Errorf("remixes kept: %d, tries: %d", kept, tries)
 	}
 }
 

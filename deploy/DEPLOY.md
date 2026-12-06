@@ -543,16 +543,18 @@ took down, and who is muted, and can undo any of it.
 The API container needs to reach `api.anthropic.com` over HTTPS (it already
 reaches the internet for Eskiz and Telegram; nothing to open).
 
-## Mako the tutor (migration 00060; spec 34)
+## Mako the tutor (migrations 00060 and 00061; spec 34)
 
 On with the same `ANTHROPIC_API_KEY` as moderation (`TUTOR=off` turns him
 off). Defaults, all optional in `.env`:
 
 ```
-TUTOR_MODEL_EASY=claude-haiku-5-5     # easy questions
-TUTOR_MODEL_HARD=claude-sonnet-5-5    # medium and hard
-TUTOR_DAILY_LIMIT=30                  # typed messages a student a day
-TUTOR_SCHOOL_LIMIT=6000               # everyone's together a day (the bill's ceiling)
+TUTOR_MODEL_EASY=claude-haiku-5-5     # easy and medium questions
+TUTOR_MODEL_HARD=claude-sonnet-5-5    # hard ones
+TUTOR_DAILY_LIMIT=50                  # typed messages a student a day
+TUTOR_SCHOOL_LIMIT=6000               # everyone's together a day (the typed messages' ceiling)
+TUTOR_REMIX_LIMIT=1                   # new remixes a student may have made...
+TUTOR_REMIX_DAYS=15                   # ...in any this many days (the pool's are free)
 ```
 
 After `migrate up`, make the guides for the whole bank ahead of time, at
@@ -566,12 +568,24 @@ Without it, each guide is made the first time a student needs it (a few
 seconds' wait for that first hint), and the questions of every set are
 warmed as the set starts. Questions with a figure always get theirs then.
 
-What it costs: hints, Explain, Why not, Solve together's start and "I'm
-not sure", and remixes already made are free once a question's guide
-exists. Each guide is made once: about a tenth of a cent with Haiku, about
-a cent with Sonnet (half that through `tutor prepare`). A typed message is
-roughly 0.05 cents on an easy question and about a cent on a harder one; a
-new remix about two cents. The log names the models at start (`tutor on`).
+What it costs (estimates; Claude's thinking is billed as output and is the
+uncertain part). Hints, Explain, Why not, Solve together's start and "I'm
+not sure", checking a remix and remixes already in the pool are free once a
+question's guide exists.
+
+| | Haiku (easy, medium) | Sonnet (hard) |
+|---|---|---|
+| A guide, once per question | about 0.2 cents (0.1 through `tutor prepare`) | about 3 cents (1.7) |
+| A typed message | about 0.05 cents | about 0.7 cents |
+| A new remix (written, then solved blind) | about 0.3 cents | about 5 cents |
+
+The bank's guides through `tutor prepare`: about $6 for every 1,000
+questions, once. A month of typical use by 600 students (half of them on a
+school day, six typed messages each, a new remix every 15 days): about $130.
+The most it can come to: the school's 6,000 typed messages a day, about $16
+a day at the usual mix of questions ($42 if all were hard), and new remixes
+about $2 a day. The log names the models and the limits at start (`tutor
+on`); `tutor_messages` keeps each answer's tokens.
 
 ## The question bank's answers (migration 00045, once)
 

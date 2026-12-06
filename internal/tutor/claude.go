@@ -13,8 +13,9 @@ import (
 	"github.com/anthropics/anthropic-sdk-go/v2/option"
 )
 
-// The models (the owner's choice): the cheaper one for easy questions, the
-// stronger for medium and hard, for everything Mako does with a question.
+// The models (the owner's choice): the cheaper one for easy and medium
+// questions, the stronger for hard ones, for everything Mako does with a
+// question.
 const (
 	DefaultEasyModel = "claude-haiku-5-5"
 	DefaultHardModel = "claude-sonnet-5-5"
@@ -41,12 +42,13 @@ func NewClaude(apiKey, easy, hard string, opts ...option.RequestOption) *Claude 
 // Models are the two models, for the log.
 func (c *Claude) Models() (string, string) { return c.easy, c.hard }
 
-// modelFor routes by the question's difficulty.
+// modelFor routes by the question's difficulty: only hard questions go to
+// the stronger model (a question without one counts as medium).
 func (c *Claude) modelFor(q Question) string {
-	if q.Difficulty != nil && strings.EqualFold(*q.Difficulty, "easy") {
-		return c.easy
+	if q.Difficulty != nil && strings.EqualFold(*q.Difficulty, "hard") {
+		return c.hard
 	}
-	return c.hard
+	return c.easy
 }
 
 // Models that can name their own fallback when a safety classifier declines.
