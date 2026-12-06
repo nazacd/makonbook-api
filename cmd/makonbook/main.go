@@ -37,6 +37,7 @@ import (
 	"github.com/nazacd/makonbook-api/internal/app"
 	"github.com/nazacd/makonbook-api/internal/attendance"
 	"github.com/nazacd/makonbook-api/internal/auth"
+	"github.com/nazacd/makonbook-api/internal/exams"
 	"github.com/nazacd/makonbook-api/internal/gamification"
 	"github.com/nazacd/makonbook-api/internal/hollihop"
 	"github.com/nazacd/makonbook-api/internal/lessons"
@@ -395,6 +396,8 @@ func worker(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 			}
 		}
 	}()
+	// Exams' scheduled publications and the students' reminders (spec 35).
+	go exams.NewService(pool, practice.NewService(pool, nil).BankQuestions, cfg.Location, log).Loop(ctx, 5*time.Minute, log)
 	// The rating's day (spec 29.7 on): what is due today, the fines for lessons
 	// that closed, the admins' summary and the teachers' evening reminder.
 	{

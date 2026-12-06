@@ -110,7 +110,14 @@ export function PracticeTestsPage() {
                         {t.shared || <span className="faint">0</span>}
                       </td>
                       <td>
-                        {t.published > 0 ? (
+                        {t.exam ? (
+                          <span
+                            className="chip accent"
+                            title="Kept for mid-term and final exams: never published to students"
+                          >
+                            Exam variant
+                          </span>
+                        ) : t.published > 0 ? (
                           <span
                             className={`chip ${t.open ? "success" : "plain"}`}
                             title={

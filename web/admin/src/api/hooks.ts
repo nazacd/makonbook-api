@@ -909,3 +909,177 @@ export function useUnmute() {
     onSuccess: refresh,
   });
 }
+
+// ---- Mid-term and final exams (spec 35) ----
+
+export type Exam = Schemas["Exam"];
+export type ExamInput = Schemas["ExamInput"];
+export type ExamSession = Schemas["ExamSession"];
+export type ExamSessionDetail = Schemas["ExamSessionDetail"];
+export type ExamSessionInput = Schemas["ExamSessionInput"];
+export type ExamOptions = Schemas["ExamOptions"];
+export type ExamSeat = Schemas["ExamSeat"];
+export type ExamVariant = Schemas["ExamVariant"];
+
+export function useExams() {
+  return useQuery({
+    queryKey: ["exams"],
+    queryFn: () => call(api.GET("/v1/admin/exams")),
+  });
+}
+
+export function useExam(id: string) {
+  return useQuery({
+    queryKey: ["exams", id],
+    enabled: id !== "",
+    queryFn: () =>
+      call(api.GET("/v1/admin/exams/{id}", { params: { path: { id } } })),
+  });
+}
+
+export function useExamOptions() {
+  return useQuery({
+    queryKey: ["exams", "options"],
+    queryFn: () => call(api.GET("/v1/admin/exams/options")),
+    staleTime: 60_000,
+  });
+}
+
+/** Makes (no id) or changes an exam. */
+export function useSaveExam(id: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: ExamInput) =>
+      call(
+        id
+          ? api.PUT("/v1/admin/exams/{id}", {
+              params: { header: CSRF, path: { id } },
+              body,
+            })
+          : api.POST("/v1/admin/exams", { params: { header: CSRF }, body }),
+      ),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: ["exams"] }),
+  });
+}
+
+export function useDeleteExam(id: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () =>
+      call(
+        api.DELETE("/v1/admin/exams/{id}", {
+          params: { header: CSRF, path: { id } },
+        }),
+      ),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: ["exams"] }),
+  });
+}
+
+export function useAddExamSession(examId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: ExamSessionInput) =>
+      call(
+        api.POST("/v1/admin/exams/{id}/sessions", {
+          params: { header: CSRF, path: { id: examId } },
+          body,
+        }),
+      ),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: ["exams"] }),
+  });
+}
+
+export function useExamSession(id: string) {
+  return useQuery({
+    queryKey: ["exam-sessions", id],
+    enabled: id !== "",
+    queryFn: () =>
+      call(
+        api.GET("/v1/admin/exam-sessions/{id}", { params: { path: { id } } }),
+      ),
+  });
+}
+
+/** The sitting as the API answered a change: written into its query, and the exams refetched. */
+function useSessionChange<T>(
+  id: string,
+  fn: (v: T) => Promise<ExamSessionDetail>,
+) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: fn,
+    onSuccess: (s) => {
+      qc.setQueryData(["exam-sessions", id], s);
+      void qc.invalidateQueries({ queryKey: ["exams"] });
+    },
+  });
+}
+
+export function useUpdateExamSession(id: string) {
+  return useSessionChange(id, (body: ExamSessionInput) =>
+    call(
+      api.PUT("/v1/admin/exam-sessions/{id}", {
+        params: { header: CSRF, path: { id } },
+        body,
+      }),
+    ),
+  );
+}
+
+export function useAddExamSeats(id: string) {
+  return useSessionChange(id, (student_ids: number[]) =>
+    call(
+      api.POST("/v1/admin/exam-sessions/{id}/seats", {
+        params: { header: CSRF, path: { id } },
+        body: { student_ids },
+      }),
+    ),
+  );
+}
+
+/** Publishes now (null) or at a time; cancel takes a schedule back. */
+export function usePublishExamSession(id: string) {
+  return useSessionChange(id, (at: string | null | "cancel") =>
+    call(
+      at === "cancel"
+        ? api.DELETE("/v1/admin/exam-sessions/{id}/publication", {
+            params: { header: CSRF, path: { id } },
+          })
+        : api.PUT("/v1/admin/exam-sessions/{id}/publication", {
+            params: { header: CSRF, path: { id } },
+            body: { at },
+          }),
+    ),
+  );
+}
+
+export function useDeleteExamSession(id: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () =>
+      call(
+        api.DELETE("/v1/admin/exam-sessions/{id}", {
+          params: { header: CSRF, path: { id } },
+        }),
+      ),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: ["exams"] }),
+  });
+}
+
+/** Keeps a test for exams (editors), or gives it back to practice. */
+export function useSetExamVariant(code: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (exam: boolean) =>
+      call(
+        api.PUT("/v1/admin/exam-variants/{code}", {
+          params: { header: CSRF, path: { code } },
+          body: { exam },
+        }),
+      ),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ["practice"] });
+      void qc.invalidateQueries({ queryKey: ["exams"] });
+    },
+  });
+}

@@ -71,6 +71,24 @@ const router = createBrowserRouter([
       { path: "rating/missed", element: <RatingMissedPage /> },
       { path: "rating/settings", element: <RatingSettingsPage /> },
       { path: "term-grades", element: <TermGradesPage /> },
+      {
+        path: "exams",
+        lazy: async () => ({
+          Component: (await import("./exams/ExamsPage")).ExamsPage,
+        }),
+      },
+      {
+        path: "exams/sessions/:id",
+        lazy: async () => ({
+          Component: (await import("./exams/SessionPage")).ExamSessionPage,
+        }),
+      },
+      {
+        path: "exams/:id",
+        lazy: async () => ({
+          Component: (await import("./exams/ExamPage")).ExamPage,
+        }),
+      },
       { path: "reports", element: <ReportsPage /> },
       { path: "arena", element: <ArenaPage /> },
       { path: "access", element: <AccessPage /> },

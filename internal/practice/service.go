@@ -87,7 +87,8 @@ type TestSummary struct {
 	Red       int32  `json:"red"`    // not yet approved
 	Yellow    int32  `json:"yellow"` // not yet approved
 	Shared    int32  `json:"shared"` // also used by other tests
-	Open      bool   `json:"open"`   // every question approved: students can take it
+	Open      bool   `json:"open"`   // every question approved and not an exam variant: students can take it
+	Exam      bool   `json:"exam"`   // kept for exams (spec 35): never published, its questions out of the bank
 	// Published is the latest published version (0: never published); the
 	// worker publishes a test a few minutes after it opens or changes.
 	Published int32 `json:"published"`
@@ -102,7 +103,7 @@ func (s *Service) Tests(ctx context.Context) ([]TestSummary, error) {
 	out := make([]TestSummary, 0, len(rows))
 	for _, r := range rows {
 		out = append(out, TestSummary{Code: r.Code, Title: r.Title, Questions: r.Questions, Approved: r.Approved,
-			Red: r.Red, Yellow: r.Yellow, Shared: r.Shared, Open: r.Approved == r.Questions, Published: r.Published})
+			Red: r.Red, Yellow: r.Yellow, Shared: r.Shared, Open: r.Approved == r.Questions && !r.Exam, Exam: r.Exam, Published: r.Published})
 	}
 	return out, nil
 }
