@@ -73,6 +73,7 @@ enrol).
 | D48 | **The rating's operations** (29.6 to 29.11), **term grades** (30) and **who uses the platform** (31). The old MakonBook made sure ratings were given: lessons rated on their own day, the week's first three mandatory, an evening reminder, a fine for each one missed, a daily summary and a month's report with an export, and the rules as settings. All of it comes over, with two changes for this platform. **Lesson days are HolliHop's schedule** (which attendance already runs on), not a second calendar entered by hand: admins only cancel a day or add one. **Nothing is due until an admin switches a group on**, so no teacher is fined for a group nobody meant. The fine stays at 5,000 UZS (the owner's decision, 2026-12-02); a fine of a lesson with several teachers is split between them. Admins work in the admin panel. The summary goes to the admins' Telegram chat (the panel has no notifications). The export is CSV, which spreadsheets open. | 2026-12-02. |
 | D49 | **The Arena** (section 32): SatTashkent's Duels, built into the web app (no separate site, no single sign-on) and named Arena. Live **1-on-1 duels** on approved multiple-choice bank questions, the same questions for both at the same time; **students, free accounts included, and teachers** play, teachers marked as such everywhere; a player shows as their **username, else first name and initial**. Ranked matches move an **Elo rating per subject**; bots, rooms, friends, Live spectating (**no camera**), chat and student-made cups are part of it; cups unmoderated at first. Duels earn **XP** (daily cap) and their own achievements. Web first; the phone later. | 2026-12-04. |
 | D50 | **Automatic moderation with Claude** (section 33): what students write for others to read is checked by a Claude model before others see it, in place of D49's "unmoderated at first": Arena chat messages (held until they pass), cup names, usernames and the names people type, shared decks, and every Arena report (clear cases taken down at once). It **never stands in the way**: when the check is off or can't answer, the text goes through unchecked. Anything about **self-harm** alerts the admins. The office sees and **undoes** every action in the admin panel. The key lives only on the server; the model is a setting, **Claude Haiku 5.5 by default** (the owner's choice). | 2026-12-05. |
+| D51 | **Mako the tutor** (section 34): the mascot becomes an AI tutor for **enrolled students** only, on bank questions in sets and every review: hints (also **allowed in open homework and level checks**, counted for the teacher), Ask, **Solve together** (step by step, the student doing each step) and **Remix** (a new question on the same skill, after the original is done). **Haiku for easy and medium questions, Sonnet for hard ones**; 50 typed messages a student a day and one new remix in any 15 days (the owner's choices, 2026-12-06). Teachers see **counts only**, never the words. Cost kept low by making what can be shared once per question (guides, remixes) and answering the buttons from it; only typed messages reach a model, within a daily allowance. | 2026-12-06. |
 | D44 | **Competitions** (section 26): editors make them in the admin panel from bank topics or reserved questions; strict (one attempt, the server's clock, answers hidden until the end); open to free accounts; prizes only as a line of text for now. | 2026-11-14. |
 | D43 | **The question bank** (section 22.8): every answer to a bank question is kept (`question_answers`) for solved counts and analytics; practice sets as a timed rush or at one's own pace with each question checked; analytics and the bank open to every student with a phone, no paid tier. | 2026-11-13. |
 | D42 | **Vocabulary, social** (section 11.4–11.6): word games (Pairs, Unscramble, Fill the gap) whose results are kept on the server and shown to teachers; a monthly **leaderboard** of everyone (names shortened) for all students, and of their own groups for enrolled students only; **students make decks**, private or shared with everyone, moderated by teachers and by students' reports. | 2026-11-11. |
@@ -1874,3 +1875,62 @@ the message back, the cup's name and listing back), the messages taken down in t
 back, for everyone), and the players muted (lift it). `GET /v1/admin/arena/moderation`, `GET
 /v1/admin/arena/reports?status=open|closed`, `POST …/reports/{id}/close {undo}`, `GET /v1/admin/arena/removed`,
 `POST /v1/admin/arena/messages/{id}/remove|restore`, `GET /v1/admin/arena/mutes`, `DELETE …/mutes/{player}`.
+
+## 34. Mako the tutor (built; D51)
+Mako, the mascot, helps an enrolled student with one SAT question at a time, on the bank's questions in practice
+sets, homework, level checks and every review (a finished set, a mock test's review, the Training Hall, the saved
+questions). He is an AI and says so. After OnePrep's tutor in what he does; SATMAKON's own in how.
+
+### 34.1 What he does
+- **Hints**: three, from gentle to strong, opened one at a time; none gives the answer away.
+- **Ask**: the student types a question about this question; the buttons answer from what is kept, free: Explain
+  it (the worked solution), Why not B? (the note on that choice).
+- **Solve together**: Mako asks one small question at a time (the guide's steps), the student answers each, Mako
+  checks it and goes on; "I'm not sure" gets the step's explanation, free. It ends with the student choosing the
+  answer (while work is open) or with the answer (after).
+- **Remix**: a new question on the same skill, at the same difficulty, in the same format, to try at once; answered,
+  it shows its key and explanation, and Mako can be asked about it too. Not for a question with a figure.
+
+### 34.2 How far he goes
+- **Guide** (the answer held back): homework and level checks still open (hints allowed, the owner's choice), a
+  practice set's question at one's own pace not checked yet, a question never answered. He never names the right
+  choice, says which are wrong, or states the final value; a reply that slips is replaced with a nudge (a pattern
+  check on top of the instruction). No remix.
+- **Full**: the work is over (a finished set, a checked question, a competition that has ended, a question answered
+  before: in a finished set or a mock test whose attempt reached the server). He may explain everything, and knows
+  what the student answered.
+- **Off**: a Question Rush, an exam (a mock test is taken on the device, and the server only helps with questions the
+  student has answered), a competition still being played, the Arena. Teachers and free accounts don't have him
+  (`403 enrolled_only`).
+
+### 34.3 What is made once, and the cost
+- **The guide** of a question's version (`tutor_guides`): the hints, Solve together's steps (ask, expect, if stuck),
+  a note per choice and a worked solution, written by a model from the key and the official explanation. Made the
+  first time anyone needs it, or as soon as a set with the question starts (warmed in the background), or for the
+  whole bank by `makonbook tutor prepare` through the Message Batches API at half price. Every student gets the same
+  one: hints, Explain, Why not and Solve together's start and "not sure" cost nothing after that.
+- **Remixes** (`tutor_remixes`): each made once, kept only if a blind solve by a model agrees with its key (two tries,
+  else `503 remix_failed`), and given to the next students from the pool, free; a new one is made only for a student
+  who has had them all, **one in any 15 days** (`TUTOR_REMIX_LIMIT`, `TUTOR_REMIX_DAYS`; `tutor_remix_tries`), and a
+  student's tries that didn't come out stop at three a day (`429 remix_limit`, Retry-After until the next).
+- **Models**: `claude-haiku-5-5` for easy and medium questions, `claude-sonnet-5-5` for hard ones (`TUTOR_MODEL_EASY`,
+  `TUTOR_MODEL_HARD`; a question without a difficulty counts as medium), for everything about a question; effort low
+  for replies, medium for guides and remixes; the persona and the question are cached across a conversation; replies
+  are short.
+- **The allowance**: what a student types (50 messages a day, `TUTOR_DAILY_LIMIT`; `429 tutor_limit`) and the
+  school's together (6000 a day, `TUTOR_SCHOOL_LIMIT`; `429 tutor_busy`). Buttons, hints and kept remixes are free.
+
+### 34.4 Conversations
+`tutor_threads` and `tutor_messages`: a student's conversations per question (or remix), kept so they can be read
+again ("History"). Each message notes the model and its tokens. Nobody else reads them.
+
+### 34.5 What teachers see
+Counts only, per assessment and question (`tutor_help`): hints opened, questions typed, Solve together used. The
+assignment's results show them per student (summed) and per question (across the group), and a student's work per
+question. Never the words.
+
+### 34.6 The API
+`GET /v1/me/tutor` (available, today's allowance), `GET /v1/me/tutor/questions/{id}?assessment_id=` (open: mode,
+tools, hints opened, earlier conversations), `POST …/questions/{id}/hints {assessment_id, n}`, `POST
+/v1/me/tutor/messages` (server-sent events: `thread`, `delta`, `done`, `error`), `GET /v1/me/tutor/threads/{id}`,
+`POST …/questions/{id}/remix`, `GET /v1/me/tutor/remixes/{id}`, `POST …/remixes/{id}/check {answer}`.

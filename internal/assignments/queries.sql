@@ -126,3 +126,7 @@ WHERE person_kind = @person_kind AND person_id = @person_id AND read_at IS NULL 
 -- name: MarkAllRead :exec
 UPDATE notifications SET read_at = now()
 WHERE person_kind = @person_kind AND person_id = @person_id AND read_at IS NULL;
+
+-- Mako's help on the counted work (spec 34.5): counts only, never the words.
+-- name: TutorHelp :many
+SELECT assessment_id, question_id, hints, asks, solved_together FROM tutor_help WHERE assessment_id = ANY (@ids::uuid[]);

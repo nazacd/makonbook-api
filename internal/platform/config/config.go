@@ -122,6 +122,18 @@ type Config struct {
 	AnthropicAPIKey      string
 	ModerationModel      string
 	ModerationDailyLimit int
+
+	// Mako the tutor (spec 34), on with ANTHROPIC_API_KEY unless TUTOR=off:
+	// TutorEasyModel answers easy and medium questions (default
+	// claude-haiku-5-5), TutorHardModel hard ones (default claude-sonnet-5-5).
+	// TutorDailyLimit: a student's typed messages a day (50);
+	// TutorSchoolLimit: everyone's together a day (6000; 0: no cap);
+	// TutorRemixLimit new remixes a student may have made in any
+	// TutorRemixDays days (1 in 15; a limit of 0: no cap).
+	TutorOff                          bool
+	TutorEasyModel, TutorHardModel    string
+	TutorDailyLimit, TutorSchoolLimit int
+	TutorRemixLimit, TutorRemixDays   int
 }
 
 // DefaultSMSText is the SMS with a sign-up or reset code ({code}).
@@ -256,6 +268,31 @@ func Load(getenv func(string) string) (Config, error) {
 			errs = append(errs, errors.New("MODERATION_DAILY_LIMIT: want a whole number of checks a day, 0 for no cap"))
 		}
 		cfg.ModerationDailyLimit = n
+	}
+
+	cfg.TutorOff = strings.EqualFold(strings.TrimSpace(getenv("TUTOR")), "off")
+	cfg.TutorEasyModel = strings.TrimSpace(getenv("TUTOR_MODEL_EASY"))
+	cfg.TutorHardModel = strings.TrimSpace(getenv("TUTOR_MODEL_HARD"))
+	for name, v := range map[string]string{"TUTOR_MODEL_EASY": cfg.TutorEasyModel, "TUTOR_MODEL_HARD": cfg.TutorHardModel} {
+		if v != "" && !strings.HasPrefix(v, "claude-") {
+			errs = append(errs, fmt.Errorf("%s: want a Claude model id, e.g. claude-haiku-5-5", name))
+		}
+	}
+	cfg.TutorDailyLimit, cfg.TutorSchoolLimit, cfg.TutorRemixLimit, cfg.TutorRemixDays = 50, 6000, 1, 15
+	for name, dst := range map[string]*int{
+		"TUTOR_DAILY_LIMIT": &cfg.TutorDailyLimit, "TUTOR_SCHOOL_LIMIT": &cfg.TutorSchoolLimit,
+		"TUTOR_REMIX_LIMIT": &cfg.TutorRemixLimit, "TUTOR_REMIX_DAYS": &cfg.TutorRemixDays,
+	} {
+		if v := strings.TrimSpace(getenv(name)); v != "" {
+			n, err := strconv.Atoi(v)
+			if err != nil || n < 0 {
+				errs = append(errs, fmt.Errorf("%s: want a whole number, 0 for no cap", name))
+			}
+			if name == "TUTOR_REMIX_DAYS" && n < 1 {
+				errs = append(errs, errors.New("TUTOR_REMIX_DAYS: want 1 or more (TUTOR_REMIX_LIMIT=0 lifts the cap)"))
+			}
+			*dst = n
+		}
 	}
 
 	cfg.DemoPassword = getenv("DEMO_PASSWORD")

@@ -186,7 +186,7 @@ func (s *Service) Start(ctx context.Context, who Who, roadmapID, lessonID, kind 
 	if err != nil {
 		return Assessment{}, err
 	}
-	return s.view(ctx, row, a.course, nil, p)
+	return s.tellStarted(ctx)(s.view(ctx, row, a.course, nil, p))
 }
 
 // Draw picks questions for a mix of difficulties from the approved ones of
@@ -247,7 +247,7 @@ func (s *Service) StartAssigned(ctx context.Context, student int32, a Assigned) 
 	if err != nil {
 		return Assessment{}, err
 	}
-	return s.viewRow(ctx, row, p)
+	return s.tellStarted(ctx)(s.viewRow(ctx, row, p))
 }
 
 // neighbours are the difficulties next to each, nearest first.

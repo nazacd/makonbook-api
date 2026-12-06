@@ -3,9 +3,12 @@ package assignments
 import (
 	"cmp"
 	"context"
+	"fmt"
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/nazacd/makonbook-api/internal/assignments/assignmentsdb"
 	"github.com/nazacd/makonbook-api/internal/practice"
@@ -20,16 +23,62 @@ type StudentResult struct {
 	ClientID  int32  `json:"client_id"`
 	FirstName string `json:"first_name"`
 	LastName  string `json:"last_name"`
+	// Help: Mako's help on the work that counts, summed over its questions
+	// (spec 34.5); null when there was none.
+	Help *Help `json:"help"`
+}
+
+// Help is how much Mako helped: hints opened, questions asked, and whether
+// the student solved a question together with him. Counts only.
+type Help struct {
+	Hints          int  `json:"hints"`
+	Asks           int  `json:"asks"`
+	SolvedTogether bool `json:"solved_together"`
+}
+
+// helpOf reads Mako's help on counted work: by assessment, then question.
+func (s *Service) helpOf(ctx context.Context, ids []string) (map[string]map[string]Help, error) {
+	out := map[string]map[string]Help{}
+	if len(ids) == 0 {
+		return out, nil
+	}
+	uids := make([]pgtype.UUID, 0, len(ids))
+	for _, id := range ids {
+		var u pgtype.UUID
+		if u.Scan(id) == nil {
+			uids = append(uids, u)
+		}
+	}
+	rows, err := assignmentsdb.New(s.pool).TutorHelp(ctx, uids)
+	if err != nil {
+		return nil, err
+	}
+	for _, r := range rows {
+		a := uuidStr(r.AssessmentID)
+		if out[a] == nil {
+			out[a] = map[string]Help{}
+		}
+		out[a][uuidStr(r.QuestionID)] = Help{Hints: int(r.Hints), Asks: int(r.Asks), SolvedTogether: r.SolvedTogether}
+	}
+	return out, nil
+}
+
+func uuidStr(u pgtype.UUID) string {
+	b := u.Bytes
+	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:16])
 }
 
 // QuestionStats is how the group answered one question.
 type QuestionStats struct {
-	QuestionID string         `json:"question_id"`
-	Position   int            `json:"position"`
-	Subject    string         `json:"subject"`
-	Module     *int16         `json:"module"`
-	Skill      string         `json:"skill"`
-	Difficulty *string        `json:"difficulty"`
+	QuestionID string  `json:"question_id"`
+	Position   int     `json:"position"`
+	Subject    string  `json:"subject"`
+	Module     *int16  `json:"module"`
+	Skill      string  `json:"skill"`
+	Difficulty *string `json:"difficulty"`
+	// Hints and Asks: Mako's help on this question across the group.
+	Hints      int            `json:"hints"`
+	Asks       int            `json:"asks"`
 	Answered   int            `json:"answered"`
 	Correct    int            `json:"correct"`
 	Answers    map[string]int `json:"answers"`
@@ -68,10 +117,36 @@ func (s *Service) Results(ctx context.Context, teacher int32, id string, day tim
 	}
 	out := Results{Assignment: a, Students: []StudentResult{}, Questions: []QuestionStats{}, Skills: []SkillStats{}}
 	var standings []Standing
+	var counted []string
 	for _, st := range f.rosters[r.GroupID] {
 		sd := standing(r, f, st.ClientID)
 		standings = append(standings, sd)
 		out.Students = append(out.Students, StudentResult{Standing: sd, ClientID: st.ClientID, FirstName: st.FirstName, LastName: st.LastName})
+		if sd.counted != nil {
+			counted = append(counted, sd.counted.id)
+		}
+	}
+	help, err := s.helpOf(ctx, counted)
+	if err != nil {
+		return Results{}, err
+	}
+	perQuestion := map[string]Help{}
+	for i := range out.Students {
+		c := out.Students[i].counted
+		if c == nil || len(help[c.id]) == 0 {
+			continue
+		}
+		var sum Help
+		for qid, h := range help[c.id] {
+			sum.Hints += h.Hints
+			sum.Asks += h.Asks
+			sum.SolvedTogether = sum.SolvedTogether || h.SolvedTogether
+			pq := perQuestion[qid]
+			pq.Hints += h.Hints
+			pq.Asks += h.Asks
+			perQuestion[qid] = pq
+		}
+		out.Students[i].Help = &sum
 	}
 	var tally []*tallied
 	if r.Kind == KindExam {
@@ -89,6 +164,9 @@ func (s *Service) Results(ctx context.Context, teacher int32, id string, day tim
 		if t.seconds > 0 {
 			avg := float64(t.secondsSum) / float64(t.seconds)
 			q.AvgSeconds = &avg
+		}
+		if h, ok := perQuestion[q.QuestionID]; ok {
+			q.Hints, q.Asks = h.Hints, h.Asks
 		}
 		out.Questions = append(out.Questions, q)
 		sk := skills[q.Skill]
@@ -233,6 +311,8 @@ func examTally(r assignmentsdb.Assignment, pkg *practice.Package, standings []St
 type Work struct {
 	Assessment *roadmap.Assessment  `json:"assessment"`
 	Attempt    *practice.OwnAttempt `json:"attempt"`
+	// Help: Mako's help per question of the assessment (counts only).
+	Help map[string]Help `json:"help"`
 }
 
 // StudentWork returns a student's counted work. ErrNotFound when the
@@ -258,6 +338,11 @@ func (s *Service) StudentWork(ctx context.Context, teacher int32, id string, stu
 			return Work{}, err
 		}
 		out.Assessment = &a
+		help, err := s.helpOf(ctx, []string{st.counted.id})
+		if err != nil {
+			return Work{}, err
+		}
+		out.Help = help[st.counted.id]
 	case st.attempt != nil:
 		answers := st.attempt.answers
 		if answers == nil {
