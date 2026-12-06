@@ -177,8 +177,8 @@ func TestPolicy(t *testing.T) {
 		if got != c.want {
 			t.Errorf("%s: %s, want %s", c.name, got, c.want)
 		}
-		if got == ModeGuide && o.Tools.Remix {
-			t.Errorf("%s: remix offered while open", c.name)
+		if got != ModeOff && !o.Tools.Remix {
+			t.Errorf("%s: no remix offered", c.name)
 		}
 	}
 	// Someone else's set isn't theirs to ask about.
@@ -341,12 +341,13 @@ func TestSolveTogether(t *testing.T) {
 func TestRemix(t *testing.T) {
 	w := newWorld(t)
 	ctx := context.Background()
-	open := w.set(t, 11, "homework", false, "")
-	if _, err := w.s.Remix(ctx, ali, w.q, open); !errors.Is(err, ErrOff) {
-		t.Errorf("a remix while open: %v", err)
+	rush := w.set(t, 11, "practice", false, "rush")
+	if _, err := w.s.Remix(ctx, ali, w.q, rush); !errors.Is(err, ErrOff) {
+		t.Errorf("a remix in a rush: %v", err)
 	}
-	done := w.set(t, 11, "homework", true, "")
-	r, err := w.s.Remix(ctx, ali, w.q, done)
+	// While the homework is open too: it is a new question, not this one's answer.
+	open := w.set(t, 11, "homework", false, "")
+	r, err := w.s.Remix(ctx, ali, w.q, open)
 	if err != nil || r.Stem == "" || len(r.Choices) != 4 || r.Answered != nil || w.b.remixes != 1 || w.b.solves != 1 {
 		t.Fatalf("remix: %+v %v", r, err)
 	}
@@ -357,6 +358,7 @@ func TestRemix(t *testing.T) {
 		t.Errorf("from the pool: %+v %v (%d made)", r2, err, w.b.remixes)
 	}
 	// Ali has seen it, and has had his one new remix for 15 days.
+	done := w.set(t, 11, "homework", true, "")
 	_, err = w.s.Remix(ctx, ali, w.q, done)
 	var limit *RemixLimitError
 	if !errors.As(err, &limit) || !errors.Is(err, ErrRemixLimit) || w.b.remixes != 1 {

@@ -48,13 +48,15 @@ type RemixChecked struct {
 // remixable: a question without figures (a new one would need a new figure).
 func remixable(q Question) bool { return len(q.Figures) == 0 && q.RemixID == "" }
 
-// Remix gives a remix of a question the student is done with.
+// Remix gives a remix of a question: wherever Mako helps (not in a rush or
+// a competition being played), before the question is answered too, since
+// it is a new question and says nothing of this one's answer.
 func (s *Service) Remix(ctx context.Context, who Who, questionID, assessmentID string) (RemixView, error) {
 	c, err := s.contextOf(ctx, who, questionID, assessmentID)
 	if err != nil {
 		return RemixView{}, err
 	}
-	if c.Mode != ModeFull {
+	if c.Mode == ModeOff {
 		return RemixView{}, ErrOff
 	}
 	if !remixable(c.Question) {

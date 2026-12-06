@@ -77,7 +77,7 @@ func (s *Service) Open(ctx context.Context, who Who, questionID, assessmentID st
 	}
 	out := Opened{
 		Mode: c.Mode, Left: left, Limit: s.DailyLimit, Hints: []string{}, Threads: []ThreadSummary{},
-		Tools: Tools{Hint: true, Ask: true, Solve: true, Remix: c.Mode == ModeFull && remixable(c.Question)},
+		Tools: Tools{Hint: true, Ask: true, Solve: true, Remix: remixable(c.Question)},
 	}
 	db := tutordb.New(s.pool)
 	if c.Assessment.Valid {
