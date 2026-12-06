@@ -123,12 +123,12 @@ func TestOnboardingLevels(t *testing.T) {
 		focus   string
 		want    []string
 	}{
-		{&Scores{Total: n(890)}, "both", []string{"math-foundation", "english-foundation"}}, // 445 each
-		{&Scores{Total: n(900)}, "both", []string{"math-pre-sat", "english-pre-sat"}},       // 450 each
-		{&Scores{Total: n(1190)}, "math", []string{"math-pre-sat"}},                         // 595
-		{&Scores{Total: n(1200)}, "english", []string{"english-advanced"}},                  // 600
-		{&Scores{Math: n(440), RW: n(600)}, "both", []string{"math-foundation", "english-advanced"}},
-		{&Scores{Math: n(590), RW: n(450)}, "both", []string{"math-pre-sat", "english-pre-sat"}},
+		{&Scores{Total: n(990)}, "both", []string{"math-foundation", "english-foundation"}}, // 495 each
+		{&Scores{Total: n(1000)}, "both", []string{"math-pre-sat", "english-pre-sat"}},      // 500 each
+		{&Scores{Total: n(1390)}, "math", []string{"math-pre-sat"}},                         // 695
+		{&Scores{Total: n(1400)}, "english", []string{"english-advanced"}},                  // 700
+		{&Scores{Math: n(490), RW: n(700)}, "both", []string{"math-foundation", "english-advanced"}},
+		{&Scores{Math: n(690), RW: n(500)}, "both", []string{"math-pre-sat", "english-pre-sat"}},
 		{&Scores{Math: n(800), RW: n(200)}, "math", []string{"math-advanced"}},
 	} {
 		o := valid()
@@ -141,7 +141,7 @@ func TestOnboardingLevels(t *testing.T) {
 		}
 	}
 
-	// The quick check's level stands in where there is no score, and only there.
+	// The Level Check's level comes first; a subject it didn't place goes by its score.
 	for _, tc := range []struct {
 		current *Scores
 		placed  Placement
@@ -149,7 +149,9 @@ func TestOnboardingLevels(t *testing.T) {
 	}{
 		{nil, Placement{Math: "pre-sat", English: "advanced"}, []string{"math-pre-sat", "english-advanced"}},
 		{nil, Placement{English: "pre-sat"}, []string{"math-foundation", "english-pre-sat"}},
-		{&Scores{Total: n(1200)}, Placement{Math: "foundation", English: "foundation"}, []string{"math-advanced", "english-advanced"}},
+		{&Scores{Total: n(1400)}, Placement{Math: "foundation", English: "foundation"}, []string{"math-foundation", "english-foundation"}},
+		{&Scores{Math: n(720), RW: n(480)}, Placement{English: "advanced"}, []string{"math-advanced", "english-advanced"}},
+		{&Scores{Total: n(900)}, Placement{Math: "pre-sat"}, []string{"math-pre-sat", "english-foundation"}},
 	} {
 		o := valid()
 		o.Current, o.Placement = tc.current, &tc.placed

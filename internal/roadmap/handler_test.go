@@ -399,7 +399,7 @@ func TestRoadmaps(t *testing.T) {
 	}
 
 	// Onboarding again replaces the roadmaps it gave; progress stays.
-	onboarding["focus"], onboarding["current"] = "both", map[string]int{"math": 400, "rw": 610}
+	onboarding["focus"], onboarding["current"] = "both", map[string]int{"math": 400, "rw": 710}
 	r = do("POST", "/v1/me/onboarding", registered, onboarding)
 	if r.status != http.StatusOK || len(r.list("roadmaps")) != 1 || obj(r.list("roadmaps")[0])["id"] != "math-foundation" ||
 		obj(r.list("roadmaps")[0])["lessons_done"] != 1.0 {

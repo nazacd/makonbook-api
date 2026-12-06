@@ -38,9 +38,10 @@ type Onboarding struct {
 	// UniversityID is the dream university (spec 24.3); left out or null
 	// keeps the one already chosen.
 	UniversityID *string `json:"university_id,omitempty"`
-	// Placement is where the app's quick check (ten questions, before there
-	// is an account) put them, per subject. It gives the level of a subject
-	// they have no score for; a score always wins.
+	// Placement is where the phone app's Level Check (its placement test,
+	// taken before there is an account) put them, per subject. It gives the
+	// level of that subject whatever score they named: a test they sat comes
+	// before a score they remember.
 	Placement *Placement `json:"placement,omitempty"`
 	// UpdatedAt is when they were last sent (only in answers read back).
 	UpdatedAt *time.Time `json:"updated_at,omitempty"`
@@ -53,7 +54,7 @@ type Scores struct {
 	RW    *int `json:"rw,omitempty"`
 }
 
-// Placement is a quick check's level per subject; an empty one says nothing.
+// Placement is the Level Check's level per subject; an empty one says nothing.
 type Placement struct {
 	Math    string `json:"math,omitempty"`
 	English string `json:"english,omitempty"`
@@ -169,13 +170,13 @@ func (o *Onboarding) check() error {
 	return nil
 }
 
-// LevelFor is the course level for a section score: below 450 Foundation,
-// 450–599 Pre-SAT, 600 and up Advanced; no score, Foundation.
+// LevelFor is the course level for a section score: below 500 Foundation,
+// 500–699 Pre-SAT, 700 and up Advanced; no score, Foundation.
 func LevelFor(score *int) string {
 	switch {
-	case score == nil || *score < 450:
+	case score == nil || *score < 500:
 		return "foundation"
-	case *score < 600:
+	case *score < 700:
 		return "pre-sat"
 	default:
 		return "advanced"
@@ -183,8 +184,9 @@ func LevelFor(score *int) string {
 }
 
 // courses are the roadmaps the answers give: one per subject in focus, at
-// the level of that section's current score (a total counts half for each);
-// with no score for it, at the level the quick check placed them, if it did.
+// the level the Level Check placed them in that subject, if it did; otherwise
+// at the level of that section's current score (a total counts half for
+// each).
 func (o *Onboarding) courses() []string {
 	var math, rw *int
 	if c := o.Current; c != nil {
@@ -196,7 +198,7 @@ func (o *Onboarding) courses() []string {
 		}
 	}
 	level := func(score *int, placed string) string {
-		if score == nil && placed != "" {
+		if placed != "" {
 			return placed
 		}
 		return LevelFor(score)

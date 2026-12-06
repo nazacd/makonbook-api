@@ -28,7 +28,7 @@ enrol).
 
 | # | Decision | Notes |
 |---|---|---|
-| D1 | Placement test stays **public**: offered on first launch, no login, nothing stored. | Taken under staff supervision. |
+| D1 | Placement test stays **public**: offered on first launch, no login, nothing stored. | Taken under staff supervision. Since 2026-12-06 the phone app offers it in its first run: the level it gives stays on the phone and is sent as `placement` with the onboarding answers (22.3); the answers themselves are never sent. |
 | D2 | **Login = mobile number** from HolliHop. Initial password = last 4 digits. Forced password change on first login; user may also set a username. Problems are fixed by admins in HolliHop. | |
 | D3 | Attendance is a **student–teacher** flow in the app and is **written directly to HolliHop** (`SetStudentPasses`). | Admins stop marking presence by hand. Billing stays with admins (see 8.6). |
 | D4 | Online and one-to-one lessons are **excluded** from app attendance. | |
@@ -62,7 +62,7 @@ enrol).
 | D32 | People **set or remove their own photo**; once they have, the Google/Telegram picture is **never copied over their choice**. | 2026-11-09. |
 | D33 | **Roadmaps** (section 22): SAT MAKON's curriculum is **imported from files, never committed**, one version per change, progress **kept by lesson id**. Enrolled students get the courses their **groups' disciplines** teach; registered students choose through **onboarding** and get the **first country free**. | 2026-11-10, for the web. |
 | D34 | A roadmap lesson is **done** when its **level check is passed (≥ 70 %)** and **every homework set is finished at any score**; lessons open **one after another in course order**. Level checks and homework are **drawn from the approved bank and graded on the server**, preferring questions the student hasn't had. | 2026-11-10. |
-| D35 | Onboarding levels: a section score **below 450 → Foundation, 450–590 → Pre-SAT, 600+ → Advanced**; a total counts half for each section; no score → Foundation. | 2026-11-10. |
+| D35 | Onboarding levels: the phone app's **Level Check level comes first** for a subject it placed; otherwise a section score **below 500 → Foundation, 500–690 → Pre-SAT, 700+ → Advanced**; a total counts half for each section; no score → Foundation. | 2026-11-10; bars raised from 450 / 600, and the Level Check put ahead of the score, 2026-12-06. |
 | D36 | **University logos** on the roadmap stops are used **with the universities' permission** (confirmed by SAT MAKON) and, as trademarks in a public repo, **never committed**: they are loaded from the server's curriculum folder into the database and served by the API. | 2026-11-10. |
 | D37 | **Assignments** (section 23): teachers give their groups **homework, level checks and exams with deadlines**. Every student of the group gets the **same questions**; work after the deadline is taken and **marked late**; an exam is a mock test whose **first finished attempt** counts (retakes allowed); an assigned curriculum level check or homework **counts for the roadmap**. **Every current teacher of a group** may assign to it; content creation stays with the editors (9.4). | 2026-11-08, the product owner. |
 | D38 | A group whose discipline names the subject but **no level** takes the level from **HolliHop's group level**; without a subject, no roadmap. | 2026-11-08. |
@@ -1095,15 +1095,16 @@ university stop), each unit a few **lessons**. A lesson has notes, examples and 
   decided), current: null | {total: 400–1600} | {math, rw: 200–800}, target: {total, math, rw}, focus: math |
   english | both, schedule: {days: [mon … sun] (≥ 1), minutes: 15 | 30 | 45 | 60}, university_id (optional: the
   dream university, section 24.3), placement (optional: `{math, english}`, each foundation | pre-sat |
-  advanced, from the phone app's quick check)}`. Scores are multiples of
+  advanced, from the phone app's Level Check)}`. Scores are multiples of
   10 and `target.total = target.math + target.rw`; anything else is `422 invalid_onboarding` with a message.
   Anyone else gets `409 not_needed`.
 - It stores the answers (`onboarding`), sets the goals (9.6: the two targets, and `exam_date` = the first SAT
-  date from today on, or null) and gives a roadmap per subject in focus, at the level of that section's
-  current score: **below 450 Foundation, 450–590 Pre-SAT, 600+ Advanced**; a total counts half for each; no
-  score, the level `placement` gives that subject, else Foundation (a score always wins: the phone app asks
-  the questions and runs a ten-question check before there is an account, and sends both once there is
-  one). Sending again replaces the answers and those roadmaps; progress stays. It answers
+  date from today on, or null) and gives a roadmap per subject in focus: at the level `placement` gives that
+  subject, when it gives one (the phone app asks the questions and offers its Level Check before there is an
+  account, and sends both once there is one: a test just sat comes before a score remembered); otherwise at
+  the level of that section's current score: **below 500 Foundation, 500–690 Pre-SAT, 700+ Advanced**; a
+  total counts half for each; no score, Foundation. Sending again replaces the answers and those roadmaps;
+  progress stays. It answers
   `{profile, roadmaps}`. `GET /v1/me/onboarding` reads the answers back (404 before).
 - `Profile.onboarded`: registered students, whether they have sent it; always true for everyone else.
 

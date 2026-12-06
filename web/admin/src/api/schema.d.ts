@@ -1428,10 +1428,11 @@ export interface paths {
          *     - sets the goals (`/v1/me/goals`): `target_math`, `target_rw` (so
          *       `target_total`), and `exam_date`, the first of `sat_dates` from
          *       today (Tashkent) on, or null;
-         *     - gives a roadmap per subject in `focus`, at the level of that
-         *       section's current score: below 450 Foundation, 450–590 Pre-SAT,
-         *       600 and up Advanced; a total counts half for each section; no
-         *       score, Foundation.
+         *     - gives a roadmap per subject in `focus`: at the level `placement`
+         *       gives that subject (the phone app's Level Check), when it gives
+         *       one; otherwise at the level of that section's current score: below
+         *       500 Foundation, 500–690 Pre-SAT, 700 and up Advanced; a total
+         *       counts half for each section; no score, Foundation.
          *     Sending again replaces the answers and the roadmaps onboarding gave;
          *     progress is kept (by lesson). A course not imported yet gives no
          *     roadmap until it is. Scores are multiples of 10; `target.total`
@@ -6789,7 +6790,7 @@ export interface components {
             };
             /** @description The dream university (spec 24.3): a listed university's id; left out or null keeps the one already chosen */
             university_id?: string | null;
-            /** @description Where the phone app's quick check put them (spec 22.3): the level of a subject they have no score for */
+            /** @description Where the phone app's Level Check put them (spec 22.3): the level of that subject, ahead of any score */
             placement?: {
                 /** @enum {string} */
                 math?: "foundation" | "pre-sat" | "advanced";
