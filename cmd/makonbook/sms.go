@@ -59,5 +59,9 @@ func runSMS(ctx context.Context, cfg config.Config, args []string, log *slog.Log
 		what = fmt.Sprintf("template %s with %s=%s", pm.TemplateID, pm.TemplateVariable, code)
 	}
 	fmt.Fprintf(stdout, "%s took the SMS for %s: %s\n", cfg.SMSProvider, phone, what)
+	if cfg.SMSProvider == "playmobile" && cfg.PlayMobile.TemplateID == "" {
+		// PlayMobile answers 200 for any text and drops an unapproved one later.
+		fmt.Fprintln(stdout, "PlayMobile drops a text it hasn't approved without saying so: if nothing arrives within a minute, SMS_TEXT isn't approved (DEPLOY.md, SMS).")
+	}
 	return nil
 }

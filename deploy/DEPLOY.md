@@ -791,8 +791,11 @@ or Eskiz.uz.
 2. `SMS_PROVIDER=playmobile`, then `docker compose up -d`.
 3. Check it: `docker compose run --rm api sms test +998901234567` (your own
    number) sends a code the way sign-up does and says what PlayMobile was
-   given. A wrong login says `status 401`; a text PlayMobile didn't approve is
-   refused.
+   given. A wrong login says `status 401`. "Took the SMS" means PlayMobile
+   accepted it, not that it arrived: a text it hasn't approved is accepted and
+   then dropped without a word, so check the phone. If nothing comes within a
+   minute, the text isn't approved yet: put the old app's text in `SMS_TEXT`
+   (above), `docker compose up -d`, and try again.
 
 *Eskiz.uz:*
 
