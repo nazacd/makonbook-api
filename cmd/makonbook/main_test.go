@@ -16,6 +16,7 @@ func TestRunRejectsBadUsageBeforeLoadingConfig(t *testing.T) {
 		{"sync"}, {"sync", "partial"}, {"sync", "full", "--yolo"}, {"worker", "now"},
 		{"reset-password"}, {"reset-password", "admin", "1"}, {"reset-password", "student", "x"},
 		{"reset-password", "student", "99999999999"},
+		{"sms"}, {"sms", "test"}, {"sms", "send", "+998901234567"}, {"sms", "test", "+998901234567", "extra"},
 	} {
 		if err := run(t.Context(), args, noEnv, io.Discard, io.Discard); !errors.Is(err, errUsage) {
 			t.Errorf("run(%q) = %v, want errUsage", args, err)

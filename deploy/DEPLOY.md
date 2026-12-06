@@ -768,7 +768,29 @@ code sent by SMS, and sign in with Google, a phone or an email. Each part is off
 until its settings are in `.env`; `/v1/app/config` tells the web which are on
 (`signup`, `google`). Phone + password login works as before either way.
 
-**SMS (Eskiz.uz).** Sign-up and password reset need it.
+**SMS.** Sign-up, proving a phone and password reset need it. Two gateways:
+PlayMobile (smsxabar.uz), the one the old MakonBook sends its codes through,
+or Eskiz.uz.
+
+*PlayMobile, as the old MakonBook:*
+
+1. From the old app's `.env`, copy into this `.env`: `PLAYMOBILE_LOGIN`,
+   `PLAYMOBILE_PASSWORD` (a secret), `PLAYMOBILE_ORIGINATOR`, and, when set
+   there, `PLAYMOBILE_VERIFICATION_TEMPLATE_ID` and
+   `PLAYMOBILE_VERIFICATION_TEMPLATE_VARIABLE` (the template approved for
+   codes) and `PLAYMOBILE_API_URL`. If the old app's
+   `MAKONBOOK_SATMAKON_LINK_SMS_TEXT` was changed from its default, put the
+   same text in `SMS_TEXT`; the default here is the old app's
+   (`MakonBook: Your verification code for MakonBook is {code}`). Leave out
+   `PLAYMOBILE_TEMPLATE_ID`: that one is the old app's logins-and-passwords
+   template.
+2. `SMS_PROVIDER=playmobile`, then `docker compose up -d`.
+3. Check it: `docker compose run --rm api sms test +998901234567` (your own
+   number) sends a code the way sign-up does and says what PlayMobile was
+   given. A wrong login says `status 401`; a text PlayMobile didn't approve is
+   refused.
+
+*Eskiz.uz:*
 
 1. Eskiz account (my.eskiz.uz): a company account with a balance. Ask Eskiz
    for a **sender name** (alpha name, e.g. `SATMAKON`; until it is approved
@@ -777,9 +799,12 @@ until its settings are in `.env`; `/v1/app/config` tells the web which are on
    code where `{code}` is) must be the approved one.
 2. In `.env`: `SMS_PROVIDER=eskiz`, `ESKIZ_EMAIL`, `ESKIZ_PASSWORD` (the
    account's; a secret), `ESKIZ_FROM` (the approved sender name, or `4546`),
-   `SMS_TEXT` (default `SATMAKON: your code is {code}`). `docker compose up -d`.
-3. Try it: sign up on the web with your own number. A failed send shows in
-   `docker compose logs api | grep -i eskiz`; the person is told to try again.
+   `SMS_TEXT` (the approved text, with `{code}`). `docker compose up -d`.
+3. Try it: `docker compose run --rm api sms test +998901234567`, then sign up
+   on the web with your own number.
+
+A failed send shows in `docker compose logs api | grep -i -e playmobile -e eskiz`;
+the person is told to try again.
 
 Limits: one code a minute and 5 a day per number, 20 an hour per network
 (behind the edge nginx, so `TRUST_PROXY=true` must stay). Each code costs an

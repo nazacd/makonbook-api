@@ -3,7 +3,9 @@ package sms
 import (
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -55,7 +57,9 @@ func TestEskiz(t *testing.T) {
 
 	e := &Eskiz{Email: "me@example.com", Password: "secret", From: "4546", BaseURL: srv.URL}
 	ctx := context.Background()
-	send := func() error { return e.Send(ctx, "+998901234567", "SATMAKON: your code is 123456") }
+	send := func() error {
+		return e.Send(ctx, "+998901234567", Message{Text: "SATMAKON: your code is 123456", Code: "123456"})
+	}
 	for range 2 {
 		if err := send(); err != nil {
 			t.Fatal(err)
@@ -82,7 +86,7 @@ func TestEskiz(t *testing.T) {
 
 	// Wrong account: the error says why, and holds no password.
 	bad := &Eskiz{Email: "me@example.com", Password: "wrong", From: "4546", BaseURL: srv.URL}
-	err := bad.Send(ctx, "+998901234567", "x")
+	err := bad.Send(ctx, "+998901234567", Message{Text: "x"})
 	if err == nil || !strings.Contains(err.Error(), "status 401") || strings.Contains(err.Error(), "wrong") {
 		t.Errorf("bad login: %v", err)
 	}
@@ -95,5 +99,88 @@ func TestTokenExpiry(t *testing.T) {
 	}
 	if got := tokenExpiry("not-a-jwt"); time.Until(got) > 25*time.Hour || time.Until(got) < 23*time.Hour {
 		t.Errorf("fallback = %v", got)
+	}
+}
+
+// playMobile answers as PlayMobile does and keeps what it was sent.
+func playMobile(t *testing.T, status int, answer string) (*httptest.Server, *[]map[string]any) {
+	t.Helper()
+	var got []map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		login, password, ok := r.BasicAuth()
+		if !ok || login != "makon" || password != "secret" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		if r.Method != http.MethodPost || !strings.HasPrefix(r.Header.Get("Content-Type"), "application/json") {
+			t.Errorf("%s with %q", r.Method, r.Header.Get("Content-Type"))
+		}
+		raw, _ := io.ReadAll(r.Body)
+		var body struct {
+			Messages []map[string]any `json:"messages"`
+		}
+		if err := json.Unmarshal(raw, &body); err != nil || len(body.Messages) != 1 {
+			t.Errorf("body %s: %v", raw, err)
+		}
+		got = append(got, body.Messages...)
+		w.WriteHeader(status)
+		_, _ = w.Write([]byte(answer))
+	}))
+	t.Cleanup(srv.Close)
+	return srv, &got
+}
+
+func TestPlayMobile(t *testing.T) {
+	ctx := context.Background()
+	msg := Message{Text: "MakonBook: Your verification code for MakonBook is 123456", Code: "123456"}
+
+	// Text mode: the approved text from the originator.
+	srv, got := playMobile(t, http.StatusOK, "Request is received")
+	p := &PlayMobile{URL: srv.URL, Login: "makon", Password: "secret", Originator: "SATMAKON"}
+	if err := p.Send(ctx, "+998901234567", msg); err != nil {
+		t.Fatal(err)
+	}
+	m := (*got)[0]
+	id, _ := m["message-id"].(string)
+	if m["recipient"] != "998901234567" || len(id) != 20 || !strings.HasPrefix(id, "mb") || m["template-id"] != nil {
+		t.Errorf("text mode: %v", m)
+	}
+	if sms, _ := m["sms"].(map[string]any); sms["originator"] != "SATMAKON" || fmt.Sprint(sms["content"]) != "map[text:"+msg.Text+"]" {
+		t.Errorf("text mode sms: %v", m["sms"])
+	}
+
+	// Template mode: the template id and the code in its variable, no text.
+	p.TemplateID, p.Variable = "4821", "otp"
+	if err := p.Send(ctx, "+998901234567", msg); err != nil {
+		t.Fatal(err)
+	}
+	m = (*got)[1]
+	if m["template-id"] != "4821" || fmt.Sprint(m["variables"]) != "map[otp:123456]" || m["sms"] != nil {
+		t.Errorf("template mode: %v", m)
+	}
+	p.Variable = ""
+	if err := p.Send(ctx, "+998901234567", msg); err != nil || fmt.Sprint((*got)[2]["variables"]) != "map[code:123456]" {
+		t.Errorf("default variable: %v, %v", err, (*got)[2]["variables"])
+	}
+
+	// Not an Uzbek number: nothing is sent.
+	if err := p.Send(ctx, "+77011234567", msg); err == nil || len(*got) != 3 {
+		t.Errorf("a Kazakh number: %v, %d sent", err, len(*got))
+	}
+
+	// A wrong password says so and holds no password.
+	bad := &PlayMobile{URL: srv.URL, Login: "makon", Password: "wrong", Originator: "SATMAKON"}
+	if err := bad.Send(ctx, "+998901234567", msg); err == nil || !strings.Contains(err.Error(), "status 401") || strings.Contains(err.Error(), "wrong") {
+		t.Errorf("bad login: %v", err)
+	}
+
+	// A 2xx that says it was rejected, and a gateway error.
+	srv, _ = playMobile(t, http.StatusOK, "Request is rejected")
+	if err := (&PlayMobile{URL: srv.URL, Login: "makon", Password: "secret"}).Send(ctx, "+998901234567", msg); err == nil {
+		t.Error("a rejected request passed")
+	}
+	srv, _ = playMobile(t, http.StatusBadRequest, `{"error-code":"BAD_TEMPLATE"}`)
+	if err := (&PlayMobile{URL: srv.URL, Login: "makon", Password: "secret"}).Send(ctx, "+998901234567", msg); err == nil || !strings.Contains(err.Error(), "BAD_TEMPLATE") {
+		t.Errorf("a 400: %v", err)
 	}
 }

@@ -181,12 +181,12 @@ func (s *Service) StartPhone(ctx context.Context, raw, purpose, ip string) error
 	if !send {
 		return nil
 	}
-	text := strings.ReplaceAll(s.smsText, "{code}", code)
+	msg := sms.Message{Text: strings.ReplaceAll(s.smsText, "{code}", code), Code: code}
 	if purpose == PurposeReset {
 		go func() {
 			ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), smsSendTimeout)
 			defer cancel()
-			if err := s.sms.Send(ctx, phone, text); err != nil {
+			if err := s.sms.Send(ctx, phone, msg); err != nil {
 				s.log.Error("send reset code", slog.Any("err", err))
 			}
 		}()
@@ -194,7 +194,7 @@ func (s *Service) StartPhone(ctx context.Context, raw, purpose, ip string) error
 	}
 	sendCtx, cancel := context.WithTimeout(ctx, smsSendTimeout)
 	defer cancel()
-	if err := s.sms.Send(sendCtx, phone, text); err != nil {
+	if err := s.sms.Send(sendCtx, phone, msg); err != nil {
 		return fmt.Errorf("%w: %w", ErrSMSFailed, err)
 	}
 	return nil

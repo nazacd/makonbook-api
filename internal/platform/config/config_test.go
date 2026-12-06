@@ -88,6 +88,20 @@ func TestAccounts(t *testing.T) {
 	if err != nil || cfg.SMSProvider != "eskiz" || cfg.EskizFrom != "SATMAKON" || cfg.WebOrigin != "https://sat.makonbook.uz" {
 		t.Errorf("set: %+v %v", cfg, err)
 	}
+	// PlayMobile under the old MakonBook's names.
+	cfg, err = Load(env(map[string]string{"DATABASE_URL": "x", "APP_ENV": "production", "SMS_PROVIDER": "playmobile",
+		"PLAYMOBILE_LOGIN": "makon", "PLAYMOBILE_PASSWORD": "p", "PLAYMOBILE_VERIFICATION_TEMPLATE_ID": " 4821 "}))
+	if pm := cfg.PlayMobile; err != nil || pm.Login != "makon" || pm.Password != "p" || pm.Originator != "SATMAKON" ||
+		pm.TemplateID != "4821" || pm.TemplateVariable != "code" || pm.URL != "" || cfg.SMSText != DefaultSMSText {
+		t.Errorf("playmobile: %+v %v", cfg.PlayMobile, err)
+	}
+	cfg, err = Load(env(map[string]string{"DATABASE_URL": "x", "SMS_PROVIDER": "PlayMobile", "PLAYMOBILE_LOGIN": "makon",
+		"PLAYMOBILE_PASSWORD": "p", "PLAYMOBILE_ORIGINATOR": "MAKONBOOK", "PLAYMOBILE_API_URL": "https://send.smsxabar.uz/broker-api/send",
+		"PLAYMOBILE_VERIFICATION_TEMPLATE_VARIABLE": "otp"}))
+	if pm := cfg.PlayMobile; err != nil || pm.Originator != "MAKONBOOK" || pm.TemplateID != "" || pm.TemplateVariable != "otp" ||
+		pm.URL != "https://send.smsxabar.uz/broker-api/send" {
+		t.Errorf("playmobile set: %+v %v", cfg.PlayMobile, err)
+	}
 	if cfg, err := Load(env(map[string]string{"DATABASE_URL": "x", "SMS_PROVIDER": "log", "WEB_ORIGIN": "http://localhost:5173"})); err != nil ||
 		cfg.WebOrigin != "http://localhost:5173" {
 		t.Errorf("development: %+v %v", cfg, err)
@@ -103,6 +117,10 @@ func TestAccounts(t *testing.T) {
 	for _, bad := range []map[string]string{
 		{"SMS_PROVIDER": "twilio"},
 		{"SMS_PROVIDER": "eskiz", "ESKIZ_EMAIL": "a@b.uz"},
+		{"SMS_PROVIDER": "playmobile", "PLAYMOBILE_LOGIN": "makon"},
+		{"SMS_PROVIDER": "playmobile", "PLAYMOBILE_LOGIN": "makon", "PLAYMOBILE_PASSWORD": "p", "PLAYMOBILE_ORIGINATOR": "SATMAKONSCHOOL"},
+		{"SMS_PROVIDER": "playmobile", "PLAYMOBILE_LOGIN": "makon", "PLAYMOBILE_PASSWORD": "p", "PLAYMOBILE_API_URL": "send.smsxabar.uz"},
+		{"SMS_PROVIDER": "generic_http"},
 		{"WEB_ORIGIN": "sat.makonbook.uz"},
 		{"WEB_ORIGIN": "https://sat.makonbook.uz/app"},
 		{"WEB_ORIGIN": "http://sat.makonbook.uz"},

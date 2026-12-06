@@ -65,10 +65,14 @@ All configuration comes from environment variables (see `.env.example`).
 | `SYNC_FULL_AT` | `03:00` | Local time of the nightly full sync |
 | `TELEGRAM_BOT_TOKEN`, `TELEGRAM_ALERT_CHAT_ID` | — | Optional, set both: sync alerts, parents' reports and the parent-code guessing alarm go to this chat instead of only the log |
 | `DEMO_PASSWORD` | — | Optional. Secret. The demo accounts for app store reviewers (`demo.student`, `demo.teacher`; see deploy/DEPLOY.md); without it there are none |
-| `SMS_PROVIDER` | — (off) | Sign-up and password reset by SMS code (spec 21): `eskiz`, or `log` (development: the code goes to the log) |
+| `SMS_PROVIDER` | — (off) | Sign-up, proving a phone and password reset by SMS code (spec 21): `playmobile` (the old MakonBook's gateway), `eskiz`, or `log` (development: the code goes to the log). `makonbook sms test <phone>` sends one to check |
+| `PLAYMOBILE_LOGIN`, `PLAYMOBILE_PASSWORD` | — | With `SMS_PROVIDER=playmobile`: the PlayMobile (smsxabar.uz) account, as in the old app's `.env`. The password is a secret |
+| `PLAYMOBILE_ORIGINATOR` | `SATMAKON` | PlayMobile's approved sender name (11 characters at most) |
+| `PLAYMOBILE_VERIFICATION_TEMPLATE_ID`, `PLAYMOBILE_VERIFICATION_TEMPLATE_VARIABLE` | —, `code` | PlayMobile's approved template for codes and its code variable; without an id the text of `SMS_TEXT` is sent as it is |
+| `PLAYMOBILE_API_URL` | `https://send.smsxabar.uz/broker-api/send` | PlayMobile's send endpoint |
 | `ESKIZ_EMAIL`, `ESKIZ_PASSWORD` | — | With `SMS_PROVIDER=eskiz`: the Eskiz.uz account. The password is a secret |
 | `ESKIZ_FROM` | `4546` | Eskiz sender name |
-| `SMS_TEXT` | `SATMAKON: your code is {code}` | The SMS; must contain `{code}` and match a template Eskiz approved |
+| `SMS_TEXT` | `MakonBook: Your verification code for MakonBook is {code}` | The SMS (the old app's approved text); must contain `{code}` and match a text the gateway approved |
 | `SMTP_HOST` | — (off) | Email codes, sign-up's first step (spec 21): the mail server, or `log` (development) |
 | `SMTP_PORT` | `587` | 587 (STARTTLS) or 465 (TLS) |
 | `SMTP_USERNAME`, `SMTP_PASSWORD` | — | If the server wants a login. The password is a secret |

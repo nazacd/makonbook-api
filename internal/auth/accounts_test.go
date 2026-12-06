@@ -17,6 +17,7 @@ import (
 	"github.com/nazacd/makonbook-api/internal/moderation"
 	"github.com/nazacd/makonbook-api/internal/people"
 	"github.com/nazacd/makonbook-api/internal/platform/httpx"
+	"github.com/nazacd/makonbook-api/internal/platform/sms"
 	"github.com/nazacd/makonbook-api/internal/platform/testdb"
 )
 
@@ -27,7 +28,14 @@ type fakeSMS struct {
 	fail error
 }
 
-func (f *fakeSMS) Send(_ context.Context, phone, text string) error {
+func (f *fakeSMS) Send(ctx context.Context, phone string, m sms.Message) error {
+	if !strings.Contains(m.Text, m.Code) || !sixDigits.MatchString(m.Code) {
+		return fmt.Errorf("the code %q isn't the one in %q", m.Code, m.Text)
+	}
+	return f.record(ctx, phone, m.Text)
+}
+
+func (f *fakeSMS) record(_ context.Context, phone, text string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.fail != nil {
@@ -87,7 +95,7 @@ func (c *clock) add(d time.Duration) {
 type fakeMail struct{ fakeSMS }
 
 func (f *fakeMail) Send(ctx context.Context, to, _, body string) error {
-	return f.fakeSMS.Send(ctx, to, body)
+	return f.record(ctx, to, body)
 }
 
 type accounts struct {
