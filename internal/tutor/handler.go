@@ -230,7 +230,7 @@ func describe(err error) (string, string, int) {
 
 func (h *Handler) fail(w http.ResponseWriter, r *http.Request, what string, err error) {
 	code, msg, status := describe(err)
-	if status == http.StatusInternalServerError {
+	if status >= http.StatusInternalServerError { // a 503 too: what the model said is in err
 		httpx.Logger(r.Context()).Error(what, slog.Any("err", err))
 	}
 	if code == CodeLimit {

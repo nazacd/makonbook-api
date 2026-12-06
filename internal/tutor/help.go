@@ -3,6 +3,7 @@ package tutor
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -388,7 +389,7 @@ func (s *Service) answer(ctx context.Context, who Who, c Context, g Guide, t tut
 	}
 	reply, err := s.brain.Reply(ctx, req, onText)
 	if err != nil {
-		return "", Reply{}, false, err
+		return "", Reply{}, false, fmt.Errorf("%w: reply: %w", ErrUnavailable, err)
 	}
 	if c.Mode == ModeGuide && leaksAnswer(reply.Text, c.Question) {
 		s.log.Info("tutor: a reply named the answer while work was open; replaced", "question", c.Question.ID)
