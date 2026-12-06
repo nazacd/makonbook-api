@@ -214,7 +214,7 @@ func (q *Queries) GetGuide(ctx context.Context, arg GetGuideParams) (GetGuideRow
 }
 
 const getRemix = `-- name: GetRemix :one
-SELECT id, question_id, version, content, model, made_for, created_at FROM tutor_remixes WHERE id = $1
+SELECT id, question_id, version, content, model, made_for, created_at, level FROM tutor_remixes WHERE id = $1
 `
 
 func (q *Queries) GetRemix(ctx context.Context, id pgtype.UUID) (TutorRemix, error) {
@@ -228,6 +228,7 @@ func (q *Queries) GetRemix(ctx context.Context, id pgtype.UUID) (TutorRemix, err
 		&i.Model,
 		&i.MadeFor,
 		&i.CreatedAt,
+		&i.Level,
 	)
 	return i, err
 }
@@ -370,8 +371,8 @@ func (q *Queries) InsertMessage(ctx context.Context, arg InsertMessageParams) (T
 }
 
 const insertRemix = `-- name: InsertRemix :one
-INSERT INTO tutor_remixes (question_id, version, content, model, made_for) VALUES ($1, $2, $3, $4, $5)
-RETURNING id, question_id, version, content, model, made_for, created_at
+INSERT INTO tutor_remixes (question_id, version, content, model, made_for, level) VALUES ($1, $2, $3, $4, $5, $6)
+RETURNING id, question_id, version, content, model, made_for, created_at, level
 `
 
 type InsertRemixParams struct {
@@ -380,6 +381,7 @@ type InsertRemixParams struct {
 	Content    []byte
 	Model      string
 	MadeFor    pgtype.Int4
+	Level      string
 }
 
 func (q *Queries) InsertRemix(ctx context.Context, arg InsertRemixParams) (TutorRemix, error) {
@@ -389,6 +391,7 @@ func (q *Queries) InsertRemix(ctx context.Context, arg InsertRemixParams) (Tutor
 		arg.Content,
 		arg.Model,
 		arg.MadeFor,
+		arg.Level,
 	)
 	var i TutorRemix
 	err := row.Scan(
@@ -399,6 +402,7 @@ func (q *Queries) InsertRemix(ctx context.Context, arg InsertRemixParams) (Tutor
 		&i.Model,
 		&i.MadeFor,
 		&i.CreatedAt,
+		&i.Level,
 	)
 	return i, err
 }
@@ -676,9 +680,9 @@ func (q *Queries) TouchThread(ctx context.Context, arg TouchThreadParams) error 
 
 const unseenRemix = `-- name: UnseenRemix :one
 
-SELECT r.id, r.question_id, r.version, r.content, r.model, r.made_for, r.created_at FROM tutor_remixes r
-WHERE r.question_id = $1 AND r.version = $2
-  AND NOT EXISTS (SELECT 1 FROM tutor_remix_seen s WHERE s.remix_id = r.id AND s.student_client_id = $3)
+SELECT r.id, r.question_id, r.version, r.content, r.model, r.made_for, r.created_at, r.level FROM tutor_remixes r
+WHERE r.question_id = $1 AND r.version = $2 AND r.level = $3
+  AND NOT EXISTS (SELECT 1 FROM tutor_remix_seen s WHERE s.remix_id = r.id AND s.student_client_id = $4)
 ORDER BY r.created_at
 LIMIT 1
 `
@@ -686,13 +690,19 @@ LIMIT 1
 type UnseenRemixParams struct {
 	QuestionID pgtype.UUID
 	Version    int32
+	Level      string
 	Student    int32
 }
 
 // Remixes -----------------------------------------------------------------------
 // A kept remix of a question the student hasn't had yet.
 func (q *Queries) UnseenRemix(ctx context.Context, arg UnseenRemixParams) (TutorRemix, error) {
-	row := q.db.QueryRow(ctx, unseenRemix, arg.QuestionID, arg.Version, arg.Student)
+	row := q.db.QueryRow(ctx, unseenRemix,
+		arg.QuestionID,
+		arg.Version,
+		arg.Level,
+		arg.Student,
+	)
 	var i TutorRemix
 	err := row.Scan(
 		&i.ID,
@@ -702,6 +712,7 @@ func (q *Queries) UnseenRemix(ctx context.Context, arg UnseenRemixParams) (Tutor
 		&i.Model,
 		&i.MadeFor,
 		&i.CreatedAt,
+		&i.Level,
 	)
 	return i, err
 }

@@ -33,7 +33,8 @@ type RemixView struct {
 	Choices  map[string]string `json:"choices"`
 	Domain   string            `json:"domain"`
 	Skill    string            `json:"skill"`
-	Answered *RemixChecked     `json:"answered"` // once answered
+	Level    string            `json:"difficulty"` // easier, same or harder than the question it came from
+	Answered *RemixChecked     `json:"answered"`   // once answered
 }
 
 // RemixChecked is a remix's answer checked.
@@ -48,10 +49,25 @@ type RemixChecked struct {
 // remixable: a question without figures (a new one would need a new figure).
 func remixable(q Question) bool { return len(q.Figures) == 0 && q.RemixID == "" }
 
+// Remix levels: how hard the new question is against the one it came from.
+const (
+	LevelEasier = "easier"
+	LevelSame   = "same"
+	LevelHarder = "harder"
+)
+
 // Remix gives a remix of a question: wherever Mako helps (not in a rush or
 // a competition being played), before the question is answered too, since
-// it is a new question and says nothing of this one's answer.
-func (s *Service) Remix(ctx context.Context, who Who, questionID, assessmentID string) (RemixView, error) {
+// it is a new question and says nothing of this one's answer. level is
+// easier, same (the default, "") or harder; the pool keeps each apart.
+func (s *Service) Remix(ctx context.Context, who Who, questionID, assessmentID, level string) (RemixView, error) {
+	switch level {
+	case "":
+		level = LevelSame
+	case LevelEasier, LevelSame, LevelHarder:
+	default:
+		return RemixView{}, ErrInvalidLevel
+	}
 	c, err := s.contextOf(ctx, who, questionID, assessmentID)
 	if err != nil {
 		return RemixView{}, err
@@ -67,15 +83,17 @@ func (s *Service) Remix(ctx context.Context, who Who, questionID, assessmentID s
 	}
 	db := tutordb.New(s.pool)
 	qid := mustUUID(questionID)
-	row, err := db.UnseenRemix(ctx, tutordb.UnseenRemixParams{QuestionID: qid, Version: c.Question.Version, Student: who.Student})
+	row, err := db.UnseenRemix(ctx, tutordb.UnseenRemixParams{QuestionID: qid, Version: c.Question.Version, Level: level, Student: who.Student})
 	if errors.Is(err, pgx.ErrNoRows) {
-		if err := s.remixAllowed(ctx, who.Student); err != nil {
+		if !who.Unlimited {
+			if err := s.remixAllowed(ctx, who.Student); err != nil {
+				return RemixView{}, err
+			}
+		}
+		if err := s.spend(ctx, who, 0); err != nil { // the school's cap
 			return RemixView{}, err
 		}
-		if err := s.spend(ctx, who.Student, 0); err != nil { // the school's cap
-			return RemixView{}, err
-		}
-		row, err = s.makeRemix(ctx, who, c.Question)
+		row, err = s.makeRemix(ctx, who, c.Question, level)
 		if err == nil || errors.Is(err, ErrRemixFailed) {
 			if terr := db.InsertRemixTry(ctx, tutordb.InsertRemixTryParams{Student: who.Student, QuestionID: qid, Ok: err == nil, CreatedAt: ts(s.now())}); terr != nil {
 				s.log.Error("tutor: a remix try wasn't written", "err", terr)
@@ -123,9 +141,9 @@ func (s *Service) remixAllowed(ctx context.Context, student int32) error {
 }
 
 // makeRemix writes a remix and keeps it once a blind solve agrees (two tries).
-func (s *Service) makeRemix(ctx context.Context, who Who, q Question) (tutordb.TutorRemix, error) {
+func (s *Service) makeRemix(ctx context.Context, who Who, q Question, level string) (tutordb.TutorRemix, error) {
 	for try := 0; try < 2; try++ {
-		content, model, err := s.brain.Remix(ctx, q)
+		content, model, err := s.brain.Remix(ctx, q, level)
 		if err != nil {
 			return tutordb.TutorRemix{}, err
 		}
@@ -148,7 +166,7 @@ func (s *Service) makeRemix(ctx context.Context, who Who, q Question) (tutordb.T
 			return tutordb.TutorRemix{}, err
 		}
 		return tutordb.New(s.pool).InsertRemix(ctx, tutordb.InsertRemixParams{
-			QuestionID: mustUUID(q.ID), Version: q.Version, Content: b, Model: model, MadeFor: int4(who.Student),
+			QuestionID: mustUUID(q.ID), Version: q.Version, Content: b, Model: model, MadeFor: int4(who.Student), Level: level,
 		})
 	}
 	return tutordb.TutorRemix{}, ErrRemixFailed
@@ -212,7 +230,7 @@ func remixView(row tutordb.TutorRemix, from Question, seen *tutordb.TutorRemixSe
 	}
 	v := RemixView{
 		ID: uuidString(row.ID), From: uuidString(row.QuestionID), Type: from.Type, Passage: c.Passage, Stem: c.Stem,
-		Choices: c.Choices, Domain: from.Domain, Skill: from.Skill,
+		Choices: c.Choices, Domain: from.Domain, Skill: from.Skill, Level: row.Level,
 	}
 	if v.Choices == nil {
 		v.Choices = map[string]string{}

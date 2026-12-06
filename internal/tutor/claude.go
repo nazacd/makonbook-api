@@ -269,13 +269,14 @@ func remixSchema(mcq bool) map[string]any {
 	}, "passage", "stem", "choices", "correct", "accepted", "explanation")
 }
 
-// Remix writes a new question on the same skill.
-func (c *Claude) Remix(ctx context.Context, q Question) (RemixContent, string, error) {
+// Remix writes a new question on the same skill, as hard as level says.
+func (c *Claude) Remix(ctx context.Context, q Question, level string) (RemixContent, string, error) {
 	model := c.modelFor(q)
 	note := "Write one new question. For a multiple-choice one, give four choices A to D and the letter of the right one; leave accepted empty."
 	if q.Type != "mcq" {
 		note = "Write one new question with a typed numeric answer: no choices, correct is the value, accepted lists its equivalent forms (like 0.5 and 1/2)."
 	}
+	note += " " + levelNote(level)
 	msgs := []anthropic.BetaMessageParam{anthropic.NewBetaUserMessage(contextBlocks(q, true, note)...)}
 	var out RemixContent
 	err := c.structured(ctx, c.params(model, anthropic.BetaOutputConfigEffortMedium, 8000, remixWriter, msgs), remixSchema(q.Type == "mcq"), &out)

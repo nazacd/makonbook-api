@@ -104,13 +104,13 @@ SELECT coalesce((SELECT hints FROM tutor_help WHERE assessment_id = @assessment_
 -- A kept remix of a question the student hasn't had yet.
 -- name: UnseenRemix :one
 SELECT r.* FROM tutor_remixes r
-WHERE r.question_id = @question_id AND r.version = @version
+WHERE r.question_id = @question_id AND r.version = @version AND r.level = @level
   AND NOT EXISTS (SELECT 1 FROM tutor_remix_seen s WHERE s.remix_id = r.id AND s.student_client_id = @student)
 ORDER BY r.created_at
 LIMIT 1;
 
 -- name: InsertRemix :one
-INSERT INTO tutor_remixes (question_id, version, content, model, made_for) VALUES (@question_id, @version, @content, @model, @made_for)
+INSERT INTO tutor_remixes (question_id, version, content, model, made_for, level) VALUES (@question_id, @version, @content, @model, @made_for, @level)
 RETURNING *;
 
 -- A student's remix tries since a moment, oldest first (their allowance).

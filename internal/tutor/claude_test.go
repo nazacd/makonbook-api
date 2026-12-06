@@ -87,6 +87,17 @@ func TestClaudeRouting(t *testing.T) {
 		t.Error("guide rules missing")
 	}
 
+	// A harder remix says so to the model (the fake answers with a guide, so
+	// only the request is looked at).
+	_, _, _ = c.Remix(context.Background(), testQuestion("easy"), LevelHarder)
+	if len(*bodies) < 3 {
+		t.Fatal("no remix request")
+	}
+	if raw, _ := json.Marshal((*bodies)[2]["messages"]); !strings.Contains(string(raw), "slightly harder") {
+		t.Error("a harder remix's request doesn't ask for it")
+	}
+	*bodies = (*bodies)[:2]
+
 	for i, diff := range []string{"medium", ""} {
 		q := testQuestion(diff)
 		if diff == "" {
