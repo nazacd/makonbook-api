@@ -72,7 +72,7 @@ All configuration comes from environment variables (see `.env.example`).
 | `PLAYMOBILE_API_URL` | `https://send.smsxabar.uz/broker-api/send` | PlayMobile's send endpoint |
 | `ESKIZ_EMAIL`, `ESKIZ_PASSWORD` | — | With `SMS_PROVIDER=eskiz`: the Eskiz.uz account. The password is a secret |
 | `ESKIZ_FROM` | `4546` | Eskiz sender name |
-| `SMS_TEXT` | `MakonBook: Your verification code for MakonBook is {code}` | The SMS (the old app's approved text); must contain `{code}` and match a text the gateway approved |
+| `SMS_TEXT` | `SATMAKON: Your verification code for SATMAKON is {code}` | The SMS; must contain `{code}` and match a text the gateway approved (the old app's was `MakonBook: Your verification code for MakonBook is {code}`) |
 | `SMTP_HOST` | — (off) | Email codes, sign-up's first step (spec 21): the mail server, or `log` (development) |
 | `SMTP_PORT` | `587` | 587 (STARTTLS) or 465 (TLS) |
 | `SMTP_USERNAME`, `SMTP_PASSWORD` | — | If the server wants a login. The password is a secret |

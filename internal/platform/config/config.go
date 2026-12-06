@@ -140,9 +140,10 @@ type Config struct {
 	TutorRemixLimit, TutorRemixDays   int
 }
 
-// DefaultSMSText is the SMS with a code ({code}): the old MakonBook's, which
-// its gateway approved.
-const DefaultSMSText = "MakonBook: Your verification code for MakonBook is {code}"
+// DefaultSMSText is the SMS with a code ({code}): the old MakonBook's text
+// under the new name. Gateways send only texts they approved, so this one
+// must be approved too (SMS_TEXT sends another meanwhile).
+const DefaultSMSText = "SATMAKON: Your verification code for SATMAKON is {code}"
 
 // PlayMobileConfig is PlayMobile's account, under the old MakonBook's names
 // (PLAYMOBILE_API_URL, _LOGIN, _PASSWORD, _ORIGINATOR,
