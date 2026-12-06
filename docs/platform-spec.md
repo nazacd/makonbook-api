@@ -924,7 +924,8 @@ student. A phone is added afterwards (21.4) unless Telegram shared it.
 - `POST /v1/auth/signup {email_ticket, first_name, last_name, password}` → a login: a registered student with
   the email, names (1–60 characters, `422 invalid_profile`) and password (section 7, `422 weak_password`), no
   phone. `409 email_taken` if someone took the address meanwhile.
-- SMS (Eskiz.uz, `SMS_PROVIDER`, `SMS_TEXT` with `{code}`, `ESKIZ_*`): Uzbek numbers only (`422
+- SMS (PlayMobile, the old MakonBook's gateway, with its `PLAYMOBILE_*` settings and approved template or text; or
+  Eskiz.uz, `ESKIZ_*`; `SMS_PROVIDER`, `SMS_TEXT` with `{code}`, by default the old app's approved text): Uzbek numbers only (`422
   invalid_phone`). **Reset**: `POST /v1/auth/phone/start {phone, purpose: "reset"}` answers the same whether or
   not anyone signs in with the number (the code goes only to a number that has an account, in the
   background); `POST /v1/auth/phone/verify {phone, code, purpose: "reset"}` → `{ticket}` (15 minutes);

@@ -1,12 +1,16 @@
-// Package sms sends text messages: the codes people sign up and reset their
-// password with (spec 21). Two senders: Log (development: the message goes
-// to the log) and Eskiz (Eskiz.uz, the Uzbek SMS gateway).
+// Package sms sends text messages: the codes people sign up, prove their
+// phone and reset their password with (spec 21). Three senders: Log
+// (development: the message goes to the log), Eskiz (Eskiz.uz) and
+// PlayMobile (smsxabar.uz, the gateway the old MakonBook sent its codes
+// through), the two Uzbek SMS gateways.
 package sms
 
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -19,17 +23,22 @@ import (
 	"time"
 )
 
+// Message is a code's SMS: Text is the whole message with the code in it;
+// Code is the code alone, for a gateway that puts it into a template it has
+// approved (PlayMobile with a template id).
+type Message struct{ Text, Code string }
+
 // Sender sends one message to an E.164 phone number.
 type Sender interface {
-	Send(ctx context.Context, phone, text string) error
+	Send(ctx context.Context, phone string, m Message) error
 }
 
 // Log is the development sender: it writes the message, code included, to
 // the log instead of sending it.
 type Log struct{ Logger *slog.Logger }
 
-func (l Log) Send(_ context.Context, phone, text string) error {
-	l.Logger.Warn("SMS not sent (SMS_PROVIDER=log)", slog.String("phone", phone), slog.String("text", text))
+func (l Log) Send(_ context.Context, phone string, m Message) error {
+	l.Logger.Warn("SMS not sent (SMS_PROVIDER=log)", slog.String("phone", phone), slog.String("text", m.Text))
 	return nil
 }
 
@@ -56,7 +65,7 @@ type Eskiz struct {
 // renewBefore: a token this close to its expiry is renewed first.
 const renewBefore = time.Hour
 
-func (e *Eskiz) Send(ctx context.Context, phone, text string) error {
+func (e *Eskiz) Send(ctx context.Context, phone string, m Message) error {
 	for attempt := 0; ; attempt++ {
 		token, err := e.currentToken(ctx)
 		if err != nil {
@@ -64,7 +73,7 @@ func (e *Eskiz) Send(ctx context.Context, phone, text string) error {
 		}
 		form := url.Values{
 			"mobile_phone": {strings.TrimPrefix(phone, "+")},
-			"message":      {text},
+			"message":      {m.Text},
 			"from":         {e.From},
 		}
 		status, body, err := e.post(ctx, "/api/message/sms/send", form, token)
@@ -143,11 +152,7 @@ func (e *Eskiz) post(ctx context.Context, path string, form url.Values, token st
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		var uerr *url.Error
-		if errors.As(err, &uerr) {
-			err = uerr.Err // the URL is harmless, but keep errors short
-		}
-		return 0, nil, fmt.Errorf("eskiz %s: %w", path, err)
+		return 0, nil, fmt.Errorf("eskiz %s: %w", path, short(err))
 	}
 	defer func() { _ = resp.Body.Close() }()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
@@ -155,6 +160,93 @@ func (e *Eskiz) post(ctx context.Context, path string, form url.Values, token st
 		return 0, nil, fmt.Errorf("eskiz %s: %w", path, err)
 	}
 	return resp.StatusCode, body, nil
+}
+
+// short drops the URL from a client error: harmless, but errors stay short.
+func short(err error) error {
+	var uerr *url.Error
+	if errors.As(err, &uerr) {
+		return uerr.Err
+	}
+	return err
+}
+
+// PlayMobileURL is PlayMobile's (smsxabar.uz) send endpoint.
+const PlayMobileURL = "https://send.smsxabar.uz/broker-api/send"
+
+// PlayMobile sends through PlayMobile (smsxabar.uz) the way the old MakonBook
+// sent its verification codes: POST {"messages": [one]} as JSON with Basic
+// auth. With a TemplateID the gateway sends the template it approved, with
+// the code in its Variable; without one it sends the text from Originator,
+// and the text must be the one PlayMobile approved, exactly. Recipients are
+// Uzbek numbers as 998XXXXXXXXX. A 2xx with a short text ("Request is
+// received") means the gateway took it.
+type PlayMobile struct {
+	URL             string // PlayMobileURL when empty
+	Login, Password string
+	Originator      string       // the approved sender name, e.g. "SATMAKON" (11 characters at most)
+	TemplateID      string       // the verification template's id; empty: the text is sent as it is
+	Variable        string       // the template's code variable; "code" when empty
+	Client          *http.Client // a client with a 15 s timeout when nil
+}
+
+func (p *PlayMobile) Send(ctx context.Context, phone string, m Message) error {
+	recipient := strings.TrimPrefix(phone, "+")
+	if len(recipient) != 12 || !strings.HasPrefix(recipient, "998") || strings.Trim(recipient, "0123456789") != "" {
+		return errors.New("playmobile: the recipient isn't an Uzbek number")
+	}
+	id := make([]byte, 9)
+	_, _ = rand.Read(id)
+	item := map[string]any{"recipient": recipient, "message-id": "mb" + hex.EncodeToString(id)} // 20 characters, as the old app's
+	if p.TemplateID != "" {
+		variable := p.Variable
+		if variable == "" {
+			variable = "code"
+		}
+		item["template-id"] = p.TemplateID
+		item["variables"] = map[string]string{variable: m.Code}
+	} else {
+		item["sms"] = map[string]any{"originator": p.Originator, "content": map[string]string{"text": m.Text}}
+	}
+	var body bytes.Buffer
+	enc := json.NewEncoder(&body)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(map[string]any{"messages": []any{item}}); err != nil {
+		return fmt.Errorf("playmobile: %w", err)
+	}
+	u := p.URL
+	if u == "" {
+		u = PlayMobileURL
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, u, &body)
+	if err != nil {
+		return fmt.Errorf("playmobile: %w", err)
+	}
+	req.Header.Set("Content-Type", "application/json; charset=utf-8")
+	req.Header.Set("Accept", "application/json, text/plain, */*")
+	req.SetBasicAuth(p.Login, p.Password)
+	client := p.Client
+	if client == nil {
+		client = &http.Client{Timeout: 15 * time.Second}
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return fmt.Errorf("playmobile: %w", short(err))
+	}
+	defer func() { _ = resp.Body.Close() }()
+	answer, err := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
+	if err != nil {
+		return fmt.Errorf("playmobile: %w", err)
+	}
+	switch {
+	case resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden:
+		return fmt.Errorf("playmobile: status %d: the login or password was rejected", resp.StatusCode)
+	case resp.StatusCode/100 != 2:
+		return fmt.Errorf("playmobile: status %d: %s", resp.StatusCode, message(answer))
+	case strings.Contains(strings.ToLower(string(answer)), "reject"):
+		return fmt.Errorf("playmobile: %s", message(answer))
+	}
+	return nil
 }
 
 // tokenExpiry reads a JWT's exp claim; a token it can't read is assumed good
@@ -184,7 +276,7 @@ func tokenExpiry(token string) time.Time {
 	return time.Unix(exp, 0)
 }
 
-// message is Eskiz's error text ({"message": …}) or the start of the body.
+// message is a gateway's error text ({"message": …}) or the start of the body.
 func message(body []byte) string {
 	var res struct {
 		Message any `json:"message"`

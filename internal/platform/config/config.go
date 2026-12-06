@@ -84,13 +84,17 @@ type Config struct {
 	// Optional: without it there are no demo accounts.
 	DemoPassword string
 
-	// Accounts (spec 21). SMSProvider sends the codes of sign-up and password
-	// reset: "" (no sign-up or reset by SMS), "log" (development only: the
-	// code goes to the log) or "eskiz" (Eskiz.uz, with ESKIZ_EMAIL and
-	// ESKIZ_PASSWORD, a secret). SMSText is the message, with {code}; Eskiz
-	// sends only texts it has approved.
+	// Accounts (spec 21). SMSProvider sends the codes of sign-up, proving a
+	// phone and password reset: "" (none by SMS), "log" (development only:
+	// the code goes to the log), "eskiz" (Eskiz.uz, with ESKIZ_EMAIL and
+	// ESKIZ_PASSWORD, a secret) or "playmobile" (smsxabar.uz, the old
+	// MakonBook's gateway, with the old app's PLAYMOBILE_* settings:
+	// PLAYMOBILE_PASSWORD is a secret). SMSText is the message, with {code};
+	// both gateways send only texts they approved, unless PlayMobile has a
+	// template id (its approved template, with the code in its variable).
 	SMSProvider                          string
 	EskizEmail, EskizPassword, EskizFrom string
+	PlayMobile                           PlayMobileConfig
 	SMSText                              string
 	// Google sign-in: the OAuth client's id and secret (a secret); both or
 	// neither. It needs WebOrigin, the web app's origin (e.g.
@@ -136,8 +140,18 @@ type Config struct {
 	TutorRemixLimit, TutorRemixDays   int
 }
 
-// DefaultSMSText is the SMS with a sign-up or reset code ({code}).
-const DefaultSMSText = "SATMAKON: your code is {code}"
+// DefaultSMSText is the SMS with a code ({code}): the old MakonBook's, which
+// its gateway approved.
+const DefaultSMSText = "MakonBook: Your verification code for MakonBook is {code}"
+
+// PlayMobileConfig is PlayMobile's account, under the old MakonBook's names
+// (PLAYMOBILE_API_URL, _LOGIN, _PASSWORD, _ORIGINATOR,
+// _VERIFICATION_TEMPLATE_ID, _VERIFICATION_TEMPLATE_VARIABLE), so its lines
+// copy over as they are.
+type PlayMobileConfig struct {
+	URL, Login, Password, Originator string
+	TemplateID, TemplateVariable     string
+}
 
 // Load reads configuration through getenv (os.Getenv in production, a map
 // lookup in tests) and reports every invalid or missing variable at once.
@@ -305,6 +319,29 @@ func Load(getenv func(string) string) (Config, error) {
 	return cfg, errors.Join(errs...)
 }
 
+// loadPlayMobile reads PlayMobile's account for SMS_PROVIDER=playmobile.
+func (c *Config) loadPlayMobile(getenv func(string) string) (errs []error) {
+	pm := PlayMobileConfig{
+		URL:              strings.TrimSpace(getenv("PLAYMOBILE_API_URL")),
+		Login:            strings.TrimSpace(getenv("PLAYMOBILE_LOGIN")),
+		Password:         getenv("PLAYMOBILE_PASSWORD"),
+		Originator:       withDefault(strings.TrimSpace(getenv("PLAYMOBILE_ORIGINATOR")), "SATMAKON"),
+		TemplateID:       strings.TrimSpace(getenv("PLAYMOBILE_VERIFICATION_TEMPLATE_ID")),
+		TemplateVariable: withDefault(strings.TrimSpace(getenv("PLAYMOBILE_VERIFICATION_TEMPLATE_VARIABLE")), "code"),
+	}
+	if pm.Login == "" || pm.Password == "" {
+		errs = append(errs, errors.New("SMS_PROVIDER=playmobile needs PLAYMOBILE_LOGIN and PLAYMOBILE_PASSWORD"))
+	}
+	if len(pm.Originator) > 11 {
+		errs = append(errs, errors.New("PLAYMOBILE_ORIGINATOR must be 11 characters at most"))
+	}
+	if u, err := url.Parse(pm.URL); pm.URL != "" && (err != nil || u.Host == "" || (u.Scheme != "https" && u.Scheme != "http")) {
+		errs = append(errs, errors.New("PLAYMOBILE_API_URL must be an http(s) URL"))
+	}
+	c.PlayMobile = pm
+	return errs
+}
+
 func (c *Config) loadAccounts(getenv func(string) string) (errs []error) {
 	c.SMSProvider = strings.ToLower(strings.TrimSpace(getenv("SMS_PROVIDER")))
 	c.EskizEmail = strings.TrimSpace(getenv("ESKIZ_EMAIL"))
@@ -321,8 +358,10 @@ func (c *Config) loadAccounts(getenv func(string) string) (errs []error) {
 		if c.EskizEmail == "" || c.EskizPassword == "" {
 			errs = append(errs, errors.New("SMS_PROVIDER=eskiz needs ESKIZ_EMAIL and ESKIZ_PASSWORD"))
 		}
+	case "playmobile":
+		errs = append(errs, c.loadPlayMobile(getenv)...)
 	default:
-		errs = append(errs, fmt.Errorf("SMS_PROVIDER must be empty, \"log\" or \"eskiz\", got %q", c.SMSProvider))
+		errs = append(errs, fmt.Errorf("SMS_PROVIDER must be empty, \"log\", \"eskiz\" or \"playmobile\", got %q", c.SMSProvider))
 	}
 	if !strings.Contains(c.SMSText, "{code}") {
 		errs = append(errs, errors.New("SMS_TEXT must contain {code}"))

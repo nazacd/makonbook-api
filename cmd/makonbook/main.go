@@ -53,7 +53,6 @@ import (
 	"github.com/nazacd/makonbook-api/internal/platform/postgres"
 	"github.com/nazacd/makonbook-api/internal/platform/r2"
 	"github.com/nazacd/makonbook-api/internal/platform/render"
-	"github.com/nazacd/makonbook-api/internal/platform/sms"
 	"github.com/nazacd/makonbook-api/internal/practice"
 	"github.com/nazacd/makonbook-api/internal/rating"
 	"github.com/nazacd/makonbook-api/internal/roadmap"
@@ -76,7 +75,7 @@ commands:
   reset-password student|teacher <id>
                             back to the default password (last 4 digits of the phone),
                             unlock the account and log out everywhere
-` + adminUsage + practiceUsage + vocabUsage + curriculumUsage + universitiesUsage + libraryUsage + gamificationUsage + demoUsage + tutorUsage
+` + adminUsage + practiceUsage + vocabUsage + curriculumUsage + universitiesUsage + libraryUsage + gamificationUsage + demoUsage + tutorUsage + smsUsage
 
 var errUsage = errors.New("invalid usage")
 
@@ -149,6 +148,8 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout,
 		return runTutor(ctx, cfg, args, stdout)
 	case "review-bot":
 		return reviewBot(ctx, cfg, log)
+	case "sms":
+		return runSMS(ctx, cfg, args, log, stdout)
 	case "reset-password":
 		id, _ := strconv.ParseInt(arg, 10, 32) // validated in validArgs
 		return resetPassword(ctx, cfg, sub, int32(id), stdout)
@@ -180,6 +181,8 @@ func validArgs(args []string) bool {
 		return args[1] == "import"
 	case len(args) == 2 && args[0] == "gamification":
 		return args[1] == "backfill"
+	case len(args) == 3 && args[0] == "sms":
+		return args[1] == "test"
 	case len(args) >= 2 && args[0] == "curriculum":
 		return validCurriculumArgs(args)
 	case len(args) >= 1 && args[0] == "demo":
@@ -293,12 +296,7 @@ func serve(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 		log.Warn("tutor off: ANTHROPIC_API_KEY not set, or TUTOR=off")
 	}
 	// Accounts (spec 21): sign-up and reset by SMS code, Google sign-in.
-	switch cfg.SMSProvider {
-	case "log":
-		deps.SMS = sms.Log{Logger: log}
-	case "eskiz":
-		deps.SMS = &sms.Eskiz{Email: cfg.EskizEmail, Password: cfg.EskizPassword, From: cfg.EskizFrom}
-	}
+	deps.SMS = smsSender(cfg, log)
 	deps.SMSText = cfg.SMSText
 	if deps.SMS == nil {
 		log.Info("SMS_PROVIDER not set: no sign-up or password reset by SMS")
