@@ -282,7 +282,7 @@ button.chip.selected { border-color: currentColor; }
 .choice-edit { display: flex; gap: 8px; align-items: flex-start; }
 .choice-edit .check { min-width: 56px; }
 .grid-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
-@media (max-width: 700px) { .grid-3 { grid-template-columns: 1fr; } }
+@media (max-width: 700px) { .grid-3 { grid-template-columns: minmax(0, 1fr); } }
 .figure-edit { display: flex; gap: 12px; align-items: center; }
 .figure-edit img { width: 96px; max-height: 72px; object-fit: contain; background: #fff; border-radius: 6px; }
 /* A formula wider than its box scrolls inside it. */
@@ -395,7 +395,7 @@ code { font: 12px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
 .switch.on { background: var(--accent); }
 .switch.on span { transform: translateX(18px); }
 .switch:disabled { opacity: 0.6; cursor: default; }
-.grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 18px; align-items: start; }
+.grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(340px, 100%), 1fr)); gap: 18px; align-items: start; }
 .setting { display: flex; align-items: center; justify-content: space-between; gap: 18px; }
 .setting > span:first-child { max-width: 560px; }
 .bar { display: block; height: 8px; border-radius: 999px; background: var(--surface-2); overflow: hidden; }

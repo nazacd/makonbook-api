@@ -1949,6 +1949,100 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/me/support": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The student's support lessons page
+         * @description Spec 36.3. The support teachers of the student's branches (HolliHop's
+         *     and their groups' now), with their weekly hours and the planned
+         *     sessions a new request would join now; the topics; the student's
+         *     requests, newest first. A session nobody closed is closed as done a
+         *     day after it ends. Enrolled students only: 403 `enrolled_only`.
+         */
+        get: operations["mySupport"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/me/support/requests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Ask a support teacher for a topic
+         * @description Spec 36.3. Joins a planned session of the topic at once when one is
+         *     open with a seat, starts after the teacher's notice and isn't at a
+         *     time the student is booked elsewhere (`status: booked`); otherwise it
+         *     waits for the teacher to plan one. The teacher is told. 404 for a
+         *     teacher outside the student's branches or turned off; 409
+         *     `support_requested` (open for this teacher and topic already),
+         *     `support_too_many` (`open_limit` open requests); 422 `invalid_support`.
+         */
+        post: operations["requestSupport"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/me/support/requests/{id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Take back a support request
+         * @description A waiting request at any time; a booked one until `cancel_until`
+         *     (409 `support_too_late`: they tell the teacher instead). 409
+         *     `support_closed` once done, missed or cancelled. The teacher is told.
+         */
+        post: operations["cancelSupportRequest"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/me/support/requests/{id}/rating": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Rate a support lesson the student had
+         * @description Once, 1 to 5, after the session ends and while it's `done` for them
+         *     (409 `support_closed` otherwise). Private: the office reads it with
+         *     the student's name, the teacher without.
+         */
+        post: operations["rateSupportLesson"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/me/rating": {
         parameters: {
             query?: never;
@@ -2154,6 +2248,191 @@ export interface paths {
          *     answered by correcting the paper. 409 `appeal_answered` when answered.
          */
         post: operations["keepExamResult"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/teacher/support": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The support teacher's planner
+         * @description Spec 36.4. Their record, weekly hours and topics; the requests
+         *     waiting, by topic (the most asked first); their planned sessions with
+         *     the students; the past ones of 60 days; the ratings without names.
+         *     403 `not_support_teacher` for the other teachers (`me.support`).
+         */
+        get: operations["supportPlanner"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/teacher/support/profile": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Change what students read about the support teacher */
+        put: operations["saveSupportProfile"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/teacher/support/hours": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Replace the support teacher's weekly hours
+         * @description Windows in school time, 30 minutes at least, none overlapping another of its day, 21 at most. Sessions already planned stay.
+         */
+        put: operations["saveSupportHours"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/teacher/support/sessions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Plan a session of a topic
+         * @description Spec 36.4. Inside the teacher's weekly hours, within 60 days, not
+         *     over another of their sessions (409 `support_clash`). The requests
+         *     waiting for the topic join it, oldest first, while seats are left,
+         *     unless the student is booked elsewhere then (they keep waiting); each
+         *     is told. With `open`, later requests join it too. An empty room or
+         *     link takes the teacher's own.
+         */
+        post: operations["planSupportSession"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/teacher/support/sessions/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Change a planned session
+         * @description Seats (not fewer than taken), room, link, note, open. Its students are told when the room, the link or the note changes. 409 `support_closed` once over or cancelled.
+         */
+        put: operations["changeSupportSession"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/teacher/support/sessions/{id}/done": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Close a session that has started
+         * @description Its booked students had it; those marked missed stay missed. 409 `support_closed` before it starts or once closed.
+         */
+        post: operations["closeSupportSession"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/teacher/support/sessions/{id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Cancel a planned session
+         * @description Its booked requests wait for a new time again (or are cancelled, when the student asked again meanwhile); the students are told, with the reason.
+         */
+        post: operations["cancelSupportSession"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/teacher/support/requests/{id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Turn down a request, or take a student out of a planned session
+         * @description The student is told, with the reason. 409 `support_closed` once the lesson is over.
+         */
+        post: operations["teacherCancelSupportRequest"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/teacher/support/requests/{id}/missed": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Mark a booked student as not come, or take it back
+         * @description From the session's start until a week after its end (409 `support_closed` otherwise).
+         */
+        put: operations["setSupportMissed"];
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -3826,6 +4105,179 @@ export interface paths {
          */
         put: operations["adminSetExamVariant"];
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/support/teachers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The support teachers of the admin's branches
+         * @description Spec 36.2. HolliHop has no mark for a support teacher; the office chooses them, each for one branch.
+         */
+        get: operations["adminSupportTeachers"];
+        put?: never;
+        /**
+         * Make a HolliHop teacher a support teacher of a branch
+         * @description Spec 36.2. A working teacher (not fired) for one of the admin's
+         *     branches; a branch admin only a teacher of their branches' groups or
+         *     one teaching no group (422 `invalid_support` otherwise). 409
+         *     `support_taken` when they're one already.
+         */
+        post: operations["adminAddSupportTeacher"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/support/candidates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * HolliHop's teachers who could become support teachers
+         * @description Working, not support teachers yet, by name (50 at most), with the
+         *     branches of the groups they teach now. A branch admin sees those
+         *     teaching in their branches and those teaching no group. With the
+         *     admin's branches to choose from.
+         */
+        get: operations["adminSupportCandidates"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/support/teachers/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** A support teacher's page */
+        get: operations["adminSupportTeacher"];
+        /**
+         * Change a support teacher
+         * @description The office stays one of the admin's branches. Turned off (`active` false), students no longer find them; their planner stays.
+         */
+        put: operations["adminChangeSupportTeacher"];
+        post?: never;
+        /**
+         * Take back the choice of a support teacher
+         * @description Only one who never had a request or a session (409 `support_used`: turn them off instead).
+         */
+        delete: operations["adminRemoveSupportTeacher"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/support/teachers/{id}/hours": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Replace a support teacher's weekly hours */
+        put: operations["adminSupportHours"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/support/topics": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The support topics, retired ones too */
+        get: operations["adminSupportTopics"];
+        put?: never;
+        /**
+         * Add a topic
+         * @description The topics are every branch's, so super admins only (403 otherwise). A name is once per subject.
+         */
+        post: operations["adminAddSupportTopic"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/support/topics/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Change a topic, or retire it
+         * @description A topic is retired (`active` false), never deleted; requests keep it. Super admins only.
+         */
+        put: operations["adminChangeSupportTopic"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/support/lessons": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The support lessons of the admin's branches
+         * @description The sessions starting between two days (school time; by default a week ago to 30 days ahead) and the requests waiting.
+         */
+        get: operations["adminSupportLessons"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/support/sessions/{id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Cancel a planned session of the admin's branches
+         * @description As the teacher's cancelling; the students are told.
+         */
+        post: operations["adminCancelSupportSession"];
         delete?: never;
         options?: never;
         head?: never;
@@ -5530,6 +5982,289 @@ export interface components {
             can_appeal: boolean;
             /** Format: date-time */
             appeal_until: string | null;
+        };
+        SupportOffice: {
+            id: number;
+            name: string;
+        };
+        SupportPerson: {
+            id: number;
+            name: string;
+        };
+        SupportWindow: {
+            /** @description Monday is 1 */
+            weekday: number;
+            /**
+             * @description School time
+             * @example 15:00
+             */
+            starts: string;
+            /** @example 18:00 */
+            ends: string;
+        };
+        SupportHoursInput: {
+            hours: components["schemas"]["SupportWindow"][];
+        };
+        SupportTopic: {
+            /** Format: int64 */
+            id: number;
+            /** @enum {string} */
+            subject: "english" | "math";
+            name: string;
+            description: string;
+            /** @description A session's length by default */
+            minutes: number;
+            /** @description A session's seats by default */
+            capacity: number;
+        };
+        SupportTopicRef: {
+            /** Format: int64 */
+            id: number;
+            /** @enum {string} */
+            subject: "english" | "math";
+            name: string;
+        };
+        SupportTeacherCard: {
+            id: number;
+            name: string;
+            photo_url: string | null;
+            office: components["schemas"]["SupportOffice"];
+            headline: string;
+            bio: string;
+            /** @description Empty: both */
+            subjects: ("english" | "math")[];
+            languages: string;
+            /** @description Where their lessons usually are */
+            room: string;
+            /** @description Cancelling online and joining a session close this long before it starts */
+            notice_hours: number;
+            lessons_done: number;
+            hours: components["schemas"]["SupportWindow"][];
+            /** @description Planned sessions a new request for their topic would join now */
+            sessions: {
+                /** Format: uuid */
+                id: string;
+                /** Format: int64 */
+                topic_id: number;
+                /** Format: date-time */
+                starts_at: string;
+                /** Format: date-time */
+                ends_at: string;
+                seats_left: number;
+            }[];
+        };
+        SupportRequest: {
+            /** Format: uuid */
+            id: string;
+            /**
+             * @description waiting: for the teacher to plan a time; booked: in a session; missed: they didn't come
+             * @enum {string}
+             */
+            status: "waiting" | "booked" | "done" | "missed" | "cancelled";
+            teacher: components["schemas"]["SupportPerson"];
+            topic: components["schemas"]["SupportTopicRef"];
+            note: string;
+            /** Format: date-time */
+            created_at: string;
+            session: null | {
+                /** Format: uuid */
+                id: string;
+                /** Format: date-time */
+                starts_at: string;
+                /** Format: date-time */
+                ends_at: string;
+                room: string;
+                meeting_link: string;
+                /** @description The teacher's */
+                note: string;
+                /** @enum {string} */
+                status: "scheduled" | "done" | "cancelled";
+            };
+            can_cancel: boolean;
+            /**
+             * Format: date-time
+             * @description Booked: cancelled online until then
+             */
+            cancel_until: string | null;
+            /** @enum {string|null} */
+            cancelled_by: "student" | "teacher" | "admin" | null;
+            cancel_reason: string;
+            rating: number | null;
+            feedback: string;
+            can_rate: boolean;
+        };
+        SupportStudentView: {
+            teachers: components["schemas"]["SupportTeacherCard"][];
+            topics: components["schemas"]["SupportTopic"][];
+            requests: components["schemas"]["SupportRequest"][];
+            /** @description Waiting or coming requests a student may have at once */
+            open_limit: number;
+        };
+        SupportProfile: {
+            id: number;
+            name: string;
+            photo_url: string | null;
+            office: components["schemas"]["SupportOffice"];
+            headline: string;
+            bio: string;
+            subjects: ("english" | "math")[];
+            languages: string;
+            room: string;
+            meeting_link: string;
+            notice_hours: number;
+            /** @description Students find them; the office turns it off */
+            active: boolean;
+        };
+        SupportOwnProfile: {
+            headline?: string;
+            bio?: string;
+            languages?: string;
+            room?: string;
+            /** @description An http(s) address, or empty */
+            meeting_link?: string;
+        };
+        SupportWaiting: {
+            /** Format: uuid */
+            id: string;
+            student: components["schemas"]["SupportPerson"];
+            note: string;
+            /** Format: date-time */
+            created_at: string;
+        };
+        SupportSession: {
+            /** Format: uuid */
+            id: string;
+            topic: components["schemas"]["SupportTopic"];
+            /** Format: date-time */
+            starts_at: string;
+            /** Format: date-time */
+            ends_at: string;
+            capacity: number;
+            taken: number;
+            room: string;
+            meeting_link: string;
+            note: string;
+            /** @description New requests for the topic join it */
+            open: boolean;
+            /** @enum {string} */
+            status: "scheduled" | "done" | "cancelled";
+            cancel_reason: string;
+            students: {
+                /** Format: uuid */
+                request_id: string;
+                student: components["schemas"]["SupportPerson"];
+                /** @enum {string} */
+                status: "booked" | "done" | "missed" | "cancelled";
+                note: string;
+                /** @enum {string|null} */
+                cancelled_by: "student" | "teacher" | "admin" | null;
+            }[];
+        };
+        SupportPlanner: {
+            profile: components["schemas"]["SupportProfile"];
+            hours: components["schemas"]["SupportWindow"][];
+            /** @description The ones they give */
+            topics: components["schemas"]["SupportTopic"][];
+            /** @description The most asked first, then the longest waiting */
+            waiting: {
+                topic: components["schemas"]["SupportTopic"];
+                requests: components["schemas"]["SupportWaiting"][];
+            }[];
+            /** @description Planned, soonest first */
+            sessions: components["schemas"]["SupportSession"][];
+            /** @description Done or cancelled in 60 days, latest first */
+            history: components["schemas"]["SupportSession"][];
+            reviews: {
+                /** @description 0 with none */
+                average: number;
+                count: number;
+                /** @description Without the students' names */
+                recent: components["schemas"]["SupportReview"][];
+            };
+        };
+        SupportReview: {
+            rating: number;
+            feedback: string;
+            topic: string;
+            /** Format: date-time */
+            at: string;
+        };
+        AdminSupportTeacher: {
+            id: number;
+            name: string;
+            photo_url: string | null;
+            office: components["schemas"]["SupportOffice"];
+            subjects: ("english" | "math")[];
+            headline: string;
+            active: boolean;
+            /** @description false: fired or gone from HolliHop */
+            employed: boolean;
+            waiting: number;
+            planned: number;
+            done: number;
+            ratings: number;
+            average: number;
+        };
+        SupportTeacherInput: {
+            /** @description HolliHop's teacher; adding only */
+            teacher_id?: number;
+            office_id: number;
+            headline?: string;
+            bio?: string;
+            /** @description Empty: both */
+            subjects?: ("english" | "math")[];
+            languages?: string;
+            room?: string;
+            meeting_link?: string;
+            notice_hours?: number;
+            active: boolean;
+        };
+        AdminSupportTeacherDetail: {
+            profile: components["schemas"]["SupportProfile"];
+            employed: boolean;
+            added_by: string;
+            /** Format: date-time */
+            added_at: string;
+            hours: components["schemas"]["SupportWindow"][];
+            sessions: components["schemas"]["SupportSession"][];
+            history: components["schemas"]["SupportSession"][];
+            waiting: {
+                topic: components["schemas"]["SupportTopic"];
+                requests: components["schemas"]["SupportWaiting"][];
+            }[];
+            /** @description With the students' names, the office's to read */
+            reviews: (components["schemas"]["SupportReview"] & {
+                student: string;
+            })[];
+            average: number;
+            /** @description Never had a request or a session */
+            removable: boolean;
+            /** @description The admin's branches */
+            offices: components["schemas"]["SupportOffice"][];
+        };
+        AdminSupportTopic: components["schemas"]["SupportTopic"] & {
+            position: number;
+            active: boolean;
+            /** @description Asked for, ever */
+            requests: number;
+        };
+        SupportTopicInput: {
+            /** @enum {string} */
+            subject: "english" | "math";
+            name: string;
+            description?: string;
+            minutes: number;
+            capacity: number;
+            position?: number;
+            active: boolean;
+        };
+        AdminSupportSession: components["schemas"]["SupportSession"] & {
+            teacher: components["schemas"]["SupportPerson"];
+            office: components["schemas"]["SupportOffice"];
+        };
+        AdminSupportWaiting: components["schemas"]["SupportWaiting"] & {
+            teacher: components["schemas"]["SupportPerson"];
+            topic: components["schemas"]["SupportTopicRef"];
         };
         ParentChild: {
             client_id: number;
@@ -7401,10 +8136,10 @@ export interface components {
         Notification: {
             id: number;
             /**
-             * @description rating: a teacher rated a lesson (spec 29); exam: a mid-term or final exam, its results or a re-check (spec 35)
+             * @description rating: a teacher rated a lesson (spec 29); exam: a mid-term or final exam, its results or a re-check (spec 35); support: a support lesson or request (spec 36)
              * @enum {string}
              */
-            kind: "assignment" | "rating" | "exam";
+            kind: "assignment" | "rating" | "exam" | "support";
             title: string;
             body: string;
             /** @description A path in the web app, e.g. /homework */
@@ -7657,6 +8392,8 @@ export interface components {
             has_password?: boolean;
             /** @description Registered students: they have sent onboarding (POST /v1/me/onboarding). Always true for enrolled students and teachers */
             onboarded?: boolean;
+            /** @description Teachers the office made support teachers (spec 36): they have GET /v1/teacher/support. Always false for students */
+            support?: boolean;
             /** @description Current and upcoming groups (enrolled in, or teaching). */
             groups: components["schemas"]["Group"][];
         };
@@ -12573,6 +13310,130 @@ export interface operations {
             422: components["responses"]["Error"];
         };
     };
+    mySupport: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The page */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SupportStudentView"];
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+        };
+    };
+    requestSupport: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    teacher_id: number;
+                    /** Format: int64 */
+                    topic_id: number;
+                    /** @description What they want to work on */
+                    note?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description The request */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SupportRequest"];
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+            422: components["responses"]["Error"];
+        };
+    };
+    cancelSupportRequest: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    reason?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description The request */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SupportRequest"];
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+            422: components["responses"]["Error"];
+        };
+    };
+    rateSupportLesson: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    rating: number;
+                    feedback?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description The request */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SupportRequest"];
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+            422: components["responses"]["Error"];
+        };
+    };
     myRating: {
         parameters: {
             query?: {
@@ -12884,6 +13745,291 @@ export interface operations {
             404: components["responses"]["Error"];
             409: components["responses"]["Error"];
             422: components["responses"]["Error"];
+        };
+    };
+    supportPlanner: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The planner */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SupportPlanner"];
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+        };
+    };
+    saveSupportProfile: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SupportOwnProfile"];
+            };
+        };
+        responses: {
+            /** @description The planner */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SupportPlanner"];
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            422: components["responses"]["Error"];
+        };
+    };
+    saveSupportHours: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SupportHoursInput"];
+            };
+        };
+        responses: {
+            /** @description The planner */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SupportPlanner"];
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            422: components["responses"]["Error"];
+        };
+    };
+    planSupportSession: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** Format: int64 */
+                    topic_id: number;
+                    /** Format: date-time */
+                    starts_at: string;
+                    /** @description 0: the topic's */
+                    minutes?: number;
+                    /** @description 0: the topic's */
+                    capacity?: number;
+                    room?: string;
+                    meeting_link?: string;
+                    note?: string;
+                    open?: boolean;
+                };
+            };
+        };
+        responses: {
+            /** @description The planner, the new session and how many joined */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        planner: components["schemas"]["SupportPlanner"];
+                        /** Format: uuid */
+                        session: string;
+                        joined: number;
+                        /** @description Waiting requests left waiting because the student is booked elsewhere then */
+                        clashed: number;
+                    };
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+            422: components["responses"]["Error"];
+        };
+    };
+    changeSupportSession: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    capacity: number;
+                    room?: string;
+                    meeting_link?: string;
+                    note?: string;
+                    open: boolean;
+                };
+            };
+        };
+        responses: {
+            /** @description The planner */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SupportPlanner"];
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+            422: components["responses"]["Error"];
+        };
+    };
+    closeSupportSession: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The planner */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SupportPlanner"];
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+        };
+    };
+    cancelSupportSession: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    reason?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description The planner */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SupportPlanner"];
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+            422: components["responses"]["Error"];
+        };
+    };
+    teacherCancelSupportRequest: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    reason?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description The planner */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SupportPlanner"];
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+            422: components["responses"]["Error"];
+        };
+    };
+    setSupportMissed: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    missed: boolean;
+                };
+            };
+        };
+        responses: {
+            /** @description The planner */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SupportPlanner"];
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
         };
     };
     ratingSheet: {
@@ -15987,6 +17133,361 @@ export interface operations {
                         variants: components["schemas"]["ExamVariant"][];
                     };
                 };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+        };
+    };
+    adminSupportTeachers: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description By branch, then name */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        teachers: components["schemas"]["AdminSupportTeacher"][];
+                    };
+                };
+            };
+            401: components["responses"]["Error"];
+        };
+    };
+    adminAddSupportTeacher: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Any value. Proves the request comes from the admin panel's own page. */
+                "X-MakonBook-Admin": components["parameters"]["AdminCSRF"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SupportTeacherInput"];
+            };
+        };
+        responses: {
+            /** @description The support teacher */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminSupportTeacherDetail"];
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+            422: components["responses"]["Error"];
+        };
+    };
+    adminSupportCandidates: {
+        parameters: {
+            query?: {
+                /** @description Part of the name */
+                q?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The candidates */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        offices: components["schemas"]["SupportOffice"][];
+                        candidates: {
+                            id: number;
+                            name: string;
+                            offices: components["schemas"]["SupportOffice"][];
+                        }[];
+                    };
+                };
+            };
+            401: components["responses"]["Error"];
+        };
+    };
+    adminSupportTeacher: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The support teacher */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminSupportTeacherDetail"];
+                };
+            };
+            401: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    adminChangeSupportTeacher: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Any value. Proves the request comes from the admin panel's own page. */
+                "X-MakonBook-Admin": components["parameters"]["AdminCSRF"];
+            };
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SupportTeacherInput"];
+            };
+        };
+        responses: {
+            /** @description The support teacher */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminSupportTeacherDetail"];
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            422: components["responses"]["Error"];
+        };
+    };
+    adminRemoveSupportTeacher: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Any value. Proves the request comes from the admin panel's own page. */
+                "X-MakonBook-Admin": components["parameters"]["AdminCSRF"];
+            };
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Removed */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+        };
+    };
+    adminSupportHours: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Any value. Proves the request comes from the admin panel's own page. */
+                "X-MakonBook-Admin": components["parameters"]["AdminCSRF"];
+            };
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SupportHoursInput"];
+            };
+        };
+        responses: {
+            /** @description The support teacher */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminSupportTeacherDetail"];
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            422: components["responses"]["Error"];
+        };
+    };
+    adminSupportTopics: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description By subject, then position */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        topics: components["schemas"]["AdminSupportTopic"][];
+                    };
+                };
+            };
+            401: components["responses"]["Error"];
+        };
+    };
+    adminAddSupportTopic: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Any value. Proves the request comes from the admin panel's own page. */
+                "X-MakonBook-Admin": components["parameters"]["AdminCSRF"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SupportTopicInput"];
+            };
+        };
+        responses: {
+            /** @description Every topic */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        topics: components["schemas"]["AdminSupportTopic"][];
+                    };
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            422: components["responses"]["Error"];
+        };
+    };
+    adminChangeSupportTopic: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Any value. Proves the request comes from the admin panel's own page. */
+                "X-MakonBook-Admin": components["parameters"]["AdminCSRF"];
+            };
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SupportTopicInput"];
+            };
+        };
+        responses: {
+            /** @description Every topic */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        topics: components["schemas"]["AdminSupportTopic"][];
+                    };
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            422: components["responses"]["Error"];
+        };
+    };
+    adminSupportLessons: {
+        parameters: {
+            query?: {
+                from?: string;
+                to?: string;
+                /** @description One support teacher's */
+                teacher?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The lessons */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        sessions: components["schemas"]["AdminSupportSession"][];
+                        waiting: components["schemas"]["AdminSupportWaiting"][];
+                    };
+                };
+            };
+            401: components["responses"]["Error"];
+            422: components["responses"]["Error"];
+        };
+    };
+    adminCancelSupportSession: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Any value. Proves the request comes from the admin panel's own page. */
+                "X-MakonBook-Admin": components["parameters"]["AdminCSRF"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    reason?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Cancelled */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             401: components["responses"]["Error"];
             403: components["responses"]["Error"];

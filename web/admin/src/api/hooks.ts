@@ -1083,3 +1083,118 @@ export function useSetExamVariant(code: string) {
     },
   });
 }
+
+// ---- Support lessons (spec 36) ----
+
+export type SupportTeacher = Schemas["AdminSupportTeacher"];
+export type SupportTeacherDetail = Schemas["AdminSupportTeacherDetail"];
+export type SupportTeacherInput = Schemas["SupportTeacherInput"];
+export type SupportWindow = Schemas["SupportWindow"];
+export type SupportSession = Schemas["SupportSession"];
+export type SupportTopic = Schemas["AdminSupportTopic"];
+export type SupportTopicInput = Schemas["SupportTopicInput"];
+export type SupportLessons = { sessions: Schemas["AdminSupportSession"][]; waiting: Schemas["AdminSupportWaiting"][] };
+
+export function useSupportTeachers() {
+  return useQuery({
+    queryKey: ["support", "teachers"],
+    queryFn: () => call(api.GET("/v1/admin/support/teachers")),
+  });
+}
+
+/** HolliHop's teachers who could become support teachers, by name. */
+export function useSupportCandidates(q: string) {
+  return useQuery({
+    queryKey: ["support", "candidates", q],
+    queryFn: () => call(api.GET("/v1/admin/support/candidates", { params: { query: { q } } })),
+    placeholderData: keepPreviousData,
+  });
+}
+
+export function useSupportTeacher(id: number) {
+  return useQuery({
+    queryKey: ["support", "teacher", id],
+    enabled: id > 0,
+    queryFn: () => call(api.GET("/v1/admin/support/teachers/{id}", { params: { path: { id } } })),
+  });
+}
+
+/** A support teacher as the API answered a change: written into its query, the lists refetched. */
+function useSupportTeacherChange<T>(fn: (v: T) => Promise<SupportTeacherDetail>) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: fn,
+    onSuccess: (d) => {
+      qc.setQueryData(["support", "teacher", d.profile.id], d);
+      void qc.invalidateQueries({ queryKey: ["support", "teachers"] });
+      void qc.invalidateQueries({ queryKey: ["support", "candidates"] });
+      void qc.invalidateQueries({ queryKey: ["support", "lessons"] });
+    },
+  });
+}
+
+export function useAddSupportTeacher() {
+  return useSupportTeacherChange((body: SupportTeacherInput) => call(api.POST("/v1/admin/support/teachers", { params: { header: CSRF }, body })));
+}
+
+export function useChangeSupportTeacher(id: number) {
+  return useSupportTeacherChange((body: SupportTeacherInput) =>
+    call(api.PUT("/v1/admin/support/teachers/{id}", { params: { header: CSRF, path: { id } }, body })),
+  );
+}
+
+export function useSupportHours(id: number) {
+  return useSupportTeacherChange((hours: SupportWindow[]) =>
+    call(api.PUT("/v1/admin/support/teachers/{id}/hours", { params: { header: CSRF, path: { id } }, body: { hours } })),
+  );
+}
+
+export function useRemoveSupportTeacher(id: number) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () => call(api.DELETE("/v1/admin/support/teachers/{id}", { params: { header: CSRF, path: { id } } })),
+    onSuccess: () => {
+      qc.removeQueries({ queryKey: ["support", "teacher", id] });
+      void qc.invalidateQueries({ queryKey: ["support"] });
+    },
+  });
+}
+
+export function useSupportTopics() {
+  return useQuery({
+    queryKey: ["support", "topics"],
+    queryFn: () => call(api.GET("/v1/admin/support/topics")),
+  });
+}
+
+/** Adds a topic (id 0) or changes one. */
+export function useSaveSupportTopic() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, body }: { id: number; body: SupportTopicInput }) =>
+      call(
+        id === 0
+          ? api.POST("/v1/admin/support/topics", { params: { header: CSRF }, body })
+          : api.PUT("/v1/admin/support/topics/{id}", { params: { header: CSRF, path: { id } }, body }),
+      ),
+    onSuccess: (d) => qc.setQueryData(["support", "topics"], d),
+  });
+}
+
+export function useSupportLessons(from: string, to: string, teacher: number) {
+  return useQuery({
+    queryKey: ["support", "lessons", from, to, teacher],
+    queryFn: () =>
+      call(api.GET("/v1/admin/support/lessons", { params: { query: { from, to, ...(teacher > 0 ? { teacher } : {}) } } })) as Promise<SupportLessons>,
+    placeholderData: keepPreviousData,
+  });
+}
+
+export function useCancelSupportSession() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, reason }: { id: string; reason: string }) =>
+      call(api.POST("/v1/admin/support/sessions/{id}/cancel", { params: { header: CSRF, path: { id } }, body: { reason } })),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: ["support"] }),
+  });
+}

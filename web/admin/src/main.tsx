@@ -89,6 +89,31 @@ const router = createBrowserRouter([
           Component: (await import("./exams/ExamPage")).ExamPage,
         }),
       },
+      { path: "support", element: <Navigate to="/support/teachers" replace /> },
+      {
+        path: "support/teachers",
+        lazy: async () => ({
+          Component: (await import("./support/TeachersPage")).SupportTeachersPage,
+        }),
+      },
+      {
+        path: "support/teachers/:id",
+        lazy: async () => ({
+          Component: (await import("./support/TeacherPage")).SupportTeacherPage,
+        }),
+      },
+      {
+        path: "support/lessons",
+        lazy: async () => ({
+          Component: (await import("./support/LessonsPage")).SupportLessonsPage,
+        }),
+      },
+      {
+        path: "support/topics",
+        lazy: async () => ({
+          Component: (await import("./support/TopicsPage")).SupportTopicsPage,
+        }),
+      },
       { path: "reports", element: <ReportsPage /> },
       { path: "arena", element: <ArenaPage /> },
       { path: "access", element: <AccessPage /> },

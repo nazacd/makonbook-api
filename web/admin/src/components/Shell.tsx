@@ -2,12 +2,14 @@ import {
   Activity,
   BookOpenCheck,
   CalendarCheck,
+  CalendarClock,
   CalendarRange,
   CircleAlert,
   ClipboardCheck,
   Flag,
   ShieldAlert,
   GraduationCap,
+  LifeBuoy,
   ListChecks,
   LogOut,
   Moon,
@@ -105,6 +107,16 @@ export function Shell() {
               </Item>
               <Item to="/rating/settings" icon={SlidersHorizontal}>
                 Rating rules
+              </Item>
+              <div className="nav-label">Support</div>
+              <Item to="/support/teachers" icon={LifeBuoy}>
+                Support teachers
+              </Item>
+              <Item to="/support/lessons" icon={CalendarClock}>
+                Support lessons
+              </Item>
+              <Item to="/support/topics" icon={ListChecks}>
+                Support topics
               </Item>
               <div className="nav-label">People</div>
               <Item to="/parents" icon={Users}>

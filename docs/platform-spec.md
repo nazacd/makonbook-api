@@ -75,6 +75,7 @@ enrol).
 | D50 | **Automatic moderation with Claude** (section 33): what students write for others to read is checked by a Claude model before others see it, in place of D49's "unmoderated at first": Arena chat messages (held until they pass), cup names, usernames and the names people type, shared decks, and every Arena report (clear cases taken down at once). It **never stands in the way**: when the check is off or can't answer, the text goes through unchecked. Anything about **self-harm** alerts the admins. The office sees and **undoes** every action in the admin panel. The key lives only on the server; the model is a setting, **Claude Haiku 5.5 by default** (the owner's choice). | 2026-12-05. |
 | D51 | **Mako the tutor** (section 34): the mascot becomes an AI tutor for **enrolled students** only, on bank questions in sets and every review: hints (also **allowed in open homework and level checks**, counted for the teacher), Ask, **Solve together** (step by step, the student doing each step) and **Remix** (a new question on the same skill, before or after the original is answered). **Haiku for easy and medium questions, Sonnet for hard ones**; 50 typed messages a student a day and one new remix in any 15 days (the owner's choices, 2026-12-06). Teachers see **counts only**, never the words. Cost kept low by making what can be shared once per question (guides, remixes) and answering the buttons from it; only typed messages reach a model, within a daily allowance. | 2026-12-06. |
 | D52 | **Mid-term and final exams** (section 35), from the old MakonBook's term exams: the office sets an exam for groups (each in its subject), sittings on paper on **test variants kept for exams** (never published, their questions out of the bank for good), a main sitting per subject and retakes on new variants. The groups' teachers (and the room's teacher) **type each paper's answers** into a sheet that checks them against the key, mark papers checked, absent, late or annulled, every change journalled. **Publishing writes the term grades** (section 30: right answers out of the questions) and tells the students, now or at a set time once every paper is done; a student sees right, wrong and skipped by number, never the questions, and may **ask once for a re-check within three days**, which a teacher answers by keeping or correcting the result. Taking the exam in the browser comes later; the old locked Windows app only if asked. | 2026-12-06. |
+| D53 | **Support lessons** (section 36), from the old MakonBook's support booking: extra lessons in small groups with **support teachers**. HolliHop has **no mark** for a support teacher (GetTeachers gives a name, phone, a free-text status and Fired), so **admins choose them** among the synced HolliHop teachers in the panel, **each for one branch**: a branch admin only for their own branches, and only a teacher of their branches' groups or one teaching no group. Students of the branch (enrolled only) **ask for a topic**; the support teacher **plans a session** for it inside their weekly hours and the waiting requests join it, oldest first; later requests join a planned session that is still open. Students cancel online until a few hours before (the teacher's notice, 2 by default) and **rate a lesson privately** (the office reads names, the teacher doesn't). Topics are one list for every branch, set by super admins. | 2026-12-06. |
 | D44 | **Competitions** (section 26): editors make them in the admin panel from bank topics or reserved questions; strict (one attempt, the server's clock, answers hidden until the end); open to free accounts; prizes only as a line of text for now. | 2026-11-14. |
 | D43 | **The question bank** (section 22.8): every answer to a bank question is kept (`question_answers`) for solved counts and analytics; practice sets as a timed rush or at one's own pace with each question checked; analytics and the bank open to every student with a phone, no paid tier. | 2026-11-13. |
 | D42 | **Vocabulary, social** (section 11.4–11.6): word games (Pairs, Unscramble, Fill the gap) whose results are kept on the server and shown to teachers; a monthly **leaderboard** of everyone (names shortened) for all students, and of their own groups for enrolled students only; **students make decks**, private or shared with everyone, moderated by teachers and by students' reports. | 2026-11-11. |
@@ -2011,3 +2012,67 @@ Students: `GET /v1/me/exams`, `GET /v1/me/exams/{seat}`, `POST /v1/me/exams/{sea
 /v1/teacher/exam-appeals/{id}/keep`. Admins: `/v1/admin/exams` (list, new, options, one, change, delete,
 `…/{id}/sessions`), `/v1/admin/exam-sessions/{id}` (one, change, delete, `…/seats`, `…/publication`),
 `/v1/admin/exam-variants`. Notifications of kind `exam`.
+
+## 36. Support lessons (built, for the web; D53)
+
+The old MakonBook's support booking: extra lessons in small groups with a branch's **support teachers**, on topics students
+ask for. Students don't pick a time: they ask, and the support teacher plans a session for the topic, which the waiting
+requests join.
+
+### 36.1 Who is a support teacher
+HolliHop has no category or label for one: `GetTeachers` gives a name, the phones, a free-text status and Fired. So the
+office chooses them in the admin panel among the synced teachers (`support_teachers`, one row per teacher):
+- **one branch** each (`office_id`): its students see them. A branch admin (e.g. Buxoro) adds only into their own
+  branches, sees and changes only those, and chooses among the teachers of their branches' groups and the teachers who
+  teach no group (HolliHop doesn't say where those work); a super admin among every working teacher. A teacher who is a
+  support teacher of another branch already is `409 support_taken` (a super admin moves them).
+- what students read (a headline, about, subjects (none = both), languages, a usual room, a meeting link for online
+  lessons), the **notice** (2 hours by default, 0 to 72: online cancelling and joining a session close this long before
+  it starts) and **active** (off: students no longer find them; their planner and lessons stay).
+- removed only if they never had a request or a session (`409 support_used`: turned off instead). A teacher fired in
+  HolliHop drops out by themselves.
+- `me.support` is true for them: the web shows them the planner.
+
+### 36.2 The office's side
+The panel's Support section: the support teachers (by branch, with what is waiting, planned and held, and the ratings),
+"Add a support teacher" (search HolliHop's teachers, choose the branch), a teacher's page (the record, the weekly hours,
+the sessions and requests, the ratings with the students' names), **the topics** (subject, name, description, a
+session's length and seats by default; one list for every branch, so super admins only; retired, never deleted), and
+**the lessons** of the admin's branches between two days with the requests waiting; an admin can cancel a session.
+
+### 36.3 Students
+Enrolled students only (`403 enrolled_only`). `/support` in the web app:
+- the support teachers of their branches (HolliHop's offices of the student and of their groups now), with their hours
+  and the planned sessions a request would join now;
+- **asking**: a teacher and a topic they give, with a note. It **joins a planned session** of the topic at once when one
+  is open with a seat, starts after the notice and isn't at a time the student is booked elsewhere; otherwise it
+  **waits**. Once per teacher and topic while open (`409 support_requested`), five open at most (`409 support_too_many`).
+  The teacher is told.
+- **their requests**: waiting, booked (when, where, the link, the teacher's note), done, missed, cancelled (by whom, why).
+  Cancelling: a waiting one any time, a booked one until the notice before it starts (`409 support_too_late`: they tell
+  the teacher instead). The teacher is told.
+- **rating** a lesson they had, once, 1 to 5 with a comment. Private: the office reads it with the name, the teacher
+  without.
+
+### 36.4 Support teachers
+`/support` for them (`403 not_support_teacher` for other teachers):
+- the requests **waiting, by topic** (the most asked first, then the longest waiting);
+- **planning a session**: a topic, a start **inside their weekly hours** (school time), its length and seats (the
+  topic's by default), a room or a link (their own by default), a note, and whether it stays **open** to later requests;
+  within 60 days, not over another of theirs (`409 support_clash`). The waiting requests join, oldest first, while seats
+  are left (a student booked elsewhere then keeps waiting); each is told.
+- a planned session: change the seats (not below those taken), room, link, note, open (the students are told when the
+  room, link or note changes); **close** it once it has started (the booked students had it); **cancel** it (its
+  requests wait for a new time again, the students are told with the reason); take a student out or turn a request down
+  (told); mark a student **not come** from the start until a week after. A session nobody closed is closed as done a
+  day after it ends.
+- their weekly hours (windows of 30 minutes at least, none overlapping), what students read about them, and their
+  ratings without names.
+
+### 36.5 The API
+Students: `GET /v1/me/support`, `POST /v1/me/support/requests`, `POST …/requests/{id}/cancel`, `POST
+…/requests/{id}/rating`. Support teachers: `GET /v1/teacher/support`, `PUT …/profile`, `PUT …/hours`, `POST …/sessions`,
+`PUT …/sessions/{id}`, `POST …/sessions/{id}/done`, `POST …/sessions/{id}/cancel`, `POST …/requests/{id}/cancel`, `PUT
+…/requests/{id}/missed`. Admins: `/v1/admin/support/teachers` (list, add, one, change, remove, `…/{id}/hours`),
+`/v1/admin/support/candidates`, `/v1/admin/support/topics` (list, add, change), `/v1/admin/support/lessons`, `POST
+/v1/admin/support/sessions/{id}/cancel`. Notifications of kind `support`.

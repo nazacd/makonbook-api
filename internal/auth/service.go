@@ -112,6 +112,10 @@ type Service struct {
 	// (roadmaps, spec 22); nil: none has.
 	onboarded func(ctx context.Context, student int32) (bool, error)
 
+	// support says whether a teacher gives support lessons (spec 36); nil:
+	// none does.
+	support func(ctx context.Context, teacher int32) (bool, error)
+
 	// mod checks the names people type (spec 33); nil: not checked.
 	mod *moderation.Service
 }
@@ -141,6 +145,13 @@ func NewService(db DB, p People, h *Hasher) *Service {
 // has done onboarding (Profile.onboarded).
 func (s *Service) WithOnboarded(f func(ctx context.Context, student int32) (bool, error)) *Service {
 	s.onboarded = f
+	return s
+}
+
+// WithSupport tells the service how to know whether a teacher gives support
+// lessons (Profile.support).
+func (s *Service) WithSupport(f func(ctx context.Context, teacher int32) (bool, error)) *Service {
+	s.support = f
 	return s
 }
 
@@ -454,6 +465,9 @@ type Profile struct {
 	// always true for enrolled students and teachers.
 	Onboarded bool               `json:"onboarded"`
 	Groups    []people.GroupInfo `json:"groups"`
+	// Support: a teacher the office made a support teacher (spec 36); always
+	// false for students.
+	Support bool `json:"support"`
 }
 
 // Profile statuses.
@@ -506,6 +520,11 @@ func (s *Service) Profile(ctx context.Context, pr Principal, today time.Time) (P
 			if prof.Onboarded, err = s.onboarded(ctx, p.ID); err != nil {
 				return Profile{}, fmt.Errorf("onboarded: %w", err)
 			}
+		}
+	}
+	if p.Kind == people.KindTeacher && s.support != nil {
+		if prof.Support, err = s.support(ctx, p.ID); err != nil {
+			return Profile{}, fmt.Errorf("support: %w", err)
 		}
 	}
 	if p.LoginPhone != "" {
