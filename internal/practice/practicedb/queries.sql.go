@@ -445,7 +445,7 @@ const completeTests = `-- name: CompleteTests :many
 
 SELECT t.id, t.code, t.title
 FROM practice_tests t
-WHERE EXISTS (SELECT 1 FROM practice_test_questions tq WHERE tq.test_id = t.id)
+WHERE NOT t.exam AND EXISTS (SELECT 1 FROM practice_test_questions tq WHERE tq.test_id = t.id)
   AND NOT EXISTS (SELECT 1 FROM practice_test_questions tq JOIN questions q ON q.id = tq.question_id
                   WHERE tq.test_id = t.id AND q.status <> 'approved')
 ORDER BY length(t.code), t.code
@@ -458,7 +458,8 @@ type CompleteTestsRow struct {
 }
 
 // Publishing (spec 9.5) ------------------------------------------------------
-// Tests whose questions are all approved: what can be published.
+// Tests whose questions are all approved: what can be published. A test
+// kept for exams (spec 35) never is.
 func (q *Queries) CompleteTests(ctx context.Context) ([]CompleteTestsRow, error) {
 	rows, err := q.db.Query(ctx, completeTests)
 	if err != nil {
@@ -529,7 +530,7 @@ func (q *Queries) CountQuestions(ctx context.Context, arg CountQuestionsParams) 
 }
 
 const createTest = `-- name: CreateTest :one
-INSERT INTO practice_tests (code, title, open_to_all) VALUES ($1, $2, $3) RETURNING id, code, title, created_at, open_to_all
+INSERT INTO practice_tests (code, title, open_to_all) VALUES ($1, $2, $3) RETURNING id, code, title, created_at, open_to_all, exam
 `
 
 type CreateTestParams struct {
@@ -547,6 +548,7 @@ func (q *Queries) CreateTest(ctx context.Context, arg CreateTestParams) (Practic
 		&i.Title,
 		&i.CreatedAt,
 		&i.OpenToAll,
+		&i.Exam,
 	)
 	return i, err
 }
@@ -727,7 +729,7 @@ func (q *Queries) GetQuestion(ctx context.Context, id pgtype.UUID) (Question, er
 
 const getTestByCode = `-- name: GetTestByCode :one
 
-SELECT id, code, title, created_at, open_to_all FROM practice_tests WHERE code = $1
+SELECT id, code, title, created_at, open_to_all, exam FROM practice_tests WHERE code = $1
 `
 
 // Practice tests and their question bank (spec 9).
@@ -740,6 +742,7 @@ func (q *Queries) GetTestByCode(ctx context.Context, code string) (PracticeTest,
 		&i.Title,
 		&i.CreatedAt,
 		&i.OpenToAll,
+		&i.Exam,
 	)
 	return i, err
 }
@@ -2096,7 +2099,7 @@ func (q *Queries) TestOpenToAll(ctx context.Context, code string) (bool, error) 
 }
 
 const testProgress = `-- name: TestProgress :many
-SELECT t.code, t.title,
+SELECT t.code, t.title, t.exam,
        count(*)::int AS questions,
        count(*) FILTER (WHERE q.status = 'approved')::int AS approved,
        count(*) FILTER (WHERE q.ai_risk = 'red' AND q.status <> 'approved')::int AS red,
@@ -2114,6 +2117,7 @@ ORDER BY length(t.code), t.code
 type TestProgressRow struct {
 	Code      string
 	Title     string
+	Exam      bool
 	Questions int32
 	Approved  int32
 	Red       int32
@@ -2136,6 +2140,7 @@ func (q *Queries) TestProgress(ctx context.Context) ([]TestProgressRow, error) {
 		if err := rows.Scan(
 			&i.Code,
 			&i.Title,
+			&i.Exam,
 			&i.Questions,
 			&i.Approved,
 			&i.Red,

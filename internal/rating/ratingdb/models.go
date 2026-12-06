@@ -392,6 +392,80 @@ type Enrollment struct {
 	Weekdays        int16
 }
 
+type Exam struct {
+	ID           pgtype.UUID
+	Kind         string
+	AcademicYear string
+	Title        string
+	CreatedBy    string
+	CreatedAt    pgtype.Timestamptz
+	UpdatedAt    pgtype.Timestamptz
+}
+
+type ExamAppeal struct {
+	ID         int64
+	SeatID     int64
+	Reason     string
+	Status     string
+	Response   string
+	ResolvedBy pgtype.Text
+	ResolvedAt pgtype.Timestamptz
+	CreatedAt  pgtype.Timestamptz
+}
+
+type ExamChange struct {
+	ID        int64
+	SeatID    int64
+	Field     string
+	OldValue  string
+	NewValue  string
+	Reason    string
+	ChangedBy string
+	ChangedAt pgtype.Timestamptz
+}
+
+type ExamGroup struct {
+	ExamID  pgtype.UUID
+	GroupID int32
+	Subject string
+}
+
+type ExamSeat struct {
+	ID              int64
+	SessionID       pgtype.UUID
+	StudentClientID int32
+	GroupID         int32
+	Answers         []byte
+	Correct         pgtype.Int2
+	Total           pgtype.Int2
+	Status          string
+	Reason          string
+	EnteredBy       pgtype.Text
+	EnteredAt       pgtype.Timestamptz
+	CheckedBy       pgtype.Text
+	CheckedAt       pgtype.Timestamptz
+	RemindedDayAt   pgtype.Timestamptz
+	RemindedHourAt  pgtype.Timestamptz
+	UpdatedAt       pgtype.Timestamptz
+}
+
+type ExamSession struct {
+	ID          pgtype.UUID
+	ExamID      pgtype.UUID
+	Subject     string
+	Retake      bool
+	TestID      pgtype.UUID
+	StartsAt    pgtype.Timestamptz
+	Minutes     int32
+	Room        string
+	TeacherID   pgtype.Int4
+	PublishAt   pgtype.Timestamptz
+	PublishedAt pgtype.Timestamptz
+	PublishedBy pgtype.Text
+	CreatedBy   string
+	CreatedAt   pgtype.Timestamptz
+}
+
 type FigureFile struct {
 	Key  string
 	File string
@@ -711,6 +785,7 @@ type PracticeTest struct {
 	Title     string
 	CreatedAt pgtype.Timestamptz
 	OpenToAll bool
+	Exam      bool
 }
 
 type PracticeTestQuestion struct {

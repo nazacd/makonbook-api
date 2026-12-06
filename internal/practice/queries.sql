@@ -85,7 +85,7 @@ VALUES (@question_id, @test_id, @qid, @csv_id, @risk, @verdict, @record);
 -- Every test with how far its review has come. A test opens to students when
 -- all its questions are approved.
 -- name: TestProgress :many
-SELECT t.code, t.title,
+SELECT t.code, t.title, t.exam,
        count(*)::int AS questions,
        count(*) FILTER (WHERE q.status = 'approved')::int AS approved,
        count(*) FILTER (WHERE q.ai_risk = 'red' AND q.status <> 'approved')::int AS red,
@@ -225,11 +225,12 @@ WHERE t.code = @code AND r.qid = @qid;
 
 -- Publishing (spec 9.5) ------------------------------------------------------
 
--- Tests whose questions are all approved: what can be published.
+-- Tests whose questions are all approved: what can be published. A test
+-- kept for exams (spec 35) never is.
 -- name: CompleteTests :many
 SELECT t.id, t.code, t.title
 FROM practice_tests t
-WHERE EXISTS (SELECT 1 FROM practice_test_questions tq WHERE tq.test_id = t.id)
+WHERE NOT t.exam AND EXISTS (SELECT 1 FROM practice_test_questions tq WHERE tq.test_id = t.id)
   AND NOT EXISTS (SELECT 1 FROM practice_test_questions tq JOIN questions q ON q.id = tq.question_id
                   WHERE tq.test_id = t.id AND q.status <> 'approved')
 ORDER BY length(t.code), t.code;
