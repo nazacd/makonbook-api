@@ -124,7 +124,12 @@ func apiError(err error) error {
 	return fmt.Errorf("claude: %w", err)
 }
 
+// object is a JSON schema's object; required is never null (the API
+// refuses a schema with "required": null).
 func object(props map[string]any, required ...string) map[string]any {
+	if required == nil {
+		required = []string{}
+	}
 	return map[string]any{"type": "object", "properties": props, "required": required, "additionalProperties": false}
 }
 
@@ -255,17 +260,22 @@ func conversation(context []anthropic.BetaContentBlockParamUnion, history []Turn
 	return msgs
 }
 
+// remixSchema: a multiple-choice remix has its four choices and a letter; a
+// typed one has no choices at all (an empty object would be a schema the API
+// may refuse) and its value with the accepted forms.
 func remixSchema(mcq bool) map[string]any {
 	nullable := map[string]any{"type": []string{"string", "null"}}
-	choices := object(map[string]any{"A": str, "B": str, "C": str, "D": str}, "A", "B", "C", "D")
-	correct := map[string]any{"type": "string", "enum": []string{"A", "B", "C", "D"}}
+	accepted := map[string]any{"type": "array", "items": str}
 	if !mcq {
-		choices = object(map[string]any{})
-		correct = str
+		return object(map[string]any{
+			"passage": nullable, "stem": str, "correct": str, "accepted": accepted, "explanation": str,
+		}, "passage", "stem", "correct", "accepted", "explanation")
 	}
 	return object(map[string]any{
-		"passage": nullable, "stem": str, "choices": choices, "correct": correct,
-		"accepted": map[string]any{"type": "array", "items": str}, "explanation": str,
+		"passage": nullable, "stem": str,
+		"choices":  object(map[string]any{"A": str, "B": str, "C": str, "D": str}, "A", "B", "C", "D"),
+		"correct":  map[string]any{"type": "string", "enum": []string{"A", "B", "C", "D"}},
+		"accepted": accepted, "explanation": str,
 	}, "passage", "stem", "choices", "correct", "accepted", "explanation")
 }
 

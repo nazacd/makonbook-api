@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 
@@ -145,7 +146,7 @@ func (s *Service) makeRemix(ctx context.Context, who Who, q Question, level stri
 	for try := 0; try < 2; try++ {
 		content, model, err := s.brain.Remix(ctx, q, level)
 		if err != nil {
-			return tutordb.TutorRemix{}, err
+			return tutordb.TutorRemix{}, fmt.Errorf("%w: remix: %w", ErrUnavailable, err)
 		}
 		content = tidyRemix(content, q)
 		if !validRemix(content, q) {
@@ -155,7 +156,7 @@ func (s *Service) makeRemix(ctx context.Context, who Who, q Question, level stri
 		rq := remixQuestion(content, q, "")
 		got, err := s.brain.Solve(ctx, rq)
 		if err != nil {
-			return tutordb.TutorRemix{}, err
+			return tutordb.TutorRemix{}, fmt.Errorf("%w: solve: %w", ErrUnavailable, err)
 		}
 		if !rq.Correct(got) {
 			s.log.Warn("tutor: a remix's blind solve disagreed with its key", "question", q.ID, "key", content.Correct, "solved", got)

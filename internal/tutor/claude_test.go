@@ -3,6 +3,7 @@ package tutor
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -109,6 +110,47 @@ func TestClaudeRouting(t *testing.T) {
 		if got := (*bodies)[2+i]["model"]; got != DefaultEasyModel {
 			t.Errorf("a %q question went to %v", diff, got)
 		}
+	}
+}
+
+// Every schema sent for structured output is one the API takes: no
+// "required": null, no object without properties (a typed remix's choices
+// once had both, and every remix of a typed question failed).
+func TestSchemas(t *testing.T) {
+	var walk func(path string, v any)
+	walk = func(path string, v any) {
+		switch x := v.(type) {
+		case map[string]any:
+			if x["type"] == "object" {
+				if req, ok := x["required"]; !ok || req == nil {
+					t.Errorf("%s: required is missing or null", path)
+				} else if r, ok := req.([]string); ok && r == nil {
+					t.Errorf("%s: required is null", path)
+				}
+				if props, _ := x["properties"].(map[string]any); len(props) == 0 {
+					t.Errorf("%s: an object without properties", path)
+				}
+			}
+			for k, sub := range x {
+				walk(path+"."+k, sub)
+			}
+		case []any:
+			for i, sub := range x {
+				walk(fmt.Sprintf("%s[%d]", path, i), sub)
+			}
+		}
+	}
+	for name, s := range map[string]map[string]any{
+		"guide": guideSchema, "solve": solveSchema, "remix mcq": remixSchema(true), "remix typed": remixSchema(false),
+		"answer": object(map[string]any{"answer": str}, "answer"),
+	} {
+		walk(name, s)
+		if b, err := json.Marshal(s); err != nil || strings.Contains(string(b), `"required":null`) {
+			t.Errorf("%s: %s %v", name, b, err)
+		}
+	}
+	if _, ok := remixSchema(false)["properties"].(map[string]any)["choices"]; ok {
+		t.Error("a typed remix asks for choices")
 	}
 }
 
