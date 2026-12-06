@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/nazacd/makonbook-api/internal/auth"
+	"github.com/nazacd/makonbook-api/internal/demo"
 	"github.com/nazacd/makonbook-api/internal/people"
 	"github.com/nazacd/makonbook-api/internal/platform/httpx"
 )
@@ -51,7 +52,8 @@ func (h *Handler) Register(mux *http.ServeMux) {
 
 func whoOf(r *http.Request) Who {
 	p, _ := auth.PrincipalFrom(r.Context())
-	return Who{Student: p.ID, Enrolled: p.Kind == people.KindStudent && !p.Registered}
+	student := p.Kind == people.KindStudent
+	return Who{Student: p.ID, Enrolled: student && !p.Registered, Unlimited: student && p.ID == demo.StudentID}
 }
 
 // Status is whether Mako is here for the reader, and their day's allowance.
@@ -65,7 +67,7 @@ func (h *Handler) status(w http.ResponseWriter, r *http.Request) {
 	who := whoOf(r)
 	out := Status{Available: h.s.On() && who.Enrolled, Limit: h.s.DailyLimit}
 	if out.Available {
-		left, err := h.s.Left(r.Context(), who.Student)
+		left, err := h.s.Left(r.Context(), who)
 		if err != nil {
 			h.fail(w, r, "tutor status", err)
 			return
@@ -160,11 +162,12 @@ func (h *Handler) send(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) remix(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		AssessmentID string `json:"assessment_id"`
+		Difficulty   string `json:"difficulty"`
 	}
 	if r.ContentLength != 0 && !httpx.DecodeJSON(w, r, &in) {
 		return
 	}
-	out, err := h.s.Remix(r.Context(), whoOf(r), r.PathValue("id"), in.AssessmentID)
+	out, err := h.s.Remix(r.Context(), whoOf(r), r.PathValue("id"), in.AssessmentID, in.Difficulty)
 	if err != nil {
 		h.fail(w, r, "tutor remix", err)
 		return
@@ -217,6 +220,8 @@ func describe(err error) (string, string, int) {
 		return CodeRemixFailed, "the remix didn't come out right; try again", http.StatusServiceUnavailable
 	case errors.Is(err, ErrInvalidMessage):
 		return CodeInvalidTutor, "a message of 1 to 600 characters", http.StatusUnprocessableEntity
+	case errors.Is(err, ErrInvalidLevel):
+		return CodeInvalidTutor, "difficulty: easier, same or harder", http.StatusUnprocessableEntity
 	case errors.Is(err, ErrRemixLimit):
 		return CodeRemixLimit, "your new remixes are used up for now", http.StatusTooManyRequests
 	}

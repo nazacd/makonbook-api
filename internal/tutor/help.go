@@ -71,7 +71,7 @@ func (s *Service) Open(ctx context.Context, who Who, questionID, assessmentID st
 	if !s.On() {
 		return Opened{}, ErrUnavailable
 	}
-	left, err := s.Left(ctx, who.Student)
+	left, err := s.Left(ctx, who)
 	if err != nil {
 		return Opened{}, err
 	}
@@ -245,7 +245,7 @@ func (s *Service) Send(ctx context.Context, who Who, in SendInput, ev Events) (S
 	step := int(thread.Step)
 
 	// The student's side, as it reads in the conversation, and Mako's answer.
-	said, reply, counted, err := s.answer(ctx, c, g, thread, step, history, in, ev)
+	said, reply, counted, err := s.answer(ctx, who, c, g, thread, step, history, in, ev)
 	if err != nil {
 		return Sent{}, err
 	}
@@ -255,7 +255,8 @@ func (s *Service) Send(ctx context.Context, who Who, in SendInput, ev Events) (S
 	if in.Chip == "start" && thread.Mode == KindSolve {
 		step = 0
 	}
-	stu, err := db.InsertMessage(ctx, tutordb.InsertMessageParams{ThreadID: thread.ID, Role: "student", Body: said, Counted: counted})
+	// One without limits isn't counted against anyone's allowance (the school's either).
+	stu, err := db.InsertMessage(ctx, tutordb.InsertMessageParams{ThreadID: thread.ID, Role: "student", Body: said, Counted: counted && !who.Unlimited})
 	if err != nil {
 		return Sent{}, err
 	}
@@ -281,7 +282,7 @@ func (s *Service) Send(ctx context.Context, who Who, in SendInput, ev Events) (S
 			return Sent{}, err
 		}
 	}
-	left, err := s.Left(ctx, who.Student)
+	left, err := s.Left(ctx, who)
 	if err != nil {
 		return Sent{}, err
 	}
@@ -327,7 +328,7 @@ func (s *Service) threadFor(ctx context.Context, who Who, c Context, in SendInpu
 
 // answer works out Mako's reply: from the guide for a button, from a model
 // for what was typed. counted: the message used the day's allowance.
-func (s *Service) answer(ctx context.Context, c Context, g Guide, t tutordb.TutorThread, step int, history []tutordb.TutorMessage, in SendInput, ev Events) (string, Reply, bool, error) {
+func (s *Service) answer(ctx context.Context, who Who, c Context, g Guide, t tutordb.TutorThread, step int, history []tutordb.TutorMessage, in SendInput, ev Events) (string, Reply, bool, error) {
 	free := func(said, text string) (string, Reply, bool, error) {
 		return said, Reply{Text: text}, false, nil
 	}
@@ -370,7 +371,7 @@ func (s *Service) answer(ctx context.Context, c Context, g Guide, t tutordb.Tuto
 		return "", Reply{}, false, ErrInvalidMessage
 	}
 	// Typed: a model answers, within the day's allowance.
-	if err := s.spend(ctx, t.StudentClientID, 1); err != nil {
+	if err := s.spend(ctx, who, 1); err != nil {
 		return "", Reply{}, false, err
 	}
 	turns := make([]Turn, 0, len(history))

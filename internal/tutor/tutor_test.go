@@ -25,6 +25,7 @@ type brain struct {
 	stepDone                 bool
 	solveWith                string // what Solve answers ("" : the remix's key)
 	lastReq                  ReplyRequest
+	lastLevel                string // the last remix's level
 }
 
 func (b *brain) Guide(_ context.Context, q Question) (Guide, string, error) {
@@ -57,10 +58,11 @@ func (b *brain) Reply(_ context.Context, r ReplyRequest, onText func(string)) (R
 	return Reply{Text: text, Model: "test-model", In: 100, Out: 20, StepDone: b.stepDone}, nil
 }
 
-func (b *brain) Remix(_ context.Context, q Question) (RemixContent, string, error) {
+func (b *brain) Remix(_ context.Context, q Question, level string) (RemixContent, string, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.remixes++
+	b.lastLevel = level
 	return RemixContent{Stem: "If y + 4 = 7, what is y?", Choices: map[string]string{"A": "1", "B": "3", "C": "11", "D": "28"}, Correct: "b", Explanation: "y = 3."}, "test-hard", nil
 }
 
@@ -342,24 +344,24 @@ func TestRemix(t *testing.T) {
 	w := newWorld(t)
 	ctx := context.Background()
 	rush := w.set(t, 11, "practice", false, "rush")
-	if _, err := w.s.Remix(ctx, ali, w.q, rush); !errors.Is(err, ErrOff) {
+	if _, err := w.s.Remix(ctx, ali, w.q, rush, ""); !errors.Is(err, ErrOff) {
 		t.Errorf("a remix in a rush: %v", err)
 	}
 	// While the homework is open too: it is a new question, not this one's answer.
 	open := w.set(t, 11, "homework", false, "")
-	r, err := w.s.Remix(ctx, ali, w.q, open)
+	r, err := w.s.Remix(ctx, ali, w.q, open, "")
 	if err != nil || r.Stem == "" || len(r.Choices) != 4 || r.Answered != nil || w.b.remixes != 1 || w.b.solves != 1 {
 		t.Fatalf("remix: %+v %v", r, err)
 	}
 	// Bek gets the same one from the pool: nothing made.
 	bekDone := w.set(t, 12, "homework", true, "")
-	r2, err := w.s.Remix(ctx, Who{Student: 12, Enrolled: true}, w.q, bekDone)
+	r2, err := w.s.Remix(ctx, Who{Student: 12, Enrolled: true}, w.q, bekDone, "")
 	if err != nil || r2.ID != r.ID || w.b.remixes != 1 {
 		t.Errorf("from the pool: %+v %v (%d made)", r2, err, w.b.remixes)
 	}
 	// Ali has seen it, and has had his one new remix for 15 days.
 	done := w.set(t, 11, "homework", true, "")
-	_, err = w.s.Remix(ctx, ali, w.q, done)
+	_, err = w.s.Remix(ctx, ali, w.q, done, "")
 	var limit *RemixLimitError
 	if !errors.As(err, &limit) || !errors.Is(err, ErrRemixLimit) || w.b.remixes != 1 {
 		t.Fatalf("a second new remix within 15 days: %v (%d made)", err, w.b.remixes)
@@ -370,7 +372,7 @@ func TestRemix(t *testing.T) {
 	// Fifteen days on: a new one.
 	later := time.Now().Add(15*24*time.Hour + time.Hour)
 	w.s.now = func() time.Time { return later }
-	r3, _ := w.s.Remix(ctx, ali, w.q, done)
+	r3, _ := w.s.Remix(ctx, ali, w.q, done, "")
 	if r3.ID == r.ID || w.b.remixes != 2 {
 		t.Errorf("a new one for Ali: %s, %d made", r3.ID, w.b.remixes)
 	}
@@ -400,11 +402,11 @@ func TestRemix(t *testing.T) {
 	// tries a day, then no more until tomorrow.
 	w.b.solveWith = "D"
 	for i := range RemixFailsADay {
-		if _, err := w.s.Remix(ctx, ali, w.q, done); !errors.Is(err, ErrRemixFailed) {
+		if _, err := w.s.Remix(ctx, ali, w.q, done, ""); !errors.Is(err, ErrRemixFailed) {
 			t.Errorf("a disagreeing solve %d: %v", i, err)
 		}
 	}
-	if _, err := w.s.Remix(ctx, ali, w.q, done); !errors.As(err, &limit) || !limit.Next.Equal(w.s.midnight().Add(24*time.Hour)) {
+	if _, err := w.s.Remix(ctx, ali, w.q, done, ""); !errors.As(err, &limit) || !limit.Next.Equal(w.s.midnight().Add(24*time.Hour)) {
 		t.Errorf("after %d failed tries: %v", RemixFailsADay, err)
 	}
 	if w.b.remixes != 2+2*RemixFailsADay {
@@ -415,6 +417,63 @@ func TestRemix(t *testing.T) {
 	_ = w.pool.QueryRow(ctx, `SELECT count(*) FROM tutor_remix_tries`).Scan(&tries)
 	if kept != 2 || tries != 2+RemixFailsADay {
 		t.Errorf("remixes kept: %d, tries: %d", kept, tries)
+	}
+}
+
+// A remix's level: each kept apart in the pool; the demo student has no
+// allowance of any kind and isn't counted.
+func TestRemixLevelsAndDemo(t *testing.T) {
+	w := newWorld(t)
+	ctx := context.Background()
+	done := w.set(t, 11, "homework", true, "")
+	if _, err := w.s.Remix(ctx, ali, w.q, done, "hardest"); !errors.Is(err, ErrInvalidLevel) {
+		t.Errorf("an unknown level: %v", err)
+	}
+	harder, err := w.s.Remix(ctx, ali, w.q, done, LevelHarder)
+	if err != nil || harder.Level != LevelHarder || w.b.lastLevel != LevelHarder || w.b.remixes != 1 {
+		t.Fatalf("a harder remix: %+v %v (%q, %d made)", harder, err, w.b.lastLevel, w.b.remixes)
+	}
+	bek := Who{Student: 12, Enrolled: true}
+	bekDone := w.set(t, 12, "homework", true, "")
+	if r, err := w.s.Remix(ctx, bek, w.q, bekDone, LevelHarder); err != nil || r.ID != harder.ID || w.b.remixes != 1 {
+		t.Errorf("the harder one from the pool: %+v %v", r, err)
+	}
+	if r, err := w.s.Remix(ctx, bek, w.q, bekDone, LevelEasier); err != nil || r.ID == harder.ID || r.Level != LevelEasier || w.b.remixes != 2 {
+		t.Errorf("an easier one is its own: %+v %v", r, err)
+	}
+
+	// The demo student.
+	if _, err := w.pool.Exec(ctx, `INSERT INTO students (client_id, hh_student_id, first_name, last_name, phone_raw, office_ids)
+		VALUES (-1, 99, 'Demo', 'Student', '', '{1}')`); err != nil {
+		t.Fatal(err)
+	}
+	demo := Who{Student: -1, Enrolled: true, Unlimited: true}
+	demoDone := w.set(t, -1, "homework", true, "")
+	w.s.DailyLimit, w.s.SchoolLimit = 1, 1
+	for i := range 3 {
+		if _, err := w.s.Send(ctx, demo, SendInput{QuestionID: w.q, AssessmentID: demoDone, Kind: KindAsk, Message: "and why?"}, Events{}); err != nil {
+			t.Fatalf("the demo's typed message %d: %v", i, err)
+		}
+	}
+	if left, _ := w.s.Left(ctx, demo); left != 1 {
+		t.Errorf("the demo's allowance: %d", left)
+	}
+	var counted int
+	_ = w.pool.QueryRow(ctx, `SELECT count(*) FROM tutor_messages m JOIN tutor_threads t ON t.id = m.thread_id WHERE t.student_client_id = -1 AND m.counted`).Scan(&counted)
+	if counted != 0 {
+		t.Errorf("the demo's messages counted: %d", counted)
+	}
+	for _, level := range []string{LevelSame, LevelSame, LevelSame} {
+		if _, err := w.s.Remix(ctx, demo, w.q, demoDone, level); err != nil {
+			t.Fatalf("the demo's remixes: %v", err)
+		}
+	}
+	// Everyone else still has the school's cap (the demo didn't use it).
+	if _, err := w.s.Send(ctx, ali, SendInput{QuestionID: w.q, AssessmentID: done, Kind: KindAsk, Message: "and why?"}, Events{}); err != nil {
+		t.Errorf("Ali after the demo: %v", err)
+	}
+	if _, err := w.s.Send(ctx, ali, SendInput{QuestionID: w.q, AssessmentID: done, Kind: KindAsk, Message: "once more?"}, Events{}); !errors.Is(err, ErrLimit) {
+		t.Errorf("Ali's second, past his allowance: %v", err)
 	}
 }
 

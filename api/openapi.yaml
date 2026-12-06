@@ -3155,7 +3155,7 @@ paths:
 
   /v1/me/tutor:
     get:
-      summary: Whether Mako the tutor is here for the reader, and today's allowance (spec 34)
+      summary: Whether Mako the tutor is here for the reader, and today's allowance (spec 34; the demo student has none, and is never short)
       operationId: tutorStatus
       tags: [tutor]
       security: [{ bearer: [] }]
@@ -3305,6 +3305,11 @@ paths:
               type: object
               properties:
                 assessment_id: { type: string }
+                difficulty:
+                  type: string
+                  enum: [easier, same, harder]
+                  default: same
+                  description: How hard against the question (the remix slider); the pool keeps each apart. Anything else answers 422 invalid_tutor.
       responses:
         "200":
           description: The remix
@@ -7745,7 +7750,7 @@ components:
 
     TutorRemix:
       type: object
-      required: [id, question_id, type, passage, stem, choices, domain, skill, answered]
+      required: [id, question_id, type, passage, stem, choices, domain, skill, difficulty, answered]
       properties:
         id: { type: string, format: uuid }
         question_id: { type: string, format: uuid, description: The question it remixes }
@@ -7755,6 +7760,7 @@ components:
         choices: { type: object, additionalProperties: { type: string } }
         domain: { type: string }
         skill: { type: string }
+        difficulty: { type: string, enum: [easier, same, harder], description: Against the question it remixes }
         answered:
           oneOf:
             - type: "null"

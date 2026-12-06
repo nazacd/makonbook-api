@@ -48,6 +48,7 @@ var (
 	ErrRemixFailed    = errors.New("tutor: the remix didn't come out right")
 	ErrInvalidMessage = errors.New("tutor: a message of 1 to 600 characters")
 	ErrRemixLimit     = errors.New("tutor: the student's new remixes are used up for now")
+	ErrInvalidLevel   = errors.New("tutor: a remix's difficulty is easier, same or harder")
 )
 
 // RemixLimitError says when the student may have a new remix made again.
@@ -162,7 +163,7 @@ type Brain interface {
 	// written when the reply streams (ask, full), else nothing until done.
 	Reply(ctx context.Context, r ReplyRequest, onText func(string)) (Reply, error)
 	// Remix writes a new question on the same skill.
-	Remix(ctx context.Context, q Question) (RemixContent, string, error)
+	Remix(ctx context.Context, q Question, level string) (RemixContent, string, error)
 	// Solve answers a question blind (to check a remix): a letter, or the value.
 	Solve(ctx context.Context, q Question) (string, error)
 }
@@ -171,6 +172,9 @@ type Brain interface {
 type Who struct {
 	Student  int32
 	Enrolled bool
+	// Unlimited: no allowance of any kind (the demo student, for the app
+	// stores' reviewers and for showing Mako); its messages aren't counted.
+	Unlimited bool
 }
 
 // Service is Mako.
@@ -472,9 +476,13 @@ func (s *Service) midnight() time.Time {
 	return time.Date(y, m, d, 0, 0, 0, 0, s.loc)
 }
 
-// Left is how many typed messages a student has left today.
-func (s *Service) Left(ctx context.Context, student int32) (int, error) {
-	n, err := tutordb.New(s.pool).CountedSince(ctx, tutordb.CountedSinceParams{Student: student, Since: ts(s.midnight())})
+// Left is how many typed messages a student has left today (all of them,
+// always, for one without limits).
+func (s *Service) Left(ctx context.Context, who Who) (int, error) {
+	if who.Unlimited {
+		return s.DailyLimit, nil
+	}
+	n, err := tutordb.New(s.pool).CountedSince(ctx, tutordb.CountedSinceParams{Student: who.Student, Since: ts(s.midnight())})
 	if err != nil {
 		return 0, err
 	}
@@ -482,8 +490,11 @@ func (s *Service) Left(ctx context.Context, student int32) (int, error) {
 }
 
 // spend checks a student may send a typed message now.
-func (s *Service) spend(ctx context.Context, student int32, cost int) error {
-	left, err := s.Left(ctx, student)
+func (s *Service) spend(ctx context.Context, who Who, cost int) error {
+	if who.Unlimited {
+		return nil
+	}
+	left, err := s.Left(ctx, who)
 	if err != nil {
 		return err
 	}

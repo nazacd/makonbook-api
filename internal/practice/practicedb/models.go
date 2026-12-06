@@ -1080,6 +1080,7 @@ type TutorRemix struct {
 	Model      string
 	MadeFor    pgtype.Int4
 	CreatedAt  pgtype.Timestamptz
+	Level      string
 }
 
 type TutorRemixSeen struct {
