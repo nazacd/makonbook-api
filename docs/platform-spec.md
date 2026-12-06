@@ -2037,7 +2037,9 @@ office chooses them in the admin panel among the synced teachers (`support_teach
 The panel's Support section: the support teachers (by branch, with what is waiting, planned and held, and the ratings),
 "Add a support teacher" (search HolliHop's teachers, choose the branch), a teacher's page (the record, the weekly hours,
 the sessions and requests, the ratings with the students' names), **the topics** (subject, name, description, a
-session's length and seats by default; one list for every branch, so super admins only; retired, never deleted), and
+session's length and seats by default; one list for every branch, so super admins only; retired, never deleted; the
+old MakonBook's topics come with the migration: each section's four domains, a review of its mistakes, and time
+management, module strategy, a full test review and "Other question" under each subject), and
 **the lessons** of the admin's branches between two days with the requests waiting; an admin can cancel a session.
 
 ### 36.3 Students
