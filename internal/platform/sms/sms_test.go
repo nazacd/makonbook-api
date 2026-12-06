@@ -132,7 +132,7 @@ func playMobile(t *testing.T, status int, answer string) (*httptest.Server, *[]m
 
 func TestPlayMobile(t *testing.T) {
 	ctx := context.Background()
-	msg := Message{Text: "MakonBook: Your verification code for MakonBook is 123456", Code: "123456"}
+	msg := Message{Text: "SATMAKON: Your verification code for SATMAKON is 123456", Code: "123456"}
 
 	// Text mode: the approved text from the originator.
 	srv, got := playMobile(t, http.StatusOK, "Request is received")

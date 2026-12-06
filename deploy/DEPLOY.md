@@ -778,12 +778,16 @@ or Eskiz.uz.
    `PLAYMOBILE_PASSWORD` (a secret), `PLAYMOBILE_ORIGINATOR`, and, when set
    there, `PLAYMOBILE_VERIFICATION_TEMPLATE_ID` and
    `PLAYMOBILE_VERIFICATION_TEMPLATE_VARIABLE` (the template approved for
-   codes) and `PLAYMOBILE_API_URL`. If the old app's
-   `MAKONBOOK_SATMAKON_LINK_SMS_TEXT` was changed from its default, put the
-   same text in `SMS_TEXT`; the default here is the old app's
-   (`MakonBook: Your verification code for MakonBook is {code}`). Leave out
-   `PLAYMOBILE_TEMPLATE_ID`: that one is the old app's logins-and-passwords
-   template.
+   codes) and `PLAYMOBILE_API_URL`. Leave out `PLAYMOBILE_TEMPLATE_ID`: that
+   one is the old app's logins-and-passwords template.
+   The text says SATMAKON: `SATMAKON: Your verification code for SATMAKON is
+   {code}` (`SMS_TEXT`). PlayMobile sends only texts and templates it
+   approved, so have this one approved (as a text, or as a template whose id
+   goes in `PLAYMOBILE_VERIFICATION_TEMPLATE_ID`; a template's own text is
+   what is sent, whatever `SMS_TEXT` says). Until then the old app's approved
+   text keeps codes going:
+   `SMS_TEXT=MakonBook: Your verification code for MakonBook is {code}`. The
+   sender name above the message is `PLAYMOBILE_ORIGINATOR` (`SATMAKON`).
 2. `SMS_PROVIDER=playmobile`, then `docker compose up -d`.
 3. Check it: `docker compose run --rm api sms test +998901234567` (your own
    number) sends a code the way sign-up does and says what PlayMobile was
