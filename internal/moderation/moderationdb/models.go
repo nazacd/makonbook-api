@@ -1052,6 +1052,76 @@ type StudentSavedUniversity struct {
 	SavedAt         pgtype.Timestamptz
 }
 
+type SupportHour struct {
+	ID        int64
+	TeacherID int32
+	Weekday   int16
+	Starts    pgtype.Time
+	Ends      pgtype.Time
+}
+
+type SupportRequest struct {
+	ID              pgtype.UUID
+	StudentClientID int32
+	TeacherID       int32
+	TopicID         int64
+	Note            string
+	SessionID       pgtype.UUID
+	Status          string
+	CancelledBy     pgtype.Text
+	CancelReason    string
+	Rating          pgtype.Int2
+	Feedback        string
+	RatedAt         pgtype.Timestamptz
+	CreatedAt       pgtype.Timestamptz
+	UpdatedAt       pgtype.Timestamptz
+}
+
+type SupportSession struct {
+	ID           pgtype.UUID
+	TeacherID    int32
+	TopicID      int64
+	StartsAt     pgtype.Timestamptz
+	EndsAt       pgtype.Timestamptz
+	Capacity     int16
+	Room         string
+	MeetingLink  string
+	Note         string
+	Open         bool
+	Status       string
+	CancelReason string
+	CreatedAt    pgtype.Timestamptz
+	UpdatedAt    pgtype.Timestamptz
+}
+
+type SupportTeacher struct {
+	TeacherID   int32
+	OfficeID    int32
+	Headline    string
+	Bio         string
+	Subjects    []string
+	Languages   string
+	Room        string
+	MeetingLink string
+	NoticeHours int16
+	Active      bool
+	AddedBy     string
+	CreatedAt   pgtype.Timestamptz
+	UpdatedAt   pgtype.Timestamptz
+}
+
+type SupportTopic struct {
+	ID          int64
+	Subject     string
+	Name        string
+	Description string
+	Minutes     int16
+	Capacity    int16
+	Position    int32
+	Active      bool
+	CreatedAt   pgtype.Timestamptz
+}
+
 type SyncCursor struct {
 	Name      string
 	Value     string

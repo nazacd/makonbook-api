@@ -2903,6 +2903,118 @@ paths:
         "404": { $ref: "#/components/responses/Error" }
         "409": { $ref: "#/components/responses/Error" }
         "422": { $ref: "#/components/responses/Error" }
+  /v1/me/support:
+    get:
+      summary: The student's support lessons page
+      description: |
+        Spec 36.3. The support teachers of the student's branches (HolliHop's
+        and their groups' now), with their weekly hours and the planned
+        sessions a new request would join now; the topics; the student's
+        requests, newest first. A session nobody closed is closed as done a
+        day after it ends. Enrolled students only: 403 `enrolled_only`.
+      operationId: mySupport
+      tags: [support]
+      security: [{ bearer: [] }]
+      responses:
+        "200":
+          description: The page
+          content: { application/json: { schema: { $ref: "#/components/schemas/SupportStudentView" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+  /v1/me/support/requests:
+    post:
+      summary: Ask a support teacher for a topic
+      description: |
+        Spec 36.3. Joins a planned session of the topic at once when one is
+        open with a seat, starts after the teacher's notice and isn't at a
+        time the student is booked elsewhere (`status: booked`); otherwise it
+        waits for the teacher to plan one. The teacher is told. 404 for a
+        teacher outside the student's branches or turned off; 409
+        `support_requested` (open for this teacher and topic already),
+        `support_too_many` (`open_limit` open requests); 422 `invalid_support`.
+      operationId: requestSupport
+      tags: [support]
+      security: [{ bearer: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [teacher_id, topic_id]
+              properties:
+                teacher_id: { type: integer }
+                topic_id: { type: integer, format: int64 }
+                note: { type: string, maxLength: 500, description: What they want to work on }
+      responses:
+        "201":
+          description: The request
+          content: { application/json: { schema: { $ref: "#/components/schemas/SupportRequest" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /v1/me/support/requests/{id}/cancel:
+    post:
+      summary: Take back a support request
+      description: |
+        A waiting request at any time; a booked one until `cancel_until`
+        (409 `support_too_late`: they tell the teacher instead). 409
+        `support_closed` once done, missed or cancelled. The teacher is told.
+      operationId: cancelSupportRequest
+      tags: [support]
+      security: [{ bearer: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                reason: { type: string, maxLength: 300 }
+      responses:
+        "200":
+          description: The request
+          content: { application/json: { schema: { $ref: "#/components/schemas/SupportRequest" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /v1/me/support/requests/{id}/rating:
+    post:
+      summary: Rate a support lesson the student had
+      description: |
+        Once, 1 to 5, after the session ends and while it's `done` for them
+        (409 `support_closed` otherwise). Private: the office reads it with
+        the student's name, the teacher without.
+      operationId: rateSupportLesson
+      tags: [support]
+      security: [{ bearer: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [rating]
+              properties:
+                rating: { type: integer, minimum: 1, maximum: 5 }
+                feedback: { type: string, maxLength: 1000 }
+      responses:
+        "200":
+          description: The request
+          content: { application/json: { schema: { $ref: "#/components/schemas/SupportRequest" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
   /v1/me/rating:
     get:
       summary: The student's rating for a month, with the board
@@ -3174,6 +3286,228 @@ paths:
         "404": { $ref: "#/components/responses/Error" }
         "409": { $ref: "#/components/responses/Error" }
         "422": { $ref: "#/components/responses/Error" }
+  /v1/teacher/support:
+    get:
+      summary: The support teacher's planner
+      description: |
+        Spec 36.4. Their record, weekly hours and topics; the requests
+        waiting, by topic (the most asked first); their planned sessions with
+        the students; the past ones of 60 days; the ratings without names.
+        403 `not_support_teacher` for the other teachers (`me.support`).
+      operationId: supportPlanner
+      tags: [support]
+      security: [{ bearer: [] }]
+      responses:
+        "200":
+          description: The planner
+          content: { application/json: { schema: { $ref: "#/components/schemas/SupportPlanner" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+  /v1/teacher/support/profile:
+    put:
+      summary: Change what students read about the support teacher
+      operationId: saveSupportProfile
+      tags: [support]
+      security: [{ bearer: [] }]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/SupportOwnProfile" } } }
+      responses:
+        "200":
+          description: The planner
+          content: { application/json: { schema: { $ref: "#/components/schemas/SupportPlanner" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /v1/teacher/support/hours:
+    put:
+      summary: Replace the support teacher's weekly hours
+      description: Windows in school time, 30 minutes at least, none overlapping another of its day, 21 at most. Sessions already planned stay.
+      operationId: saveSupportHours
+      tags: [support]
+      security: [{ bearer: [] }]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/SupportHoursInput" } } }
+      responses:
+        "200":
+          description: The planner
+          content: { application/json: { schema: { $ref: "#/components/schemas/SupportPlanner" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /v1/teacher/support/sessions:
+    post:
+      summary: Plan a session of a topic
+      description: |
+        Spec 36.4. Inside the teacher's weekly hours, within 60 days, not
+        over another of their sessions (409 `support_clash`). The requests
+        waiting for the topic join it, oldest first, while seats are left,
+        unless the student is booked elsewhere then (they keep waiting); each
+        is told. With `open`, later requests join it too. An empty room or
+        link takes the teacher's own.
+      operationId: planSupportSession
+      tags: [support]
+      security: [{ bearer: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [topic_id, starts_at]
+              properties:
+                topic_id: { type: integer, format: int64 }
+                starts_at: { type: string, format: date-time }
+                minutes: { type: integer, minimum: 0, maximum: 180, description: "0: the topic's" }
+                capacity: { type: integer, minimum: 0, maximum: 50, description: "0: the topic's" }
+                room: { type: string, maxLength: 80 }
+                meeting_link: { type: string, maxLength: 500 }
+                note: { type: string, maxLength: 1000 }
+                open: { type: boolean }
+      responses:
+        "201":
+          description: The planner, the new session and how many joined
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [planner, session, joined, clashed]
+                properties:
+                  planner: { $ref: "#/components/schemas/SupportPlanner" }
+                  session: { type: string, format: uuid }
+                  joined: { type: integer }
+                  clashed: { type: integer, description: Waiting requests left waiting because the student is booked elsewhere then }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /v1/teacher/support/sessions/{id}:
+    put:
+      summary: Change a planned session
+      description: Seats (not fewer than taken), room, link, note, open. Its students are told when the room, the link or the note changes. 409 `support_closed` once over or cancelled.
+      operationId: changeSupportSession
+      tags: [support]
+      security: [{ bearer: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [capacity, open]
+              properties:
+                capacity: { type: integer, minimum: 1, maximum: 50 }
+                room: { type: string, maxLength: 80 }
+                meeting_link: { type: string, maxLength: 500 }
+                note: { type: string, maxLength: 1000 }
+                open: { type: boolean }
+      responses:
+        "200":
+          description: The planner
+          content: { application/json: { schema: { $ref: "#/components/schemas/SupportPlanner" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /v1/teacher/support/sessions/{id}/done:
+    post:
+      summary: Close a session that has started
+      description: Its booked students had it; those marked missed stay missed. 409 `support_closed` before it starts or once closed.
+      operationId: closeSupportSession
+      tags: [support]
+      security: [{ bearer: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200":
+          description: The planner
+          content: { application/json: { schema: { $ref: "#/components/schemas/SupportPlanner" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+  /v1/teacher/support/sessions/{id}/cancel:
+    post:
+      summary: Cancel a planned session
+      description: Its booked requests wait for a new time again (or are cancelled, when the student asked again meanwhile); the students are told, with the reason.
+      operationId: cancelSupportSession
+      tags: [support]
+      security: [{ bearer: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                reason: { type: string, maxLength: 300 }
+      responses:
+        "200":
+          description: The planner
+          content: { application/json: { schema: { $ref: "#/components/schemas/SupportPlanner" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /v1/teacher/support/requests/{id}/cancel:
+    post:
+      summary: Turn down a request, or take a student out of a planned session
+      description: The student is told, with the reason. 409 `support_closed` once the lesson is over.
+      operationId: teacherCancelSupportRequest
+      tags: [support]
+      security: [{ bearer: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                reason: { type: string, maxLength: 300 }
+      responses:
+        "200":
+          description: The planner
+          content: { application/json: { schema: { $ref: "#/components/schemas/SupportPlanner" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /v1/teacher/support/requests/{id}/missed:
+    put:
+      summary: Mark a booked student as not come, or take it back
+      description: From the session's start until a week after its end (409 `support_closed` otherwise).
+      operationId: setSupportMissed
+      tags: [support]
+      security: [{ bearer: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [missed]
+              properties:
+                missed: { type: boolean }
+      responses:
+        "200":
+          description: The planner
+          content: { application/json: { schema: { $ref: "#/components/schemas/SupportPlanner" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
   /v1/teacher/groups/{id}/ratings:
     get:
       summary: A group's lesson to rate
@@ -5339,6 +5673,265 @@ paths:
         "403": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
         "409": { $ref: "#/components/responses/Error" }
+  /v1/admin/support/teachers:
+    get:
+      summary: The support teachers of the admin's branches
+      description: Spec 36.2. HolliHop has no mark for a support teacher; the office chooses them, each for one branch.
+      operationId: adminSupportTeachers
+      tags: [admin]
+      security: [{ adminCookie: [] }]
+      responses:
+        "200":
+          description: By branch, then name
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [teachers]
+                properties:
+                  teachers: { type: array, items: { $ref: "#/components/schemas/AdminSupportTeacher" } }
+        "401": { $ref: "#/components/responses/Error" }
+    post:
+      summary: Make a HolliHop teacher a support teacher of a branch
+      description: |
+        Spec 36.2. A working teacher (not fired) for one of the admin's
+        branches; a branch admin only a teacher of their branches' groups or
+        one teaching no group (422 `invalid_support` otherwise). 409
+        `support_taken` when they're one already.
+      operationId: adminAddSupportTeacher
+      tags: [admin]
+      security: [{ adminCookie: [] }]
+      parameters:
+        - $ref: "#/components/parameters/AdminCSRF"
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/SupportTeacherInput" } } }
+      responses:
+        "201":
+          description: The support teacher
+          content: { application/json: { schema: { $ref: "#/components/schemas/AdminSupportTeacherDetail" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /v1/admin/support/candidates:
+    get:
+      summary: HolliHop's teachers who could become support teachers
+      description: |
+        Working, not support teachers yet, by name (50 at most), with the
+        branches of the groups they teach now. A branch admin sees those
+        teaching in their branches and those teaching no group. With the
+        admin's branches to choose from.
+      operationId: adminSupportCandidates
+      tags: [admin]
+      security: [{ adminCookie: [] }]
+      parameters:
+        - { name: q, in: query, schema: { type: string }, description: Part of the name }
+      responses:
+        "200":
+          description: The candidates
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [offices, candidates]
+                properties:
+                  offices: { type: array, items: { $ref: "#/components/schemas/SupportOffice" } }
+                  candidates:
+                    type: array
+                    items:
+                      type: object
+                      required: [id, name, offices]
+                      properties:
+                        id: { type: integer }
+                        name: { type: string }
+                        offices: { type: array, items: { $ref: "#/components/schemas/SupportOffice" } }
+        "401": { $ref: "#/components/responses/Error" }
+  /v1/admin/support/teachers/{id}:
+    get:
+      summary: A support teacher's page
+      operationId: adminSupportTeacher
+      tags: [admin]
+      security: [{ adminCookie: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer } }
+      responses:
+        "200":
+          description: The support teacher
+          content: { application/json: { schema: { $ref: "#/components/schemas/AdminSupportTeacherDetail" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+    put:
+      summary: Change a support teacher
+      description: The office stays one of the admin's branches. Turned off (`active` false), students no longer find them; their planner stays.
+      operationId: adminChangeSupportTeacher
+      tags: [admin]
+      security: [{ adminCookie: [] }]
+      parameters:
+        - $ref: "#/components/parameters/AdminCSRF"
+        - { name: id, in: path, required: true, schema: { type: integer } }
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/SupportTeacherInput" } } }
+      responses:
+        "200":
+          description: The support teacher
+          content: { application/json: { schema: { $ref: "#/components/schemas/AdminSupportTeacherDetail" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+    delete:
+      summary: Take back the choice of a support teacher
+      description: "Only one who never had a request or a session (409 `support_used`: turn them off instead)."
+      operationId: adminRemoveSupportTeacher
+      tags: [admin]
+      security: [{ adminCookie: [] }]
+      parameters:
+        - $ref: "#/components/parameters/AdminCSRF"
+        - { name: id, in: path, required: true, schema: { type: integer } }
+      responses:
+        "204": { description: Removed }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+  /v1/admin/support/teachers/{id}/hours:
+    put:
+      summary: Replace a support teacher's weekly hours
+      operationId: adminSupportHours
+      tags: [admin]
+      security: [{ adminCookie: [] }]
+      parameters:
+        - $ref: "#/components/parameters/AdminCSRF"
+        - { name: id, in: path, required: true, schema: { type: integer } }
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/SupportHoursInput" } } }
+      responses:
+        "200":
+          description: The support teacher
+          content: { application/json: { schema: { $ref: "#/components/schemas/AdminSupportTeacherDetail" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /v1/admin/support/topics:
+    get:
+      summary: The support topics, retired ones too
+      operationId: adminSupportTopics
+      tags: [admin]
+      security: [{ adminCookie: [] }]
+      responses:
+        "200":
+          description: By subject, then position
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [topics]
+                properties:
+                  topics: { type: array, items: { $ref: "#/components/schemas/AdminSupportTopic" } }
+        "401": { $ref: "#/components/responses/Error" }
+    post:
+      summary: Add a topic
+      description: The topics are every branch's, so super admins only (403 otherwise). A name is once per subject.
+      operationId: adminAddSupportTopic
+      tags: [admin]
+      security: [{ adminCookie: [] }]
+      parameters:
+        - $ref: "#/components/parameters/AdminCSRF"
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/SupportTopicInput" } } }
+      responses:
+        "200":
+          description: Every topic
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [topics]
+                properties:
+                  topics: { type: array, items: { $ref: "#/components/schemas/AdminSupportTopic" } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /v1/admin/support/topics/{id}:
+    put:
+      summary: Change a topic, or retire it
+      description: A topic is retired (`active` false), never deleted; requests keep it. Super admins only.
+      operationId: adminChangeSupportTopic
+      tags: [admin]
+      security: [{ adminCookie: [] }]
+      parameters:
+        - $ref: "#/components/parameters/AdminCSRF"
+        - { name: id, in: path, required: true, schema: { type: integer, format: int64 } }
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/SupportTopicInput" } } }
+      responses:
+        "200":
+          description: Every topic
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [topics]
+                properties:
+                  topics: { type: array, items: { $ref: "#/components/schemas/AdminSupportTopic" } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /v1/admin/support/lessons:
+    get:
+      summary: The support lessons of the admin's branches
+      description: The sessions starting between two days (school time; by default a week ago to 30 days ahead) and the requests waiting.
+      operationId: adminSupportLessons
+      tags: [admin]
+      security: [{ adminCookie: [] }]
+      parameters:
+        - { name: from, in: query, schema: { type: string, format: date } }
+        - { name: to, in: query, schema: { type: string, format: date } }
+        - { name: teacher, in: query, schema: { type: integer }, description: One support teacher's }
+      responses:
+        "200":
+          description: The lessons
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [sessions, waiting]
+                properties:
+                  sessions: { type: array, items: { $ref: "#/components/schemas/AdminSupportSession" } }
+                  waiting: { type: array, items: { $ref: "#/components/schemas/AdminSupportWaiting" } }
+        "401": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /v1/admin/support/sessions/{id}/cancel:
+    post:
+      summary: Cancel a planned session of the admin's branches
+      description: As the teacher's cancelling; the students are told.
+      operationId: adminCancelSupportSession
+      tags: [admin]
+      security: [{ adminCookie: [] }]
+      parameters:
+        - $ref: "#/components/parameters/AdminCSRF"
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                reason: { type: string, maxLength: 300 }
+      responses:
+        "204": { description: Cancelled }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
   /v1/admin/reports/activity:
     get:
       summary: How many people use the platform
@@ -7450,6 +8043,332 @@ components:
         can_appeal: { type: boolean }
         appeal_until: { type: [string, "null"], format: date-time }
 
+    SupportOffice:
+      type: object
+      required: [id, name]
+      properties:
+        id: { type: integer }
+        name: { type: string }
+
+    SupportPerson:
+      type: object
+      required: [id, name]
+      properties:
+        id: { type: integer }
+        name: { type: string }
+
+    SupportWindow:
+      type: object
+      required: [weekday, starts, ends]
+      properties:
+        weekday: { type: integer, minimum: 1, maximum: 7, description: Monday is 1 }
+        starts: { type: string, example: "15:00", description: School time }
+        ends: { type: string, example: "18:00" }
+
+    SupportHoursInput:
+      type: object
+      required: [hours]
+      properties:
+        hours: { type: array, maxItems: 21, items: { $ref: "#/components/schemas/SupportWindow" } }
+
+    SupportTopic:
+      type: object
+      required: [id, subject, name, description, minutes, capacity]
+      properties:
+        id: { type: integer, format: int64 }
+        subject: { type: string, enum: [english, math] }
+        name: { type: string }
+        description: { type: string }
+        minutes: { type: integer, description: A session's length by default }
+        capacity: { type: integer, description: A session's seats by default }
+
+    SupportTopicRef:
+      type: object
+      required: [id, subject, name]
+      properties:
+        id: { type: integer, format: int64 }
+        subject: { type: string, enum: [english, math] }
+        name: { type: string }
+
+    SupportTeacherCard:
+      type: object
+      required: [id, name, photo_url, office, headline, bio, subjects, languages, room, notice_hours, lessons_done, hours, sessions]
+      properties:
+        id: { type: integer }
+        name: { type: string }
+        photo_url: { type: [string, "null"] }
+        office: { $ref: "#/components/schemas/SupportOffice" }
+        headline: { type: string }
+        bio: { type: string }
+        subjects: { type: array, items: { type: string, enum: [english, math] }, description: "Empty: both" }
+        languages: { type: string }
+        room: { type: string, description: Where their lessons usually are }
+        notice_hours: { type: integer, description: Cancelling online and joining a session close this long before it starts }
+        lessons_done: { type: integer }
+        hours: { type: array, items: { $ref: "#/components/schemas/SupportWindow" } }
+        sessions:
+          type: array
+          description: Planned sessions a new request for their topic would join now
+          items:
+            type: object
+            required: [id, topic_id, starts_at, ends_at, seats_left]
+            properties:
+              id: { type: string, format: uuid }
+              topic_id: { type: integer, format: int64 }
+              starts_at: { type: string, format: date-time }
+              ends_at: { type: string, format: date-time }
+              seats_left: { type: integer }
+
+    SupportRequest:
+      type: object
+      required: [id, status, teacher, topic, note, created_at, session, can_cancel, cancel_until, cancelled_by, cancel_reason, rating, feedback, can_rate]
+      properties:
+        id: { type: string, format: uuid }
+        status:
+          type: string
+          enum: [waiting, booked, done, missed, cancelled]
+          description: "waiting: for the teacher to plan a time; booked: in a session; missed: they didn't come"
+        teacher: { $ref: "#/components/schemas/SupportPerson" }
+        topic: { $ref: "#/components/schemas/SupportTopicRef" }
+        note: { type: string }
+        created_at: { type: string, format: date-time }
+        session:
+          oneOf:
+            - type: "null"
+            - type: object
+              required: [id, starts_at, ends_at, room, meeting_link, note, status]
+              properties:
+                id: { type: string, format: uuid }
+                starts_at: { type: string, format: date-time }
+                ends_at: { type: string, format: date-time }
+                room: { type: string }
+                meeting_link: { type: string }
+                note: { type: string, description: The teacher's }
+                status: { type: string, enum: [scheduled, done, cancelled] }
+        can_cancel: { type: boolean }
+        cancel_until: { type: [string, "null"], format: date-time, description: "Booked: cancelled online until then" }
+        cancelled_by: { type: [string, "null"], enum: [student, teacher, admin, null] }
+        cancel_reason: { type: string }
+        rating: { type: [integer, "null"] }
+        feedback: { type: string }
+        can_rate: { type: boolean }
+
+    SupportStudentView:
+      type: object
+      required: [teachers, topics, requests, open_limit]
+      properties:
+        teachers: { type: array, items: { $ref: "#/components/schemas/SupportTeacherCard" } }
+        topics: { type: array, items: { $ref: "#/components/schemas/SupportTopic" } }
+        requests: { type: array, items: { $ref: "#/components/schemas/SupportRequest" } }
+        open_limit: { type: integer, description: Waiting or coming requests a student may have at once }
+
+    SupportProfile:
+      type: object
+      required: [id, name, photo_url, office, headline, bio, subjects, languages, room, meeting_link, notice_hours, active]
+      properties:
+        id: { type: integer }
+        name: { type: string }
+        photo_url: { type: [string, "null"] }
+        office: { $ref: "#/components/schemas/SupportOffice" }
+        headline: { type: string }
+        bio: { type: string }
+        subjects: { type: array, items: { type: string, enum: [english, math] } }
+        languages: { type: string }
+        room: { type: string }
+        meeting_link: { type: string }
+        notice_hours: { type: integer }
+        active: { type: boolean, description: "Students find them; the office turns it off" }
+
+    SupportOwnProfile:
+      type: object
+      properties:
+        headline: { type: string, maxLength: 120 }
+        bio: { type: string, maxLength: 2000 }
+        languages: { type: string, maxLength: 120 }
+        room: { type: string, maxLength: 80 }
+        meeting_link: { type: string, maxLength: 500, description: "An http(s) address, or empty" }
+
+    SupportWaiting:
+      type: object
+      required: [id, student, note, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        student: { $ref: "#/components/schemas/SupportPerson" }
+        note: { type: string }
+        created_at: { type: string, format: date-time }
+
+    SupportSession:
+      type: object
+      required: [id, topic, starts_at, ends_at, capacity, taken, room, meeting_link, note, open, status, cancel_reason, students]
+      properties:
+        id: { type: string, format: uuid }
+        topic: { $ref: "#/components/schemas/SupportTopic" }
+        starts_at: { type: string, format: date-time }
+        ends_at: { type: string, format: date-time }
+        capacity: { type: integer }
+        taken: { type: integer }
+        room: { type: string }
+        meeting_link: { type: string }
+        note: { type: string }
+        open: { type: boolean, description: New requests for the topic join it }
+        status: { type: string, enum: [scheduled, done, cancelled] }
+        cancel_reason: { type: string }
+        students:
+          type: array
+          items:
+            type: object
+            required: [request_id, student, status, note, cancelled_by]
+            properties:
+              request_id: { type: string, format: uuid }
+              student: { $ref: "#/components/schemas/SupportPerson" }
+              status: { type: string, enum: [booked, done, missed, cancelled] }
+              note: { type: string }
+              cancelled_by: { type: [string, "null"], enum: [student, teacher, admin, null] }
+
+    SupportPlanner:
+      type: object
+      required: [profile, hours, topics, waiting, sessions, history, reviews]
+      properties:
+        profile: { $ref: "#/components/schemas/SupportProfile" }
+        hours: { type: array, items: { $ref: "#/components/schemas/SupportWindow" } }
+        topics: { type: array, items: { $ref: "#/components/schemas/SupportTopic" }, description: The ones they give }
+        waiting:
+          type: array
+          description: The most asked first, then the longest waiting
+          items:
+            type: object
+            required: [topic, requests]
+            properties:
+              topic: { $ref: "#/components/schemas/SupportTopic" }
+              requests: { type: array, items: { $ref: "#/components/schemas/SupportWaiting" } }
+        sessions: { type: array, items: { $ref: "#/components/schemas/SupportSession" }, description: "Planned, soonest first" }
+        history: { type: array, items: { $ref: "#/components/schemas/SupportSession" }, description: "Done or cancelled in 60 days, latest first" }
+        reviews:
+          type: object
+          required: [average, count, recent]
+          properties:
+            average: { type: number, description: 0 with none }
+            count: { type: integer }
+            recent:
+              type: array
+              description: Without the students' names
+              items: { $ref: "#/components/schemas/SupportReview" }
+
+    SupportReview:
+      type: object
+      required: [rating, feedback, topic, at]
+      properties:
+        rating: { type: integer }
+        feedback: { type: string }
+        topic: { type: string }
+        at: { type: string, format: date-time }
+
+    AdminSupportTeacher:
+      type: object
+      required: [id, name, photo_url, office, subjects, headline, active, employed, waiting, planned, done, ratings, average]
+      properties:
+        id: { type: integer }
+        name: { type: string }
+        photo_url: { type: [string, "null"] }
+        office: { $ref: "#/components/schemas/SupportOffice" }
+        subjects: { type: array, items: { type: string, enum: [english, math] } }
+        headline: { type: string }
+        active: { type: boolean }
+        employed: { type: boolean, description: "false: fired or gone from HolliHop" }
+        waiting: { type: integer }
+        planned: { type: integer }
+        done: { type: integer }
+        ratings: { type: integer }
+        average: { type: number }
+
+    SupportTeacherInput:
+      type: object
+      required: [office_id, active]
+      properties:
+        teacher_id: { type: integer, description: "HolliHop's teacher; adding only" }
+        office_id: { type: integer }
+        headline: { type: string, maxLength: 120 }
+        bio: { type: string, maxLength: 2000 }
+        subjects: { type: array, items: { type: string, enum: [english, math] }, description: "Empty: both" }
+        languages: { type: string, maxLength: 120 }
+        room: { type: string, maxLength: 80 }
+        meeting_link: { type: string, maxLength: 500 }
+        notice_hours: { type: integer, minimum: 0, maximum: 72 }
+        active: { type: boolean }
+
+    AdminSupportTeacherDetail:
+      type: object
+      required: [profile, employed, added_by, added_at, hours, sessions, history, waiting, reviews, average, removable, offices]
+      properties:
+        profile: { $ref: "#/components/schemas/SupportProfile" }
+        employed: { type: boolean }
+        added_by: { type: string }
+        added_at: { type: string, format: date-time }
+        hours: { type: array, items: { $ref: "#/components/schemas/SupportWindow" } }
+        sessions: { type: array, items: { $ref: "#/components/schemas/SupportSession" } }
+        history: { type: array, items: { $ref: "#/components/schemas/SupportSession" } }
+        waiting:
+          type: array
+          items:
+            type: object
+            required: [topic, requests]
+            properties:
+              topic: { $ref: "#/components/schemas/SupportTopic" }
+              requests: { type: array, items: { $ref: "#/components/schemas/SupportWaiting" } }
+        reviews:
+          type: array
+          description: With the students' names, the office's to read
+          items:
+            allOf:
+              - $ref: "#/components/schemas/SupportReview"
+              - type: object
+                required: [student]
+                properties:
+                  student: { type: string }
+        average: { type: number }
+        removable: { type: boolean, description: Never had a request or a session }
+        offices: { type: array, items: { $ref: "#/components/schemas/SupportOffice" }, description: "The admin's branches" }
+
+    AdminSupportTopic:
+      allOf:
+        - $ref: "#/components/schemas/SupportTopic"
+        - type: object
+          required: [position, active, requests]
+          properties:
+            position: { type: integer }
+            active: { type: boolean }
+            requests: { type: integer, description: "Asked for, ever" }
+
+    SupportTopicInput:
+      type: object
+      required: [subject, name, minutes, capacity, active]
+      properties:
+        subject: { type: string, enum: [english, math] }
+        name: { type: string, maxLength: 80 }
+        description: { type: string, maxLength: 500 }
+        minutes: { type: integer, minimum: 15, maximum: 180 }
+        capacity: { type: integer, minimum: 1, maximum: 50 }
+        position: { type: integer, minimum: 0, maximum: 10000 }
+        active: { type: boolean }
+
+    AdminSupportSession:
+      allOf:
+        - $ref: "#/components/schemas/SupportSession"
+        - type: object
+          required: [teacher, office]
+          properties:
+            teacher: { $ref: "#/components/schemas/SupportPerson" }
+            office: { $ref: "#/components/schemas/SupportOffice" }
+
+    AdminSupportWaiting:
+      allOf:
+        - $ref: "#/components/schemas/SupportWaiting"
+        - type: object
+          required: [teacher, topic]
+          properties:
+            teacher: { $ref: "#/components/schemas/SupportPerson" }
+            topic: { $ref: "#/components/schemas/SupportTopicRef" }
+
     ParentChild:
       type: object
       required: [client_id, first_name, last_name]
@@ -9426,7 +10345,7 @@ components:
       required: [id, kind, title, body, link, created_at, read_at]
       properties:
         id: { type: integer }
-        kind: { type: string, enum: [assignment, rating, exam], description: "rating: a teacher rated a lesson (spec 29); exam: a mid-term or final exam, its results or a re-check (spec 35)" }
+        kind: { type: string, enum: [assignment, rating, exam, support], description: "rating: a teacher rated a lesson (spec 29); exam: a mid-term or final exam, its results or a re-check (spec 35); support: a support lesson or request (spec 36)" }
         title: { type: string }
         body: { type: string }
         link: { type: [string, "null"], description: "A path in the web app, e.g. /homework" }
@@ -9673,6 +10592,7 @@ components:
         photo_url: { type: [string, "null"], description: "Their photo, e.g. /v1/photos/…, on the API's origin (no token needed)" }
         has_password: { type: boolean, description: "Their own password (false while on the default one, or signed up with Google only)" }
         onboarded: { type: boolean, description: "Registered students: they have sent onboarding (POST /v1/me/onboarding). Always true for enrolled students and teachers" }
+        support: { type: boolean, description: "Teachers the office made support teachers (spec 36): they have GET /v1/teacher/support. Always false for students" }
         groups:
           type: array
           description: Current and upcoming groups (enrolled in, or teaching).

@@ -34,6 +34,7 @@ import (
 	"github.com/nazacd/makonbook-api/internal/practice"
 	"github.com/nazacd/makonbook-api/internal/rating"
 	"github.com/nazacd/makonbook-api/internal/roadmap"
+	"github.com/nazacd/makonbook-api/internal/support"
 	"github.com/nazacd/makonbook-api/internal/system"
 	"github.com/nazacd/makonbook-api/internal/system/systemdb"
 	"github.com/nazacd/makonbook-api/internal/tutor"
@@ -195,6 +196,13 @@ func Handler(d Deps) http.Handler {
 	examsHandler := exams.NewHandler(exams.NewService(d.Pool, practiceSvc.BankQuestions, d.Location, d.Log), authHandler.Require)
 	examsHandler.Register(mux)
 	examsHandler.RegisterAdmin(mux, adminHandler.Require, adminHandler.RequireEditor)
+	// Support lessons (spec 36): the support teachers admins choose among
+	// HolliHop's, branch by branch.
+	supportSvc := support.NewService(d.Pool, d.Location, d.Log)
+	authSvc.WithSupport(supportSvc.IsSupportTeacher)
+	supportHandler := support.NewHandler(supportSvc, authHandler.Require)
+	supportHandler.Register(mux)
+	supportHandler.RegisterAdmin(mux, adminHandler.Require)
 	seen.RegisterAdmin(mux, adminHandler.Require)
 	competitions.NewHandler(roadmapSvc, authHandler.Require, authHandler.RequireContent, adminHandler.RequireEditor).Register(mux)
 	// The Arena (spec 32): live duels, played by an engine in this process.

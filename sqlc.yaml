@@ -188,3 +188,11 @@ sql:
         package: examsdb
         out: internal/exams/examsdb
         sql_package: pgx/v5
+  - engine: postgresql
+    schema: db/migrations
+    queries: internal/support/queries.sql
+    gen:
+      go:
+        package: supportdb
+        out: internal/support/supportdb
+        sql_package: pgx/v5
