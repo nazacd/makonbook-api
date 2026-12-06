@@ -487,6 +487,106 @@ the admin panel before publishing:
 docker compose run --rm -v /tmp/cup.jsonl:/cup.jsonl api practice add /cup.jsonl
 ```
 
+## The Arena (migrations 00055, 00056, 00057)
+
+Live duels and cups (spec 32). Nothing to configure: `migrate up`, then
+`up -d`. Two things to know:
+
+- The duels are played by the `api` container itself (`makonbook serve`),
+  which keeps the queue and the matches in memory: run **one** `api`
+  container, as the compose file does. A restart is fine: matches being
+  played are read back from the database and go on (the open question is
+  asked again); cups are kept in the database and pick up where they were.
+- The browser keeps a stream open (`/v1/arena/stream`, server-sent events).
+  The API tells nginx not to buffer it (`X-Accel-Buffering: no`) and sends a
+  line every 15 seconds, so the edge's `proxy_read_timeout 60s` never closes
+  it. No nginx change is needed.
+
+## Automatic moderation (migration 00059; spec 33)
+
+What students write for others (Arena chat, cup names, usernames and typed
+names, shared decks, Arena reports) is checked by Claude. Off until the key
+is set; nothing breaks without it.
+
+1. Make an API key in the Claude Console (console.anthropic.com → API keys),
+   in a workspace for MakonBook, with a monthly spend limit you're happy with.
+2. On the server, in `.env` (never in the repo):
+
+   ```
+   ANTHROPIC_API_KEY=sk-ant-...
+   MODERATION_MODEL=                   # optional; empty is claude-haiku-5-5
+   MODERATION_DAILY_LIMIT=20000        # optional; checks a day, 0 = no cap
+   ```
+
+3. `docker compose run --rm api migrate up`, then `docker compose up -d`.
+   The log says `moderation on` with the model, then, once a test check has
+   gone through, `moderation: ready`. If it says `moderation: the check
+   doesn't work` instead, the key or the model is wrong (the error says
+   which); texts go through unchecked until it is fixed.
+
+Cost: one check is a short request (about 1,500 tokens in, a few hundred
+out). With the default, Claude Haiku 5.5, that is about three hundredths of a
+cent a message (some $3 for 10,000 messages), and quick enough that chat
+feels instant. `MODERATION_MODEL=claude-opus-5-5` judges the hard cases
+better, at about a cent a message and a few seconds before others see it.
+It can be changed any time with a restart.
+The daily cap stops a flood from running up the bill: past it, texts go
+through unchecked until midnight (school time).
+
+If the check can't answer (no network, a bad key, an outage), texts go
+through unchecked and the log says `moderation: check failed`: chat never
+stops. Anything suggesting self-harm goes to the Telegram alert chat
+(`TELEGRAM_BOT_TOKEN`, `TELEGRAM_ALERT_CHAT_ID`) with a link to the admin
+panel's Arena page, where the office also sees the reports, what the check
+took down, and who is muted, and can undo any of it.
+
+The API container needs to reach `api.anthropic.com` over HTTPS (it already
+reaches the internet for Eskiz and Telegram; nothing to open).
+
+## Mako the tutor (migrations 00060 and 00061; spec 34)
+
+On with the same `ANTHROPIC_API_KEY` as moderation (`TUTOR=off` turns him
+off). Defaults, all optional in `.env`:
+
+```
+TUTOR_MODEL_EASY=claude-haiku-5-5     # easy and medium questions
+TUTOR_MODEL_HARD=claude-sonnet-5-5    # hard ones
+TUTOR_DAILY_LIMIT=50                  # typed messages a student a day
+TUTOR_SCHOOL_LIMIT=6000               # everyone's together a day (the typed messages' ceiling)
+TUTOR_REMIX_LIMIT=1                   # new remixes a student may have made...
+TUTOR_REMIX_DAYS=15                   # ...in any this many days (the pool's are free)
+```
+
+After `migrate up`, make the guides for the whole bank ahead of time, at
+half price (it waits for Claude's batch, usually under an hour):
+
+```bash
+docker compose run --rm api tutor prepare 5000
+```
+
+Without it, each guide is made the first time a student needs it (a few
+seconds' wait for that first hint), and the questions of every set are
+warmed as the set starts. Questions with a figure always get theirs then.
+
+What it costs (estimates; Claude's thinking is billed as output and is the
+uncertain part). Hints, Explain, Why not, Solve together's start and "I'm
+not sure", checking a remix and remixes already in the pool are free once a
+question's guide exists.
+
+| | Haiku (easy, medium) | Sonnet (hard) |
+|---|---|---|
+| A guide, once per question | about 0.2 cents (0.1 through `tutor prepare`) | about 3 cents (1.7) |
+| A typed message | about 0.05 cents | about 0.7 cents |
+| A new remix (written, then solved blind) | about 0.3 cents | about 5 cents |
+
+The bank's guides through `tutor prepare`: about $6 for every 1,000
+questions, once. A month of typical use by 600 students (half of them on a
+school day, six typed messages each, a new remix every 15 days): about $130.
+The most it can come to: the school's 6,000 typed messages a day, about $16
+a day at the usual mix of questions ($42 if all were hard), and new remixes
+about $2 a day. The log names the models and the limits at start (`tutor
+on`); `tutor_messages` keeps each answer's tokens.
+
 ## The question bank's answers (migration 00045, once)
 
 After `migrate up` has applied 00045, fill the question bank's answers from

@@ -154,3 +154,29 @@ sql:
         package: activitydb
         out: internal/activity/activitydb
         sql_package: pgx/v5
+  - engine: postgresql
+    schema: db/migrations
+    queries: internal/arena/queries.sql
+    gen:
+      go:
+        package: arenadb
+        out: internal/arena/arenadb
+        sql_package: pgx/v5
+        rename:
+          arena_cup_ty: ArenaCupTie
+  - engine: postgresql
+    schema: db/migrations
+    queries: internal/moderation/queries.sql
+    gen:
+      go:
+        package: moderationdb
+        out: internal/moderation/moderationdb
+        sql_package: pgx/v5
+  - engine: postgresql
+    schema: db/migrations
+    queries: internal/tutor/queries.sql
+    gen:
+      go:
+        package: tutordb
+        out: internal/tutor/tutordb
+        sql_package: pgx/v5

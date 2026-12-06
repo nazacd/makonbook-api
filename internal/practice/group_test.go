@@ -37,7 +37,7 @@ func TestApproveByGroup(t *testing.T) {
 		t.Fatal(err)
 	}
 	info, err := svc.GroupReady(ctx, id, "DAY9")
-	if err != nil || !info.Changes || info.Risk != "yellow" || info.Place != "DAY9 · Math · Module 2 · Question 1" {
+	if err != nil || !info.Changes || info.Risk != "yellow" || info.Place != "DAY9, Math, Module 2, Question 1" {
 		t.Fatalf("ready: %+v %v", info, err)
 	}
 	if err := svc.ApproveByGroup(ctx, id, 2, "DAY9", "Teachers' group"); !errors.Is(err, ErrConflict) {

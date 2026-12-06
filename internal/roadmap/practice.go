@@ -124,13 +124,13 @@ func practiceTitle(r PracticeRequest, n int) string {
 	subject := map[string]string{"math": "Math", "english": "Reading and Writing"}[r.Subject]
 	switch {
 	case len(r.QuestionIDs) == 1:
-		return subject + " · one question"
+		return subject + ", one question"
 	case len(r.Skills) == 1:
 		return r.Skills[0]
 	case len(r.Skills) > 1:
-		return fmt.Sprintf("%s · %d topics", subject, len(r.Skills))
+		return fmt.Sprintf("%s, %d topics", subject, len(r.Skills))
 	}
-	return fmt.Sprintf("%s · %d questions", subject, n)
+	return fmt.Sprintf("%s, %d questions", subject, n)
 }
 
 // StartPractice makes a practice set. An unfinished set comes back with
@@ -238,7 +238,7 @@ func (s *Service) StartPractice(ctx context.Context, student int32, r PracticeRe
 	if err != nil {
 		return Assessment{}, err
 	}
-	return s.viewRow(ctx, row, p)
+	return s.tellStarted(ctx)(s.viewRow(ctx, row, p))
 }
 
 // drawLeavingOut is Draw without the questions in leaveOut (nil: none) and,

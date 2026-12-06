@@ -398,6 +398,16 @@ func (s *Service) SetNames(ctx context.Context, pr Principal, first, last *strin
 		}
 		*n = v
 	}
+	for _, n := range []struct {
+		label string
+		v     *string
+	}{{"first name", first}, {"last name", last}} {
+		if n.v != nil {
+			if err := s.checkName(ctx, p.Kind, p.ID, n.label, *n.v); err != nil {
+				return err
+			}
+		}
+	}
 	return s.people.SetNames(ctx, p.Kind, p.ID, first, last)
 }
 

@@ -14,6 +14,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/nazacd/makonbook-api/internal/moderation"
 	"github.com/nazacd/makonbook-api/internal/people"
 	"github.com/nazacd/makonbook-api/internal/platform/httpx"
 	"github.com/nazacd/makonbook-api/internal/platform/testdb"
@@ -609,5 +610,43 @@ func TestProfileNamesForEnrolledPeople(t *testing.T) {
 	}
 	if r := a.do("PUT", "/v1/me/profile", token, map[string]any{"first_name": nil, "last_name": nil}); r.body["first_name"] != "Azizjon" {
 		t.Errorf("cleared: %v", r.body)
+	}
+}
+
+// rudeNames stands in for the automatic check: a name with "rude" in it is
+// flagged.
+type rudeNames struct{ seen []moderation.Input }
+
+func (r *rudeNames) Check(_ context.Context, in moderation.Input) (moderation.Verdict, error) {
+	r.seen = append(r.seen, in)
+	if strings.Contains(strings.ToLower(in.Text), "rude") {
+		return moderation.Verdict{Allowed: false, Category: "insult", Severity: "medium", Reason: "An insult."}, nil
+	}
+	return moderation.Verdict{Allowed: true}, nil
+}
+
+// Names and usernames people type are checked (spec 33); the office's aren't.
+func TestNamesChecked(t *testing.T) {
+	a := setupAccounts(t, nil)
+	check := &rudeNames{}
+	a.svc.WithModeration(moderation.New(nil, check, "test", tashkent, slogDiscard()))
+	token, _ := a.mustLogin("+998902001234", "1234")
+	if r := a.do("POST", "/v1/auth/password", token, map[string]string{"current_password": "1234", "new_password": "a good password"}); r.status != http.StatusNoContent {
+		t.Fatal(r.status)
+	}
+	if r := a.do("PUT", "/v1/me/profile", token, map[string]any{"first_name": "Rudeboy", "last_name": nil}); r.status != http.StatusUnprocessableEntity || r.code() != CodeNameNotAllowed {
+		t.Errorf("a flagged first name: %d %v", r.status, r.body)
+	}
+	if r := a.do("PUT", "/v1/auth/username", token, map[string]string{"username": "so.rude"}); r.status != http.StatusUnprocessableEntity || r.code() != CodeNameNotAllowed {
+		t.Errorf("a flagged username: %d %v", r.status, r.body)
+	}
+	if r := a.do("PUT", "/v1/auth/username", token, map[string]string{"username": "aziz.k"}); r.status != http.StatusOK {
+		t.Errorf("a fine username: %d %v", r.status, r.body)
+	}
+	if r := a.do("GET", "/v1/me", token, nil); r.body["first_name"] == "Rudeboy" {
+		t.Errorf("the flagged name was saved: %v", r.body)
+	}
+	if len(check.seen) != 3 || check.seen[2].Kind != moderation.KindName || check.seen[2].PersonKind != "student" || check.seen[2].Text != "username: aziz.k" {
+		t.Errorf("checked: %+v", check.seen)
 	}
 }

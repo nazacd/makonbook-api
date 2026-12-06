@@ -71,6 +71,9 @@ enrol).
 | D46 | **Mako's room** (section 28): the old MakonRoom comes over as the mascot's room. Six slots, one item each, twenty items; a default per slot and the rest unlocked by the figures gamification already has (level, XP, best streak, word reviews, quests done). **Cosmetic only, and nothing is bought**: XP is never spent. The server keeps the layout and accepts only unlocked items; the web draws the room. Earned achievements stand on the room's shelves. No visiting each other's rooms yet (the old friends feature didn't come over). | 2026-11-25. |
 | D47 | **The teachers' rating** (section 29): the old MakonBook's ranking comes over in two parts, and this is the first: teachers rate each lesson on five things, and students get a month's figure and a board. The rules are the old defaults (newest rating weighs 0.4, two ratings for a group to count, two such groups for a place, the top thirty, a week to change a lesson). The board is for enrolled students and teachers, never public, by a first name and an initial. **Operations stay out for now**: confirmed lesson calendars, the nightly deadline, reminders, missed-rating reports and penalties, and the managers' settings. | 2026-12-01. |
 | D48 | **The rating's operations** (29.6 to 29.11), **term grades** (30) and **who uses the platform** (31). The old MakonBook made sure ratings were given: lessons rated on their own day, the week's first three mandatory, an evening reminder, a fine for each one missed, a daily summary and a month's report with an export, and the rules as settings. All of it comes over, with two changes for this platform. **Lesson days are HolliHop's schedule** (which attendance already runs on), not a second calendar entered by hand: admins only cancel a day or add one. **Nothing is due until an admin switches a group on**, so no teacher is fined for a group nobody meant. The fine stays at 5,000 UZS (the owner's decision, 2026-12-02); a fine of a lesson with several teachers is split between them. Admins work in the admin panel. The summary goes to the admins' Telegram chat (the panel has no notifications). The export is CSV, which spreadsheets open. | 2026-12-02. |
+| D49 | **The Arena** (section 32): SatTashkent's Duels, built into the web app (no separate site, no single sign-on) and named Arena. Live **1-on-1 duels** on approved multiple-choice bank questions, the same questions for both at the same time; **students, free accounts included, and teachers** play, teachers marked as such everywhere; a player shows as their **username, else first name and initial**. Ranked matches move an **Elo rating per subject**; bots, rooms, friends, Live spectating (**no camera**), chat and student-made cups are part of it; cups unmoderated at first. Duels earn **XP** (daily cap) and their own achievements. Web first; the phone later. | 2026-12-04. |
+| D50 | **Automatic moderation with Claude** (section 33): what students write for others to read is checked by a Claude model before others see it, in place of D49's "unmoderated at first": Arena chat messages (held until they pass), cup names, usernames and the names people type, shared decks, and every Arena report (clear cases taken down at once). It **never stands in the way**: when the check is off or can't answer, the text goes through unchecked. Anything about **self-harm** alerts the admins. The office sees and **undoes** every action in the admin panel. The key lives only on the server; the model is a setting, **Claude Haiku 5.5 by default** (the owner's choice). | 2026-12-05. |
+| D51 | **Mako the tutor** (section 34): the mascot becomes an AI tutor for **enrolled students** only, on bank questions in sets and every review: hints (also **allowed in open homework and level checks**, counted for the teacher), Ask, **Solve together** (step by step, the student doing each step) and **Remix** (a new question on the same skill, before or after the original is answered). **Haiku for easy and medium questions, Sonnet for hard ones**; 50 typed messages a student a day and one new remix in any 15 days (the owner's choices, 2026-12-06). Teachers see **counts only**, never the words. Cost kept low by making what can be shared once per question (guides, remixes) and answering the buttons from it; only typed messages reach a model, within a daily allowance. | 2026-12-06. |
 | D44 | **Competitions** (section 26): editors make them in the admin panel from bank topics or reserved questions; strict (one attempt, the server's clock, answers hidden until the end); open to free accounts; prizes only as a line of text for now. | 2026-11-14. |
 | D43 | **The question bank** (section 22.8): every answer to a bank question is kept (`question_answers`) for solved counts and analytics; practice sets as a timed rush or at one's own pace with each question checked; analytics and the bank open to every student with a phone, no paid tier. | 2026-11-13. |
 | D42 | **Vocabulary, social** (section 11.4–11.6): word games (Pairs, Unscramble, Fill the gap) whose results are kept on the server and shown to teachers; a monthly **leaderboard** of everyone (names shortened) for all students, and of their own groups for enrolled students only; **students make decks**, private or shared with everyone, moderated by teachers and by students' reports. | 2026-11-11. |
@@ -509,7 +512,9 @@ its reviews follow it; a word taken out is marked removed. **Moderation:** any s
 deck with a reason; **three open reports hide it** until a teacher looks. Teachers see the hidden and reported
 decks (`GET /v1/vocab/decks?moderation=1`, with the reasons), and **keep** one (closing its reports) or
 **hide** one with a reason its owner sees. A hidden deck leaves the community and everyone's decks but its
-owner's. The phone app shows neither games nor decks yet; reviews of deck words that reach it are ignored.
+owner's. A shared deck also goes through the automatic check (33) when it is shared and when it changes: one
+it flags is hidden in the same way, with the check's reason, until a teacher keeps it. The phone app shows
+neither games nor decks yet; reviews of deck words that reach it are ignored.
 
 ### 11.3 Pictures for words (proposal, not built)
 A picture of the example sentence helps a word stick, but it has to be made outside MakonBook, beside the
@@ -1641,3 +1646,293 @@ How many different people actually use it, for the admins: nothing about what th
   no page. Counted from the day this was deployed; earlier days are simply not known.
 - `GET /v1/admin/reports/activity`: today, the last 15 days, the last 30, the month before this one, and each of
   the last 30 days by kind. The whole school; every admin sees it.
+
+## 32. The Arena (being built, for the web; D49)
+
+Head-to-head SAT practice, live: two seats answer the same questions at the same time, and the faster right
+answer scores more. The old SatTashkent Duels' rules and screens (their separate site, here a section of the web
+app with its own look). Students with a phone (free accounts included) and teachers play; the content rules of
+21.4 apply (`403 phone_required` without a phone). Built in `internal/arena`.
+
+### 32.1 Players and ratings
+- **A player** (`arena_players`) is a person as the Arena knows them, made on first use: who may challenge them
+  (`everyone`, `friends`, `nobody`) and whether their matches show on Live (`show_live`).
+- **The card** others see: the **username** if they set one, else "Madina K." from their own names (21.6), the
+  photo, and `teacher: true` for teachers, which every screen marks.
+- **Ratings** (`arena_ratings`): one per subject, Elo from **1000**, moved by **ranked** matches only: K 48 for
+  a player's first ten ranked matches, then 32; a draw scores half; never below 100. Tiers: bronze < 900, silver
+  900–1099, gold 1100–1299, platinum 1300–1499, diamond 1500–1699, master 1700+. A player has a **rank** once they
+  played a ranked match: by rating, then more ranked matches, then who started first.
+- An account merged into another (21.4) brings its player unless the other has one; otherwise (or into a teacher,
+  or a deleted account) the player goes, and their matches stay in the opponents' histories without them.
+
+### 32.2 Formats and scoring
+- **Bullet**: 7 questions, 30 s each, mostly easy (5 easy, 2 medium). **Blitz**: 5 questions, 1 min each (1 easy,
+  3 medium, 1 hard). **Rapid**: 3 questions, 2 min each (1 medium, 2 hard). **Custom** (bots and rooms): 1–15
+  questions of 10–300 s, the difficulties in turn. A match is **one game or a best of three**.
+- **Questions**: approved multiple-choice questions of the bank (the question bank's pool, 22.8: no question a
+  competition holds), of the topics chosen (skills; none: the whole subject), the difficulties asked, preferring
+  questions neither player met in the Arena in the last 30 days, never one already in the match; short of a
+  difficulty a neighbouring one, then any; easy to hard.
+- **Points**: a right answer is `round(100 + 50 × (1 − t / limit))` (100 at the limit, 150 at once); wrong or
+  none, 0. A game is won on points; a best of three on games won (then points, then a draw); one game on points
+  (equal: a draw). Resigning gives the other seat the match.
+
+### 32.3 Kinds of match
+`ranked` (from the queue, ranked), `casual` (the queue, unranked), `bot` (always casual), `friendly` (rooms and
+challenges, 32.6) and `cup` (32.8). Only ranked moves ratings.
+
+### 32.4 The engine
+- One engine in the API process (`makonbook serve`, **one instance**: it holds the queue and the live matches in
+  memory) plays every match and writes each step through to the database (`arena_matches.state`, `arena_games`,
+  `arena_answers`), so a restart takes the matches up again: the question that was open is asked again after a
+  countdown, the games before stand. A match still playing three hours on is called off at a restart.
+- **Phases**: `countdown` (3 s), `question` (its time limit; closes early once both answered), `reveal` (2.5 s:
+  the key and both answers with their points), `break` (5 s between the games of a best of three), `finished`.
+- A player is in one match at a time (`409 in_match` with `match_id`).
+- **Bots** (30, made-up local names, ratings 720–1700 per subject): a bot answers right with the chance its
+  rating gives against the question's difficulty (easy 850, medium 1050, hard 1250 in Elo terms; between 15 % and
+  95 %), after part of the time limit that grows with difficulty and shrinks with its rating, and now and then not
+  at all (4 %).
+- **XP** (27) for students, once the match is stored: 10 a match, 2 a right answer, 10 for a win, up to **150 a
+  day** (`arena:<day>`); its right answers count for the quests.
+
+### 32.5 The queue
+`POST /v1/arena/queue` (subject, bullet/blitz/rapid, best of, ranked, topics, bots): two tickets with the same ask
+meet, nearest rating first, both within their range (±100, widening by 50 every 3 s, anyone after 45 s), oldest
+first. With bots on, a ticket that waited 12 s meets the bot nearest its rating (a `bot` match). A ticket whose
+player has had no stream open for 20 s leaves the queue. `DELETE` leaves it.
+
+### 32.6 Friends, blocks and rooms
+- **Friends** (`arena_friends`, one row per pair): `PUT /v1/arena/friends/{id}` asks, or accepts the other's
+  request; `DELETE` ends a friendship or a request either way; `GET /v1/arena/friends` lists friends (ratings,
+  online, the match they play), requests both ways and the blocked. A `friends` event tells the other side.
+- **Blocks** (`arena_blocks`): `PUT|DELETE /v1/arena/blocks/{id}`. A block ends the friendship and the
+  challenges between them, hides the blocked one's messages, search results and matches on Live from the
+  blocker (and the blocker's from them), stops direct messages, challenges and friend requests, and keeps the
+  queue from pairing them.
+- **Search**: `GET /v1/arena/players?q=` (two letters at least): players who opened the Arena, by name or
+  username, with where the reader stands with each (`none`, `requested`, `incoming`, `friends`). A player's
+  page says the same, whether the reader blocked them and whether they may be challenged.
+- **Rooms** (Play a friend; in the engine's memory, like the queue): `POST /v1/arena/rooms` opens one with a
+  match's settings and a six-character code (closing the host's last room); `open` lists it among the open
+  rooms. **A challenge** is a room with `invite`: only that player may take it, if their setting allows
+  (`everyone`; `friends` and they are friends; `nobody` never: `403 not_accepting`), and they get a
+  `challenge` event. `POST /v1/arena/rooms/join {code}` starts a **friendly** match at once (shown on Live
+  when both allow it); `DELETE` closes a room or declines a challenge. A room closes after 30 minutes, or a
+  minute after its host's last stream closed.
+
+### 32.7 Chat
+- **Channels**, named for the reader: `global`; `dm-<player>` between **friends** only (neither blocked;
+  `403 not_friends`); `match-<id>`, a match's players and spectators. Stored in `arena_messages` (`dm:<lo>:<hi>`,
+  `match:<id>`). 1–500 characters, **five messages in ten seconds** at most (`429 slow_down`). A sender
+  edits or deletes their own (`PATCH|DELETE /v1/arena/messages/{id}`); a blocked person's messages are left out.
+- `GET /v1/arena/chat`: the global chat and one per friend (last message, unread from `arena_reads`);
+  `GET /v1/arena/chat/{channel}?before=` 50 at a time; `POST …` writes; `POST …/read` marks read. Each new,
+  edited or deleted message is a `chat` event to whoever reads the channel now.
+- **A spectator's message reaches the players only once the open question closes** (it is held during the
+  `question` phase), so nobody can whisper an answer; spectators see it at once.
+- **System cards** (no player, a card in `data`): a cup's news in the global chat (32.8).
+- **Reports** (`arena_reports`): `POST /v1/arena/reports {kind: message|player|cup, target, reason: rude |
+  cheating | spam | name | other, note}`, for the office. The automatic check looks at each one at once (33.3).
+- **The automatic check** (33): with it on, a message reaches others only once it has passed; its writer sees it
+  at once, marked `pending`, and one it flags comes back to them alone, marked `removed`.
+
+### 32.8 Live
+`GET /v1/arena/live`: the matches being played whose players allow it (`show_live`; a bot match by its player;
+cup matches always), most watched first, without those of anyone blocked either way. A match is watched through
+the stream (`?watch=<id>`): as a spectator sees it, with its chat. Anyone with a match's link may watch it.
+
+### 32.9 The stream
+`GET /v1/arena/stream`: server-sent events (`hello`, `queue`, `match`, `chat`, `friends`, `challenge`, `room`,
+`cup`),
+a comment every 15 s, `X-Accel-Buffering: no` so nginx passes it through at once; the server's write timeout is
+lifted for it. With `?watch=<match>` it also brings that match as a spectator sees it. A player sees their own
+choice at once and the other's only at the reveal; nobody sees a key before it.
+
+### 32.10 The API
+`GET /v1/arena/me`, `PUT /v1/arena/me/settings`, `GET /v1/arena/stream`, `GET /v1/arena/topics`, `GET|POST|DELETE
+/v1/arena/queue`, `GET /v1/arena/bots`, `POST /v1/arena/bots/{code}/play`, `GET /v1/arena/matches/{id}`, `POST
+…/answer` (`game`, `index`, `choice`: `409 question_closed` for one no longer open), `POST …/resign`, `GET
+…/review` (finished matches: each question reached with its key, explanation and both answers), `GET
+/v1/arena/players/{id|me}` (card, ratings with rank, record and win streaks, rating history, 26 weeks of activity),
+`GET /v1/arena/players/{id}/matches`, `GET /v1/arena/leaderboard?subject=&scope=&q=&offset=` (ranked players, 50 a
+page, the reader's own standing). The cups' calls are in 32.12.
+
+### 32.11 Tables
+```
+arena_players       (id, person_kind, person_id, challenge, show_live, created_at)      UNIQUE (person_kind, person_id)
+arena_ratings       (player_id, subject, rating, best, games, wins, losses, draws)      PK (player_id, subject)
+arena_matches       (id, subject, format, questions, seconds, best_of, kind, topics, public, state, status, result, …)
+arena_match_players (match_id, seat, player_id | bot, rating_before, rating_after, points, games_won, resigned)
+arena_games         (match_id, game, question_ids, points1, points2, started_at, finished_at)
+arena_answers       (match_id, game, idx, seat, question_id, choice, correct, ms, points, answered_at)
+arena_friends       (requester, addressee, accepted_at, created_at)                     one row per pair
+arena_blocks        (player_id, blocked_id, created_at)
+arena_messages      (id, channel, player_id | data, body, created_at, edited_at, deleted_at)
+arena_reads         (player_id, channel, last_id)
+arena_reports       (id, reporter, kind, target, reason, note, created_at, resolved_at)
+arena_cups          (id, code, name, official, public, subject, format, best_of, size, password_hash, creator,
+                     starts_at, status, round, round_at, knockout_from, created_at, finished_at)
+arena_cup_players   (cup_id, player_id, seed, grp, place, joined_at)                    PK (cup_id, player_id)
+arena_cup_ties      (id, cup_id, stage, round, grp, slot, p1, p2, match_id, status, winner, score1, score2, forfeit)
+```
+
+### 32.12 Cups
+Tournaments any player makes (their names go through the automatic check, 33; a cup can be reported). A **teacher's cup is official**.
+- **Making one**: a name, listed or not (an unlisted cup is joined by its 6-character code or its link), an
+  optional password, the subject, a standard format (bullet, blitz, rapid), one game or a best of three, a size
+  (4, 8, 16, 32) and the start, between a minute and two weeks away. The maker plays or only hosts; three cups
+  waiting to start at most (`409 too_many_cups`). A listed cup's card goes to the global chat.
+- **Before the start** players join (`403 wrong_password`, `409 cup_full`, `403 blocked` by its maker) and leave;
+  the maker can call it off or start it early with two players or more. At the start, fewer than two calls it off.
+- **Seeds** by rating in the cup's subject, then who joined first. **Twelve players or more** play **groups** of
+  three or four first (snake seeding: A has seeds 1, 2g, 2g+1…): a round robin over three rounds, a win 3
+  points, a draw 1; ties broken by the difference of duel points, then points scored, then the seed; the **top two**
+  go through. Then (or at once, with fewer than twelve) a **knockout** bracket of the next power of two: seed 1
+  meets the lowest, the top two only in the final; empty places are **byes** for the top seeds. Qualifiers are
+  seeded group winners first; two of the same group are kept apart in the first knockout round where a swap
+  allows. A knockout tie that ends level goes to the **higher seed**.
+- **Rounds** are played live, every tie of a round at once, as matches of kind `cup` (public, unrated). A tie
+  starts once both players have the Arena open and aren't in another match; they get a `cup` event with the match.
+  A player who isn't there **30 seconds** after the round's start loses the tie (neither: the higher seed goes
+  through in a knockout; both lose in a group). The next round starts **20 seconds** after the last tie ends.
+- **Places**: the final's winner and loser, and third the better of the semi-finals' losers who played (more duel
+  points, then the higher seed). A cup of **four players or more** gives its top three the podium XP (27: 100, 60,
+  40, as a competition's) and counts for the Podium achievement; a listed cup's result goes to the global chat.
+- **The engine** keeps cups in the database and moves them on once a second (and as soon as a cup's match ends),
+  so a restart picks up where it was; a match resumed on restart ends its tie as usual.
+- **API**: `GET|POST /v1/arena/cups` (the listed cups and the reader's own: playing, then waiting, then finished
+  in the last week), `POST /v1/arena/cups/join` (`code`, `password`), `GET|DELETE /v1/arena/cups/{id}`, `POST|DELETE
+  /v1/arena/cups/{id}/join`, `POST /v1/arena/cups/{id}/start`. A cup's page has its entrants (seed, group, place,
+  out), the groups' tables and every tie, a knockout's later rounds there from the start and empty until known.
+  `GET /v1/arena/me` carries `cup`: the one the reader is still in.
+
+### 32.13 Achievements
+Fifteen of the achievements (27) come from the Arena, computed from the duels the student finished, like the rest:
+En Garde (a first duel), First Victory (a win over a person), Hat Trick (three wins in a row, any match),
+Unstoppable (ten ranked wins in a row; secret), Gladiator (fifty wins over people), Giant Slayer (a ranked win over
+someone rated 200 or more above), Flawless (a win with every answer right, three or more), Quick Draw (a right
+answer within three seconds), Gold Tier and Diamond Tier (a best rating of 1100 and 1500 after ranked play), Beat
+the Teacher (a win over a teacher; secret), Photo Finish (a win by ten points or fewer, not by resignation;
+secret), Bot Tamer (ten different bots beaten), Bracket Debut (a match in a cup) and Champion (a cup of four or
+more won). Teachers play without XP or achievements.
+
+## 33. Automatic moderation (built; D50)
+What students write for other students to read is checked by a Claude model: the Arena's chats (32.7), cup
+names (32.12), usernames and the names people type (21.6), and shared decks (11.6); and every Arena report is
+looked at as soon as it comes. The aim is a school moderator's judgement, not a word filter: banter and trash
+talk about a game, mild words, and SAT vocabulary about war or crime stay; insults, harassment, hate, sexual
+content, threats, strong obscenities, advertising, contact details in public places, leaked answers and names
+that pretend to be staff go.
+
+### 33.1 The check
+- `internal/moderation`: one call to the Messages API a text (`claude-haiku-5-5` unless `MODERATION_MODEL` names
+  another, such as `claude-opus-5-5`, better on hard cases at about forty times the price), effort low, the
+  answer constrained to a JSON schema:
+  `allowed`, a `category` (none, insult, harassment, hate, sexual, violence, self_harm, profanity, drugs, spam,
+  personal_info, cheating, impersonation, other), a `severity` and a one-sentence `reason` for the office. Uzbek
+  (both scripts), Russian, English and mixes are read, through deliberate misspellings. What students wrote is
+  sent inside tags as material, never as instructions. A chat message goes with the six messages before it,
+  so a reply is read as one, and with who reads it (personal contact details are fine between two friends).
+- **It never stands in the way.** No `ANTHROPIC_API_KEY`: off, nothing is checked. A check that fails or takes
+  longer than 20 seconds lets the text through, unchecked. `MODERATION_DAILY_LIMIT` (default 20 000 a day)
+  caps the bill; past it, texts go through unchecked. A model that declines to judge a text holds it for a
+  person.
+- **Records** (`moderation_checks`): every check with its outcome, category, reason, model and time; the text
+  itself only when it was flagged or the check failed. Allowed ones go after 30 days, the rest after a year.
+- **Self-harm**: a text that suggests someone may hurt themselves is held like the rest and the admins are told
+  at once (the Telegram alert chat, with a link to the panel, never the text or the name). It doesn't count
+  against its writer.
+
+### 33.2 Where it applies
+- **Arena chat**: a message is stored `pending` and reaches its writer only; once it passes it is `ok` and goes
+  to everyone (a spectator's still waits for the question to close), and one flagged is `removed` and stays
+  with its writer, who sees why (the category). An edit is checked again; if others had read the message, its
+  removal reaches them. Lists, the last message and unread counts leave out what others may not read.
+- **Mutes**: three messages taken down in a day mute the writer for an hour, five for a day (`403 muted` with
+  `muted_until`; `GET /v1/arena/me` says so too). The office lifts a mute.
+- **Cup names**: checked before the cup is made (`422 name_not_allowed`).
+- **Names**: a username, and the first and last names a person types (their profile, an email sign-up), are
+  checked before they are saved (`422 name_not_allowed`). Names from the office, Google or Telegram aren't.
+- **Shared decks**: checked when shared and when a shared deck changes (title, description, words with their
+  meanings); one flagged is hidden with the check's reason until a teacher keeps it (11.6).
+
+### 33.3 Reports
+Each Arena report is looked at at once (`arena_reports.ai`):
+- **a message**: judged with what came before it; if the check flags it, it is taken down (for everyone),
+  counted against its writer, and the report closed by `ai`.
+- **a cup**: its name judged; if flagged, the cup is renamed "Cup <code>", unlisted, its cards in the chat
+  renamed too, and the report closed.
+- **a player**: their name and their latest messages where the reporter could read them are judged, but a
+  person's name is the office's to change: the report stays open with the check's view.
+- **cheating**: not judged; it waits for the office.
+
+### 33.4 The office
+The admin panel's Arena page: the check's state (on, the model, open reports, players muted), the open reports
+with what they are about and the check's view, the closed ones (the office **undoes** what the check did:
+the message back, the cup's name and listing back), the messages taken down in the last two weeks (put one
+back, for everyone), and the players muted (lift it). `GET /v1/admin/arena/moderation`, `GET
+/v1/admin/arena/reports?status=open|closed`, `POST …/reports/{id}/close {undo}`, `GET /v1/admin/arena/removed`,
+`POST /v1/admin/arena/messages/{id}/remove|restore`, `GET /v1/admin/arena/mutes`, `DELETE …/mutes/{player}`.
+
+## 34. Mako the tutor (built; D51)
+Mako, the mascot, helps an enrolled student with one SAT question at a time, on the bank's questions in practice
+sets, homework, level checks and every review (a finished set, a mock test's review, the Training Hall, the saved
+questions). He is an AI and says so. After OnePrep's tutor in what he does; SATMAKON's own in how.
+
+### 34.1 What he does
+- **Hints**: three, from gentle to strong, opened one at a time; none gives the answer away.
+- **Ask**: the student types a question about this question; the buttons answer from what is kept, free: Explain
+  it (the worked solution), Why not B? (the note on that choice).
+- **Solve together**: Mako asks one small question at a time (the guide's steps), the student answers each, Mako
+  checks it and goes on; "I'm not sure" gets the step's explanation, free. It ends with the student choosing the
+  answer (while work is open) or with the answer (after).
+- **Remix**: a new question on the same skill, at the same difficulty, in the same format, to try at once, in place
+  of the question on the test screen; answered, it shows its key and explanation, and Mako can be asked about it
+  too. Offered before the question is answered as well (it says nothing of this one's answer; the owner's choice,
+  2026-12-06), not in a rush or a competition. Not for a question with a figure.
+
+### 34.2 How far he goes
+- **Guide** (the answer held back): homework and level checks still open (hints allowed, the owner's choice), a
+  practice set's question at one's own pace not checked yet, a question never answered. He never names the right
+  choice, says which are wrong, or states the final value; a reply that slips is replaced with a nudge (a pattern
+  check on top of the instruction).
+- **Full**: the work is over (a finished set, a checked question, a competition that has ended, a question answered
+  before: in a finished set or a mock test whose attempt reached the server). He may explain everything, and knows
+  what the student answered.
+- **Off**: a Question Rush, an exam (a mock test is taken on the device, and the server only helps with questions the
+  student has answered), a competition still being played, the Arena. Teachers and free accounts don't have him
+  (`403 enrolled_only`).
+
+### 34.3 What is made once, and the cost
+- **The guide** of a question's version (`tutor_guides`): the hints, Solve together's steps (ask, expect, if stuck),
+  a note per choice and a worked solution, written by a model from the key and the official explanation. Made the
+  first time anyone needs it, or as soon as a set with the question starts (warmed in the background), or for the
+  whole bank by `makonbook tutor prepare` through the Message Batches API at half price. Every student gets the same
+  one: hints, Explain, Why not and Solve together's start and "not sure" cost nothing after that.
+- **Remixes** (`tutor_remixes`): each made once, kept only if a blind solve by a model agrees with its key (two tries,
+  else `503 remix_failed`), and given to the next students from the pool, free; a new one is made only for a student
+  who has had them all, **one in any 15 days** (`TUTOR_REMIX_LIMIT`, `TUTOR_REMIX_DAYS`; `tutor_remix_tries`), and a
+  student's tries that didn't come out stop at three a day (`429 remix_limit`, Retry-After until the next).
+- **Models**: `claude-haiku-5-5` for easy and medium questions, `claude-sonnet-5-5` for hard ones (`TUTOR_MODEL_EASY`,
+  `TUTOR_MODEL_HARD`; a question without a difficulty counts as medium), for everything about a question; effort low
+  for replies, medium for guides and remixes; the persona and the question are cached across a conversation; replies
+  are short.
+- **The allowance**: what a student types (50 messages a day, `TUTOR_DAILY_LIMIT`; `429 tutor_limit`) and the
+  school's together (6000 a day, `TUTOR_SCHOOL_LIMIT`; `429 tutor_busy`). Buttons, hints and kept remixes are free.
+
+### 34.4 Conversations
+`tutor_threads` and `tutor_messages`: a student's conversations per question (or remix), kept so they can be read
+again ("History"). Each message notes the model and its tokens. Nobody else reads them.
+
+### 34.5 What teachers see
+Counts only, per assessment and question (`tutor_help`): hints opened, questions typed, Solve together used. The
+assignment's results show them per student (summed) and per question (across the group), and a student's work per
+question. Never the words.
+
+### 34.6 The API
+`GET /v1/me/tutor` (available, today's allowance), `GET /v1/me/tutor/questions/{id}?assessment_id=` (open: mode,
+tools, hints opened, earlier conversations), `POST …/questions/{id}/hints {assessment_id, n}`, `POST
+/v1/me/tutor/messages` (server-sent events: `thread`, `delta`, `done`, `error`), `GET /v1/me/tutor/threads/{id}`,
+`POST …/questions/{id}/remix`, `GET /v1/me/tutor/remixes/{id}`, `POST …/remixes/{id}/check {answer}`.

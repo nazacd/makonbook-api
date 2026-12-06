@@ -673,6 +673,45 @@ func (q *Queries) TeachesGroup(ctx context.Context, arg TeachesGroupParams) (boo
 	return exists, err
 }
 
+const tutorHelp = `-- name: TutorHelp :many
+SELECT assessment_id, question_id, hints, asks, solved_together FROM tutor_help WHERE assessment_id = ANY ($1::uuid[])
+`
+
+type TutorHelpRow struct {
+	AssessmentID   pgtype.UUID
+	QuestionID     pgtype.UUID
+	Hints          int16
+	Asks           int16
+	SolvedTogether bool
+}
+
+// Mako's help on the counted work (spec 34.5): counts only, never the words.
+func (q *Queries) TutorHelp(ctx context.Context, ids []pgtype.UUID) ([]TutorHelpRow, error) {
+	rows, err := q.db.Query(ctx, tutorHelp, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []TutorHelpRow
+	for rows.Next() {
+		var i TutorHelpRow
+		if err := rows.Scan(
+			&i.AssessmentID,
+			&i.QuestionID,
+			&i.Hints,
+			&i.Asks,
+			&i.SolvedTogether,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const unreadCount = `-- name: UnreadCount :one
 SELECT count(*)::int FROM notifications
 WHERE person_kind = $1 AND person_id = $2 AND read_at IS NULL

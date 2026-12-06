@@ -50,6 +50,175 @@ type AppleLink struct {
 	CreatedAt  pgtype.Timestamptz
 }
 
+type ArenaAnswer struct {
+	MatchID    pgtype.UUID
+	Game       int16
+	Idx        int16
+	Seat       int16
+	QuestionID pgtype.UUID
+	Choice     pgtype.Text
+	Correct    bool
+	Ms         int32
+	Points     int32
+	AnsweredAt pgtype.Timestamptz
+}
+
+type ArenaBlock struct {
+	PlayerID  int64
+	BlockedID int64
+	CreatedAt pgtype.Timestamptz
+}
+
+type ArenaCup struct {
+	ID           pgtype.UUID
+	Code         string
+	Name         string
+	Official     bool
+	Public       bool
+	Subject      string
+	Format       string
+	BestOf       int16
+	Size         int16
+	PasswordHash pgtype.Text
+	Creator      pgtype.Int8
+	StartsAt     pgtype.Timestamptz
+	Status       string
+	Round        int16
+	RoundAt      pgtype.Timestamptz
+	KnockoutFrom pgtype.Int2
+	CreatedAt    pgtype.Timestamptz
+	FinishedAt   pgtype.Timestamptz
+}
+
+type ArenaCupPlayer struct {
+	CupID    pgtype.UUID
+	PlayerID int64
+	Seed     pgtype.Int2
+	Grp      pgtype.Text
+	Place    pgtype.Int2
+	JoinedAt pgtype.Timestamptz
+}
+
+type ArenaCupTy struct {
+	ID      int64
+	CupID   pgtype.UUID
+	Stage   string
+	Round   int16
+	Grp     pgtype.Text
+	Slot    int16
+	P1      pgtype.Int8
+	P2      pgtype.Int8
+	MatchID pgtype.UUID
+	Status  string
+	Winner  pgtype.Int8
+	Score1  int32
+	Score2  int32
+	Forfeit bool
+}
+
+type ArenaFriend struct {
+	Requester  int64
+	Addressee  int64
+	AcceptedAt pgtype.Timestamptz
+	CreatedAt  pgtype.Timestamptz
+}
+
+type ArenaGame struct {
+	MatchID     pgtype.UUID
+	Game        int16
+	QuestionIds []pgtype.UUID
+	Points1     int32
+	Points2     int32
+	StartedAt   pgtype.Timestamptz
+	FinishedAt  pgtype.Timestamptz
+}
+
+type ArenaMatch struct {
+	ID         pgtype.UUID
+	Subject    string
+	Format     string
+	Questions  int16
+	Seconds    int16
+	BestOf     int16
+	Kind       string
+	Topics     []string
+	Public     bool
+	State      []byte
+	Status     string
+	Result     pgtype.Int2
+	CreatedAt  pgtype.Timestamptz
+	FinishedAt pgtype.Timestamptz
+}
+
+type ArenaMatchPlayer struct {
+	MatchID      pgtype.UUID
+	Seat         int16
+	PlayerID     pgtype.Int8
+	Bot          pgtype.Text
+	RatingBefore int32
+	RatingAfter  pgtype.Int4
+	Points       int32
+	GamesWon     int16
+	Resigned     bool
+}
+
+type ArenaMessage struct {
+	ID             int64
+	Channel        string
+	PlayerID       pgtype.Int8
+	Body           string
+	Data           []byte
+	CreatedAt      pgtype.Timestamptz
+	EditedAt       pgtype.Timestamptz
+	DeletedAt      pgtype.Timestamptz
+	Review         string
+	ReviewCategory pgtype.Text
+	ReviewReason   pgtype.Text
+	RemovedBy      pgtype.Text
+	ReviewedAt     pgtype.Timestamptz
+}
+
+type ArenaPlayer struct {
+	ID         int64
+	PersonKind string
+	PersonID   int32
+	Challenge  string
+	ShowLive   bool
+	CreatedAt  pgtype.Timestamptz
+	MutedUntil pgtype.Timestamptz
+}
+
+type ArenaRating struct {
+	PlayerID  int64
+	Subject   string
+	Rating    int32
+	Best      int32
+	Games     int32
+	Wins      int32
+	Losses    int32
+	Draws     int32
+	UpdatedAt pgtype.Timestamptz
+}
+
+type ArenaRead struct {
+	PlayerID int64
+	Channel  string
+	LastID   int64
+}
+
+type ArenaReport struct {
+	ID         int64
+	Reporter   pgtype.Int8
+	Kind       string
+	Target     string
+	Reason     string
+	Note       string
+	CreatedAt  pgtype.Timestamptz
+	ResolvedAt pgtype.Timestamptz
+	Ai         []byte
+	ResolvedBy pgtype.Text
+}
+
 type Assignment struct {
 	ID            pgtype.UUID
 	GroupID       int32
@@ -360,6 +529,22 @@ type LibraryProgress struct {
 	Page       int32
 	OpenedAt   pgtype.Timestamptz
 	UpdatedAt  pgtype.Timestamptz
+}
+
+type ModerationCheck struct {
+	ID         int64
+	Kind       string
+	Subject    string
+	PersonKind pgtype.Text
+	PersonID   pgtype.Int4
+	Outcome    string
+	Category   string
+	Severity   string
+	Reason     string
+	Body       pgtype.Text
+	Model      string
+	Ms         int32
+	CreatedAt  pgtype.Timestamptz
 }
 
 type Notification struct {
@@ -855,6 +1040,73 @@ type TermGrade struct {
 	Maximum         int16
 	AwardedOn       pgtype.Date
 	UpdatedBy       string
+	UpdatedAt       pgtype.Timestamptz
+}
+
+type TutorGuide struct {
+	QuestionID pgtype.UUID
+	Version    int32
+	Guide      []byte
+	Model      string
+	CreatedAt  pgtype.Timestamptz
+}
+
+type TutorHelp struct {
+	AssessmentID    pgtype.UUID
+	QuestionID      pgtype.UUID
+	StudentClientID int32
+	Hints           int16
+	Asks            int16
+	SolvedTogether  bool
+}
+
+type TutorMessage struct {
+	ID        int64
+	ThreadID  pgtype.UUID
+	Role      string
+	Body      string
+	Model     string
+	TokensIn  int32
+	TokensOut int32
+	Counted   bool
+	CreatedAt pgtype.Timestamptz
+}
+
+type TutorRemix struct {
+	ID         pgtype.UUID
+	QuestionID pgtype.UUID
+	Version    int32
+	Content    []byte
+	Model      string
+	MadeFor    pgtype.Int4
+	CreatedAt  pgtype.Timestamptz
+}
+
+type TutorRemixSeen struct {
+	StudentClientID int32
+	RemixID         pgtype.UUID
+	Answer          pgtype.Text
+	Correct         pgtype.Bool
+	SeenAt          pgtype.Timestamptz
+}
+
+type TutorRemixTry struct {
+	ID              int64
+	StudentClientID int32
+	QuestionID      pgtype.UUID
+	Ok              bool
+	CreatedAt       pgtype.Timestamptz
+}
+
+type TutorThread struct {
+	ID              pgtype.UUID
+	StudentClientID int32
+	QuestionID      pgtype.UUID
+	RemixID         pgtype.UUID
+	AssessmentID    pgtype.UUID
+	Mode            string
+	Step            int16
+	CreatedAt       pgtype.Timestamptz
 	UpdatedAt       pgtype.Timestamptz
 }
 

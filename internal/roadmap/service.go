@@ -60,6 +60,28 @@ type Service struct {
 	mu     sync.Mutex
 	cache  map[string]cachedCourse
 	site   *siteCache // the question bank's site-wide averages
+	// started hears of each new set's questions (Mako prepares their guides); nil: nobody.
+	started func(ctx context.Context, questionIDs []string)
+}
+
+// WithStarted tells fn the questions of every set as it starts.
+func (s *Service) WithStarted(fn func(ctx context.Context, questionIDs []string)) *Service {
+	s.started = fn
+	return s
+}
+
+// tellStarted passes a new set's questions on: tellStarted(ctx)(view(...)).
+func (s *Service) tellStarted(ctx context.Context) func(Assessment, error) (Assessment, error) {
+	return func(a Assessment, err error) (Assessment, error) {
+		if err == nil && s.started != nil {
+			ids := make([]string, 0, len(a.Questions))
+			for _, q := range a.Questions {
+				ids = append(ids, q.ID)
+			}
+			s.started(ctx, ids)
+		}
+		return a, err
+	}
 }
 
 type cachedCourse struct {
@@ -379,7 +401,7 @@ var levelNames = map[string]string{"foundation": "Foundation", "pre-sat": "Pre-S
 func summaryOf(a assignment, l layout, logos map[string]string) Summary {
 	c := a.course
 	sum := Summary{
-		ID: c.ID(), Subject: c.Subject, Level: c.Level, Title: subjectNames[c.Subject] + " · " + levelNames[c.Level],
+		ID: c.ID(), Subject: c.Subject, Level: c.Level, Title: levelNames[c.Level] + " " + subjectNames[c.Subject],
 		Source: a.source, GroupName: a.group, UnitsTotal: len(c.Units), FreeUnits: l.freeUnits,
 	}
 	for _, us := range l.units {

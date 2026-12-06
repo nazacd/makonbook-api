@@ -2,6 +2,7 @@
 package app
 
 import (
+	"context"
 	"log/slog"
 	"net"
 	"net/http"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/nazacd/makonbook-api/internal/activity"
 	"github.com/nazacd/makonbook-api/internal/admin"
+	"github.com/nazacd/makonbook-api/internal/arena"
 	"github.com/nazacd/makonbook-api/internal/assignments"
 	"github.com/nazacd/makonbook-api/internal/attendance"
 	"github.com/nazacd/makonbook-api/internal/auth"
@@ -19,6 +21,7 @@ import (
 	"github.com/nazacd/makonbook-api/internal/gamification"
 	"github.com/nazacd/makonbook-api/internal/lessons"
 	"github.com/nazacd/makonbook-api/internal/library"
+	"github.com/nazacd/makonbook-api/internal/moderation"
 	"github.com/nazacd/makonbook-api/internal/parents"
 	"github.com/nazacd/makonbook-api/internal/people"
 	"github.com/nazacd/makonbook-api/internal/platform/alert"
@@ -32,6 +35,7 @@ import (
 	"github.com/nazacd/makonbook-api/internal/roadmap"
 	"github.com/nazacd/makonbook-api/internal/system"
 	"github.com/nazacd/makonbook-api/internal/system/systemdb"
+	"github.com/nazacd/makonbook-api/internal/tutor"
 	"github.com/nazacd/makonbook-api/internal/universities"
 	"github.com/nazacd/makonbook-api/internal/vocab"
 	adminweb "github.com/nazacd/makonbook-api/web/admin"
@@ -39,6 +43,9 @@ import (
 
 // Deps are the shared resources features are built from.
 type Deps struct {
+	// Ctx is the process's: background work started by the handler (the
+	// Arena's engine) stops when it ends. nil: context.Background().
+	Ctx        context.Context
 	Pool       *pgxpool.Pool
 	Log        *slog.Logger
 	Location   *time.Location // school time zone
@@ -77,6 +84,16 @@ type Deps struct {
 	// Apple turns on Sign in with Apple (the phone app on iPhones); nil
 	// leaves it off.
 	Apple *auth.AppleConfig
+	// Moderation checks what students write for others (spec 33); nil: off.
+	Moderation *moderation.Service
+	// TutorBrain is Mako the tutor's models (spec 34); nil: Mako is off.
+	TutorBrain tutor.Brain
+	// TutorDailyLimit and TutorSchoolLimit: typed messages a day, per
+	// student and for everyone (0: the defaults).
+	TutorDailyLimit, TutorSchoolLimit int
+	// TutorRemixLimit new remixes a student may have made in any
+	// TutorRemixDays days; zero keeps the defaults.
+	TutorRemixLimit, TutorRemixDays int
 }
 
 // Handler builds the complete HTTP handler: every feature's routes behind the
@@ -86,7 +103,7 @@ func Handler(d Deps) http.Handler {
 	mux.HandleFunc("/", httpx.NotFound)
 
 	directory := people.NewDirectory(d.Pool)
-	authSvc := auth.NewService(d.Pool, directory, auth.NewHasher()).WithLog(d.Log)
+	authSvc := auth.NewService(d.Pool, directory, auth.NewHasher()).WithLog(d.Log).WithModeration(d.Moderation)
 	if d.SMS != nil {
 		authSvc.WithSMS(d.SMS, d.SMSText, d.Log)
 	}
@@ -147,8 +164,20 @@ func Handler(d Deps) http.Handler {
 	practiceSvc := practiceService(d).WithUniversities(universitiesSvc.SummaryOf).WithXP(xpSvc.Hook())
 	// The content is locked for registered students until they add a phone.
 	practice.NewHandler(practiceSvc, d.Location, authHandler.RequireContent).Register(mux)
-	vocab.NewHandler(vocab.NewService(d.Pool, signer(d.Uploads)).WithXP(xpSvc.Hook(), d.Location), d.Location, authHandler.RequireContent).Register(mux)
-	roadmapSvc := roadmap.NewService(d.Pool, practiceSvc, directory).WithXP(xpSvc.Hook())
+	vocab.NewHandler(vocab.NewService(d.Pool, signer(d.Uploads)).WithXP(xpSvc.Hook(), d.Location).WithModeration(d.Moderation), d.Location, authHandler.RequireContent).Register(mux)
+	// Mako the tutor (spec 34): his guides are made as sets start.
+	tutorSvc := tutor.New(d.Pool, practiceSvc, d.TutorBrain, d.Location, d.Log)
+	if d.TutorDailyLimit > 0 {
+		tutorSvc.DailyLimit = d.TutorDailyLimit
+	}
+	if d.TutorRemixDays > 0 {
+		tutorSvc.RemixLimit, tutorSvc.RemixDays = d.TutorRemixLimit, d.TutorRemixDays
+	}
+	if d.TutorSchoolLimit > 0 {
+		tutorSvc.SchoolLimit = d.TutorSchoolLimit
+	}
+	tutor.NewHandler(tutorSvc, authHandler.RequireContent).Register(mux)
+	roadmapSvc := roadmap.NewService(d.Pool, practiceSvc, directory).WithXP(xpSvc.Hook()).WithStarted(tutorSvc.Prepare)
 	authSvc.WithOnboarded(roadmapSvc.Onboarded)
 	roadmap.NewHandler(roadmapSvc, d.Location, authSvc.Profile, authHandler.Require, authHandler.RequireContent).Register(mux)
 	assignments.NewHandler(assignments.NewService(d.Pool, roadmapSvc, practiceSvc, d.Location), d.Location,
@@ -163,6 +192,16 @@ func Handler(d Deps) http.Handler {
 	ratingHandler.RegisterAdmin(mux, adminHandler.Require, adminHandler.RequireSuper)
 	seen.RegisterAdmin(mux, adminHandler.Require)
 	competitions.NewHandler(roadmapSvc, authHandler.Require, authHandler.RequireContent, adminHandler.RequireEditor).Register(mux)
+	// The Arena (spec 32): live duels, played by an engine in this process.
+	engine := arena.NewEngine(d.Pool, practiceSvc, d.Location, d.Log).WithXP(xpSvc.Hook()).WithModeration(d.Moderation)
+	ctx := d.Ctx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	go engine.Run(ctx)
+	arenaHandler := arena.NewHandler(engine, authHandler.RequireContent)
+	arenaHandler.Register(mux)
+	arenaHandler.RegisterAdmin(mux, adminHandler.Require)
 
 	var root http.Handler = mux
 	if d.AdminHost != "" {

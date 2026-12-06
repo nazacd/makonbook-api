@@ -203,6 +203,9 @@ func (s *Service) Signup(ctx context.Context, in SignupInput) (LoginResult, erro
 	if err != nil {
 		return LoginResult{}, err
 	}
+	if err := s.checkName(ctx, "", 0, "name", first+" "+last); err != nil {
+		return LoginResult{}, err
+	}
 	if err := checkNewPassword(in.Password, "", ""); err != nil {
 		return LoginResult{}, &ValidationError{Field: "password", Err: err}
 	}

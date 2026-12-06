@@ -1,10 +1,13 @@
 package vocab
 
 import (
+	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/nazacd/makonbook-api/internal/moderation"
 	"github.com/nazacd/makonbook-api/internal/platform/testdb"
 )
 
@@ -205,5 +208,61 @@ func TestGamesLeaderboardAndDecks(t *testing.T) {
 	}
 	if mine, _ = svc.MyDecks(ctx, 13); len(mine) != 0 {
 		t.Errorf("deleted: %+v", mine)
+	}
+}
+
+// flagDecks stands in for the automatic check: a deck with "rude" in it is
+// flagged.
+type flagDecks struct{ n int }
+
+func (f *flagDecks) Check(_ context.Context, in moderation.Input) (moderation.Verdict, error) {
+	f.n++
+	if strings.Contains(in.Text, "rude") {
+		return moderation.Verdict{Allowed: false, Category: "insult", Severity: "medium", Reason: "Mocks a classmate."}, nil
+	}
+	return moderation.Verdict{Allowed: true}, nil
+}
+
+// A shared deck the check flags is hidden until a teacher looks (spec 33).
+func TestSharedDeckChecked(t *testing.T) {
+	pool := testdb.New(t)
+	ctx := context.Background()
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO offices (id, name) VALUES (1, 'Main');
+		INSERT INTO students (client_id, hh_student_id, first_name, last_name, phone_raw, office_ids)
+		VALUES (21, 1, 'Ali', 'Valiyev', '', '{1}'), (22, 2, 'Bek', 'Aliyev', '', '{1}');`); err != nil {
+		t.Fatal(err)
+	}
+	check := &flagDecks{}
+	svc := NewService(pool, nil).WithModeration(moderation.New(nil, check, "test", time.UTC, nil))
+	five := []DeckWordInput{{Word: "zeal", Definition: "great energy"}, {Word: "quaint", Definition: "attractively old"},
+		{Word: "wane", Definition: "to shrink"}, {Word: "vex", Definition: "to annoy"}, {Word: "terse", Definition: "short"}}
+	id, err := svc.CreateDeck(ctx, 21, DeckInput{Title: "Good words", Words: five})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if check.n != 0 {
+		t.Error("a private deck was checked")
+	}
+	if err := svc.Publish(ctx, 21, id, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := svc.DeckDetail(ctx, 22, false, id); err != nil || check.n != 1 {
+		t.Fatalf("a fine deck after the check: %v (%d checks)", err, check.n)
+	}
+	five[3].Definition = "what Bek is: rude and slow"
+	if err := svc.UpdateDeck(ctx, 21, id, DeckInput{Title: "Good words", Words: five}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := svc.DeckDetail(ctx, 22, false, id); !errors.Is(err, ErrDeckNotFound) {
+		t.Errorf("a flagged deck is still in the community: %v", err)
+	}
+	mine, _ := svc.MyDecks(ctx, 21)
+	if !mine[0].Hidden || mine[0].HiddenReason == nil || !strings.Contains(*mine[0].HiddenReason, "Mocks a classmate.") {
+		t.Errorf("the owner's view: %+v", mine[0])
+	}
+	queue, _ := svc.Community(ctx, 3, true, true, "")
+	if len(queue) != 1 || !queue[0].Hidden {
+		t.Errorf("the teachers' list: %+v", queue)
 	}
 }

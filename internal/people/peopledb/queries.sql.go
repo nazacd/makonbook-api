@@ -217,6 +217,15 @@ func (q *Queries) DeleteSelfStudent(ctx context.Context, clientID int32) (int64,
 	return result.RowsAffected(), nil
 }
 
+const deleteStudentArena = `-- name: DeleteStudentArena :exec
+DELETE FROM arena_players WHERE person_kind = 'student' AND person_id = $1
+`
+
+func (q *Queries) DeleteStudentArena(ctx context.Context, clientID int32) error {
+	_, err := q.db.Exec(ctx, deleteStudentArena, clientID)
+	return err
+}
+
 const deleteStudentAttempts = `-- name: DeleteStudentAttempts :exec
 DELETE FROM practice_attempts WHERE student_client_id = $1
 `
@@ -650,6 +659,25 @@ type MoveStudentAnswersParams struct {
 
 func (q *Queries) MoveStudentAnswers(ctx context.Context, arg MoveStudentAnswersParams) error {
 	_, err := q.db.Exec(ctx, moveStudentAnswers, arg.ToID, arg.FromID)
+	return err
+}
+
+const moveStudentArena = `-- name: MoveStudentArena :exec
+UPDATE arena_players SET person_id = $1::int
+WHERE person_kind = 'student' AND person_id = $2::int
+  AND NOT EXISTS (SELECT 1 FROM arena_players t WHERE t.person_kind = 'student' AND t.person_id = $1::int)
+`
+
+type MoveStudentArenaParams struct {
+	ToID   int32
+	FromID int32
+}
+
+// The Arena (spec 32): their player (ratings, matches, settings) comes along
+// unless the other has one; then (or when the other is a teacher) it goes,
+// and their matches stay in the opponents' histories without them.
+func (q *Queries) MoveStudentArena(ctx context.Context, arg MoveStudentArenaParams) error {
+	_, err := q.db.Exec(ctx, moveStudentArena, arg.ToID, arg.FromID)
 	return err
 }
 

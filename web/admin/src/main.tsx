@@ -14,6 +14,7 @@ import { meKey } from "./api/hooks";
 import { Home, Shell } from "./components/Shell";
 import { AccessPage } from "./pages/Access";
 import { ActivityPage } from "./pages/Activity";
+import { ArenaPage } from "./pages/Arena";
 import { CorrectionsPage } from "./pages/Corrections";
 import { IssuesPage } from "./pages/Issues";
 import { LessonsPage } from "./pages/Lessons";
@@ -71,6 +72,7 @@ const router = createBrowserRouter([
       { path: "rating/settings", element: <RatingSettingsPage /> },
       { path: "term-grades", element: <TermGradesPage /> },
       { path: "reports", element: <ReportsPage /> },
+      { path: "arena", element: <ArenaPage /> },
       { path: "access", element: <AccessPage /> },
       // Practice pages load on first visit: the editor's math and text
       // libraries are large, and branch admins never need them.
