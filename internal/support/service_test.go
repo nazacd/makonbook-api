@@ -37,6 +37,16 @@ func setup(t *testing.T) (*Service, *pgxpool.Pool, *time.Time) {
 	if _, err := pool.Exec(t.Context(), fixtures); err != nil {
 		t.Fatal(err)
 	}
+	// The migrations bring the old MakonBook's topics; the tests make their own.
+	if n := count(t, pool, `SELECT count(*) FROM support_topics WHERE subject = 'math'`); n != 9 {
+		t.Fatalf("math topics from the migrations: %d", n)
+	}
+	if n := count(t, pool, `SELECT count(*) FROM support_topics WHERE subject = 'english'`); n != 9 {
+		t.Fatalf("english topics from the migrations: %d", n)
+	}
+	if _, err := pool.Exec(t.Context(), `DELETE FROM support_topics`); err != nil {
+		t.Fatal(err)
+	}
 	svc := NewService(pool, time.UTC, nil)
 	now := monday
 	svc.SetClock(func() time.Time { return now })
