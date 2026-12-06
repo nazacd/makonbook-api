@@ -36,9 +36,20 @@ Write:
 
 Math as \( ... \) or \[ ... \], never with dollar signs. Plain, warm English for a student of 15 to 18.`
 
-const remixWriter = `You write new SAT practice questions for SAT MAKON, an SAT preparation school. Given one question, write a new one that tests the same skill at the same difficulty and in the same format, as the real SAT would: change the numbers, names and situation, and keep the kind of thinking it takes. For a Reading and Writing question, write a new short passage of a similar length and style. Never copy its sentences. Exactly one answer must be right: check your arithmetic and that no other choice also works. The wrong choices should be the mistakes students really make.
+const remixWriter = `You write new SAT practice questions for SAT MAKON, an SAT preparation school. Given one question, write a new one that tests the same skill in the same format, at the difficulty asked for, as the real SAT would: change the numbers, names and situation, and keep the kind of thinking it takes. For a Reading and Writing question, write a new short passage of a similar length and style. Never copy its sentences. Exactly one answer must be right: check your arithmetic and that no other choice also works. The wrong choices should be the mistakes students really make.
 
 Math as \( ... \) or \[ ... \], never with dollar signs. Give the explanation in the style of an official one: why the right answer is right, then briefly why each wrong choice is wrong.`
+
+// levelNote says how hard a remix should be against the question it comes from.
+func levelNote(level string) string {
+	switch level {
+	case LevelEasier:
+		return "Make it slightly easier than the given question: one step fewer or friendlier numbers, the same skill, still a real SAT question."
+	case LevelHarder:
+		return "Make it slightly harder than the given question: one more step or a less obvious set-up, the same skill, still within what the SAT asks."
+	}
+	return "Make it as hard as the given question."
+}
 
 const solver = `Solve this SAT question. Think it through, then give only the final answer: the letter of the right choice, or the value for a typed answer.`
 

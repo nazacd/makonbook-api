@@ -543,7 +543,7 @@ took down, and who is muted, and can undo any of it.
 The API container needs to reach `api.anthropic.com` over HTTPS (it already
 reaches the internet for Eskiz and Telegram; nothing to open).
 
-## Mako the tutor (migrations 00060 and 00061; spec 34)
+## Mako the tutor (migrations 00060 to 00062; spec 34)
 
 On with the same `ANTHROPIC_API_KEY` as moderation (`TUTOR=off` turns him
 off). Defaults, all optional in `.env`:
@@ -556,6 +556,9 @@ TUTOR_SCHOOL_LIMIT=6000               # everyone's together a day (the typed mes
 TUTOR_REMIX_LIMIT=1                   # new remixes a student may have made...
 TUTOR_REMIX_DAYS=15                   # ...in any this many days (the pool's are free)
 ```
+
+None of these limits apply to the demo student (`demo.student`), whose
+messages don't count toward the school's 6,000 either.
 
 After `migrate up`, make the guides for the whole bank ahead of time, at
 half price (it waits for Claude's batch, usually under an hour):

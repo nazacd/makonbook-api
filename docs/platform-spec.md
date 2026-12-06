@@ -1888,8 +1888,9 @@ questions). He is an AI and says so. After OnePrep's tutor in what he does; SATM
 - **Solve together**: Mako asks one small question at a time (the guide's steps), the student answers each, Mako
   checks it and goes on; "I'm not sure" gets the step's explanation, free. It ends with the student choosing the
   answer (while work is open) or with the answer (after).
-- **Remix**: a new question on the same skill, at the same difficulty, in the same format, to try at once, in place
-  of the question on the test screen; answered, it shows its key and explanation, and Mako can be asked about it
+- **Remix**: a new question on the same skill and in the same format, slightly easier, as hard or slightly harder as
+  the student chooses on a slider first (OnePrep's "Difficulty of variant"; `difficulty`, the pool keeps each
+  level apart, `tutor_remixes.level`), to try at once, in place of the question on the test screen; answered, it shows its key and explanation, and Mako can be asked about it
   too. Offered before the question is answered as well (it says nothing of this one's answer; the owner's choice,
   2026-12-06), not in a rush or a competition. Not for a question with a figure.
 
@@ -1921,6 +1922,8 @@ questions). He is an AI and says so. After OnePrep's tutor in what he does; SATM
   are short.
 - **The allowance**: what a student types (50 messages a day, `TUTOR_DAILY_LIMIT`; `429 tutor_limit`) and the
   school's together (6000 a day, `TUTOR_SCHOOL_LIMIT`; `429 tutor_busy`). Buttons, hints and kept remixes are free.
+  The demo student (`demo.student`, for the stores' reviewers and for showing Mako) has no allowance of any kind,
+  remixes included, and its messages count against nobody's (the owner's choice, 2026-12-06).
 
 ### 34.4 Conversations
 `tutor_threads` and `tutor_messages`: a student's conversations per question (or remix), kept so they can be read
