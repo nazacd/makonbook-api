@@ -18,6 +18,7 @@ import (
 	"github.com/nazacd/makonbook-api/internal/attendance"
 	"github.com/nazacd/makonbook-api/internal/auth"
 	"github.com/nazacd/makonbook-api/internal/competitions"
+	"github.com/nazacd/makonbook-api/internal/exams"
 	"github.com/nazacd/makonbook-api/internal/gamification"
 	"github.com/nazacd/makonbook-api/internal/lessons"
 	"github.com/nazacd/makonbook-api/internal/library"
@@ -190,6 +191,10 @@ func Handler(d Deps) http.Handler {
 	adminHandler := admin.NewHandler(admin.NewService(d.Pool, d.HolliHop), panel, d.TrustProxy, d.SecureCookies)
 	adminHandler.Register(mux)
 	ratingHandler.RegisterAdmin(mux, adminHandler.Require, adminHandler.RequireSuper)
+	// Mid-term and final exams (spec 35): their results become term grades.
+	examsHandler := exams.NewHandler(exams.NewService(d.Pool, practiceSvc.BankQuestions, d.Location, d.Log), authHandler.Require)
+	examsHandler.Register(mux)
+	examsHandler.RegisterAdmin(mux, adminHandler.Require, adminHandler.RequireEditor)
 	seen.RegisterAdmin(mux, adminHandler.Require)
 	competitions.NewHandler(roadmapSvc, authHandler.Require, authHandler.RequireContent, adminHandler.RequireEditor).Register(mux)
 	// The Arena (spec 32): live duels, played by an engine in this process.

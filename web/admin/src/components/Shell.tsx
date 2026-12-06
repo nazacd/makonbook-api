@@ -4,6 +4,7 @@ import {
   CalendarCheck,
   CalendarRange,
   CircleAlert,
+  ClipboardCheck,
   Flag,
   ShieldAlert,
   GraduationCap,
@@ -95,6 +96,9 @@ export function Shell() {
               </Item>
               <Item to="/rating/missed" icon={ReceiptText}>
                 Missed ratings
+              </Item>
+              <Item to="/exams" icon={ClipboardCheck}>
+                Exams
               </Item>
               <Item to="/term-grades" icon={GraduationCap}>
                 Term grades
