@@ -294,6 +294,9 @@ func picturingService(cfg config.Config, pool *pgxpool.Pool) (*practice.Service,
 // both image buckets and writes MakonBook's.
 func publishingService(cfg config.Config, pool *pgxpool.Pool) *practice.Service {
 	svc := practice.NewService(pool, uploadsClient(cfg))
+	if cfg.RendererURL != "" { // draws the bank's SVG figures as PNG
+		svc.WithPictures(&render.Browser{URL: cfg.RendererURL}, "")
+	}
 	if cfg.R2Endpoint != "" {
 		svc.WithBank(&r2.Client{Endpoint: cfg.R2Endpoint, Bucket: cfg.R2Bucket, Region: cfg.R2Region,
 			AccessKey: cfg.R2AccessKeyID, SecretKey: cfg.R2SecretAccessKey})
