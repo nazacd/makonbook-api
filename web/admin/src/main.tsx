@@ -11,6 +11,7 @@ import { RouterProvider } from "react-router/dom";
 
 import { ApiError } from "./api/client";
 import { meKey } from "./api/hooks";
+import { reloadForNewVersion, RouteError } from "./components/RouteError";
 import { Home, Shell } from "./components/Shell";
 import { AccessPage } from "./pages/Access";
 import { ActivityPage } from "./pages/Activity";
@@ -53,9 +54,15 @@ const queryClient = new QueryClient({
   },
 });
 
+// A CSS or module preload that fails after a deploy: load the new version.
+window.addEventListener("vite:preloadError", (event) => {
+  if (reloadForNewVersion()) event.preventDefault();
+});
+
 const router = createBrowserRouter([
   {
     element: <Shell />,
+    errorElement: <RouteError />,
     children: [
       { index: true, element: <Home /> },
       { path: "lessons", element: <LessonsPage /> },
