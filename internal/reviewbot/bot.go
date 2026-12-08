@@ -163,12 +163,13 @@ func (b *Bot) Tick(ctx context.Context, now time.Time) error {
 	if s.Paused || b.chatID == 0 {
 		return nil
 	}
+	// Students' reports go out at any hour; the review's questions only by day.
+	if err := b.postReport(ctx, q, s); err != nil {
+		b.log.Warn("review bot: reports", "err", err)
+	}
 	local := now.In(b.loc)
 	if local.Hour() < firstHour || local.Hour() > lastHour {
 		return nil
-	}
-	if err := b.postReport(ctx, q, s); err != nil {
-		b.log.Warn("review bot: reports", "err", err)
 	}
 	hour := time.Date(local.Year(), local.Month(), local.Day(), local.Hour(), 0, 0, 0, b.loc)
 	if s.LastPostAt.Valid && !s.LastPostAt.Time.Before(hour) {

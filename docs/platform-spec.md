@@ -439,7 +439,7 @@ section (College Board uses IRT; we can't reproduce it exactly).
   `technical` ones) to the teachers' Telegram group: a picture of the question as students see it (none for a
   question it can't draw), then every open report of it (the reason and the text, no names; five quoted, the
   rest counted) under **Genuine issue** and **Not an issue**. The longest waiting first, one every 30 seconds
-  from 08:00 to 23:00 (Tashkent) while fewer than `review_bot.report_max_open` (10) are open, never two posts of
+  at any hour (the review's questions keep to the day) while fewer than `review_bot.report_max_open` (10) are open, never two posts of
   one question at once; reports that come in meanwhile wait for the next post. Votes as in 9.4: one per
   Telegram account, changeable until the decision, totals hidden. At `report_approvals` (3) genuine votes the
   post goes to **the AI**: Claude (`claude-opus-5-5` unless `REPORT_FIX_MODEL` says another; adaptive thinking,
