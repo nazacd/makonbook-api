@@ -223,20 +223,27 @@ func (s *Service) publishImage(ctx context.Context, q *practicedb.Queries, key s
 	if err != nil {
 		return PackageImage{}, fmt.Errorf("image %s: %w", key, err)
 	}
-	cfg, format, err := image.DecodeConfig(bytes.NewReader(obj.Body))
+	body := obj.Body
+	cfg, format, err := image.DecodeConfig(bytes.NewReader(body))
+	if err != nil && isSVG(body) {
+		if body, err = s.svgToPNG(ctx, body); err != nil {
+			return PackageImage{}, fmt.Errorf("image %s: %w", key, err)
+		}
+		cfg, format, err = image.DecodeConfig(bytes.NewReader(body))
+	}
 	t, ok := imageTypes[format]
 	if err != nil || !ok {
 		return PackageImage{}, fmt.Errorf("image %s: not a PNG, JPEG, GIF or WebP image", key)
 	}
-	sum := sha256.Sum256(obj.Body)
+	sum := sha256.Sum256(body)
 	file := hex.EncodeToString(sum[:20]) + "." + t.ext
-	img := PackageImage{File: file, Bytes: int32(len(obj.Body)), Width: int32(cfg.Width), Height: int32(cfg.Height)} //nolint:gosec // ≤ 15 MB, small sides
+	img := PackageImage{File: file, Bytes: int32(len(body)), Width: int32(cfg.Width), Height: int32(cfg.Height)} //nolint:gosec // ≤ 15 MB, small sides
 	have, err := q.PublishedImages(ctx, []string{file})
 	if err != nil {
 		return PackageImage{}, err
 	}
 	if len(have) == 0 {
-		if err := s.uploads.Put(ctx, ImagePrefix+file, obj.Body, t.contentType); err != nil {
+		if err := s.uploads.Put(ctx, ImagePrefix+file, body, t.contentType); err != nil {
 			return PackageImage{}, fmt.Errorf("image %s: %w", key, err)
 		}
 		err = q.InsertPublishedImage(ctx, practicedb.InsertPublishedImageParams{
