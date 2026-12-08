@@ -127,6 +127,10 @@ type Config struct {
 	ModerationModel      string
 	ModerationDailyLimit int
 
+	// ReportFixModel fixes the question reports the teachers' group finds
+	// genuine (spec 9.6), with ANTHROPIC_API_KEY; empty is claude-opus-5-5.
+	ReportFixModel string
+
 	// Mako the tutor (spec 34), on with ANTHROPIC_API_KEY unless TUTOR=off:
 	// TutorEasyModel answers easy and medium questions (default
 	// claude-haiku-5-5), TutorHardModel hard ones (default claude-sonnet-5-5).
@@ -275,6 +279,10 @@ func Load(getenv func(string) string) (Config, error) {
 	cfg.ModerationModel = strings.TrimSpace(getenv("MODERATION_MODEL"))
 	if cfg.ModerationModel != "" && !strings.HasPrefix(cfg.ModerationModel, "claude-") {
 		errs = append(errs, errors.New("MODERATION_MODEL: want a Claude model id, e.g. claude-haiku-5-5"))
+	}
+	cfg.ReportFixModel = strings.TrimSpace(getenv("REPORT_FIX_MODEL"))
+	if cfg.ReportFixModel != "" && !strings.HasPrefix(cfg.ReportFixModel, "claude-") {
+		errs = append(errs, errors.New("REPORT_FIX_MODEL: want a Claude model id, e.g. claude-opus-5-5"))
 	}
 	cfg.ModerationDailyLimit = 20000
 	if v := strings.TrimSpace(getenv("MODERATION_DAILY_LIMIT")); v != "" {

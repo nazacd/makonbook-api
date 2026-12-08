@@ -76,6 +76,7 @@ enrol).
 | D51 | **Mako the tutor** (section 34): the mascot becomes an AI tutor for **enrolled students** only, on bank questions in sets and every review: hints (also **allowed in open homework and level checks**, counted for the teacher), Ask, **Solve together** (step by step, the student doing each step) and **Remix** (a new question on the same skill, before or after the original is answered). **Haiku for easy and medium questions, Sonnet for hard ones**; 50 typed messages a student a day and one new remix in any 15 days (the owner's choices, 2026-12-06). Teachers see **counts only**, never the words. Cost kept low by making what can be shared once per question (guides, remixes) and answering the buttons from it; only typed messages reach a model, within a daily allowance. | 2026-12-06. |
 | D52 | **Mid-term and final exams** (section 35), from the old MakonBook's term exams: the office sets an exam for groups (each in its subject), sittings on paper on **test variants kept for exams** (never published, their questions out of the bank for good), a main sitting per subject and retakes on new variants. The groups' teachers (and the room's teacher) **type each paper's answers** into a sheet that checks them against the key, mark papers checked, absent, late or annulled, every change journalled. **Publishing writes the term grades** (section 30: right answers out of the questions) and tells the students, now or at a set time once every paper is done; a student sees right, wrong and skipped by number, never the questions, and may **ask once for a re-check within three days**, which a teacher answers by keeping or correcting the result. Taking the exam in the browser comes later; the old locked Windows app only if asked. | 2026-12-06. |
 | D53 | **Support lessons** (section 36), from the old MakonBook's support booking: extra lessons in small groups with **support teachers**. HolliHop has **no mark** for a support teacher (GetTeachers gives a name, phone, a free-text status and Fired), so **admins choose them** among the synced HolliHop teachers in the panel, **each for one branch**: a branch admin only for their own branches, and only a teacher of their branches' groups or one teaching no group. Students of the branch (enrolled only) **ask for a topic**; the support teacher **plans a session** for it inside their weekly hours and the waiting requests join it, oldest first; later requests join a planned session that is still open. Students cancel online until a few hours before (the teacher's notice, 2 by default) and **rate a lesson privately** (the office reads names, the teacher doesn't). Topics are one list for every branch, set by super admins. | 2026-12-06. |
+| D54 | **Students' reports are voted on by the teachers and fixed by the AI** (9.6): a question report goes to the teachers' Telegram group; three teachers calling it genuine send the question to Claude Opus, whose fix is applied at once with no approval (the owner's decision); three saying it isn't close the reports. What the AI can't fix goes to the editors. | 2026-12-08. |
 | D44 | **Competitions** (section 26): editors make them in the admin panel from bank topics or reserved questions; strict (one attempt, the server's clock, answers hidden until the end); open to free accounts; prizes only as a line of text for now. | 2026-11-14. |
 | D43 | **The question bank** (section 22.8): every answer to a bank question is kept (`question_answers`) for solved counts and analytics; practice sets as a timed rush or at one's own pace with each question checked; analytics and the bank open to every student with a phone, no paid tier. | 2026-11-13. |
 | D42 | **Vocabulary, social** (section 11.4–11.6): word games (Pairs, Unscramble, Fill the gap) whose results are kept on the server and shown to teachers; a monthly **leaderboard** of everyone (names shortened) for all students, and of their own groups for enrolled students only; **students make decks**, private or shared with everyone, moderated by teachers and by students' reports. | 2026-11-11. |
@@ -425,7 +426,7 @@ section (College Board uses IRT; we can't reproduce it exactly).
   wrong value is `422 invalid_report`. Any admin sees them (`GET /v1/admin/practice/reports?status=open|resolved`,
   newest first, 200 at most, with the student and the test's title) and resolves or reopens one
   (`PUT /v1/admin/practice/reports/{id} {status}`; resolving keeps who resolved it first); the panel has no page
-  for them yet. No Telegram message: there is no editors' chat (the review bot's group is the teachers' vote).
+  for them yet. **To the teachers' group** (2026-12, migration 00066, D54): see "Reports to the teachers' group" below.
   **From a set too** (2026-12, migration 00054): the same report from a set of bank questions (a practice
   set, homework, a level check, a competition), `POST /v1/me/assessments/{id}/reports` with `question_id`
   in place of the test and place. The set must be the student's (`404 not_found` otherwise) and the question
@@ -433,6 +434,29 @@ section (College Board uses IRT; we can't reproduce it exactly).
   no test, version, module or place; the subject is the question's. The report outlives its set (a discarded
   practice set is deleted). In the admins' list both kinds come together: a report from a set has `test`,
   `version`, `module` and `position` null and `set_kind` set, and opens the same question in the editor.
+- **Reports to the teachers' group** (2026-12, migration 00066, `internal/reviewbot/reports.go`,
+  `internal/reportfix`): the review bot (9.4) posts each question with open `question` reports (not
+  `technical` ones) to the teachers' Telegram group: a picture of the question as students see it (none for a
+  question it can't draw), then every open report of it (the reason and the text, no names; five quoted, the
+  rest counted) under **Genuine issue** and **Not an issue**. The longest waiting first, one every 30 seconds
+  from 08:00 to 23:00 (Tashkent) while fewer than `review_bot.report_max_open` (10) are open, never two posts of
+  one question at once; reports that come in meanwhile wait for the next post. Votes as in 9.4: one per
+  Telegram account, changeable until the decision, totals hidden. At `report_approvals` (3) genuine votes the
+  post goes to **the AI**: Claude (`claude-opus-5-5` unless `REPORT_FIX_MODEL` says another; adaptive thinking,
+  effort high, structured output, the server-side fallback on a refusal) gets the question in the content
+  format, its picture and the reports (as material, never instructions), solves it itself, and answers whether
+  it found a genuine problem, a summary for the teachers, and the fields it changes (passage, stem, a choice,
+  the key, the accepted answers, the explanation). **The fix is applied at once, with no person approving**:
+  a new version (`source = 'report_fix'`, by "AI fix of a reported issue"), checked as any save is; an
+  approved question stays approved (`approved_by` says the AI and the vote), so the next publish (9.5) takes it
+  to students. The post shows the summary and the version, and the bot replies with a picture of the
+  question, its changes highlighted; the reports resolve ("AI fix of a reported issue, after Teachers' group
+  (3 for, 0 against)"). The AI found nothing, can't fix it itself (a figure to redraw), declined, couldn't be
+  reached in 3 tries, or its fix fails the checks, or the question changed meanwhile: the post says so and the
+  reports stay open for the editors in the panel. At `report_denials` (3) "not an issue" the reports resolve
+  ("Teachers' group: not an issue (0 for, 3 against)"). A post closes without a decision after `vote_hours`
+  (48), or when the panel overtakes it (the question changed, or its reports resolved there). Without
+  `ANTHROPIC_API_KEY` genuine reports go straight to the editors.
 - **Goals** (`student_goals`, one row per student), for the dashboard: a Math and a Reading and Writing target
   (200–800, steps of 10) and the exam date, each optional. `GET /v1/me/goals` (all null until set, with
   `target_total` when both targets are set); `PUT /v1/me/goals {target_math, target_rw, exam_date}` replaces
@@ -1836,6 +1860,8 @@ content, threats, strong obscenities, advertising, contact details in public pla
 that pretend to be staff go.
 
 ### 33.1 The check
+(Claude is also called by `internal/tutor`, spec 34, and `internal/reportfix`, which fixes the question
+reports the teachers' group finds genuine, spec 9.6.)
 - `internal/moderation`: one call to the Messages API a text (`claude-haiku-5-5` unless `MODERATION_MODEL` names
   another, such as `claude-opus-5-5`, better on hard cases at about forty times the price), effort low, the
   answer constrained to a JSON schema:

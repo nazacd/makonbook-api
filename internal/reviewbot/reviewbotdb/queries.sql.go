@@ -47,6 +47,20 @@ func (q *Queries) AskReason(ctx context.Context, arg AskReasonParams) error {
 	return err
 }
 
+const attachReports = `-- name: AttachReports :exec
+UPDATE practice_reports SET group_post_id = $1 WHERE id = ANY($2::uuid[])
+`
+
+type AttachReportsParams struct {
+	PostID pgtype.Int8
+	Ids    []pgtype.UUID
+}
+
+func (q *Queries) AttachReports(ctx context.Context, arg AttachReportsParams) error {
+	_, err := q.db.Exec(ctx, attachReports, arg.PostID, arg.Ids)
+	return err
+}
+
 const candidates = `-- name: Candidates :many
 SELECT q.id, q.version, r.code AS test, r.qid
 FROM questions q
@@ -62,7 +76,7 @@ WHERE q.status = 'review'
   AND q.ai_risk IN ('red', 'yellow')
   AND jsonb_typeof(r.record -> 'fix') = 'object'
   AND NOT EXISTS (SELECT 1 FROM question_versions v WHERE v.question_id = q.id AND v.source = 'editor')
-  AND NOT EXISTS (SELECT 1 FROM group_posts p WHERE p.question_id = q.id)
+  AND NOT EXISTS (SELECT 1 FROM group_posts p WHERE p.question_id = q.id AND (p.kind = 'review' OR p.status = 'open'))
 ORDER BY length(r.code), r.code, r.qid
 LIMIT $1
 `
@@ -103,6 +117,17 @@ func (q *Queries) Candidates(ctx context.Context, lim int32) ([]CandidatesRow, e
 	return items, nil
 }
 
+const countFixTry = `-- name: CountFixTry :one
+UPDATE group_posts SET fix_tries = fix_tries + 1 WHERE id = $1 RETURNING fix_tries
+`
+
+func (q *Queries) CountFixTry(ctx context.Context, id int64) (int16, error) {
+	row := q.db.QueryRow(ctx, countFixTry, id)
+	var fix_tries int16
+	err := row.Scan(&fix_tries)
+	return fix_tries, err
+}
+
 const decide = `-- name: Decide :execrows
 UPDATE group_posts SET status = $1, decided_at = now() WHERE id = $2 AND status = 'open'
 `
@@ -130,7 +155,7 @@ func (q *Queries) DropReasonRequest(ctx context.Context, userID int64) error {
 }
 
 const expiredPosts = `-- name: ExpiredPosts :many
-SELECT id, question_id, version, test_code, qid, risk, caption, chat_id, photo_ids, vote_id, status, approvals, denials, posted_at, decided_at, picture_version, outcome, outcome_shown FROM group_posts WHERE status = 'open' AND posted_at < $1 ORDER BY id
+SELECT id, question_id, version, test_code, qid, risk, caption, chat_id, photo_ids, vote_id, status, approvals, denials, posted_at, decided_at, picture_version, outcome, outcome_shown, kind, fix_tries, fix_summary FROM group_posts WHERE status = 'open' AND posted_at < $1 ORDER BY id
 `
 
 // Open posts that got too few votes to decide before the time given (now
@@ -163,6 +188,73 @@ func (q *Queries) ExpiredPosts(ctx context.Context, before pgtype.Timestamptz) (
 			&i.PictureVersion,
 			&i.Outcome,
 			&i.OutcomeShown,
+			&i.Kind,
+			&i.FixTries,
+			&i.FixSummary,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const finishFix = `-- name: FinishFix :execrows
+UPDATE group_posts SET status = $1, fix_summary = $2 WHERE id = $3 AND status = 'fixing'
+`
+
+type FinishFixParams struct {
+	Status     string
+	FixSummary pgtype.Text
+	ID         int64
+}
+
+func (q *Queries) FinishFix(ctx context.Context, arg FinishFixParams) (int64, error) {
+	result, err := q.db.Exec(ctx, finishFix, arg.Status, arg.FixSummary, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const fixingPosts = `-- name: FixingPosts :many
+SELECT id, question_id, version, test_code, qid, risk, caption, chat_id, photo_ids, vote_id, status, approvals, denials, posted_at, decided_at, picture_version, outcome, outcome_shown, kind, fix_tries, fix_summary FROM group_posts WHERE status = 'fixing' ORDER BY id
+`
+
+func (q *Queries) FixingPosts(ctx context.Context) ([]GroupPost, error) {
+	rows, err := q.db.Query(ctx, fixingPosts)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []GroupPost
+	for rows.Next() {
+		var i GroupPost
+		if err := rows.Scan(
+			&i.ID,
+			&i.QuestionID,
+			&i.Version,
+			&i.TestCode,
+			&i.Qid,
+			&i.Risk,
+			&i.Caption,
+			&i.ChatID,
+			&i.PhotoIds,
+			&i.VoteID,
+			&i.Status,
+			&i.Approvals,
+			&i.Denials,
+			&i.PostedAt,
+			&i.DecidedAt,
+			&i.PictureVersion,
+			&i.Outcome,
+			&i.OutcomeShown,
+			&i.Kind,
+			&i.FixTries,
+			&i.FixSummary,
 		); err != nil {
 			return nil, err
 		}
@@ -211,6 +303,39 @@ func (q *Queries) InsertPost(ctx context.Context, arg InsertPostParams) (int64, 
 	return id, err
 }
 
+const insertReportPost = `-- name: InsertReportPost :one
+INSERT INTO group_posts (kind, question_id, version, test_code, qid, risk, caption, chat_id, photo_ids, vote_id, picture_version)
+VALUES ('report', $1, $2, $3, '', '', $4, $5, $6, $7, $8)
+RETURNING id
+`
+
+type InsertReportPostParams struct {
+	QuestionID     pgtype.UUID
+	Version        int32
+	TestCode       string
+	Caption        string
+	ChatID         int64
+	PhotoIds       []int64
+	VoteID         int64
+	PictureVersion string
+}
+
+func (q *Queries) InsertReportPost(ctx context.Context, arg InsertReportPostParams) (int64, error) {
+	row := q.db.QueryRow(ctx, insertReportPost,
+		arg.QuestionID,
+		arg.Version,
+		arg.TestCode,
+		arg.Caption,
+		arg.ChatID,
+		arg.PhotoIds,
+		arg.VoteID,
+		arg.PictureVersion,
+	)
+	var id int64
+	err := row.Scan(&id)
+	return id, err
+}
+
 const markHourlyPost = `-- name: MarkHourlyPost :exec
 UPDATE review_bot SET last_post_at = $1
 `
@@ -221,7 +346,7 @@ func (q *Queries) MarkHourlyPost(ctx context.Context, at pgtype.Timestamptz) err
 }
 
 const openCount = `-- name: OpenCount :one
-SELECT count(*)::int FROM group_posts WHERE status = 'open'
+SELECT count(*)::int FROM group_posts WHERE status = 'open' AND kind = 'review'
 `
 
 func (q *Queries) OpenCount(ctx context.Context) (int32, error) {
@@ -231,15 +356,33 @@ func (q *Queries) OpenCount(ctx context.Context) (int32, error) {
 	return column_1, err
 }
 
-const overtakenPosts = `-- name: OvertakenPosts :many
-SELECT p.id, p.question_id, p.version, p.test_code, p.qid, p.risk, p.caption, p.chat_id, p.photo_ids, p.vote_id, p.status, p.approvals, p.denials, p.posted_at, p.decided_at, p.picture_version, p.outcome, p.outcome_shown
-FROM group_posts p
-JOIN questions q ON q.id = p.question_id
-WHERE p.status = 'open' AND (q.status = 'approved' OR q.version <> p.version)
+const openReportCount = `-- name: OpenReportCount :one
+
+SELECT count(*)::int FROM group_posts WHERE status = 'open' AND kind = 'report'
 `
 
-// Open posts whose question changed in the panel meanwhile: approved, or a
-// new version.
+// Students' reports (spec 9.6).
+func (q *Queries) OpenReportCount(ctx context.Context) (int32, error) {
+	row := q.db.QueryRow(ctx, openReportCount)
+	var column_1 int32
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
+const overtakenPosts = `-- name: OvertakenPosts :many
+SELECT p.id, p.question_id, p.version, p.test_code, p.qid, p.risk, p.caption, p.chat_id, p.photo_ids, p.vote_id, p.status, p.approvals, p.denials, p.posted_at, p.decided_at, p.picture_version, p.outcome, p.outcome_shown, p.kind, p.fix_tries, p.fix_summary
+FROM group_posts p
+JOIN questions q ON q.id = p.question_id
+WHERE p.status = 'open' AND (
+    q.version <> p.version
+    OR (p.kind = 'review' AND q.status = 'approved')
+    OR (p.kind = 'report' AND NOT EXISTS (
+        SELECT 1 FROM practice_reports r WHERE r.group_post_id = p.id AND r.status = 'open')))
+`
+
+// Open posts the admin panel overtook: a review's question approved, or any
+// post's question at a new version, or a report post whose reports were all
+// resolved in the panel.
 func (q *Queries) OvertakenPosts(ctx context.Context) ([]GroupPost, error) {
 	rows, err := q.db.Query(ctx, overtakenPosts)
 	if err != nil {
@@ -268,6 +411,9 @@ func (q *Queries) OvertakenPosts(ctx context.Context) ([]GroupPost, error) {
 			&i.PictureVersion,
 			&i.Outcome,
 			&i.OutcomeShown,
+			&i.Kind,
+			&i.FixTries,
+			&i.FixSummary,
 		); err != nil {
 			return nil, err
 		}
@@ -291,7 +437,7 @@ func (q *Queries) PendingReason(ctx context.Context, userID int64) (int64, error
 }
 
 const post = `-- name: Post :one
-SELECT id, question_id, version, test_code, qid, risk, caption, chat_id, photo_ids, vote_id, status, approvals, denials, posted_at, decided_at, picture_version, outcome, outcome_shown FROM group_posts WHERE id = $1
+SELECT id, question_id, version, test_code, qid, risk, caption, chat_id, photo_ids, vote_id, status, approvals, denials, posted_at, decided_at, picture_version, outcome, outcome_shown, kind, fix_tries, fix_summary FROM group_posts WHERE id = $1
 `
 
 func (q *Queries) Post(ctx context.Context, id int64) (GroupPost, error) {
@@ -316,8 +462,101 @@ func (q *Queries) Post(ctx context.Context, id int64) (GroupPost, error) {
 		&i.PictureVersion,
 		&i.Outcome,
 		&i.OutcomeShown,
+		&i.Kind,
+		&i.FixTries,
+		&i.FixSummary,
 	)
 	return i, err
+}
+
+const postReports = `-- name: PostReports :many
+SELECT id, reason, text FROM practice_reports WHERE group_post_id = $1 ORDER BY created_at, id
+`
+
+type PostReportsRow struct {
+	ID     pgtype.UUID
+	Reason pgtype.Text
+	Text   string
+}
+
+// The reports a post carried, oldest first.
+func (q *Queries) PostReports(ctx context.Context, postID pgtype.Int8) ([]PostReportsRow, error) {
+	rows, err := q.db.Query(ctx, postReports, postID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []PostReportsRow
+	for rows.Next() {
+		var i PostReportsRow
+		if err := rows.Scan(&i.ID, &i.Reason, &i.Text); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const reportCandidates = `-- name: ReportCandidates :many
+SELECT DISTINCT ON (r.question_id) r.question_id, q.version, coalesce(r.test, '')::text AS test, r.created_at
+FROM practice_reports r
+JOIN questions q ON q.id = r.question_id
+WHERE r.status = 'open' AND r.kind = 'question' AND r.group_post_id IS NULL
+  AND NOT EXISTS (SELECT 1 FROM group_posts p WHERE p.question_id = r.question_id AND p.status IN ('open', 'fixing'))
+ORDER BY r.question_id, r.created_at
+`
+
+type ReportCandidatesRow struct {
+	QuestionID pgtype.UUID
+	Version    int32
+	Test       string
+	CreatedAt  pgtype.Timestamptz
+}
+
+// Questions with open question reports that haven't been to the group, the
+// longest waiting first, with no open post of their own. Each comes with its
+// oldest waiting report's test (empty for a set's).
+func (q *Queries) ReportCandidates(ctx context.Context) ([]ReportCandidatesRow, error) {
+	rows, err := q.db.Query(ctx, reportCandidates)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ReportCandidatesRow
+	for rows.Next() {
+		var i ReportCandidatesRow
+		if err := rows.Scan(
+			&i.QuestionID,
+			&i.Version,
+			&i.Test,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const resolvePostReports = `-- name: ResolvePostReports :exec
+UPDATE practice_reports SET status = 'resolved', resolved_at = now(), resolved_by = $1
+WHERE group_post_id = $2 AND status = 'open'
+`
+
+type ResolvePostReportsParams struct {
+	ResolvedBy pgtype.Text
+	PostID     pgtype.Int8
+}
+
+func (q *Queries) ResolvePostReports(ctx context.Context, arg ResolvePostReportsParams) error {
+	_, err := q.db.Exec(ctx, resolvePostReports, arg.ResolvedBy, arg.PostID)
+	return err
 }
 
 const saveOffset = `-- name: SaveOffset :exec
@@ -361,7 +600,7 @@ func (q *Queries) SetPictureVersion(ctx context.Context, arg SetPictureVersionPa
 
 const settings = `-- name: Settings :one
 
-SELECT id, paused, red_approvals, red_denials, yellow_approvals, yellow_denials, max_open, update_offset, last_post_at, vote_hours FROM review_bot
+SELECT id, paused, red_approvals, red_denials, yellow_approvals, yellow_denials, max_open, update_offset, last_post_at, vote_hours, report_approvals, report_denials, report_max_open FROM review_bot
 `
 
 // The teachers' Telegram group review (spec 9.4).
@@ -379,12 +618,15 @@ func (q *Queries) Settings(ctx context.Context) (ReviewBot, error) {
 		&i.UpdateOffset,
 		&i.LastPostAt,
 		&i.VoteHours,
+		&i.ReportApprovals,
+		&i.ReportDenials,
+		&i.ReportMaxOpen,
 	)
 	return i, err
 }
 
 const stalePictures = `-- name: StalePictures :many
-SELECT id, question_id, version, test_code, qid, risk, caption, chat_id, photo_ids, vote_id, status, approvals, denials, posted_at, decided_at, picture_version, outcome, outcome_shown FROM group_posts WHERE status = 'open' AND picture_version <> $1 ORDER BY id
+SELECT id, question_id, version, test_code, qid, risk, caption, chat_id, photo_ids, vote_id, status, approvals, denials, posted_at, decided_at, picture_version, outcome, outcome_shown, kind, fix_tries, fix_summary FROM group_posts WHERE status = 'open' AND picture_version <> $1 ORDER BY id
 `
 
 // Open posts drawn with another version of the picture page.
@@ -416,6 +658,9 @@ func (q *Queries) StalePictures(ctx context.Context, pictureVersion string) ([]G
 			&i.PictureVersion,
 			&i.Outcome,
 			&i.OutcomeShown,
+			&i.Kind,
+			&i.FixTries,
+			&i.FixSummary,
 		); err != nil {
 			return nil, err
 		}
@@ -425,6 +670,19 @@ func (q *Queries) StalePictures(ctx context.Context, pictureVersion string) ([]G
 		return nil, err
 	}
 	return items, nil
+}
+
+const startFixing = `-- name: StartFixing :execrows
+UPDATE group_posts SET status = 'fixing', decided_at = now() WHERE id = $1 AND status = 'open'
+`
+
+// The group said genuine: the post waits for the AI's fix.
+func (q *Queries) StartFixing(ctx context.Context, id int64) (int64, error) {
+	result, err := q.db.Exec(ctx, startFixing, id)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const tally = `-- name: Tally :one
@@ -448,7 +706,7 @@ func (q *Queries) Tally(ctx context.Context, id int64) (TallyRow, error) {
 }
 
 const unshownOutcomes = `-- name: UnshownOutcomes :many
-SELECT id, question_id, version, test_code, qid, risk, caption, chat_id, photo_ids, vote_id, status, approvals, denials, posted_at, decided_at, picture_version, outcome, outcome_shown FROM group_posts WHERE status <> 'open' AND NOT outcome_shown AND outcome IS NOT NULL ORDER BY id LIMIT 10
+SELECT id, question_id, version, test_code, qid, risk, caption, chat_id, photo_ids, vote_id, status, approvals, denials, posted_at, decided_at, picture_version, outcome, outcome_shown, kind, fix_tries, fix_summary FROM group_posts WHERE status <> 'open' AND NOT outcome_shown AND outcome IS NOT NULL ORDER BY id LIMIT 10
 `
 
 // Decided posts whose last edit Telegram refused, a few at a time.
@@ -480,6 +738,9 @@ func (q *Queries) UnshownOutcomes(ctx context.Context) ([]GroupPost, error) {
 			&i.PictureVersion,
 			&i.Outcome,
 			&i.OutcomeShown,
+			&i.Kind,
+			&i.FixTries,
+			&i.FixSummary,
 		); err != nil {
 			return nil, err
 		}
@@ -528,4 +789,37 @@ func (q *Queries) Vote(ctx context.Context, arg VoteParams) error {
 		arg.Approve,
 	)
 	return err
+}
+
+const waitingReports = `-- name: WaitingReports :many
+SELECT id, reason, text FROM practice_reports
+WHERE question_id = $1 AND status = 'open' AND kind = 'question' AND group_post_id IS NULL
+ORDER BY created_at, id
+`
+
+type WaitingReportsRow struct {
+	ID     pgtype.UUID
+	Reason pgtype.Text
+	Text   string
+}
+
+// The open question reports of a question not yet posted, oldest first.
+func (q *Queries) WaitingReports(ctx context.Context, questionID pgtype.UUID) ([]WaitingReportsRow, error) {
+	rows, err := q.db.Query(ctx, waitingReports, questionID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []WaitingReportsRow
+	for rows.Next() {
+		var i WaitingReportsRow
+		if err := rows.Scan(&i.ID, &i.Reason, &i.Text); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }

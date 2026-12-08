@@ -519,6 +519,9 @@ type GroupPost struct {
 	PictureVersion string
 	Outcome        pgtype.Text
 	OutcomeShown   bool
+	Kind           string
+	FixTries       int16
+	FixSummary     pgtype.Text
 }
 
 type GroupReasonRequest struct {
@@ -777,6 +780,7 @@ type PracticeReport struct {
 	ResolvedBy      pgtype.Text
 	SetKind         pgtype.Text
 	AssessmentID    pgtype.UUID
+	GroupPostID     pgtype.Int8
 }
 
 type PracticeTest struct {
@@ -955,6 +959,9 @@ type ReviewBot struct {
 	UpdateOffset    int64
 	LastPostAt      pgtype.Timestamptz
 	VoteHours       int16
+	ReportApprovals int16
+	ReportDenials   int16
+	ReportMaxOpen   int16
 }
 
 type RoadmapAssessment struct {

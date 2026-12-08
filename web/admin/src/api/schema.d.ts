@@ -8286,10 +8286,10 @@ export interface components {
             versions: {
                 version: number;
                 /**
-                 * @description ai_fix: the fix the AI review proposed, applied to a question it approved; group: a fix the review group approved; draft: a question added with `makonbook practice add`, written outside the AI review
+                 * @description ai_fix: the fix the AI review proposed, applied to a question it approved; group: a fix the review group approved; draft: a question added with `makonbook practice add`, written outside the AI review; report_fix: the AI's fix of a student's report that the teachers' group found genuine (spec 9.6)
                  * @enum {string}
                  */
-                source: "import" | "ai_fix" | "group" | "editor" | "draft";
+                source: "import" | "ai_fix" | "group" | "editor" | "draft" | "report_fix";
                 created_by: string | null;
                 /** Format: date-time */
                 created_at: string;

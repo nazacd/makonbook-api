@@ -135,6 +135,7 @@ func (b *Bot) Updates(ctx context.Context, offset int64, wait time.Duration) ([]
 type Photo struct {
 	PNG     []byte
 	Caption string
+	ReplyTo int64 // a single photo: the message it answers (0: none)
 }
 
 // SendPhotos posts pictures to a chat: one as a photo, several as an album.
@@ -146,6 +147,10 @@ func (b *Bot) SendPhotos(ctx context.Context, chatID int64, photos []Photo) ([]M
 	method := "sendPhoto"
 	if len(photos) == 1 {
 		_ = w.WriteField("caption", photos[0].Caption)
+		if photos[0].ReplyTo != 0 {
+			reply, _ := json.Marshal(map[string]any{"message_id": photos[0].ReplyTo, "allow_sending_without_reply": true})
+			_ = w.WriteField("reply_parameters", string(reply))
+		}
 		if err := attach(w, "photo", photos[0].PNG); err != nil {
 			return nil, err
 		}

@@ -6,6 +6,7 @@ import (
 
 	"github.com/nazacd/makonbook-api/internal/platform/config"
 	"github.com/nazacd/makonbook-api/internal/platform/telegram"
+	"github.com/nazacd/makonbook-api/internal/reportfix"
 	"github.com/nazacd/makonbook-api/internal/reviewbot"
 )
 
@@ -26,5 +27,12 @@ func reviewBot(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 		return err
 	}
 	bot := reviewbot.New(pool, telegram.New(cfg.TelegramReviewToken), svc, cfg.TelegramReviewChatID, cfg.Location, log)
+	if cfg.AnthropicAPIKey != "" {
+		fixer := reportfix.NewClaude(cfg.AnthropicAPIKey, cfg.ReportFixModel)
+		bot.WithFixer(fixer)
+		log.Info("report fixes on", "model", fixer.Model())
+	} else {
+		log.Warn("ANTHROPIC_API_KEY not set: reports the group finds genuine go to the editors")
+	}
 	return bot.Run(ctx)
 }
