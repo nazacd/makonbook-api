@@ -3,6 +3,7 @@
    since the drawing browser has none of its own. */
 
 :root {
+  --brand: #3e008e; /* SATMAKON purple, the shield and the name */
   --accent: #8b5cf6;
   --accent-soft: #f5f3ff;
   --mark: #e9d5ff;
@@ -21,8 +22,7 @@ header {
   display: flex; align-items: center; justify-content: space-between; gap: 24px;
   height: 76px; padding: 0 40px; border-bottom: 1px solid var(--line);
 }
-.brand { display: flex; align-items: center; gap: 12px; font-size: 24px; font-weight: 700; letter-spacing: -0.01em; }
-.brand img { width: 40px; height: 40px; border-radius: 9px; }
+.brand { display: flex; align-items: center; gap: 12px; color: var(--brand); font-size: 24px; font-weight: 800; letter-spacing: -0.03em; }
 .where { display: flex; align-items: center; gap: 14px; font-size: 17px; color: var(--muted); }
 .label { padding: 6px 14px; border-radius: 999px; font-size: 15px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; }
 .label.original { background: #f3f4f6; color: #374151; }
