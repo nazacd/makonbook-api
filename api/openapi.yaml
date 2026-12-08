@@ -10483,7 +10483,7 @@ components:
                 required: [version, source, created_by, created_at, content]
                 properties:
                   version: { type: integer }
-                  source: { type: string, enum: [import, ai_fix, group, editor, draft], description: "ai_fix: the fix the AI review proposed, applied to a question it approved; group: a fix the review group approved; draft: a question added with `makonbook practice add`, written outside the AI review" }
+                  source: { type: string, enum: [import, ai_fix, group, editor, draft, report_fix], description: "ai_fix: the fix the AI review proposed, applied to a question it approved; group: a fix the review group approved; draft: a question added with `makonbook practice add`, written outside the AI review; report_fix: the AI's fix of a student's report that the teachers' group found genuine (spec 9.6)" }
                   created_by: { type: [string, "null"] }
                   created_at: { type: string, format: date-time }
                   content: { type: object }

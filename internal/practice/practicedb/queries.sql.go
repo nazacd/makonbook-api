@@ -12,7 +12,7 @@ import (
 )
 
 const adminReport = `-- name: AdminReport :one
-SELECT r.id, r.student_client_id, r.test, r.version, r.subject, r.module, r.position, r.question_id, r.kind, r.reason, r.text, r.status, r.created_at, r.resolved_at, r.resolved_by, r.set_kind, r.assessment_id, s.first_name, s.last_name, coalesce(t.title, '')::text AS test_title
+SELECT r.id, r.student_client_id, r.test, r.version, r.subject, r.module, r.position, r.question_id, r.kind, r.reason, r.text, r.status, r.created_at, r.resolved_at, r.resolved_by, r.set_kind, r.assessment_id, r.group_post_id, s.first_name, s.last_name, coalesce(t.title, '')::text AS test_title
 FROM practice_reports r
 JOIN students s ON s.client_id = r.student_client_id
 LEFT JOIN practice_tests t ON t.code = r.test
@@ -37,6 +37,7 @@ type AdminReportRow struct {
 	ResolvedBy      pgtype.Text
 	SetKind         pgtype.Text
 	AssessmentID    pgtype.UUID
+	GroupPostID     pgtype.Int8
 	FirstName       string
 	LastName        string
 	TestTitle       string
@@ -63,6 +64,7 @@ func (q *Queries) AdminReport(ctx context.Context, id pgtype.UUID) (AdminReportR
 		&i.ResolvedBy,
 		&i.SetKind,
 		&i.AssessmentID,
+		&i.GroupPostID,
 		&i.FirstName,
 		&i.LastName,
 		&i.TestTitle,
@@ -71,7 +73,7 @@ func (q *Queries) AdminReport(ctx context.Context, id pgtype.UUID) (AdminReportR
 }
 
 const adminReports = `-- name: AdminReports :many
-SELECT r.id, r.student_client_id, r.test, r.version, r.subject, r.module, r.position, r.question_id, r.kind, r.reason, r.text, r.status, r.created_at, r.resolved_at, r.resolved_by, r.set_kind, r.assessment_id, s.first_name, s.last_name, coalesce(t.title, '')::text AS test_title
+SELECT r.id, r.student_client_id, r.test, r.version, r.subject, r.module, r.position, r.question_id, r.kind, r.reason, r.text, r.status, r.created_at, r.resolved_at, r.resolved_by, r.set_kind, r.assessment_id, r.group_post_id, s.first_name, s.last_name, coalesce(t.title, '')::text AS test_title
 FROM practice_reports r
 JOIN students s ON s.client_id = r.student_client_id
 LEFT JOIN practice_tests t ON t.code = r.test
@@ -98,6 +100,7 @@ type AdminReportsRow struct {
 	ResolvedBy      pgtype.Text
 	SetKind         pgtype.Text
 	AssessmentID    pgtype.UUID
+	GroupPostID     pgtype.Int8
 	FirstName       string
 	LastName        string
 	TestTitle       string
@@ -131,6 +134,7 @@ func (q *Queries) AdminReports(ctx context.Context, status string) ([]AdminRepor
 			&i.ResolvedBy,
 			&i.SetKind,
 			&i.AssessmentID,
+			&i.GroupPostID,
 			&i.FirstName,
 			&i.LastName,
 			&i.TestTitle,

@@ -6,10 +6,12 @@
 // private chat. It posts one question an hour from 08:00 to 23:00 while fewer
 // than the open limit are undecided; a question that doesn't get enough
 // votes within review_bot.vote_hours (48) closes and goes to the editors.
+// It also posts students' question reports for a vote (reports.go).
 package reviewbot
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"html"
@@ -45,6 +47,8 @@ type Practice interface {
 	Picture(ctx context.Context, id, kind, test string, edit *practice.Edit) ([]byte, string, error)
 	PictureVersion() string
 	ApproveByGroup(ctx context.Context, id string, version int32, test, approvedBy string) error
+	Question(ctx context.Context, id string) (practice.Question, error)
+	ApplyReportFix(ctx context.Context, id string, version int32, changes map[string]json.RawMessage, approvedBy string) (int32, practice.Edit, error)
 }
 
 // Bot runs the group review in one group.
@@ -57,11 +61,13 @@ type Bot struct {
 	log      *slog.Logger
 	username string // the bot's, for links to its private chat
 	pause    time.Duration
+	fixer    Fixer         // nil: genuine reports go to the editors
+	kick     chan struct{} // wakes the fixer
 }
 
 // New is a bot for the group chatID, scheduled in loc (the school's time).
 func New(pool *pgxpool.Pool, tg Telegram, p Practice, chatID int64, loc *time.Location, log *slog.Logger) *Bot {
-	return &Bot{pool: pool, tg: tg, practice: p, chatID: chatID, loc: loc, log: log, pause: 4 * time.Second}
+	return &Bot{pool: pool, tg: tg, practice: p, chatID: chatID, loc: loc, log: log, pause: 4 * time.Second, kick: make(chan struct{}, 1)}
 }
 
 // Posting hours, Tashkent time: one question an hour from 08:00 to 23:00.
@@ -84,6 +90,7 @@ func (b *Bot) Run(ctx context.Context) error {
 	if err := b.Redraw(ctx); err != nil && ctx.Err() == nil {
 		b.log.Warn("review bot: redraw", "err", err)
 	}
+	go b.fixLoop(ctx)
 	var lastTick time.Time
 	for ctx.Err() == nil {
 		if err := b.poll(ctx); err != nil && ctx.Err() == nil {
@@ -159,6 +166,9 @@ func (b *Bot) Tick(ctx context.Context, now time.Time) error {
 	local := now.In(b.loc)
 	if local.Hour() < firstHour || local.Hour() > lastHour {
 		return nil
+	}
+	if err := b.postReport(ctx, q, s); err != nil {
+		b.log.Warn("review bot: reports", "err", err)
 	}
 	hour := time.Date(local.Year(), local.Month(), local.Day(), local.Hour(), 0, 0, 0, b.loc)
 	if s.LastPostAt.Valid && !s.LastPostAt.Time.Before(hour) {
@@ -283,7 +293,7 @@ func (b *Bot) Post(ctx context.Context, c reviewbotdb.CandidatesRow) error {
 // changed something.
 var (
 	pictureKinds   = []string{"original", "fix"}
-	pictureCaption = map[string]string{"original": "Original (the bank's)", "fix": "AI fix (changes highlighted)"}
+	pictureCaption = map[string]string{"original": "Original (the bank's)", "fix": "AI fix (changes highlighted)", "question": "As students see it"}
 )
 
 // Redraw draws again the pictures of open posts drawn with another version
@@ -301,13 +311,17 @@ func (b *Bot) Redraw(ctx context.Context) error {
 	}
 	redrawn := 0
 	for _, p := range posts {
-		if len(p.PhotoIds) > len(pictureKinds) {
+		kinds := pictureKinds
+		if p.Kind == "report" {
+			kinds = []string{"question"}
+		}
+		if len(p.PhotoIds) > len(kinds) {
 			continue
 		}
 		id := uuidString(p.QuestionID)
 		var failed error
 		for i, msg := range p.PhotoIds {
-			kind := pictureKinds[i]
+			kind := kinds[i]
 			png, _, err := b.practice.Picture(ctx, id, kind, p.TestCode, nil)
 			if err != nil {
 				failed = fmt.Errorf("%s picture: %w", kind, err)
@@ -375,12 +389,23 @@ func (b *Bot) vote(ctx context.Context, cb *telegram.CallbackQuery) error {
 	if err := q.Vote(ctx, reviewbotdb.VoteParams{PostID: postID, UserID: cb.From.ID, Name: cb.From.Name(), Approve: approve}); err != nil {
 		return err
 	}
-	if approve {
+	switch {
+	case p.Kind == "report":
+		answer := "Your vote: Genuine issue ✅. You can change it until the decision."
+		if !approve {
+			answer = "Your vote: Not an issue ❌. You can change it until the decision."
+		}
+		if err := b.tg.AnswerCallback(ctx, cb.ID, answer, ""); err != nil {
+			b.log.Warn("review bot: answer", "err", err)
+		}
+	case approve:
 		if err := b.tg.AnswerCallback(ctx, cb.ID, "Your vote: Approve ✅. You can change it until the decision.", ""); err != nil {
 			b.log.Warn("review bot: answer", "err", err)
 		}
-	} else if err := b.tg.AnswerCallback(ctx, cb.ID, "", fmt.Sprintf("https://t.me/%s?start=deny_%d", b.username, postID)); err != nil {
-		b.log.Warn("review bot: answer", "err", err)
+	default:
+		if err := b.tg.AnswerCallback(ctx, cb.ID, "", fmt.Sprintf("https://t.me/%s?start=deny_%d", b.username, postID)); err != nil {
+			b.log.Warn("review bot: answer", "err", err)
+		}
 	}
 	return b.count(ctx, p)
 }
@@ -395,6 +420,20 @@ func (b *Bot) count(ctx context.Context, p reviewbotdb.GroupPost) error {
 	s, err := q.Settings(ctx)
 	if err != nil {
 		return err
+	}
+	if p.Kind == "report" {
+		approvals, denials := int(s.ReportApprovals), int(s.ReportDenials)
+		switch {
+		case int(t.Approvals) >= approvals:
+			return b.reportDecided(ctx, p, true, t.Approvals, t.Denials)
+		case int(t.Denials) >= denials:
+			return b.reportDecided(ctx, p, false, t.Approvals, t.Denials)
+		}
+		err := b.tg.EditMessage(ctx, p.ChatID, p.VoteID, reportVoteText(p.Caption, approvals, denials, int(t.Approvals+t.Denials)), reportKeyboard(p.ID))
+		if err != nil && !telegram.NotModified(err) {
+			b.log.Warn("review bot: vote count", "err", err)
+		}
+		return nil
 	}
 	approvals, denials := thresholds(s, p.Risk)
 	switch {
@@ -545,9 +584,9 @@ func captionOf(info practice.GroupPost) string {
 	}
 	fix := "no change needed, approve as is?"
 	if info.Changes && len(kinds) > 0 {
-		fix = strings.Join(kinds, " · ")
+		fix = strings.Join(kinds, ", ")
 	}
-	text := fmt.Sprintf("<b>%s</b>\n%s · AI fix: %s", html.EscapeString(info.Place), risk, html.EscapeString(fix))
+	text := fmt.Sprintf("<b>%s</b>\n%s, AI fix: %s", html.EscapeString(info.Place), risk, html.EscapeString(fix))
 	if note := strings.TrimSpace(info.Note); note != "" {
 		text += "\n<i>" + html.EscapeString(note) + "</i>"
 	}

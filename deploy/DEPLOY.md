@@ -673,6 +673,17 @@ takes its place. To change the numbers: `docker exec -i db psql -U postgres -d
 makonbook_api -c "UPDATE review_bot SET max_open = 20, vote_hours = 48"`. Questions an editor has already changed, or that need a person (a photo
 to replace), are left to the editors.
 
+The same bot posts students' question reports ("Report an issue", spec 9.6):
+the question's picture and what the students wrote, under Genuine issue / Not
+an issue. Three genuine votes send it to Claude (`REPORT_FIX_MODEL`, empty is
+claude-opus-5-5, with the same `ANTHROPIC_API_KEY` as moderation), which fixes
+it; the fix is applied at once as a new version and the bot replies with a
+picture of the change. Three "not an issue" close the reports. What the AI
+can't fix stays open in the panel's Issue reports for the editors. The log
+says `report fixes on` with the model. A fix is one Opus request with the
+question and its picture, a few cents each. The numbers:
+`UPDATE review_bot SET report_approvals = 3, report_denials = 3, report_max_open = 10`.
+
 Once:
 
 1. In Telegram, **@BotFather → /newbot**; keep the token. Then **/mybots → the
@@ -791,8 +802,11 @@ or Eskiz.uz.
 2. `SMS_PROVIDER=playmobile`, then `docker compose up -d`.
 3. Check it: `docker compose run --rm api sms test +998901234567` (your own
    number) sends a code the way sign-up does and says what PlayMobile was
-   given. A wrong login says `status 401`; a text PlayMobile didn't approve is
-   refused.
+   given. A wrong login says `status 401`. "Took the SMS" means PlayMobile
+   accepted it, not that it arrived: a text it hasn't approved is accepted and
+   then dropped without a word, so check the phone. If nothing comes within a
+   minute, the text isn't approved yet: put the old app's text in `SMS_TEXT`
+   (above), `docker compose up -d`, and try again.
 
 *Eskiz.uz:*
 

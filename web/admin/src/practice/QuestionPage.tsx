@@ -736,7 +736,9 @@ function History({ question: q, onLoad }: { question: Question; onLoad: (content
                     ? 'Fixed by the AI review (its proposed fix)'
                     : v.source === 'draft'
                       ? 'Added as a draft, written outside the AI review'
-                      : `Edited by ${v.created_by ?? 'an editor'}`}
+                      : v.source === 'report_fix'
+                        ? "Fixed by the AI after a student's report the teachers' group found genuine"
+                        : `Edited by ${v.created_by ?? 'an editor'}`}
                 <span className="small faint"> · {dateTime(v.created_at)}</span>
               </span>
               {v.version !== q.version && (

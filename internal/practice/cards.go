@@ -75,8 +75,10 @@ type Card struct {
 }
 
 // Picture draws a question: "original" (the bank's own, from a review),
-// "fix" (the AI's fixed version, its changes highlighted) or "question"
-// (edit, as the editor has it). test picks the review and the place shown
+// "fix" (the AI's fixed version, its changes highlighted), "question"
+// (edit, as the editor has it; nil: as stored) or "changed" (as stored, its
+// changes since edit highlighted). A question in no test (only the bank's)
+// can be drawn as "question" or "changed". test picks the review and the place shown
 // when the question is in several tests. It returns the PNG and a file name.
 func (s *Service) Picture(ctx context.Context, id, kind, test string, edit *Edit) ([]byte, string, error) {
 	if s.pictures == nil || s.page == "" {
@@ -86,21 +88,26 @@ func (s *Service) Picture(ctx context.Context, id, kind, test string, edit *Edit
 	if err != nil {
 		return nil, "", err
 	}
-	if len(q.Places) == 0 {
+	if len(q.Places) == 0 && kind != "question" && kind != "changed" {
 		return nil, "", errors.New("the question is in no test")
 	}
-	place := q.Places[0]
-	for _, p := range q.Places {
-		if p.Test == test {
-			place = p
+	var place Place
+	label := "Question bank, " + subjectName(q.Subject)
+	if len(q.Places) > 0 {
+		place = q.Places[0]
+		for _, p := range q.Places {
+			if p.Test == test {
+				place = p
+			}
 		}
+		label = placeLabel(place)
 	}
-	card := Card{Kind: kind, Place: placeLabel(place), Subject: q.Subject, Type: q.Type, Figures: map[string]string{}}
+	card := Card{Kind: kind, Place: label, Subject: q.Subject, Type: q.Type, Figures: map[string]string{}}
 	now := contentOf(Edit{
 		Passage: q.Passage, Stem: q.Stem, Choices: q.Choices, Correct: deref(q.Correct), Accepted: q.Accepted,
 	})
 	review, err := reviewFor(q, place.Test)
-	if err != nil && kind != "question" {
+	if err != nil && kind != "question" && kind != "changed" {
 		return nil, "", err
 	}
 	switch kind {
@@ -113,6 +120,16 @@ func (s *Service) Picture(ctx context.Context, id, kind, test string, edit *Edit
 			c := contentOf(e)
 			card.Content = &c
 		}
+	case "changed":
+		// The question as it is now, its changes since edit (the content
+		// before, e.g. an AI fix of a report) highlighted, labelled AI fix.
+		if edit == nil {
+			return nil, "", errors.New("a changed picture needs the content before")
+		}
+		e := *edit
+		e.normalize(q.Type)
+		was := contentOf(e)
+		card.Kind, card.Content, card.Base = "fix", &now, &was
 	case "fix":
 		if review.Fix == nil || len(review.Fix.Changes) == 0 {
 			return nil, "", ErrNoFix
@@ -256,12 +273,30 @@ func (s *Service) dataURL(ctx context.Context, key string) (string, error) {
 }
 
 // placeLabel: "DAY3, Reading and Writing, Module 2, Question 4".
-func placeLabel(p Place) string {
-	subject := "Math"
-	if p.Subject == "english" {
-		subject = "Reading and Writing"
+// PlaceLabel is where the question is, as its pictures say it: its place in
+// test (or its first test), or "Question bank, Math" for a question in none.
+func (q Question) PlaceLabel(test string) string {
+	if len(q.Places) == 0 {
+		return "Question bank, " + subjectName(q.Subject)
 	}
-	return fmt.Sprintf("%s, %s, Module %d, Question %d", p.Test, subject, p.Module, p.Position)
+	place := q.Places[0]
+	for _, p := range q.Places {
+		if p.Test == test {
+			place = p
+		}
+	}
+	return placeLabel(place)
+}
+
+func placeLabel(p Place) string {
+	return fmt.Sprintf("%s, %s, Module %d, Question %d", p.Test, subjectName(p.Subject), p.Module, p.Position)
+}
+
+func subjectName(subject string) string {
+	if subject == "english" {
+		return "Reading and Writing"
+	}
+	return "Math"
 }
 
 // fileName: "DAY3-RW-M2-Q04-fix.png".

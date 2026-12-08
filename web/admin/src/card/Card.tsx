@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 
-import logo from '../../public/logo.png';
+import { ShieldMark } from '../components/brand/Logo';
 import { markChanges } from '../practice/diff';
 import { RichText } from '../practice/RichText';
 import { BankText } from './bank';
@@ -24,8 +24,8 @@ export function Card({ data }: { data: CardData }) {
     <div id="card" className={`card ${english ? 'two' : 'one'}`}>
       <header>
         <div className="brand">
-          <img src={logo} alt="" />
-          <span>MakonBook</span>
+          <ShieldMark size={42} />
+          <span>SATMAKON</span>
         </div>
         <div className="where">
           <span>{data.place}</span>
