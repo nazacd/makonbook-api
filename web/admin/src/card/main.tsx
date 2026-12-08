@@ -43,6 +43,22 @@ window.renderCard = async (data) => {
   await Promise.all([...document.fonts].map((f) => f.load().catch(() => undefined)));
   await document.fonts.ready;
   await Promise.all([...document.images].map((img) => img.decode().catch(() => undefined)));
+  fitTables();
   const r = document.getElementById('card')!.getBoundingClientRect();
   return { width: Math.ceil(r.width), height: Math.ceil(r.height) };
 };
+
+/** Shrinks the type of any table wider than its column, a pixel at a time,
+ * so it never runs into the other column or off the picture. */
+function fitTables() {
+  for (const table of document.querySelectorAll<HTMLTableElement>('.rich-table')) {
+    const column = table.closest('section');
+    if (!column) continue;
+    const room = column.clientWidth - parseFloat(getComputedStyle(column).paddingLeft) - parseFloat(getComputedStyle(column).paddingRight);
+    let size = parseFloat(getComputedStyle(table).fontSize);
+    while (table.offsetWidth > room && size > 11) {
+      size -= 1;
+      table.style.fontSize = `${size}px`;
+    }
+  }
+}
