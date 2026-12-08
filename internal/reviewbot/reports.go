@@ -19,7 +19,7 @@ import (
 )
 
 // Students' reports (spec 9.6). A question with open question reports goes
-// to the group as it is now, with what the students wrote, under "Genuine
+// to the group at any hour, as it is now, with what the students wrote, under "Genuine
 // issue" and "Not an issue". At review_bot.report_approvals (3) genuine
 // votes the AI fixes it and the fix is applied at once, as a version of its
 // own; at report_denials (3) the reports close. The AI works apart from the

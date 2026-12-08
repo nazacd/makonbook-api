@@ -103,13 +103,14 @@ func TestReportVotes(t *testing.T) {
 		return id, vote
 	}
 
-	// Night: nothing. Then one report post a check, the longest waiting
-	// first, both reports of a question together, the technical one never.
-	if err := b.Tick(ctx, at(2, 0)); err != nil || len(tg.photos) != 0 {
+	// One report post a check, at any hour (here at night), the longest
+	// waiting first, both reports of a question together, the technical one
+	// never.
+	if err := b.Tick(ctx, at(2, 0)); err != nil || len(tg.photos) != 1 {
 		t.Fatalf("night: %v %d", err, len(tg.photos))
 	}
-	for i := range 4 {
-		if err := b.Tick(ctx, at(9, i)); err != nil {
+	for i := range 3 {
+		if err := b.Tick(ctx, at(2, i+1)); err != nil {
 			t.Fatal(err)
 		}
 	}

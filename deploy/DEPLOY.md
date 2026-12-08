@@ -675,7 +675,7 @@ to replace), are left to the editors.
 
 The same bot posts students' question reports ("Report an issue", spec 9.6):
 the question's picture and what the students wrote, under Genuine issue / Not
-an issue. Three genuine votes send it to Claude (`REPORT_FIX_MODEL`, empty is
+an issue, at any hour (within 30 seconds of the report). Three genuine votes send it to Claude (`REPORT_FIX_MODEL`, empty is
 claude-opus-5-5, with the same `ANTHROPIC_API_KEY` as moderation), which fixes
 it; the fix is applied at once as a new version and the bot replies with a
 picture of the change. Three "not an issue" close the reports. What the AI
