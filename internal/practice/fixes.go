@@ -98,6 +98,8 @@ func applyFix(e *Edit, qtype string, fix map[string]json.RawMessage) bool {
 	for field, raw := range fix {
 		var text string
 		switch {
+		case field == "key" && qtype == "grid_in":
+			continue // a grid-in's answer is its accepted forms; a stray key changes nothing
 		case field == "accepted" && qtype == "grid_in":
 			if json.Unmarshal(raw, &e.Accepted) != nil {
 				return false

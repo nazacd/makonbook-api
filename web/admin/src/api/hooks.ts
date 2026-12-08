@@ -304,6 +304,47 @@ export function useApproveTest(code: string) {
   });
 }
 
+// Applies the AI's fixes and approves, test by test, every question still in
+// review across all tests; the answer sums up what was approved and what a
+// person must still look at, with the test each question belongs to.
+export type LeftQuestion = {
+  id: string;
+  subject: string;
+  module: number;
+  position: number;
+  reason: string;
+  test: string;
+};
+
+export function useApproveAllTests() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async () => {
+      const { tests } = await call(api.GET("/v1/admin/practice/tests"));
+      const total = {
+        tests: 0,
+        approved: 0,
+        fixed: 0,
+        left: [] as LeftQuestion[],
+      };
+      for (const t of tests) {
+        if (t.approved >= t.questions) continue;
+        const res = await call(
+          api.POST("/v1/admin/practice/tests/{code}/approval", {
+            params: { header: CSRF, path: { code: t.code } },
+          }),
+        );
+        total.tests += 1;
+        total.approved += res.approved;
+        total.fixed += res.fixed;
+        total.left.push(...res.left.map((l) => ({ ...l, test: t.code })));
+      }
+      return total;
+    },
+    onSuccess: () => void qc.invalidateQueries({ queryKey: ["practice"] }),
+  });
+}
+
 export type QueueFilter = {
   risk?: "red" | "yellow" | "green";
   status?: "draft" | "review" | "approved";

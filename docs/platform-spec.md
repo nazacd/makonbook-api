@@ -312,6 +312,9 @@ question is red until a teacher confirms. New tests are written later in the adm
   in review and named with the reason: a red or yellow question with no fix, `needs_person`, a fix that can't
   be applied whole, a question that fails the editor's checks. Like any approval it opens the test to
   students once nothing is left.
+- **All tests at once** (the same button on "Questions to fix"): runs the whole-test approval above for every
+  test that still has a question in review, one after another, and lists what was left with its test. A
+  fix that sets `key` on a grid-in is applied without it (a grid-in's answer is its `accepted` forms).
 - **Approving in the editor** (beside the Telegram group vote): an editor approves the version they see
   (`POST …/questions/{id}/approval`, `409` if it changed meanwhile); it must pass the checks a save does, so
   a question without a key can't be approved. `approved_by` keeps who. An approval can be taken back.
