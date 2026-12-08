@@ -1,8 +1,8 @@
-import { ListChecks } from 'lucide-react';
+import { CheckCheck, ListChecks } from 'lucide-react';
 import { Link, useNavigate, useSearchParams } from 'react-router';
 
-import { usePracticeQueue, type QueueFilter } from '../api/hooks';
-import { Empty, ErrorNotice, Loading, PageIcon } from '../components/ui';
+import { useApproveAllTests, usePracticeQueue, type QueueFilter } from '../api/hooks';
+import { Empty, ErrorNotice, Loading, Notice, PageIcon } from '../components/ui';
 import { placeLabel, RiskChip, StatusChip, SUBJECT } from './common';
 
 const RISKS = ['red', 'yellow', 'green'] as const;
@@ -22,6 +22,16 @@ export function PracticeQueuePage() {
     offset: Math.max(0, Number(params.get('offset')) || 0),
   };
   const queue = usePracticeQueue(filter);
+  const approveAll = useApproveAllTests();
+  const done = approveAll.data;
+  const askApproveAll = () =>
+    window.confirm(
+      'Apply the AI’s fixes and approve every question still in review, in all tests?\n\n' +
+        'Each one gets the AI’s fix without anyone reading it, and is approved in your name. ' +
+        'Questions you already edited are approved as they are. ' +
+        'The ones the AI has no fix for, or asks a person to look at, stay in review.\n\n' +
+        'A test opens for students once nothing is left in it.',
+    ) && approveAll.mutate();
   const navigate = useNavigate();
 
   const set = (key: string, value: string | undefined) =>
@@ -49,6 +59,10 @@ export function PracticeQueuePage() {
           <p className="muted">Red first, then yellow. A question several tests share appears once.</p>
         </div>
         <div className="toolbar">
+          <button className="btn" disabled={approveAll.isPending} onClick={askApproveAll}>
+            <CheckCheck size={16} aria-hidden />
+            {approveAll.isPending ? 'Approving…' : 'Apply AI fixes and approve all'}
+          </button>
           <select className="select" value={filter.risk ?? ''} onChange={(e) => set('risk', e.target.value || undefined)} aria-label="AI risk">
             <option value="">Any risk</option>
             {RISKS.map((r) => (
@@ -72,6 +86,36 @@ export function PracticeQueuePage() {
           </select>
         </div>
       </div>
+
+      {approveAll.isError && <ErrorNotice error={approveAll.error} title="Couldn’t approve the questions" />}
+      {done && (
+        <Notice
+          tone={done.left.length > 0 ? 'warning' : 'success'}
+          title={
+            done.approved === 0
+              ? 'Nothing could be approved'
+              : `${done.approved} ${done.approved === 1 ? 'question' : 'questions'} approved in ${done.tests} ${done.tests === 1 ? 'test' : 'tests'}${done.fixed > 0 ? `, ${done.fixed} of them with the AI’s fix applied` : ''}`
+          }
+        >
+          {done.left.length === 0 ? (
+            'Every question is approved.'
+          ) : (
+            <>
+              {done.left.length} still {done.left.length === 1 ? 'needs' : 'need'} a person:
+              <ul className="left-list">
+                {done.left.map((l) => (
+                  <li key={l.id}>
+                    <Link to={`/practice/questions/${l.id}?test=${encodeURIComponent(l.test)}`}>
+                      {l.test} · {SUBJECT[l.subject] ?? l.subject} · Module {l.module} · #{l.position}
+                    </Link>{' '}
+                    <span className="muted">{l.reason}</span>
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
+        </Notice>
+      )}
 
       {queue.isPending ? (
         <Loading />

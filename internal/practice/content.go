@@ -41,7 +41,7 @@ var (
 	imageRE   = regexp.MustCompile(`!\[([^\]]*)\]\(([^)\s]*)\)`)
 	tableSep  = regexp.MustCompile(`^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$`)
 	numberRE  = regexp.MustCompile(`^-?(\d+(\.\d*)?|\.\d+)(/\d+)?$`)
-	figureKey = regexp.MustCompile(`^[A-Za-z0-9._/ ()\-]+$`)
+	figureKey = regexp.MustCompile(`^[\p{L}\p{N}._/ ()\-]+$`)
 )
 
 // checkText reports what is wrong with one text field, or "".
