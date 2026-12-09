@@ -763,10 +763,12 @@ again for about five minutes; then the sender is asked to send it again.
 
 ### Online students
 
-A student HolliHop doesn't have at all (the online ones, often) counts for
-the teacher of the Telegram account that sent the report: in Results settings
-→ each account's teacher, choose the teacher. HolliHop still comes first: a
-student it has, or a name that fits several, is never online. After choosing,
+A student HolliHop doesn't have in a group before the test (the online ones,
+often: not there at all, or only joined a group later) counts for the teacher
+of the Telegram account that sent the report: in Results settings → each
+account's teacher, choose the teacher. HolliHop still comes first: a student
+it had in a group before the test, or a name that fits several, is never
+online. After choosing,
 the account's results are settled again at once; Match again does the same
 for everyone. Results a person already decided (in Certificates) stay as they
 were: count those by hand.

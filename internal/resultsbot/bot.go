@@ -412,11 +412,11 @@ func answer(got satresults.Ingested) string {
 		return name + "not counted: this file isn't College Board's original report (" + esc(why(got.Note)) + "). " +
 			"Send the PDF exactly as it was downloaded from College Board, not printed, edited or saved again."
 	case satresults.StatusNotOurs:
+		online := " An online student counts once the office links this Telegram account to their teacher."
 		if got.Match == satresults.Later {
-			return name + "not counted: the student joined SAT Makon after this test."
+			return name + "not counted: the student joined SAT Makon after this test." + online
 		}
-		return name + "not counted: no student with this name in HolliHop. If this is our student, tell the office which one. " +
-			"An online student counts once the office links this Telegram account to their teacher."
+		return name + "not counted: no student with this name in HolliHop. If this is our student, tell the office which one." + online
 	case satresults.StatusReview:
 		return "<b>Saved</b>" + before + ": " + who + ". The office will check it: " + esc(got.Note) + "."
 	case satresults.StatusCounted:
@@ -434,7 +434,7 @@ func answer(got satresults.Ingested) string {
 	}
 	lines := []string{head + ": " + who + "."}
 	if got.Match == satresults.Online {
-		lines = append(lines, "Not in HolliHop: an online student of the teacher who sent it.")
+		lines = append(lines, "Not in a HolliHop group before the test: an online student of the teacher who sent it.")
 	}
 	for _, s := range []satresults.Subject{satresults.English, satresults.Math} {
 		lines = append(lines, creditLine(got, s))

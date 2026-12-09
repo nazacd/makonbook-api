@@ -9911,7 +9911,7 @@ export interface components {
             status: "counted" | "review" | "not_ours" | "rejected";
             note: string;
             /**
-             * @description online is a student HolliHop doesn't have, counted for the teacher of the account that sent it (spec 37.4).
+             * @description online is a student HolliHop doesn't have in a group before the test (no such name, or only one who joined after it), counted for the teacher of the account that sent it (spec 37.4).
              * @enum {string}
              */
             match: "matched" | "unclear" | "later" | "unknown" | "person" | "sender" | "online";
