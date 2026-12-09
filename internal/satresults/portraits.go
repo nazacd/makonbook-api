@@ -13,7 +13,6 @@ import (
 	"strings"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgtype"
 	_ "golang.org/x/image/webp" // DecodeConfig
 
 	db "github.com/nazacd/makonbook-api/internal/satresults/satresultsdb"
@@ -56,7 +55,7 @@ func (s *Service) Portraits(ctx context.Context) ([]Portrait, error) {
 	for _, r := range rows {
 		out = append(out, Portrait{
 			ID:          r.ID,
-			Name:        strings.TrimSpace(strings.TrimSpace(r.FirstName) + " " + strings.TrimSpace(r.LastName)),
+			Name:        strings.Join(strings.Fields(r.Name), " "),
 			Employed:    !r.Fired,
 			Credited:    r.Credited,
 			PortraitURL: photoURL(r.PortraitID),
@@ -78,47 +77,44 @@ func (s *Service) SetPortrait(ctx context.Context, teacher int32, data []byte) (
 		return 0, err
 	}
 	id := base64.RawURLEncoding.EncodeToString(b)
-	return s.replacePortrait(ctx, teacher, func(q *db.Queries) (pgtype.Text, error) {
+	return s.replacePortrait(ctx, teacher, func(q *db.Queries, owner int32) error {
 		if err := q.InsertPhoto(ctx, db.InsertPhotoParams{ID: id, ContentType: typ, Data: data}); err != nil {
-			return pgtype.Text{}, err
+			return err
 		}
-		return pgtype.Text{String: id, Valid: true}, nil
+		return q.AddPortrait(ctx, db.AddPortraitParams{TeacherID: owner, PhotoID: id})
 	})
 }
 
 // RemovePortrait takes the teacher's portrait away.
 func (s *Service) RemovePortrait(ctx context.Context, teacher int32) error {
-	_, err := s.replacePortrait(ctx, teacher, func(*db.Queries) (pgtype.Text, error) { return pgtype.Text{}, nil })
+	_, err := s.replacePortrait(ctx, teacher, func(*db.Queries, int32) error { return nil })
 	return err
 }
 
-func (s *Service) replacePortrait(ctx context.Context, teacher int32, next func(*db.Queries) (pgtype.Text, error)) (int32, error) {
+// replacePortrait drops the portrait of the teacher it belongs to (its photo
+// with it) and calls next for the new one. A teacher is one MakonBook keeps,
+// or one credited with results (who may have left before it kept teachers).
+func (s *Service) replacePortrait(ctx context.Context, teacher int32, next func(q *db.Queries, owner int32) error) (int32, error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return 0, err
 	}
 	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
 	q := db.New(tx)
-	cur, err := q.PortraitOf(ctx, teacher)
+	owner, err := q.PortraitOwner(ctx, teacher)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return 0, ErrNotFound
 	}
 	if err != nil {
 		return 0, err
 	}
-	id, err := next(q)
-	if err != nil {
+	if err := q.DropPortrait(ctx, owner); err != nil {
 		return 0, err
 	}
-	if err := q.SetPortrait(ctx, db.SetPortraitParams{PortraitID: id, ID: cur.ID}); err != nil {
+	if err := next(q, owner); err != nil {
 		return 0, err
 	}
-	if cur.PortraitID.Valid {
-		if err := q.DeletePhoto(ctx, cur.PortraitID.String); err != nil {
-			return 0, err
-		}
-	}
-	return cur.ID, tx.Commit(ctx)
+	return owner, tx.Commit(ctx)
 }
 
 // portraitType checks the bytes are an image we keep, by what they are, not

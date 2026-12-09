@@ -155,6 +155,16 @@ type TopResult struct {
 	ReadingWriting int      `json:"reading_writing"`
 	Math           int      `json:"math"`
 	Teachers       []string `json:"teachers"`
+	// Taught: each subject counted, and its teacher with their picture.
+	Taught []TopTeacher `json:"taught"`
+}
+
+// TopTeacher is the teacher of a subject of a best result.
+type TopTeacher struct {
+	Subject  Subject `json:"subject"`
+	ID       int32   `json:"id"`
+	Name     string  `json:"name"`
+	PhotoURL *string `json:"photo_url"`
 }
 
 // TeacherDetail is one teacher's page.
@@ -670,14 +680,18 @@ func top(all []counted, names teacherNames, n int) []TopResult {
 		t := by[c.row.ID]
 		if t == nil {
 			t = &TopResult{ResultID: c.row.ID, Student: student(c.row), Date: c.row.TestDate.Time.Format(time.DateOnly),
-				Total: int(c.row.Total), ReadingWriting: int(c.row.ReadingWriting), Math: int(c.row.Math), Teachers: []string{}}
+				Total: int(c.row.Total), ReadingWriting: int(c.row.ReadingWriting), Math: int(c.row.Math), Teachers: []string{}, Taught: []TopTeacher{}}
 			by[c.row.ID] = t
 			order = append(order, t)
 		}
-		name := names.row(c.row.TeacherID, c.row.TeacherName).Name
-		if name != "" && !contains(t.Teachers, name) {
-			t.Teachers = append(t.Teachers, name)
+		who := names.row(c.row.TeacherID, c.row.TeacherName)
+		if who.Name != "" && !contains(t.Teachers, who.Name) {
+			t.Teachers = append(t.Teachers, who.Name)
 		}
+		t.Taught = append(t.Taught, TopTeacher{Subject: c.subj, ID: who.ID, Name: who.Name, PhotoURL: who.PhotoURL})
+	}
+	for _, t := range order { // Reading and Writing first, as reports have it
+		sort.SliceStable(t.Taught, func(i, j int) bool { return t.Taught[i].Subject == English && t.Taught[j].Subject != English })
 	}
 	sort.SliceStable(order, func(i, j int) bool {
 		if order[i].Total != order[j].Total {
@@ -731,11 +745,14 @@ func (s *Service) teacherNamesOf(ctx context.Context, ids []int32) (teacherNames
 	return out, nil
 }
 
-// row starts a teacher's row: their name now, else as the credit has it.
+// row starts a teacher's row: their name now, else as the credit has it (a
+// teacher who left before MakonBook kept teachers).
 func (n teacherNames) row(id int32, fallback string) *TeacherRow {
 	t := &TeacherRow{ID: id, Name: fallback, Offices: []string{}}
 	if r, ok := n.rows[id]; ok {
-		t.Name = strings.TrimSpace(strings.TrimSpace(r.FirstName) + " " + strings.TrimSpace(r.LastName))
+		if r.Known {
+			t.Name = strings.TrimSpace(strings.TrimSpace(r.FirstName) + " " + strings.TrimSpace(r.LastName))
+		}
 		// The office's portrait first, else the teacher's own photo.
 		t.PhotoURL = photoURL(r.PortraitID)
 		if t.PhotoURL == nil {

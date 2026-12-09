@@ -53,6 +53,9 @@ const (
 	// BySender: a picture with no name, credited to the teacher of the
 	// account that sent it (the group's history only).
 	BySender Outcome = "sender"
+	// Online: nobody in HolliHop has the name, and the account that sent it
+	// is a teacher's: an online student of theirs (spec 37.4).
+	Online Outcome = "online"
 )
 
 var (
@@ -125,6 +128,10 @@ type Ingested struct {
 	// Counts: the subjects counted for a teacher (at or above the
 	// thresholds), with their credit.
 	Counts map[Subject]Credit
+	// Credits: every subject's teacher of a counted result, at the
+	// thresholds or not, named as the statistics name them now.
+	Credits    map[Subject]Credit
+	Thresholds Thresholds
 }
 
 // Ingest takes one certificate. Taking the same message's file again does
@@ -319,15 +326,41 @@ func (s *Service) ingested(ctx context.Context, q *db.Queries, id int64, post st
 	if err != nil {
 		return Ingested{}, err
 	}
-	out := Ingested{ResultID: id, Post: post, Status: r.Status, Match: Outcome(r.MatchOutcome), Note: r.Note, Report: rep, Counts: map[Subject]Credit{}}
-	if r.Status != StatusCounted {
-		return out, nil
-	}
+	out := Ingested{ResultID: id, Post: post, Status: r.Status, Match: Outcome(r.MatchOutcome), Note: r.Note, Report: rep,
+		Counts: map[Subject]Credit{}, Credits: map[Subject]Credit{}}
 	set, err := q.Settings(ctx)
 	if err != nil {
 		return Ingested{}, err
 	}
+	out.Thresholds = Thresholds{Math: int(set.MathMin), English: int(set.EnglishMin)}
+	if r.Status != StatusCounted {
+		return out, nil
+	}
 	credits, err := q.Credits(ctx, []int64{id})
+	if err != nil {
+		return Ingested{}, err
+	}
+	merges, err := q.Merges(ctx)
+	if err != nil {
+		return Ingested{}, err
+	}
+	into := map[int32]int32{}
+	for _, m := range merges {
+		into[m.TeacherID] = m.IntoID
+	}
+	teacher := func(id int32) int32 {
+		if to, ok := into[id]; ok {
+			return to
+		}
+		return id
+	}
+	var ids []int32
+	for _, c := range credits {
+		if c.TeacherID.Valid {
+			ids = append(ids, teacher(c.TeacherID.Int32))
+		}
+	}
+	names, err := s.teacherNamesOf(ctx, ids)
 	if err != nil {
 		return Ingested{}, err
 	}
@@ -335,10 +368,16 @@ func (s *Service) ingested(ctx context.Context, q *db.Queries, id int64, post st
 		if !c.TeacherID.Valid {
 			continue
 		}
-		subj := Subject(c.Subject)
+		subj, id := Subject(c.Subject), teacher(c.TeacherID.Int32)
+		name := c.TeacherName
+		if id != c.TeacherID.Int32 {
+			name = ""
+		}
+		cr := Credit{TeacherID: id, GroupID: c.GroupID.Int32, GroupName: c.GroupName,
+			OfficeID: c.OfficeID.Int32, OfficeName: c.OfficeName, TeacherName: names.row(id, name).Name}
+		out.Credits[subj] = cr
 		if score(subj, r.ReadingWriting, r.Math) >= threshold(subj, set) {
-			out.Counts[subj] = Credit{TeacherID: c.TeacherID.Int32, GroupID: c.GroupID.Int32, GroupName: c.GroupName,
-				OfficeID: c.OfficeID.Int32, OfficeName: c.OfficeName, TeacherName: c.TeacherName}
+			out.Counts[subj] = cr
 		}
 	}
 	return out, nil
@@ -403,6 +442,21 @@ func (s *Service) settle(ctx context.Context, q *db.Queries, id int64, byHand *S
 		d, cands, err = s.decide(ctx, q, b, f.PaperName, test, sender)
 		if err != nil {
 			return err
+		}
+		// HolliHop first: only a student it doesn't have at all is the
+		// sender's online student.
+		if d.Outcome == Unknown && byHand == nil && f.SenderID.Valid {
+			teachers, err := s.SenderTeachers(ctx)
+			if err != nil {
+				return err
+			}
+			if t, ok := teachers[f.SenderID.Int64]; ok {
+				byHand = &t
+			}
+		}
+		if d.Outcome == Unknown && byHand != nil {
+			d = Decision{Outcome: Online, Why: "no such student in HolliHop: an online student of the sender's teacher",
+				Credits: map[Subject]Credit{byHand.Subject: b.groups.Online(byHand.TeacherID, byHand.Subject, test)}}
 		}
 	}
 	set, err := q.Settings(ctx)
@@ -495,7 +549,7 @@ func statusOf(source string, v Validity, problems []string, d Decision) (string,
 		return StatusRejected, "not College Board's own PDF: " + strings.Join(problems, "; ")
 	}
 	switch d.Outcome {
-	case Matched, ByPerson, BySender:
+	case Matched, ByPerson, BySender, Online:
 		return StatusCounted, ""
 	case Unclear:
 		return StatusReview, d.Why
@@ -545,13 +599,14 @@ func (s *Service) relearn(ctx context.Context) error {
 	return err
 }
 
-// followSenders settles again the pictures with no name of the accounts
-// given, for their teachers now, and says how many changed.
+// followSenders settles again the results of the accounts given that follow
+// the account's teacher (pictures with no name, online students, names
+// several students fit), for their teachers now, and says how many changed.
 func (s *Service) followSenders(ctx context.Context, senders []int64) (int, error) {
 	if len(senders) == 0 {
 		return 0, nil
 	}
-	ids, err := db.New(s.pool).NamelessOf(ctx, senders)
+	ids, err := db.New(s.pool).SenderFollowers(ctx, senders)
 	if err != nil {
 		return 0, err
 	}

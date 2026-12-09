@@ -2124,8 +2124,8 @@ to the teacher who taught it. The group's history before the bot is imported onc
 - **One teacher per subject**, from HolliHop (37.4), never from who posted. A student taught both subjects by one
   teacher counts twice for them.
 - A student's **best** score in a subject counts, once (in the period asked for).
-- Only **our** students: in a HolliHop group before the test. One who joined after it, or isn't in HolliHop at all, is
-  `not_ours` and never counts.
+- Only **our** students: in a HolliHop group before the test. One who joined after it is `not_ours` and never counts;
+  so is one HolliHop doesn't have at all, unless the account that sent it has a teacher (37.4: an online student).
 - The **branch** is the office of the group that taught the subject.
 
 ### 37.2 The certificate
@@ -2163,14 +2163,31 @@ subject comes from the group's discipline, else its name (MATH, ENG, READING…)
 the result in `review` ("HolliHop names no teacher"). HolliHop keeping one teacher twice is corrected by a super admin
 (`sat_teacher_merges`: the first counts as the second).
 
+**Online students** are often missing from HolliHop. HolliHop comes first: only when **no student in it has the name**
+(not one who joined after the test, nor several alike) and the Telegram account that sent the report has a teacher
+(`sat_senders`, worked out or chosen by a super admin, 37.6 and 37.8), the result is that teacher's online student
+(`match: online`): their subject is credited to them, in the online office, and the other subject to nobody. Choosing an
+account's teacher settles its results again at once; a result a person decided stays as they left it.
+
 ### 37.5 The bot (`makonbook results-bot`)
-A Telegram bot in the results group (privacy off, an admin), long polling:
+A Telegram bot in the results group (an admin, or Group Privacy off), long polling:
 - every **PDF**, from anyone, is downloaded (20 MB at most) and taken in (37.2 to 37.4);
-- it answers only when a file isn't counted: unreadable, not College Board's original report (and why), not ours
-  (joined after the test, or no such student in HolliHop), or kept for the office to check; a counted one gets a 🏆
-  reaction, one below the thresholds 👍;
+- it **answers every PDF**: counted (the student, the total and the sections, the sitting, then each subject with the
+  teacher it counts for, or why not: below the threshold, no group of that subject before the test), already counted or
+  saved, kept for the office to check (and why), not ours (joined after the test; no such student, with how an online
+  student comes to count), or not counted (unreadable, or not College Board's original report, and why); a counted one
+  also gets a 🏆 reaction;
 - a **picture** gets one reply asking for the PDF (once an album, once an hour a sender);
+- a file it can't take (Telegram or the database failing) is tried again, up to six times over about five minutes, and
+  the sender is then asked to send it again;
+- `/status@<the bot>` in the group answers whether it reads the group, and what to change if not;
 - topics in `TELEGRAM_RESULTS_SKIP_TOPICS` (the DTM topic) are left alone; in a private chat it says where it works.
+
+It checks itself when it starts and every ten minutes (its username, whether it is in the group and an admin, whether
+it reads every message) and keeps what it found in `sat_settings` (`bot_*`, written at most once a minute while it
+runs). Results settings shows it: Working, Needs a fix (what to change: the token, a webhook or another program reading
+the bot, not in the group, not an admin), Not running (not heard from for three minutes), Not started, with when it was
+last heard from and the last report it read.
 
 ### 37.6 The history (`makonbook results import <folder>`)
 The group's export, read once: `manifest.json` and `files/` (each file with its message: topic, sender, caption, time;
@@ -2199,8 +2216,10 @@ for screen readers.
   as a thin bar under each.
 - **Year by year** (`years`): each calendar year's students, those at 1500 or more, the average, the 800s and the top
   scores (the branch chosen, any dates).
-- Top scores **by branch** (with the change) and **by SAT date**, the **best results** as cards, and how the top scores
-  spread above each threshold.
+- Top scores **by branch** (with the change) and **by SAT date**, how the top scores spread above each threshold, and
+  the **best results** as an honour board (dark in both themes, gold lettering): the first place inside a laurel wreath
+  between the portraits of their R&W and Math teachers, then every other place on its line (places shared on equal
+  totals, silver and bronze for the second and third) with the faces and names of who taught them (`top[].taught`).
 
 Each chart has a table beside it. A teacher's page: the portrait, their figures, by sitting, score and group, and each
 student's result.
@@ -2216,14 +2235,17 @@ Results settings (super admins): the thresholds, **Match again** (the results to
 HolliHop read afresh, the accounts' teachers as they are now; a person's choices stay), teachers counted as one, and
 each account's teacher: choosing one (or Nobody, or Forget the choice, which works it out from the account's results
 again) settles the account's pictures with no name again at once, except those a person decided, and says how many
-changed. Whenever an account's worked-out teacher changes, its pictures follow the same way.
+changed: its pictures with no name and its online students (37.4). Whenever an account's worked-out teacher changes,
+they follow the same way. Merging a teacher into another moves their portrait to the second when it has none.
 
 ### 37.9 The API and data
 Migration 00067: `sat_settings`, `sat_files` (each file once, by its SHA-256), `sat_results`, `sat_credits` (one per
-subject), `sat_posts`, `sat_name_links`, `sat_teacher_merges`, `sat_senders`; 00068: `teachers.portrait_id`. Admins:
+subject), `sat_posts`, `sat_name_links`, `sat_teacher_merges`, `sat_senders`; 00068: `teachers.portrait_id`; 00069: the
+portraits moved to `teacher_portraits` (37.10), the `online` match and the bot's health in `sat_settings`. Admins:
 `GET /v1/admin/sat/stats` (with `bands`, `compare` and `years`), `/teachers/{id}`, `/teachers?q=`, `/photos/{id}` (a
 portrait or an account photo), `/results` (status, q, page), `/results/{id}` and its `/file`, `PUT
-/results/{id}/student`, `/credits/{subject}`, `/status`, `GET /students?q=&date=`, `/settings`; super admins `PUT
+/results/{id}/student`, `/credits/{subject}`, `/status`, `GET /students?q=&date=`, `/settings` (with the bot's health,
+`bot`); super admins `PUT
 /settings/thresholds`, `PUT`/`DELETE /merges/{id}`, `PUT /senders/{id}`, `POST /rematch`, `GET /portraits`, `PUT`
 (the picture as the body) and `DELETE /portraits/{id}` (all under `/v1/admin/sat`). Commands: `results-bot`, `results
 import <folder>`, `results rematch`, `results portraits <folder>`. Settings: `TELEGRAM_RESULTS_TOKEN`,
@@ -2239,11 +2261,14 @@ saying that HolliHop is being read.
 ### 37.10 Teachers' portraits
 The school's own picture of each teacher, the same dark studio for everyone (made from the teachers' photos with
 Higgsfield's Seedream 5.5, which keeps the face; a faceless silhouette on the same backdrop stands in for the rest). A
-super admin sets them in Results settings → Teacher portraits (the teachers working now and those with results;
+super admin sets them in Results settings → Teacher portraits (the teachers working now and those with results, also
+the ones HolliHop's people no longer carry, by the name on their results;
 Upload crops to 3 by 4 and sends a JPEG of at most 960 by 1280), or all at once with `makonbook results portraits
 <folder>` (each file named by the teacher's HolliHop id: `117.jpg` or `117-any-name.jpg`). A portrait is kept in
-`photos` and served at `/v1/photos/{id}` with no token, like a profile photo, so the app can show it too; a new one
-gets a new id and the old one is deleted. It is not the teacher's account photo, which the teacher chooses: the
-statistics show the portrait first, then the account photo. A teacher merged into another (37.8) gives it to that one.
+`photos`, linked by `teacher_portraits` (by HolliHop teacher id, so a teacher who left long ago and was never stored
+can have one), and served at `/v1/photos/{id}` with no token, like a profile photo, so the app can show it too; a new
+one gets a new id and the old one is deleted. It is not the teacher's account photo, which the teacher chooses: the
+statistics show the portrait first, then the account photo. A teacher merged into another (37.8) is shown as that one,
+portrait included: setting a portrait for a merged teacher sets the other's.
 The portraits themselves are never committed.
 

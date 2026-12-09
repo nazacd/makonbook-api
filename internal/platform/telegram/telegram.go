@@ -37,6 +37,10 @@ type User struct {
 	FirstName string `json:"first_name"`
 	LastName  string `json:"last_name"`
 	Username  string `json:"username"`
+	// CanReadAllGroupMessages (the bot's own account only): Group Privacy
+	// is off, so in a group it is a plain member of it sees every message,
+	// not only commands and answers to it. An admin sees them all anyway.
+	CanReadAllGroupMessages bool `json:"can_read_all_group_messages"`
 }
 
 // Name is how the account shows: its name, and @username when it has one.
@@ -152,6 +156,16 @@ func NotModified(err error) bool {
 func (b *Bot) Me(ctx context.Context) (User, error) {
 	var u User
 	return u, b.call(ctx, "getMe", struct{}{}, &u)
+}
+
+// ChatMember is an account's place in a chat: creator, administrator,
+// member, restricted, left or kicked.
+func (b *Bot) ChatMember(ctx context.Context, chatID, userID int64) (string, error) {
+	var m struct {
+		Status string `json:"status"`
+	}
+	err := b.call(ctx, "getChatMember", map[string]any{"chat_id": chatID, "user_id": userID}, &m)
+	return m.Status, err
 }
 
 // Updates waits up to wait for what happened after offset (the last

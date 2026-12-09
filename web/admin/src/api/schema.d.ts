@@ -9698,6 +9698,16 @@ export interface components {
                 reading_writing: number;
                 math: number;
                 teachers: string[];
+                /** @description Each subject counted (Reading and Writing first) and its teacher, with their picture */
+                taught: {
+                    /** @enum {string} */
+                    subject: "english" | "math";
+                    /** Format: int32 */
+                    id: number;
+                    name: string;
+                    /** @description The office's portrait, else the teacher's own photo, on the admin panel's origin */
+                    photo_url: string | null;
+                }[];
             }[];
             /** @description The branches results came from, for the filter */
             offices: {
@@ -9896,8 +9906,11 @@ export interface components {
             /** @enum {string} */
             status: "counted" | "review" | "not_ours" | "rejected";
             note: string;
-            /** @enum {string} */
-            match: "matched" | "unclear" | "later" | "unknown" | "person" | "sender";
+            /**
+             * @description online is a student HolliHop doesn't have, counted for the teacher of the account that sent it (spec 37.4).
+             * @enum {string}
+             */
+            match: "matched" | "unclear" | "later" | "unknown" | "person" | "sender" | "online";
             match_why: string;
             credits: components["schemas"]["SatCredit"][];
             reviewed_by: string;
@@ -9960,6 +9973,7 @@ export interface components {
             changed: number;
         };
         SatSettings: {
+            bot: components["schemas"]["SatBot"];
             thresholds: components["schemas"]["SatThresholds"];
             updated_by: string;
             merges: {
@@ -9982,6 +9996,34 @@ export interface components {
                 learned: boolean;
                 posts: number;
             }[];
+        };
+        /** @description The results bot's health (spec 37.5), as it last wrote it down. */
+        SatBot: {
+            /**
+             * @description off: it has never written down anything (no token, or its container doesn't run); stopped: not heard from for three minutes; trouble: running, and problem says what stops it; ok.
+             * @enum {string}
+             */
+            state: "off" | "stopped" | "trouble" | "ok";
+            /** @description The bot's @username, without the @ */
+            username: string;
+            /** @description Its place in the group: creator, administrator, member, restricted, left, kicked */
+            member: string;
+            /** @description Group Privacy is off (an admin reads every message anyway) */
+            reads_all: boolean;
+            /** @description What stops it reading the group or answering */
+            problem: string;
+            /** Format: date-time */
+            started_at: string | null;
+            /**
+             * Format: date-time
+             * @description When it last got through to Telegram
+             */
+            seen_at: string | null;
+            /**
+             * Format: date-time
+             * @description When it last read a report
+             */
+            report_at: string | null;
         };
     };
     responses: {

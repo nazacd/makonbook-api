@@ -12070,7 +12070,7 @@ components:
           description: The best results, highest total first
           items:
             type: object
-            required: [result_id, student, date, total, reading_writing, math, teachers]
+            required: [result_id, student, date, total, reading_writing, math, teachers, taught]
             properties:
               result_id: { type: integer, format: int64 }
               student: { type: string }
@@ -12079,6 +12079,17 @@ components:
               reading_writing: { type: integer }
               math: { type: integer }
               teachers: { type: array, items: { type: string } }
+              taught:
+                type: array
+                description: Each subject counted (Reading and Writing first) and its teacher, with their picture
+                items:
+                  type: object
+                  required: [subject, id, name, photo_url]
+                  properties:
+                    subject: { type: string, enum: [english, math] }
+                    id: { type: integer, format: int32 }
+                    name: { type: string }
+                    photo_url: { type: [string, "null"], description: "The office's portrait, else the teacher's own photo, on the admin panel's origin" }
         offices:
           type: array
           description: The branches results came from, for the filter
@@ -12269,7 +12280,10 @@ components:
         math: { type: integer }
         status: { type: string, enum: [counted, review, not_ours, rejected] }
         note: { type: string }
-        match: { type: string, enum: [matched, unclear, later, unknown, person, sender] }
+        match:
+          type: string
+          enum: [matched, unclear, later, unknown, person, sender, online]
+          description: online is a student HolliHop doesn't have, counted for the teacher of the account that sent it (spec 37.4).
         match_why: { type: string }
         credits: { type: array, items: { $ref: "#/components/schemas/SatCredit" } }
         reviewed_by: { type: string }
@@ -12337,8 +12351,9 @@ components:
 
     SatSettings:
       type: object
-      required: [thresholds, updated_by, merges, senders]
+      required: [thresholds, updated_by, merges, senders, bot]
       properties:
+        bot: { $ref: "#/components/schemas/SatBot" }
         thresholds: { $ref: "#/components/schemas/SatThresholds" }
         updated_by: { type: string }
         merges:
@@ -12364,6 +12379,24 @@ components:
               teacher_name: { type: string }
               learned: { type: boolean, description: Worked out from the account's results, not set by a person }
               posts: { type: integer }
+    SatBot:
+      type: object
+      description: The results bot's health (spec 37.5), as it last wrote it down.
+      required: [state, username, member, reads_all, problem, started_at, seen_at, report_at]
+      properties:
+        state:
+          type: string
+          enum: [off, stopped, trouble, ok]
+          description: >-
+            off: it has never written down anything (no token, or its container doesn't run); stopped: not
+            heard from for three minutes; trouble: running, and problem says what stops it; ok.
+        username: { type: string, description: "The bot's @username, without the @" }
+        member: { type: string, description: "Its place in the group: creator, administrator, member, restricted, left, kicked" }
+        reads_all: { type: boolean, description: Group Privacy is off (an admin reads every message anyway) }
+        problem: { type: string, description: What stops it reading the group or answering, in words; empty if nothing }
+        started_at: { type: [string, "null"], format: date-time }
+        seen_at: { type: [string, "null"], format: date-time, description: When it last got through to Telegram }
+        report_at: { type: [string, "null"], format: date-time, description: When it last read a report }
   parameters:
     OfficeFilter:
       name: office_id

@@ -2,6 +2,7 @@ package resultsbot
 
 import (
 	"context"
+	"errors"
 	"io"
 	"log/slog"
 	"strconv"
@@ -17,16 +18,34 @@ type fakeTG struct {
 	replies []string // "thread/replyTo: text"
 	reacts  []string // "message emoji"
 	files   map[string][]byte
+	// The bot's place in the group, whether it sees every message, and
+	// what getUpdates answers.
+	member   string
+	readsAll bool
+	updates  []telegram.Update
+	pollErr  error
+	replyErr error
 }
 
 func (f *fakeTG) Me(context.Context) (telegram.User, error) {
-	return telegram.User{Username: "results_bot"}, nil
+	return telegram.User{ID: 99, Username: "results_bot", CanReadAllGroupMessages: f.readsAll}, nil
+}
+func (f *fakeTG) ChatMember(context.Context, int64, int64) (string, error) {
+	if f.member == "" {
+		return "administrator", nil
+	}
+	return f.member, nil
 }
 func (f *fakeTG) Updates(context.Context, int64, time.Duration) ([]telegram.Update, error) {
-	return nil, nil
+	u := f.updates
+	f.updates = nil
+	return u, f.pollErr
 }
 func (f *fakeTG) File(_ context.Context, id string, _ int64) ([]byte, error) { return f.files[id], nil }
 func (f *fakeTG) Reply(_ context.Context, _, thread, replyTo int64, text string) (telegram.Message, error) {
+	if f.replyErr != nil {
+		return telegram.Message{}, f.replyErr
+	}
 	f.replies = append(f.replies, strings.Join([]string{itoa(thread), itoa(replyTo)}, "/")+": "+text)
 	return telegram.Message{}, nil
 }
@@ -40,14 +59,28 @@ func itoa(v int64) string { return strconv.FormatInt(v, 10) }
 type fakeResults struct {
 	got    []satresults.Certificate
 	answer map[string]satresults.Ingested // by the file's bytes
+	fail   int                            // Ingest fails this many times first
+	offset int64
+	health []satresults.BotHealth
 }
 
 func (f *fakeResults) Ingest(_ context.Context, c satresults.Certificate) (satresults.Ingested, error) {
+	if f.fail > 0 {
+		f.fail--
+		return satresults.Ingested{}, errors.New("database down")
+	}
 	f.got = append(f.got, c)
 	return f.answer[string(c.Data)], nil
 }
-func (f *fakeResults) UpdateOffset(context.Context) (int64, error)   { return 0, nil }
-func (f *fakeResults) SaveUpdateOffset(context.Context, int64) error { return nil }
+func (f *fakeResults) UpdateOffset(context.Context) (int64, error) { return f.offset, nil }
+func (f *fakeResults) SaveUpdateOffset(_ context.Context, o int64) error {
+	f.offset = o
+	return nil
+}
+func (f *fakeResults) SaveBotHealth(_ context.Context, h satresults.BotHealth) error {
+	f.health = append(f.health, h)
+	return nil
+}
 
 const group = -1002603006385
 
@@ -70,9 +103,17 @@ func pdf(id string) *telegram.Document {
 func TestHandle(t *testing.T) {
 	tg := &fakeTG{files: map[string][]byte{"good": []byte("good"), "junk": []byte("junk"), "late": []byte("late"),
 		"plain": []byte("plain"), "edited": []byte("edited"), "dtm": []byte("dtm")}}
+	th := satresults.Thresholds{Math: 770, English: 700}
+	math := satresults.Credit{TeacherID: 1, TeacherName: "ZAFAR OLIMOV"}
 	res := &fakeResults{answer: map[string]satresults.Ingested{
-		"good":   {Post: satresults.PostNew, Status: satresults.StatusCounted, Counts: map[satresults.Subject]satresults.Credit{satresults.Math: {TeacherID: 1}}},
-		"plain":  {Post: satresults.PostNew, Status: satresults.StatusCounted, Counts: map[satresults.Subject]satresults.Credit{}},
+		"good": {Post: satresults.PostNew, Status: satresults.StatusCounted, Thresholds: th,
+			Report:  &satresults.Report{Name: "Aziza Karimova", Total: 1480, ReadingWriting: 690, Math: 790, TestDate: time.Date(2026, 10, 4, 0, 0, 0, 0, time.UTC)},
+			Counts:  map[satresults.Subject]satresults.Credit{satresults.Math: math},
+			Credits: map[satresults.Subject]satresults.Credit{satresults.Math: math, satresults.English: {TeacherID: 2, TeacherName: "Dilshod Rahimov"}}},
+		"plain": {Post: satresults.PostNew, Status: satresults.StatusCounted, Thresholds: th,
+			Report:  &satresults.Report{Name: "Ali Valiyev", Total: 1200, ReadingWriting: 600, Math: 600},
+			Counts:  map[satresults.Subject]satresults.Credit{},
+			Credits: map[satresults.Subject]satresults.Credit{satresults.Math: math}},
 		"junk":   {Post: satresults.PostUnreadable},
 		"late":   {Post: satresults.PostNew, Status: satresults.StatusNotOurs, Match: satresults.Later, Report: &satresults.Report{Name: "Ali <Valiyev>"}},
 		"edited": {Post: satresults.PostNew, Status: satresults.StatusRejected, Note: "edited: the total isn't the sum of the sections"},
@@ -114,10 +155,14 @@ func TestHandle(t *testing.T) {
 	if res.got[1].Topic != "General" || res.got[4].Topic != "Guliston Results" {
 		t.Errorf("topics: %q %q", res.got[1].Topic, res.got[4].Topic)
 	}
-	if strings.Join(tg.reacts, ",") != "10 🏆,11 👍" {
+	if strings.Join(tg.reacts, ",") != "10 🏆" {
 		t.Errorf("reactions: %v", tg.reacts)
 	}
 	want := []string{
+		"243/10: 🏆 <b>Counted</b>: Aziza Karimova, 1480 (R&amp;W 690, Math 790), October 2026.\n" +
+			"R&amp;W 690: Dilshod Rahimov, below 700, so not in the teachers' statistics.\nMath 790: Zafar Olimov.",
+		"0/11: <b>Saved</b>: Ali Valiyev, 1200 (R&amp;W 600, Math 600).\n" +
+			"R&amp;W 600: no teacher (no R&amp;W group in HolliHop before the test).\nMath 600: Zafar Olimov, below 770",
 		"0/12: This PDF isn't an SAT score report",
 		"0/13: Ali &lt;Valiyev&gt;: not counted: the student joined SAT Makon after this test.",
 		"243/14: not counted: this file isn't College Board's original report (the total isn't the sum of the sections)",
@@ -144,5 +189,114 @@ func TestPrivate(t *testing.T) {
 	}
 	if len(res.got) != 0 || len(tg.replies) != 1 || !strings.Contains(tg.replies[0], "results group") {
 		t.Fatalf("private: %v %q", res.got, tg.replies)
+	}
+}
+
+func TestAnswer(t *testing.T) {
+	th := satresults.Thresholds{Math: 770, English: 700}
+	rep := &satresults.Report{Name: "Kamola Yusupova", Total: 1500, ReadingWriting: 710, Math: 790}
+	c := satresults.Credit{TeacherID: 5, TeacherName: "TOSHPULATOV BEKZOD"}
+	online := satresults.Ingested{Post: satresults.PostNew, Status: satresults.StatusCounted, Match: satresults.Online, Thresholds: th, Report: rep,
+		Counts: map[satresults.Subject]satresults.Credit{satresults.English: c}, Credits: map[satresults.Subject]satresults.Credit{satresults.English: c}}
+	if got := answer(online); got != "🏆 <b>Counted</b>: Kamola Yusupova, 1500 (R&amp;W 710, Math 790).\n"+
+		"Not in HolliHop: an online student of the teacher who sent it.\n"+
+		"R&amp;W 710: Toshpulatov Bekzod.\nMath 790: no teacher (the teacher who sent it teaches the other subject)." {
+		t.Errorf("online: %q", got)
+	}
+	again := online
+	again.Post, again.Match = satresults.PostAgain, satresults.Matched
+	if got := answer(again); !strings.HasPrefix(got, "🏆 <b>Already counted</b>: Kamola") ||
+		!strings.HasSuffix(got, "Math 790: no teacher (no Math group in HolliHop before the test).") {
+		t.Errorf("again: %q", got)
+	}
+	unknown := satresults.Ingested{Post: satresults.PostNew, Status: satresults.StatusNotOurs, Match: satresults.Unknown, Report: rep}
+	if got := answer(unknown); !strings.Contains(got, "links this Telegram account to their teacher") {
+		t.Errorf("unknown: %q", got)
+	}
+	review := satresults.Ingested{Post: satresults.PostNew, Status: satresults.StatusReview, Note: "several students with this name", Report: rep}
+	if got := answer(review); got != "<b>Saved</b>: Kamola Yusupova, 1500 (R&amp;W 710, Math 790). The office will check it: several students with this name." {
+		t.Errorf("review: %q", got)
+	}
+	if properName("ERGASHEV ULUGBEK") != "Ergashev Ulugbek" || properName("Nodira Aliyeva") != "Nodira Aliyeva" {
+		t.Error(properName("ERGASHEV ULUGBEK"))
+	}
+}
+
+func TestHealth(t *testing.T) {
+	quiet := slog.New(slog.NewTextHandler(io.Discard, nil))
+	cases := []struct {
+		member   string
+		readsAll bool
+		want     string // the start of the problem, "" for none
+	}{
+		{"administrator", false, ""},
+		{"member", true, ""},
+		{"member", false, "The bot can't see the teachers' messages"},
+		{"left", true, "The bot isn't in the results group"},
+	}
+	for _, c := range cases {
+		tg := &fakeTG{member: c.member, readsAll: c.readsAll}
+		res := &fakeResults{}
+		b := New(tg, res, group, nil, quiet)
+		if err := b.check(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		b.health.Started = true
+		b.save(t.Context(), true)
+		h := res.health[len(res.health)-1]
+		if !strings.HasPrefix(h.Problem, c.want) || (c.want == "") != (h.Problem == "") || h.Username != "results_bot" || h.Member != c.member || !h.Started {
+			t.Errorf("%s %v: %+v", c.member, c.readsAll, h)
+		}
+	}
+
+	// Two programs reading one token: the admin panel says so.
+	tg := &fakeTG{pollErr: &telegram.Error{Code: 409, Description: "Conflict: terminated by other getUpdates request"}}
+	res := &fakeResults{}
+	b := New(tg, res, group, nil, quiet)
+	if _, err := b.poll(t.Context()); err == nil || !strings.Contains(b.problem(), "TELEGRAM_REVIEW_TOKEN") {
+		t.Errorf("conflict: %v %q", err, b.problem())
+	}
+	tg.pollErr = nil
+	if _, err := b.poll(t.Context()); err != nil || b.problem() != "" {
+		t.Errorf("after: %v %q", err, b.problem())
+	}
+
+	// /status answers in the group, even when the bot sees nothing else.
+	tg = &fakeTG{member: "member"}
+	b = New(tg, &fakeResults{}, group, nil, quiet)
+	if err := b.Handle(t.Context(), msg(40, 0, telegram.Message{Text: "/status@results_bot"})); err != nil {
+		t.Fatal(err)
+	}
+	if len(tg.replies) != 1 || !strings.Contains(tg.replies[0], "make it an admin") {
+		t.Errorf("status: %q", tg.replies)
+	}
+}
+
+func TestRetry(t *testing.T) {
+	tg := &fakeTG{files: map[string][]byte{"good": []byte("good")}}
+	res := &fakeResults{fail: 2, offset: 7, answer: map[string]satresults.Ingested{"good": {Post: satresults.PostNew, Status: satresults.StatusReview}}}
+	b := New(tg, res, group, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	u := msg(50, 0, telegram.Message{Document: pdf("good")})
+	u.UpdateID = 7
+	// The database is down twice: the update stays unread, and is read again.
+	for i, wait := range []time.Duration{5 * time.Second, 10 * time.Second} {
+		tg.updates = []telegram.Update{u}
+		got, err := b.poll(t.Context())
+		if err == nil || got != wait || res.offset != 7 || !strings.HasPrefix(b.problem(), "A report couldn't be taken") {
+			t.Fatalf("try %d: %v %v %d %q", i, got, err, res.offset, b.problem())
+		}
+	}
+	tg.updates = []telegram.Update{u}
+	if _, err := b.poll(t.Context()); err != nil || res.offset != 8 || len(res.got) != 1 || b.problem() != "" {
+		t.Fatalf("taken: %v %d %d %q", err, res.offset, len(res.got), b.problem())
+	}
+
+	// A reply Telegram refuses doesn't hold the report back.
+	tg.replyErr = &telegram.Error{Code: 400, Description: "Bad Request: not enough rights to send text messages to the chat"}
+	u2 := msg(51, 0, telegram.Message{Document: pdf("good")})
+	u2.UpdateID = 8
+	tg.updates = []telegram.Update{u2}
+	if _, err := b.poll(t.Context()); err != nil || res.offset != 9 || !strings.HasPrefix(b.problem(), "The bot can't answer") {
+		t.Fatalf("refused: %v %d %q", err, res.offset, b.problem())
 	}
 }

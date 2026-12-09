@@ -6,6 +6,17 @@ SELECT math_min, english_min, updated_by, updated_at FROM sat_settings;
 -- name: SaveSettings :exec
 UPDATE sat_settings SET math_min = @math_min, english_min = @english_min, updated_by = @updated_by, updated_at = now();
 
+-- name: BotHealth :one
+SELECT bot_username, bot_started_at, bot_seen_at, bot_report_at, bot_member, bot_reads_all, bot_problem FROM sat_settings;
+
+-- name: SaveBotHealth :exec
+-- What the results bot last found (spec 37.5): it got through to Telegram
+-- now; started: it has just started; report: it has just read a report.
+UPDATE sat_settings SET bot_username = @bot_username, bot_member = @bot_member, bot_reads_all = @bot_reads_all,
+    bot_problem = @bot_problem, bot_seen_at = now(),
+    bot_started_at = CASE WHEN @started::bool THEN now() ELSE bot_started_at END,
+    bot_report_at = CASE WHEN @report::bool THEN now() ELSE bot_report_at END;
+
 -- name: UpdateOffset :one
 SELECT update_offset FROM sat_settings;
 
@@ -119,12 +130,17 @@ WHERE r.status = 'counted' AND c.teacher_id IS NOT NULL
 
 -- name: Teachers :many
 -- Teachers' names and pictures as MakonBook has them now: the office's
--- portrait (spec 37.10), and the teacher's own account photo.
-SELECT t.id, coalesce(t.first_name_custom, t.first_name)::text AS first_name,
-       coalesce(t.last_name_custom, t.last_name)::text AS last_name, t.fired, t.portrait_id, cr.photo_id
-FROM teachers t
-LEFT JOIN credentials cr ON cr.person_kind = 'teacher' AND cr.person_id = t.id
-WHERE t.id = ANY(@ids::int[]);
+-- portrait (spec 37.10), and the teacher's own account photo. known: in
+-- teachers (one who left before MakonBook kept teachers isn't; the credits
+-- have their name).
+SELECT x.id::integer AS id, (t.id IS NOT NULL)::bool AS known,
+       coalesce(t.first_name_custom, t.first_name, '')::text AS first_name,
+       coalesce(t.last_name_custom, t.last_name, '')::text AS last_name, coalesce(t.fired, true)::bool AS fired,
+       tp.photo_id AS portrait_id, cr.photo_id
+FROM unnest(@ids::int[]) AS x(id)
+LEFT JOIN teachers t ON t.id = x.id
+LEFT JOIN teacher_portraits tp ON tp.teacher_id = x.id
+LEFT JOIN credentials cr ON cr.person_kind = 'teacher' AND cr.person_id = x.id;
 
 -- name: Results :many
 -- The results list: a status (or all), a search in the names, newest
@@ -166,18 +182,20 @@ SELECT id, source, chat_id, message_id, topic, sender_id, sender_name, caption, 
 FROM sat_posts WHERE result_id = @result_id ORDER BY posted_at;
 
 -- name: ResultsForRematch :many
--- Results a fresh look at HolliHop may settle: still to review, or not ours
--- (a student added since, an account's teacher set since), none a person
--- decided.
+-- Results a fresh look at HolliHop may settle: still to review, not ours
+-- (a student added since, an account's teacher set since), or counted as
+-- online (the student added to HolliHop since), none a person decided.
 SELECT r.id FROM sat_results r
-WHERE r.status IN ('review', 'not_ours') AND r.reviewed_by = ''
+WHERE (r.status IN ('review', 'not_ours') OR r.match_outcome = 'online') AND r.reviewed_by = ''
 ORDER BY r.id;
 
--- name: NamelessOf :many
--- The accounts' pictures with no name that no person decided: they count
--- for the account's teacher.
+-- name: SenderFollowers :many
+-- The accounts' results that follow the account's teacher, none a person
+-- decided: pictures with no name, students HolliHop doesn't have (online,
+-- spec 37.4), and names several students fit (the sender's one wins).
 SELECT r.id FROM sat_results r
-WHERE r.sender_id = ANY(@sender_ids::bigint[]) AND btrim(r.paper_name) = '' AND r.reviewed_by = ''
+WHERE r.sender_id = ANY(@sender_ids::bigint[]) AND r.reviewed_by = ''
+  AND (btrim(r.paper_name) = '' OR r.match_outcome IN ('unknown', 'online', 'unclear'))
 ORDER BY r.id;
 
 -- name: SaveNameLink :exec
@@ -241,35 +259,58 @@ SELECT p.content_type, p.data
 FROM photos p
 WHERE p.id = @id
   AND (EXISTS (SELECT 1 FROM credentials c WHERE c.person_kind = 'teacher' AND c.photo_id = p.id)
-       OR EXISTS (SELECT 1 FROM teachers t WHERE t.portrait_id = p.id));
+       OR EXISTS (SELECT 1 FROM teacher_portraits t WHERE t.photo_id = p.id));
 
 -- name: PortraitTeachers :many
 -- The teachers the office gives portraits to: those working now, and anyone
--- credited with a counted result (the board shows them, left or not).
-SELECT t.id, coalesce(t.first_name_custom, t.first_name)::text AS first_name,
-       coalesce(t.last_name_custom, t.last_name)::text AS last_name, t.fired, t.portrait_id, cr.photo_id,
-       EXISTS (SELECT 1 FROM sat_credits c JOIN sat_results r ON r.id = c.result_id
-               LEFT JOIN sat_teacher_merges m ON m.teacher_id = c.teacher_id
-               WHERE r.status = 'counted' AND coalesce(m.into_id, c.teacher_id) = t.id)::bool AS credited
-FROM teachers t
-LEFT JOIN credentials cr ON cr.person_kind = 'teacher' AND cr.person_id = t.id
-WHERE t.id > 0 AND NOT EXISTS (SELECT 1 FROM sat_teacher_merges m WHERE m.teacher_id = t.id)
-  AND (NOT t.fired OR EXISTS (SELECT 1 FROM sat_credits c JOIN sat_results r ON r.id = c.result_id
-                              LEFT JOIN sat_teacher_merges m ON m.teacher_id = c.teacher_id
-                              WHERE r.status = 'counted' AND coalesce(m.into_id, c.teacher_id) = t.id))
-ORDER BY last_name, first_name, t.id;
+-- credited with a counted result (the board shows them, left or not). One
+-- who left before MakonBook kept teachers has only the name on the credits.
+WITH credited AS (
+    SELECT DISTINCT coalesce(m.into_id, c.teacher_id) AS id
+    FROM sat_credits c
+    JOIN sat_results r ON r.id = c.result_id
+    LEFT JOIN sat_teacher_merges m ON m.teacher_id = c.teacher_id
+    WHERE r.status = 'counted' AND c.teacher_id IS NOT NULL
+), people AS (
+    SELECT t.id FROM teachers t WHERE NOT t.fired
+    UNION
+    SELECT id FROM credited
+)
+SELECT x.id::integer AS id,
+       coalesce(coalesce(t.first_name_custom, t.first_name) || ' ' || coalesce(t.last_name_custom, t.last_name),
+                (SELECT c.teacher_name FROM sat_credits c WHERE c.teacher_id = x.id ORDER BY c.result_id DESC LIMIT 1),
+                '')::text AS name,
+       coalesce(t.last_name_custom, t.last_name, '')::text AS last_name,
+       coalesce(t.fired, true)::bool AS fired,
+       tp.photo_id AS portrait_id, cr.photo_id,
+       EXISTS (SELECT 1 FROM credited k WHERE k.id = x.id)::bool AS credited
+FROM people x
+LEFT JOIN teachers t ON t.id = x.id
+LEFT JOIN teacher_portraits tp ON tp.teacher_id = x.id
+LEFT JOIN credentials cr ON cr.person_kind = 'teacher' AND cr.person_id = x.id
+WHERE x.id > 0 AND NOT EXISTS (SELECT 1 FROM sat_teacher_merges m WHERE m.teacher_id = x.id)
+ORDER BY 3, 2, 1;
 
--- name: PortraitOf :one
--- A teacher merged into another (spec 37.8) has its portrait on that one.
-SELECT t.id, t.portrait_id FROM teachers t
-WHERE t.id = coalesce((SELECT m.into_id FROM sat_teacher_merges m WHERE m.teacher_id = @id), @id)
-FOR UPDATE;
+-- name: PortraitOwner :one
+-- Whose portrait a teacher's is: one merged into another (spec 37.8) has it
+-- on that one. A teacher MakonBook keeps, or one credited with results.
+SELECT x.id::integer AS id
+FROM (SELECT coalesce((SELECT m.into_id FROM sat_teacher_merges m WHERE m.teacher_id = @id), @id)::integer AS id) x
+WHERE x.id > 0 AND (EXISTS (SELECT 1 FROM teachers t WHERE t.id = x.id)
+                    OR EXISTS (SELECT 1 FROM sat_credits c WHERE c.teacher_id = x.id));
 
--- name: SetPortrait :exec
-UPDATE teachers SET portrait_id = @portrait_id WHERE id = @id;
+-- name: DropPortrait :exec
+-- The teacher's portrait goes, its photo with it.
+DELETE FROM photos WHERE id IN (SELECT photo_id FROM teacher_portraits WHERE teacher_id = @teacher_id);
+
+-- name: AddPortrait :exec
+INSERT INTO teacher_portraits (teacher_id, photo_id) VALUES (@teacher_id, @photo_id);
+
+-- name: MovePortrait :exec
+-- A teacher merged into another hands their portrait over, unless that one
+-- has their own.
+UPDATE teacher_portraits p SET teacher_id = @into_id::integer
+WHERE p.teacher_id = @from_id::integer AND NOT EXISTS (SELECT 1 FROM teacher_portraits o WHERE o.teacher_id = @into_id::integer);
 
 -- name: InsertPhoto :exec
 INSERT INTO photos (id, content_type, data) VALUES (@id, @content_type, @data);
-
--- name: DeletePhoto :exec
-DELETE FROM photos WHERE id = @id;

@@ -713,16 +713,21 @@ Teachers post their students' SAT score reports in the results group
 it is College Board's own file, finds the student in HolliHop and credits each
 subject to the teacher who taught it before the test; the admin panel's
 SAT results → Statistics shows the counts (Math 770 and Reading and Writing
-700 by default, set in SAT results → Results settings by a super admin). The bot answers only when a
-file isn't counted; a counted one gets a 🏆 reaction (👍 below the thresholds).
+700 by default, set in SAT results → Results settings by a super admin). The bot answers every PDF in
+the group: who it counted it for (each subject and its teacher), or why it didn't; a counted one also
+gets a 🏆 reaction.
 
 Once:
 
 1. In Telegram, **@BotFather → /newbot**; keep the token. **/mybots → the bot
    → Bot Settings → Allow Groups → on** and **Group Privacy → off** (it has to
-   read the teachers' messages, not only commands).
-2. Add the bot to the results group and make it an **admin** (to reply and
-   react).
+   read the teachers' messages, not only commands). The token is this bot's
+   alone: not the review bot's (`TELEGRAM_REVIEW_TOKEN`) or any other
+   program's, since only one program can read a bot's messages.
+2. Add the bot to the results group and make it an **admin** (to read every
+   message, reply and react). Turning Group Privacy off only takes effect for a
+   group the bot joins afterwards: if it was already in the group, remove it
+   and add it again, or simply make it an admin.
 3. On the server, in `.env`: `TELEGRAM_RESULTS_TOKEN=<the token>`,
    `TELEGRAM_RESULTS_CHAT_ID=-1002603006385` (the group's ID; if it changes,
    leave it empty and `docker compose logs results-bot` shows the ID when the
@@ -730,9 +735,41 @@ Once:
    `TELEGRAM_RESULTS_SKIP_TOPICS=987` (the DTM topic: the number in the link
    of any message in it, `t.me/c/2603006385/987/…`). Then
    `docker compose up -d`.
+4. Check that it runs: `docker compose ps` lists `results-bot` (the compose
+   file on the server has to have the service; copy it from
+   `deploy/docker-compose.yml` if not), and SAT results → Results
+   settings shows the bot as **Working**. In the group, `/status@<the bot>`
+   answers whether it reads the group.
 
 The bot needs the HolliHop settings the API already has. From then on, only
 College Board's own PDF counts; pictures get a reply asking for the PDF.
+
+When a PDF gets no answer, Results settings says what is wrong (the bot
+checks itself when it starts and every ten minutes):
+
+- **Not started**: the bot never ran with this database. `docker compose ps`
+  and `docker compose logs results-bot`: the service is missing from the
+  compose file, or `TELEGRAM_RESULTS_TOKEN` is empty (the bot waits idle
+  then).
+- **Not running**: it ran, but not in the last three minutes. `docker compose
+  logs results-bot`, then `docker compose up -d`.
+- **Needs a fix**, with what to change: the token is wrong; a webhook is set,
+  or another program reads this bot's updates (the same token used twice); the
+  bot isn't in the group (or `TELEGRAM_RESULTS_CHAT_ID` is another group's); it
+  can't see the teachers' messages or can't answer (make it an admin).
+
+A file the bot couldn't take (Telegram or the database failing) is tried
+again for about five minutes; then the sender is asked to send it again.
+
+### Online students
+
+A student HolliHop doesn't have at all (the online ones, often) counts for
+the teacher of the Telegram account that sent the report: in Results settings
+→ each account's teacher, choose the teacher. HolliHop still comes first: a
+student it has, or a name that fits several, is never online. After choosing,
+the account's results are settled again at once; Match again does the same
+for everyone. Results a person already decided (in Certificates) stay as they
+were: count those by hand.
 
 ### The group's history
 
@@ -772,7 +809,10 @@ rm -r /tmp/portraits
 
 It prints each teacher it set, skips files not named by an id (the
 placeholder), and ends with the teachers who have results but no portrait.
-Running it again replaces them. The portraits are never committed.
+Running it again replaces them. A teacher who left long ago (whom MakonBook
+never stored) takes a portrait as long as they have results; a teacher merged
+into another (Results settings → Teachers counted as one) gives it to that
+one. The portraits are never committed.
 
 ## Demo accounts for app store review
 

@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import { Star } from 'lucide-react';
+import { useId, useState } from 'react';
 import { Link } from 'react-router';
 
 import { useMe, useSatStats, type SatBucket, type SatOverview, type SatPeriod, type SatSitting, type SatSubject, type SatTeacherRow } from '../api/hooks';
@@ -563,36 +564,192 @@ function Sittings({ sittings }: { sittings: SatSitting[] }) {
   );
 }
 
-// ---- The best results ----
+// ---- The best results: the school's honour board ----
 
+type Top = SatOverview['top'][number];
+
+/** The best results as a school's honour board: gold lettering on a dark
+ * board, the first place in a laurel wreath between the portraits of who
+ * taught them, then every other name on its line with their teachers' faces.
+ * Places are shared on equal totals (1, 2, 2, 4). */
 function Best({ rows }: { rows: SatOverview['top'] }) {
   if (rows.length === 0) return null;
+  const places = rows.map((r) => 1 + rows.filter((x) => x.total > r.total).length);
+  const first = rows.filter((_, i) => places[i] === 1);
+  const rest = rows.slice(first.length);
   return (
-    <section className="stack" style={{ gap: 12 }} aria-labelledby="sat-best">
-      <div>
+    <section className="sat-board" aria-labelledby="sat-best">
+      <header className="sat-board-head">
+        <p className="sat-eyebrow">Honour board</p>
         <h2 id="sat-best">The best results</h2>
-        <p className="small muted">The highest totals among the top scores, and who taught them.</p>
-      </div>
-      <ol className="sat-best">
-        {rows.map((r, i) => (
+        <p>The highest totals among the top scores, and who taught them.</p>
+      </header>
+      <ol className="sat-board-first" aria-label="First place">
+        {first.map((r) => (
           <li key={r.result_id}>
-            <Link to={`/results/certificates/${r.result_id}`} className={`sat-best-card${i < 3 ? ` m${i + 1}` : ''}`}>
-              <span className="sat-best-top">
-                <b className="sat-best-total tabular">{r.total}</b>
-                <span className="sat-best-place">{i + 1}</span>
-              </span>
-              <b className="sat-best-name">{properName(r.student)}</b>
-              <span className="small muted">
-                R&amp;W {r.reading_writing}, Math {r.math}
-              </span>
-              <span className="small muted">{sittingName(r.date)}</span>
-              {r.teachers.length > 0 && <span className="small sat-best-teachers">{r.teachers.join(', ')}</span>}
-            </Link>
+            <Champion r={r} />
           </li>
         ))}
       </ol>
+      {rest.length > 0 && (
+        <ol className={`sat-board-list${rest.length > 5 ? ' two' : ''}`} aria-label="The next places">
+          {rest.map((r, i) => (
+            <li key={r.result_id}>
+              <Honour r={r} place={places[first.length + i] ?? first.length + i + 1} />
+            </li>
+          ))}
+        </ol>
+      )}
     </section>
   );
+}
+
+/** The first place: the total inside the wreath, the name under it, and a
+ * teacher at each side (R&W on the left, Math on the right; one teacher of
+ * both stands at the right). */
+function Champion({ r }: { r: Top }) {
+  const teachers = byTeacher(r);
+  const [left, right] = teachers.length === 2 ? teachers : [undefined, teachers[0]];
+  const side = (t: Teacher | undefined, at: 'left' | 'right') =>
+    t && (
+      <span className={`sat-champion-teacher ${at}`}>
+        <img src={t.photo_url ?? placeholder} alt="" loading="lazy" decoding="async" />
+        <b>{properName(t.name)}</b>
+        <small>Taught {t.subjects}</small>
+      </span>
+    );
+  return (
+    <Link to={`/results/certificates/${r.result_id}`} className={`sat-champion${teachers.length === 1 ? ' one' : ''}`}>
+      {side(left, 'left')}
+      <span className="sat-champion-centre">
+        <span className="sat-champion-crown">
+          <Laurel />
+          <span className="sat-champion-total tabular">{r.total}</span>
+          <span className="sat-champion-medal" aria-hidden="true">
+            1
+          </span>
+        </span>
+        <span className="sat-champion-name">{properName(r.student)}</span>
+        <Sections r={r} />
+      </span>
+      {side(right, 'right')}
+    </Link>
+  );
+}
+
+/** A laurel wreath in the board's gold, drawn here: two branches of paired
+ * leaves along an ellipse, from the stems at the bottom to the open top. */
+function Laurel() {
+  const gold = useId();
+  const [cx, cy, rx, ry] = [200, 118, 168, 100];
+  const at = (deg: number) => {
+    const th = (deg * Math.PI) / 180;
+    // The branch's direction there, in degrees, as it climbs.
+    const tangent = (Math.atan2(ry * Math.cos(th), -rx * Math.sin(th)) * 180) / Math.PI;
+    return { x: cx + rx * Math.cos(th), y: cy + ry * Math.sin(th), tangent };
+  };
+  const [from, to, n] = [97, 242, 12];
+  const leaves = Array.from({ length: n }, (_, i) => {
+    const p = at(from + ((to - from) * (i + 0.6)) / n);
+    const s = 1 - (0.4 * i) / n;
+    return [
+      { ...p, turn: p.tangent - 40, s },
+      { ...p, turn: p.tangent + 36, s: s * 0.86 },
+    ];
+  }).flat();
+  const tip = at(to);
+  leaves.push({ ...tip, turn: tip.tangent, s: 0.62 });
+  const start = at(from);
+  const stem = `M${start.x} ${start.y}A${rx} ${ry} 0 0 1 ${tip.x} ${tip.y}`;
+  const branch = (
+    <>
+      <path d={stem} fill="none" stroke={`url(#${gold})`} strokeWidth="2.2" strokeLinecap="round" />
+      {leaves.map((l, i) => (
+        <path
+          key={i}
+          d="M0 0C7.5-7 7.5-21 0-30C-7.5-21-7.5-7 0 0Z"
+          transform={`translate(${l.x.toFixed(1)} ${l.y.toFixed(1)}) rotate(${(l.turn + 90).toFixed(1)}) scale(${l.s.toFixed(2)})`}
+        />
+      ))}
+    </>
+  );
+  return (
+    <svg className="sat-laurel" viewBox="0 0 400 240" aria-hidden="true">
+      <defs>
+        <linearGradient id={gold} x1="0" y1="0" x2="0" y2="240" gradientUnits="userSpaceOnUse">
+          <stop offset="0" stopColor="#f8e3a0" />
+          <stop offset="0.55" stopColor="#dcb65c" />
+          <stop offset="1" stopColor="#94701f" />
+        </linearGradient>
+      </defs>
+      <g fill={`url(#${gold})`}>
+        {branch}
+        <g transform="translate(400 0) scale(-1 1)">{branch}</g>
+      </g>
+    </svg>
+  );
+}
+
+function Honour({ r, place }: { r: Top; place: number }) {
+  const teachers = byTeacher(r);
+  return (
+    <Link to={`/results/certificates/${r.result_id}`} className={`sat-honour${place <= 3 ? ` m${place}` : ''}`}>
+      <span className="sat-honour-place" aria-label={`Place ${place}`}>
+        {place}
+      </span>
+      <span className="sat-honour-total tabular">{r.total}</span>
+      <span className="sat-honour-who">
+        <b>{properName(r.student)}</b>
+        <Sections r={r} />
+      </span>
+      {teachers.length > 0 && (
+        <span className="sat-honour-teachers">
+          <span className="sat-honour-faces" aria-hidden="true">
+            {teachers.map((t) => (
+              <img key={t.id} src={t.photo_url ?? placeholder} alt="" loading="lazy" decoding="async" />
+            ))}
+          </span>
+          <span className="sat-honour-names">
+            {teachers.map((t) => (
+              <span key={t.id}>
+                {properName(t.name)} <small>{t.subjects}</small>
+              </span>
+            ))}
+          </span>
+        </span>
+      )}
+    </Link>
+  );
+}
+
+/** "R&W 790, Math 800, October 2026", a perfect 800 starred. */
+function Sections({ r }: { r: Top }) {
+  const part = (label: string, score: number) => (
+    <span className={score === 800 ? 'perfect' : undefined} title={score === 800 ? 'A perfect 800' : undefined}>
+      {score === 800 && <Star aria-hidden="true" />}
+      {label} {score}
+    </span>
+  );
+  return (
+    <span className="sat-board-sections">
+      {part('R&W', r.reading_writing)}
+      {part('Math', r.math)}
+      <span>{sittingName(r.date)}</span>
+    </span>
+  );
+}
+
+type Teacher = { id: number; name: string; photo_url: string | null; subjects: string };
+
+/** A result's teachers, each once with the subjects they taught. */
+function byTeacher(r: Top): Teacher[] {
+  const out: { id: number; name: string; photo_url: string | null; subjects: SatSubject[] }[] = [];
+  for (const t of r.taught) {
+    const had = out.find((x) => x.id === t.id);
+    if (had) had.subjects.push(t.subject);
+    else out.push({ id: t.id, name: t.name, photo_url: t.photo_url, subjects: [t.subject] });
+  }
+  return out.map((t) => ({ ...t, subjects: t.subjects.length === 2 ? 'R&W and Math' : SUBJECT_SHORT[t.subjects[0] ?? 'math'] }));
 }
 
 // ---- Shared with the teacher's page ----

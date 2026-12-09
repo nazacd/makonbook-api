@@ -31,6 +31,7 @@ export const MATCH: Record<SatResult['match'], string> = {
   unknown: 'No such student in HolliHop',
   person: 'Chosen by a person',
   sender: 'Credited from the sender’s results',
+  online: 'Online: the sender’s student',
 };
 
 export const VALIDITY: Record<SatResult['validity'], { label: string; tone: string }> = {
