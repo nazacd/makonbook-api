@@ -154,3 +154,67 @@ func TestIngest(t *testing.T) {
 		t.Errorf("another branch: %+v %v", ov.Totals, err)
 	}
 }
+
+// An account's teacher, set by a person, takes its pictures with no name
+// with it at once; Nobody sends them back to review.
+func TestSenderTeacher(t *testing.T) {
+	pool := testdb.New(t)
+	ctx := t.Context()
+	s := NewService(pool, fakeHH{})
+	s.now = func() time.Time { return now }
+	const sender = 888
+	var ids []int64
+	for msg := int64(1); msg <= 2; msg++ {
+		got, err := s.Ingest(ctx, Certificate{Source: SourceImport, ChatID: -1002603006385, MessageID: msg, SenderID: sender, SenderName: "Xodim",
+			PostedAt: now, Name: "p.jpg", Mime: "image/jpeg", Data: []byte{byte(msg)},
+			Read: &Report{TestDate: d("2026-03-14"), Total: 1380 + int(msg)*10, ReadingWriting: 600, Math: 780 + int(msg)*10}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.Status != StatusReview {
+			t.Fatalf("no teacher known yet: %+v", got)
+		}
+		ids = append(ids, got.ResultID)
+	}
+	status := func(want string, teacher int32) {
+		t.Helper()
+		for _, id := range ids {
+			d, err := s.Result(ctx, scope.Offices{All: true}, id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var math int32
+			for _, c := range d.Credits {
+				if c.Subject == string(Math) && c.TeacherID != nil {
+					math = *c.TeacherID
+				}
+			}
+			if d.Status != want || math != teacher {
+				t.Errorf("result %d: %s, math credited to %d; want %s, %d", id, d.Status, math, want, teacher)
+			}
+		}
+	}
+
+	got, err := s.SetSender(ctx, sender, 10, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Changed != 2 {
+		t.Errorf("a teacher chosen: %d changed, want 2", got.Changed)
+	}
+	status(StatusCounted, 10)
+	if n, err := s.Rematch(ctx); err != nil || n != 0 {
+		t.Errorf("Match again after it: %d changed, %v", n, err)
+	}
+	status(StatusCounted, 10)
+
+	if got, err = s.SetSender(ctx, sender, 0, false); err != nil || got.Changed != 2 {
+		t.Fatalf("nobody: %+v, %v", got.Changed, err)
+	}
+	status(StatusReview, 0)
+	// Worked out from the account's results: it has none with a name.
+	if got, err = s.SetSender(ctx, sender, 0, true); err != nil || got.Changed != 0 {
+		t.Fatalf("worked out: %+v, %v", got.Changed, err)
+	}
+	status(StatusReview, 0)
+}

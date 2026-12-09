@@ -223,7 +223,7 @@ func (s *Service) Ingest(ctx context.Context, c Certificate) (Ingested, error) {
 		return Ingested{}, err
 	}
 	if outcome != PostAgain && c.SenderID != 0 {
-		if err := s.LearnSenders(ctx); err != nil {
+		if err := s.relearn(ctx); err != nil {
 			return Ingested{}, err
 		}
 	}
@@ -372,6 +372,15 @@ func (s *Service) settle(ctx context.Context, q *db.Queries, id int64, byHand *S
 	if err != nil {
 		return fmt.Errorf("read HolliHop: %w", err)
 	}
+	if byHand == nil && strings.TrimSpace(f.PaperName) == "" && f.SenderID.Valid {
+		teachers, err := s.SenderTeachers(ctx)
+		if err != nil {
+			return err
+		}
+		if t, ok := teachers[f.SenderID.Int64]; ok {
+			byHand = &t
+		}
+	}
 	test := f.TestDate.Time
 	var d Decision
 	var cands []Candidate
@@ -495,18 +504,20 @@ func statusOf(source string, v Validity, problems []string, d Decision) (string,
 }
 
 // LearnSenders works out each account's teacher from the results it sent:
-// the teacher credited in most of them (at least three, and 70 %). An
-// account a person set is left alone.
-func (s *Service) LearnSenders(ctx context.Context) error {
+// the teacher credited in most of them (at least three, and 70 %), and
+// returns the accounts whose teacher changed. An account a person set is
+// left alone.
+func (s *Service) LearnSenders(ctx context.Context) ([]int64, error) {
 	q := db.New(s.pool)
 	learned, err := s.learned(ctx, q)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	senders, err := q.Senders(ctx)
 	if err != nil {
-		return err
+		return nil, err
 	}
+	var changed []int64
 	for _, sd := range senders {
 		if !sd.Learned {
 			continue
@@ -516,10 +527,35 @@ func (s *Service) LearnSenders(ctx context.Context) error {
 			continue
 		}
 		if err := q.SetSender(ctx, db.SetSenderParams{TelegramID: sd.TelegramID, TeacherID: int4Or(t.TeacherID), Learned: true}); err != nil {
-			return err
+			return nil, err
 		}
+		changed = append(changed, sd.TelegramID)
 	}
-	return nil
+	return changed, nil
+}
+
+// relearn works out the accounts' teachers again, and their pictures with no
+// name follow.
+func (s *Service) relearn(ctx context.Context) error {
+	changed, err := s.LearnSenders(ctx)
+	if err != nil {
+		return err
+	}
+	_, err = s.followSenders(ctx, changed)
+	return err
+}
+
+// followSenders settles again the pictures with no name of the accounts
+// given, for their teachers now, and says how many changed.
+func (s *Service) followSenders(ctx context.Context, senders []int64) (int, error) {
+	if len(senders) == 0 {
+		return 0, nil
+	}
+	ids, err := db.New(s.pool).NamelessOf(ctx, senders)
+	if err != nil {
+		return 0, err
+	}
+	return s.resettle(ctx, ids)
 }
 
 // learned is each account's teacher by the evidence, with the subject
@@ -607,14 +643,20 @@ func (s *Service) Rematch(ctx context.Context) (int, error) {
 	if _, err := s.lib.get(ctx, true); err != nil {
 		return 0, err
 	}
-	q := db.New(s.pool)
-	ids, err := q.ResultsForRematch(ctx)
+	ids, err := db.New(s.pool).ResultsForRematch(ctx)
 	if err != nil {
 		return 0, err
 	}
+	return s.resettle(ctx, ids)
+}
+
+// resettle settles results again as they would be now, and says how many
+// changed: their status, student or credited teachers.
+func (s *Service) resettle(ctx context.Context, ids []int64) (int, error) {
+	q := db.New(s.pool)
 	changed := 0
 	for _, id := range ids {
-		before, err := q.Result(ctx, id)
+		before, err := s.outcome(ctx, q, id)
 		if err != nil {
 			return changed, err
 		}
@@ -622,15 +664,32 @@ func (s *Service) Rematch(ctx context.Context) (int, error) {
 		if err != nil {
 			return changed, err
 		}
-		after, err := q.Result(ctx, id)
+		after, err := s.outcome(ctx, q, id)
 		if err != nil {
 			return changed, err
 		}
-		if after.Status != before.Status || after.StudentID != before.StudentID {
+		if after != before {
 			changed++
 		}
 	}
 	return changed, nil
+}
+
+// outcome is what a result came to, to tell whether settling it changed it.
+func (s *Service) outcome(ctx context.Context, q *db.Queries, id int64) (string, error) {
+	r, err := q.Result(ctx, id)
+	if err != nil {
+		return "", err
+	}
+	credits, err := q.Credits(ctx, []int64{id})
+	if err != nil {
+		return "", err
+	}
+	out := fmt.Sprintf("%s %d %v", r.Status, r.StudentID.Int32, r.StudentID.Valid)
+	for _, c := range credits {
+		out += fmt.Sprintf(" %s:%d", c.Subject, c.TeacherID.Int32)
+	}
+	return out, nil
 }
 
 func round2(f float64) float64 { return float64(int(f*100+0.5)) / 100 }

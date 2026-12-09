@@ -166,9 +166,17 @@ FROM sat_posts WHERE result_id = @result_id ORDER BY posted_at;
 
 -- name: ResultsForRematch :many
 -- Results a fresh look at HolliHop may settle: still to review, or not ours
--- (a student added since), none a person decided.
+-- (a student added since, an account's teacher set since), none a person
+-- decided.
 SELECT r.id FROM sat_results r
-WHERE r.status IN ('review', 'not_ours') AND r.reviewed_by = '' AND r.paper_name <> ''
+WHERE r.status IN ('review', 'not_ours') AND r.reviewed_by = ''
+ORDER BY r.id;
+
+-- name: NamelessOf :many
+-- The accounts' pictures with no name that no person decided: they count
+-- for the account's teacher.
+SELECT r.id FROM sat_results r
+WHERE r.sender_id = ANY(@sender_ids::bigint[]) AND btrim(r.paper_name) = '' AND r.reviewed_by = ''
 ORDER BY r.id;
 
 -- name: SaveNameLink :exec

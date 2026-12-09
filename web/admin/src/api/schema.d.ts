@@ -5818,8 +5818,10 @@ export interface paths {
         /**
          * Set a Telegram account's teacher (super admins)
          * @description Spec 37.6. Whose results the account posts: a picture with no name in
-         *     the group's history is credited to them. learn true goes back to
-         *     working it out from the account's results.
+         *     the group's history is credited to them. learn true forgets the
+         *     choice and works it out from the account's results again. The
+         *     account's pictures with no name that no person decided follow at
+         *     once (and other accounts', when their teachers are worked out again).
          */
         put: operations["adminSatSetSender"];
         post?: never;
@@ -9836,6 +9838,10 @@ export interface components {
             }[];
             /** Format: date-time */
             reviewed_at: string | null;
+        };
+        SatSenderChange: components["schemas"]["SatSettings"] & {
+            /** @description Results whose status or credited teacher changed with it */
+            changed: number;
         };
         SatSettings: {
             thresholds: components["schemas"]["SatThresholds"];
@@ -20655,13 +20661,13 @@ export interface operations {
             };
         };
         responses: {
-            /** @description The settings */
+            /** @description The settings, with how many results changed */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["SatSettings"];
+                    "application/json": components["schemas"]["SatSenderChange"];
                 };
             };
             401: components["responses"]["Error"];

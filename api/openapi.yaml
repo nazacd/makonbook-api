@@ -7869,8 +7869,10 @@ paths:
       summary: Set a Telegram account's teacher (super admins)
       description: |
         Spec 37.6. Whose results the account posts: a picture with no name in
-        the group's history is credited to them. learn true goes back to
-        working it out from the account's results.
+        the group's history is credited to them. learn true forgets the
+        choice and works it out from the account's results again. The
+        account's pictures with no name that no person decided follow at
+        once (and other accounts', when their teachers are worked out again).
       operationId: adminSatSetSender
       tags: [admin]
       security: [{ adminCookie: [] }]
@@ -7889,8 +7891,8 @@ paths:
                 learn: { type: boolean }
       responses:
         "200":
-          description: The settings
-          content: { application/json: { schema: { $ref: "#/components/schemas/SatSettings" } } }
+          description: The settings, with how many results changed
+          content: { application/json: { schema: { $ref: "#/components/schemas/SatSenderChange" } } }
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
@@ -12196,6 +12198,14 @@ components:
                   outcome: { type: string, enum: [new, again, better, unreadable] }
                   link: { type: string, description: The message in Telegram; empty when it can't be opened }
             reviewed_at: { type: [string, "null"], format: date-time }
+    SatSenderChange:
+      allOf:
+        - { $ref: "#/components/schemas/SatSettings" }
+        - type: object
+          required: [changed]
+          properties:
+            changed: { type: integer, description: "Results whose status or credited teacher changed with it" }
+
     SatSettings:
       type: object
       required: [thresholds, updated_by, merges, senders]

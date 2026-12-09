@@ -1252,6 +1252,7 @@ export type SatResultDetail = Schemas["SatResultDetail"];
 export type SatCandidate = Schemas["SatCandidate"];
 export type SatSettings = Schemas["SatSettings"];
 export type SatThresholds = Schemas["SatThresholds"];
+export type SatSenderChange = Schemas["SatSenderChange"];
 export type SatStatus = SatResult["status"];
 export type SatSubject = Schemas["SatCredit"]["subject"];
 
@@ -1381,7 +1382,7 @@ export function useSatSettings() {
 }
 
 /** Settings as the API answered a change: the figures follow them. */
-function useSatSettingsChange<V>(fn: (v: V) => Promise<SatSettings>) {
+function useSatSettingsChange<V, R extends SatSettings = SatSettings>(fn: (v: V) => Promise<R>) {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: fn,

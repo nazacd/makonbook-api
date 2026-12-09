@@ -596,32 +596,47 @@ func (s *Service) Merge(ctx context.Context, teacher, into int32, by string) (Se
 	return s.Settings(ctx)
 }
 
-// SetSender is a person saying which teacher an account sends results for
-// (0: none); learn hands it back to the evidence.
-func (s *Service) SetSender(ctx context.Context, telegramID int64, teacher int32, learn bool) (Settings, error) {
+// SenderChange is the settings after an account's teacher changed, with how
+// many of the account's pictures with no name (and other accounts', when
+// their teachers were worked out again) changed with it.
+type SenderChange struct {
+	Settings
+	Changed int `json:"changed"`
+}
+
+// SetSender sets the teacher an account posts results for (0: nobody), or,
+// with learn, has it worked out from the account's results again. The
+// account's pictures with no name follow at once.
+func (s *Service) SetSender(ctx context.Context, telegramID int64, teacher int32, learn bool) (SenderChange, error) {
 	q := db.New(s.pool)
 	if learn {
-		if err := q.SetSender(ctx, db.SetSenderParams{TelegramID: telegramID, Learned: true}); err != nil {
-			return Settings{}, err
-		}
-		if err := s.LearnSenders(ctx); err != nil {
-			return Settings{}, err
-		}
-		return s.Settings(ctx)
-	}
-	if teacher != 0 {
+		teacher = 0
+	} else if teacher != 0 {
 		b, err := s.lib.get(ctx, false)
 		if err != nil {
-			return Settings{}, err
+			return SenderChange{}, err
 		}
 		if _, ok := b.teachers[teacher]; !ok {
-			return Settings{}, &InputError{"no such teacher in HolliHop"}
+			return SenderChange{}, &InputError{"no such teacher in HolliHop"}
 		}
 	}
-	if err := q.SetSender(ctx, db.SetSenderParams{TelegramID: telegramID, TeacherID: int4Or(teacher), Learned: false}); err != nil {
-		return Settings{}, err
+	if err := q.SetSender(ctx, db.SetSenderParams{TelegramID: telegramID, TeacherID: int4Or(teacher), Learned: learn}); err != nil {
+		return SenderChange{}, err
 	}
-	return s.Settings(ctx)
+	changed := []int64{telegramID}
+	if learn {
+		more, err := s.LearnSenders(ctx)
+		if err != nil {
+			return SenderChange{}, err
+		}
+		changed = append(changed, more...)
+	}
+	n, err := s.followSenders(ctx, changed)
+	if err != nil {
+		return SenderChange{}, err
+	}
+	set, err := s.Settings(ctx)
+	return SenderChange{Settings: set, Changed: n}, err
 }
 
 func ptr4(v pgtype.Int4) *int32 {

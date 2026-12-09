@@ -114,7 +114,7 @@ func (s *Service) Import(ctx context.Context, folder string, loc *time.Location,
 	for i, c := range certs {
 		if nameless(c) {
 			if teachers == nil {
-				if err := s.LearnSenders(ctx); err != nil {
+				if err := s.relearn(ctx); err != nil {
 					return sum, err
 				}
 				if teachers, err = s.SenderTeachers(ctx); err != nil {
