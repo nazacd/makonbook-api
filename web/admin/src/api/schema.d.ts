@@ -5883,11 +5883,15 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /**
+         * How Match again is going (super admins)
+         * @description The latest Match again since the API started (`idle` when none). Ask every second or two while it runs.
+         */
+        get: operations["adminSatRematchStatus"];
         put?: never;
         /**
-         * Match again (super admins)
-         * @description The results to review and the ones not ours, with HolliHop read afresh. Those a person settled stay.
+         * Start Match again (super admins)
+         * @description The results to review, the ones not ours and the online ones, with HolliHop read afresh; those a person settled stay. It runs in the background (a few hundred results take longer than a request may last): this starts it, or answers the one under way, and GET says how far it has come.
          */
         post: operations["adminSatRematch"];
         delete?: never;
@@ -9996,6 +10000,19 @@ export interface components {
                 learned: boolean;
                 posts: number;
             }[];
+        };
+        /** @description A Match again in the background: `reading` HolliHop, then `matching` the results one by one (`done` of `total`, `changed` so far), then `done`, or `failed` with `problem` in words (the results already settled stay; starting again carries on). `idle` when none ran since the API started. */
+        SatRematch: {
+            /** @enum {string} */
+            state: "idle" | "reading" | "matching" | "done" | "failed";
+            done: number;
+            total: number;
+            changed: number;
+            problem: string;
+            /** Format: date-time */
+            started_at: string | null;
+            /** Format: date-time */
+            finished_at: string | null;
         };
         /** @description The results bot's health (spec 37.5), as it last wrote it down. */
         SatBot: {
@@ -20938,6 +20955,28 @@ export interface operations {
             503: components["responses"]["Error"];
         };
     };
+    adminSatRematchStatus: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The latest run */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SatRematch"];
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+        };
+    };
     adminSatRematch: {
         parameters: {
             query?: never;
@@ -20950,20 +20989,17 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description How many results changed */
-            200: {
+            /** @description The run, just started or under way */
+            202: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        changed: number;
-                    };
+                    "application/json": components["schemas"]["SatRematch"];
                 };
             };
             401: components["responses"]["Error"];
             403: components["responses"]["Error"];
-            503: components["responses"]["Error"];
         };
     };
 }

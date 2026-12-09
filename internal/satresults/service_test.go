@@ -310,6 +310,21 @@ func TestOnline(t *testing.T) {
 	if changed, err := s.Rematch(ctx); err != nil || changed != 0 {
 		t.Errorf("Match again: %d changed, %v", changed, err)
 	}
+	// The same in the background, as the admin panel starts it.
+	if run := s.RematchStatus(); run.State != RematchIdle {
+		t.Errorf("before any: %+v", run)
+	}
+	s.StartRematch()
+	var run RematchRun
+	for range 400 {
+		if run = s.RematchStatus(); run.State == RematchDone || run.State == RematchFailed {
+			break
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	if run.State != RematchDone || run.Total == 0 || run.Done != run.Total || run.Changed != 0 || run.FinishedAt == nil {
+		t.Errorf("in the background: %+v", run)
+	}
 
 	// Portraits: Laziz (21) has results but no teachers row; his record is
 	// then merged into Sanjar's, who has none: it goes with it.

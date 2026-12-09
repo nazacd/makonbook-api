@@ -6,7 +6,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -73,6 +75,9 @@ type Service struct {
 	pool *pgxpool.Pool
 	lib  *library
 	now  func() time.Time
+
+	mu  sync.Mutex
+	run *RematchRun // the latest Match again since the API started
 }
 
 func NewService(pool *pgxpool.Pool, hh HolliHop) *Service {
@@ -610,7 +615,7 @@ func (s *Service) followSenders(ctx context.Context, senders []int64) (int, erro
 	if err != nil {
 		return 0, err
 	}
-	return s.resettle(ctx, ids)
+	return s.resettle(ctx, ids, nil)
 }
 
 // learned is each account's teacher by the evidence, with the subject
@@ -692,25 +697,117 @@ func (s *Service) SenderTeachers(ctx context.Context) (map[int64]SenderTeacher, 
 	return out, nil
 }
 
+// RematchRun is a Match again in the background: reading HolliHop, then
+// settling the results one by one; done or failed at the end.
+type RematchRun struct {
+	State      string     `json:"state"`
+	Done       int        `json:"done"`
+	Total      int        `json:"total"`
+	Changed    int        `json:"changed"`
+	Problem    string     `json:"problem"`
+	StartedAt  *time.Time `json:"started_at"`
+	FinishedAt *time.Time `json:"finished_at"`
+}
+
+// The states of a Match again.
+const (
+	RematchIdle     = "idle" // none since the API started
+	RematchReading  = "reading"
+	RematchMatching = "matching"
+	RematchDone     = "done"
+	RematchFailed   = "failed"
+)
+
+// rematchTimeout bounds a Match again in the background.
+const rematchTimeout = 30 * time.Minute
+
+// StartRematch starts Match again in the background, or returns the one
+// under way. It runs apart from any request: with a few hundred results it
+// takes longer than a request may last.
+func (s *Service) StartRematch() RematchRun {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if r := s.run; r != nil && (r.State == RematchReading || r.State == RematchMatching) {
+		return *r
+	}
+	now := s.now()
+	s.run = &RematchRun{State: RematchReading, StartedAt: &now}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), rematchTimeout)
+		defer cancel()
+		changed, err := s.rematch(ctx, s.progress)
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		end := s.now()
+		s.run.State, s.run.Changed, s.run.FinishedAt = RematchDone, changed, &end
+		if err != nil {
+			s.run.State, s.run.Problem = RematchFailed, problemOf(err)
+			slog.WarnContext(ctx, "SAT results: Match again failed", "done", s.run.Done, "error", err)
+			return
+		}
+		slog.InfoContext(ctx, "SAT results: Match again", "results", s.run.Total, "changed", changed,
+			"took", end.Sub(*s.run.StartedAt).Round(time.Second).String())
+	}()
+	return *s.run
+}
+
+// RematchStatus is the latest Match again, or an idle one.
+func (s *Service) RematchStatus() RematchRun {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.run == nil {
+		return RematchRun{State: RematchIdle}
+	}
+	return *s.run
+}
+
+// progress notes how far the Match again under way has come.
+func (s *Service) progress(done, total, changed int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.run != nil {
+		s.run.State, s.run.Done, s.run.Total, s.run.Changed = RematchMatching, done, total, changed
+	}
+}
+
+// problemOf says in words why a Match again stopped.
+func problemOf(err error) string {
+	switch {
+	case errors.Is(err, context.DeadlineExceeded):
+		return "It took longer than 30 minutes and was stopped. Press Match again to carry on: the results already done stay."
+	case strings.Contains(err.Error(), "HolliHop"):
+		return "HolliHop couldn't be read just now. Try again in a few minutes."
+	}
+	return "Something went wrong part of the way. Press Match again to carry on: the results already done stay."
+}
+
 // Rematch looks at the results still to review, and the ones not ours, with
 // HolliHop read afresh: students added or renamed since may settle them.
 func (s *Service) Rematch(ctx context.Context) (int, error) {
+	return s.rematch(ctx, nil)
+}
+
+func (s *Service) rematch(ctx context.Context, progress func(done, total, changed int)) (int, error) {
 	if _, err := s.lib.get(ctx, true); err != nil {
-		return 0, err
+		return 0, fmt.Errorf("read HolliHop: %w", err)
 	}
 	ids, err := db.New(s.pool).ResultsForRematch(ctx)
 	if err != nil {
 		return 0, err
 	}
-	return s.resettle(ctx, ids)
+	return s.resettle(ctx, ids, progress)
 }
 
 // resettle settles results again as they would be now, and says how many
-// changed: their status, student or credited teachers.
-func (s *Service) resettle(ctx context.Context, ids []int64) (int, error) {
+// changed: their status, student or credited teachers. progress, if any,
+// hears after each one.
+func (s *Service) resettle(ctx context.Context, ids []int64, progress func(done, total, changed int)) (int, error) {
 	q := db.New(s.pool)
 	changed := 0
-	for _, id := range ids {
+	if progress != nil {
+		progress(0, len(ids), 0)
+	}
+	for i, id := range ids {
 		before, err := s.outcome(ctx, q, id)
 		if err != nil {
 			return changed, err
@@ -725,6 +822,9 @@ func (s *Service) resettle(ctx context.Context, ids []int64) (int, error) {
 		}
 		if after != before {
 			changed++
+		}
+		if progress != nil {
+			progress(i+1, len(ids), changed)
 		}
 	}
 	return changed, nil
