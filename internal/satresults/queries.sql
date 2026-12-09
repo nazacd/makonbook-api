@@ -118,9 +118,10 @@ WHERE r.status = 'counted' AND c.teacher_id IS NOT NULL
   AND (@all_offices::bool OR c.office_id = ANY(@office_ids::int[]));
 
 -- name: Teachers :many
--- Teachers' names and photos as MakonBook has them now.
+-- Teachers' names and pictures as MakonBook has them now: the office's
+-- portrait (spec 37.10), and the teacher's own account photo.
 SELECT t.id, coalesce(t.first_name_custom, t.first_name)::text AS first_name,
-       coalesce(t.last_name_custom, t.last_name)::text AS last_name, t.fired, cr.photo_id
+       coalesce(t.last_name_custom, t.last_name)::text AS last_name, t.fired, t.portrait_id, cr.photo_id
 FROM teachers t
 LEFT JOIN credentials cr ON cr.person_kind = 'teacher' AND cr.person_id = t.id
 WHERE t.id = ANY(@ids::int[]);
@@ -234,8 +235,41 @@ WHERE p.sender_id IS NOT NULL AND r.match_outcome IN ('matched', 'person')
 GROUP BY p.sender_id;
 
 -- name: Photo :one
--- A teacher's photo for the statistics (the admin panel's origin doesn't
--- serve the app's /v1/photos).
+-- A teacher's portrait or photo for the statistics (the admin panel's origin
+-- doesn't serve the app's /v1/photos).
 SELECT p.content_type, p.data
 FROM photos p
-WHERE p.id = @id AND EXISTS (SELECT 1 FROM credentials c WHERE c.person_kind = 'teacher' AND c.photo_id = p.id);
+WHERE p.id = @id
+  AND (EXISTS (SELECT 1 FROM credentials c WHERE c.person_kind = 'teacher' AND c.photo_id = p.id)
+       OR EXISTS (SELECT 1 FROM teachers t WHERE t.portrait_id = p.id));
+
+-- name: PortraitTeachers :many
+-- The teachers the office gives portraits to: those working now, and anyone
+-- credited with a counted result (the board shows them, left or not).
+SELECT t.id, coalesce(t.first_name_custom, t.first_name)::text AS first_name,
+       coalesce(t.last_name_custom, t.last_name)::text AS last_name, t.fired, t.portrait_id, cr.photo_id,
+       EXISTS (SELECT 1 FROM sat_credits c JOIN sat_results r ON r.id = c.result_id
+               LEFT JOIN sat_teacher_merges m ON m.teacher_id = c.teacher_id
+               WHERE r.status = 'counted' AND coalesce(m.into_id, c.teacher_id) = t.id)::bool AS credited
+FROM teachers t
+LEFT JOIN credentials cr ON cr.person_kind = 'teacher' AND cr.person_id = t.id
+WHERE t.id > 0 AND NOT EXISTS (SELECT 1 FROM sat_teacher_merges m WHERE m.teacher_id = t.id)
+  AND (NOT t.fired OR EXISTS (SELECT 1 FROM sat_credits c JOIN sat_results r ON r.id = c.result_id
+                              LEFT JOIN sat_teacher_merges m ON m.teacher_id = c.teacher_id
+                              WHERE r.status = 'counted' AND coalesce(m.into_id, c.teacher_id) = t.id))
+ORDER BY last_name, first_name, t.id;
+
+-- name: PortraitOf :one
+-- A teacher merged into another (spec 37.8) has its portrait on that one.
+SELECT t.id, t.portrait_id FROM teachers t
+WHERE t.id = coalesce((SELECT m.into_id FROM sat_teacher_merges m WHERE m.teacher_id = @id), @id)
+FOR UPDATE;
+
+-- name: SetPortrait :exec
+UPDATE teachers SET portrait_id = @portrait_id WHERE id = @id;
+
+-- name: InsertPhoto :exec
+INSERT INTO photos (id, content_type, data) VALUES (@id, @content_type, @data);
+
+-- name: DeletePhoto :exec
+DELETE FROM photos WHERE id = @id;

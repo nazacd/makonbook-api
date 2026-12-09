@@ -61,39 +61,53 @@ export const plural = (n: number, one: string, many = `${one}s`) => `${n.toLocal
 
 // ---- The period and the branch, kept in the address ----
 
-/** A school year runs from August to July: the year it starts in. */
-export function schoolYear(today = schoolToday()): number {
-  const y = Number(today.slice(0, 4));
-  return Number(today.slice(5, 7)) >= 8 ? y : y - 1;
-}
+/** The calendar year of a date (school time). */
+export const yearOf = (today = schoolToday()) => Number(today.slice(0, 4));
 
 export type Preset = { key: string; label: string; from: string; to: string };
 
-export function presets(today = schoolToday()): Preset[] {
-  const y = schoolYear(today);
-  const years = [y, y - 1, y - 2].map((s) => ({ key: String(s), label: `${s}/${String((s + 1) % 100).padStart(2, '0')}`, from: `${s}-08-01`, to: `${s + 1}-07-31` }));
-  return [{ key: 'all', label: 'All time', from: '', to: '' }, ...years];
+/**
+ * The periods to choose: this year so far (the default), the years before
+ * that have results (two at least), and all time.
+ */
+export function presets(years: number[] = [], today = schoolToday()): Preset[] {
+  const y = yearOf(today);
+  const list = [...new Set([y, y - 1, ...years])].filter((v) => v <= y).sort((a, b) => b - a);
+  return [
+    ...list.map((v) => ({ key: String(v), label: String(v), from: `${v}-01-01`, to: v === y ? today : `${v}-12-31` })),
+    { key: 'all', label: 'All time', from: '', to: '' },
+  ];
 }
 
-/** The page's period and branch (?from=&to=&office=), and a way to change them. */
+/** This year so far: the page's period when the address names none. */
+export const thisYear = (today = schoolToday()) => ({ from: `${yearOf(today)}-01-01`, to: today });
+
+/**
+ * The page's period and branch (?from=&to=&office=, ?all for all time; none:
+ * this year so far), and a way to change them.
+ */
 export function usePeriod(): [SatPeriod, (next: Partial<SatPeriod>) => void, string] {
   const [params, setParams] = useSearchParams();
   const from = params.get('from');
   const to = params.get('to');
   const office = params.get('office');
+  const named = isDate(from) || isDate(to);
   const period: SatPeriod = {
-    from: isDate(from) ? from : '',
-    to: isDate(to) ? to : '',
+    ...(named ? { from: isDate(from) ? from : '', to: isDate(to) ? to : '' } : params.has('all') ? { from: '', to: '' } : thisYear()),
     office: office && /^\d+$/.test(office) ? Number(office) : 0,
   };
   const set = (next: Partial<SatPeriod>) =>
     setParams(
       (p) => {
         const merged = { ...period, ...next };
+        const now = thisYear();
+        const isDefault = merged.from === now.from && merged.to === now.to;
         for (const k of ['from', 'to'] as const) {
-          if (merged[k]) p.set(k, merged[k]);
+          if (merged[k] && !isDefault) p.set(k, merged[k]);
           else p.delete(k);
         }
+        if (!merged.from && !merged.to) p.set('all', '');
+        else p.delete('all');
         if (merged.office > 0) p.set('office', String(merged.office));
         else p.delete('office');
         return p;
@@ -104,23 +118,61 @@ export function usePeriod(): [SatPeriod, (next: Partial<SatPeriod>) => void, str
 }
 
 const dayFmt = new Intl.DateTimeFormat('en-GB', { timeZone: 'UTC', day: 'numeric', month: 'short', year: 'numeric' });
-const day = (d: string) => dayFmt.format(new Date(`${d}T00:00:00Z`));
+const dayMonthFmt = new Intl.DateTimeFormat('en-GB', { timeZone: 'UTC', day: 'numeric', month: 'long' });
+export const day = (d: string) => dayFmt.format(new Date(`${d}T00:00:00Z`));
+/** "9 December". */
+export const dayMonth = (d: string) => dayMonthFmt.format(new Date(`${d}T00:00:00Z`));
 
-/** The period to end a sentence: "yet", "in the school year 2025/26", "between 1 Aug 2025 and 31 Jan 2026". */
+/** The period to end a sentence: "yet", "in 2025", "in 2026 so far", "between 1 Aug 2025 and 31 Jan 2026". */
 export function periodPhrase(p: SatPeriod): string {
-  const preset = presets().find((x) => x.from === p.from && x.to === p.to);
-  if (preset) return preset.key === 'all' ? 'yet' : `in the school year ${preset.label}`;
+  if (!p.from && !p.to) return 'yet';
+  const y = p.from.slice(0, 4);
+  if (p.from === `${y}-01-01` && p.to === `${y}-12-31`) return `in ${y}`;
+  if (p.from === thisYear().from && p.to === thisYear().to) return `in ${y} so far`;
   if (p.from && p.to) return `between ${day(p.from)} and ${day(p.to)}`;
   if (p.from) return `since ${day(p.from)}`;
   return `before ${day(p.to)}`;
 }
 
-/** The filter row: a school year (or any days) and a branch. */
-export function PeriodBar({ period, onChange, offices }: { period: SatPeriod; onChange: (next: Partial<SatPeriod>) => void; offices: { id: number; name: string }[] }) {
-  const list = presets();
+/** The period as a heading: "2026", "All time", "1 Mar 2026 to 9 Dec 2026". */
+export function periodTitle(p: SatPeriod): string {
+  if (!p.from && !p.to) return 'All time';
+  const y = p.from.slice(0, 4);
+  if (p.from === `${y}-01-01` && (p.to === `${y}-12-31` || p.to === thisYear().to)) return y;
+  if (p.from && p.to) return `${day(p.from)} to ${day(p.to)}`;
+  if (p.from) return `Since ${day(p.from)}`;
+  return `Before ${day(p.to)}`;
+}
+
+/**
+ * What the comparison is, to end a sentence: "the same days of 2025" (1 Jan
+ * to 9 Dec), "2025" (a whole year), or the dates.
+ */
+export function comparePhrase(c: { from: string; to: string }): string {
+  const y = c.from.slice(0, 4);
+  if (c.from === `${y}-01-01` && c.to === `${y}-12-31`) return y;
+  if (c.from.slice(0, 4) === c.to.slice(0, 4)) return `the same days of ${y}`;
+  return `${day(c.from)} to ${day(c.to)}`;
+}
+
+/** The filter row: a year (or any days) and a branch. `dark`: on the page's dark header. */
+export function PeriodBar({
+  period,
+  onChange,
+  offices,
+  years = [],
+  dark = false,
+}: {
+  period: SatPeriod;
+  onChange: (next: Partial<SatPeriod>) => void;
+  offices: { id: number; name: string }[];
+  years?: number[];
+  dark?: boolean;
+}) {
+  const list = presets(years);
   const chosen = list.find((x) => x.from === period.from && x.to === period.to)?.key ?? 'custom';
   return (
-    <div className="toolbar sat-filters">
+    <div className={`toolbar sat-filters${dark ? ' on-dark' : ''}`}>
       <div className="seg" role="group" aria-label="Period">
         {list.map((x) => (
           <button key={x.key} type="button" className={chosen === x.key ? 'on' : ''} aria-pressed={chosen === x.key} onClick={() => onChange({ from: x.from, to: x.to })}>
@@ -131,16 +183,16 @@ export function PeriodBar({ period, onChange, offices }: { period: SatPeriod; on
           type="button"
           className={chosen === 'custom' ? 'on' : ''}
           aria-pressed={chosen === 'custom'}
-          onClick={() => chosen !== 'custom' && onChange({ from: period.from || `${schoolYear()}-08-01`, to: schoolToday() })}>
+          onClick={() => chosen !== 'custom' && onChange({ from: period.from || thisYear().from, to: period.to || schoolToday() })}>
           Choose days
         </button>
       </div>
       {chosen === 'custom' && (
-        <>
+        <span className="sat-days">
           <input className="input" type="date" aria-label="From" value={period.from} max={period.to || undefined} onChange={(e) => onChange({ from: e.target.value })} />
-          <span className="small muted">to</span>
+          <span className="small">to</span>
           <input className="input" type="date" aria-label="To" value={period.to} min={period.from || undefined} onChange={(e) => onChange({ to: e.target.value })} />
-        </>
+        </span>
       )}
       {offices.length > 1 && (
         <label>
@@ -156,23 +208,5 @@ export function PeriodBar({ period, onChange, offices }: { period: SatPeriod; on
         </label>
       )}
     </div>
-  );
-}
-
-/** A teacher's photo, or their initials until there is one. */
-export function Avatar({ name, photo, size = 36 }: { name: string; photo: string | null; size?: number }) {
-  const initials = name
-    .split(/\s+/)
-    .filter(Boolean)
-    .map((w) => w[0])
-    .join('')
-    .slice(0, 2)
-    .toUpperCase();
-  return photo ? (
-    <img className="sat-avatar" src={photo} alt="" width={size} height={size} style={{ width: size, height: size }} />
-  ) : (
-    <span className="sat-avatar" aria-hidden style={{ width: size, height: size, fontSize: Math.round(size * 0.36) }}>
-      {initials}
-    </span>
   );
 }

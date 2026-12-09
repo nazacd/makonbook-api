@@ -2182,12 +2182,28 @@ picture is credited to the sender's teacher (`match: sender`); from an account w
 
 ### 37.7 The statistics
 The admin panel's SAT results → Statistics, for every admin (a branch admin sees the teachers credited in their
-branches): a school year, all time or any days, and a branch; the students counted, Math and Reading and Writing at
-their thresholds, the perfect 800s and the teachers credited; the **teachers ranked** by students counted (Math and
-Reading and Writing as one bar, the best and the 800s, each sitting's count); the counts **by sitting** and **by
-branch**; how the scores spread above each threshold; and the best totals. Each chart has a table beside it. A teacher's
-page: their figures, by sitting, score and group, and each student's result. Photos of the teachers come later (the API
-already serves `photo_url`).
+branches), made for the CEO: on a phone as much as a laptop, in plain words and pictures. The period is **this calendar
+year so far** unless the address names another (`?from=&to=`, `?all` for all time): a year, all time or any days, and a
+branch. A period with both ends at most a year apart is **compared with the same days a year earlier** (`compare`; 1
+January to today against the same days of last year), each change an arrow and a figure, green up, red down, with words
+for screen readers.
+
+- **The header** (dark in both themes, the laurel made with Higgsfield): the students with a result of ours, those at
+  **1500 or more**, the **average** of their best totals and the perfect 800s, each against the comparison.
+- **The top teachers** on a podium under the stage's lights, with their portraits (37.10; a silhouette without one),
+  ranked by **top scores** (their students' subjects at the thresholds, 37.1), then everyone else as a list with the
+  portrait, Math and Reading and Writing as one bar and the change. The table has every teacher.
+- **How high the students scored** (`bands`): every student with a result of ours in the period, thresholds or not, by
+  their best total (1500 to 1600, 1400 to 1490 and so on by hundreds, below 1000) or their best Math or Reading and
+  Writing among the subjects credited to us (800, 750 to 790 and so on by fifties, below 600); the comparison's count
+  as a thin bar under each.
+- **Year by year** (`years`): each calendar year's students, those at 1500 or more, the average, the 800s and the top
+  scores (the branch chosen, any dates).
+- Top scores **by branch** (with the change) and **by SAT date**, the **best results** as cards, and how the top scores
+  spread above each threshold.
+
+Each chart has a table beside it. A teacher's page: the portrait, their figures, by sitting, score and group, and each
+student's result.
 
 ### 37.8 Checking results
 SAT results → Certificates: every result, by status (to check, counted, not ours, set aside), newest sitting first,
@@ -2204,11 +2220,13 @@ changed. Whenever an account's worked-out teacher changes, its pictures follow t
 
 ### 37.9 The API and data
 Migration 00067: `sat_settings`, `sat_files` (each file once, by its SHA-256), `sat_results`, `sat_credits` (one per
-subject), `sat_posts`, `sat_name_links`, `sat_teacher_merges`, `sat_senders`. Admins: `GET /v1/admin/sat/stats`,
-`/teachers/{id}`, `/teachers?q=`, `/photos/{id}`, `/results` (status, q, page), `/results/{id}` and its `/file`, `PUT
+subject), `sat_posts`, `sat_name_links`, `sat_teacher_merges`, `sat_senders`; 00068: `teachers.portrait_id`. Admins:
+`GET /v1/admin/sat/stats` (with `bands`, `compare` and `years`), `/teachers/{id}`, `/teachers?q=`, `/photos/{id}` (a
+portrait or an account photo), `/results` (status, q, page), `/results/{id}` and its `/file`, `PUT
 /results/{id}/student`, `/credits/{subject}`, `/status`, `GET /students?q=&date=`, `/settings`; super admins `PUT
-/settings/thresholds`, `PUT`/`DELETE /merges/{id}`, `PUT /senders/{id}`, `POST /rematch` (all under `/v1/admin/sat`).
-Commands: `results-bot`, `results import <folder>`, `results rematch`. Settings: `TELEGRAM_RESULTS_TOKEN`,
+/settings/thresholds`, `PUT`/`DELETE /merges/{id}`, `PUT /senders/{id}`, `POST /rematch`, `GET /portraits`, `PUT`
+(the picture as the body) and `DELETE /portraits/{id}` (all under `/v1/admin/sat`). Commands: `results-bot`, `results
+import <folder>`, `results rematch`, `results portraits <folder>`. Settings: `TELEGRAM_RESULTS_TOKEN`,
 `TELEGRAM_RESULTS_CHAT_ID`, `TELEGRAM_RESULTS_SKIP_TOPICS` (deploy/DEPLOY.md).
 
 HolliHop is read whole for the matching: every student, group, teacher and enrollment, past ones included, which
@@ -2217,3 +2235,15 @@ used while a new one is read in the background, and Match again reads it afresh 
 counts). The read never belongs to a request, which the proxy cuts off after a minute: a call that names HolliHop's
 people waits for it at most 20 s, then answers 503 `hollihop_loading` with `Retry-After`, and the panel asks again,
 saying that HolliHop is being read.
+
+### 37.10 Teachers' portraits
+The school's own picture of each teacher, the same dark studio for everyone (made from the teachers' photos with
+Higgsfield's Seedream 5.5, which keeps the face; a faceless silhouette on the same backdrop stands in for the rest). A
+super admin sets them in Results settings → Teacher portraits (the teachers working now and those with results;
+Upload crops to 3 by 4 and sends a JPEG of at most 960 by 1280), or all at once with `makonbook results portraits
+<folder>` (each file named by the teacher's HolliHop id: `117.jpg` or `117-any-name.jpg`). A portrait is kept in
+`photos` and served at `/v1/photos/{id}` with no token, like a profile photo, so the app can show it too; a new one
+gets a new id and the old one is deleted. It is not the teacher's account photo, which the teacher chooses: the
+statistics show the portrait first, then the account photo. A teacher merged into another (37.8) gives it to that one.
+The portraits themselves are never committed.
+

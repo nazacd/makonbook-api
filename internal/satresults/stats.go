@@ -2,6 +2,7 @@ package satresults
 
 import (
 	"context"
+	"math"
 	"sort"
 	"strings"
 	"time"
@@ -42,6 +43,49 @@ type Overview struct {
 	Offices    []Office       `json:"offices"` // the branches results came from, for the filter
 	Review     int            `json:"review"`  // results waiting for a person
 	Statuses   map[string]int `json:"statuses"`
+	// Bands: every student with a result of ours in the period, by their
+	// best score (thresholds or not).
+	Bands Bands `json:"bands"`
+	// Compare is the same days a year earlier, when the period has both
+	// ends and is at most a year long.
+	Compare *Comparison `json:"compare"`
+	// Years are each calendar year's figures (the branch chosen, any dates).
+	Years []Year `json:"years"`
+}
+
+// Bands count students by their best score in the period: the total, and
+// each section their teacher was credited for. Highest first.
+type Bands struct {
+	Students int    `json:"students"` // students with a result of ours
+	Average  int    `json:"average"`  // their best totals' average
+	Total    []Band `json:"total"`
+	Math     []Band `json:"math"`
+	English  []Band `json:"english"`
+}
+
+type Band struct {
+	From  int `json:"from"`
+	To    int `json:"to"`
+	Count int `json:"count"`
+}
+
+// Comparison is the period's figures a year earlier.
+type Comparison struct {
+	From   string `json:"from"`
+	To     string `json:"to"`
+	Totals Totals `json:"totals"`
+	Bands  Bands  `json:"bands"`
+}
+
+// Year is a calendar year's figures.
+type Year struct {
+	Year     int `json:"year"`
+	Students int `json:"students"` // with a result of ours
+	Math     int `json:"math"`     // at or above the thresholds, as Totals
+	English  int `json:"english"`
+	Perfect  int `json:"perfect"`
+	Top      int `json:"top"`     // best total 1500 or more
+	Average  int `json:"average"` // best totals' average
 }
 
 type Totals struct {
@@ -67,6 +111,9 @@ type TeacherRow struct {
 	Offices  []string `json:"offices"`
 	Last     string   `json:"last"`  // the latest sitting counted
 	Trend    []int    `json:"trend"` // per sitting, as Sittings
+	// Before is Total in the comparison period (the statistics page, when
+	// it compares).
+	Before *int `json:"before"`
 }
 
 type Sitting struct {
@@ -80,6 +127,7 @@ type BranchRow struct {
 	Name    string `json:"name"`
 	Math    int    `json:"math"`
 	English int    `json:"english"`
+	Before  *int   `json:"before"` // math and English in the comparison period
 }
 
 type Office struct {
@@ -145,50 +193,78 @@ type counted struct {
 	score int
 }
 
-// counting reads the counted credits and keeps each student's best per
-// subject in the period, at or above the thresholds.
-func (s *Service) counting(ctx context.Context, sc scope.Offices, p Period) ([]counted, Thresholds, []Office, error) {
+// ledger is every counted credit the admin may see, read once for a page.
+type ledger struct {
+	set     db.SettingsRow
+	th      Thresholds
+	rows    []db.CountedRow
+	offices []Office
+}
+
+func (s *Service) ledger(ctx context.Context, sc scope.Offices) (ledger, error) {
 	q := db.New(s.pool)
 	set, err := q.Settings(ctx)
 	if err != nil {
-		return nil, Thresholds{}, nil, err
+		return ledger{}, err
 	}
-	th := Thresholds{Math: int(set.MathMin), English: int(set.EnglishMin)}
-	rows, err := q.Counted(ctx, db.CountedParams{AllOffices: sc.All, OfficeIds: sc.List()})
-	if err != nil {
-		return nil, th, nil, err
+	b := ledger{set: set, th: Thresholds{Math: int(set.MathMin), English: int(set.EnglishMin)}}
+	if b.rows, err = q.Counted(ctx, db.CountedParams{AllOffices: sc.All, OfficeIds: sc.List()}); err != nil {
+		return ledger{}, err
 	}
 	offices := map[int32]string{}
+	for _, r := range b.rows {
+		if r.OfficeID.Valid {
+			offices[r.OfficeID.Int32] = r.OfficeName
+		}
+	}
+	b.offices = make([]Office, 0, len(offices))
+	for id, name := range offices {
+		b.offices = append(b.offices, Office{id, name})
+	}
+	sort.Slice(b.offices, func(i, j int) bool { return b.offices[i].Name < b.offices[j].Name })
+	return b, nil
+}
+
+// in says whether a credit is in the period.
+func (p Period) in(r db.CountedRow) bool {
+	d := r.TestDate.Time
+	if (!p.From.IsZero() && d.Before(p.From)) || (!p.To.IsZero() && d.After(p.To)) {
+		return false
+	}
+	return p.Office == 0 || (r.OfficeID.Valid && r.OfficeID.Int32 == p.Office)
+}
+
+// counting reads the counted credits and keeps each student's best per
+// subject in the period, at or above the thresholds.
+func (s *Service) counting(ctx context.Context, sc scope.Offices, p Period) ([]counted, Thresholds, []Office, error) {
+	b, err := s.ledger(ctx, sc)
+	if err != nil {
+		return nil, Thresholds{}, nil, err
+	}
+	return b.counting(p), b.th, b.offices, nil
+}
+
+func (b ledger) counting(p Period) []counted {
 	type key struct {
 		student int64
 		subj    Subject
 	}
 	best := map[key]counted{}
-	for _, r := range rows {
-		if r.OfficeID.Valid {
-			offices[r.OfficeID.Int32] = r.OfficeName
-		}
-		d := r.TestDate.Time
-		if (!p.From.IsZero() && d.Before(p.From)) || (!p.To.IsZero() && d.After(p.To)) {
-			continue
-		}
-		if p.Office != 0 && (!r.OfficeID.Valid || r.OfficeID.Int32 != p.Office) {
+	for _, r := range b.rows {
+		if !p.in(r) {
 			continue
 		}
 		subj := Subject(r.Subject)
 		c := counted{row: r, subj: subj, score: int(score(subj, r.ReadingWriting, r.Math))}
-		k := key{-r.ID, subj}
-		if r.StudentID.Valid {
-			k.student = int64(r.StudentID.Int32)
-		}
-		if b, ok := best[k]; ok && (b.score > c.score || (b.score == c.score && !b.row.TestDate.Time.After(d))) {
+		k := key{studentKey(r), subj}
+		if prev, ok := best[k]; ok && (prev.score > c.score || (prev.score == c.score && !prev.row.TestDate.Time.After(r.TestDate.Time))) {
 			continue
 		}
 		best[k] = c
 	}
 	out := make([]counted, 0, len(best))
 	for _, c := range best {
-		if c.score >= int(threshold(c.subj, set)) {
+		if c.score >= int(threshold(c.subj, b.set)) {
 			out = append(out, c)
 		}
 	}
@@ -201,21 +277,17 @@ func (s *Service) counting(ctx context.Context, sc scope.Offices, p Period) ([]c
 		}
 		return out[i].row.ID < out[j].row.ID
 	})
-	list := make([]Office, 0, len(offices))
-	for id, name := range offices {
-		list = append(list, Office{id, name})
-	}
-	sort.Slice(list, func(i, j int) bool { return list[i].Name < list[j].Name })
-	return out, th, list, nil
+	return out
 }
 
 // Stats is the statistics page.
 func (s *Service) Stats(ctx context.Context, sc scope.Offices, p Period) (Overview, error) {
-	all, th, offices, err := s.counting(ctx, sc, p)
+	b, err := s.ledger(ctx, sc)
 	if err != nil {
 		return Overview{}, err
 	}
-	out := Overview{Thresholds: th, Offices: offices, Teachers: []TeacherRow{}, Branches: []BranchRow{}, Top: []TopResult{}}
+	all, th := b.counting(p), b.th
+	out := Overview{Thresholds: th, Offices: b.offices, Teachers: []TeacherRow{}, Branches: []BranchRow{}, Top: []TopResult{}}
 	out.Sittings = sittings(all)
 	at := map[string]int{}
 	for i, st := range out.Sittings {
@@ -227,13 +299,9 @@ func (s *Service) Stats(ctx context.Context, sc scope.Offices, p Period) (Overvi
 	}
 	teachers := map[int32]*TeacherRow{}
 	branches := map[int32]*BranchRow{}
-	results := map[int64]bool{}
-	students := map[int64]bool{}
 	sums := map[int32]int{}
 	offs := map[int32]map[string]bool{}
 	for _, c := range all {
-		results[c.row.ID] = true
-		students[studentKey(c.row)] = true
 		t := teachers[c.row.TeacherID]
 		if t == nil {
 			t = names.row(c.row.TeacherID, c.row.TeacherName)
@@ -246,14 +314,6 @@ func (s *Service) Stats(ctx context.Context, sc scope.Offices, p Period) (Overvi
 		t.Trend[at[c.row.TestDate.Time.Format(time.DateOnly)]]++
 		if c.row.OfficeName != "" {
 			offs[c.row.TeacherID][c.row.OfficeName] = true
-		}
-		if c.subj == Math {
-			out.Totals.Math++
-		} else {
-			out.Totals.English++
-		}
-		if c.score == 800 {
-			out.Totals.Perfect++
 		}
 		if c.row.OfficeID.Valid {
 			b := branches[c.row.OfficeID.Int32]
@@ -268,7 +328,7 @@ func (s *Service) Stats(ctx context.Context, sc scope.Offices, p Period) (Overvi
 			}
 		}
 	}
-	out.Totals.Results, out.Totals.Students, out.Totals.Teachers = len(results), len(students), len(teachers)
+	out.Totals = totals(all)
 	for id, t := range teachers {
 		t.Average = float64(int(float64(sums[id])/float64(t.Total)*10+0.5)) / 10
 		for o := range offs[id] {
@@ -299,6 +359,28 @@ func (s *Service) Stats(ctx context.Context, sc scope.Offices, p Period) (Overvi
 	})
 	out.Scores = scores(all, th)
 	out.Top = top(all, names, 12)
+	out.Bands = b.bands(p)
+	out.Years = b.years(p.Office)
+	if cp, ok := p.yearEarlier(); ok {
+		prev := b.counting(cp)
+		out.Compare = &Comparison{From: cp.From.Format(time.DateOnly), To: cp.To.Format(time.DateOnly),
+			Totals: totals(prev), Bands: b.bands(cp)}
+		byTeacher, byBranch := map[int32]int{}, map[int32]int{}
+		for _, c := range prev {
+			byTeacher[c.row.TeacherID]++
+			if c.row.OfficeID.Valid {
+				byBranch[c.row.OfficeID.Int32]++
+			}
+		}
+		for i := range out.Teachers {
+			n := byTeacher[out.Teachers[i].ID]
+			out.Teachers[i].Before = &n
+		}
+		for i := range out.Branches {
+			n := byBranch[out.Branches[i].ID]
+			out.Branches[i].Before = &n
+		}
+	}
 	q := db.New(s.pool)
 	counts, err := q.StatusCounts(ctx, db.StatusCountsParams{AllOffices: sc.All, OfficeIds: sc.List()})
 	if err != nil {
@@ -310,6 +392,113 @@ func (s *Service) Stats(ctx context.Context, sc scope.Offices, p Period) (Overvi
 	}
 	out.Review = out.Statuses[StatusReview]
 	return out, nil
+}
+
+// yearEarlier is the same days a year before, for a period with both ends
+// at most a year apart.
+func (p Period) yearEarlier() (Period, bool) {
+	if p.From.IsZero() || p.To.IsZero() || p.To.Before(p.From) || p.To.Sub(p.From) > 366*24*time.Hour {
+		return Period{}, false
+	}
+	return Period{From: p.From.AddDate(-1, 0, 0), To: p.To.AddDate(-1, 0, 0), Office: p.Office}, true
+}
+
+func totals(all []counted) Totals {
+	var t Totals
+	results, students, teachers := map[int64]bool{}, map[int64]bool{}, map[int32]bool{}
+	for _, c := range all {
+		results[c.row.ID] = true
+		students[studentKey(c.row)] = true
+		teachers[c.row.TeacherID] = true
+		if c.subj == Math {
+			t.Math++
+		} else {
+			t.English++
+		}
+		if c.score == 800 {
+			t.Perfect++
+		}
+	}
+	t.Results, t.Students, t.Teachers = len(results), len(students), len(teachers)
+	return t
+}
+
+// The bands, highest first: totals by hundreds from 1500, sections by fifty
+// from 800 (alone) down to 600.
+var (
+	totalBands   = [][2]int{{1500, 1600}, {1400, 1490}, {1300, 1390}, {1200, 1290}, {1100, 1190}, {1000, 1090}, {400, 990}}
+	sectionBands = [][2]int{{800, 800}, {750, 790}, {700, 740}, {650, 690}, {600, 640}, {200, 590}}
+)
+
+// bands counts the students with a result of ours in the period by their
+// best total, and by their best score in each section credited.
+func (b ledger) bands(p Period) Bands {
+	total := map[int64]int{}
+	section := map[Subject]map[int64]int{Math: {}, English: {}}
+	for _, r := range b.rows {
+		if !p.in(r) {
+			continue
+		}
+		k := studentKey(r)
+		if r.Total >= 400 {
+			total[k] = max(total[k], int(r.Total))
+		}
+		subj := Subject(r.Subject)
+		if m, sc := section[subj], int(score(subj, r.ReadingWriting, r.Math)); m != nil && sc >= 200 {
+			m[k] = max(m[k], sc)
+		}
+	}
+	count := func(of map[int64]int, edges [][2]int) []Band {
+		out := make([]Band, len(edges))
+		for i, e := range edges {
+			out[i] = Band{From: e[0], To: e[1]}
+		}
+		for _, v := range of {
+			for i, e := range edges {
+				if v >= e[0] && v <= e[1] {
+					out[i].Count++
+					break
+				}
+			}
+		}
+		return out
+	}
+	out := Bands{Students: len(total), Total: count(total, totalBands),
+		Math: count(section[Math], sectionBands), English: count(section[English], sectionBands)}
+	if len(total) > 0 {
+		sum := 0
+		for _, v := range total {
+			sum += v
+		}
+		out.Average = int(math.Round(float64(sum) / float64(len(total))))
+	}
+	return out
+}
+
+// years are each calendar year's figures in a branch (0: all), oldest first.
+func (b ledger) years(office int32) []Year {
+	seen := map[int]bool{}
+	for _, r := range b.rows {
+		if r.TestDate.Valid {
+			seen[r.TestDate.Time.Year()] = true
+		}
+	}
+	list := make([]int, 0, len(seen))
+	for y := range seen {
+		list = append(list, y)
+	}
+	sort.Ints(list)
+	out := []Year{}
+	for _, y := range list {
+		p := Period{From: time.Date(y, 1, 1, 0, 0, 0, 0, time.UTC), To: time.Date(y, 12, 31, 0, 0, 0, 0, time.UTC), Office: office}
+		t, bd := totals(b.counting(p)), b.bands(p)
+		if bd.Students == 0 && t.Math+t.English == 0 {
+			continue // nothing in this branch that year
+		}
+		out = append(out, Year{Year: y, Students: bd.Students, Math: t.Math, English: t.English, Perfect: t.Perfect,
+			Top: bd.Total[0].Count, Average: bd.Average})
+	}
+	return out
 }
 
 // Teacher is one teacher's page.
@@ -547,7 +736,11 @@ func (n teacherNames) row(id int32, fallback string) *TeacherRow {
 	t := &TeacherRow{ID: id, Name: fallback, Offices: []string{}}
 	if r, ok := n.rows[id]; ok {
 		t.Name = strings.TrimSpace(strings.TrimSpace(r.FirstName) + " " + strings.TrimSpace(r.LastName))
-		t.PhotoURL = photoURL(r.PhotoID)
+		// The office's portrait first, else the teacher's own photo.
+		t.PhotoURL = photoURL(r.PortraitID)
+		if t.PhotoURL == nil {
+			t.PhotoURL = photoURL(r.PhotoID)
+		}
 		t.Employed = !r.Fired
 	}
 	return t

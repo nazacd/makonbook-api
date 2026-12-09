@@ -757,6 +757,23 @@ When students are added to HolliHop later, SAT results → Results settings →
 Match again (or `docker compose run --rm api results rematch`) looks at the results
 to review and the ones not ours once more.
 
+### The teachers' portraits
+
+The statistics show each teacher's portrait (spec 37.10). One at a time:
+Results settings → Teacher portraits → Upload. All at once, from a folder of
+pictures each named by the teacher's HolliHop id (`117.jpg` or
+`117-khusniddinov-akhmad.jpg`; JPEG, PNG or WebP, at most 512 KB):
+
+```bash
+scp -r portraits/ deploy@<vps>:/tmp/portraits
+docker compose run --rm -v /tmp/portraits:/portraits:ro api results portraits /portraits
+rm -r /tmp/portraits
+```
+
+It prints each teacher it set, skips files not named by an id (the
+placeholder), and ends with the teachers who have results but no portrait.
+Running it again replaces them. The portraits are never committed.
+
 ## Demo accounts for app store review
 
 Google Play (and the App Store) ask for accounts the reviewer can sign in

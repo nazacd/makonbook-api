@@ -60,7 +60,7 @@ type TipState = { x: number; y: number; title: string; lines: TipLine[] } | null
 const TIP_HALF = 100;
 
 /** One tooltip per chart (inside its .sat-chart), placed by the pointer or the focused mark. */
-function useTip() {
+export function useTip() {
   const [tip, setTip] = useState<TipState>(null);
   const at = (mark: Element, clientX: number, clientY: number, title: string, lines: TipLine[]) => {
     const r = mark.closest('.sat-chart')?.getBoundingClientRect();
@@ -246,28 +246,5 @@ export function StackBar({ values, max, title }: { values: Partial<Record<SatSub
       </span>
       <b className="sat-bar-value">{total}</b>
     </span>
-  );
-}
-
-/** Counted per sitting, as small columns; the latest sitting in the accent. */
-export function Spark({ values, dates }: { values: number[]; dates: string[] }) {
-  const w = 96;
-  const h = 24;
-  const n = values.length;
-  if (n === 0) return null;
-  const band = w / n;
-  const cw = Math.max(1.5, Math.min(6, band - 1.5));
-  const max = Math.max(1, ...values);
-  return (
-    <svg className="sat-spark" width={w} height={h} viewBox={`0 0 ${w} ${h}`} aria-hidden>
-      <line x1={0} x2={w} y1={h - 0.5} y2={h - 0.5} className="sat-grid" />
-      {values.map((v, i) =>
-        v > 0 ? (
-          <rect key={i} x={band * i + (band - cw) / 2} y={h - 1 - (v / max) * (h - 3)} width={cw} height={(v / max) * (h - 3)} rx={1} className={i === n - 1 ? 'sat-spark-now' : 'sat-spark-mark'}>
-            <title>{`${dates[i] ?? ''}: ${v}`}</title>
-          </rect>
-        ) : null,
-      )}
-    </svg>
   );
 }

@@ -4,11 +4,12 @@ import { useState } from 'react';
 import { readingHolliHop, useSatMerge, useSatRematch, useSatSaveThresholds, useSatSetSender, useSatSettings, type SatSettings, type SatThresholds } from '../api/hooks';
 import { Empty, ErrorNotice, Notice, PageIcon } from '../components/ui';
 import { plural, Waiting } from './common';
+import { Portraits } from './Portraits';
 import { TeacherPicker } from './pickers';
 
-// The results' settings (spec 37.6 to 37.8), for super admins: the
-// thresholds, matching again, teachers HolliHop has twice, and whose
-// results each Telegram account posts.
+// The results' settings (spec 37.6 to 37.10), for super admins: the
+// thresholds, matching again, teachers HolliHop has twice, whose results
+// each Telegram account posts, and the teachers' portraits.
 
 export function SatSettingsPage() {
   const q = useSatSettings();
@@ -37,6 +38,7 @@ export function SatSettingsPage() {
           <Senders s={q.data} />
         </>
       )}
+      <Portraits />
     </div>
   );
 }

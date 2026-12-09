@@ -5,8 +5,9 @@ import { useSatTeacher, type SatSubject } from '../api/hooks';
 import { Empty, ErrorNotice, Loading } from '../components/ui';
 import { shortDate } from '../lib/dates';
 import { ChartCard, Columns, Legend, StackBar, SUBJECTS } from './charts';
-import { Avatar, PeriodBar, periodPhrase, plural, sittingName, SUBJECT, SUBJECT_SHORT, usePeriod } from './common';
-import { Kpi, Scores, sittingColumns } from './StatsPage';
+import placeholder from './art/placeholder.jpg';
+import { PeriodBar, periodPhrase, plural, sittingName, SUBJECT, SUBJECT_SHORT, usePeriod } from './common';
+import { branch, Kpi, Scores, sittingColumns } from './StatsPage';
 
 // One teacher's results (spec 37.7): what was counted for them in the
 // period, by sitting, score and group, and each student's result.
@@ -29,11 +30,11 @@ export function SatTeacherPage() {
         <ArrowLeft size={15} aria-hidden /> SAT results
       </Link>
       <div className="sat-teacher-head">
-        <Avatar name={t.name} photo={t.photo_url} size={72} />
+        <img className="sat-portrait" src={t.photo_url ?? placeholder} alt="" />
         <div>
           <h1>{t.name}</h1>
           <p className="muted">
-            {t.offices.join(', ') || 'No branch named'}
+            {t.offices.map(branch).join(', ') || 'No branch named'}
             {!t.employed && <span className="chip plain sat-left">No longer in HolliHop</span>}
           </p>
         </div>
@@ -46,7 +47,7 @@ export function SatTeacherPage() {
       ) : (
         <>
           <div className="sat-kpis">
-            <Kpi hero value={t.total} label="Students counted" note={t.last ? `Latest: ${sittingName(t.last)}` : undefined} />
+            <Kpi hero value={t.total} label="Top scores" note={t.last ? `Latest: ${sittingName(t.last)}` : undefined} />
             {SUBJECTS.map((s) => (
               <Kpi key={s} value={t[s]} label={`${SUBJECT[s]} ${d.thresholds[s]}+`} swatch={s} />
             ))}
@@ -57,7 +58,7 @@ export function SatTeacherPage() {
           <div className="sat-pair">
             <ChartCard
               title="By sitting"
-              sub="Students counted at each SAT date."
+              sub="Top scores at each SAT date."
               legend={subjects.length > 1 ? <Legend subjects={subjects} /> : undefined}
               table={
                 <table>
@@ -87,7 +88,7 @@ export function SatTeacherPage() {
                   </tbody>
                 </table>
               }>
-              <Columns columns={sittingColumns(d.sittings)} subjects={subjects} label={`${t.name}: students counted at each sitting`} />
+              <Columns columns={sittingColumns(d.sittings)} subjects={subjects} label={`${t.name}: top scores at each sitting`} />
             </ChartCard>
             {d.groups.length > 0 && (
               <ChartCard

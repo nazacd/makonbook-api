@@ -267,6 +267,15 @@ func (q *Queries) DeleteMerge(ctx context.Context, teacherID int32) error {
 	return err
 }
 
+const deletePhoto = `-- name: DeletePhoto :exec
+DELETE FROM photos WHERE id = $1
+`
+
+func (q *Queries) DeletePhoto(ctx context.Context, id string) error {
+	_, err := q.db.Exec(ctx, deletePhoto, id)
+	return err
+}
+
 const facts = `-- name: Facts :one
 SELECT id, kind, source, sender_id, validity, problems, paper_name, test_date, reading_writing, math, student_id,
        match_outcome, reviewed_by
@@ -348,6 +357,21 @@ func (q *Queries) InScope(ctx context.Context, arg InScopeParams) (pgtype.Bool, 
 	return ok, err
 }
 
+const insertPhoto = `-- name: InsertPhoto :exec
+INSERT INTO photos (id, content_type, data) VALUES ($1, $2, $3)
+`
+
+type InsertPhotoParams struct {
+	ID          string
+	ContentType string
+	Data        []byte
+}
+
+func (q *Queries) InsertPhoto(ctx context.Context, arg InsertPhotoParams) error {
+	_, err := q.db.Exec(ctx, insertPhoto, arg.ID, arg.ContentType, arg.Data)
+	return err
+}
+
 const merges = `-- name: Merges :many
 SELECT teacher_id, into_id, set_by, created_at FROM sat_teacher_merges ORDER BY created_at
 `
@@ -419,7 +443,9 @@ func (q *Queries) NamelessOf(ctx context.Context, senderIds []int64) ([]int64, e
 const photo = `-- name: Photo :one
 SELECT p.content_type, p.data
 FROM photos p
-WHERE p.id = $1 AND EXISTS (SELECT 1 FROM credentials c WHERE c.person_kind = 'teacher' AND c.photo_id = p.id)
+WHERE p.id = $1
+  AND (EXISTS (SELECT 1 FROM credentials c WHERE c.person_kind = 'teacher' AND c.photo_id = p.id)
+       OR EXISTS (SELECT 1 FROM teachers t WHERE t.portrait_id = p.id))
 `
 
 type PhotoRow struct {
@@ -427,13 +453,87 @@ type PhotoRow struct {
 	Data        []byte
 }
 
-// A teacher's photo for the statistics (the admin panel's origin doesn't
-// serve the app's /v1/photos).
+// A teacher's portrait or photo for the statistics (the admin panel's origin
+// doesn't serve the app's /v1/photos).
 func (q *Queries) Photo(ctx context.Context, id string) (PhotoRow, error) {
 	row := q.db.QueryRow(ctx, photo, id)
 	var i PhotoRow
 	err := row.Scan(&i.ContentType, &i.Data)
 	return i, err
+}
+
+const portraitOf = `-- name: PortraitOf :one
+SELECT t.id, t.portrait_id FROM teachers t
+WHERE t.id = coalesce((SELECT m.into_id FROM sat_teacher_merges m WHERE m.teacher_id = $1), $1)
+FOR UPDATE
+`
+
+type PortraitOfRow struct {
+	ID         int32
+	PortraitID pgtype.Text
+}
+
+// A teacher merged into another (spec 37.8) has its portrait on that one.
+func (q *Queries) PortraitOf(ctx context.Context, id int32) (PortraitOfRow, error) {
+	row := q.db.QueryRow(ctx, portraitOf, id)
+	var i PortraitOfRow
+	err := row.Scan(&i.ID, &i.PortraitID)
+	return i, err
+}
+
+const portraitTeachers = `-- name: PortraitTeachers :many
+SELECT t.id, coalesce(t.first_name_custom, t.first_name)::text AS first_name,
+       coalesce(t.last_name_custom, t.last_name)::text AS last_name, t.fired, t.portrait_id, cr.photo_id,
+       EXISTS (SELECT 1 FROM sat_credits c JOIN sat_results r ON r.id = c.result_id
+               LEFT JOIN sat_teacher_merges m ON m.teacher_id = c.teacher_id
+               WHERE r.status = 'counted' AND coalesce(m.into_id, c.teacher_id) = t.id)::bool AS credited
+FROM teachers t
+LEFT JOIN credentials cr ON cr.person_kind = 'teacher' AND cr.person_id = t.id
+WHERE t.id > 0 AND NOT EXISTS (SELECT 1 FROM sat_teacher_merges m WHERE m.teacher_id = t.id)
+  AND (NOT t.fired OR EXISTS (SELECT 1 FROM sat_credits c JOIN sat_results r ON r.id = c.result_id
+                              LEFT JOIN sat_teacher_merges m ON m.teacher_id = c.teacher_id
+                              WHERE r.status = 'counted' AND coalesce(m.into_id, c.teacher_id) = t.id))
+ORDER BY last_name, first_name, t.id
+`
+
+type PortraitTeachersRow struct {
+	ID         int32
+	FirstName  string
+	LastName   string
+	Fired      bool
+	PortraitID pgtype.Text
+	PhotoID    pgtype.Text
+	Credited   bool
+}
+
+// The teachers the office gives portraits to: those working now, and anyone
+// credited with a counted result (the board shows them, left or not).
+func (q *Queries) PortraitTeachers(ctx context.Context) ([]PortraitTeachersRow, error) {
+	rows, err := q.db.Query(ctx, portraitTeachers)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []PortraitTeachersRow
+	for rows.Next() {
+		var i PortraitTeachersRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.FirstName,
+			&i.LastName,
+			&i.Fired,
+			&i.PortraitID,
+			&i.PhotoID,
+			&i.Credited,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const postOf = `-- name: PostOf :one
@@ -1134,6 +1234,20 @@ func (q *Queries) SetMatch(ctx context.Context, arg SetMatchParams) error {
 	return err
 }
 
+const setPortrait = `-- name: SetPortrait :exec
+UPDATE teachers SET portrait_id = $1 WHERE id = $2
+`
+
+type SetPortraitParams struct {
+	PortraitID pgtype.Text
+	ID         int32
+}
+
+func (q *Queries) SetPortrait(ctx context.Context, arg SetPortraitParams) error {
+	_, err := q.db.Exec(ctx, setPortrait, arg.PortraitID, arg.ID)
+	return err
+}
+
 const setSender = `-- name: SetSender :exec
 UPDATE sat_senders SET teacher_id = $1, learned = $2, updated_at = now()
 WHERE telegram_id = $3
@@ -1239,21 +1353,23 @@ func (q *Queries) StatusCounts(ctx context.Context, arg StatusCountsParams) ([]S
 
 const teachers = `-- name: Teachers :many
 SELECT t.id, coalesce(t.first_name_custom, t.first_name)::text AS first_name,
-       coalesce(t.last_name_custom, t.last_name)::text AS last_name, t.fired, cr.photo_id
+       coalesce(t.last_name_custom, t.last_name)::text AS last_name, t.fired, t.portrait_id, cr.photo_id
 FROM teachers t
 LEFT JOIN credentials cr ON cr.person_kind = 'teacher' AND cr.person_id = t.id
 WHERE t.id = ANY($1::int[])
 `
 
 type TeachersRow struct {
-	ID        int32
-	FirstName string
-	LastName  string
-	Fired     bool
-	PhotoID   pgtype.Text
+	ID         int32
+	FirstName  string
+	LastName   string
+	Fired      bool
+	PortraitID pgtype.Text
+	PhotoID    pgtype.Text
 }
 
-// Teachers' names and photos as MakonBook has them now.
+// Teachers' names and pictures as MakonBook has them now: the office's
+// portrait (spec 37.10), and the teacher's own account photo.
 func (q *Queries) Teachers(ctx context.Context, ids []int32) ([]TeachersRow, error) {
 	rows, err := q.db.Query(ctx, teachers, ids)
 	if err != nil {
@@ -1268,6 +1384,7 @@ func (q *Queries) Teachers(ctx context.Context, ids []int32) ([]TeachersRow, err
 			&i.FirstName,
 			&i.LastName,
 			&i.Fired,
+			&i.PortraitID,
 			&i.PhotoID,
 		); err != nil {
 			return nil, err
