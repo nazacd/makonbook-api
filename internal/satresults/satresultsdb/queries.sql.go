@@ -44,6 +44,20 @@ func (q *Queries) AddCredit(ctx context.Context, arg AddCreditParams) error {
 	return err
 }
 
+const addPortrait = `-- name: AddPortrait :exec
+INSERT INTO teacher_portraits (teacher_id, photo_id) VALUES ($1, $2)
+`
+
+type AddPortraitParams struct {
+	TeacherID int32
+	PhotoID   string
+}
+
+func (q *Queries) AddPortrait(ctx context.Context, arg AddPortraitParams) error {
+	_, err := q.db.Exec(ctx, addPortrait, arg.TeacherID, arg.PhotoID)
+	return err
+}
+
 const addPost = `-- name: AddPost :one
 INSERT INTO sat_posts (source, chat_id, message_id, topic, sender_id, sender_name, caption, posted_at, file_id, result_id, outcome)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
@@ -125,6 +139,35 @@ func (q *Queries) AddResult(ctx context.Context, arg AddResultParams) (int64, er
 	var id int64
 	err := row.Scan(&id)
 	return id, err
+}
+
+const botHealth = `-- name: BotHealth :one
+SELECT bot_username, bot_started_at, bot_seen_at, bot_report_at, bot_member, bot_reads_all, bot_problem FROM sat_settings
+`
+
+type BotHealthRow struct {
+	BotUsername  string
+	BotStartedAt pgtype.Timestamptz
+	BotSeenAt    pgtype.Timestamptz
+	BotReportAt  pgtype.Timestamptz
+	BotMember    string
+	BotReadsAll  bool
+	BotProblem   string
+}
+
+func (q *Queries) BotHealth(ctx context.Context) (BotHealthRow, error) {
+	row := q.db.QueryRow(ctx, botHealth)
+	var i BotHealthRow
+	err := row.Scan(
+		&i.BotUsername,
+		&i.BotStartedAt,
+		&i.BotSeenAt,
+		&i.BotReportAt,
+		&i.BotMember,
+		&i.BotReadsAll,
+		&i.BotProblem,
+	)
+	return i, err
 }
 
 const clearAllCredits = `-- name: ClearAllCredits :exec
@@ -267,12 +310,13 @@ func (q *Queries) DeleteMerge(ctx context.Context, teacherID int32) error {
 	return err
 }
 
-const deletePhoto = `-- name: DeletePhoto :exec
-DELETE FROM photos WHERE id = $1
+const dropPortrait = `-- name: DropPortrait :exec
+DELETE FROM photos WHERE id IN (SELECT photo_id FROM teacher_portraits WHERE teacher_id = $1)
 `
 
-func (q *Queries) DeletePhoto(ctx context.Context, id string) error {
-	_, err := q.db.Exec(ctx, deletePhoto, id)
+// The teacher's portrait goes, its photo with it.
+func (q *Queries) DropPortrait(ctx context.Context, teacherID int32) error {
+	_, err := q.db.Exec(ctx, dropPortrait, teacherID)
 	return err
 }
 
@@ -401,6 +445,23 @@ func (q *Queries) Merges(ctx context.Context) ([]SatTeacherMerge, error) {
 	return items, nil
 }
 
+const movePortrait = `-- name: MovePortrait :exec
+UPDATE teacher_portraits p SET teacher_id = $1::integer
+WHERE p.teacher_id = $2::integer AND NOT EXISTS (SELECT 1 FROM teacher_portraits o WHERE o.teacher_id = $1::integer)
+`
+
+type MovePortraitParams struct {
+	IntoID int32
+	FromID int32
+}
+
+// A teacher merged into another hands their portrait over, unless that one
+// has their own.
+func (q *Queries) MovePortrait(ctx context.Context, arg MovePortraitParams) error {
+	_, err := q.db.Exec(ctx, movePortrait, arg.IntoID, arg.FromID)
+	return err
+}
+
 const nameLink = `-- name: NameLink :one
 SELECT student_id FROM sat_name_links WHERE name_key = $1
 `
@@ -412,40 +473,12 @@ func (q *Queries) NameLink(ctx context.Context, nameKey string) (int32, error) {
 	return student_id, err
 }
 
-const namelessOf = `-- name: NamelessOf :many
-SELECT r.id FROM sat_results r
-WHERE r.sender_id = ANY($1::bigint[]) AND btrim(r.paper_name) = '' AND r.reviewed_by = ''
-ORDER BY r.id
-`
-
-// The accounts' pictures with no name that no person decided: they count
-// for the account's teacher.
-func (q *Queries) NamelessOf(ctx context.Context, senderIds []int64) ([]int64, error) {
-	rows, err := q.db.Query(ctx, namelessOf, senderIds)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []int64
-	for rows.Next() {
-		var id int64
-		if err := rows.Scan(&id); err != nil {
-			return nil, err
-		}
-		items = append(items, id)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const photo = `-- name: Photo :one
 SELECT p.content_type, p.data
 FROM photos p
 WHERE p.id = $1
   AND (EXISTS (SELECT 1 FROM credentials c WHERE c.person_kind = 'teacher' AND c.photo_id = p.id)
-       OR EXISTS (SELECT 1 FROM teachers t WHERE t.portrait_id = p.id))
+       OR EXISTS (SELECT 1 FROM teacher_portraits t WHERE t.photo_id = p.id))
 `
 
 type PhotoRow struct {
@@ -462,43 +495,53 @@ func (q *Queries) Photo(ctx context.Context, id string) (PhotoRow, error) {
 	return i, err
 }
 
-const portraitOf = `-- name: PortraitOf :one
-SELECT t.id, t.portrait_id FROM teachers t
-WHERE t.id = coalesce((SELECT m.into_id FROM sat_teacher_merges m WHERE m.teacher_id = $1), $1)
-FOR UPDATE
+const portraitOwner = `-- name: PortraitOwner :one
+SELECT x.id::integer AS id
+FROM (SELECT coalesce((SELECT m.into_id FROM sat_teacher_merges m WHERE m.teacher_id = $1), $1)::integer AS id) x
+WHERE x.id > 0 AND (EXISTS (SELECT 1 FROM teachers t WHERE t.id = x.id)
+                    OR EXISTS (SELECT 1 FROM sat_credits c WHERE c.teacher_id = x.id))
 `
 
-type PortraitOfRow struct {
-	ID         int32
-	PortraitID pgtype.Text
-}
-
-// A teacher merged into another (spec 37.8) has its portrait on that one.
-func (q *Queries) PortraitOf(ctx context.Context, id int32) (PortraitOfRow, error) {
-	row := q.db.QueryRow(ctx, portraitOf, id)
-	var i PortraitOfRow
-	err := row.Scan(&i.ID, &i.PortraitID)
-	return i, err
+// Whose portrait a teacher's is: one merged into another (spec 37.8) has it
+// on that one. A teacher MakonBook keeps, or one credited with results.
+func (q *Queries) PortraitOwner(ctx context.Context, id int32) (int32, error) {
+	row := q.db.QueryRow(ctx, portraitOwner, id)
+	var id_2 int32
+	err := row.Scan(&id_2)
+	return id_2, err
 }
 
 const portraitTeachers = `-- name: PortraitTeachers :many
-SELECT t.id, coalesce(t.first_name_custom, t.first_name)::text AS first_name,
-       coalesce(t.last_name_custom, t.last_name)::text AS last_name, t.fired, t.portrait_id, cr.photo_id,
-       EXISTS (SELECT 1 FROM sat_credits c JOIN sat_results r ON r.id = c.result_id
-               LEFT JOIN sat_teacher_merges m ON m.teacher_id = c.teacher_id
-               WHERE r.status = 'counted' AND coalesce(m.into_id, c.teacher_id) = t.id)::bool AS credited
-FROM teachers t
-LEFT JOIN credentials cr ON cr.person_kind = 'teacher' AND cr.person_id = t.id
-WHERE t.id > 0 AND NOT EXISTS (SELECT 1 FROM sat_teacher_merges m WHERE m.teacher_id = t.id)
-  AND (NOT t.fired OR EXISTS (SELECT 1 FROM sat_credits c JOIN sat_results r ON r.id = c.result_id
-                              LEFT JOIN sat_teacher_merges m ON m.teacher_id = c.teacher_id
-                              WHERE r.status = 'counted' AND coalesce(m.into_id, c.teacher_id) = t.id))
-ORDER BY last_name, first_name, t.id
+WITH credited AS (
+    SELECT DISTINCT coalesce(m.into_id, c.teacher_id) AS id
+    FROM sat_credits c
+    JOIN sat_results r ON r.id = c.result_id
+    LEFT JOIN sat_teacher_merges m ON m.teacher_id = c.teacher_id
+    WHERE r.status = 'counted' AND c.teacher_id IS NOT NULL
+), people AS (
+    SELECT t.id FROM teachers t WHERE NOT t.fired
+    UNION
+    SELECT id FROM credited
+)
+SELECT x.id::integer AS id,
+       coalesce(coalesce(t.first_name_custom, t.first_name) || ' ' || coalesce(t.last_name_custom, t.last_name),
+                (SELECT c.teacher_name FROM sat_credits c WHERE c.teacher_id = x.id ORDER BY c.result_id DESC LIMIT 1),
+                '')::text AS name,
+       coalesce(t.last_name_custom, t.last_name, '')::text AS last_name,
+       coalesce(t.fired, true)::bool AS fired,
+       tp.photo_id AS portrait_id, cr.photo_id,
+       EXISTS (SELECT 1 FROM credited k WHERE k.id = x.id)::bool AS credited
+FROM people x
+LEFT JOIN teachers t ON t.id = x.id
+LEFT JOIN teacher_portraits tp ON tp.teacher_id = x.id
+LEFT JOIN credentials cr ON cr.person_kind = 'teacher' AND cr.person_id = x.id
+WHERE x.id > 0 AND NOT EXISTS (SELECT 1 FROM sat_teacher_merges m WHERE m.teacher_id = x.id)
+ORDER BY 3, 2, 1
 `
 
 type PortraitTeachersRow struct {
 	ID         int32
-	FirstName  string
+	Name       string
 	LastName   string
 	Fired      bool
 	PortraitID pgtype.Text
@@ -507,7 +550,8 @@ type PortraitTeachersRow struct {
 }
 
 // The teachers the office gives portraits to: those working now, and anyone
-// credited with a counted result (the board shows them, left or not).
+// credited with a counted result (the board shows them, left or not). One
+// who left before MakonBook kept teachers has only the name on the credits.
 func (q *Queries) PortraitTeachers(ctx context.Context) ([]PortraitTeachersRow, error) {
 	rows, err := q.db.Query(ctx, portraitTeachers)
 	if err != nil {
@@ -519,7 +563,7 @@ func (q *Queries) PortraitTeachers(ctx context.Context) ([]PortraitTeachersRow, 
 		var i PortraitTeachersRow
 		if err := rows.Scan(
 			&i.ID,
-			&i.FirstName,
+			&i.Name,
 			&i.LastName,
 			&i.Fired,
 			&i.PortraitID,
@@ -857,13 +901,13 @@ func (q *Queries) Results(ctx context.Context, arg ResultsParams) ([]ResultsRow,
 
 const resultsForRematch = `-- name: ResultsForRematch :many
 SELECT r.id FROM sat_results r
-WHERE r.status IN ('review', 'not_ours') AND r.reviewed_by = ''
+WHERE (r.status IN ('review', 'not_ours') OR r.match_outcome = 'online') AND r.reviewed_by = ''
 ORDER BY r.id
 `
 
-// Results a fresh look at HolliHop may settle: still to review, or not ours
-// (a student added since, an account's teacher set since), none a person
-// decided.
+// Results a fresh look at HolliHop may settle: still to review, not ours
+// (a student added since, an account's teacher set since), or counted as
+// online (the student added to HolliHop since), none a person decided.
 func (q *Queries) ResultsForRematch(ctx context.Context) ([]int64, error) {
 	rows, err := q.db.Query(ctx, resultsForRematch)
 	if err != nil {
@@ -932,6 +976,36 @@ func (q *Queries) ResultsLike(ctx context.Context, arg ResultsLikeParams) ([]Res
 		return nil, err
 	}
 	return items, nil
+}
+
+const saveBotHealth = `-- name: SaveBotHealth :exec
+UPDATE sat_settings SET bot_username = $1, bot_member = $2, bot_reads_all = $3,
+    bot_problem = $4, bot_seen_at = now(),
+    bot_started_at = CASE WHEN $5::bool THEN now() ELSE bot_started_at END,
+    bot_report_at = CASE WHEN $6::bool THEN now() ELSE bot_report_at END
+`
+
+type SaveBotHealthParams struct {
+	BotUsername string
+	BotMember   string
+	BotReadsAll bool
+	BotProblem  string
+	Started     bool
+	Report      bool
+}
+
+// What the results bot last found (spec 37.5): it got through to Telegram
+// now; started: it has just started; report: it has just read a report.
+func (q *Queries) SaveBotHealth(ctx context.Context, arg SaveBotHealthParams) error {
+	_, err := q.db.Exec(ctx, saveBotHealth,
+		arg.BotUsername,
+		arg.BotMember,
+		arg.BotReadsAll,
+		arg.BotProblem,
+		arg.Started,
+		arg.Report,
+	)
+	return err
 }
 
 const saveFile = `-- name: SaveFile :one
@@ -1087,6 +1161,36 @@ func (q *Queries) SenderEvidence(ctx context.Context) ([]SenderEvidenceRow, erro
 	return items, nil
 }
 
+const senderFollowers = `-- name: SenderFollowers :many
+SELECT r.id FROM sat_results r
+WHERE r.sender_id = ANY($1::bigint[]) AND r.reviewed_by = ''
+  AND (btrim(r.paper_name) = '' OR r.match_outcome IN ('unknown', 'online', 'unclear'))
+ORDER BY r.id
+`
+
+// The accounts' results that follow the account's teacher, none a person
+// decided: pictures with no name, students HolliHop doesn't have (online,
+// spec 37.4), and names several students fit (the sender's one wins).
+func (q *Queries) SenderFollowers(ctx context.Context, senderIds []int64) ([]int64, error) {
+	rows, err := q.db.Query(ctx, senderFollowers, senderIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const senderTotals = `-- name: SenderTotals :many
 SELECT p.sender_id::bigint AS sender_id, count(DISTINCT r.id)::integer AS n
 FROM sat_posts p
@@ -1234,20 +1338,6 @@ func (q *Queries) SetMatch(ctx context.Context, arg SetMatchParams) error {
 	return err
 }
 
-const setPortrait = `-- name: SetPortrait :exec
-UPDATE teachers SET portrait_id = $1 WHERE id = $2
-`
-
-type SetPortraitParams struct {
-	PortraitID pgtype.Text
-	ID         int32
-}
-
-func (q *Queries) SetPortrait(ctx context.Context, arg SetPortraitParams) error {
-	_, err := q.db.Exec(ctx, setPortrait, arg.PortraitID, arg.ID)
-	return err
-}
-
 const setSender = `-- name: SetSender :exec
 UPDATE sat_senders SET teacher_id = $1, learned = $2, updated_at = now()
 WHERE telegram_id = $3
@@ -1352,15 +1442,19 @@ func (q *Queries) StatusCounts(ctx context.Context, arg StatusCountsParams) ([]S
 }
 
 const teachers = `-- name: Teachers :many
-SELECT t.id, coalesce(t.first_name_custom, t.first_name)::text AS first_name,
-       coalesce(t.last_name_custom, t.last_name)::text AS last_name, t.fired, t.portrait_id, cr.photo_id
-FROM teachers t
-LEFT JOIN credentials cr ON cr.person_kind = 'teacher' AND cr.person_id = t.id
-WHERE t.id = ANY($1::int[])
+SELECT x.id::integer AS id, (t.id IS NOT NULL)::bool AS known,
+       coalesce(t.first_name_custom, t.first_name, '')::text AS first_name,
+       coalesce(t.last_name_custom, t.last_name, '')::text AS last_name, coalesce(t.fired, true)::bool AS fired,
+       tp.photo_id AS portrait_id, cr.photo_id
+FROM unnest($1::int[]) AS x(id)
+LEFT JOIN teachers t ON t.id = x.id
+LEFT JOIN teacher_portraits tp ON tp.teacher_id = x.id
+LEFT JOIN credentials cr ON cr.person_kind = 'teacher' AND cr.person_id = x.id
 `
 
 type TeachersRow struct {
 	ID         int32
+	Known      bool
 	FirstName  string
 	LastName   string
 	Fired      bool
@@ -1369,7 +1463,9 @@ type TeachersRow struct {
 }
 
 // Teachers' names and pictures as MakonBook has them now: the office's
-// portrait (spec 37.10), and the teacher's own account photo.
+// portrait (spec 37.10), and the teacher's own account photo. known: in
+// teachers (one who left before MakonBook kept teachers isn't; the credits
+// have their name).
 func (q *Queries) Teachers(ctx context.Context, ids []int32) ([]TeachersRow, error) {
 	rows, err := q.db.Query(ctx, teachers, ids)
 	if err != nil {
@@ -1381,6 +1477,7 @@ func (q *Queries) Teachers(ctx context.Context, ids []int32) ([]TeachersRow, err
 		var i TeachersRow
 		if err := rows.Scan(
 			&i.ID,
+			&i.Known,
 			&i.FirstName,
 			&i.LastName,
 			&i.Fired,

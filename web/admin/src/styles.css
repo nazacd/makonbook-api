@@ -632,19 +632,117 @@ code { font: 12px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
 .sat-row.with-change > :last-child { justify-self: end; }
 @media (max-width: 560px) { .sat-row.with-change { grid-template-columns: minmax(0, 1fr) auto; } .sat-row.with-change .sat-bar { grid-column: 1 / -1; grid-row: 2; } }
 
-/* The best results. */
-.sat-best { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 12px; }
-.sat-best-card { display: grid; align-content: start; gap: 2px; height: 100%; padding: 14px 16px; border-radius: var(--radius); background: var(--surface); border: 1px solid var(--line); color: var(--text); font-weight: 500; }
-.sat-best-card:hover { text-decoration: none; border-color: var(--line-strong); }
-.sat-best-top { display: flex; justify-content: space-between; align-items: center; }
-.sat-best-total { font-size: 32px; font-weight: 800; letter-spacing: -0.03em; color: var(--title); }
-.sat-best-place { width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; font-size: 13px; font-weight: 800; background: var(--surface-2); color: var(--text-2); }
-.sat-best-card.m1 .sat-best-place { background: radial-gradient(circle at 35% 30%, #fff3c4, #e3c46b 45%, #a9822a); color: #2a1d00; }
-.sat-best-card.m2 .sat-best-place { background: radial-gradient(circle at 35% 30%, #ffffff, #c9ced8 45%, #8a909c); color: #1c1f26; }
-.sat-best-card.m3 .sat-best-place { background: radial-gradient(circle at 35% 30%, #ffe1c4, #cd8a52 45%, #8a5425); color: #2a1404; }
-.sat-best-name { font-size: 15px; font-weight: 800; }
-.sat-best-teachers { margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--line); color: var(--text-2); font-weight: 600; }
-@media (max-width: 560px) { .sat-best { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; } .sat-best-card { padding: 12px; } .sat-best-total { font-size: 26px; } }
+/* The best results: the school's honour board. Gold lettering on a dark
+   board with a double gold frame, dark in both themes like the header and
+   the podium; the first place under a light with their teachers' portraits,
+   then a line each with the faces of who taught them. */
+.sat-board {
+  --gold: #e3c46b; --gold-soft: rgba(227, 196, 107, 0.16); --ink: #f6eedb; --ink-2: rgba(246, 238, 219, 0.66);
+  --serif: ui-serif, 'New York', Georgia, 'Times New Roman', serif;
+  position: relative; display: grid; gap: 22px; padding: 30px 30px 26px; border-radius: var(--radius-panel); overflow: hidden; isolation: isolate;
+  container: sat-board / inline-size;
+  color: var(--ink); background: radial-gradient(ellipse 70% 55% at 50% 0%, rgba(227, 196, 107, 0.14), transparent 70%),
+    radial-gradient(ellipse 60% 50% at 50% 110%, rgba(106, 76, 226, 0.16), transparent 70%), #0d0b0a;
+  box-shadow: inset 0 0 0 1px rgba(227, 196, 107, 0.35), inset 0 0 0 7px #0d0b0a, inset 0 0 0 8px rgba(227, 196, 107, 0.22);
+}
+.sat-board-bg { position: absolute; inset: 0; z-index: -1; width: 100%; height: 100%; object-fit: cover; opacity: 0.55; }
+.sat-board-head { text-align: center; display: grid; justify-items: center; }
+.sat-board-head .sat-eyebrow { color: var(--gold); }
+.sat-board-head h2 { color: var(--ink); font-family: var(--serif); font-size: 32px; font-weight: 700; letter-spacing: -0.01em; }
+.sat-board-head p { margin: 6px 0 0; color: var(--ink-2); font-size: 13.5px; }
+.sat-board a { color: inherit; font-weight: inherit; }
+.sat-board a:hover { text-decoration: none; }
+.sat-board ol { list-style: none; margin: 0; padding: 0; }
+.sat-board-first { display: grid; gap: 14px; }
+.sat-board-sections { display: flex; flex-wrap: wrap; gap: 4px 14px; color: var(--ink-2); font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.sat-board-sections .perfect { display: inline-flex; align-items: center; gap: 4px; color: var(--gold); }
+.sat-board-sections .perfect svg { width: 13px; height: 13px; fill: currentColor; }
+
+/* The first place: the total inside a laurel wreath under a light, the
+   name under it, a teacher's portrait at each side. */
+.sat-champion {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); grid-template-areas: 'left centre right';
+  align-items: start; gap: 28px; padding: 26px 28px 24px; border-radius: 18px;
+  background: radial-gradient(ellipse 46% 90% at 50% 0%, rgba(227, 196, 107, 0.2), transparent 70%), rgba(255, 255, 255, 0.025);
+  border: 1px solid rgba(227, 196, 107, 0.4); transition: border-color 160ms, background-color 160ms;
+}
+.sat-champion:hover { border-color: var(--gold); background-color: rgba(255, 255, 255, 0.045); }
+.sat-champion-centre { grid-area: centre; display: grid; justify-items: center; gap: 6px; text-align: center; min-width: 0; }
+.sat-champion-crown { position: relative; display: grid; place-items: center; width: 380px; aspect-ratio: 400 / 240; margin-bottom: 14px; }
+.sat-laurel { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; filter: drop-shadow(0 4px 14px rgba(227, 196, 107, 0.22)); }
+.sat-champion-total {
+  position: relative; font-family: var(--serif); font-size: 104px; font-weight: 700; line-height: 1; letter-spacing: -0.02em; margin-top: -6px;
+  background: linear-gradient(180deg, #fff6d6 0%, #f0d68a 45%, #b48a2f 100%); -webkit-background-clip: text; background-clip: text; color: transparent;
+  filter: drop-shadow(0 6px 24px rgba(227, 196, 107, 0.25));
+}
+.sat-champion-medal {
+  position: absolute; left: 50%; top: 93%; transform: translate(-50%, -50%);
+  width: 40px; height: 40px; border-radius: 50%; display: grid; place-items: center; font-size: 18px; font-weight: 900; color: #2a1d00;
+  background: radial-gradient(circle at 35% 30%, #fff3c4, #e3c46b 45%, #a9822a); box-shadow: 0 0 0 4px #15110c, 0 0 0 5px rgba(227, 196, 107, 0.4), 0 0 28px rgba(227, 196, 107, 0.4);
+}
+.sat-champion-name { font-family: var(--serif); font-size: 30px; font-weight: 700; line-height: 1.15; color: var(--ink); }
+.sat-champion .sat-board-sections { justify-content: center; font-size: 14.5px; }
+.sat-champion-teacher { display: grid; justify-items: center; gap: 2px; width: 140px; margin-top: 20px; text-align: center; }
+.sat-champion-teacher.left { grid-area: left; justify-self: end; }
+.sat-champion-teacher.right { grid-area: right; justify-self: start; }
+.sat-champion-teacher img {
+  width: 140px; aspect-ratio: 3 / 4; object-fit: cover; object-position: 50% 20%; border-radius: 70px 70px 14px 14px; margin-bottom: 8px; background: #16131c;
+  border: 1px solid rgba(227, 196, 107, 0.55); box-shadow: 0 0 0 5px rgba(13, 11, 10, 0.9), 0 0 0 6px rgba(227, 196, 107, 0.2), 0 18px 40px rgba(0, 0, 0, 0.6);
+}
+.sat-champion-teacher b { font-size: 14px; font-weight: 800; line-height: 1.25; color: var(--ink); }
+.sat-champion-teacher small { font-size: 12px; color: var(--ink-2); }
+/* Too narrow for a teacher at each side (the sidebar takes some): the
+   teachers stand side by side under the name. */
+@container sat-board (max-width: 860px) {
+  .sat-champion { grid-template-columns: 1fr 1fr; grid-template-areas: 'centre centre' 'left right'; gap: 18px 16px; }
+  .sat-champion.one { grid-template-areas: 'centre centre' 'right right'; }
+  .sat-champion.one .sat-champion-teacher.right { justify-self: center; }
+  .sat-champion-teacher { margin-top: 0; }
+}
+
+/* The next places, a line each (two columns from six). */
+.sat-board-list.two { column-count: 2; column-gap: 40px; }
+.sat-board-list li { break-inside: avoid; }
+.sat-honour {
+  display: grid; grid-template-columns: 30px 82px minmax(0, 1fr); grid-template-areas: 'place total who' '. . teachers';
+  align-items: center; gap: 6px 12px; padding: 13px 8px; border-bottom: 1px solid rgba(227, 196, 107, 0.16); border-radius: 10px;
+}
+.sat-board-list li:last-child .sat-honour { border-bottom-color: transparent; }
+.sat-honour:hover { background: rgba(255, 255, 255, 0.04); }
+.sat-honour-place {
+  grid-area: place; width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; font-size: 13px; font-weight: 800;
+  color: var(--ink-2); border: 1px solid rgba(227, 196, 107, 0.35);
+}
+.sat-honour.m2 .sat-honour-place { border: 0; background: radial-gradient(circle at 35% 30%, #ffffff, #c9ced8 45%, #8a909c); color: #1c1f26; }
+.sat-honour.m3 .sat-honour-place { border: 0; background: radial-gradient(circle at 35% 30%, #ffe1c4, #cd8a52 45%, #8a5425); color: #2a1404; }
+.sat-honour-total { grid-area: total; font-family: var(--serif); font-size: 32px; font-weight: 700; line-height: 1; color: #ecd9a0; }
+.sat-honour-who { grid-area: who; display: grid; gap: 3px; min-width: 0; }
+.sat-honour-who b { font-family: var(--serif); font-size: 18px; font-weight: 700; line-height: 1.2; color: var(--ink); }
+.sat-honour-teachers { grid-area: teachers; display: flex; align-items: center; gap: 10px; min-width: 0; }
+.sat-honour-faces { display: flex; flex: none; }
+.sat-honour-faces img {
+  width: 30px; height: 30px; border-radius: 50%; object-fit: cover; object-position: 50% 18%; background: #16131c;
+  border: 2px solid #0d0b0a; box-shadow: 0 0 0 1px rgba(227, 196, 107, 0.5);
+}
+.sat-honour-faces img + img { margin-left: -8px; }
+.sat-honour-names { display: grid; gap: 2px; font-size: 13px; font-weight: 700; color: var(--ink); line-height: 1.3; }
+.sat-honour-names small { font-size: 11.5px; font-weight: 600; color: var(--ink-2); }
+@media (max-width: 1100px) { .sat-board-list.two { column-count: 1; } }
+@media (max-width: 720px) {
+  .sat-board { padding: 22px 14px 16px; gap: 16px; }
+  .sat-board-head h2 { font-size: 26px; }
+  .sat-champion { padding: 20px 12px 18px; gap: 18px 12px; }
+  .sat-champion-crown { width: min(300px, 100%); }
+  .sat-champion-total { font-size: 74px; }
+  .sat-champion-name { font-size: 24px; }
+  .sat-champion-teacher { width: 112px; }
+  .sat-champion-teacher img { width: 112px; }
+  .sat-honour { grid-template-columns: 26px 62px minmax(0, 1fr); gap: 6px 10px; padding: 12px 4px; }
+  .sat-honour-place { width: 24px; height: 24px; font-size: 12px; }
+  .sat-honour-total { font-size: 25px; }
+  .sat-honour-who b { font-size: 16px; }
+  .sat-honour-teachers { grid-column: 2 / -1; }
+}
 
 /* The teachers' portraits in the results' settings. */
 .sat-portraits { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: 12px; }

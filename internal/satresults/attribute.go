@@ -80,14 +80,20 @@ func disciplineSubject(d string) Subject {
 type Groups struct {
 	byID  map[int32]hollihop.EdUnit
 	usual map[int32]Subject
+	// online is the online branch, as HolliHop's groups name it.
+	onlineID   int32
+	onlineName string
 }
 
 // NewGroups indexes groups.
 func NewGroups(units []hollihop.EdUnit) *Groups {
-	g := &Groups{byID: make(map[int32]hollihop.EdUnit, len(units)), usual: map[int32]Subject{}}
+	g := &Groups{byID: make(map[int32]hollihop.EdUnit, len(units)), usual: map[int32]Subject{}, onlineName: "Online"}
 	count := map[int32]map[Subject]int{}
 	for _, u := range units {
 		g.byID[u.ID] = u
+		if strings.EqualFold(strings.TrimSpace(u.OfficeOrCompanyName), "online") && u.OfficeOrCompanyID != 0 {
+			g.onlineID, g.onlineName = u.OfficeOrCompanyID, strings.TrimSpace(u.OfficeOrCompanyName)
+		}
 		s := nameSubject(u.Name)
 		if s == "" {
 			continue
@@ -320,4 +326,16 @@ func later(a, b time.Time) time.Time {
 		return b
 	}
 	return a
+}
+
+// Online is the credit of a student HolliHop doesn't have, sent by an
+// account whose teacher is known (spec 37.4): an online student of that
+// teacher, in the online branch, in the teacher's online group of the
+// subject when they have one.
+func (g *Groups) Online(teacher int32, subject Subject, test time.Time) Credit {
+	c := g.Taught(teacher, subject, test)
+	if g.onlineID == 0 || c.OfficeID != g.onlineID {
+		c = Credit{TeacherID: teacher, OfficeID: g.onlineID, OfficeName: g.onlineName, Until: test}
+	}
+	return c
 }

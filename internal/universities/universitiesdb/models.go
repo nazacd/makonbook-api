@@ -1084,6 +1084,13 @@ type SatSetting struct {
 	UpdatedBy    string
 	UpdatedAt    pgtype.Timestamptz
 	UpdateOffset int64
+	BotUsername  string
+	BotStartedAt pgtype.Timestamptz
+	BotSeenAt    pgtype.Timestamptz
+	BotReportAt  pgtype.Timestamptz
+	BotMember    string
+	BotReadsAll  bool
+	BotProblem   string
 }
 
 type SatTeacherMerge struct {
@@ -1254,7 +1261,12 @@ type Teacher struct {
 	ActivatedAt     pgtype.Timestamptz
 	FirstNameCustom pgtype.Text
 	LastNameCustom  pgtype.Text
-	PortraitID      pgtype.Text
+}
+
+type TeacherPortrait struct {
+	TeacherID int32
+	PhotoID   string
+	SetAt     pgtype.Timestamptz
 }
 
 type TelegramLink struct {

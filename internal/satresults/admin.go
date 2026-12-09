@@ -484,13 +484,14 @@ func (s *Service) FindTeachers(ctx context.Context, query string) ([]TeacherHit,
 	return out[:min(len(out), 30)], nil
 }
 
-// Settings is the thresholds, the merged teacher records and the accounts
-// that send results.
+// Settings is the thresholds, the merged teacher records, the accounts that
+// send results and the results bot's health.
 type Settings struct {
 	Thresholds Thresholds   `json:"thresholds"`
 	UpdatedBy  string       `json:"updated_by"`
 	Merges     []MergeView  `json:"merges"`
 	Senders    []SenderView `json:"senders"`
+	Bot        BotView      `json:"bot"`
 }
 
 type MergeView struct {
@@ -518,6 +519,9 @@ func (s *Service) Settings(ctx context.Context) (Settings, error) {
 	}
 	out := Settings{Thresholds: Thresholds{Math: int(set.MathMin), English: int(set.EnglishMin)}, UpdatedBy: set.UpdatedBy,
 		Merges: []MergeView{}, Senders: []SenderView{}}
+	if out.Bot, err = s.botView(ctx, q); err != nil {
+		return Settings{}, err
+	}
 	b, err := s.lib.get(ctx, false)
 	if err != nil {
 		return Settings{}, fmt.Errorf("read HolliHop: %w", err)
@@ -556,7 +560,8 @@ func (s *Service) SaveThresholds(ctx context.Context, th Thresholds, by string) 
 }
 
 // Merge counts teacher's results for into (two HolliHop records of one
-// person); into 0 undoes it.
+// person), and hands over the record's portrait when into has none; into 0
+// undoes it (the portrait stays).
 func (s *Service) Merge(ctx context.Context, teacher, into int32, by string) (Settings, error) {
 	q := db.New(s.pool)
 	if into == 0 {
@@ -590,7 +595,15 @@ func (s *Service) Merge(ctx context.Context, teacher, into int32, by string) (Se
 			return Settings{}, &InputError{"another teacher is merged into this one: undo that first"}
 		}
 	}
-	if err := q.SaveMerge(ctx, db.SaveMergeParams{TeacherID: teacher, IntoID: into, SetBy: by}); err != nil {
+	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		q := db.New(tx)
+		if err := q.SaveMerge(ctx, db.SaveMergeParams{TeacherID: teacher, IntoID: into, SetBy: by}); err != nil {
+			return err
+		}
+		// The record's portrait goes with it, unless the teacher has their own.
+		return q.MovePortrait(ctx, db.MovePortraitParams{FromID: teacher, IntoID: into})
+	})
+	if err != nil {
 		return Settings{}, err
 	}
 	return s.Settings(ctx)

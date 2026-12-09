@@ -1,7 +1,10 @@
 package satresults
 
 import (
+	"bytes"
 	"context"
+	"image"
+	"image/png"
 	"testing"
 	"time"
 
@@ -245,4 +248,100 @@ func TestSenderTeacher(t *testing.T) {
 		t.Fatalf("worked out: %+v, %v", got.Changed, err)
 	}
 	status(StatusReview, 0)
+}
+
+// A name HolliHop doesn't have, sent by an account whose teacher is known,
+// is an online student of that teacher (spec 37.4); HolliHop's own students
+// still go by their groups. The teachers here aren't in MakonBook's
+// teachers (they left before it kept them): they still get portraits, and
+// a merged record hands its portrait over.
+func TestOnline(t *testing.T) {
+	pool := testdb.New(t)
+	ctx := t.Context()
+	s := NewService(pool, fakeHH{})
+	s.now = func() time.Time { return now }
+	const sender = 555
+	n := int64(0)
+	send := func(name, locator string) Ingested {
+		t.Helper()
+		p := goodPaper()
+		p.name, p.locator = name, locator
+		n++
+		got, err := s.Ingest(ctx, Certificate{Source: SourceTelegram, ChatID: -1002603006385, MessageID: n, SenderID: sender,
+			SenderName: "Sanjar", PostedAt: now, Name: "report.pdf", Mime: "application/pdf", Data: fakePDF(p)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	ours := send("Testbek Sinovov", "4100000001")
+	stranger := send("Begona Odam", "4100000002")
+	if ours.Match != Matched || stranger.Status != StatusNotOurs || stranger.Match != Unknown {
+		t.Fatalf("before: %+v %+v", ours, stranger)
+	}
+
+	// The office links the account to Sanjar (math): the stranger counts for
+	// him, as the online branch.
+	if got, err := s.SetSender(ctx, sender, 10, false); err != nil || got.Changed != 1 {
+		t.Fatalf("linked: %+v %v", got.Changed, err)
+	}
+	d, err := s.Result(ctx, scope.Offices{All: true}, stranger.ResultID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	credited := map[string]ItemCredit{}
+	for _, c := range d.Credits {
+		if c.TeacherID != nil {
+			credited[c.Subject] = c
+		}
+	}
+	if m := credited[string(Math)]; d.Status != StatusCounted || d.Match != string(Online) || len(credited) != 1 ||
+		*m.TeacherID != 10 || m.OfficeName != "Online" || m.GroupName != "" {
+		t.Fatalf("online: %+v", d.Item)
+	}
+	// A new one from the account is online at once; HolliHop's student still
+	// goes by their groups.
+	if got := send("Yana Begona", "4100000003"); got.Status != StatusCounted || got.Match != Online || got.Counts[Math].TeacherID != 10 {
+		t.Errorf("new online: %+v", got)
+	}
+	if got := send("Testbek Sinovov", "4100000004"); got.Match != Matched || got.Counts[English].TeacherID != 21 {
+		t.Errorf("HolliHop first: %+v", got)
+	}
+	if changed, err := s.Rematch(ctx); err != nil || changed != 0 {
+		t.Errorf("Match again: %d changed, %v", changed, err)
+	}
+
+	// Portraits: Laziz (21) has results but no teachers row; his record is
+	// then merged into Sanjar's, who has none: it goes with it.
+	var b bytes.Buffer
+	if err := png.Encode(&b, image.NewRGBA(image.Rect(0, 0, 4, 4))); err != nil {
+		t.Fatal(err)
+	}
+	if to, err := s.SetPortrait(ctx, 21, b.Bytes()); err != nil || to != 21 {
+		t.Fatalf("portrait: %d %v", to, err)
+	}
+	list, err := s.Portraits(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(list) != 2 || list[0].Name != "Laziz Ustoz" || list[0].PortraitURL == nil || !list[0].Credited || list[0].Employed {
+		t.Fatalf("portraits: %+v", list)
+	}
+	if _, err := s.Merge(ctx, 21, 10, "boss"); err != nil {
+		t.Fatal(err)
+	}
+	list, err = s.Portraits(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(list) != 1 || list[0].ID != 10 || list[0].PortraitURL == nil {
+		t.Fatalf("merged: %+v", list)
+	}
+	ov, err := s.Stats(ctx, scope.Offices{All: true}, Period{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ov.Teachers) != 1 || ov.Teachers[0].ID != 10 || ov.Teachers[0].PhotoURL == nil || *ov.Teachers[0].PhotoURL != *list[0].PortraitURL {
+		t.Errorf("board: %+v", ov.Teachers)
+	}
 }

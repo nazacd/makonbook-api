@@ -3,13 +3,15 @@ import { useState } from 'react';
 
 import { readingHolliHop, useSatMerge, useSatRematch, useSatSaveThresholds, useSatSetSender, useSatSettings, type SatSettings, type SatThresholds } from '../api/hooks';
 import { Empty, ErrorNotice, Notice, PageIcon } from '../components/ui';
+import { dateTime } from '../lib/dates';
 import { plural, Waiting } from './common';
 import { Portraits } from './Portraits';
 import { TeacherPicker } from './pickers';
 
-// The results' settings (spec 37.6 to 37.10), for super admins: the
-// thresholds, matching again, teachers HolliHop has twice, whose results
-// each Telegram account posts, and the teachers' portraits.
+// The results' settings (spec 37.5 to 37.10), for super admins: how the
+// results bot is doing, the thresholds, matching again, teachers HolliHop
+// has twice, whose results each Telegram account posts, and the teachers'
+// portraits.
 
 export function SatSettingsPage() {
   const q = useSatSettings();
@@ -30,6 +32,7 @@ export function SatSettingsPage() {
         <ErrorNotice error={q.error} />
       ) : (
         <>
+          <Bot bot={q.data.bot} />
           <div className="grid-2">
             <Thresholds key={`${q.data.thresholds.math}-${q.data.thresholds.english}`} s={q.data} />
             <Rematch />
@@ -40,6 +43,58 @@ export function SatSettingsPage() {
       )}
       <Portraits />
     </div>
+  );
+}
+
+const BOT_STATE: Record<SatSettings['bot']['state'], { label: string; tone: string }> = {
+  ok: { label: 'Working', tone: 'success' },
+  trouble: { label: 'Needs a fix', tone: 'warning' },
+  stopped: { label: 'Not running', tone: 'danger' },
+  off: { label: 'Not started', tone: '' },
+};
+
+/** "3 minutes ago", or the date and time for longer ago. */
+function ago(iso: string | null): string {
+  if (!iso) return 'never';
+  const min = Math.round((Date.now() - new Date(iso).getTime()) / 60_000);
+  if (min < 1) return 'just now';
+  if (min < 60) return `${plural(min, 'minute')} ago`;
+  return dateTime(iso);
+}
+
+/** The results bot, as it last wrote down how it is doing (spec 37.5). */
+function Bot({ bot }: { bot: SatSettings['bot'] }) {
+  const st = BOT_STATE[bot.state];
+  const at = bot.username ? `@${bot.username}` : 'The bot';
+  return (
+    <section className="card stack" style={{ gap: 10 }}>
+      <div className="toolbar" style={{ justifyContent: 'space-between' }}>
+        <h2>The results bot</h2>
+        <span className={`chip ${st.tone}`}>{st.label}</span>
+      </div>
+      {bot.state === 'off' ? (
+        <p className="small">
+          It hasn’t started on this server yet. Check that <code>.env</code> has <code>TELEGRAM_RESULTS_TOKEN</code> and <code>TELEGRAM_RESULTS_CHAT_ID</code>, and that
+          the compose file has the <code>results-bot</code> service (deploy/DEPLOY.md), then run <code>docker compose up -d</code>.
+        </p>
+      ) : bot.state === 'stopped' ? (
+        <p className="small">
+          Not heard from since {ago(bot.seen_at)}. On the server, <code>docker compose ps results-bot</code> says whether it runs, and{' '}
+          <code>docker compose logs results-bot</code> why it stopped.
+        </p>
+      ) : bot.state === 'trouble' ? (
+        <Notice tone="warning">{bot.problem}</Notice>
+      ) : (
+        <p className="small">
+          {at} reads the results group{bot.member === 'administrator' || bot.member === 'creator' ? ' as an admin' : ''} and answers each PDF: counted, and for which
+          teachers, or why not.
+        </p>
+      )}
+      <p className="small muted">
+        {bot.state !== 'off' && <>Last heard from {ago(bot.seen_at)}. Last report read {ago(bot.report_at)}. </>}
+        In the group, <code>/status{bot.username ? `@${bot.username}` : ''}</code> asks the bot itself.
+      </p>
+    </section>
   );
 }
 
@@ -117,7 +172,10 @@ function Merges({ s }: { s: SatSettings }) {
       <div className="sat-card-head">
         <div>
           <h2>Teachers counted as one</h2>
-          <p className="small muted">For a teacher HolliHop has twice: the first one’s results count for the second.</p>
+          <p className="small muted">
+            For a teacher HolliHop has twice: the first one’s results count for the second, and the first one’s portrait goes to the second unless they have
+            their own.
+          </p>
         </div>
         {step === null && (
           <button type="button" className="btn secondary small" onClick={() => setStep('pick')}>
@@ -190,8 +248,8 @@ function Senders({ s }: { s: SatSettings }) {
           setOpen(null);
           const now = d.senders.find((y) => y.telegram_id === x.telegram_id);
           const who = x.name || 'This account';
-          const where = now?.teacher_name ? `now count for ${now.teacher_name}` : 'now wait for a person in Certificates, To check';
-          setDone(`${who}’s pictures with no name ${where}. ${d.changed === 0 ? 'No result changed.' : `${plural(d.changed, 'result')} changed.`}`);
+          const where = now?.teacher_name ? `now count for ${now.teacher_name}` : 'no longer count for a teacher';
+          setDone(`${who}’s pictures with no name and online students ${where}. ${d.changed === 0 ? 'No result changed.' : `${plural(d.changed, 'result')} changed.`}`);
         },
       },
     );
@@ -201,8 +259,9 @@ function Senders({ s }: { s: SatSettings }) {
       <div>
         <h2>Who posts whose results</h2>
         <p className="small muted">
-          The Telegram accounts certificates came from. A picture in the group’s history with no name on it counts for the account’s teacher: worked out from the
-          account’s other results, or chosen here. A choice applies to the account’s pictures at once.
+          The Telegram accounts certificates came from, and the teacher each posts for: worked out from the account’s other results, or chosen here. A student
+          HolliHop doesn’t have counts for the account’s teacher as an online student, in the subject they teach (HolliHop’s own students always go by their
+          groups), and so does a picture in the group’s history with no name on it. A choice applies to the account’s results at once.
         </p>
       </div>
       {set.isError && <ErrorNotice error={set.error} title="Not changed" />}

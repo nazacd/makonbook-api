@@ -132,7 +132,7 @@ func loadPortraits(ctx context.Context, svc *satresults.Service, dir string, std
 		to, err := svc.SetPortrait(ctx, int32(id), data)
 		switch {
 		case errors.Is(err, satresults.ErrNotFound):
-			fmt.Fprintf(stdout, "FAILED %s: no teacher %d\n", e.Name(), id)
+			fmt.Fprintf(stdout, "FAILED %s: no teacher %d (not in MakonBook, and no results)\n", e.Name(), id)
 			failed++
 			continue
 		case errors.Is(err, satresults.ErrPortraitTooLarge), errors.Is(err, satresults.ErrInvalidPortrait):
