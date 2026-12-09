@@ -3,6 +3,7 @@ package reportfix
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -113,7 +114,7 @@ func TestDeclined(t *testing.T) {
 		})
 	}))
 	defer srv.Close()
-	if _, err := NewClaude("k", "", option.WithBaseURL(srv.URL)).Fix(context.Background(), Input{Question: mcq()}); err != ErrDeclined {
+	if _, err := NewClaude("k", "", option.WithBaseURL(srv.URL)).Fix(context.Background(), Input{Question: mcq()}); !errors.Is(err, ErrDeclined) {
 		t.Errorf("err %v", err)
 	}
 }

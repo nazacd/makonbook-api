@@ -158,6 +158,26 @@ func (c *Client) GetEdUnitStudents(ctx context.Context) ([]EdUnitStudent, error)
 	return out, err
 }
 
+// GetEnrollmentHistory returns enrollments of every status, past ones
+// included, of one student (by ClientId) or, with 0, of everyone: who taught
+// a student before an SAT sitting (spec 37).
+func (c *Client) GetEnrollmentHistory(ctx context.Context, clientID int32) ([]EdUnitStudent, error) {
+	var out []EdUnitStudent
+	params := url.Values{}
+	if clientID != 0 {
+		params.Set("studentClientId", strconv.Itoa(int(clientID)))
+	}
+	err := c.paged(ctx, "GetEdUnitStudents", params, func(body []byte) (int, error) {
+		var r struct{ EdUnitStudents []EdUnitStudent }
+		if err := json.Unmarshal(body, &r); err != nil {
+			return 0, err
+		}
+		out = append(out, r.EdUnitStudents...)
+		return len(r.EdUnitStudents), nil
+	})
+	return out, err
+}
+
 // GetStudentDays returns each enrollment's lesson days between from and to
 // (inclusive, "2006-01-02") with HolliHop's attendance marks.
 func (c *Client) GetStudentDays(ctx context.Context, from, to string) ([]EdUnitStudentDays, error) {

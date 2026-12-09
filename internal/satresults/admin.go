@@ -1,0 +1,633 @@
+package satresults
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
+
+	"github.com/nazacd/makonbook-api/internal/platform/scope"
+	db "github.com/nazacd/makonbook-api/internal/satresults/satresultsdb"
+)
+
+// The admin panel's side (spec 37.8): the results, the ones to review, a
+// person choosing the student or a subject's teacher, and the settings.
+
+// Item is a result in the list.
+type Item struct {
+	ID             int64        `json:"id"`
+	Kind           string       `json:"kind"`
+	Validity       string       `json:"validity"`
+	PaperName      string       `json:"paper_name"`
+	StudentID      *int32       `json:"student_id"`
+	StudentName    string       `json:"student_name"`
+	TestDate       string       `json:"test_date"`
+	Total          int          `json:"total"`
+	ReadingWriting int          `json:"reading_writing"`
+	Math           int          `json:"math"`
+	Status         string       `json:"status"`
+	Note           string       `json:"note"`
+	Match          string       `json:"match"`
+	MatchWhy       string       `json:"match_why"`
+	Credits        []ItemCredit `json:"credits"`
+	ReviewedBy     string       `json:"reviewed_by"`
+	CreatedAt      time.Time    `json:"created_at"`
+	HasFile        bool         `json:"has_file"`
+}
+
+// ItemCredit is a result's teacher in a subject, and whether the score
+// reaches the subject's threshold.
+type ItemCredit struct {
+	Subject     string `json:"subject"`
+	Score       int    `json:"score"`
+	Reaches     bool   `json:"reaches"`
+	TeacherID   *int32 `json:"teacher_id"`
+	TeacherName string `json:"teacher_name"`
+	GroupName   string `json:"group_name"`
+	OfficeName  string `json:"office_name"`
+	Manual      bool   `json:"manual"`
+}
+
+// Page is a page of the results list.
+type Page struct {
+	Results  []Item         `json:"results"`
+	Total    int            `json:"total"`
+	Statuses map[string]int `json:"statuses"`
+}
+
+// Detail is one result with what a person needs to settle it.
+type Detail struct {
+	Item
+	Locator    string      `json:"locator"`
+	Source     string      `json:"source"`
+	Problems   []string    `json:"problems"`
+	MatchScore *float64    `json:"match_score"`
+	Candidates []Candidacy `json:"candidates"`
+	Posts      []PostView  `json:"posts"`
+	ReviewedAt *time.Time  `json:"reviewed_at"`
+}
+
+// Candidacy is a student who may be the one, and who taught them before
+// the sitting.
+type Candidacy struct {
+	ID      int32         `json:"id"`
+	Name    string        `json:"name"`
+	Score   float64       `json:"score"`
+	Studied bool          `json:"studied"` // in a group before the test
+	Credits []CreditGuess `json:"credits"`
+}
+
+// CreditGuess is the teacher a subject would go to.
+type CreditGuess struct {
+	Subject     string `json:"subject"`
+	TeacherID   int32  `json:"teacher_id"`
+	TeacherName string `json:"teacher_name"`
+	GroupName   string `json:"group_name"`
+	OfficeName  string `json:"office_name"`
+}
+
+type PostView struct {
+	ID         int64     `json:"id"`
+	Source     string    `json:"source"`
+	Topic      string    `json:"topic"`
+	SenderName string    `json:"sender_name"`
+	Caption    string    `json:"caption"`
+	PostedAt   time.Time `json:"posted_at"`
+	Outcome    string    `json:"outcome"`
+	Link       string    `json:"link"` // the message in Telegram, when it can be opened
+}
+
+const pageSize = 50
+
+// Results lists results: a status ("" for all), a search in the names.
+func (s *Service) Results(ctx context.Context, sc scope.Offices, status, query string, page int) (Page, error) {
+	switch status {
+	case "", StatusCounted, StatusReview, StatusNotOurs, StatusRejected:
+	default:
+		return Page{}, &InputError{"unknown status"}
+	}
+	q := db.New(s.pool)
+	set, err := q.Settings(ctx)
+	if err != nil {
+		return Page{}, err
+	}
+	page = min(max(page, 0), 1<<20) // far past the last page, and the offset fits
+	rows, err := q.Results(ctx, db.ResultsParams{Status: status, Query: strings.TrimSpace(query), AllOffices: sc.All,
+		OfficeIds: sc.List(), Lim: pageSize, Off: int32(page * pageSize)}) //nolint:gosec // page clamped above
+	if err != nil {
+		return Page{}, err
+	}
+	out := Page{Results: []Item{}}
+	ids := make([]int64, len(rows))
+	for i, r := range rows {
+		ids[i] = r.ID
+		out.Total = int(r.FullCount)
+	}
+	credits, err := s.credits(ctx, q, ids)
+	if err != nil {
+		return Page{}, err
+	}
+	for _, r := range rows {
+		it := Item{ID: r.ID, Kind: r.Kind, Validity: r.Validity, PaperName: r.PaperName,
+			StudentID: ptr4(r.StudentID), StudentName: r.StudentName, TestDate: r.TestDate.Time.Format(time.DateOnly),
+			Total: int(r.Total), ReadingWriting: int(r.ReadingWriting), Math: int(r.Math), Status: r.Status, Note: r.Note,
+			Match: r.MatchOutcome, MatchWhy: r.MatchWhy, Credits: credits[r.ID], ReviewedBy: r.ReviewedBy,
+			CreatedAt: r.CreatedAt.Time, HasFile: r.FileID.Valid}
+		fill(&it, set)
+		out.Results = append(out.Results, it)
+	}
+	counts, err := q.StatusCounts(ctx, db.StatusCountsParams{AllOffices: sc.All, OfficeIds: sc.List()})
+	if err != nil {
+		return Page{}, err
+	}
+	out.Statuses = map[string]int{StatusCounted: 0, StatusReview: 0, StatusNotOurs: 0, StatusRejected: 0}
+	for _, c := range counts {
+		out.Statuses[c.Status] = int(c.N)
+	}
+	return out, nil
+}
+
+// credits are the results' credits.
+func (s *Service) credits(ctx context.Context, q *db.Queries, ids []int64) (map[int64][]ItemCredit, error) {
+	rows, err := q.Credits(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+	out := map[int64][]ItemCredit{}
+	for _, c := range rows {
+		out[c.ResultID] = append(out[c.ResultID], ItemCredit{Subject: c.Subject, TeacherID: ptr4(c.TeacherID),
+			TeacherName: c.TeacherName, GroupName: c.GroupName, OfficeName: c.OfficeName, Manual: c.Manual})
+	}
+	for _, id := range ids {
+		if out[id] == nil {
+			out[id] = []ItemCredit{}
+		}
+	}
+	return out, nil
+}
+
+// fill sets each credit's score and whether it reaches the threshold, and
+// lists the subjects without a credit.
+func fill(it *Item, set db.SettingsRow) {
+	have := map[string]bool{}
+	for i := range it.Credits {
+		c := &it.Credits[i]
+		have[c.Subject] = true
+		c.Score = int(score(Subject(c.Subject), int16(it.ReadingWriting), int16(it.Math))) //nolint:gosec // scores of 4 digits at most
+		c.Reaches = c.Score >= int(threshold(Subject(c.Subject), set))
+	}
+	for _, subj := range Subjects {
+		if !have[string(subj)] {
+			sc := int(score(subj, int16(it.ReadingWriting), int16(it.Math))) //nolint:gosec // scores of 4 digits at most
+			it.Credits = append(it.Credits, ItemCredit{Subject: string(subj), Score: sc, Reaches: sc >= int(threshold(subj, set))})
+		}
+	}
+	sort.Slice(it.Credits, func(i, j int) bool { return it.Credits[i].Subject < it.Credits[j].Subject })
+}
+
+// Result is one result in full.
+func (s *Service) Result(ctx context.Context, sc scope.Offices, id int64) (Detail, error) {
+	q := db.New(s.pool)
+	if err := s.inScope(ctx, q, sc, id); err != nil {
+		return Detail{}, err
+	}
+	r, err := q.Result(ctx, id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Detail{}, ErrNotFound
+	} else if err != nil {
+		return Detail{}, err
+	}
+	set, err := q.Settings(ctx)
+	if err != nil {
+		return Detail{}, err
+	}
+	credits, err := s.credits(ctx, q, []int64{id})
+	if err != nil {
+		return Detail{}, err
+	}
+	d := Detail{Item: Item{ID: r.ID, Kind: r.Kind, Validity: r.Validity, PaperName: r.PaperName, StudentID: ptr4(r.StudentID),
+		StudentName: r.StudentName, TestDate: r.TestDate.Time.Format(time.DateOnly), Total: int(r.Total),
+		ReadingWriting: int(r.ReadingWriting), Math: int(r.Math), Status: r.Status, Note: r.Note, Match: r.MatchOutcome,
+		MatchWhy: r.MatchWhy, Credits: credits[id], ReviewedBy: r.ReviewedBy, CreatedAt: r.CreatedAt.Time, HasFile: r.FileID.Valid},
+		Locator: r.Locator.String, Source: r.Source, Problems: nonNil(r.Problems), Candidates: []Candidacy{}, Posts: []PostView{}}
+	fill(&d.Item, set)
+	if r.MatchScore.Valid {
+		f := round2(float64(r.MatchScore.Float32))
+		d.MatchScore = &f
+	}
+	if r.ReviewedAt.Valid {
+		d.ReviewedAt = &r.ReviewedAt.Time
+	}
+	posts, err := q.Posts(ctx, pgtype.Int8{Int64: id, Valid: true})
+	if err != nil {
+		return Detail{}, err
+	}
+	for _, p := range posts {
+		d.Posts = append(d.Posts, PostView{ID: p.ID, Source: p.Source, Topic: p.Topic, SenderName: p.SenderName, Caption: p.Caption,
+			PostedAt: p.PostedAt.Time, Outcome: p.Outcome, Link: messageLink(p.ChatID, p.MessageID)})
+	}
+	var offered []struct {
+		ID    int32   `json:"id"`
+		Score float64 `json:"score"`
+	}
+	if err := json.Unmarshal(r.Candidates, &offered); err != nil {
+		return Detail{}, err
+	}
+	b, err := s.lib.get(ctx, false)
+	if err != nil {
+		return Detail{}, fmt.Errorf("read HolliHop: %w", err)
+	}
+	seen := map[int32]bool{}
+	if r.StudentID.Valid {
+		d.Candidates = append(d.Candidates, s.candidacy(b, r.StudentID.Int32, 1, r.TestDate.Time))
+		seen[r.StudentID.Int32] = true
+	}
+	for _, o := range offered {
+		if !seen[o.ID] {
+			seen[o.ID] = true
+			d.Candidates = append(d.Candidates, s.candidacy(b, o.ID, o.Score, r.TestDate.Time))
+		}
+	}
+	return d, nil
+}
+
+// messageLink opens a message of a supergroup (chat ids -100…).
+func messageLink(chat, message int64) string {
+	const super = -1000000000000
+	if chat > super || message <= 0 {
+		return ""
+	}
+	return fmt.Sprintf("https://t.me/c/%d/%d", -(chat - super), message)
+}
+
+func (s *Service) candidacy(b *book, id int32, score float64, test time.Time) Candidacy {
+	c := Candidacy{ID: id, Score: score, Credits: []CreditGuess{}}
+	if st, ok := b.students[id]; ok {
+		c.Name = studentName(st)
+	}
+	enr := b.enrollments[id]
+	c.Studied = Studied(enr, test)
+	cr := b.groups.Attribute(enr, test)
+	for _, subj := range Subjects {
+		if g, ok := cr[subj]; ok {
+			c.Credits = append(c.Credits, CreditGuess{Subject: string(subj), TeacherID: g.TeacherID, TeacherName: b.teacherName(g.TeacherID),
+				GroupName: g.GroupName, OfficeName: g.OfficeName})
+		}
+	}
+	return c
+}
+
+// inScope: a branch admin may see a result credited in their branches; one
+// with no credit only a super admin may.
+func (s *Service) inScope(ctx context.Context, q *db.Queries, sc scope.Offices, id int64) error {
+	ok, err := q.InScope(ctx, db.InScopeParams{ID: id, AllOffices: sc.All, OfficeIds: sc.List()})
+	if err != nil {
+		return err
+	}
+	if !ok.Bool {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// File is a result's certificate.
+func (s *Service) File(ctx context.Context, sc scope.Offices, id int64) (name, mime string, data []byte, err error) {
+	q := db.New(s.pool)
+	if err := s.inScope(ctx, q, sc, id); err != nil {
+		return "", "", nil, err
+	}
+	r, err := q.Result(ctx, id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", "", nil, ErrNotFound
+	} else if err != nil {
+		return "", "", nil, err
+	}
+	if !r.FileID.Valid {
+		return "", "", nil, ErrNotFound
+	}
+	f, err := q.File(ctx, r.FileID.Int64)
+	if err != nil {
+		return "", "", nil, err
+	}
+	return f.Name, f.Mime, f.Data, nil
+}
+
+// SetStudent is a person choosing the result's student: the teachers come
+// from the student's groups before the sitting, read from HolliHop now, and
+// the certificate's name is linked to the student for next time.
+func (s *Service) SetStudent(ctx context.Context, sc scope.Offices, id int64, studentID int32, by string) (Detail, error) {
+	q := db.New(s.pool)
+	if err := s.inScope(ctx, q, sc, id); err != nil {
+		return Detail{}, err
+	}
+	f, err := q.Facts(ctx, id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Detail{}, ErrNotFound
+	} else if err != nil {
+		return Detail{}, err
+	}
+	b, err := s.lib.get(ctx, false)
+	if err != nil {
+		return Detail{}, fmt.Errorf("read HolliHop: %w", err)
+	}
+	st, ok := b.students[studentID]
+	if !ok {
+		if b, err = s.lib.get(ctx, true); err != nil {
+			return Detail{}, fmt.Errorf("read HolliHop: %w", err)
+		}
+		if st, ok = b.students[studentID]; !ok {
+			return Detail{}, &InputError{"no such student in HolliHop"}
+		}
+	}
+	enr, err := s.lib.hh.GetEnrollmentHistory(ctx, studentID)
+	if err != nil {
+		return Detail{}, fmt.Errorf("read the student's groups: %w", err)
+	}
+	c := Candidate{Found: Found{Person: Person{ID: studentID, Name: studentName(st)}, Likeness: Likeness{1, 1}}, Enrollments: enr}
+	d := Decision{Outcome: ByPerson, Student: &c, Why: "chosen by " + by, Credits: b.groups.Attribute(enr, f.TestDate.Time)}
+	status, note := statusOf(f.Source, Validity(f.Validity), f.Problems, d)
+	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		q := db.New(tx)
+		if err := s.write(ctx, q, id, b, d, nil, status, note, by); err != nil {
+			return err
+		}
+		if key := NameKey(f.PaperName); key != "" {
+			return q.SaveNameLink(ctx, db.SaveNameLinkParams{NameKey: key, StudentID: studentID, SetBy: by})
+		}
+		return nil
+	})
+	if err != nil {
+		return Detail{}, err
+	}
+	return s.Result(ctx, scope.Offices{All: true}, id)
+}
+
+// SetCredit is a person giving a subject of a result to a teacher (0: to
+// nobody). It stays when the result is matched again.
+func (s *Service) SetCredit(ctx context.Context, sc scope.Offices, id int64, subject Subject, teacherID int32, by string) (Detail, error) {
+	if subject != Math && subject != English {
+		return Detail{}, &InputError{"unknown subject"}
+	}
+	q := db.New(s.pool)
+	if err := s.inScope(ctx, q, sc, id); err != nil {
+		return Detail{}, err
+	}
+	f, err := q.Facts(ctx, id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Detail{}, ErrNotFound
+	} else if err != nil {
+		return Detail{}, err
+	}
+	b, err := s.lib.get(ctx, false)
+	if err != nil {
+		return Detail{}, fmt.Errorf("read HolliHop: %w", err)
+	}
+	p := db.SetCreditParams{ResultID: id, Subject: string(subject)}
+	if teacherID != 0 {
+		if _, ok := b.teachers[teacherID]; !ok {
+			return Detail{}, &InputError{"no such teacher in HolliHop"}
+		}
+		cr := b.groups.Taught(teacherID, subject, f.TestDate.Time)
+		p.TeacherID, p.TeacherName = int4Or(teacherID), b.teacherName(teacherID)
+		p.GroupID, p.GroupName, p.OfficeID, p.OfficeName = int4Or(cr.GroupID), cr.GroupName, int4Or(cr.OfficeID), cr.OfficeName
+	}
+	if err := q.SetCredit(ctx, p); err != nil {
+		return Detail{}, err
+	}
+	return s.Result(ctx, scope.Offices{All: true}, id)
+}
+
+// SetStatus is a person deciding whether a result counts.
+func (s *Service) SetStatus(ctx context.Context, sc scope.Offices, id int64, status, note, by string) (Detail, error) {
+	switch status {
+	case StatusCounted, StatusReview, StatusNotOurs, StatusRejected:
+	default:
+		return Detail{}, &InputError{"unknown status"}
+	}
+	q := db.New(s.pool)
+	if err := s.inScope(ctx, q, sc, id); err != nil {
+		return Detail{}, err
+	}
+	note = strings.TrimSpace(note)
+	if len(note) > 500 {
+		return Detail{}, &InputError{"the note is too long"}
+	}
+	if err := q.SetStatus(ctx, db.SetStatusParams{ID: id, Status: status, Note: note, ReviewedBy: by}); err != nil {
+		return Detail{}, err
+	}
+	return s.Result(ctx, scope.Offices{All: true}, id)
+}
+
+// StudentHit is a HolliHop student found by name.
+type StudentHit = Candidacy
+
+// FindStudents searches HolliHop's students by name, with who taught them
+// before the day given.
+func (s *Service) FindStudents(ctx context.Context, query string, test time.Time) ([]StudentHit, error) {
+	query = strings.TrimSpace(query)
+	if len([]rune(query)) < 2 {
+		return []StudentHit{}, nil
+	}
+	b, err := s.lib.get(ctx, false)
+	if err != nil {
+		return nil, err
+	}
+	out := []StudentHit{}
+	for _, f := range b.dir.Find(query, 12, 0.6) {
+		out = append(out, s.candidacy(b, f.ID, round2(f.Score), test))
+	}
+	return out, nil
+}
+
+// TeacherHit is a HolliHop teacher found by name.
+type TeacherHit struct {
+	ID       int32  `json:"id"`
+	Name     string `json:"name"`
+	Employed bool   `json:"employed"`
+	Subject  string `json:"subject"` // their usual subject, "" when unclear
+}
+
+// FindTeachers searches HolliHop's teachers by name.
+func (s *Service) FindTeachers(ctx context.Context, query string) ([]TeacherHit, error) {
+	b, err := s.lib.get(ctx, false)
+	if err != nil {
+		return nil, err
+	}
+	words := strings.Fields(fold(query))
+	out := []TeacherHit{}
+	for id, t := range b.teachers {
+		name := b.teacherName(id)
+		folded := fold(name)
+		ok := true
+		for _, w := range words {
+			if !strings.Contains(folded, w) {
+				ok = false
+				break
+			}
+		}
+		if ok && name != "" {
+			out = append(out, TeacherHit{ID: id, Name: name, Employed: !t.Fired, Subject: string(b.groups.Usual(id))})
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Employed != out[j].Employed {
+			return out[i].Employed
+		}
+		return out[i].Name < out[j].Name
+	})
+	return out[:min(len(out), 30)], nil
+}
+
+// Settings is the thresholds, the merged teacher records and the accounts
+// that send results.
+type Settings struct {
+	Thresholds Thresholds   `json:"thresholds"`
+	UpdatedBy  string       `json:"updated_by"`
+	Merges     []MergeView  `json:"merges"`
+	Senders    []SenderView `json:"senders"`
+}
+
+type MergeView struct {
+	TeacherID   int32  `json:"teacher_id"`
+	TeacherName string `json:"teacher_name"`
+	IntoID      int32  `json:"into_id"`
+	IntoName    string `json:"into_name"`
+	SetBy       string `json:"set_by"`
+}
+
+type SenderView struct {
+	TelegramID  int64  `json:"telegram_id"`
+	Name        string `json:"name"`
+	TeacherID   *int32 `json:"teacher_id"`
+	TeacherName string `json:"teacher_name"`
+	Learned     bool   `json:"learned"`
+	Posts       int    `json:"posts"`
+}
+
+func (s *Service) Settings(ctx context.Context) (Settings, error) {
+	q := db.New(s.pool)
+	set, err := q.Settings(ctx)
+	if err != nil {
+		return Settings{}, err
+	}
+	out := Settings{Thresholds: Thresholds{Math: int(set.MathMin), English: int(set.EnglishMin)}, UpdatedBy: set.UpdatedBy,
+		Merges: []MergeView{}, Senders: []SenderView{}}
+	b, err := s.lib.get(ctx, false)
+	if err != nil {
+		return Settings{}, fmt.Errorf("read HolliHop: %w", err)
+	}
+	merges, err := q.Merges(ctx)
+	if err != nil {
+		return Settings{}, err
+	}
+	for _, m := range merges {
+		out.Merges = append(out.Merges, MergeView{TeacherID: m.TeacherID, TeacherName: b.teacherName(m.TeacherID), IntoID: m.IntoID,
+			IntoName: b.teacherName(m.IntoID), SetBy: m.SetBy})
+	}
+	senders, err := q.Senders(ctx)
+	if err != nil {
+		return Settings{}, err
+	}
+	for _, sd := range senders {
+		v := SenderView{TelegramID: sd.TelegramID, Name: sd.Name, TeacherID: ptr4(sd.TeacherID), Learned: sd.Learned, Posts: int(sd.Posts)}
+		if sd.TeacherID.Valid {
+			v.TeacherName = b.teacherName(sd.TeacherID.Int32)
+		}
+		out.Senders = append(out.Senders, v)
+	}
+	return out, nil
+}
+
+// SaveThresholds changes the scores a subject needs to count.
+func (s *Service) SaveThresholds(ctx context.Context, th Thresholds, by string) (Settings, error) {
+	if th.Math < 200 || th.Math > 800 || th.English < 200 || th.English > 800 || th.Math%10 != 0 || th.English%10 != 0 {
+		return Settings{}, &InputError{"a threshold is an SAT score: 200 to 800, in tens"}
+	}
+	if err := db.New(s.pool).SaveSettings(ctx, db.SaveSettingsParams{MathMin: int16(th.Math), EnglishMin: int16(th.English), UpdatedBy: by}); err != nil {
+		return Settings{}, err
+	}
+	return s.Settings(ctx)
+}
+
+// Merge counts teacher's results for into (two HolliHop records of one
+// person); into 0 undoes it.
+func (s *Service) Merge(ctx context.Context, teacher, into int32, by string) (Settings, error) {
+	q := db.New(s.pool)
+	if into == 0 {
+		if err := q.DeleteMerge(ctx, teacher); err != nil {
+			return Settings{}, err
+		}
+		return s.Settings(ctx)
+	}
+	if teacher == into {
+		return Settings{}, &InputError{"a teacher can't be merged into themselves"}
+	}
+	b, err := s.lib.get(ctx, false)
+	if err != nil {
+		return Settings{}, err
+	}
+	if _, ok := b.teachers[teacher]; !ok {
+		return Settings{}, &InputError{"no such teacher in HolliHop"}
+	}
+	if _, ok := b.teachers[into]; !ok {
+		return Settings{}, &InputError{"no such teacher in HolliHop"}
+	}
+	merges, err := q.Merges(ctx)
+	if err != nil {
+		return Settings{}, err
+	}
+	for _, m := range merges {
+		if m.TeacherID == into {
+			return Settings{}, &InputError{"that teacher is merged into another one: choose that one"}
+		}
+		if m.IntoID == teacher {
+			return Settings{}, &InputError{"another teacher is merged into this one: undo that first"}
+		}
+	}
+	if err := q.SaveMerge(ctx, db.SaveMergeParams{TeacherID: teacher, IntoID: into, SetBy: by}); err != nil {
+		return Settings{}, err
+	}
+	return s.Settings(ctx)
+}
+
+// SetSender is a person saying which teacher an account sends results for
+// (0: none); learn hands it back to the evidence.
+func (s *Service) SetSender(ctx context.Context, telegramID int64, teacher int32, learn bool) (Settings, error) {
+	q := db.New(s.pool)
+	if learn {
+		if err := q.SetSender(ctx, db.SetSenderParams{TelegramID: telegramID, Learned: true}); err != nil {
+			return Settings{}, err
+		}
+		if err := s.LearnSenders(ctx); err != nil {
+			return Settings{}, err
+		}
+		return s.Settings(ctx)
+	}
+	if teacher != 0 {
+		b, err := s.lib.get(ctx, false)
+		if err != nil {
+			return Settings{}, err
+		}
+		if _, ok := b.teachers[teacher]; !ok {
+			return Settings{}, &InputError{"no such teacher in HolliHop"}
+		}
+	}
+	if err := q.SetSender(ctx, db.SetSenderParams{TelegramID: telegramID, TeacherID: int4Or(teacher), Learned: false}); err != nil {
+		return Settings{}, err
+	}
+	return s.Settings(ctx)
+}
+
+func ptr4(v pgtype.Int4) *int32 {
+	if !v.Valid {
+		return nil
+	}
+	x := v.Int32
+	return &x
+}

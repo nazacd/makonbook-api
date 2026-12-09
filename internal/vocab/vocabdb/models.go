@@ -997,6 +997,102 @@ type RoomLayout struct {
 	UpdatedAt       pgtype.Timestamptz
 }
 
+type SatCredit struct {
+	ResultID    int64
+	Subject     string
+	TeacherID   pgtype.Int4
+	TeacherName string
+	GroupID     pgtype.Int4
+	GroupName   string
+	OfficeID    pgtype.Int4
+	OfficeName  string
+	Manual      bool
+}
+
+type SatFile struct {
+	ID        int64
+	Sha256    []byte
+	Name      string
+	Mime      string
+	Data      []byte
+	CreatedAt pgtype.Timestamptz
+}
+
+type SatNameLink struct {
+	NameKey   string
+	StudentID int32
+	SetBy     string
+	CreatedAt pgtype.Timestamptz
+}
+
+type SatPost struct {
+	ID         int64
+	Source     string
+	ChatID     int64
+	MessageID  int64
+	Topic      string
+	SenderID   pgtype.Int8
+	SenderName string
+	Caption    string
+	PostedAt   pgtype.Timestamptz
+	FileID     pgtype.Int8
+	ResultID   pgtype.Int8
+	Outcome    string
+	CreatedAt  pgtype.Timestamptz
+}
+
+type SatResult struct {
+	ID             int64
+	FileID         pgtype.Int8
+	Locator        pgtype.Text
+	Kind           string
+	Source         string
+	SenderID       pgtype.Int8
+	Validity       string
+	Problems       []string
+	PaperName      string
+	TestDate       pgtype.Date
+	Total          int16
+	ReadingWriting int16
+	Math           int16
+	StudentID      pgtype.Int4
+	StudentName    string
+	MatchOutcome   string
+	MatchWhy       string
+	MatchScore     pgtype.Float4
+	Candidates     []byte
+	Status         string
+	Note           string
+	ReviewedBy     string
+	ReviewedAt     pgtype.Timestamptz
+	CreatedAt      pgtype.Timestamptz
+	UpdatedAt      pgtype.Timestamptz
+}
+
+type SatSender struct {
+	TelegramID int64
+	Name       string
+	TeacherID  pgtype.Int4
+	Learned    bool
+	UpdatedAt  pgtype.Timestamptz
+}
+
+type SatSetting struct {
+	ID           bool
+	MathMin      int16
+	EnglishMin   int16
+	UpdatedBy    string
+	UpdatedAt    pgtype.Timestamptz
+	UpdateOffset int64
+}
+
+type SatTeacherMerge struct {
+	TeacherID int32
+	IntoID    int32
+	SetBy     string
+	CreatedAt pgtype.Timestamptz
+}
+
 type SavedQuestion struct {
 	StudentClientID int32
 	QuestionID      pgtype.UUID

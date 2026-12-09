@@ -79,6 +79,12 @@ type Config struct {
 	TelegramReviewToken  string
 	TelegramReviewChatID int64
 
+	// The results group's collector (makonbook results-bot, spec 37.5): its
+	// own bot, the group, and the topics it leaves alone (by thread ID).
+	TelegramResultsToken      string
+	TelegramResultsChatID     int64
+	TelegramResultsSkipTopics []int64
+
 	// DemoPassword is the password of the demo accounts store reviewers sign
 	// in with (internal/demo; demo.student and demo.teacher). Secret.
 	// Optional: without it there are no demo accounts.
@@ -267,6 +273,26 @@ func Load(getenv func(string) string) (Config, error) {
 			errs = append(errs, errors.New("TELEGRAM_REVIEW_CHAT_ID: want the group's numeric ID, e.g. -1001234567890"))
 		}
 		cfg.TelegramReviewChatID = id
+	}
+
+	cfg.TelegramResultsToken = strings.TrimSpace(getenv("TELEGRAM_RESULTS_TOKEN"))
+	if v := strings.TrimSpace(getenv("TELEGRAM_RESULTS_CHAT_ID")); v != "" {
+		id, err := strconv.ParseInt(v, 10, 64)
+		if err != nil || id == 0 {
+			errs = append(errs, errors.New("TELEGRAM_RESULTS_CHAT_ID: want the group's numeric ID, e.g. -1001234567890"))
+		}
+		cfg.TelegramResultsChatID = id
+	}
+	for _, v := range strings.Split(getenv("TELEGRAM_RESULTS_SKIP_TOPICS"), ",") {
+		if v = strings.TrimSpace(v); v == "" {
+			continue
+		}
+		id, err := strconv.ParseInt(v, 10, 64)
+		if err != nil || id <= 0 {
+			errs = append(errs, errors.New("TELEGRAM_RESULTS_SKIP_TOPICS: want topic IDs separated by commas, e.g. 987"))
+			break
+		}
+		cfg.TelegramResultsSkipTopics = append(cfg.TelegramResultsSkipTopics, id)
 	}
 
 	cfg.TelegramBotToken = getenv("TELEGRAM_BOT_TOKEN")

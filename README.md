@@ -41,6 +41,8 @@ The project builds one binary, `makonbook`:
 | `makonbook reset-password student\|teacher <id>` | Back to the default password, unlock, log out everywhere — for someone who forgot their password. `<id>` is the HolliHop client id (students) or teacher id. |
 | `makonbook curriculum import <file or folder>…` | Load SAT MAKON's curriculum for the roadmaps (never committed), then print the coverage report. `curriculum coverage` prints the report alone; `curriculum logos` lists the universities' logo file names (logos load from `logos/` beside the files, never committed). |
 | `makonbook gamification backfill` | Write the XP ledger (spec 27) from everything already recorded: attempts, assessments, reviews, games, reading, attendance. Wipes it first, so running it again gives the same result; run it when the API is quiet. |
+| `makonbook results-bot` | Collect the SAT score reports teachers post in the results group (spec 37.5). Waits idle while `TELEGRAM_RESULTS_TOKEN` isn't set. |
+| `makonbook results import <folder>\|rematch` | `import`: load the results group's history once (`manifest.json` and `files/`, never committed; spec 37.6). `rematch`: match the results to check and the ones not ours against HolliHop again. |
 | `makonbook migrate up` | Apply pending migrations. Run this before `serve` on every deploy. |
 | `makonbook migrate down` | Roll back the last migration. |
 | `makonbook migrate status` | List migrations and whether each is applied. |
@@ -78,6 +80,7 @@ All configuration comes from environment variables (see `.env.example`).
 | `SMTP_USERNAME`, `SMTP_PASSWORD` | — | If the server wants a login. The password is a secret |
 | `MAIL_FROM` | — | Required with a mail server, e.g. `SATMAKON <no-reply@makonbook.uz>` |
 | `TELEGRAM_CLIENT_ID`, `TELEGRAM_CLIENT_SECRET` | — (off) | Telegram sign-in (OpenID Connect; @BotFather → Login Widget); set both, with `WEB_ORIGIN`. The secret is a secret |
+| `TELEGRAM_RESULTS_TOKEN`, `TELEGRAM_RESULTS_CHAT_ID`, `TELEGRAM_RESULTS_SKIP_TOPICS` | — (off) | The results bot (spec 37.5): its token (a secret), the results group's chat ID, and topics to leave alone (comma-separated message thread IDs) |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | — (off) | Google sign-in; set both. The secret is a secret |
 | `APPLE_CLIENT_ID` | — (off) | Sign in with Apple for the phone app: its bundle id (`uz.makonbook.app`), several separated by commas. Not a secret |
 | `WEB_ORIGIN` | — | The web app's origin (`https://sat.makonbook.uz`), required with Google: the redirect URI is `${WEB_ORIGIN}/v1/auth/google/callback` |

@@ -186,6 +186,31 @@ func TestGetEdUnitStudentsAsksForNormalStatus(t *testing.T) {
 	}
 }
 
+func TestGetEnrollmentHistoryAsksForEveryStatus(t *testing.T) {
+	var asked []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		if r.URL.Path != "/GetEdUnitStudents" || q.Has("statuses") {
+			t.Errorf("unexpected request %s %v", r.URL.Path, q)
+		}
+		asked = append(asked, q.Get("studentClientId"))
+		_, _ = w.Write([]byte(`{"EdUnitStudents":[{"EdUnitId":1,"StudentClientId":7,"BeginDate":"2025-09-01","EndDate":"2026-02-01","Status":"Stopped"}]}`))
+	}))
+	defer srv.Close()
+
+	c := New(srv.URL, testKey)
+	rows, err := c.GetEnrollmentHistory(t.Context(), 7)
+	if err != nil || len(rows) != 1 || rows[0].Status != "Stopped" || rows[0].EndDate != "2026-02-01" {
+		t.Errorf("rows=%+v err=%v", rows, err)
+	}
+	if _, err := c.GetEnrollmentHistory(t.Context(), 0); err != nil {
+		t.Fatal(err)
+	}
+	if len(asked) != 2 || asked[0] != "7" || asked[1] != "" {
+		t.Errorf("studentClientId asked: %q", asked)
+	}
+}
+
 func TestGetLessonDays(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()

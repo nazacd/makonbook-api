@@ -1,0 +1,669 @@
+package satresults
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	db "github.com/nazacd/makonbook-api/internal/satresults/satresultsdb"
+)
+
+// Teachers' SAT results (spec 37). A certificate comes in (from the results
+// bot, or the group's history), is read and checked, its student is found
+// in HolliHop and each subject is credited to the teacher who taught it
+// before the sitting. One result is kept per sitting (College Board's record
+// locator); the same sitting sent again is noted, and a better copy (College
+// Board's own file) replaces the one kept.
+
+// Statuses of a result.
+const (
+	StatusCounted  = "counted"
+	StatusReview   = "review"
+	StatusNotOurs  = "not_ours"
+	StatusRejected = "rejected"
+)
+
+// Sources of a certificate.
+const (
+	SourceTelegram = "telegram"
+	SourceImport   = "import"
+)
+
+// Outcomes of a post.
+const (
+	PostNew        = "new"
+	PostAgain      = "again"
+	PostBetter     = "better"
+	PostUnreadable = "unreadable"
+)
+
+// More ways a result's student is settled, beside Decide's.
+const (
+	// ByPerson: chosen by a person in the admin panel (or the name was
+	// linked to the student by one before).
+	ByPerson Outcome = "person"
+	// BySender: a picture with no name, credited to the teacher of the
+	// account that sent it (the group's history only).
+	BySender Outcome = "sender"
+)
+
+var (
+	ErrNotFound  = errors.New("satresults: not found")
+	ErrForbidden = errors.New("satresults: not in the admin's branches")
+)
+
+// InputError is a request the admin panel shouldn't have sent.
+type InputError struct{ Message string }
+
+func (e *InputError) Error() string { return e.Message }
+
+// Service keeps the results.
+type Service struct {
+	pool *pgxpool.Pool
+	lib  *library
+	now  func() time.Time
+}
+
+func NewService(pool *pgxpool.Pool, hh HolliHop) *Service {
+	s := &Service{pool: pool, now: time.Now}
+	s.lib = &library{hh: hh, now: func() time.Time { return s.now() }}
+	return s
+}
+
+// Certificate is one file sent to the results: a document of a message in
+// the results group, or a file of its history.
+type Certificate struct {
+	Source     string // SourceTelegram or SourceImport
+	ChatID     int64
+	MessageID  int64
+	Topic      string
+	SenderID   int64 // Telegram user id, 0 when unknown
+	SenderName string
+	Caption    string
+	PostedAt   time.Time
+	Name       string // the file's name
+	Mime       string
+	Data       []byte
+	// Read is what a person read off a picture (the history only); nil for
+	// a PDF, which is read here.
+	Read *Report
+	// Teacher is who a picture with no name is credited to (the history
+	// only): the sender's teacher and subject.
+	Teacher *SenderTeacher
+	// Problems: what a person found edited on a picture (the history only).
+	Problems []string
+}
+
+// SenderTeacher is the HolliHop teacher an account sends results for, and
+// their subject.
+type SenderTeacher struct {
+	TeacherID int32
+	Subject   Subject
+}
+
+// Ingested is what came of a certificate.
+type Ingested struct {
+	ResultID int64
+	Post     string // PostNew, PostAgain, PostBetter, PostUnreadable
+	Before   bool   // this message's file was taken before: nothing changed
+	Status   string
+	Match    Outcome // how the student was settled
+	Note     string
+	Report   *Report
+	// Counts: the subjects counted for a teacher (at or above the
+	// thresholds), with their credit.
+	Counts map[Subject]Credit
+}
+
+// Ingest takes one certificate. Taking the same message's file again does
+// nothing new.
+func (s *Service) Ingest(ctx context.Context, c Certificate) (Ingested, error) {
+	q := db.New(s.pool)
+	sum := sha256.Sum256(c.Data)
+	fileID, err := q.SaveFile(ctx, db.SaveFileParams{Sha256: sum[:], Name: c.Name, Mime: c.Mime, Data: c.Data})
+	if err != nil {
+		return Ingested{}, err
+	}
+	if p, err := q.PostOf(ctx, db.PostOfParams{ChatID: c.ChatID, MessageID: c.MessageID, FileID: big(fileID)}); err == nil {
+		out := Ingested{Post: p.Outcome, Before: true}
+		if p.ResultID.Valid {
+			out, err = s.ingested(ctx, q, p.ResultID.Int64, p.Outcome, nil)
+			out.Before = true
+		}
+		return out, err
+	} else if !errors.Is(err, pgx.ErrNoRows) {
+		return Ingested{}, err
+	}
+	if c.SenderID != 0 {
+		if err := q.SeeSender(ctx, db.SeeSenderParams{TelegramID: c.SenderID, Name: c.SenderName}); err != nil {
+			return Ingested{}, err
+		}
+	}
+	if c.PostedAt.IsZero() {
+		c.PostedAt = s.now()
+	}
+	post := db.AddPostParams{Source: c.Source, ChatID: c.ChatID, MessageID: c.MessageID, Topic: c.Topic, SenderID: int8Or(c.SenderID),
+		SenderName: c.SenderName, Caption: c.Caption, PostedAt: ts(c.PostedAt), FileID: big(fileID)}
+
+	f := facts{source: c.Source, sender: c.SenderID, kind: "picture", validity: Picture, rep: c.Read}
+	if f.rep != nil && len(c.Problems) > 0 {
+		f.validity, f.problems = Inconsistent, c.Problems
+	}
+	if f.rep == nil {
+		rep, err := ReadPDF(c.Data)
+		if err != nil {
+			post.Outcome = PostUnreadable
+			if _, err := q.AddPost(ctx, post); err != nil {
+				return Ingested{}, err
+			}
+			return Ingested{Post: PostUnreadable, Note: unreadable(err)}, nil
+		}
+		f.rep, f.kind = &rep, "pdf"
+		f.validity, f.problems = rep.Check(s.now())
+	}
+
+	// The same sitting again: kept once, the better copy wins.
+	known, err := s.sameSitting(ctx, q, f, fileID)
+	if err != nil {
+		return Ingested{}, err
+	}
+	locator := f.rep.Locator
+	if f.validity == Inconsistent { // kept apart from the sitting it copies
+		locator = ""
+	}
+	var id int64
+	outcome := PostNew
+	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		q := db.New(tx)
+		switch {
+		case known.id != 0 && rank(f.validity) <= rank(known.validity):
+			id, outcome = known.id, PostAgain
+		case known.id != 0:
+			id, outcome = known.id, PostBetter
+			if err := q.ReplaceFacts(ctx, db.ReplaceFactsParams{ID: id, FileID: big(fileID), Locator: textOr(locator), Kind: f.kind, Source: f.source,
+				SenderID: int8Or(f.sender), Validity: string(f.validity), Problems: nonNil(f.problems), PaperName: f.rep.Name,
+				TestDate: date(f.rep.TestDate), Total: score16(f.rep.Total), ReadingWriting: score16(f.rep.ReadingWriting), Math: score16(f.rep.Math)}); err != nil {
+				return err
+			}
+			if known.by == "" {
+				if err := s.settle(ctx, q, id, c.Teacher); err != nil {
+					return err
+				}
+			}
+		default:
+			var err error
+			id, err = q.AddResult(ctx, db.AddResultParams{FileID: big(fileID), Locator: textOr(locator), Kind: f.kind,
+				Source: f.source, SenderID: int8Or(f.sender), Validity: string(f.validity), Problems: nonNil(f.problems),
+				PaperName: f.rep.Name, TestDate: date(f.rep.TestDate), Total: score16(f.rep.Total),
+				ReadingWriting: score16(f.rep.ReadingWriting), Math: score16(f.rep.Math)})
+			if err != nil {
+				return err
+			}
+			if err := s.settle(ctx, q, id, c.Teacher); err != nil {
+				return err
+			}
+		}
+		post.ResultID, post.Outcome = big(id), outcome
+		_, err := q.AddPost(ctx, post)
+		return err
+	})
+	if err != nil {
+		return Ingested{}, err
+	}
+	if outcome != PostAgain && c.SenderID != 0 {
+		if err := s.LearnSenders(ctx); err != nil {
+			return Ingested{}, err
+		}
+	}
+	return s.ingested(ctx, q, id, outcome, f.rep)
+}
+
+// sitting is a result a copy belongs to.
+type sitting struct {
+	id       int64
+	validity Validity
+	by       string // who reviewed it, "" if nobody
+}
+
+// sameSitting finds the result a copy is of: the one with its record
+// locator, else one with the same scores on the same day whose name is
+// alike or, with a name missing, that the same account sent; else the
+// result of the same file. An edited copy is only ever its own file again.
+func (s *Service) sameSitting(ctx context.Context, q *db.Queries, f facts, fileID int64) (sitting, error) {
+	if f.validity != Inconsistent && f.rep.Locator != "" {
+		r, err := q.ResultByLocator(ctx, text(f.rep.Locator))
+		if err == nil {
+			return sitting{r.ID, Validity(r.Validity), r.ReviewedBy}, nil
+		} else if !errors.Is(err, pgx.ErrNoRows) {
+			return sitting{}, err
+		}
+	}
+	if f.validity != Inconsistent && !f.rep.TestDate.IsZero() {
+		rows, err := q.ResultsLike(ctx, db.ResultsLikeParams{TestDate: date(f.rep.TestDate),
+			ReadingWriting: score16(f.rep.ReadingWriting), Math: score16(f.rep.Math)})
+		if err != nil {
+			return sitting{}, err
+		}
+		for _, r := range rows {
+			if r.Locator.Valid && f.rep.Locator != "" && r.Locator.String != f.rep.Locator {
+				continue // another sitting with the same scores
+			}
+			if alike(f.rep.Name, r.PaperName) || (f.sender != 0 && r.SenderID.Valid && r.SenderID.Int64 == f.sender &&
+				(strings.TrimSpace(f.rep.Name) == "" || strings.TrimSpace(r.PaperName) == "")) {
+				return sitting{r.ID, Validity(r.Validity), r.ReviewedBy}, nil
+			}
+		}
+	}
+	r, err := q.ResultByFile(ctx, big(fileID))
+	if err == nil {
+		return sitting{r.ID, Validity(r.Validity), r.ReviewedBy}, nil
+	} else if !errors.Is(err, pgx.ErrNoRows) {
+		return sitting{}, err
+	}
+	return sitting{}, nil
+}
+
+// alike: two names on certificates are one student's.
+func alike(a, b string) bool {
+	if strings.TrimSpace(a) == "" || strings.TrimSpace(b) == "" {
+		return false
+	}
+	return len(NewDirectory([]Person{{Name: b}}).Find(a, 1, sure)) == 1
+}
+
+// facts is what a certificate says, and where it came from.
+type facts struct {
+	source   string
+	sender   int64
+	kind     string
+	validity Validity
+	problems []string
+	rep      *Report
+}
+
+// rank orders copies of one sitting: College Board's own file first.
+func rank(v Validity) int {
+	switch v {
+	case Original:
+		return 3
+	case Resaved:
+		return 2
+	case Picture:
+		return 1
+	}
+	return 0
+}
+
+func unreadable(err error) string {
+	if errors.Is(err, ErrNotReport) {
+		return "not an SAT score report from College Board"
+	}
+	return "the file could not be read as a PDF"
+}
+
+// ingested reports a result as it now stands.
+func (s *Service) ingested(ctx context.Context, q *db.Queries, id int64, post string, rep *Report) (Ingested, error) {
+	r, err := q.Result(ctx, id)
+	if err != nil {
+		return Ingested{}, err
+	}
+	out := Ingested{ResultID: id, Post: post, Status: r.Status, Match: Outcome(r.MatchOutcome), Note: r.Note, Report: rep, Counts: map[Subject]Credit{}}
+	if r.Status != StatusCounted {
+		return out, nil
+	}
+	set, err := q.Settings(ctx)
+	if err != nil {
+		return Ingested{}, err
+	}
+	credits, err := q.Credits(ctx, []int64{id})
+	if err != nil {
+		return Ingested{}, err
+	}
+	for _, c := range credits {
+		if !c.TeacherID.Valid {
+			continue
+		}
+		subj := Subject(c.Subject)
+		if score(subj, r.ReadingWriting, r.Math) >= threshold(subj, set) {
+			out.Counts[subj] = Credit{TeacherID: c.TeacherID.Int32, GroupID: c.GroupID.Int32, GroupName: c.GroupName,
+				OfficeID: c.OfficeID.Int32, OfficeName: c.OfficeName, TeacherName: c.TeacherName}
+		}
+	}
+	return out, nil
+}
+
+func score(s Subject, rw, math int16) int16 {
+	if s == Math {
+		return math
+	}
+	return rw
+}
+
+func threshold(s Subject, set db.SettingsRow) int16 {
+	if s == Math {
+		return set.MathMin
+	}
+	return set.EnglishMin
+}
+
+// settle decides a result's student, status and credits from its facts,
+// unless a person already did.
+func (s *Service) settle(ctx context.Context, q *db.Queries, id int64, byHand *SenderTeacher) error {
+	f, err := q.Facts(ctx, id)
+	if err != nil {
+		return err
+	}
+	if f.ReviewedBy != "" {
+		return nil
+	}
+	b, err := s.lib.get(ctx, false)
+	if err != nil {
+		return fmt.Errorf("read HolliHop: %w", err)
+	}
+	test := f.TestDate.Time
+	var d Decision
+	var cands []Candidate
+	switch {
+	case strings.TrimSpace(f.PaperName) == "" && byHand != nil:
+		cr := b.groups.Taught(byHand.TeacherID, byHand.Subject, test)
+		d = Decision{Outcome: BySender, Why: "no name on the picture: credited to the sender's teacher",
+			Credits: map[Subject]Credit{byHand.Subject: cr}}
+	case strings.TrimSpace(f.PaperName) == "":
+		d = Decision{Outcome: Unclear, Why: "no name on the certificate"}
+	default:
+		sender := int32(0)
+		if f.SenderID.Valid {
+			if t, err := q.Sender(ctx, f.SenderID.Int64); err == nil && t.Valid {
+				sender = t.Int32
+			} else if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+				return err
+			}
+		}
+		d, cands, err = s.decide(ctx, q, b, f.PaperName, test, sender)
+		if err != nil {
+			return err
+		}
+	}
+	set, err := q.Settings(ctx)
+	if err != nil {
+		return err
+	}
+	status, note := statusOf(f.Source, Validity(f.Validity), f.Problems, d)
+	if status == StatusCounted {
+		for _, subj := range Subjects {
+			if c, ok := d.Credits[subj]; ok && c.TeacherID == 0 && score(subj, f.ReadingWriting, f.Math) >= threshold(subj, set) {
+				status, note = StatusReview, fmt.Sprintf("HolliHop names no teacher for %s", c.GroupName)
+			}
+		}
+	}
+	return s.write(ctx, q, id, b, d, cands, status, note, "")
+}
+
+// write keeps a decision: the student, the status and the credits (a
+// credit a person set stays).
+func (s *Service) write(ctx context.Context, q *db.Queries, id int64, b *book, d Decision, cands []Candidate, status, note, by string) error {
+	type offered struct {
+		ID    int32   `json:"id"`
+		Name  string  `json:"name"`
+		Score float64 `json:"score"`
+	}
+	list := []offered{}
+	for _, c := range cands[:min(len(cands), 6)] {
+		list = append(list, offered{c.ID, c.Name, round2(c.Score)})
+	}
+	raw, err := json.Marshal(list)
+	if err != nil {
+		return err
+	}
+	p := db.SetMatchParams{ID: id, MatchOutcome: string(d.Outcome), MatchWhy: d.Why, Candidates: raw, Status: status, Note: note, ReviewedBy: by}
+	if d.Student != nil {
+		p.StudentID = pgtype.Int4{Int32: d.Student.ID, Valid: true}
+		p.StudentName = d.Student.Name
+		if d.Outcome != ByPerson {
+			p.MatchScore = pgtype.Float4{Float32: float32(d.Student.Score), Valid: true}
+		}
+	}
+	if err := q.SetMatch(ctx, p); err != nil {
+		return err
+	}
+	if err := q.ClearCredits(ctx, id); err != nil {
+		return err
+	}
+	for _, subj := range Subjects {
+		c, ok := d.Credits[subj]
+		if !ok {
+			continue
+		}
+		if err := q.AddCredit(ctx, db.AddCreditParams{ResultID: id, Subject: string(subj), TeacherID: int4Or(c.TeacherID),
+			TeacherName: b.teacherName(c.TeacherID), GroupID: int4Or(c.GroupID), GroupName: c.GroupName,
+			OfficeID: int4Or(c.OfficeID), OfficeName: c.OfficeName}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// decide matches a name: a name a person linked before goes to their
+// student, else Decide among the students alike.
+func (s *Service) decide(ctx context.Context, q *db.Queries, b *book, name string, test time.Time, sender int32) (Decision, []Candidate, error) {
+	cands := b.candidates(name)
+	if key := NameKey(name); key != "" {
+		id, err := q.NameLink(ctx, key)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return Decision{}, nil, err
+		}
+		if st, ok := b.students[id]; err == nil && ok {
+			c := Candidate{Found: Found{Person: Person{ID: id, Name: studentName(st)}, Likeness: Likeness{1, 1}}, Enrollments: b.enrollments[id]}
+			if !Studied(c.Enrollments, test) {
+				return Decision{Outcome: Later, Why: "joined after the test (the name was linked by a person)"}, cands, nil
+			}
+			return Decision{Outcome: ByPerson, Student: &c, Why: "the name was linked to this student by a person",
+				Credits: b.groups.Attribute(c.Enrollments, test)}, cands, nil
+		}
+	}
+	return b.groups.Decide(cands, test, sender), cands, nil
+}
+
+// statusOf is whether a result counts: a valid file (College Board's own
+// from the bot), a student who was ours.
+func statusOf(source string, v Validity, problems []string, d Decision) (string, string) {
+	switch {
+	case v == Inconsistent:
+		return StatusRejected, "edited: " + strings.Join(problems, "; ")
+	case source == SourceTelegram && v != Original:
+		return StatusRejected, "not College Board's own PDF: " + strings.Join(problems, "; ")
+	}
+	switch d.Outcome {
+	case Matched, ByPerson, BySender:
+		return StatusCounted, ""
+	case Unclear:
+		return StatusReview, d.Why
+	}
+	return StatusNotOurs, d.Why
+}
+
+// LearnSenders works out each account's teacher from the results it sent:
+// the teacher credited in most of them (at least three, and 70 %). An
+// account a person set is left alone.
+func (s *Service) LearnSenders(ctx context.Context) error {
+	q := db.New(s.pool)
+	learned, err := s.learned(ctx, q)
+	if err != nil {
+		return err
+	}
+	senders, err := q.Senders(ctx)
+	if err != nil {
+		return err
+	}
+	for _, sd := range senders {
+		if !sd.Learned {
+			continue
+		}
+		t := learned[sd.TelegramID]
+		if (t.TeacherID == 0 && !sd.TeacherID.Valid) || (sd.TeacherID.Valid && sd.TeacherID.Int32 == t.TeacherID) {
+			continue
+		}
+		if err := q.SetSender(ctx, db.SetSenderParams{TelegramID: sd.TelegramID, TeacherID: int4Or(t.TeacherID), Learned: true}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// learned is each account's teacher by the evidence, with the subject
+// they're credited in.
+func (s *Service) learned(ctx context.Context, q *db.Queries) (map[int64]SenderTeacher, error) {
+	ev, err := q.SenderEvidence(ctx)
+	if err != nil {
+		return nil, err
+	}
+	totals, err := q.SenderTotals(ctx)
+	if err != nil {
+		return nil, err
+	}
+	total := map[int64]int32{}
+	for _, t := range totals {
+		total[t.SenderID] = t.N
+	}
+	type key struct {
+		sender  int64
+		teacher int32
+	}
+	n := map[key]int32{}
+	subj := map[key]map[Subject]int32{}
+	for _, e := range ev {
+		k := key{e.SenderID, e.TeacherID}
+		n[k] += e.N
+		if subj[k] == nil {
+			subj[k] = map[Subject]int32{}
+		}
+		subj[k][Subject(e.Subject)] += e.N
+	}
+	out := map[int64]SenderTeacher{}
+	best := map[int64]int32{}
+	for k, c := range n {
+		if c < 3 || float64(c) < 0.7*float64(total[k.sender]) {
+			continue
+		}
+		if c > best[k.sender] || (c == best[k.sender] && k.teacher < out[k.sender].TeacherID) {
+			best[k.sender] = c
+			st := SenderTeacher{TeacherID: k.teacher, Subject: English}
+			if subj[k][Math] > subj[k][English] {
+				st.Subject = Math
+			}
+			out[k.sender] = st
+		}
+	}
+	return out, nil
+}
+
+// SenderTeachers is each account's teacher as it stands (set by a person,
+// or learned), with the subject.
+func (s *Service) SenderTeachers(ctx context.Context) (map[int64]SenderTeacher, error) {
+	q := db.New(s.pool)
+	learned, err := s.learned(ctx, q)
+	if err != nil {
+		return nil, err
+	}
+	senders, err := q.Senders(ctx)
+	if err != nil {
+		return nil, err
+	}
+	b, err := s.lib.get(ctx, false)
+	if err != nil {
+		return nil, err
+	}
+	out := map[int64]SenderTeacher{}
+	for _, sd := range senders {
+		if !sd.TeacherID.Valid {
+			continue
+		}
+		st := SenderTeacher{TeacherID: sd.TeacherID.Int32, Subject: b.groups.Usual(sd.TeacherID.Int32)}
+		if l, ok := learned[sd.TelegramID]; ok && l.TeacherID == st.TeacherID {
+			st.Subject = l.Subject
+		}
+		if st.Subject != "" {
+			out[sd.TelegramID] = st
+		}
+	}
+	return out, nil
+}
+
+// Rematch looks at the results still to review, and the ones not ours, with
+// HolliHop read afresh: students added or renamed since may settle them.
+func (s *Service) Rematch(ctx context.Context) (int, error) {
+	if _, err := s.lib.get(ctx, true); err != nil {
+		return 0, err
+	}
+	q := db.New(s.pool)
+	ids, err := q.ResultsForRematch(ctx)
+	if err != nil {
+		return 0, err
+	}
+	changed := 0
+	for _, id := range ids {
+		before, err := q.Result(ctx, id)
+		if err != nil {
+			return changed, err
+		}
+		err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error { return s.settle(ctx, db.New(tx), id, nil) })
+		if err != nil {
+			return changed, err
+		}
+		after, err := q.Result(ctx, id)
+		if err != nil {
+			return changed, err
+		}
+		if after.Status != before.Status || after.StudentID != before.StudentID {
+			changed++
+		}
+	}
+	return changed, nil
+}
+
+func round2(f float64) float64 { return float64(int(f*100+0.5)) / 100 }
+
+func big(v int64) pgtype.Int8 { return pgtype.Int8{Int64: v, Valid: true} }
+
+func int8Or(v int64) pgtype.Int8 { return pgtype.Int8{Int64: v, Valid: v != 0} }
+
+func int4Or(v int32) pgtype.Int4 { return pgtype.Int4{Int32: v, Valid: v != 0} }
+
+func text(s string) pgtype.Text { return pgtype.Text{String: s, Valid: true} }
+
+func textOr(s string) pgtype.Text { return pgtype.Text{String: s, Valid: s != ""} }
+
+func ts(t time.Time) pgtype.Timestamptz { return pgtype.Timestamptz{Time: t, Valid: !t.IsZero()} }
+
+func date(t time.Time) pgtype.Date { return pgtype.Date{Time: t, Valid: !t.IsZero()} }
+
+func nonNil(s []string) []string {
+	if s == nil {
+		return []string{}
+	}
+	return s
+}
+
+// UpdateOffset is the results bot's place in Telegram's updates.
+func (s *Service) UpdateOffset(ctx context.Context) (int64, error) {
+	return db.New(s.pool).UpdateOffset(ctx)
+}
+
+// SaveUpdateOffset keeps the results bot's place in Telegram's updates.
+func (s *Service) SaveUpdateOffset(ctx context.Context, offset int64) error {
+	return db.New(s.pool).SaveUpdateOffset(ctx, offset)
+}
+
+// score16 is a score as the table keeps it: a report's figures have 4 digits
+// at most, and nothing past them is a score.
+func score16(v int) int16 {
+	return int16(min(max(v, 0), 9999)) //nolint:gosec // clamped
+}

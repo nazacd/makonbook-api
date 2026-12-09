@@ -10,6 +10,14 @@ export default defineConfig({
     outDir: 'dist/app',
     emptyOutDir: true,
     sourcemap: false,
+    // pdf.js's worker (the certificates' viewer) is written out as .js: a
+    // browser refuses a worker served as anything but JavaScript, and .mjs
+    // has no type in every server's table.
+    rollupOptions: {
+      output: {
+        assetFileNames: (asset) => (asset.names?.some((n) => n.endsWith('.mjs')) ? 'assets/[name]-[hash].js' : 'assets/[name]-[hash][extname]'),
+      },
+    },
   },
   server: {
     port: 5173,

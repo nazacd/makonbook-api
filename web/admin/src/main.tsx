@@ -121,6 +121,39 @@ const router = createBrowserRouter([
           Component: (await import("./support/TopicsPage")).SupportTopicsPage,
         }),
       },
+      // SAT results (spec 37): the statistics load on first visit.
+      {
+        path: "results",
+        lazy: async () => ({
+          Component: (await import("./results/StatsPage")).SatStatsPage,
+        }),
+      },
+      {
+        path: "results/teachers/:id",
+        lazy: async () => ({
+          Component: (await import("./results/TeacherPage")).SatTeacherPage,
+        }),
+      },
+      {
+        path: "results/certificates",
+        lazy: async () => ({
+          Component: (await import("./results/CertificatesPage"))
+            .SatCertificatesPage,
+        }),
+      },
+      {
+        path: "results/certificates/:id",
+        lazy: async () => ({
+          Component: (await import("./results/CertificatePage"))
+            .SatCertificatePage,
+        }),
+      },
+      {
+        path: "results/settings",
+        lazy: async () => ({
+          Component: (await import("./results/SettingsPage")).SatSettingsPage,
+        }),
+      },
       { path: "reports", element: <ReportsPage /> },
       { path: "arena", element: <ArenaPage /> },
       { path: "access", element: <AccessPage /> },

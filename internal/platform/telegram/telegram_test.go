@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -80,5 +81,41 @@ func TestBot(t *testing.T) {
 	}
 	if (User{FirstName: "Aziza", LastName: "K", Username: "aziza"}).Name() != "Aziza K (@aziza)" || (User{Username: "x"}).Name() != "@x" {
 		t.Error("names")
+	}
+}
+
+func TestFile(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/botTOKEN/getFile":
+			var p map[string]string
+			_ = json.NewDecoder(r.Body).Decode(&p)
+			size := 5
+			if p["file_id"] == "big" {
+				size = 50
+			}
+			_, _ = io.WriteString(w, `{"ok":true,"result":{"file_path":"documents/`+p["file_id"]+`.pdf","file_size":`+strconv.Itoa(size)+`}}`)
+		case "/file/botTOKEN/documents/small.pdf":
+			_, _ = io.WriteString(w, "%PDF-")
+		case "/file/botTOKEN/documents/liar.pdf": // says 5 bytes, sends more
+			_, _ = io.WriteString(w, strings.Repeat("x", 40))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	b := New("TOKEN")
+	b.base = srv.URL
+	if data, err := b.File(t.Context(), "small", 10); err != nil || string(data) != "%PDF-" {
+		t.Fatalf("small: %q %v", data, err)
+	}
+	if _, err := b.File(t.Context(), "big", 10); !errors.Is(err, ErrTooLarge) {
+		t.Fatalf("big: %v", err)
+	}
+	if _, err := b.File(t.Context(), "liar", 10); !errors.Is(err, ErrTooLarge) {
+		t.Fatalf("liar: %v", err)
+	}
+	if _, err := b.File(t.Context(), "gone", 10); err == nil || strings.Contains(err.Error(), "TOKEN") {
+		t.Fatalf("gone: %v", err)
 	}
 }
