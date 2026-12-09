@@ -1164,13 +1164,14 @@ func (q *Queries) SenderEvidence(ctx context.Context) ([]SenderEvidenceRow, erro
 const senderFollowers = `-- name: SenderFollowers :many
 SELECT r.id FROM sat_results r
 WHERE r.sender_id = ANY($1::bigint[]) AND r.reviewed_by = ''
-  AND (btrim(r.paper_name) = '' OR r.match_outcome IN ('unknown', 'online', 'unclear'))
+  AND (btrim(r.paper_name) = '' OR r.match_outcome IN ('unknown', 'later', 'online', 'unclear'))
 ORDER BY r.id
 `
 
 // The accounts' results that follow the account's teacher, none a person
-// decided: pictures with no name, students HolliHop doesn't have (online,
-// spec 37.4), and names several students fit (the sender's one wins).
+// decided: pictures with no name, students HolliHop doesn't have in a group
+// before the test (online, spec 37.4), and names several students fit (the
+// sender's one wins).
 func (q *Queries) SenderFollowers(ctx context.Context, senderIds []int64) ([]int64, error) {
 	rows, err := q.db.Query(ctx, senderFollowers, senderIds)
 	if err != nil {

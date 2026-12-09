@@ -19,7 +19,8 @@ import (
 type fakeHH struct{}
 
 func (fakeHH) GetTeachers(context.Context) ([]hollihop.Teacher, error) {
-	return []hollihop.Teacher{{ID: 10, FirstName: "Sanjar", LastName: "Ustoz"}, {ID: 21, FirstName: "Laziz", LastName: "Ustoz"}}, nil
+	return []hollihop.Teacher{{ID: 10, FirstName: "Sanjar", LastName: "Ustoz"}, {ID: 21, FirstName: "Laziz", LastName: "Ustoz"},
+		{ID: 99, FirstName: "Yangi", LastName: "Ustoz"}}, nil // 99 has no groups
 }
 
 func (fakeHH) GetEdUnits(context.Context) ([]hollihop.EdUnit, error) {
@@ -276,14 +277,19 @@ func TestOnline(t *testing.T) {
 	}
 	ours := send("Testbek Sinovov", "4100000001")
 	stranger := send("Begona Odam", "4100000002")
-	if ours.Match != Matched || stranger.Status != StatusNotOurs || stranger.Match != Unknown {
-		t.Fatalf("before: %+v %+v", ours, stranger)
+	late := send("Kechikkan Bola", "4100000005") // in HolliHop, but joined after the test
+	if ours.Match != Matched || stranger.Status != StatusNotOurs || stranger.Match != Unknown ||
+		late.Status != StatusNotOurs || late.Match != Later {
+		t.Fatalf("before: %+v %+v %+v", ours, stranger, late)
 	}
 
-	// The office links the account to Sanjar (math): the stranger counts for
-	// him, as the online branch.
-	if got, err := s.SetSender(ctx, sender, 10, false); err != nil || got.Changed != 1 {
+	// The office links the account to Sanjar (math): the stranger and the
+	// one who joined later count for him, as the online branch.
+	if got, err := s.SetSender(ctx, sender, 10, false); err != nil || got.Changed != 2 {
 		t.Fatalf("linked: %+v %v", got.Changed, err)
+	}
+	if d, err := s.Result(ctx, scope.Offices{All: true}, late.ResultID); err != nil || d.Status != StatusCounted || d.Match != string(Online) {
+		t.Errorf("joined later, linked: %+v %v", d, err)
 	}
 	d, err := s.Result(ctx, scope.Offices{All: true}, stranger.ResultID)
 	if err != nil {
@@ -358,5 +364,41 @@ func TestOnline(t *testing.T) {
 	}
 	if len(ov.Teachers) != 1 || ov.Teachers[0].ID != 10 || ov.Teachers[0].PhotoURL == nil || *ov.Teachers[0].PhotoURL != *list[0].PortraitURL {
 		t.Errorf("board: %+v", ov.Teachers)
+	}
+
+}
+
+// A teacher whose groups are all under a record merged into them teaches
+// what that record taught: an account linked to them counts online.
+func TestSenderMergedTeacher(t *testing.T) {
+	pool := testdb.New(t)
+	ctx := t.Context()
+	s := NewService(pool, fakeHH{})
+	s.now = func() time.Time { return now }
+	if _, err := s.Merge(ctx, 10, 99, "boss"); err != nil { // Sanjar's groups are under 10; 99 has none
+		t.Fatal(err)
+	}
+	p := goodPaper()
+	p.name, p.locator = "Begona Odam", "4100000006"
+	got, err := s.Ingest(ctx, Certificate{Source: SourceTelegram, ChatID: -1002603006385, MessageID: 1, SenderID: 777,
+		SenderName: "Xuzayfa", PostedAt: now, Name: "report.pdf", Mime: "application/pdf", Data: fakePDF(p)})
+	if err != nil || got.Status != StatusNotOurs {
+		t.Fatalf("before: %+v %v", got, err)
+	}
+	if ch, err := s.SetSender(ctx, 777, 99, false); err != nil || ch.Changed != 1 {
+		t.Fatalf("linked: %+v %v", ch, err)
+	}
+	d, err := s.Result(ctx, scope.Offices{All: true}, got.ResultID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var math *int32
+	for _, c := range d.Credits {
+		if c.Subject == string(Math) {
+			math = c.TeacherID
+		}
+	}
+	if d.Status != StatusCounted || d.Match != string(Online) || math == nil || *math != 99 {
+		t.Errorf("online for 99: %+v", d)
 	}
 }

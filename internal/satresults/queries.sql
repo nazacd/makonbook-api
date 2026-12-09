@@ -191,11 +191,12 @@ ORDER BY r.id;
 
 -- name: SenderFollowers :many
 -- The accounts' results that follow the account's teacher, none a person
--- decided: pictures with no name, students HolliHop doesn't have (online,
--- spec 37.4), and names several students fit (the sender's one wins).
+-- decided: pictures with no name, students HolliHop doesn't have in a group
+-- before the test (online, spec 37.4), and names several students fit (the
+-- sender's one wins).
 SELECT r.id FROM sat_results r
 WHERE r.sender_id = ANY(@sender_ids::bigint[]) AND r.reviewed_by = ''
-  AND (btrim(r.paper_name) = '' OR r.match_outcome IN ('unknown', 'online', 'unclear'))
+  AND (btrim(r.paper_name) = '' OR r.match_outcome IN ('unknown', 'later', 'online', 'unclear'))
 ORDER BY r.id;
 
 -- name: SaveNameLink :exec

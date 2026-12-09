@@ -287,8 +287,8 @@ function Senders({ s }: { s: SatSettings }) {
         <h2>Who posts whose results</h2>
         <p className="small muted">
           The Telegram accounts certificates came from, and the teacher each posts for: worked out from the account’s other results, or chosen here. A student
-          HolliHop doesn’t have counts for the account’s teacher as an online student, in the subject they teach (HolliHop’s own students always go by their
-          groups), and so does a picture in the group’s history with no name on it. A choice applies to the account’s results at once.
+          HolliHop doesn’t have in a group before the test (not there at all, or joined later) counts for the account’s teacher as an online student, in the
+          subject they teach (students HolliHop had in a group always go by their groups), and so does a picture in the group’s history with no name on it. A choice applies to the account’s results at once.
         </p>
       </div>
       {set.isError && <ErrorNotice error={set.error} title="Not changed" />}

@@ -164,7 +164,8 @@ func TestHandle(t *testing.T) {
 		"0/11: <b>Saved</b>: Ali Valiyev, 1200 (R&amp;W 600, Math 600).\n" +
 			"R&amp;W 600: no teacher (no R&amp;W group in HolliHop before the test).\nMath 600: Zafar Olimov, below 770",
 		"0/12: This PDF isn't an SAT score report",
-		"0/13: Ali &lt;Valiyev&gt;: not counted: the student joined SAT Makon after this test.",
+		"0/13: Ali &lt;Valiyev&gt;: not counted: the student joined SAT Makon after this test. " +
+			"An online student counts once the office links this Telegram account to their teacher.",
 		"243/14: not counted: this file isn't College Board's original report (the total isn't the sum of the sections)",
 		"0/20: Pictures of results aren't counted",
 		"0/23: Pictures of results aren't counted",
@@ -199,7 +200,7 @@ func TestAnswer(t *testing.T) {
 	online := satresults.Ingested{Post: satresults.PostNew, Status: satresults.StatusCounted, Match: satresults.Online, Thresholds: th, Report: rep,
 		Counts: map[satresults.Subject]satresults.Credit{satresults.English: c}, Credits: map[satresults.Subject]satresults.Credit{satresults.English: c}}
 	if got := answer(online); got != "🏆 <b>Counted</b>: Kamola Yusupova, 1500 (R&amp;W 710, Math 790).\n"+
-		"Not in HolliHop: an online student of the teacher who sent it.\n"+
+		"Not in a HolliHop group before the test: an online student of the teacher who sent it.\n"+
 		"R&amp;W 710: Toshpulatov Bekzod.\nMath 790: no teacher (the teacher who sent it teaches the other subject)." {
 		t.Errorf("online: %q", got)
 	}

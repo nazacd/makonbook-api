@@ -2124,8 +2124,8 @@ to the teacher who taught it. The group's history before the bot is imported onc
 - **One teacher per subject**, from HolliHop (37.4), never from who posted. A student taught both subjects by one
   teacher counts twice for them.
 - A student's **best** score in a subject counts, once (in the period asked for).
-- Only **our** students: in a HolliHop group before the test. One who joined after it is `not_ours` and never counts;
-  so is one HolliHop doesn't have at all, unless the account that sent it has a teacher (37.4: an online student).
+- Only **our** students: in a HolliHop group before the test. One who joined after it, or one HolliHop doesn't have at
+  all, is `not_ours` and never counts, unless the account that sent it has a teacher (37.4: an online student).
 - The **branch** is the office of the group that taught the subject.
 
 ### 37.2 The certificate
@@ -2163,10 +2163,13 @@ subject comes from the group's discipline, else its name (MATH, ENG, READING…)
 the result in `review` ("HolliHop names no teacher"). HolliHop keeping one teacher twice is corrected by a super admin
 (`sat_teacher_merges`: the first counts as the second).
 
-**Online students** are often missing from HolliHop. HolliHop comes first: only when **no student in it has the name**
-(not one who joined after the test, nor several alike) and the Telegram account that sent the report has a teacher
-(`sat_senders`, worked out or chosen by a super admin, 37.6 and 37.8), the result is that teacher's online student
-(`match: online`): their subject is credited to them, in the online office, and the other subject to nobody. Choosing an
+**Online students** are often missing from HolliHop, or join a group there only later. HolliHop comes first: only
+when **it has no such student in a group before the test** (nobody with the name, or only one who joined after it; never
+several alike, which wait for a person) and the Telegram account that sent the report has a teacher (`sat_senders`,
+worked out or chosen by a super admin, 37.6 and 37.8), the result is that teacher's online student (`match: online`):
+their subject is credited to them, in the online office, and the other subject to nobody. It holds for College Board's
+PDFs from the bot and for the history's pictures alike (the bot takes no pictures, 37.5). The subject is the one the
+teacher's groups teach, or, when all their groups are under a record merged into them, that record's. Choosing an
 account's teacher settles its results again at once; a result a person decided stays as they left it.
 
 ### 37.5 The bot (`makonbook results-bot`)

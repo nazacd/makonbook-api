@@ -55,8 +55,10 @@ const (
 	// BySender: a picture with no name, credited to the teacher of the
 	// account that sent it (the group's history only).
 	BySender Outcome = "sender"
-	// Online: nobody in HolliHop has the name, and the account that sent it
-	// is a teacher's: an online student of theirs (spec 37.4).
+	// Online: HolliHop has no such student in a group before the test
+	// (nobody with the name, or only one who joined after it), and the
+	// account that sent it is a teacher's: an online student of theirs
+	// (spec 37.4).
 	Online Outcome = "online"
 )
 
@@ -448,9 +450,11 @@ func (s *Service) settle(ctx context.Context, q *db.Queries, id int64, byHand *S
 		if err != nil {
 			return err
 		}
-		// HolliHop first: only a student it doesn't have at all is the
-		// sender's online student.
-		if d.Outcome == Unknown && byHand == nil && f.SenderID.Valid {
+		// HolliHop first: only a student it doesn't have in a group before
+		// the test is the sender's online student (several alike wait for
+		// a person).
+		notOurs := d.Outcome == Unknown || d.Outcome == Later
+		if notOurs && byHand == nil && f.SenderID.Valid {
 			teachers, err := s.SenderTeachers(ctx)
 			if err != nil {
 				return err
@@ -459,8 +463,12 @@ func (s *Service) settle(ctx context.Context, q *db.Queries, id int64, byHand *S
 				byHand = &t
 			}
 		}
-		if d.Outcome == Unknown && byHand != nil {
-			d = Decision{Outcome: Online, Why: "no such student in HolliHop: an online student of the sender's teacher",
+		if notOurs && byHand != nil {
+			why := "no such student in HolliHop: an online student of the sender's teacher"
+			if d.Outcome == Later {
+				why = "joined HolliHop after the test: an online student of the sender's teacher"
+			}
+			d = Decision{Outcome: Online, Why: why,
 				Credits: map[Subject]Credit{byHand.Subject: b.groups.Online(byHand.TeacherID, byHand.Subject, test)}}
 		}
 	}
@@ -681,12 +689,31 @@ func (s *Service) SenderTeachers(ctx context.Context) (map[int64]SenderTeacher, 
 	if err != nil {
 		return nil, err
 	}
+	merges, err := q.Merges(ctx)
+	if err != nil {
+		return nil, err
+	}
+	// A teacher whose groups are all under a record merged into them
+	// teaches what that record does.
+	usual := func(t int32) Subject {
+		if sub := b.groups.Usual(t); sub != "" {
+			return sub
+		}
+		for _, m := range merges {
+			if m.IntoID == t {
+				if sub := b.groups.Usual(m.TeacherID); sub != "" {
+					return sub
+				}
+			}
+		}
+		return ""
+	}
 	out := map[int64]SenderTeacher{}
 	for _, sd := range senders {
 		if !sd.TeacherID.Valid {
 			continue
 		}
-		st := SenderTeacher{TeacherID: sd.TeacherID.Int32, Subject: b.groups.Usual(sd.TeacherID.Int32)}
+		st := SenderTeacher{TeacherID: sd.TeacherID.Int32, Subject: usual(sd.TeacherID.Int32)}
 		if l, ok := learned[sd.TelegramID]; ok && l.TeacherID == st.TeacherID {
 			st.Subject = l.Subject
 		}
