@@ -15,7 +15,15 @@ import (
 	db "github.com/nazacd/makonbook-api/internal/satresults/satresultsdb"
 )
 
-const CodeInvalid = "invalid_sat_results"
+const (
+	CodeInvalid = "invalid_sat_results"
+	// CodeLoading: HolliHop is still being read; ask again in a moment.
+	CodeLoading = "hollihop_loading"
+)
+
+// bookWait is how long a request waits for HolliHop to be read before it is
+// told to ask again: within the server's 30 s write timeout.
+const bookWait = 20 * time.Second
 
 // Handler serves the results to the admin panel.
 type Handler struct {
@@ -27,23 +35,32 @@ func NewHandler(svc *Service) *Handler { return &Handler{svc: svc} }
 // RegisterAdmin adds the admin panel's routes: the statistics and the
 // results for every admin (their branches), the settings for super admins.
 func (h *Handler) RegisterAdmin(mux *http.ServeMux, require, super func(http.HandlerFunc) http.HandlerFunc) {
-	mux.HandleFunc("GET /v1/admin/sat/stats", require(h.stats))
-	mux.HandleFunc("GET /v1/admin/sat/teachers/{id}", require(h.teacher))
-	mux.HandleFunc("GET /v1/admin/sat/photos/{id}", require(h.photo))
-	mux.HandleFunc("GET /v1/admin/sat/results", require(h.results))
-	mux.HandleFunc("GET /v1/admin/sat/results/{id}", require(h.result))
-	mux.HandleFunc("GET /v1/admin/sat/results/{id}/file", require(h.file))
-	mux.HandleFunc("PUT /v1/admin/sat/results/{id}/student", require(h.setStudent))
-	mux.HandleFunc("PUT /v1/admin/sat/results/{id}/credits/{subject}", require(h.setCredit))
-	mux.HandleFunc("PUT /v1/admin/sat/results/{id}/status", require(h.setStatus))
-	mux.HandleFunc("GET /v1/admin/sat/students", require(h.findStudents))
-	mux.HandleFunc("GET /v1/admin/sat/teachers", require(h.findTeachers))
-	mux.HandleFunc("GET /v1/admin/sat/settings", require(h.settings))
-	mux.HandleFunc("PUT /v1/admin/sat/settings/thresholds", super(h.saveThresholds))
-	mux.HandleFunc("PUT /v1/admin/sat/merges/{id}", super(h.merge))
-	mux.HandleFunc("DELETE /v1/admin/sat/merges/{id}", super(h.unmerge))
-	mux.HandleFunc("PUT /v1/admin/sat/senders/{id}", super(h.setSender))
-	mux.HandleFunc("POST /v1/admin/sat/rematch", super(h.rematch))
+	// A request waits a little for HolliHop to be read, then answers
+	// hollihop_loading and the read goes on.
+	wait := func(next http.HandlerFunc) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			next(w, r.WithContext(WaitAtMost(r.Context(), bookWait)))
+		}
+	}
+	admin := func(next http.HandlerFunc) http.HandlerFunc { return require(wait(next)) }
+	superAdmin := func(next http.HandlerFunc) http.HandlerFunc { return super(wait(next)) }
+	mux.HandleFunc("GET /v1/admin/sat/stats", admin(h.stats))
+	mux.HandleFunc("GET /v1/admin/sat/teachers/{id}", admin(h.teacher))
+	mux.HandleFunc("GET /v1/admin/sat/photos/{id}", admin(h.photo))
+	mux.HandleFunc("GET /v1/admin/sat/results", admin(h.results))
+	mux.HandleFunc("GET /v1/admin/sat/results/{id}", admin(h.result))
+	mux.HandleFunc("GET /v1/admin/sat/results/{id}/file", admin(h.file))
+	mux.HandleFunc("PUT /v1/admin/sat/results/{id}/student", admin(h.setStudent))
+	mux.HandleFunc("PUT /v1/admin/sat/results/{id}/credits/{subject}", admin(h.setCredit))
+	mux.HandleFunc("PUT /v1/admin/sat/results/{id}/status", admin(h.setStatus))
+	mux.HandleFunc("GET /v1/admin/sat/students", admin(h.findStudents))
+	mux.HandleFunc("GET /v1/admin/sat/teachers", admin(h.findTeachers))
+	mux.HandleFunc("GET /v1/admin/sat/settings", admin(h.settings))
+	mux.HandleFunc("PUT /v1/admin/sat/settings/thresholds", superAdmin(h.saveThresholds))
+	mux.HandleFunc("PUT /v1/admin/sat/merges/{id}", superAdmin(h.merge))
+	mux.HandleFunc("DELETE /v1/admin/sat/merges/{id}", superAdmin(h.unmerge))
+	mux.HandleFunc("PUT /v1/admin/sat/senders/{id}", superAdmin(h.setSender))
+	mux.HandleFunc("POST /v1/admin/sat/rematch", superAdmin(h.rematch))
 }
 
 func (h *Handler) fail(w http.ResponseWriter, r *http.Request, what string, err error) {
@@ -53,6 +70,9 @@ func (h *Handler) fail(w http.ResponseWriter, r *http.Request, what string, err 
 		httpx.WriteError(w, r, http.StatusUnprocessableEntity, CodeInvalid, bad.Message)
 	case errors.Is(err, ErrNotFound), errors.Is(err, pgx.ErrNoRows):
 		httpx.NotFound(w, r)
+	case errors.Is(err, ErrLoading):
+		w.Header().Set("Retry-After", "5")
+		httpx.WriteError(w, r, http.StatusServiceUnavailable, CodeLoading, "HolliHop is still being read: ask again in a moment")
 	default:
 		slog.ErrorContext(r.Context(), what, "error", err)
 		httpx.WriteError(w, r, http.StatusInternalServerError, httpx.CodeInternal, "something went wrong")

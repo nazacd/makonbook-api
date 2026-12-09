@@ -1,9 +1,9 @@
 import { SlidersHorizontal } from 'lucide-react';
 import { useState } from 'react';
 
-import { useSatMerge, useSatRematch, useSatSaveThresholds, useSatSetSender, useSatSettings, type SatSettings, type SatThresholds } from '../api/hooks';
-import { Empty, ErrorNotice, Loading, Notice, PageIcon } from '../components/ui';
-import { plural } from './common';
+import { readingHolliHop, useSatMerge, useSatRematch, useSatSaveThresholds, useSatSetSender, useSatSettings, type SatSettings, type SatThresholds } from '../api/hooks';
+import { Empty, ErrorNotice, Notice, PageIcon } from '../components/ui';
+import { plural, Waiting } from './common';
 import { TeacherPicker } from './pickers';
 
 // The results' settings (spec 37.6 to 37.8), for super admins: the
@@ -24,7 +24,7 @@ export function SatSettingsPage() {
         </div>
       </div>
       {q.isPending ? (
-        <Loading />
+        <Waiting reason={q.failureReason} />
       ) : q.isError ? (
         <ErrorNotice error={q.error} />
       ) : (
@@ -100,7 +100,7 @@ function Rematch() {
       {run.isSuccess && <Notice tone="success">{run.data.changed === 0 ? 'Nothing changed.' : `${plural(run.data.changed, 'result')} changed.`}</Notice>}
       <div className="toolbar">
         <button type="button" className="btn small" disabled={run.isPending} onClick={() => run.mutate()}>
-          {run.isPending ? 'Matching…' : 'Match again'}
+          {run.isPending ? (readingHolliHop(run.failureReason) ? 'Reading HolliHop…' : 'Matching…') : 'Match again'}
         </button>
       </div>
     </section>

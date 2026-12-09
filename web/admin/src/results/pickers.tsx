@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react';
 
-import { useSatFindStudents, useSatFindTeachers, type SatCandidate } from '../api/hooks';
+import { readingHolliHop, useSatFindStudents, useSatFindTeachers, type SatCandidate } from '../api/hooks';
 import { Empty, ErrorNotice } from '../components/ui';
-import { SUBJECT } from './common';
+import { SUBJECT, Waiting } from './common';
 
 function useDebounced(value: string, ms = 250) {
   const [v, setV] = useState(value);
@@ -23,6 +23,7 @@ export function TeacherPicker({ onPick, busy, label = 'Find a teacher' }: { onPi
     <div className="stack" style={{ gap: 8 }}>
       <input className="input" type="search" autoFocus placeholder={label} aria-label={label} value={q} onChange={(e) => setQ(e.target.value)} />
       {found.isError && <ErrorNotice error={found.error} />}
+      {readingHolliHop(found.failureReason) && <Waiting reason={found.failureReason} />}
       {term.length >= 2 && found.isSuccess && rows.length === 0 && <Empty>Nobody by that name in HolliHop.</Empty>}
       {rows.length > 0 && (
         <div className="results">
@@ -73,6 +74,7 @@ export function StudentPicker({ date, onPick, busy, current }: { date: string; o
     <div className="stack" style={{ gap: 8 }}>
       <input className="input" type="search" placeholder="Find another student in HolliHop" aria-label="Find a student" value={q} onChange={(e) => setQ(e.target.value)} />
       {found.isError && <ErrorNotice error={found.error} />}
+      {readingHolliHop(found.failureReason) && <Waiting reason={found.failureReason} />}
       {term.length >= 2 && found.isSuccess && rows.length === 0 && <Empty>Nobody by that name in HolliHop.</Empty>}
       {rows.map((c) => (
         <CandidateRow key={c.id} c={c} busy={busy} current={c.id === current} onPick={() => onPick(c.id)} />

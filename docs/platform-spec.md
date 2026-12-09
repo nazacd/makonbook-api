@@ -2207,3 +2207,10 @@ subject), `sat_posts`, `sat_name_links`, `sat_teacher_merges`, `sat_senders`. Ad
 /settings/thresholds`, `PUT`/`DELETE /merges/{id}`, `PUT /senders/{id}`, `POST /rematch` (all under `/v1/admin/sat`).
 Commands: `results-bot`, `results import <folder>`, `results rematch`. Settings: `TELEGRAM_RESULTS_TOKEN`,
 `TELEGRAM_RESULTS_CHAT_ID`, `TELEGRAM_RESULTS_SKIP_TOPICS` (deploy/DEPLOY.md).
+
+HolliHop is read whole for the matching: every student, group, teacher and enrollment, past ones included, which
+takes a minute or two. The API and the bot read it when they start and keep it six hours; after that the old copy is
+used while a new one is read in the background, and Match again reads it afresh (a copy under five minutes old
+counts). The read never belongs to a request, which the proxy cuts off after a minute: a call that names HolliHop's
+people waits for it at most 20 s, then answers 503 `hollihop_loading` with `Retry-After`, and the panel asks again,
+saying that HolliHop is being read.

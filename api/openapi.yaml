@@ -7603,6 +7603,7 @@ paths:
                 properties:
                   teachers: { type: array, items: { $ref: "#/components/schemas/SatTeacherHit" } }
         "401": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
   /v1/admin/sat/photos/{id}:
     get:
       summary: A teacher's photo
@@ -7655,6 +7656,7 @@ paths:
           content: { application/json: { schema: { $ref: "#/components/schemas/SatResultDetail" } } }
         "401": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
   /v1/admin/sat/results/{id}/file:
     get:
       summary: The certificate's file
@@ -7702,6 +7704,7 @@ paths:
         "403": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
         "422": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
   /v1/admin/sat/results/{id}/credits/{subject}:
     put:
       summary: Credit a subject to a teacher by hand
@@ -7730,6 +7733,7 @@ paths:
         "403": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
         "422": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
   /v1/admin/sat/results/{id}/status:
     put:
       summary: Set a result's status by hand
@@ -7758,6 +7762,7 @@ paths:
         "403": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
         "422": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
   /v1/admin/sat/students:
     get:
       summary: Find HolliHop students by name
@@ -7780,10 +7785,14 @@ paths:
                   students: { type: array, items: { $ref: "#/components/schemas/SatCandidate" } }
         "400": { $ref: "#/components/responses/Error" }
         "401": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
   /v1/admin/sat/settings:
     get:
       summary: The results' settings
-      description: The thresholds, the teachers merged into others, and the Telegram accounts results come from with their teachers.
+      description: >-
+        The thresholds, the teachers merged into others, and the Telegram accounts results come from with their teachers.
+        This and the other calls that name HolliHop's students or teachers answer 503 hollihop_loading (with Retry-After)
+        while HolliHop is still being read, a minute or two after the API starts: ask again.
       operationId: adminSatSettings
       tags: [admin]
       security: [{ adminCookie: [] }]
@@ -7792,6 +7801,7 @@ paths:
           description: The settings
           content: { application/json: { schema: { $ref: "#/components/schemas/SatSettings" } } }
         "401": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
   /v1/admin/sat/settings/thresholds:
     put:
       summary: Set the thresholds (super admins)
@@ -7811,6 +7821,7 @@ paths:
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
         "422": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
   /v1/admin/sat/merges/{id}:
     put:
       summary: Count one HolliHop teacher as another (super admins)
@@ -7837,6 +7848,7 @@ paths:
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
         "422": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
     delete:
       summary: Count a merged teacher on their own again (super admins)
       operationId: adminSatUnmerge
@@ -7851,6 +7863,7 @@ paths:
           content: { application/json: { schema: { $ref: "#/components/schemas/SatSettings" } } }
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
   /v1/admin/sat/senders/{id}:
     put:
       summary: Set a Telegram account's teacher (super admins)
@@ -7882,6 +7895,7 @@ paths:
         "403": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
         "422": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
   /v1/admin/sat/rematch:
     post:
       summary: Match again (super admins)
@@ -7903,6 +7917,7 @@ paths:
                   changed: { type: integer }
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
 components:
   securitySchemes:
     bearer:

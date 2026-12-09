@@ -78,6 +78,10 @@ func NewService(pool *pgxpool.Pool, hh HolliHop) *Service {
 	return s
 }
 
+// Warm starts reading HolliHop in the background, so the first certificate
+// or visit to the admin panel finds it read.
+func (s *Service) Warm(ctx context.Context) { s.lib.warm(ctx) }
+
 // Certificate is one file sent to the results: a document of a message in
 // the results group, or a file of its history.
 type Certificate struct {
