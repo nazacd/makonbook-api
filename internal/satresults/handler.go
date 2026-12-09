@@ -1,6 +1,7 @@
 package satresults
 
 import (
+	"context"
 	"errors"
 	"log/slog"
 	"mime"
@@ -70,6 +71,8 @@ func (h *Handler) fail(w http.ResponseWriter, r *http.Request, what string, err 
 		httpx.WriteError(w, r, http.StatusUnprocessableEntity, CodeInvalid, bad.Message)
 	case errors.Is(err, ErrNotFound), errors.Is(err, pgx.ErrNoRows):
 		httpx.NotFound(w, r)
+	case errors.Is(err, context.Canceled) && r.Context().Err() != nil:
+		return // the admin went away: nobody to answer
 	case errors.Is(err, ErrLoading):
 		w.Header().Set("Retry-After", "5")
 		httpx.WriteError(w, r, http.StatusServiceUnavailable, CodeLoading, "HolliHop is still being read: ask again in a moment")

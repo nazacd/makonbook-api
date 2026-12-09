@@ -2197,7 +2197,10 @@ studied before the test and with whom), the credits, the status and the messages
 student** (the teachers are worked out again and the name remembered), **credit a subject** to any teacher or take the
 credit away (a credit set by hand stays), and **count**, set aside (with why), mark not ours or send back to check.
 Results settings (super admins): the thresholds, **Match again** (the results to check and the ones not ours, with
-HolliHop read afresh; a person's choices stay), teachers counted as one, and each account's teacher.
+HolliHop read afresh, the accounts' teachers as they are now; a person's choices stay), teachers counted as one, and
+each account's teacher: choosing one (or Nobody, or Forget the choice, which works it out from the account's results
+again) settles the account's pictures with no name again at once, except those a person decided, and says how many
+changed. Whenever an account's worked-out teacher changes, its pictures follow the same way.
 
 ### 37.9 The API and data
 Migration 00067: `sat_settings`, `sat_files` (each file once, by its SHA-256), `sat_results`, `sat_credits` (one per

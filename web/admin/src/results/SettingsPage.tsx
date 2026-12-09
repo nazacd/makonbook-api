@@ -178,16 +178,33 @@ function Merges({ s }: { s: SatSettings }) {
 function Senders({ s }: { s: SatSettings }) {
   const set = useSatSetSender();
   const [open, setOpen] = useState<number | null>(null);
+  const [done, setDone] = useState<string | null>(null);
+  const change = (x: Sender, teacher: number | null, learn: boolean) => {
+    setDone(null);
+    set.mutate(
+      { id: x.telegram_id, teacher, learn },
+      {
+        onSuccess: (d) => {
+          setOpen(null);
+          const now = d.senders.find((y) => y.telegram_id === x.telegram_id);
+          const who = x.name || 'This account';
+          const where = now?.teacher_name ? `now count for ${now.teacher_name}` : 'now wait for a person in Certificates, To check';
+          setDone(`${who}’s pictures with no name ${where}. ${d.changed === 0 ? 'No result changed.' : `${plural(d.changed, 'result')} changed.`}`);
+        },
+      },
+    );
+  };
   return (
     <section className="card stack" style={{ gap: 12 }}>
       <div>
         <h2>Who posts whose results</h2>
         <p className="small muted">
-          The Telegram accounts certificates came from. A picture in the group’s history with no name on it counts for the account’s teacher, worked out from the
-          account’s other results unless set here.
+          The Telegram accounts certificates came from. A picture in the group’s history with no name on it counts for the account’s teacher: worked out from the
+          account’s other results, or chosen here. A choice applies to the account’s pictures at once.
         </p>
       </div>
       {set.isError && <ErrorNotice error={set.error} title="Not changed" />}
+      {done && <Notice tone="success" title="Saved">{done}</Notice>}
       {s.senders.length === 0 ? (
         <Empty>No accounts yet.</Empty>
       ) : (
@@ -203,7 +220,14 @@ function Senders({ s }: { s: SatSettings }) {
             </thead>
             <tbody>
               {s.senders.map((x) => (
-                <SenderRow key={x.telegram_id} x={x} open={open === x.telegram_id} onOpen={(o) => setOpen(o ? x.telegram_id : null)} set={set} />
+                <SenderRow
+                  key={x.telegram_id}
+                  x={x}
+                  open={open === x.telegram_id}
+                  onOpen={(o) => setOpen(o ? x.telegram_id : null)}
+                  busy={set.isPending}
+                  change={(teacher, learn) => change(x, teacher, learn)}
+                />
               ))}
             </tbody>
           </table>
@@ -213,18 +237,21 @@ function Senders({ s }: { s: SatSettings }) {
   );
 }
 
+type Sender = SatSettings['senders'][number];
+
 function SenderRow({
   x,
   open,
   onOpen,
-  set,
+  busy,
+  change,
 }: {
-  x: SatSettings['senders'][number];
+  x: Sender;
   open: boolean;
   onOpen: (open: boolean) => void;
-  set: ReturnType<typeof useSatSetSender>;
+  busy: boolean;
+  change: (teacher: number | null, learn: boolean) => void;
 }) {
-  const id = x.telegram_id;
   return (
     <>
       <tr>
@@ -232,7 +259,7 @@ function SenderRow({
         <td className="num">{x.posts}</td>
         <td>
           {x.teacher_name ? <b>{x.teacher_name}</b> : <span className="faint">Nobody</span>}
-          <div className="small muted">{x.learned ? 'Worked out from their results' : 'Set by a person'}</div>
+          <div className="small muted">{x.learned ? 'Worked out from their results' : 'Chosen by a person'}</div>
         </td>
         <td className="num">
           <div className="toolbar" style={{ justifyContent: 'flex-end' }}>
@@ -240,12 +267,18 @@ function SenderRow({
               {open ? 'Close' : 'Change'}
             </button>
             {!x.learned && (
-              <button type="button" className="btn secondary small" disabled={set.isPending} onClick={() => set.mutate({ id, teacher: null, learn: true })}>
-                Work it out
+              <button
+                type="button"
+                className="btn secondary small"
+                disabled={busy}
+                title="Forget this choice and work the teacher out from the account’s results again"
+                onClick={() => change(null, true)}
+              >
+                Forget the choice
               </button>
             )}
             {x.teacher_id != null && (
-              <button type="button" className="btn danger small" disabled={set.isPending} onClick={() => set.mutate({ id, teacher: null, learn: false })}>
+              <button type="button" className="btn danger small" disabled={busy} onClick={() => change(null, false)}>
                 Nobody
               </button>
             )}
@@ -255,7 +288,7 @@ function SenderRow({
       {open && (
         <tr>
           <td colSpan={4}>
-            <TeacherPicker busy={set.isPending} label={`Whose results ${x.name || 'this account'} posts`} onPick={(teacher) => set.mutate({ id, teacher, learn: false }, { onSuccess: () => onOpen(false) })} />
+            <TeacherPicker busy={busy} label={`Whose results ${x.name || 'this account'} posts`} onPick={(teacher) => change(teacher, false)} />
           </td>
         </tr>
       )}

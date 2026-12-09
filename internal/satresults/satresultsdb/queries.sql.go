@@ -388,6 +388,34 @@ func (q *Queries) NameLink(ctx context.Context, nameKey string) (int32, error) {
 	return student_id, err
 }
 
+const namelessOf = `-- name: NamelessOf :many
+SELECT r.id FROM sat_results r
+WHERE r.sender_id = ANY($1::bigint[]) AND btrim(r.paper_name) = '' AND r.reviewed_by = ''
+ORDER BY r.id
+`
+
+// The accounts' pictures with no name that no person decided: they count
+// for the account's teacher.
+func (q *Queries) NamelessOf(ctx context.Context, senderIds []int64) ([]int64, error) {
+	rows, err := q.db.Query(ctx, namelessOf, senderIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const photo = `-- name: Photo :one
 SELECT p.content_type, p.data
 FROM photos p
@@ -729,12 +757,13 @@ func (q *Queries) Results(ctx context.Context, arg ResultsParams) ([]ResultsRow,
 
 const resultsForRematch = `-- name: ResultsForRematch :many
 SELECT r.id FROM sat_results r
-WHERE r.status IN ('review', 'not_ours') AND r.reviewed_by = '' AND r.paper_name <> ''
+WHERE r.status IN ('review', 'not_ours') AND r.reviewed_by = ''
 ORDER BY r.id
 `
 
 // Results a fresh look at HolliHop may settle: still to review, or not ours
-// (a student added since), none a person decided.
+// (a student added since, an account's teacher set since), none a person
+// decided.
 func (q *Queries) ResultsForRematch(ctx context.Context) ([]int64, error) {
 	rows, err := q.db.Query(ctx, resultsForRematch)
 	if err != nil {
