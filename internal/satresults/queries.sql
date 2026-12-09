@@ -75,7 +75,7 @@ WHERE id = @id;
 
 -- name: Facts :one
 SELECT id, kind, source, sender_id, validity, problems, paper_name, test_date, reading_writing, math, student_id,
-       match_outcome, reviewed_by
+       match_outcome, status, reviewed_by
 FROM sat_results WHERE id = @id;
 
 -- name: SetMatch :exec
@@ -184,19 +184,24 @@ FROM sat_posts WHERE result_id = @result_id ORDER BY posted_at;
 -- name: ResultsForRematch :many
 -- Results a fresh look at HolliHop may settle: still to review, not ours
 -- (a student added since, an account's teacher set since), or counted as
--- online (the student added to HolliHop since), none a person decided.
+-- online (the student added to HolliHop since), none a person decided but
+-- a Not ours on a name HolliHop had no sure student for, which gives way
+-- to the account's teacher (spec 37.4).
 SELECT r.id FROM sat_results r
-WHERE (r.status IN ('review', 'not_ours') OR r.match_outcome = 'online') AND r.reviewed_by = ''
+WHERE ((r.status IN ('review', 'not_ours') OR r.match_outcome = 'online') AND r.reviewed_by = '')
+   OR (r.status = 'not_ours' AND r.sender_id IS NOT NULL AND r.match_outcome IN ('unknown', 'later', 'unclear'))
 ORDER BY r.id;
 
 -- name: SenderFollowers :many
--- The accounts' results that follow the account's teacher, none a person
--- decided: pictures with no name, students HolliHop doesn't have in a group
--- before the test (online, spec 37.4), and names several students fit (the
--- sender's one wins).
+-- The accounts' results that follow the account's teacher: pictures with
+-- no name, students HolliHop doesn't have in a group before the test or
+-- has nobody sure for (online, spec 37.4), and names several students fit
+-- (the sender's one wins), none a person decided but a Not ours on a name
+-- HolliHop had no sure student for.
 SELECT r.id FROM sat_results r
-WHERE r.sender_id = ANY(@sender_ids::bigint[]) AND r.reviewed_by = ''
-  AND (btrim(r.paper_name) = '' OR r.match_outcome IN ('unknown', 'later', 'online', 'unclear'))
+WHERE r.sender_id = ANY(@sender_ids::bigint[])
+  AND ((r.reviewed_by = '' AND (btrim(r.paper_name) = '' OR r.match_outcome IN ('unknown', 'later', 'online', 'unclear')))
+    OR (r.status = 'not_ours' AND r.match_outcome IN ('unknown', 'later', 'unclear')))
 ORDER BY r.id;
 
 -- name: SaveNameLink :exec

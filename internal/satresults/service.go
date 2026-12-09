@@ -405,37 +405,53 @@ func threshold(s Subject, set db.SettingsRow) int16 {
 }
 
 // settle decides a result's student, status and credits from its facts,
-// unless a person already did.
+// unless a person already did. byHand is the sending account's teacher
+// when the caller knows it.
 func (s *Service) settle(ctx context.Context, q *db.Queries, id int64, byHand *SenderTeacher) error {
 	f, err := q.Facts(ctx, id)
 	if err != nil {
 		return err
 	}
-	if f.ReviewedBy != "" {
+	// A person's Not ours on a name HolliHop had no sure student for says
+	// what the online rule says: once the account that sent it has a
+	// teacher, it's their online student (spec 37.4).
+	marked := f.ReviewedBy != "" && f.Status == StatusNotOurs && f.SenderID.Valid && unplaced(Outcome(f.MatchOutcome))
+	if f.ReviewedBy != "" && !marked {
 		return nil
 	}
 	b, err := s.lib.get(ctx, false)
 	if err != nil {
 		return fmt.Errorf("read HolliHop: %w", err)
 	}
-	if byHand == nil && strings.TrimSpace(f.PaperName) == "" && f.SenderID.Valid {
-		teachers, err := s.SenderTeachers(ctx)
-		if err != nil {
-			return err
+	looked := byHand != nil
+	own := func() (*SenderTeacher, error) {
+		if !looked && f.SenderID.Valid {
+			looked = true
+			teachers, err := s.SenderTeachers(ctx)
+			if err != nil {
+				return nil, err
+			}
+			if t, ok := teachers[f.SenderID.Int64]; ok {
+				byHand = &t
+			}
 		}
-		if t, ok := teachers[f.SenderID.Int64]; ok {
-			byHand = &t
+		return byHand, nil
+	}
+	blank := strings.TrimSpace(f.PaperName) == ""
+	if blank {
+		if _, err := own(); err != nil {
+			return err
 		}
 	}
 	test := f.TestDate.Time
 	var d Decision
 	var cands []Candidate
 	switch {
-	case strings.TrimSpace(f.PaperName) == "" && byHand != nil:
+	case blank && byHand != nil:
 		cr := b.groups.Taught(byHand.TeacherID, byHand.Subject, test)
 		d = Decision{Outcome: BySender, Why: "no name on the picture: credited to the sender's teacher",
 			Credits: map[Subject]Credit{byHand.Subject: cr}}
-	case strings.TrimSpace(f.PaperName) == "":
+	case blank:
 		d = Decision{Outcome: Unclear, Why: "no name on the certificate"}
 	default:
 		sender := int32(0)
@@ -451,26 +467,29 @@ func (s *Service) settle(ctx context.Context, q *db.Queries, id int64, byHand *S
 			return err
 		}
 		// HolliHop first: only a student it doesn't have in a group before
-		// the test is the sender's online student (several alike wait for
-		// a person).
-		notOurs := d.Outcome == Unknown || d.Outcome == Later
-		if notOurs && byHand == nil && f.SenderID.Valid {
-			teachers, err := s.SenderTeachers(ctx)
+		// the test (nobody alike, nobody sure, or only one who joined after
+		// it) is the sender's online student; several who fit wait for a
+		// person.
+		if d.Outcome == Unknown || d.Outcome == Later || (d.Outcome == Unclear && d.Partly) {
+			t, err := own()
 			if err != nil {
 				return err
 			}
-			if t, ok := teachers[f.SenderID.Int64]; ok {
-				byHand = &t
+			if t != nil {
+				why := "no such student in HolliHop: an online student of the sender's teacher"
+				switch d.Outcome {
+				case Later:
+					why = "joined HolliHop after the test: an online student of the sender's teacher"
+				case Unclear:
+					why = "no student in HolliHop alike enough: an online student of the sender's teacher"
+				}
+				d = Decision{Outcome: Online, Why: why,
+					Credits: map[Subject]Credit{t.Subject: b.groups.Online(t.TeacherID, t.Subject, test)}}
 			}
 		}
-		if notOurs && byHand != nil {
-			why := "no such student in HolliHop: an online student of the sender's teacher"
-			if d.Outcome == Later {
-				why = "joined HolliHop after the test: an online student of the sender's teacher"
-			}
-			d = Decision{Outcome: Online, Why: why,
-				Credits: map[Subject]Credit{byHand.Subject: b.groups.Online(byHand.TeacherID, byHand.Subject, test)}}
-		}
+	}
+	if marked && d.Outcome != Online && d.Outcome != BySender {
+		return nil // the account has no teacher, or HolliHop has the student now: the person's word stands
 	}
 	set, err := q.Settings(ctx)
 	if err != nil {
@@ -551,6 +570,10 @@ func (s *Service) decide(ctx context.Context, q *db.Queries, b *book, name strin
 	}
 	return b.groups.Decide(cands, test, sender), cands, nil
 }
+
+// unplaced: the matching gave the name to no HolliHop student (nobody
+// sure, only one who joined later, or several who fit).
+func unplaced(o Outcome) bool { return o == Unknown || o == Later || o == Unclear }
 
 // statusOf is whether a result counts: a valid file (College Board's own
 // from the bot), a student who was ours.

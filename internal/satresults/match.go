@@ -49,6 +49,9 @@ type Decision struct {
 	Why string
 	// Credits is the matched student's teacher per subject.
 	Credits map[Subject]Credit
+	// Partly: Unclear because no student who studied here before the test
+	// is alike enough to be sure, not because several are.
+	Partly bool
 }
 
 // Decide matches a name to one of the candidates (most alike first, as
@@ -79,7 +82,7 @@ func (g *Groups) Decide(cands []Candidate, test time.Time, sender int32) Decisio
 		if top.Score < maybe {
 			return Decision{Outcome: Unknown, Why: "no name alike enough"}
 		}
-		return Decision{Outcome: Unclear, Why: "the name is only partly alike"}
+		return Decision{Outcome: Unclear, Why: "the name is only partly alike", Partly: true}
 	}
 	rivals := []Candidate{top}
 	for _, c := range eligible[1:] {

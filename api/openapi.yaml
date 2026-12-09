@@ -12295,7 +12295,7 @@ components:
         match:
           type: string
           enum: [matched, unclear, later, unknown, person, sender, online]
-          description: online is a student HolliHop doesn't have in a group before the test (no such name, or only one who joined after it), counted for the teacher of the account that sent it (spec 37.4).
+          description: online is a student HolliHop doesn't have in a group before the test (no such name, nobody alike enough, or only one who joined after it), counted for the teacher of the account that sent it (spec 37.4).
         match_why: { type: string }
         credits: { type: array, items: { $ref: "#/components/schemas/SatCredit" } }
         reviewed_by: { type: string }
