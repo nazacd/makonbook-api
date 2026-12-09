@@ -277,19 +277,39 @@ func TestOnline(t *testing.T) {
 	}
 	ours := send("Testbek Sinovov", "4100000001")
 	stranger := send("Begona Odam", "4100000002")
-	late := send("Kechikkan Bola", "4100000005") // in HolliHop, but joined after the test
+	late := send("Kechikkan Bola", "4100000005")    // in HolliHop, but joined after the test
+	partly := send("Testbek Sinoyev", "4100000006") // only partly alike to Testbek Sinovov
 	if ours.Match != Matched || stranger.Status != StatusNotOurs || stranger.Match != Unknown ||
-		late.Status != StatusNotOurs || late.Match != Later {
-		t.Fatalf("before: %+v %+v %+v", ours, stranger, late)
+		late.Status != StatusNotOurs || late.Match != Later || partly.Status != StatusReview || partly.Match != Unclear {
+		t.Fatalf("before: %+v %+v %+v %+v", ours, stranger, late, partly)
+	}
+	// Before the account has a teacher, a person marks a partly alike name
+	// Not ours, and a matched one too.
+	marked := send("Testbek Sinoyev", "4100000007")
+	kept := send("Testbek Sinovov", "4100000008")
+	for _, id := range []int64{marked.ResultID, kept.ResultID} {
+		if _, err := s.SetStatus(ctx, scope.Offices{All: true}, id, StatusNotOurs, "", "office"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if changed, err := s.Rematch(ctx); err != nil || changed != 0 {
+		t.Errorf("Match again with no teacher: %d changed, %v", changed, err)
 	}
 
-	// The office links the account to Sanjar (math): the stranger and the
-	// one who joined later count for him, as the online branch.
-	if got, err := s.SetSender(ctx, sender, 10, false); err != nil || got.Changed != 2 {
+	// The office links the account to Sanjar (math): the stranger, the one
+	// who joined later and the partly alike names count for him, as the
+	// online branch, the one a person marked Not ours too; the person's Not
+	// ours on HolliHop's own student stays.
+	if got, err := s.SetSender(ctx, sender, 10, false); err != nil || got.Changed != 4 {
 		t.Fatalf("linked: %+v %v", got.Changed, err)
 	}
-	if d, err := s.Result(ctx, scope.Offices{All: true}, late.ResultID); err != nil || d.Status != StatusCounted || d.Match != string(Online) {
-		t.Errorf("joined later, linked: %+v %v", d, err)
+	for _, id := range []int64{late.ResultID, partly.ResultID, marked.ResultID} {
+		if d, err := s.Result(ctx, scope.Offices{All: true}, id); err != nil || d.Status != StatusCounted || d.Match != string(Online) || d.ReviewedBy != "" {
+			t.Errorf("result %d, linked: %+v %v", id, d.Item, err)
+		}
+	}
+	if d, err := s.Result(ctx, scope.Offices{All: true}, kept.ResultID); err != nil || d.Status != StatusNotOurs || d.Match != string(Matched) || d.ReviewedBy != "office" {
+		t.Errorf("a person's Not ours on HolliHop's student: %+v %v", d.Item, err)
 	}
 	d, err := s.Result(ctx, scope.Offices{All: true}, stranger.ResultID)
 	if err != nil {

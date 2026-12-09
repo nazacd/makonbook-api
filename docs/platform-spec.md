@@ -2125,7 +2125,8 @@ to the teacher who taught it. The group's history before the bot is imported onc
   teacher counts twice for them.
 - A student's **best** score in a subject counts, once (in the period asked for).
 - Only **our** students: in a HolliHop group before the test. One who joined after it, or one HolliHop doesn't have at
-  all, is `not_ours` and never counts, unless the account that sent it has a teacher (37.4: an online student).
+  all, is `not_ours` and never counts, unless the account that sent it has a teacher (37.4: an online student, as is a
+  name HolliHop has nobody alike enough for).
 - The **branch** is the office of the group that taught the subject.
 
 ### 37.2 The certificate
@@ -2164,13 +2165,18 @@ the result in `review` ("HolliHop names no teacher"). HolliHop keeping one teach
 (`sat_teacher_merges`: the first counts as the second).
 
 **Online students** are often missing from HolliHop, or join a group there only later. HolliHop comes first: only
-when **it has no such student in a group before the test** (nobody with the name, or only one who joined after it; never
-several alike, which wait for a person) and the Telegram account that sent the report has a teacher (`sat_senders`,
+when **it has no such student in a group before the test** (nobody with the name, nobody alike enough to be sure, or
+only one who joined after it; never several who fit, which wait for a person) and the Telegram account that sent the
+report has a teacher (`sat_senders`,
 worked out or chosen by a super admin, 37.6 and 37.8), the result is that teacher's online student (`match: online`):
 their subject is credited to them, in the online office, and the other subject to nobody. It holds for College Board's
 PDFs from the bot and for the history's pictures alike (the bot takes no pictures, 37.5). The subject is the one the
 teacher's groups teach, or, when all their groups are under a record merged into them, that record's. Choosing an
-account's teacher settles its results again at once; a result a person decided stays as they left it.
+account's teacher settles its results again at once; a result a person decided stays as they left it, but for **Not
+ours** on a name HolliHop had no sure student for (nobody, nobody sure enough, only one who joined later): that says
+what the online rule says, so once the account has a teacher (or Match again finds it has) it becomes their online
+student and the rules keep it from then on. A person's Not ours on a student HolliHop had, or on an online result,
+stays.
 
 ### 37.5 The bot (`makonbook results-bot`)
 A Telegram bot in the results group (an admin, or Group Privacy off), long polling:

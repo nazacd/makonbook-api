@@ -322,7 +322,7 @@ func (q *Queries) DropPortrait(ctx context.Context, teacherID int32) error {
 
 const facts = `-- name: Facts :one
 SELECT id, kind, source, sender_id, validity, problems, paper_name, test_date, reading_writing, math, student_id,
-       match_outcome, reviewed_by
+       match_outcome, status, reviewed_by
 FROM sat_results WHERE id = $1
 `
 
@@ -339,6 +339,7 @@ type FactsRow struct {
 	Math           int16
 	StudentID      pgtype.Int4
 	MatchOutcome   string
+	Status         string
 	ReviewedBy     string
 }
 
@@ -358,6 +359,7 @@ func (q *Queries) Facts(ctx context.Context, id int64) (FactsRow, error) {
 		&i.Math,
 		&i.StudentID,
 		&i.MatchOutcome,
+		&i.Status,
 		&i.ReviewedBy,
 	)
 	return i, err
@@ -901,13 +903,16 @@ func (q *Queries) Results(ctx context.Context, arg ResultsParams) ([]ResultsRow,
 
 const resultsForRematch = `-- name: ResultsForRematch :many
 SELECT r.id FROM sat_results r
-WHERE (r.status IN ('review', 'not_ours') OR r.match_outcome = 'online') AND r.reviewed_by = ''
+WHERE ((r.status IN ('review', 'not_ours') OR r.match_outcome = 'online') AND r.reviewed_by = '')
+   OR (r.status = 'not_ours' AND r.sender_id IS NOT NULL AND r.match_outcome IN ('unknown', 'later', 'unclear'))
 ORDER BY r.id
 `
 
 // Results a fresh look at HolliHop may settle: still to review, not ours
 // (a student added since, an account's teacher set since), or counted as
-// online (the student added to HolliHop since), none a person decided.
+// online (the student added to HolliHop since), none a person decided but
+// a Not ours on a name HolliHop had no sure student for, which gives way
+// to the account's teacher (spec 37.4).
 func (q *Queries) ResultsForRematch(ctx context.Context) ([]int64, error) {
 	rows, err := q.db.Query(ctx, resultsForRematch)
 	if err != nil {
@@ -1163,15 +1168,17 @@ func (q *Queries) SenderEvidence(ctx context.Context) ([]SenderEvidenceRow, erro
 
 const senderFollowers = `-- name: SenderFollowers :many
 SELECT r.id FROM sat_results r
-WHERE r.sender_id = ANY($1::bigint[]) AND r.reviewed_by = ''
-  AND (btrim(r.paper_name) = '' OR r.match_outcome IN ('unknown', 'later', 'online', 'unclear'))
+WHERE r.sender_id = ANY($1::bigint[])
+  AND ((r.reviewed_by = '' AND (btrim(r.paper_name) = '' OR r.match_outcome IN ('unknown', 'later', 'online', 'unclear')))
+    OR (r.status = 'not_ours' AND r.match_outcome IN ('unknown', 'later', 'unclear')))
 ORDER BY r.id
 `
 
-// The accounts' results that follow the account's teacher, none a person
-// decided: pictures with no name, students HolliHop doesn't have in a group
-// before the test (online, spec 37.4), and names several students fit (the
-// sender's one wins).
+// The accounts' results that follow the account's teacher: pictures with
+// no name, students HolliHop doesn't have in a group before the test or
+// has nobody sure for (online, spec 37.4), and names several students fit
+// (the sender's one wins), none a person decided but a Not ours on a name
+// HolliHop had no sure student for.
 func (q *Queries) SenderFollowers(ctx context.Context, senderIds []int64) ([]int64, error) {
 	rows, err := q.db.Query(ctx, senderFollowers, senderIds)
 	if err != nil {
