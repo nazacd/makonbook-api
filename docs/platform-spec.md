@@ -2227,7 +2227,8 @@ for screen readers.
   scores (the branch chosen, any dates).
 - Top scores **by branch** (with the change) and **by SAT date**, how the top scores spread above each threshold, and
   the **best results** as an honour board (dark in both themes, gold lettering): the first place inside a laurel wreath
-  between the portraits of their R&W and Math teachers, then every other place on its line (places shared on equal
+  between the portraits of their R&W and Math teachers (one teacher for both stands at the left, the two section scores
+  facing them at the right in an arch of the same shape), then every other place on its line (places shared on equal
   totals, silver and bronze for the second and third) with the faces and names of who taught them (`top[].taught`).
 
 Each chart has a table beside it. A teacher's page: the portrait, their figures, by sitting, score and group, and each

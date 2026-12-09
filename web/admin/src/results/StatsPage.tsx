@@ -609,7 +609,10 @@ function Best({ rows }: { rows: SatOverview['top'] }) {
  * both stands at the right). */
 function Champion({ r }: { r: Top }) {
   const teachers = byTeacher(r);
-  const [left, right] = teachers.length === 2 ? teachers : [undefined, teachers[0]];
+  // One teacher stands at the left, and the section scores face them at the
+  // right in an arch of the same shape, so the wreath keeps both sides.
+  const one = teachers.length === 1;
+  const [left, right] = teachers.length === 2 ? teachers : [teachers[0], undefined];
   const side = (t: Teacher | undefined, at: 'left' | 'right') =>
     t && (
       <span className={`sat-champion-teacher ${at}`}>
@@ -619,7 +622,7 @@ function Champion({ r }: { r: Top }) {
       </span>
     );
   return (
-    <Link to={`/results/certificates/${r.result_id}`} className={`sat-champion${teachers.length === 1 ? ' one' : ''}`}>
+    <Link to={`/results/certificates/${r.result_id}`} className={`sat-champion${one ? ' one' : ''}`}>
       {side(left, 'left')}
       <span className="sat-champion-centre">
         <span className="sat-champion-crown">
@@ -630,10 +633,34 @@ function Champion({ r }: { r: Top }) {
           </span>
         </span>
         <span className="sat-champion-name">{properName(r.student)}</span>
-        <Sections r={r} />
+        {one ? <span className="sat-board-sections">{sittingName(r.date)}</span> : <Sections r={r} />}
       </span>
-      {side(right, 'right')}
+      {one ? <SectionArch r={r} /> : side(right, 'right')}
     </Link>
+  );
+}
+
+/** The champion's two section scores in an arch like a teacher's portrait. */
+function SectionArch({ r }: { r: Top }) {
+  const part = (label: string, score: number) => (
+    <span className={`sat-arch-part${score === 800 ? ' perfect' : ''}`} title={score === 800 ? 'A perfect 800' : undefined}>
+      <b className="tabular">
+        {score === 800 && <Star aria-hidden="true" />}
+        {score}
+      </b>
+      <small>{label}</small>
+    </span>
+  );
+  return (
+    <span className="sat-champion-teacher right">
+      <span className="sat-arch">
+        {part('Reading and Writing', r.reading_writing)}
+        <i aria-hidden="true" />
+        {part('Math', r.math)}
+      </span>
+      <b>Section scores</b>
+      <small>Out of 800 each</small>
+    </span>
   );
 }
 
