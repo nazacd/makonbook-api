@@ -127,7 +127,7 @@ h2 { font-size: 16px; font-weight: 700; color: var(--text); }
   .sidebar { position: static; width: auto; height: auto; flex-direction: row; flex-wrap: wrap; align-items: center; gap: 6px; }
   .logo { padding: 0 6px 0 4px; }
   .logo-name span { display: none; }
-  .nav { flex-direction: row; flex-wrap: nowrap; overflow-x: auto; order: 3; width: 100%; scrollbar-width: none; }
+  .nav { flex-direction: row; flex-wrap: nowrap; overflow-x: auto; order: 3; flex: 1 1 100%; width: 100%; scrollbar-width: none; }
   .nav-label { display: none; }
   .nav a { height: 36px; font-size: 14px; white-space: nowrap; }
   .sidebar-foot { margin: 0 0 0 auto; padding: 0; border: 0; display: flex; align-items: center; }
@@ -400,3 +400,126 @@ code { font: 12px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
 .setting > span:first-child { max-width: 560px; }
 .bar { display: block; height: 8px; border-radius: 999px; background: var(--surface-2); overflow: hidden; }
 .bar span { display: block; height: 100%; border-radius: inherit; background: var(--accent); }
+
+/* ---- SAT results (spec 37) ----
+   The subjects' colours, checked for colour blindness and against the card
+   in both themes (the dataviz validator): Math violet, Reading and Writing
+   orange. Charts are drawn by hand in src/results/charts.tsx. */
+:root { --sat-math: #6a4ce2; --sat-english: #e76624; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme='light']) { --sat-math: #9887ef; } }
+:root[data-theme='dark'] { --sat-math: #9887ef; }
+.sat-refetching { opacity: 0.6; transition: opacity 150ms; }
+.sat-filters .input { width: 160px; }
+.sat-filters .seg { max-width: 100%; overflow-x: auto; scrollbar-width: none; }
+.sat-back { display: inline-flex; align-items: center; gap: 6px; justify-self: start; }
+
+.sat-kpis { display: grid; grid-template-columns: minmax(200px, 1.4fr) repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; }
+.sat-kpi { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px 16px; display: grid; align-content: space-between; gap: 4px; }
+.sat-kpi.hero { align-content: start; }
+.sat-kpi b { font-size: 30px; font-weight: 800; letter-spacing: -0.03em; line-height: 1.1; color: var(--title); }
+.sat-kpi.hero b { font-size: 48px; }
+.sat-kpi-label { display: flex; align-items: center; gap: 7px; color: var(--text-2); font-size: 12.5px; font-weight: 700; }
+.sat-kpi-label i, .sat-legend i, .sat-subject i { width: 10px; height: 10px; border-radius: 3px; flex-shrink: 0; display: inline-block; }
+@media (max-width: 700px) { .sat-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); } .sat-kpi.hero { grid-column: 1 / -1; } }
+
+.sat-card { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; align-content: start; }
+.sat-card-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
+.sat-card-head > :first-child { min-width: 0; }
+.sat-card-head > .seg, .sat-card-head > .btn, .sat-card-head > .toolbar { flex-shrink: 0; }
+@media (max-width: 560px) { .sat-card-head { flex-wrap: wrap; } }
+.sat-card-head p { margin: 4px 0 0; }
+.sat-section-title { margin-bottom: 10px; }
+.sat-legend { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 12.5px; color: var(--text-2); font-weight: 600; }
+.sat-legend span, .sat-subject { display: inline-flex; align-items: center; gap: 6px; }
+.sat-table { overflow-x: auto; margin: 0 -18px -16px; border-top: 1px solid var(--line); }
+.sat-table table th { background: var(--surface-2); color: var(--text-2); }
+.sat-more { justify-self: start; }
+
+/* Charts: hairline grid, recessive ticks, figures in text colours. */
+.sat-chart { position: relative; }
+.sat-chart svg { display: block; overflow: visible; }
+.sat-grid { stroke: var(--line); stroke-width: 1; shape-rendering: crispEdges; }
+.sat-axis { stroke: var(--line-strong); stroke-width: 1; shape-rendering: crispEdges; }
+.sat-tick { fill: var(--text-3); font-size: 11.5px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.sat-tick-2 { fill: var(--text-2); font-weight: 800; }
+.sat-value { fill: var(--text); font-size: 12px; font-weight: 800; font-variant-numeric: tabular-nums; }
+.sat-hit { fill: transparent; cursor: default; outline: none; }
+.sat-hit:hover, .sat-hit:focus-visible { fill: color-mix(in srgb, var(--text) 5%, transparent); }
+.sat-tip {
+  position: absolute; z-index: 5; pointer-events: none; transform: translate(-50%, calc(-100% - 12px));
+  min-width: 140px; padding: 8px 10px; border-radius: 10px; background: var(--surface); border: 1px solid var(--line);
+  box-shadow: 0 6px 20px rgba(10, 14, 30, 0.14); font-size: 12.5px; white-space: nowrap;
+}
+.sat-tip-title { color: var(--text-2); font-weight: 700; margin-bottom: 4px; }
+.sat-tip-line { display: flex; align-items: center; gap: 8px; }
+.sat-tip-line i { width: 12px; height: 2px; border-radius: 1px; }
+.sat-tip-line b { font-variant-numeric: tabular-nums; min-width: 18px; }
+.sat-tip-line span { color: var(--text-2); }
+
+/* A stacked bar: segments split by a 2px gap, the data end rounded. */
+.sat-bar { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.sat-bar-fill { display: flex; gap: 2px; height: 14px; min-width: 3px; }
+.sat-bar-fill span { min-width: 3px; height: 100%; }
+.sat-bar-fill span:last-child { border-radius: 0 4px 4px 0; }
+.sat-bar-value { font-size: 13px; font-variant-numeric: tabular-nums; flex-shrink: 0; }
+.sat-rows { display: grid; gap: 10px; }
+.sat-row { display: grid; grid-template-columns: minmax(90px, 0.9fr) minmax(0, 2fr); align-items: center; gap: 12px; }
+.sat-row-name { font-weight: 600; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow-wrap: anywhere; line-height: 1.3; }
+@media (max-width: 560px) { .sat-row { grid-template-columns: minmax(0, 1fr); gap: 4px; } .sat-row-name { -webkit-line-clamp: 3; } }
+.sat-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; align-items: start; }
+@media (max-width: 1000px) { .sat-pair { grid-template-columns: minmax(0, 1fr); } }
+
+/* The teachers' board. */
+.sat-board { display: grid; }
+.sat-board-head, .sat-board-row {
+  display: grid; grid-template-columns: 28px minmax(180px, 1.3fr) minmax(120px, 2fr) 52px 44px 96px; align-items: center; gap: 14px; padding: 8px 6px;
+}
+.sat-board-head { font-size: 10.5px; font-weight: 800; letter-spacing: 0.08em; text-transform: uppercase; color: var(--text-3); padding-top: 0; }
+.sat-board-head .num, .sat-board-row .num { text-align: right; }
+.sat-board-row { border-top: 1px solid var(--line); color: var(--text); font-weight: 500; border-radius: 10px; }
+.sat-board-row:hover { background: var(--surface-2); text-decoration: none; }
+.sat-rank { color: var(--text-3); font-weight: 800; text-align: right; }
+.sat-who { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.sat-who-text { display: grid; min-width: 0; }
+.sat-who-text b, .sat-who-text span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sat-left { margin-left: 6px; height: 20px; font-size: 11px; vertical-align: 1px; }
+.sat-avatar { border-radius: 50%; object-fit: cover; flex-shrink: 0; display: inline-grid; place-items: center; background: var(--accent-soft); color: var(--primary); font-weight: 800; }
+.sat-spark { display: block; }
+.sat-spark-mark { fill: var(--line-strong); }
+.sat-spark-now { fill: var(--accent); }
+@media (max-width: 900px) {
+  .sat-board-head { display: none; }
+  .sat-board-row { grid-template-columns: 24px minmax(0, 1fr); grid-template-areas: 'rank who' 'rank bar'; row-gap: 8px; }
+  .sat-board-row .sat-rank { grid-area: rank; align-self: start; padding-top: 8px; }
+  .sat-board-row .sat-who { grid-area: who; }
+  .sat-board-row .sat-bar { grid-area: bar; }
+  .sat-board-row .sat-spark { display: none; }
+  .sat-board-row > .num { display: none; }
+}
+
+/* A teacher's page. */
+.sat-teacher-head { display: flex; align-items: center; gap: 16px; }
+.sat-teacher-head p { margin: 6px 0 0; }
+
+/* A certificate: the file beside the facts. */
+.sat-head-chips { display: inline-flex; gap: 6px; vertical-align: 1px; margin-left: 6px; }
+.sat-cert { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); gap: 16px; align-items: start; }
+.main:has(.sat-cert) { max-width: 1500px; }
+.sat-file { position: sticky; top: 12px; display: grid; gap: 12px; }
+.sat-file-note { margin: 0; padding: 24px 0; text-align: center; }
+.sat-pdf { display: grid; gap: 12px; }
+.sat-pdf-page { display: block; width: 100%; border-radius: 6px; background: #fff; box-shadow: 0 0 0 1px var(--line); }
+.sat-picture { display: block; max-width: 100%; max-height: 80vh; margin: 0 auto; border-radius: 6px; }
+@media (max-width: 1000px) { .sat-cert { grid-template-columns: minmax(0, 1fr); } .sat-file { position: static; } }
+.sat-note { margin: 10px 0 0; white-space: pre-line; }
+.sat-candidate { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 8px 10px; border-radius: var(--radius-chip); background: var(--surface-2); }
+.sat-candidate.current { background: var(--success-soft); }
+.sat-credit { display: grid; gap: 10px; padding-top: 10px; border-top: 1px solid var(--line); }
+.sat-credit:first-of-type { padding-top: 0; border-top: 0; }
+.sat-credit-row { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; flex-wrap: wrap; }
+.sat-credits { display: grid; gap: 2px; }
+.sat-posts { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.sat-posts li { display: grid; gap: 4px; padding-top: 10px; border-top: 1px solid var(--line); }
+.sat-posts li:first-child { padding-top: 0; border-top: 0; }
+.sat-post-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; }
+.sat-caption { margin: 0; white-space: pre-line; color: var(--text-2); }

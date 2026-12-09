@@ -1,5 +1,8 @@
 import {
   Activity,
+  BarChart3,
+  FileCheck2,
+  Settings2,
   BookOpenCheck,
   CalendarCheck,
   CalendarClock,
@@ -36,9 +39,9 @@ import { ErrorNotice, Loading } from './ui';
 // a floating sidebar (sections by area, as the admin may see them) beside
 // the page, as on sat.makonbook.uz.
 
-function Item({ to, icon: I, children }: { to: string; icon: LucideIcon; children: ReactNode }) {
+function Item({ to, end, icon: I, children }: { to: string; end?: boolean; icon: LucideIcon; children: ReactNode }) {
   return (
-    <NavLink to={to}>
+    <NavLink to={to} end={end}>
       <I size={18} strokeWidth={1.9} aria-hidden />
       <span>{children}</span>
     </NavLink>
@@ -78,6 +81,18 @@ export function Shell() {
         <nav className="nav" aria-label="Main">
           {branches && (
             <>
+              <div className="nav-label">SAT results</div>
+              <Item to="/results" end icon={BarChart3}>
+                Statistics
+              </Item>
+              <Item to="/results/certificates" icon={FileCheck2}>
+                Certificates
+              </Item>
+              {p.super && (
+                <Item to="/results/settings" icon={Settings2}>
+                  Results settings
+                </Item>
+              )}
               <div className="nav-label">Attendance</div>
               <Item to="/lessons" icon={CalendarCheck}>
                 Lessons

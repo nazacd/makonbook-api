@@ -706,6 +706,57 @@ When an update changes how question pictures look, the bot replaces the photos
 of the questions still open in the group when it restarts (a few seconds per
 picture; the log says `redrew open posts`). Decided ones keep their pictures.
 
+## SAT results (migration 00067; spec 37)
+
+Teachers post their students' SAT score reports in the results group
+("Results Of SAT Makon"). The results bot takes every PDF sent there, checks
+it is College Board's own file, finds the student in HolliHop and credits each
+subject to the teacher who taught it before the test; the admin panel's
+SAT results → Statistics shows the counts (Math 770 and Reading and Writing
+700 by default, set in SAT results → Results settings by a super admin). The bot answers only when a
+file isn't counted; a counted one gets a 🏆 reaction (👍 below the thresholds).
+
+Once:
+
+1. In Telegram, **@BotFather → /newbot**; keep the token. **/mybots → the bot
+   → Bot Settings → Allow Groups → on** and **Group Privacy → off** (it has to
+   read the teachers' messages, not only commands).
+2. Add the bot to the results group and make it an **admin** (to reply and
+   react).
+3. On the server, in `.env`: `TELEGRAM_RESULTS_TOKEN=<the token>`,
+   `TELEGRAM_RESULTS_CHAT_ID=-1002603006385` (the group's ID; if it changes,
+   leave it empty and `docker compose logs results-bot` shows the ID when the
+   bot is added, or after `/start@<the bot>` in the group) and
+   `TELEGRAM_RESULTS_SKIP_TOPICS=987` (the DTM topic: the number in the link
+   of any message in it, `t.me/c/2603006385/987/…`). Then
+   `docker compose up -d`.
+
+The bot needs the HolliHop settings the API already has. From then on, only
+College Board's own PDF counts; pictures get a reply asking for the PDF.
+
+### The group's history
+
+The group's export (PDFs and pictures, with what a person read off each
+picture) is loaded once with `makonbook results import <folder>`. The folder
+(`manifest.json` and `files/`) holds students' names and scores: it is never
+committed, and is deleted from the server after the import.
+
+```bash
+scp -r import/ deploy@<vps>:/tmp/sat-import
+docker compose run --rm -v /tmp/sat-import:/import:ro api results import /import
+rm -r /tmp/sat-import
+```
+
+It takes a couple of minutes (each file is matched against HolliHop) and ends
+with the counts: results counted, to review, not ours and rejected. Running it
+again changes nothing. Then open SAT results → Certificates → To check in the
+admin panel: the results there wait for a person to choose the student (or the
+teacher).
+
+When students are added to HolliHop later, SAT results → Results settings →
+Match again (or `docker compose run --rm api results rematch`) looks at the results
+to review and the ones not ours once more.
+
 ## Demo accounts for app store review
 
 Google Play (and the App Store) ask for accounts the reviewer can sign in

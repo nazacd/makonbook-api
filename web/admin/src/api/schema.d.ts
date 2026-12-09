@@ -5522,6 +5522,333 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/admin/sat/stats": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The teachers' SAT results, for the statistics page
+         * @description Spec 37.7. Each student's best score per subject in the period, counted
+         *     for its teacher when it reaches the threshold (Math 770 and Reading and
+         *     Writing 700 by default). A branch admin sees the teachers credited in
+         *     their branches.
+         */
+        get: operations["adminSatStats"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/sat/teachers/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * One teacher's SAT results
+         * @description Spec 37.7. The teacher's counted results in the period, by sitting, score and group.
+         */
+        get: operations["adminSatTeacher"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/sat/teachers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Find HolliHop teachers by name
+         * @description Spec 37.8. For crediting a result, merging a teacher or setting an account's teacher.
+         */
+        get: operations["adminSatFindTeachers"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/sat/photos/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** A teacher's photo */
+        get: operations["adminSatPhoto"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/sat/results": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The results, to check
+         * @description Spec 37.8. Newest sitting first, 50 a page (from 0). A branch admin
+         *     sees the results credited in their branches; results with no credit
+         *     yet only super admins see.
+         */
+        get: operations["adminSatResults"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/sat/results/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * One result in full
+         * @description With the students offered for it, and every message it was sent in.
+         */
+        get: operations["adminSatResult"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/sat/results/{id}/file": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The certificate's file
+         * @description The PDF or picture as it was sent, shown in place (sandboxed).
+         */
+        get: operations["adminSatResultFile"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/sat/results/{id}/student": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Choose the result's student
+         * @description Spec 37.8. The student's teachers are worked out again from HolliHop,
+         *     and the name is remembered for this student: the same name on a later
+         *     certificate goes to them.
+         */
+        put: operations["adminSatSetStudent"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/sat/results/{id}/credits/{subject}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Credit a subject to a teacher by hand
+         * @description Spec 37.8. null takes the credit away. A credit set by hand stays when the result is matched again.
+         */
+        put: operations["adminSatSetCredit"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/sat/results/{id}/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set a result's status by hand
+         * @description Spec 37.8. Counting it, setting it aside (rejected, with why), or not ours.
+         */
+        put: operations["adminSatSetStatus"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/sat/students": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Find HolliHop students by name
+         * @description Spec 37.8. With whether each studied before the day given, and who taught them.
+         */
+        get: operations["adminSatFindStudents"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/sat/settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The results' settings
+         * @description The thresholds, the teachers merged into others, and the Telegram accounts results come from with their teachers.
+         */
+        get: operations["adminSatSettings"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/sat/settings/thresholds": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set the thresholds (super admins)
+         * @description The scores a subject needs to count for its teacher, 200 to 800 in tens. The statistics follow at once.
+         */
+        put: operations["adminSatSaveThresholds"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/sat/merges/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Count one HolliHop teacher as another (super admins)
+         * @description For a teacher HolliHop has twice. The statistics show the two as one.
+         */
+        put: operations["adminSatMerge"];
+        post?: never;
+        /** Count a merged teacher on their own again (super admins) */
+        delete: operations["adminSatUnmerge"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/sat/senders/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set a Telegram account's teacher (super admins)
+         * @description Spec 37.6. Whose results the account posts: a picture with no name in
+         *     the group's history is credited to them. learn true goes back to
+         *     working it out from the account's results.
+         */
+        put: operations["adminSatSetSender"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/sat/rematch": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Match again (super admins)
+         * @description The results to review and the ones not ours, with HolliHop read afresh. Those a person settled stay.
+         */
+        post: operations["adminSatRematch"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -9292,6 +9619,248 @@ export interface components {
              */
             match_id: string | null;
         };
+        SatThresholds: {
+            /** @description Math needs this to count (770 by default) */
+            math: number;
+            /** @description Reading and Writing needs this (700 by default) */
+            english: number;
+        };
+        SatOverview: {
+            thresholds: components["schemas"]["SatThresholds"];
+            totals: {
+                /** @description Sittings with a subject counted */
+                results: number;
+                /** @description Students with a subject counted */
+                students: number;
+                math: number;
+                english: number;
+                teachers: number;
+                /** @description 800s in either subject */
+                perfect: number;
+            };
+            teachers: components["schemas"]["SatTeacherRow"][];
+            sittings: components["schemas"]["SatSitting"][];
+            branches: {
+                /** Format: int32 */
+                id: number;
+                name: string;
+                math: number;
+                english: number;
+            }[];
+            scores: components["schemas"]["SatScores"];
+            /** @description The best results, highest total first */
+            top: {
+                /** Format: int64 */
+                result_id: number;
+                student: string;
+                /** Format: date */
+                date: string;
+                total: number;
+                reading_writing: number;
+                math: number;
+                teachers: string[];
+            }[];
+            /** @description The branches results came from, for the filter */
+            offices: {
+                /** Format: int32 */
+                id: number;
+                name: string;
+            }[];
+            /** @description Results waiting for a person */
+            review: number;
+            statuses: {
+                [key: string]: number;
+            };
+        };
+        SatTeacherRow: {
+            /** Format: int32 */
+            id: number;
+            name: string;
+            photo_url: string | null;
+            /** @description In the school's teachers now */
+            employed: boolean;
+            math: number;
+            english: number;
+            total: number;
+            best: number;
+            average: number;
+            perfect: number;
+            offices: string[];
+            /** @description The latest sitting counted (a date) */
+            last: string;
+            /** @description Counted per sitting */
+            trend: number[];
+        };
+        SatSitting: {
+            /** Format: date */
+            date: string;
+            math: number;
+            english: number;
+        };
+        SatScores: {
+            math: components["schemas"]["SatBucket"][];
+            english: components["schemas"]["SatBucket"][];
+        };
+        SatBucket: {
+            score: number;
+            count: number;
+        };
+        SatTeacherDetail: {
+            thresholds: components["schemas"]["SatThresholds"];
+            teacher: components["schemas"]["SatTeacherRow"];
+            sittings: components["schemas"]["SatSitting"][];
+            scores: components["schemas"]["SatScores"];
+            results: {
+                /** Format: int64 */
+                result_id: number;
+                student: string;
+                /** @enum {string} */
+                subject: "math" | "english";
+                score: number;
+                total: number;
+                /** Format: date */
+                date: string;
+                group: string;
+                office: string;
+                /** @enum {string} */
+                kind: "pdf" | "picture";
+            }[];
+            groups: {
+                name: string;
+                math: number;
+                english: number;
+            }[];
+        };
+        SatTeacherHit: {
+            /** Format: int32 */
+            id: number;
+            name: string;
+            employed: boolean;
+            /** @description Their usual subject */
+            subject: string;
+        };
+        SatCredit: {
+            /** @enum {string} */
+            subject: "math" | "english";
+            score: number;
+            /** @description At or above the threshold */
+            reaches: boolean;
+            /**
+             * Format: int32
+             * @description null when HolliHop names none (or there is no group)
+             */
+            teacher_id: number | null;
+            teacher_name: string;
+            group_name: string;
+            office_name: string;
+            /** @description Set by a person */
+            manual: boolean;
+        };
+        SatResult: {
+            /** Format: int64 */
+            id: number;
+            /** @enum {string} */
+            kind: "pdf" | "picture";
+            /** @enum {string} */
+            validity: "original" | "resaved" | "inconsistent" | "picture";
+            /** @description The name on the certificate; empty when it shows none */
+            paper_name: string;
+            /** Format: int32 */
+            student_id: number | null;
+            /** @description As HolliHop has it */
+            student_name: string;
+            /** Format: date */
+            test_date: string;
+            /** @description 0 when the picture doesn't show it */
+            total: number;
+            reading_writing: number;
+            math: number;
+            /** @enum {string} */
+            status: "counted" | "review" | "not_ours" | "rejected";
+            note: string;
+            /** @enum {string} */
+            match: "matched" | "unclear" | "later" | "unknown" | "person" | "sender";
+            match_why: string;
+            credits: components["schemas"]["SatCredit"][];
+            reviewed_by: string;
+            /** Format: date-time */
+            created_at: string;
+            has_file: boolean;
+        };
+        SatPage: {
+            results: components["schemas"]["SatResult"][];
+            total: number;
+            statuses: {
+                [key: string]: number;
+            };
+        };
+        SatCandidate: {
+            /** Format: int32 */
+            id: number;
+            name: string;
+            /** @description How alike the name is */
+            score: number;
+            /** @description In a group before the test */
+            studied: boolean;
+            credits: {
+                /** @enum {string} */
+                subject: "math" | "english";
+                /** Format: int32 */
+                teacher_id: number;
+                teacher_name: string;
+                group_name: string;
+                office_name: string;
+            }[];
+        };
+        SatResultDetail: components["schemas"]["SatResult"] & {
+            locator: string;
+            /** @enum {string} */
+            source: "telegram" | "import";
+            problems: string[];
+            match_score: number | null;
+            candidates: components["schemas"]["SatCandidate"][];
+            posts: {
+                /** Format: int64 */
+                id: number;
+                /** @enum {string} */
+                source: "telegram" | "import";
+                topic: string;
+                sender_name: string;
+                caption: string;
+                /** Format: date-time */
+                posted_at: string;
+                /** @enum {string} */
+                outcome: "new" | "again" | "better" | "unreadable";
+                /** @description The message in Telegram; empty when it can't be opened */
+                link: string;
+            }[];
+            /** Format: date-time */
+            reviewed_at: string | null;
+        };
+        SatSettings: {
+            thresholds: components["schemas"]["SatThresholds"];
+            updated_by: string;
+            merges: {
+                /** Format: int32 */
+                teacher_id: number;
+                teacher_name: string;
+                /** Format: int32 */
+                into_id: number;
+                into_name: string;
+                set_by: string;
+            }[];
+            senders: {
+                /** Format: int64 */
+                telegram_id: number;
+                name: string;
+                /** Format: int32 */
+                teacher_id: number | null;
+                teacher_name: string;
+                /** @description Worked out from the account's results */
+                learned: boolean;
+                posts: number;
+            }[];
+        };
     };
     responses: {
         /** @description The question */
@@ -9361,6 +9930,13 @@ export interface components {
         /** @description Any value. Proves the request comes from the admin panel's own page. */
         AdminCSRF: string;
         SessionID: string;
+        /** @description Sittings on or after this day */
+        SatFrom: string;
+        /** @description Sittings on or before this day */
+        SatTo: string;
+        /** @description One branch (HolliHop's office id) */
+        SatOffice: number;
+        SatResultID: number;
     };
     requestBodies: never;
     headers: never;
@@ -19601,6 +20177,514 @@ export interface operations {
             };
             401: components["responses"]["Error"];
             422: components["responses"]["Error"];
+        };
+    };
+    adminSatStats: {
+        parameters: {
+            query?: {
+                /** @description Sittings on or after this day */
+                from?: components["parameters"]["SatFrom"];
+                /** @description Sittings on or before this day */
+                to?: components["parameters"]["SatTo"];
+                /** @description One branch (HolliHop's office id) */
+                office?: components["parameters"]["SatOffice"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The statistics */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SatOverview"];
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+        };
+    };
+    adminSatTeacher: {
+        parameters: {
+            query?: {
+                /** @description Sittings on or after this day */
+                from?: components["parameters"]["SatFrom"];
+                /** @description Sittings on or before this day */
+                to?: components["parameters"]["SatTo"];
+                /** @description One branch (HolliHop's office id) */
+                office?: components["parameters"]["SatOffice"];
+            };
+            header?: never;
+            path: {
+                /** @description HolliHop's teacher id */
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The teacher */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SatTeacherDetail"];
+                };
+            };
+            401: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    adminSatFindTeachers: {
+        parameters: {
+            query?: {
+                q?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Up to 20 teachers, most alike first */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        teachers: components["schemas"]["SatTeacherHit"][];
+                    };
+                };
+            };
+            401: components["responses"]["Error"];
+        };
+    };
+    adminSatPhoto: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The picture */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/jpeg": string;
+                    "image/png": string;
+                    "image/webp": string;
+                };
+            };
+            404: components["responses"]["Error"];
+        };
+    };
+    adminSatResults: {
+        parameters: {
+            query?: {
+                status?: "counted" | "review" | "not_ours" | "rejected";
+                /** @description A part of the name on the certificate or in HolliHop */
+                q?: string;
+                page?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SatPage"];
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            422: components["responses"]["Error"];
+        };
+    };
+    adminSatResult: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["SatResultID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The result */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SatResultDetail"];
+                };
+            };
+            401: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    adminSatResultFile: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["SatResultID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The file */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/pdf": string;
+                    "image/jpeg": string;
+                    "image/png": string;
+                };
+            };
+            404: components["responses"]["Error"];
+        };
+    };
+    adminSatSetStudent: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Any value. Proves the request comes from the admin panel's own page. */
+                "X-MakonBook-Admin": components["parameters"]["AdminCSRF"];
+            };
+            path: {
+                id: components["parameters"]["SatResultID"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /**
+                     * Format: int32
+                     * @description HolliHop's ClientId
+                     */
+                    student_id: number;
+                };
+            };
+        };
+        responses: {
+            /** @description The result */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SatResultDetail"];
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            422: components["responses"]["Error"];
+        };
+    };
+    adminSatSetCredit: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Any value. Proves the request comes from the admin panel's own page. */
+                "X-MakonBook-Admin": components["parameters"]["AdminCSRF"];
+            };
+            path: {
+                id: components["parameters"]["SatResultID"];
+                subject: "math" | "english";
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** Format: int32 */
+                    teacher_id: number | null;
+                };
+            };
+        };
+        responses: {
+            /** @description The result */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SatResultDetail"];
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            422: components["responses"]["Error"];
+        };
+    };
+    adminSatSetStatus: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Any value. Proves the request comes from the admin panel's own page. */
+                "X-MakonBook-Admin": components["parameters"]["AdminCSRF"];
+            };
+            path: {
+                id: components["parameters"]["SatResultID"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @enum {string} */
+                    status: "counted" | "review" | "not_ours" | "rejected";
+                    note?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description The result */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SatResultDetail"];
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            422: components["responses"]["Error"];
+        };
+    };
+    adminSatFindStudents: {
+        parameters: {
+            query?: {
+                /** @description At least 2 letters */
+                q?: string;
+                /** @description The sitting; today when left out */
+                date?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Up to 20 students, most alike first */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        students: components["schemas"]["SatCandidate"][];
+                    };
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+        };
+    };
+    adminSatSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The settings */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SatSettings"];
+                };
+            };
+            401: components["responses"]["Error"];
+        };
+    };
+    adminSatSaveThresholds: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Any value. Proves the request comes from the admin panel's own page. */
+                "X-MakonBook-Admin": components["parameters"]["AdminCSRF"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SatThresholds"];
+            };
+        };
+        responses: {
+            /** @description The settings */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SatSettings"];
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            422: components["responses"]["Error"];
+        };
+    };
+    adminSatMerge: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Any value. Proves the request comes from the admin panel's own page. */
+                "X-MakonBook-Admin": components["parameters"]["AdminCSRF"];
+            };
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** Format: int32 */
+                    into_id: number;
+                };
+            };
+        };
+        responses: {
+            /** @description The settings */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SatSettings"];
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            422: components["responses"]["Error"];
+        };
+    };
+    adminSatUnmerge: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Any value. Proves the request comes from the admin panel's own page. */
+                "X-MakonBook-Admin": components["parameters"]["AdminCSRF"];
+            };
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The settings */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SatSettings"];
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+        };
+    };
+    adminSatSetSender: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Any value. Proves the request comes from the admin panel's own page. */
+                "X-MakonBook-Admin": components["parameters"]["AdminCSRF"];
+            };
+            path: {
+                /** @description The Telegram account's id */
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** Format: int32 */
+                    teacher_id: number | null;
+                    learn: boolean;
+                };
+            };
+        };
+        responses: {
+            /** @description The settings */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SatSettings"];
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            422: components["responses"]["Error"];
+        };
+    };
+    adminSatRematch: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Any value. Proves the request comes from the admin panel's own page. */
+                "X-MakonBook-Admin": components["parameters"]["AdminCSRF"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description How many results changed */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        changed: number;
+                    };
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
         };
     };
 }

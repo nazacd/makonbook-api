@@ -1,0 +1,264 @@
+import { SlidersHorizontal } from 'lucide-react';
+import { useState } from 'react';
+
+import { useSatMerge, useSatRematch, useSatSaveThresholds, useSatSetSender, useSatSettings, type SatSettings, type SatThresholds } from '../api/hooks';
+import { Empty, ErrorNotice, Loading, Notice, PageIcon } from '../components/ui';
+import { plural } from './common';
+import { TeacherPicker } from './pickers';
+
+// The results' settings (spec 37.6 to 37.8), for super admins: the
+// thresholds, matching again, teachers HolliHop has twice, and whose
+// results each Telegram account posts.
+
+export function SatSettingsPage() {
+  const q = useSatSettings();
+  return (
+    <div className="stack">
+      <div className="page-head">
+        <div>
+          <h1>
+            <PageIcon icon={SlidersHorizontal} />
+            Results settings
+          </h1>
+          <p className="muted">What counts for a teacher, and the corrections HolliHop can’t make itself.</p>
+        </div>
+      </div>
+      {q.isPending ? (
+        <Loading />
+      ) : q.isError ? (
+        <ErrorNotice error={q.error} />
+      ) : (
+        <>
+          <div className="grid-2">
+            <Thresholds key={`${q.data.thresholds.math}-${q.data.thresholds.english}`} s={q.data} />
+            <Rematch />
+          </div>
+          <Merges s={q.data} />
+          <Senders s={q.data} />
+        </>
+      )}
+    </div>
+  );
+}
+
+function Thresholds({ s }: { s: SatSettings }) {
+  const save = useSatSaveThresholds();
+  const [v, setV] = useState<SatThresholds>(s.thresholds);
+  const valid = (n: number) => n >= 200 && n <= 800 && n % 10 === 0;
+  const changed = v.math !== s.thresholds.math || v.english !== s.thresholds.english;
+  return (
+    <section className="card stack" style={{ gap: 12 }}>
+      <h2>Thresholds</h2>
+      <p className="small muted">
+        The score a subject needs to count for its teacher. Every result is kept; changing these changes the statistics at once.
+        {s.updated_by && ` Last set by ${s.updated_by}.`}
+      </p>
+      <div className="grid-3" style={{ gridTemplateColumns: 'repeat(2, minmax(0, 1fr))' }}>
+        {(['math', 'english'] as const).map((k) => (
+          <div key={k} className="field">
+            <label htmlFor={`sat-th-${k}`}>{k === 'math' ? 'Math' : 'Reading and Writing'}</label>
+            <input
+              id={`sat-th-${k}`}
+              className="input tabular"
+              type="number"
+              min={200}
+              max={800}
+              step={10}
+              value={v[k]}
+              aria-invalid={!valid(v[k])}
+              onChange={(e) => setV({ ...v, [k]: Number(e.target.value) })}
+            />
+          </div>
+        ))}
+      </div>
+      {(!valid(v.math) || !valid(v.english)) && <span className="field-error">A threshold is 200 to 800, in tens.</span>}
+      {save.isError && <ErrorNotice error={save.error} title="Not saved" />}
+      <div className="toolbar">
+        <button type="button" className="btn small" disabled={!changed || !valid(v.math) || !valid(v.english) || save.isPending} onClick={() => save.mutate(v)}>
+          {save.isPending ? 'Saving…' : 'Save'}
+        </button>
+        {changed && (
+          <button type="button" className="btn secondary small" onClick={() => setV(s.thresholds)}>
+            Undo
+          </button>
+        )}
+      </div>
+    </section>
+  );
+}
+
+function Rematch() {
+  const run = useSatRematch();
+  return (
+    <section className="card stack" style={{ gap: 12 }}>
+      <h2>Match again</h2>
+      <p className="small muted">
+        Reads HolliHop afresh for the certificates waiting for a person and the ones not ours: a student added to HolliHop since, or a group corrected, is found
+        now. Whatever a person chose stays.
+      </p>
+      {run.isError && <ErrorNotice error={run.error} title="Didn’t finish" />}
+      {run.isSuccess && <Notice tone="success">{run.data.changed === 0 ? 'Nothing changed.' : `${plural(run.data.changed, 'result')} changed.`}</Notice>}
+      <div className="toolbar">
+        <button type="button" className="btn small" disabled={run.isPending} onClick={() => run.mutate()}>
+          {run.isPending ? 'Matching…' : 'Match again'}
+        </button>
+      </div>
+    </section>
+  );
+}
+
+function Merges({ s }: { s: SatSettings }) {
+  const merge = useSatMerge();
+  const [step, setStep] = useState<null | { id: number; name: string } | 'pick'>(null);
+  return (
+    <section className="card stack" style={{ gap: 12 }}>
+      <div className="sat-card-head">
+        <div>
+          <h2>Teachers counted as one</h2>
+          <p className="small muted">For a teacher HolliHop has twice: the first one’s results count for the second.</p>
+        </div>
+        {step === null && (
+          <button type="button" className="btn secondary small" onClick={() => setStep('pick')}>
+            Add
+          </button>
+        )}
+      </div>
+      {merge.isError && <ErrorNotice error={merge.error} title="Not changed" />}
+      {step !== null && (
+        <div className="panel">
+          <div className="sat-card-head">
+            <b>{step === 'pick' ? 'The teacher to count as another' : `${step.name} counts as`}</b>
+            <button type="button" className="btn secondary small" onClick={() => setStep(null)}>
+              Cancel
+            </button>
+          </div>
+          {step === 'pick' ? (
+            <TeacherPicker key="from" onPick={(id, name) => setStep({ id, name })} />
+          ) : (
+            <TeacherPicker key="into" busy={merge.isPending} label="Find the teacher they are" onPick={(into) => merge.mutate({ id: step.id, into }, { onSuccess: () => setStep(null) })} />
+          )}
+        </div>
+      )}
+      {s.merges.length === 0 ? (
+        <p className="small faint">None.</p>
+      ) : (
+        <div className="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>HolliHop’s teacher</th>
+                <th>Counts as</th>
+                <th>Set by</th>
+                <th />
+              </tr>
+            </thead>
+            <tbody>
+              {s.merges.map((m) => (
+                <tr key={m.teacher_id}>
+                  <td>{m.teacher_name}</td>
+                  <td>
+                    <b>{m.into_name}</b>
+                  </td>
+                  <td className="small muted">{m.set_by}</td>
+                  <td className="num">
+                    <button type="button" className="btn danger small" disabled={merge.isPending} onClick={() => merge.mutate({ id: m.teacher_id, into: null })}>
+                      Count apart
+                    </button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </section>
+  );
+}
+
+function Senders({ s }: { s: SatSettings }) {
+  const set = useSatSetSender();
+  const [open, setOpen] = useState<number | null>(null);
+  return (
+    <section className="card stack" style={{ gap: 12 }}>
+      <div>
+        <h2>Who posts whose results</h2>
+        <p className="small muted">
+          The Telegram accounts certificates came from. A picture in the group’s history with no name on it counts for the account’s teacher, worked out from the
+          account’s other results unless set here.
+        </p>
+      </div>
+      {set.isError && <ErrorNotice error={set.error} title="Not changed" />}
+      {s.senders.length === 0 ? (
+        <Empty>No accounts yet.</Empty>
+      ) : (
+        <div className="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Account</th>
+                <th className="num">Posts</th>
+                <th>Their teacher</th>
+                <th />
+              </tr>
+            </thead>
+            <tbody>
+              {s.senders.map((x) => (
+                <SenderRow key={x.telegram_id} x={x} open={open === x.telegram_id} onOpen={(o) => setOpen(o ? x.telegram_id : null)} set={set} />
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </section>
+  );
+}
+
+function SenderRow({
+  x,
+  open,
+  onOpen,
+  set,
+}: {
+  x: SatSettings['senders'][number];
+  open: boolean;
+  onOpen: (open: boolean) => void;
+  set: ReturnType<typeof useSatSetSender>;
+}) {
+  const id = x.telegram_id;
+  return (
+    <>
+      <tr>
+        <td>{x.name || <span className="faint">No name</span>}</td>
+        <td className="num">{x.posts}</td>
+        <td>
+          {x.teacher_name ? <b>{x.teacher_name}</b> : <span className="faint">Nobody</span>}
+          <div className="small muted">{x.learned ? 'Worked out from their results' : 'Set by a person'}</div>
+        </td>
+        <td className="num">
+          <div className="toolbar" style={{ justifyContent: 'flex-end' }}>
+            <button type="button" className="btn secondary small" onClick={() => onOpen(!open)}>
+              {open ? 'Close' : 'Change'}
+            </button>
+            {!x.learned && (
+              <button type="button" className="btn secondary small" disabled={set.isPending} onClick={() => set.mutate({ id, teacher: null, learn: true })}>
+                Work it out
+              </button>
+            )}
+            {x.teacher_id != null && (
+              <button type="button" className="btn danger small" disabled={set.isPending} onClick={() => set.mutate({ id, teacher: null, learn: false })}>
+                Nobody
+              </button>
+            )}
+          </div>
+        </td>
+      </tr>
+      {open && (
+        <tr>
+          <td colSpan={4}>
+            <TeacherPicker busy={set.isPending} label={`Whose results ${x.name || 'this account'} posts`} onPick={(teacher) => set.mutate({ id, teacher, learn: false }, { onSuccess: () => onOpen(false) })} />
+          </td>
+        </tr>
+      )}
+    </>
+  );
+}

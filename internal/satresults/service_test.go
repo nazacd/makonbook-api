@@ -1,0 +1,156 @@
+package satresults
+
+import (
+	"context"
+	"testing"
+	"time"
+
+	"github.com/nazacd/makonbook-api/internal/hollihop"
+	"github.com/nazacd/makonbook-api/internal/platform/scope"
+	"github.com/nazacd/makonbook-api/internal/platform/testdb"
+)
+
+// fakeHH is a made-up branch (school's groups): Testbek studies math with
+// teacher 10 and English with teachers 20 then 21; Kechikkan joined after
+// the test.
+type fakeHH struct{}
+
+func (fakeHH) GetTeachers(context.Context) ([]hollihop.Teacher, error) {
+	return []hollihop.Teacher{{ID: 10, FirstName: "Sanjar", LastName: "Ustoz"}, {ID: 21, FirstName: "Laziz", LastName: "Ustoz"}}, nil
+}
+
+func (fakeHH) GetEdUnits(context.Context) ([]hollihop.EdUnit, error) {
+	return school().units(), nil
+}
+
+func (fakeHH) GetStudents(context.Context, string) ([]hollihop.Student, string, error) {
+	return []hollihop.Student{{ClientID: 1, FirstName: "TESTBEK", LastName: "SINOVOV"}, {ClientID: 2, FirstName: "Kechikkan", LastName: "Bola"}}, "", nil
+}
+
+func (fakeHH) GetEnrollmentHistory(_ context.Context, id int32) ([]hollihop.EdUnitStudent, error) {
+	all := []hollihop.EdUnitStudent{
+		{EdUnitID: 1, StudentClientID: 1, BeginDate: "2025-12-01"},
+		{EdUnitID: 2, StudentClientID: 1, BeginDate: "2025-10-01"},
+		{EdUnitID: 1, StudentClientID: 2, BeginDate: "2026-04-01"},
+	}
+	var out []hollihop.EdUnitStudent
+	for _, e := range all {
+		if id == 0 || e.StudentClientID == id {
+			out = append(out, e)
+		}
+	}
+	return out, nil
+}
+
+func (g *Groups) units() []hollihop.EdUnit {
+	var out []hollihop.EdUnit
+	for id := int32(1); id <= 5; id++ {
+		out = append(out, g.byID[id])
+	}
+	return out
+}
+
+func TestIngest(t *testing.T) {
+	pool := testdb.New(t)
+	ctx := t.Context()
+	s := NewService(pool, fakeHH{})
+	s.now = func() time.Time { return now }
+	const chat = -1002603006385
+	cert := func(msg int64, data []byte) Certificate {
+		return Certificate{Source: SourceTelegram, ChatID: chat, MessageID: msg, SenderID: 555, SenderName: "Sanjar",
+			PostedAt: now, Name: "report.pdf", Mime: "application/pdf", Data: data}
+	}
+	ingest := func(c Certificate) Ingested {
+		t.Helper()
+		got, err := s.Ingest(ctx, c)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+
+	// College Board's own PDF of our student: counted for both teachers.
+	good := fakePDF(goodPaper())
+	got := ingest(cert(1, good))
+	if got.Post != PostNew || got.Status != StatusCounted || got.Counts[Math].TeacherID != 10 || got.Counts[English].TeacherID != 21 {
+		t.Fatalf("counted: %+v", got)
+	}
+	first := got.ResultID
+	// The same message read twice; the same sitting sent again.
+	if got := ingest(cert(1, good)); !got.Before || got.ResultID != first {
+		t.Errorf("read twice: %+v", got)
+	}
+	resaved := goodPaper()
+	resaved.producer = "Microsoft: Print To PDF"
+	if got := ingest(cert(2, fakePDF(resaved))); got.Post != PostAgain || got.ResultID != first {
+		t.Errorf("again: %+v", got)
+	}
+	// A picture of it in the history, without the locator: the same sitting.
+	pic := Certificate{Source: SourceImport, ChatID: chat, MessageID: 3, SenderID: 777, PostedAt: now, Name: "photo.jpg", Mime: "image/jpeg",
+		Data: []byte("a picture"), Read: &Report{Name: "Testbek Sinovov", TestDate: d("2026-03-14"), Total: 1550, ReadingWriting: 750, Math: 800}}
+	if got := ingest(pic); got.Post != PostAgain || got.ResultID != first {
+		t.Errorf("a picture of it: %+v", got)
+	}
+
+	// From the bot, only College Board's own file counts.
+	other := goodPaper()
+	other.locator, other.producer = "4100000002", "Microsoft: Print To PDF"
+	if got := ingest(cert(4, fakePDF(other))); got.Status != StatusRejected || got.Post != PostNew {
+		t.Errorf("resaved from the bot: %+v", got)
+	}
+	// A student who joined after the test, and a name nobody has.
+	late := goodPaper()
+	late.name, late.locator = "Kechikkan Bola", "4100000003"
+	if got := ingest(cert(5, fakePDF(late))); got.Status != StatusNotOurs || got.Match != Later {
+		t.Errorf("joined later: %+v", got)
+	}
+	stranger := goodPaper()
+	stranger.name, stranger.locator = "Begona Odam", "4100000004"
+	if got := ingest(cert(6, fakePDF(stranger))); got.Status != StatusNotOurs || got.Match != Unknown {
+		t.Errorf("a stranger: %+v", got)
+	}
+	// Not a report.
+	if got := ingest(cert(7, []byte("%PDF-1.4 nothing"))); got.Post != PostUnreadable {
+		t.Errorf("unreadable: %+v", got)
+	}
+
+	// A picture with no name from the history: the sender's teacher, when
+	// known; else a person decides.
+	nameless := func(msg int64, math int, teacher *SenderTeacher) Ingested {
+		return ingest(Certificate{Source: SourceImport, ChatID: chat, MessageID: msg, SenderID: 888, PostedAt: now, Name: "p.jpg",
+			Mime: "image/jpeg", Data: []byte{byte(msg)}, Teacher: teacher,
+			Read: &Report{TestDate: d("2026-03-14"), Total: 600 + math, ReadingWriting: 600, Math: math}})
+	}
+	if got := nameless(8, 780, &SenderTeacher{TeacherID: 10, Subject: Math}); got.Status != StatusCounted || got.Counts[Math].GroupID != 1 {
+		t.Errorf("by the sender: %+v", got)
+	}
+	if got := nameless(9, 790, nil); got.Status != StatusReview {
+		t.Errorf("no teacher known: %+v", got)
+	}
+	// A picture a person found edited.
+	if got := ingest(Certificate{Source: SourceImport, ChatID: chat, MessageID: 10, PostedAt: now, Name: "f.jpg", Mime: "image/jpeg",
+		Data: []byte("forged"), Problems: []string{"a range that doesn't fit"},
+		Read: &Report{Name: "Testbek Sinovov", TestDate: d("2026-03-14"), Total: 1590, ReadingWriting: 790, Math: 800}}); got.Status != StatusRejected {
+		t.Errorf("edited picture: %+v", got)
+	}
+
+	// The statistics: Testbek in both subjects, the nameless picture in math.
+	ov, err := s.Stats(ctx, scope.Offices{All: true}, Period{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ov.Totals.Math != 2 || ov.Totals.English != 1 || ov.Totals.Teachers != 2 || ov.Review != 1 {
+		t.Errorf("stats: %+v review %d", ov.Totals, ov.Review)
+	}
+	// Higher thresholds: English 750 no longer counts at 760.
+	if _, err := s.SaveThresholds(ctx, Thresholds{Math: 770, English: 760}, "boss"); err != nil {
+		t.Fatal(err)
+	}
+	if ov, err := s.Stats(ctx, scope.Offices{All: true}, Period{}); err != nil || ov.Totals.English != 0 || ov.Totals.Math != 2 {
+		t.Errorf("thresholds: %+v %v", ov.Totals, err)
+	}
+	// A branch admin of another branch sees none of it.
+	if ov, err := s.Stats(ctx, scope.Offices{IDs: []int32{99}}, Period{}); err != nil || ov.Totals.Math != 0 {
+		t.Errorf("another branch: %+v %v", ov.Totals, err)
+	}
+}

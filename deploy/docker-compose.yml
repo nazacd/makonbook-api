@@ -6,6 +6,7 @@
 #                         nginx (makonbook-nginx) as http://makonbook-api:8080
 #   makonbook-api-worker  HolliHop sync (makonbook worker)
 #   makonbook-review-bot  the teachers' Telegram group review (makonbook review-bot)
+#   makonbook-results-bot the results group's collector (makonbook results-bot)
 # and a headless Chrome that draws question pictures:
 #   makonbook-renderer    reached only by the API, on the internal `render`
 #                         network (no internet), at ws://makonbook-renderer:9222
@@ -83,6 +84,15 @@ services:
       - sat_makon_network
       - render
     mem_limit: 128m
+
+  # The results group's collector (spec 37.5): takes the SAT score reports
+  # teachers post and credits their students' results. Off until
+  # TELEGRAM_RESULTS_TOKEN is set.
+  results-bot:
+    <<: *common
+    container_name: makonbook-results-bot
+    command: ["results-bot"]
+    mem_limit: 192m
 
   # Question pictures (spec 9.4): the API opens a page with everything inline
   # and takes a picture, one at a time. Pinned; update on purpose.

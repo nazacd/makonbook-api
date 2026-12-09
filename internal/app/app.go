@@ -34,6 +34,7 @@ import (
 	"github.com/nazacd/makonbook-api/internal/practice"
 	"github.com/nazacd/makonbook-api/internal/rating"
 	"github.com/nazacd/makonbook-api/internal/roadmap"
+	"github.com/nazacd/makonbook-api/internal/satresults"
 	"github.com/nazacd/makonbook-api/internal/support"
 	"github.com/nazacd/makonbook-api/internal/system"
 	"github.com/nazacd/makonbook-api/internal/system/systemdb"
@@ -54,6 +55,9 @@ type Deps struct {
 	TrustProxy bool           // behind a reverse proxy (X-Forwarded-For)
 	// HolliHop checks admins' sign-ins; nil (not configured) refuses them.
 	HolliHop admin.HolliHop
+	// Results reads HolliHop's students, groups and their history for the
+	// teachers' SAT results (spec 37); nil: no results in the admin panel.
+	Results satresults.HolliHop
 	// SecureCookies marks cookies Secure (HTTPS only); off only for local
 	// development over plain HTTP.
 	SecureCookies bool
@@ -204,6 +208,12 @@ func Handler(d Deps) http.Handler {
 	supportHandler.Register(mux)
 	supportHandler.RegisterAdmin(mux, adminHandler.Require)
 	seen.RegisterAdmin(mux, adminHandler.Require)
+	// Teachers' SAT results (spec 37): the certificates the results bot
+	// collects, matched to HolliHop's students and credited to their
+	// teachers; the statistics.
+	if d.Results != nil {
+		satresults.NewHandler(satresults.NewService(d.Pool, d.Results)).RegisterAdmin(mux, adminHandler.Require, adminHandler.RequireSuper)
+	}
 	competitions.NewHandler(roadmapSvc, authHandler.Require, authHandler.RequireContent, adminHandler.RequireEditor).Register(mux)
 	// The Arena (spec 32): live duels, played by an engine in this process.
 	engine := arena.NewEngine(d.Pool, practiceSvc, d.Location, d.Log).WithXP(xpSvc.Hook()).WithModeration(d.Moderation)

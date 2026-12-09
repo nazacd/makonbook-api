@@ -1,0 +1,339 @@
+package satresults
+
+import (
+	"errors"
+	"log/slog"
+	"mime"
+	"net/http"
+	"strconv"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/nazacd/makonbook-api/internal/admin"
+	"github.com/nazacd/makonbook-api/internal/platform/httpx"
+	db "github.com/nazacd/makonbook-api/internal/satresults/satresultsdb"
+)
+
+const CodeInvalid = "invalid_sat_results"
+
+// Handler serves the results to the admin panel.
+type Handler struct {
+	svc *Service
+}
+
+func NewHandler(svc *Service) *Handler { return &Handler{svc: svc} }
+
+// RegisterAdmin adds the admin panel's routes: the statistics and the
+// results for every admin (their branches), the settings for super admins.
+func (h *Handler) RegisterAdmin(mux *http.ServeMux, require, super func(http.HandlerFunc) http.HandlerFunc) {
+	mux.HandleFunc("GET /v1/admin/sat/stats", require(h.stats))
+	mux.HandleFunc("GET /v1/admin/sat/teachers/{id}", require(h.teacher))
+	mux.HandleFunc("GET /v1/admin/sat/photos/{id}", require(h.photo))
+	mux.HandleFunc("GET /v1/admin/sat/results", require(h.results))
+	mux.HandleFunc("GET /v1/admin/sat/results/{id}", require(h.result))
+	mux.HandleFunc("GET /v1/admin/sat/results/{id}/file", require(h.file))
+	mux.HandleFunc("PUT /v1/admin/sat/results/{id}/student", require(h.setStudent))
+	mux.HandleFunc("PUT /v1/admin/sat/results/{id}/credits/{subject}", require(h.setCredit))
+	mux.HandleFunc("PUT /v1/admin/sat/results/{id}/status", require(h.setStatus))
+	mux.HandleFunc("GET /v1/admin/sat/students", require(h.findStudents))
+	mux.HandleFunc("GET /v1/admin/sat/teachers", require(h.findTeachers))
+	mux.HandleFunc("GET /v1/admin/sat/settings", require(h.settings))
+	mux.HandleFunc("PUT /v1/admin/sat/settings/thresholds", super(h.saveThresholds))
+	mux.HandleFunc("PUT /v1/admin/sat/merges/{id}", super(h.merge))
+	mux.HandleFunc("DELETE /v1/admin/sat/merges/{id}", super(h.unmerge))
+	mux.HandleFunc("PUT /v1/admin/sat/senders/{id}", super(h.setSender))
+	mux.HandleFunc("POST /v1/admin/sat/rematch", super(h.rematch))
+}
+
+func (h *Handler) fail(w http.ResponseWriter, r *http.Request, what string, err error) {
+	var bad *InputError
+	switch {
+	case errors.As(err, &bad):
+		httpx.WriteError(w, r, http.StatusUnprocessableEntity, CodeInvalid, bad.Message)
+	case errors.Is(err, ErrNotFound), errors.Is(err, pgx.ErrNoRows):
+		httpx.NotFound(w, r)
+	default:
+		slog.ErrorContext(r.Context(), what, "error", err)
+		httpx.WriteError(w, r, http.StatusInternalServerError, httpx.CodeInternal, "something went wrong")
+	}
+}
+
+func (h *Handler) reply(w http.ResponseWriter, r *http.Request, what string, v any, err error) {
+	if err != nil {
+		h.fail(w, r, what, err)
+		return
+	}
+	httpx.WriteJSON(w, r, http.StatusOK, v)
+}
+
+// period reads from, to (dates) and office.
+func period(w http.ResponseWriter, r *http.Request) (Period, bool) {
+	var p Period
+	q := r.URL.Query()
+	for _, f := range []struct {
+		name string
+		to   *time.Time
+	}{{"from", &p.From}, {"to", &p.To}} {
+		if v := q.Get(f.name); v != "" {
+			d, err := time.Parse(time.DateOnly, v)
+			if err != nil {
+				httpx.WriteError(w, r, http.StatusBadRequest, httpx.CodeBadRequest, f.name+" is a date (2006-01-02)")
+				return p, false
+			}
+			*f.to = d
+		}
+	}
+	if v := q.Get("office"); v != "" {
+		id, err := strconv.ParseInt(v, 10, 32)
+		if err != nil {
+			httpx.WriteError(w, r, http.StatusBadRequest, httpx.CodeBadRequest, "office is a number")
+			return p, false
+		}
+		p.Office = int32(id)
+	}
+	return p, true
+}
+
+func pathID(w http.ResponseWriter, r *http.Request, bits int) (int64, bool) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, bits)
+	if err != nil || id == 0 {
+		httpx.NotFound(w, r)
+		return 0, false
+	}
+	return id, true
+}
+
+func (h *Handler) stats(w http.ResponseWriter, r *http.Request) {
+	p, ok := period(w, r)
+	if !ok {
+		return
+	}
+	pr, _ := admin.PrincipalFrom(r.Context())
+	out, err := h.svc.Stats(r.Context(), pr.Scope(), p)
+	h.reply(w, r, "sat stats", out, err)
+}
+
+func (h *Handler) teacher(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r, 32)
+	if !ok {
+		return
+	}
+	p, ok := period(w, r)
+	if !ok {
+		return
+	}
+	pr, _ := admin.PrincipalFrom(r.Context())
+	out, err := h.svc.Teacher(r.Context(), pr.Scope(), int32(id), p) //nolint:gosec // parsed as 32 bits
+	h.reply(w, r, "sat teacher", out, err)
+}
+
+func (h *Handler) photo(w http.ResponseWriter, r *http.Request) {
+	p, err := db.New(h.svc.pool).Photo(r.Context(), r.PathValue("id"))
+	if err != nil {
+		h.fail(w, r, "sat photo", err)
+		return
+	}
+	w.Header().Set("Content-Type", p.ContentType)
+	w.Header().Set("Cache-Control", "private, max-age=86400")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	_, _ = w.Write(p.Data)
+}
+
+func (h *Handler) results(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	page := 0
+	if v := q.Get("page"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 0 {
+			httpx.WriteError(w, r, http.StatusBadRequest, httpx.CodeBadRequest, "page is a number from 0")
+			return
+		}
+		page = n
+	}
+	pr, _ := admin.PrincipalFrom(r.Context())
+	out, err := h.svc.Results(r.Context(), pr.Scope(), q.Get("status"), q.Get("q"), page)
+	h.reply(w, r, "sat results", out, err)
+}
+
+func (h *Handler) result(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r, 64)
+	if !ok {
+		return
+	}
+	pr, _ := admin.PrincipalFrom(r.Context())
+	out, err := h.svc.Result(r.Context(), pr.Scope(), id)
+	h.reply(w, r, "sat result", out, err)
+}
+
+func (h *Handler) file(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r, 64)
+	if !ok {
+		return
+	}
+	pr, _ := admin.PrincipalFrom(r.Context())
+	name, typ, data, err := h.svc.File(r.Context(), pr.Scope(), id)
+	if err != nil {
+		h.fail(w, r, "sat result file", err)
+		return
+	}
+	switch typ {
+	case "application/pdf", "image/jpeg", "image/png", "image/webp":
+	default:
+		typ = "application/octet-stream"
+	}
+	w.Header().Set("Content-Type", typ)
+	w.Header().Set("Content-Disposition", mime.FormatMediaType("inline", map[string]string{"filename": name}))
+	w.Header().Set("Cache-Control", "private, no-store")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Content-Security-Policy", "sandbox")
+	_, _ = w.Write(data) //nolint:gosec // G705: a fixed type, nosniff and a sandbox policy: nothing in it runs
+}
+
+func (h *Handler) setStudent(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r, 64)
+	if !ok {
+		return
+	}
+	var in struct {
+		StudentID int32 `json:"student_id"`
+	}
+	if !httpx.DecodeJSON(w, r, &in) {
+		return
+	}
+	if in.StudentID <= 0 {
+		httpx.WriteError(w, r, http.StatusUnprocessableEntity, CodeInvalid, "choose a student")
+		return
+	}
+	pr, _ := admin.PrincipalFrom(r.Context())
+	out, err := h.svc.SetStudent(r.Context(), pr.Scope(), id, in.StudentID, pr.Name)
+	h.reply(w, r, "sat set student", out, err)
+}
+
+func (h *Handler) setCredit(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r, 64)
+	if !ok {
+		return
+	}
+	var in struct {
+		TeacherID *int32 `json:"teacher_id"`
+	}
+	if !httpx.DecodeJSON(w, r, &in) {
+		return
+	}
+	teacher := int32(0)
+	if in.TeacherID != nil {
+		teacher = *in.TeacherID
+	}
+	pr, _ := admin.PrincipalFrom(r.Context())
+	out, err := h.svc.SetCredit(r.Context(), pr.Scope(), id, Subject(r.PathValue("subject")), teacher, pr.Name)
+	h.reply(w, r, "sat set credit", out, err)
+}
+
+func (h *Handler) setStatus(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r, 64)
+	if !ok {
+		return
+	}
+	var in struct {
+		Status string `json:"status"`
+		Note   string `json:"note"`
+	}
+	if !httpx.DecodeJSON(w, r, &in) {
+		return
+	}
+	pr, _ := admin.PrincipalFrom(r.Context())
+	out, err := h.svc.SetStatus(r.Context(), pr.Scope(), id, in.Status, in.Note, pr.Name)
+	h.reply(w, r, "sat set status", out, err)
+}
+
+func (h *Handler) findStudents(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	day := time.Now()
+	if v := q.Get("date"); v != "" {
+		d, err := time.Parse(time.DateOnly, v)
+		if err != nil {
+			httpx.WriteError(w, r, http.StatusBadRequest, httpx.CodeBadRequest, "date is a date (2006-01-02)")
+			return
+		}
+		day = d
+	}
+	out, err := h.svc.FindStudents(r.Context(), q.Get("q"), day)
+	h.reply(w, r, "sat find students", map[string]any{"students": out}, err)
+}
+
+func (h *Handler) findTeachers(w http.ResponseWriter, r *http.Request) {
+	out, err := h.svc.FindTeachers(r.Context(), r.URL.Query().Get("q"))
+	h.reply(w, r, "sat find teachers", map[string]any{"teachers": out}, err)
+}
+
+func (h *Handler) settings(w http.ResponseWriter, r *http.Request) {
+	out, err := h.svc.Settings(r.Context())
+	h.reply(w, r, "sat settings", out, err)
+}
+
+func (h *Handler) saveThresholds(w http.ResponseWriter, r *http.Request) {
+	var in Thresholds
+	if !httpx.DecodeJSON(w, r, &in) {
+		return
+	}
+	pr, _ := admin.PrincipalFrom(r.Context())
+	out, err := h.svc.SaveThresholds(r.Context(), in, pr.Name)
+	h.reply(w, r, "sat thresholds", out, err)
+}
+
+func (h *Handler) merge(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r, 32)
+	if !ok {
+		return
+	}
+	var in struct {
+		IntoID int32 `json:"into_id"`
+	}
+	if !httpx.DecodeJSON(w, r, &in) {
+		return
+	}
+	if in.IntoID <= 0 {
+		httpx.WriteError(w, r, http.StatusUnprocessableEntity, CodeInvalid, "choose the teacher to merge into")
+		return
+	}
+	pr, _ := admin.PrincipalFrom(r.Context())
+	out, err := h.svc.Merge(r.Context(), int32(id), in.IntoID, pr.Name) //nolint:gosec // parsed as 32 bits
+	h.reply(w, r, "sat merge", out, err)
+}
+
+func (h *Handler) unmerge(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r, 32)
+	if !ok {
+		return
+	}
+	pr, _ := admin.PrincipalFrom(r.Context())
+	out, err := h.svc.Merge(r.Context(), int32(id), 0, pr.Name) //nolint:gosec // parsed as 32 bits
+	h.reply(w, r, "sat unmerge", out, err)
+}
+
+func (h *Handler) setSender(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id == 0 {
+		httpx.NotFound(w, r)
+		return
+	}
+	var in struct {
+		TeacherID *int32 `json:"teacher_id"`
+		Learn     bool   `json:"learn"`
+	}
+	if !httpx.DecodeJSON(w, r, &in) {
+		return
+	}
+	teacher := int32(0)
+	if in.TeacherID != nil {
+		teacher = *in.TeacherID
+	}
+	out, err := h.svc.SetSender(r.Context(), id, teacher, in.Learn)
+	h.reply(w, r, "sat sender", out, err)
+}
+
+func (h *Handler) rematch(w http.ResponseWriter, r *http.Request) {
+	n, err := h.svc.Rematch(r.Context())
+	h.reply(w, r, "sat rematch", map[string]int{"changed": n}, err)
+}

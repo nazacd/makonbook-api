@@ -1,6 +1,7 @@
-// Package telegram is the part of the Telegram Bot API the review bot uses:
+// Package telegram is the part of the Telegram Bot API the bots use:
 // reading updates (long polling), posting pictures and messages with
-// buttons, editing them, and answering button presses.
+// buttons, editing them, answering button presses, reacting to messages
+// and downloading the files sent.
 package telegram
 
 import (
@@ -57,12 +58,45 @@ type Chat struct {
 	Title string `json:"title"`
 }
 
-// Message is a message, as far as the bot reads it.
+// Message is a message, as far as the bots read it.
 type Message struct {
 	MessageID int64  `json:"message_id"`
 	From      *User  `json:"from"`
 	Chat      Chat   `json:"chat"`
+	Date      int64  `json:"date"` // Unix time
 	Text      string `json:"text"`
+	Caption   string `json:"caption"`
+	// A file or pictures (several pictures sent together share a
+	// MediaGroupID, one message each).
+	Document     *Document   `json:"document"`
+	Photo        []PhotoSize `json:"photo"`
+	MediaGroupID string      `json:"media_group_id"`
+	// In a group with topics: the topic (IsTopicMessage false: General).
+	MessageThreadID int64 `json:"message_thread_id"`
+	IsTopicMessage  bool  `json:"is_topic_message"`
+	// The message this one answers; in a topic, a message that answers
+	// nothing answers the topic's first message, which names the topic.
+	ReplyToMessage    *Message    `json:"reply_to_message"`
+	ForumTopicCreated *ForumTopic `json:"forum_topic_created"`
+}
+
+// Document is a file sent as a file.
+type Document struct {
+	FileID   string `json:"file_id"`
+	FileName string `json:"file_name"`
+	MimeType string `json:"mime_type"`
+	FileSize int64  `json:"file_size"`
+}
+
+// PhotoSize is one size of a picture.
+type PhotoSize struct {
+	FileID   string `json:"file_id"`
+	FileSize int64  `json:"file_size"`
+}
+
+// ForumTopic is a topic as its first message names it.
+type ForumTopic struct {
+	Name string `json:"name"`
 }
 
 // CallbackQuery is a press on one of the bot's buttons.
@@ -247,6 +281,66 @@ func (b *Bot) AnswerCallback(ctx context.Context, id, text, link string) error {
 		p["url"] = link
 	}
 	return b.call(ctx, "answerCallbackQuery", p, nil)
+}
+
+// Reply posts text (Telegram's HTML) answering a message, in its topic.
+func (b *Bot) Reply(ctx context.Context, chatID, threadID, replyTo int64, text string) (Message, error) {
+	p := map[string]any{"chat_id": chatID, "text": text, "parse_mode": "HTML", "link_preview_options": map[string]bool{"is_disabled": true},
+		"reply_parameters": map[string]any{"message_id": replyTo, "allow_sending_without_reply": true}}
+	if threadID != 0 {
+		p["message_thread_id"] = threadID
+	}
+	var m Message
+	return m, b.call(ctx, "sendMessage", p, &m)
+}
+
+// React puts the bot's reaction (one of Telegram's reaction emoji) on a
+// message.
+func (b *Bot) React(ctx context.Context, chatID, messageID int64, emoji string) error {
+	return b.call(ctx, "setMessageReaction", map[string]any{"chat_id": chatID, "message_id": messageID,
+		"reaction": []map[string]string{{"type": "emoji", "emoji": emoji}}}, nil)
+}
+
+// ErrTooLarge: a file larger than the bot reads.
+var ErrTooLarge = errors.New("telegram: the file is too large")
+
+// File downloads a file someone sent, up to max bytes (bots get files of up
+// to 20 MB).
+func (b *Bot) File(ctx context.Context, fileID string, max int64) ([]byte, error) {
+	var f struct {
+		FilePath string `json:"file_path"`
+		FileSize int64  `json:"file_size"`
+	}
+	if err := b.call(ctx, "getFile", map[string]any{"file_id": fileID}, &f); err != nil {
+		return nil, err
+	}
+	if f.FileSize > max {
+		return nil, ErrTooLarge
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, b.base+"/file/bot"+b.token+"/"+f.FilePath, nil)
+	if err != nil {
+		return nil, errors.New("telegram: build request")
+	}
+	resp, err := b.http.Do(req)
+	if err != nil {
+		var ue *url.Error
+		if errors.As(err, &ue) {
+			err = ue.Err // the URL holds the token
+		}
+		return nil, fmt.Errorf("telegram file: %w", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("telegram file: status %d", resp.StatusCode)
+	}
+	data, err := io.ReadAll(io.LimitReader(resp.Body, max+1))
+	if err != nil {
+		return nil, fmt.Errorf("telegram file: %w", err)
+	}
+	if int64(len(data)) > max {
+		return nil, ErrTooLarge
+	}
+	return data, nil
 }
 
 func (b *Bot) call(ctx context.Context, method string, params, out any) error {

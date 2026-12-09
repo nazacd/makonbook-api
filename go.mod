@@ -8,6 +8,7 @@ require (
 	github.com/chromedp/chromedp v0.20.0
 	github.com/chromedp/chromedp/remote v0.1.0
 	github.com/jackc/pgx/v5 v5.11.0
+	github.com/ledongthuc/pdf v0.0.0-20261125152515-e8918f005efa
 	github.com/nazacd/makonbook-api/web/admin v0.0.0
 	github.com/nyaruka/phonenumbers v1.8.1
 	github.com/pressly/goose/v3 v3.29.0

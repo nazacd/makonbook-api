@@ -13,6 +13,8 @@
 //	makonbook library import <dir>       the Library's books (see libraryUsage)
 //	makonbook gamification backfill      the XP ledger from history (see gamificationUsage)
 //	makonbook review-bot                 the teachers' Telegram group review
+//	makonbook results import|rematch     the teachers' SAT results (see resultsUsage)
+//	makonbook results-bot                the results group's collector
 //	makonbook demo [remove]              the store reviewers' demo account (see demoUsage)
 package main
 
@@ -75,7 +77,7 @@ commands:
   reset-password student|teacher <id>
                             back to the default password (last 4 digits of the phone),
                             unlock the account and log out everywhere
-` + adminUsage + practiceUsage + vocabUsage + curriculumUsage + universitiesUsage + libraryUsage + gamificationUsage + demoUsage + tutorUsage + smsUsage
+` + adminUsage + practiceUsage + vocabUsage + curriculumUsage + universitiesUsage + libraryUsage + gamificationUsage + demoUsage + tutorUsage + smsUsage + resultsUsage
 
 var errUsage = errors.New("invalid usage")
 
@@ -148,6 +150,10 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout,
 		return runTutor(ctx, cfg, args, stdout)
 	case "review-bot":
 		return reviewBot(ctx, cfg, log)
+	case "results":
+		return runResults(ctx, cfg, args, stdout)
+	case "results-bot":
+		return resultsBot(ctx, cfg, log)
 	case "sms":
 		return runSMS(ctx, cfg, args, log, stdout)
 	case "reset-password":
@@ -162,7 +168,7 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout,
 // typo gets the usage text rather than a "DATABASE_URL is required" error.
 func validArgs(args []string) bool {
 	switch {
-	case len(args) == 1 && (args[0] == "serve" || args[0] == "worker" || args[0] == "review-bot"):
+	case len(args) == 1 && (args[0] == "serve" || args[0] == "worker" || args[0] == "review-bot" || args[0] == "results-bot"):
 		return true
 	case len(args) == 2 && args[0] == "migrate":
 		return args[1] == "up" || args[1] == "down" || args[1] == "status"
@@ -177,6 +183,8 @@ func validArgs(args []string) bool {
 		return validVocabArgs(args)
 	case len(args) >= 2 && args[0] == "tutor":
 		return validTutorArgs(args)
+	case len(args) >= 2 && args[0] == "results":
+		return validResultsArgs(args)
 	case len(args) == 3 && (args[0] == "universities" || args[0] == "library"):
 		return args[1] == "import"
 	case len(args) == 2 && args[0] == "gamification":
@@ -245,7 +253,8 @@ func serve(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 		log.Warn("RENDERER_URL not set: no question pictures")
 	}
 	if cfg.HolliHopBaseURL != "" && cfg.HolliHopAuthKey != "" {
-		deps.HolliHop = hollihop.New(cfg.HolliHopBaseURL, cfg.HolliHopAuthKey)
+		hh := hollihop.New(cfg.HolliHopBaseURL, cfg.HolliHopAuthKey)
+		deps.HolliHop, deps.Results = hh, hh
 	} else {
 		log.Warn("HOLLIHOP_BASE_URL/HOLLIHOP_AUTHKEY not set: admin sign-in is unavailable")
 	}

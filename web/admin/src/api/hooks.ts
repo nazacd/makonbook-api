@@ -1239,3 +1239,160 @@ export function useCancelSupportSession() {
     onSuccess: () => void qc.invalidateQueries({ queryKey: ["support"] }),
   });
 }
+
+// ---- SAT results (spec 37) ----
+
+export type SatOverview = Schemas["SatOverview"];
+export type SatTeacherRow = Schemas["SatTeacherRow"];
+export type SatTeacherDetail = Schemas["SatTeacherDetail"];
+export type SatSitting = Schemas["SatSitting"];
+export type SatBucket = Schemas["SatBucket"];
+export type SatResult = Schemas["SatResult"];
+export type SatResultDetail = Schemas["SatResultDetail"];
+export type SatCandidate = Schemas["SatCandidate"];
+export type SatSettings = Schemas["SatSettings"];
+export type SatThresholds = Schemas["SatThresholds"];
+export type SatStatus = SatResult["status"];
+export type SatSubject = Schemas["SatCredit"]["subject"];
+
+/** The statistics' period and branch: empty strings and 0 mean all. */
+export type SatPeriod = { from: string; to: string; office: number };
+
+const periodQuery = (p: SatPeriod) => ({
+  ...(p.from ? { from: p.from } : {}),
+  ...(p.to ? { to: p.to } : {}),
+  ...(p.office > 0 ? { office: p.office } : {}),
+});
+
+export function useSatStats(p: SatPeriod) {
+  return useQuery({
+    queryKey: ["sat", "stats", p],
+    queryFn: () => call(api.GET("/v1/admin/sat/stats", { params: { query: periodQuery(p) } })),
+    placeholderData: keepPreviousData,
+  });
+}
+
+export function useSatTeacher(id: number, p: SatPeriod) {
+  return useQuery({
+    queryKey: ["sat", "teacher", id, p],
+    queryFn: () => call(api.GET("/v1/admin/sat/teachers/{id}", { params: { path: { id }, query: periodQuery(p) } })),
+    placeholderData: keepPreviousData,
+  });
+}
+
+export function useSatResults(status: SatStatus | "", q: string, page: number) {
+  return useQuery({
+    queryKey: ["sat", "results", status, q, page],
+    queryFn: () =>
+      call(
+        api.GET("/v1/admin/sat/results", {
+          params: { query: { ...(status ? { status } : {}), ...(q ? { q } : {}), page } },
+        }),
+      ),
+    placeholderData: keepPreviousData,
+  });
+}
+
+export function useSatResult(id: number) {
+  return useQuery({
+    queryKey: ["sat", "result", id],
+    queryFn: () => call(api.GET("/v1/admin/sat/results/{id}", { params: { path: { id } } })),
+  });
+}
+
+/** A result as the API answered a change: written into its query, the lists and figures refetched. */
+function useSatResultChange<V>(fn: (v: V) => Promise<SatResultDetail>) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: fn,
+    onSuccess: (d) => {
+      qc.setQueryData(["sat", "result", d.id], d);
+      void qc.invalidateQueries({ predicate: (q) => q.queryKey[0] === "sat" && q.queryKey[1] !== "result" });
+    },
+  });
+}
+
+export function useSatSetStudent() {
+  return useSatResultChange(({ id, student }: { id: number; student: number }) =>
+    call(api.PUT("/v1/admin/sat/results/{id}/student", { params: { header: CSRF, path: { id } }, body: { student_id: student } })),
+  );
+}
+
+export function useSatSetCredit() {
+  return useSatResultChange(({ id, subject, teacher }: { id: number; subject: SatSubject; teacher: number | null }) =>
+    call(api.PUT("/v1/admin/sat/results/{id}/credits/{subject}", { params: { header: CSRF, path: { id, subject } }, body: { teacher_id: teacher } })),
+  );
+}
+
+export function useSatSetStatus() {
+  return useSatResultChange(({ id, status, note }: { id: number; status: SatStatus; note: string }) =>
+    call(api.PUT("/v1/admin/sat/results/{id}/status", { params: { header: CSRF, path: { id } }, body: { status, note } })),
+  );
+}
+
+/** HolliHop's students by name, with whether each studied before the sitting. */
+export function useSatFindStudents(q: string, date: string) {
+  return useQuery({
+    queryKey: ["sat", "students", q, date],
+    queryFn: () => call(api.GET("/v1/admin/sat/students", { params: { query: { q, date } } })),
+    enabled: q.length >= 2,
+    placeholderData: keepPreviousData,
+  });
+}
+
+/** HolliHop's teachers by name. */
+export function useSatFindTeachers(q: string) {
+  return useQuery({
+    queryKey: ["sat", "teachers", q],
+    queryFn: () => call(api.GET("/v1/admin/sat/teachers", { params: { query: { q } } })),
+    enabled: q.length >= 2,
+    placeholderData: keepPreviousData,
+  });
+}
+
+export function useSatSettings() {
+  return useQuery({
+    queryKey: ["sat", "settings"],
+    queryFn: () => call(api.GET("/v1/admin/sat/settings")),
+  });
+}
+
+/** Settings as the API answered a change: the figures follow them. */
+function useSatSettingsChange<V>(fn: (v: V) => Promise<SatSettings>) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: fn,
+    onSuccess: (d) => {
+      qc.setQueryData(["sat", "settings"], d);
+      void qc.invalidateQueries({ predicate: (q) => q.queryKey[0] === "sat" && q.queryKey[1] !== "settings" });
+    },
+  });
+}
+
+export function useSatSaveThresholds() {
+  return useSatSettingsChange((body: SatThresholds) => call(api.PUT("/v1/admin/sat/settings/thresholds", { params: { header: CSRF }, body })));
+}
+
+export function useSatMerge() {
+  return useSatSettingsChange(({ id, into }: { id: number; into: number | null }) =>
+    call(
+      into === null
+        ? api.DELETE("/v1/admin/sat/merges/{id}", { params: { header: CSRF, path: { id } } })
+        : api.PUT("/v1/admin/sat/merges/{id}", { params: { header: CSRF, path: { id } }, body: { into_id: into } }),
+    ),
+  );
+}
+
+export function useSatSetSender() {
+  return useSatSettingsChange(({ id, teacher, learn }: { id: number; teacher: number | null; learn: boolean }) =>
+    call(api.PUT("/v1/admin/sat/senders/{id}", { params: { header: CSRF, path: { id } }, body: { teacher_id: teacher, learn } })),
+  );
+}
+
+export function useSatRematch() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () => call(api.POST("/v1/admin/sat/rematch", { params: { header: CSRF } })),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: ["sat"] }),
+  });
+}

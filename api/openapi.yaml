@@ -7544,6 +7544,365 @@ paths:
         "401": { $ref: "#/components/responses/Error" }
         "422": { $ref: "#/components/responses/Error" }
 
+  /v1/admin/sat/stats:
+    get:
+      summary: The teachers' SAT results, for the statistics page
+      description: |
+        Spec 37.7. Each student's best score per subject in the period, counted
+        for its teacher when it reaches the threshold (Math 770 and Reading and
+        Writing 700 by default). A branch admin sees the teachers credited in
+        their branches.
+      operationId: adminSatStats
+      tags: [admin]
+      security: [{ adminCookie: [] }]
+      parameters:
+        - $ref: "#/components/parameters/SatFrom"
+        - $ref: "#/components/parameters/SatTo"
+        - $ref: "#/components/parameters/SatOffice"
+      responses:
+        "200":
+          description: The statistics
+          content: { application/json: { schema: { $ref: "#/components/schemas/SatOverview" } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+  /v1/admin/sat/teachers/{id}:
+    get:
+      summary: One teacher's SAT results
+      description: Spec 37.7. The teacher's counted results in the period, by sitting, score and group.
+      operationId: adminSatTeacher
+      tags: [admin]
+      security: [{ adminCookie: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer, format: int32 }, description: HolliHop's teacher id }
+        - $ref: "#/components/parameters/SatFrom"
+        - $ref: "#/components/parameters/SatTo"
+        - $ref: "#/components/parameters/SatOffice"
+      responses:
+        "200":
+          description: The teacher
+          content: { application/json: { schema: { $ref: "#/components/schemas/SatTeacherDetail" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+  /v1/admin/sat/teachers:
+    get:
+      summary: Find HolliHop teachers by name
+      description: Spec 37.8. For crediting a result, merging a teacher or setting an account's teacher.
+      operationId: adminSatFindTeachers
+      tags: [admin]
+      security: [{ adminCookie: [] }]
+      parameters:
+        - { name: q, in: query, schema: { type: string } }
+      responses:
+        "200":
+          description: Up to 20 teachers, most alike first
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [teachers]
+                properties:
+                  teachers: { type: array, items: { $ref: "#/components/schemas/SatTeacherHit" } }
+        "401": { $ref: "#/components/responses/Error" }
+  /v1/admin/sat/photos/{id}:
+    get:
+      summary: A teacher's photo
+      operationId: adminSatPhoto
+      tags: [admin]
+      security: [{ adminCookie: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: The picture
+          content:
+            image/jpeg: { schema: { type: string, format: binary } }
+            image/png: { schema: { type: string, format: binary } }
+            image/webp: { schema: { type: string, format: binary } }
+        "404": { $ref: "#/components/responses/Error" }
+  /v1/admin/sat/results:
+    get:
+      summary: The results, to check
+      description: |
+        Spec 37.8. Newest sitting first, 50 a page (from 0). A branch admin
+        sees the results credited in their branches; results with no credit
+        yet only super admins see.
+      operationId: adminSatResults
+      tags: [admin]
+      security: [{ adminCookie: [] }]
+      parameters:
+        - { name: status, in: query, schema: { type: string, enum: [counted, review, not_ours, rejected] } }
+        - { name: q, in: query, schema: { type: string }, description: A part of the name on the certificate or in HolliHop }
+        - { name: page, in: query, schema: { type: integer, minimum: 0 } }
+      responses:
+        "200":
+          description: A page
+          content: { application/json: { schema: { $ref: "#/components/schemas/SatPage" } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /v1/admin/sat/results/{id}:
+    get:
+      summary: One result in full
+      description: With the students offered for it, and every message it was sent in.
+      operationId: adminSatResult
+      tags: [admin]
+      security: [{ adminCookie: [] }]
+      parameters:
+        - $ref: "#/components/parameters/SatResultID"
+      responses:
+        "200":
+          description: The result
+          content: { application/json: { schema: { $ref: "#/components/schemas/SatResultDetail" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+  /v1/admin/sat/results/{id}/file:
+    get:
+      summary: The certificate's file
+      description: The PDF or picture as it was sent, shown in place (sandboxed).
+      operationId: adminSatResultFile
+      tags: [admin]
+      security: [{ adminCookie: [] }]
+      parameters:
+        - $ref: "#/components/parameters/SatResultID"
+      responses:
+        "200":
+          description: The file
+          content:
+            application/pdf: { schema: { type: string, format: binary } }
+            image/jpeg: { schema: { type: string, format: binary } }
+            image/png: { schema: { type: string, format: binary } }
+        "404": { $ref: "#/components/responses/Error" }
+  /v1/admin/sat/results/{id}/student:
+    put:
+      summary: Choose the result's student
+      description: |
+        Spec 37.8. The student's teachers are worked out again from HolliHop,
+        and the name is remembered for this student: the same name on a later
+        certificate goes to them.
+      operationId: adminSatSetStudent
+      tags: [admin]
+      security: [{ adminCookie: [] }]
+      parameters:
+        - $ref: "#/components/parameters/AdminCSRF"
+        - $ref: "#/components/parameters/SatResultID"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [student_id]
+              properties:
+                student_id: { type: integer, format: int32, description: HolliHop's ClientId }
+      responses:
+        "200":
+          description: The result
+          content: { application/json: { schema: { $ref: "#/components/schemas/SatResultDetail" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /v1/admin/sat/results/{id}/credits/{subject}:
+    put:
+      summary: Credit a subject to a teacher by hand
+      description: Spec 37.8. null takes the credit away. A credit set by hand stays when the result is matched again.
+      operationId: adminSatSetCredit
+      tags: [admin]
+      security: [{ adminCookie: [] }]
+      parameters:
+        - $ref: "#/components/parameters/AdminCSRF"
+        - $ref: "#/components/parameters/SatResultID"
+        - { name: subject, in: path, required: true, schema: { type: string, enum: [math, english] } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [teacher_id]
+              properties:
+                teacher_id: { type: [integer, "null"], format: int32 }
+      responses:
+        "200":
+          description: The result
+          content: { application/json: { schema: { $ref: "#/components/schemas/SatResultDetail" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /v1/admin/sat/results/{id}/status:
+    put:
+      summary: Set a result's status by hand
+      description: Spec 37.8. Counting it, setting it aside (rejected, with why), or not ours.
+      operationId: adminSatSetStatus
+      tags: [admin]
+      security: [{ adminCookie: [] }]
+      parameters:
+        - $ref: "#/components/parameters/AdminCSRF"
+        - $ref: "#/components/parameters/SatResultID"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [status]
+              properties:
+                status: { type: string, enum: [counted, review, not_ours, rejected] }
+                note: { type: string }
+      responses:
+        "200":
+          description: The result
+          content: { application/json: { schema: { $ref: "#/components/schemas/SatResultDetail" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /v1/admin/sat/students:
+    get:
+      summary: Find HolliHop students by name
+      description: Spec 37.8. With whether each studied before the day given, and who taught them.
+      operationId: adminSatFindStudents
+      tags: [admin]
+      security: [{ adminCookie: [] }]
+      parameters:
+        - { name: q, in: query, schema: { type: string }, description: At least 2 letters }
+        - { name: date, in: query, schema: { type: string, format: date }, description: The sitting; today when left out }
+      responses:
+        "200":
+          description: Up to 20 students, most alike first
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [students]
+                properties:
+                  students: { type: array, items: { $ref: "#/components/schemas/SatCandidate" } }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+  /v1/admin/sat/settings:
+    get:
+      summary: The results' settings
+      description: The thresholds, the teachers merged into others, and the Telegram accounts results come from with their teachers.
+      operationId: adminSatSettings
+      tags: [admin]
+      security: [{ adminCookie: [] }]
+      responses:
+        "200":
+          description: The settings
+          content: { application/json: { schema: { $ref: "#/components/schemas/SatSettings" } } }
+        "401": { $ref: "#/components/responses/Error" }
+  /v1/admin/sat/settings/thresholds:
+    put:
+      summary: Set the thresholds (super admins)
+      description: The scores a subject needs to count for its teacher, 200 to 800 in tens. The statistics follow at once.
+      operationId: adminSatSaveThresholds
+      tags: [admin]
+      security: [{ adminCookie: [] }]
+      parameters:
+        - $ref: "#/components/parameters/AdminCSRF"
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/SatThresholds" } } }
+      responses:
+        "200":
+          description: The settings
+          content: { application/json: { schema: { $ref: "#/components/schemas/SatSettings" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /v1/admin/sat/merges/{id}:
+    put:
+      summary: Count one HolliHop teacher as another (super admins)
+      description: For a teacher HolliHop has twice. The statistics show the two as one.
+      operationId: adminSatMerge
+      tags: [admin]
+      security: [{ adminCookie: [] }]
+      parameters:
+        - $ref: "#/components/parameters/AdminCSRF"
+        - { name: id, in: path, required: true, schema: { type: integer, format: int32 } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [into_id]
+              properties:
+                into_id: { type: integer, format: int32 }
+      responses:
+        "200":
+          description: The settings
+          content: { application/json: { schema: { $ref: "#/components/schemas/SatSettings" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+    delete:
+      summary: Count a merged teacher on their own again (super admins)
+      operationId: adminSatUnmerge
+      tags: [admin]
+      security: [{ adminCookie: [] }]
+      parameters:
+        - $ref: "#/components/parameters/AdminCSRF"
+        - { name: id, in: path, required: true, schema: { type: integer, format: int32 } }
+      responses:
+        "200":
+          description: The settings
+          content: { application/json: { schema: { $ref: "#/components/schemas/SatSettings" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+  /v1/admin/sat/senders/{id}:
+    put:
+      summary: Set a Telegram account's teacher (super admins)
+      description: |
+        Spec 37.6. Whose results the account posts: a picture with no name in
+        the group's history is credited to them. learn true goes back to
+        working it out from the account's results.
+      operationId: adminSatSetSender
+      tags: [admin]
+      security: [{ adminCookie: [] }]
+      parameters:
+        - $ref: "#/components/parameters/AdminCSRF"
+        - { name: id, in: path, required: true, schema: { type: integer, format: int64 }, description: The Telegram account's id }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [teacher_id, learn]
+              properties:
+                teacher_id: { type: [integer, "null"], format: int32 }
+                learn: { type: boolean }
+      responses:
+        "200":
+          description: The settings
+          content: { application/json: { schema: { $ref: "#/components/schemas/SatSettings" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /v1/admin/sat/rematch:
+    post:
+      summary: Match again (super admins)
+      description: The results to review and the ones not ours, with HolliHop read afresh. Those a person settled stay.
+      operationId: adminSatRematch
+      tags: [admin]
+      security: [{ adminCookie: [] }]
+      parameters:
+        - $ref: "#/components/parameters/AdminCSRF"
+      responses:
+        "200":
+          description: How many results changed
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [changed]
+                properties:
+                  changed: { type: integer }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
 components:
   securitySchemes:
     bearer:
@@ -11600,6 +11959,257 @@ components:
         round_at: { type: [string, "null"], format: date-time }
         match_id: { type: [string, "null"], format: uuid, description: The reader's tie has started }
 
+    SatThresholds:
+      type: object
+      required: [math, english]
+      properties:
+        math: { type: integer, description: Math needs this to count (770 by default) }
+        english: { type: integer, description: Reading and Writing needs this (700 by default) }
+    SatOverview:
+      type: object
+      required: [thresholds, totals, teachers, sittings, branches, scores, top, offices, review, statuses]
+      properties:
+        thresholds: { $ref: "#/components/schemas/SatThresholds" }
+        totals:
+          type: object
+          required: [results, students, math, english, teachers, perfect]
+          properties:
+            results: { type: integer, description: Sittings with a subject counted }
+            students: { type: integer, description: Students with a subject counted }
+            math: { type: integer }
+            english: { type: integer }
+            teachers: { type: integer }
+            perfect: { type: integer, description: 800s in either subject }
+        teachers: { type: array, items: { $ref: "#/components/schemas/SatTeacherRow" } }
+        sittings: { type: array, items: { $ref: "#/components/schemas/SatSitting" } }
+        branches:
+          type: array
+          items:
+            type: object
+            required: [id, name, math, english]
+            properties:
+              id: { type: integer, format: int32 }
+              name: { type: string }
+              math: { type: integer }
+              english: { type: integer }
+        scores: { $ref: "#/components/schemas/SatScores" }
+        top:
+          type: array
+          description: The best results, highest total first
+          items:
+            type: object
+            required: [result_id, student, date, total, reading_writing, math, teachers]
+            properties:
+              result_id: { type: integer, format: int64 }
+              student: { type: string }
+              date: { type: string, format: date }
+              total: { type: integer }
+              reading_writing: { type: integer }
+              math: { type: integer }
+              teachers: { type: array, items: { type: string } }
+        offices:
+          type: array
+          description: The branches results came from, for the filter
+          items:
+            type: object
+            required: [id, name]
+            properties:
+              id: { type: integer, format: int32 }
+              name: { type: string }
+        review: { type: integer, description: Results waiting for a person }
+        statuses: { type: object, additionalProperties: { type: integer } }
+    SatTeacherRow:
+      type: object
+      required: [id, name, photo_url, employed, math, english, total, best, average, perfect, offices, last, trend]
+      properties:
+        id: { type: integer, format: int32 }
+        name: { type: string }
+        photo_url: { type: [string, "null"] }
+        employed: { type: boolean, description: In the school's teachers now }
+        math: { type: integer }
+        english: { type: integer }
+        total: { type: integer }
+        best: { type: integer }
+        average: { type: number }
+        perfect: { type: integer }
+        offices: { type: array, items: { type: string } }
+        last: { type: string, description: The latest sitting counted (a date) }
+        trend: { type: array, items: { type: integer }, description: Counted per sitting, in the order of sittings }
+    SatSitting:
+      type: object
+      required: [date, math, english]
+      properties:
+        date: { type: string, format: date }
+        math: { type: integer }
+        english: { type: integer }
+    SatScores:
+      type: object
+      required: [math, english]
+      properties:
+        math: { type: array, items: { $ref: "#/components/schemas/SatBucket" } }
+        english: { type: array, items: { $ref: "#/components/schemas/SatBucket" } }
+    SatBucket:
+      type: object
+      required: [score, count]
+      properties:
+        score: { type: integer }
+        count: { type: integer }
+    SatTeacherDetail:
+      type: object
+      required: [thresholds, teacher, sittings, scores, results, groups]
+      properties:
+        thresholds: { $ref: "#/components/schemas/SatThresholds" }
+        teacher: { $ref: "#/components/schemas/SatTeacherRow" }
+        sittings: { type: array, items: { $ref: "#/components/schemas/SatSitting" } }
+        scores: { $ref: "#/components/schemas/SatScores" }
+        results:
+          type: array
+          items:
+            type: object
+            required: [result_id, student, subject, score, total, date, group, office, kind]
+            properties:
+              result_id: { type: integer, format: int64 }
+              student: { type: string }
+              subject: { type: string, enum: [math, english] }
+              score: { type: integer }
+              total: { type: integer }
+              date: { type: string, format: date }
+              group: { type: string }
+              office: { type: string }
+              kind: { type: string, enum: [pdf, picture] }
+        groups:
+          type: array
+          items:
+            type: object
+            required: [name, math, english]
+            properties:
+              name: { type: string }
+              math: { type: integer }
+              english: { type: integer }
+    SatTeacherHit:
+      type: object
+      required: [id, name, employed, subject]
+      properties:
+        id: { type: integer, format: int32 }
+        name: { type: string }
+        employed: { type: boolean }
+        subject: { type: string, description: Their usual subject, math or english; empty when unclear }
+    SatCredit:
+      type: object
+      required: [subject, score, reaches, teacher_id, teacher_name, group_name, office_name, manual]
+      properties:
+        subject: { type: string, enum: [math, english] }
+        score: { type: integer }
+        reaches: { type: boolean, description: At or above the threshold }
+        teacher_id: { type: [integer, "null"], format: int32, description: null when HolliHop names none (or there is no group) }
+        teacher_name: { type: string }
+        group_name: { type: string }
+        office_name: { type: string }
+        manual: { type: boolean, description: Set by a person }
+    SatResult:
+      type: object
+      required: [id, kind, validity, paper_name, student_id, student_name, test_date, total, reading_writing, math, status, note,
+        match, match_why, credits, reviewed_by, created_at, has_file]
+      properties:
+        id: { type: integer, format: int64 }
+        kind: { type: string, enum: [pdf, picture] }
+        validity: { type: string, enum: [original, resaved, inconsistent, picture] }
+        paper_name: { type: string, description: The name on the certificate; empty when it shows none }
+        student_id: { type: [integer, "null"], format: int32 }
+        student_name: { type: string, description: As HolliHop has it }
+        test_date: { type: string, format: date }
+        total: { type: integer, description: 0 when the picture doesn't show it }
+        reading_writing: { type: integer }
+        math: { type: integer }
+        status: { type: string, enum: [counted, review, not_ours, rejected] }
+        note: { type: string }
+        match: { type: string, enum: [matched, unclear, later, unknown, person, sender] }
+        match_why: { type: string }
+        credits: { type: array, items: { $ref: "#/components/schemas/SatCredit" } }
+        reviewed_by: { type: string }
+        created_at: { type: string, format: date-time }
+        has_file: { type: boolean }
+    SatPage:
+      type: object
+      required: [results, total, statuses]
+      properties:
+        results: { type: array, items: { $ref: "#/components/schemas/SatResult" } }
+        total: { type: integer }
+        statuses: { type: object, additionalProperties: { type: integer } }
+    SatCandidate:
+      type: object
+      required: [id, name, score, studied, credits]
+      properties:
+        id: { type: integer, format: int32 }
+        name: { type: string }
+        score: { type: number, description: How alike the name is, 0 to 1 }
+        studied: { type: boolean, description: In a group before the test }
+        credits:
+          type: array
+          items:
+            type: object
+            required: [subject, teacher_id, teacher_name, group_name, office_name]
+            properties:
+              subject: { type: string, enum: [math, english] }
+              teacher_id: { type: integer, format: int32 }
+              teacher_name: { type: string }
+              group_name: { type: string }
+              office_name: { type: string }
+    SatResultDetail:
+      allOf:
+        - $ref: "#/components/schemas/SatResult"
+        - type: object
+          required: [locator, source, problems, match_score, candidates, posts, reviewed_at]
+          properties:
+            locator: { type: string }
+            source: { type: string, enum: [telegram, import] }
+            problems: { type: array, items: { type: string } }
+            match_score: { type: [number, "null"] }
+            candidates: { type: array, items: { $ref: "#/components/schemas/SatCandidate" } }
+            posts:
+              type: array
+              items:
+                type: object
+                required: [id, source, topic, sender_name, caption, posted_at, outcome, link]
+                properties:
+                  id: { type: integer, format: int64 }
+                  source: { type: string, enum: [telegram, import] }
+                  topic: { type: string }
+                  sender_name: { type: string }
+                  caption: { type: string }
+                  posted_at: { type: string, format: date-time }
+                  outcome: { type: string, enum: [new, again, better, unreadable] }
+                  link: { type: string, description: The message in Telegram; empty when it can't be opened }
+            reviewed_at: { type: [string, "null"], format: date-time }
+    SatSettings:
+      type: object
+      required: [thresholds, updated_by, merges, senders]
+      properties:
+        thresholds: { $ref: "#/components/schemas/SatThresholds" }
+        updated_by: { type: string }
+        merges:
+          type: array
+          items:
+            type: object
+            required: [teacher_id, teacher_name, into_id, into_name, set_by]
+            properties:
+              teacher_id: { type: integer, format: int32 }
+              teacher_name: { type: string }
+              into_id: { type: integer, format: int32 }
+              into_name: { type: string }
+              set_by: { type: string }
+        senders:
+          type: array
+          items:
+            type: object
+            required: [telegram_id, name, teacher_id, teacher_name, learned, posts]
+            properties:
+              telegram_id: { type: integer, format: int64 }
+              name: { type: string }
+              teacher_id: { type: [integer, "null"], format: int32 }
+              teacher_name: { type: string }
+              learned: { type: boolean, description: Worked out from the account's results, not set by a person }
+              posts: { type: integer }
   parameters:
     OfficeFilter:
       name: office_id
@@ -11619,6 +12229,10 @@ components:
       schema: { type: string, format: uuid }
 
 
+    SatFrom: { name: from, in: query, schema: { type: string, format: date }, description: Sittings on or after this day }
+    SatTo: { name: to, in: query, schema: { type: string, format: date }, description: Sittings on or before this day }
+    SatOffice: { name: office, in: query, schema: { type: integer, format: int32 }, description: One branch (HolliHop's office id) }
+    SatResultID: { name: id, in: path, required: true, schema: { type: integer, format: int64 } }
   responses:
     PracticeQuestion:
       description: The question

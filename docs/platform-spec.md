@@ -77,6 +77,7 @@ enrol).
 | D52 | **Mid-term and final exams** (section 35), from the old MakonBook's term exams: the office sets an exam for groups (each in its subject), sittings on paper on **test variants kept for exams** (never published, their questions out of the bank for good), a main sitting per subject and retakes on new variants. The groups' teachers (and the room's teacher) **type each paper's answers** into a sheet that checks them against the key, mark papers checked, absent, late or annulled, every change journalled. **Publishing writes the term grades** (section 30: right answers out of the questions) and tells the students, now or at a set time once every paper is done; a student sees right, wrong and skipped by number, never the questions, and may **ask once for a re-check within three days**, which a teacher answers by keeping or correcting the result. Taking the exam in the browser comes later; the old locked Windows app only if asked. | 2026-12-06. |
 | D53 | **Support lessons** (section 36), from the old MakonBook's support booking: extra lessons in small groups with **support teachers**. HolliHop has **no mark** for a support teacher (GetTeachers gives a name, phone, a free-text status and Fired), so **admins choose them** among the synced HolliHop teachers in the panel, **each for one branch**: a branch admin only for their own branches, and only a teacher of their branches' groups or one teaching no group. Students of the branch (enrolled only) **ask for a topic**; the support teacher **plans a session** for it inside their weekly hours and the waiting requests join it, oldest first; later requests join a planned session that is still open. Students cancel online until a few hours before (the teacher's notice, 2 by default) and **rate a lesson privately** (the office reads names, the teacher doesn't). Topics are one list for every branch, set by super admins. | 2026-12-06. |
 | D54 | **Students' reports are voted on by the teachers and fixed by the AI** (9.6): a question report goes to the teachers' Telegram group; three teachers calling it genuine send the question to Claude Opus, whose fix is applied at once with no approval (the owner's decision); three saying it isn't close the reports. What the AI can't fix goes to the editors. | 2026-12-08. |
+| D55 | **Teachers' SAT results** (section 37): the statistics the CEO reads of each teacher's students' SAT scores, from the score reports teachers post in the results group. **Every result is kept, one teacher is credited per subject** (the main teacher of the student's group of that subject in its last two months before the test, so covers never win; however long ago the student left), and a subject **counts** at Math 770 and Reading and Writing 700, thresholds a super admin sets. Each student's **best** score per subject counts, once. Students who joined after the test, or aren't in HolliHop, never count. From now on only **College Board's own PDF** counts (the bot takes it from anyone; the teacher always comes from HolliHop); the group's history (PDFs and pictures) is imported once, a nameless picture credited to the sender's teacher. A statistics section in the admin panel for now; the CEO's own role later. | 2026-12-09. |
 | D44 | **Competitions** (section 26): editors make them in the admin panel from bank topics or reserved questions; strict (one attempt, the server's clock, answers hidden until the end); open to free accounts; prizes only as a line of text for now. | 2026-11-14. |
 | D43 | **The question bank** (section 22.8): every answer to a bank question is kept (`question_answers`) for solved counts and analytics; practice sets as a timed rush or at one's own pace with each question checked; analytics and the bank open to every student with a phone, no paid tier. | 2026-11-13. |
 | D42 | **Vocabulary, social** (section 11.4–11.6): word games (Pairs, Unscramble, Fill the gap) whose results are kept on the server and shown to teachers; a monthly **leaderboard** of everyone (names shortened) for all students, and of their own groups for enrolled students only; **students make decks**, private or shared with everyone, moderated by teachers and by students' reports. | 2026-11-11. |
@@ -2109,3 +2110,100 @@ Students: `GET /v1/me/support`, `POST /v1/me/support/requests`, `POST …/reques
 …/requests/{id}/missed`. Admins: `/v1/admin/support/teachers` (list, add, one, change, remove, `…/{id}/hours`),
 `/v1/admin/support/candidates`, `/v1/admin/support/topics` (list, add, change), `/v1/admin/support/lessons`, `POST
 /v1/admin/support/sessions/{id}/cancel`. Notifications of kind `support`.
+
+## 37. Teachers' SAT results (built, for the admin panel; D55)
+
+The CEO's statistics of the teachers' results: their students' SAT scores. Teachers post the students' score reports in
+the Telegram group "Results Of SAT Makon"; a bot collects them, finds the student in HolliHop and credits each subject
+to the teacher who taught it. The group's history before the bot is imported once.
+
+### 37.1 What counts
+- **Every result is kept**, whatever it scores: one row a sitting of a student (`sat_results`).
+- A subject **counts for its teacher** at **Math 770** and **Reading and Writing 700** (`sat_settings`, 200 to 800 in
+  tens; a super admin changes them and the statistics follow at once).
+- **One teacher per subject**, from HolliHop (37.4), never from who posted. A student taught both subjects by one
+  teacher counts twice for them.
+- A student's **best** score in a subject counts, once (in the period asked for).
+- Only **our** students: in a HolliHop group before the test. One who joined after it, or isn't in HolliHop at all, is
+  `not_ours` and never counts.
+- The **branch** is the office of the group that taught the subject.
+
+### 37.2 The certificate
+College Board offers no way to check a report, so a valid one is an **unchanged College Board download whose numbers
+agree**. The PDF is read for the name, the test date, the total, the two sections, their printed ranges and the 10-digit
+**record locator**; its producer, creator and title say whether it is College Board's own file (`validity`):
+- `original`: College Board's own file, numbers consistent. The only kind the bot counts.
+- `resaved`: the numbers agree but the file was saved again (printed from a phone, exported): may have been changed.
+  The bot sets it aside; from the history it counts like a picture.
+- `inconsistent`: **edited**: text drawn over the report's own, a total that isn't the sum, a score outside its
+  printed range or not an SAT score, no locator, a test date before the digital SAT or still to come, a file older
+  than its test. Always set aside, with what is wrong.
+- `picture`: a photo or screenshot from the history, read by a person.
+
+The same sitting sent twice is one result: the same locator, else the same date and scores with an alike name (or the
+same sender when a name is missing). A better copy (a PDF after a picture) replaces the file; every message it came in
+is kept (`sat_posts`, with a link to it in Telegram).
+
+### 37.3 Names
+College Board prints the name the student typed, in Latin letters; HolliHop has the office's spelling, often in
+capitals, sometimes surname first or in Cyrillic. Names are compared as sets of words, in any order, each word folded to
+one spelling first: Cyrillic written in Latin letters, apostrophes and accents dropped, the ways of writing one sound
+made one (x, kh, h; q, k; ya, ia; -yev, -ev), doubled letters counted once; initials and patronymics left out, and a
+name written as one word in one place and two in the other tried both ways. A name is **matched** without a person at 0.9 alike with every word at least 0.8, and
+no rival within 0.05 among the students who studied before the test (the sender's own student wins among rivals).
+Otherwise it waits for a person (`review`) with up to six students offered (0.8 alike and up), or is not ours (nobody
+alike, or the one alike joined after the test). A student a person chooses is **remembered for the name**
+(`sat_name_links`): the same name later goes to them.
+
+### 37.4 Who taught it
+A group has one teacher at a time; the teacher can change, and another teacher sometimes covers a lesson. HolliHop
+keeps this as schedule items with dates and a teacher. The teacher of a subject is the one who taught the student's
+**latest group of that subject most in its last 60 days** before the test (or before the student left the group). The
+subject comes from the group's discipline, else its name (MATH, ENG, READING…). A group whose items name no teacher puts
+the result in `review` ("HolliHop names no teacher"). HolliHop keeping one teacher twice is corrected by a super admin
+(`sat_teacher_merges`: the first counts as the second).
+
+### 37.5 The bot (`makonbook results-bot`)
+A Telegram bot in the results group (privacy off, an admin), long polling:
+- every **PDF**, from anyone, is downloaded (20 MB at most) and taken in (37.2 to 37.4);
+- it answers only when a file isn't counted: unreadable, not College Board's original report (and why), not ours
+  (joined after the test, or no such student in HolliHop), or kept for the office to check; a counted one gets a 🏆
+  reaction, one below the thresholds 👍;
+- a **picture** gets one reply asking for the PDF (once an album, once an hour a sender);
+- topics in `TELEGRAM_RESULTS_SKIP_TOPICS` (the DTM topic) are left alone; in a private chat it says where it works.
+
+### 37.6 The history (`makonbook results import <folder>`)
+The group's export, read once: `manifest.json` and `files/` (each file with its message: topic, sender, caption, time;
+for a picture, what a person read off it: name, date, scores, locator; and any problem seen). Never committed (students'
+names and scores). Everything is checked before anything is stored; running it again changes nothing. PDFs go first,
+then named pictures, then **pictures with no name**: each account's teacher is worked out from its other results (the
+teacher credited in most of them, at least three and 70 %; `sat_senders`, a super admin can set one) and a nameless
+picture is credited to the sender's teacher (`match: sender`); from an account with none, it waits for a person.
+
+### 37.7 The statistics
+The admin panel's SAT results → Statistics, for every admin (a branch admin sees the teachers credited in their
+branches): a school year, all time or any days, and a branch; the students counted, Math and Reading and Writing at
+their thresholds, the perfect 800s and the teachers credited; the **teachers ranked** by students counted (Math and
+Reading and Writing as one bar, the best and the 800s, each sitting's count); the counts **by sitting** and **by
+branch**; how the scores spread above each threshold; and the best totals. Each chart has a table beside it. A teacher's
+page: their figures, by sitting, score and group, and each student's result. Photos of the teachers come later (the API
+already serves `photo_url`).
+
+### 37.8 Checking results
+SAT results → Certificates: every result, by status (to check, counted, not ours, set aside), newest sitting first,
+with the name, scores, file and the teachers credited. A certificate's page shows the file (a PDF drawn by pdf.js in the
+page, a picture as it is) beside what was read, the problems found, the student and the students offered (whether each
+studied before the test and with whom), the credits, the status and the messages it came in. A person can **choose the
+student** (the teachers are worked out again and the name remembered), **credit a subject** to any teacher or take the
+credit away (a credit set by hand stays), and **count**, set aside (with why), mark not ours or send back to check.
+Results settings (super admins): the thresholds, **Match again** (the results to check and the ones not ours, with
+HolliHop read afresh; a person's choices stay), teachers counted as one, and each account's teacher.
+
+### 37.9 The API and data
+Migration 00067: `sat_settings`, `sat_files` (each file once, by its SHA-256), `sat_results`, `sat_credits` (one per
+subject), `sat_posts`, `sat_name_links`, `sat_teacher_merges`, `sat_senders`. Admins: `GET /v1/admin/sat/stats`,
+`/teachers/{id}`, `/teachers?q=`, `/photos/{id}`, `/results` (status, q, page), `/results/{id}` and its `/file`, `PUT
+/results/{id}/student`, `/credits/{subject}`, `/status`, `GET /students?q=&date=`, `/settings`; super admins `PUT
+/settings/thresholds`, `PUT`/`DELETE /merges/{id}`, `PUT /senders/{id}`, `POST /rematch` (all under `/v1/admin/sat`).
+Commands: `results-bot`, `results import <folder>`, `results rematch`. Settings: `TELEGRAM_RESULTS_TOKEN`,
+`TELEGRAM_RESULTS_CHAT_ID`, `TELEGRAM_RESULTS_SKIP_TOPICS` (deploy/DEPLOY.md).
