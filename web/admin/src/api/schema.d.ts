@@ -5585,6 +5585,51 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/admin/sat/portraits": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The teachers' portraits
+         * @description Spec 37.10. The teachers working now and those with counted results,
+         *     each with the office's portrait and their own photo. Super admins.
+         */
+        get: operations["adminSatPortraits"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/sat/portraits/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set a teacher's portrait
+         * @description Spec 37.10. The picture is the raw body (JPEG, PNG or WebP, at most
+         *     512 KB and 4096 pixels a side); its bytes decide what it is. A
+         *     teacher merged into another gives it to that one. The old portrait
+         *     is deleted; the new one has a new URL.
+         */
+        put: operations["adminSatSetPortrait"];
+        post?: never;
+        /** Remove a teacher's portrait */
+        delete: operations["adminSatRemovePortrait"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/admin/sat/photos/{id}": {
         parameters: {
             query?: never;
@@ -5592,7 +5637,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** A teacher's photo */
+        /** A teacher's portrait or photo */
         get: operations["adminSatPhoto"];
         put?: never;
         post?: never;
@@ -9629,17 +9674,7 @@ export interface components {
         };
         SatOverview: {
             thresholds: components["schemas"]["SatThresholds"];
-            totals: {
-                /** @description Sittings with a subject counted */
-                results: number;
-                /** @description Students with a subject counted */
-                students: number;
-                math: number;
-                english: number;
-                teachers: number;
-                /** @description 800s in either subject */
-                perfect: number;
-            };
+            totals: components["schemas"]["SatTotals"];
             teachers: components["schemas"]["SatTeacherRow"][];
             sittings: components["schemas"]["SatSitting"][];
             branches: {
@@ -9648,6 +9683,8 @@ export interface components {
                 name: string;
                 math: number;
                 english: number;
+                /** @description Math and English counted in the comparison period (null without one) */
+                before: number | null;
             }[];
             scores: components["schemas"]["SatScores"];
             /** @description The best results, highest total first */
@@ -9673,11 +9710,88 @@ export interface components {
             statuses: {
                 [key: string]: number;
             };
+            bands: components["schemas"]["SatBands"];
+            /**
+             * @description The same days a year earlier, when the period has both ends at
+             *     most a year apart; else null.
+             */
+            compare: null | {
+                /** Format: date */
+                from: string;
+                /** Format: date */
+                to: string;
+                totals: components["schemas"]["SatTotals"];
+                bands: components["schemas"]["SatBands"];
+            };
+            /** @description Each calendar year's figures, oldest first (the branch chosen, any dates) */
+            years: {
+                year: number;
+                /** @description Students with a result of ours */
+                students: number;
+                /** @description Math counted (at or above the threshold) */
+                math: number;
+                english: number;
+                perfect: number;
+                /** @description Students whose best total is 1500 or more */
+                top: number;
+                /** @description The average of the students' best totals */
+                average: number;
+            }[];
+        };
+        SatTotals: {
+            /** @description Sittings with a subject counted */
+            results: number;
+            /** @description Students with a subject counted */
+            students: number;
+            math: number;
+            english: number;
+            teachers: number;
+            /** @description 800s in either subject */
+            perfect: number;
+        };
+        /**
+         * @description Every student with a result of ours in the period (thresholds or
+         *     not), by their best total, and by their best score in each section
+         *     their teacher was credited for. Highest band first.
+         */
+        SatBands: {
+            students: number;
+            /** @description The average of their best totals */
+            average: number;
+            /** @description 1500-1600, 1400-1490 and so on down to 1000-1090, then 400-990 */
+            total: components["schemas"]["SatBand"][];
+            /** @description 800, 750-790, 700-740, 650-690, 600-640, then 200-590 */
+            math: components["schemas"]["SatBand"][];
+            english: components["schemas"]["SatBand"][];
+        };
+        SatBand: {
+            from: number;
+            to: number;
+            count: number;
+        };
+        SatPortrait: {
+            /**
+             * Format: int32
+             * @description HolliHop's teacher id
+             */
+            id: number;
+            name: string;
+            employed: boolean;
+            /** @description Has counted results */
+            credited: boolean;
+            /** @description The office's portrait */
+            portrait_url: string | null;
+            /** @description The teacher's own account photo */
+            photo_url: string | null;
+        };
+        SatPortraits: {
+            teachers: components["schemas"]["SatPortrait"][];
         };
         SatTeacherRow: {
             /** Format: int32 */
             id: number;
             name: string;
+            /** @description The office's portrait (spec 37.10), else the teacher's own photo */
             photo_url: string | null;
             /** @description In the school's teachers now */
             employed: boolean;
@@ -9692,6 +9806,8 @@ export interface components {
             last: string;
             /** @description Counted per sitting */
             trend: number[];
+            /** @description Total in the comparison period (the statistics page when it compares; else null) */
+            before: number | null;
         };
         SatSitting: {
             /** Format: date */
@@ -20270,6 +20386,109 @@ export interface operations {
             };
             401: components["responses"]["Error"];
             503: components["responses"]["Error"];
+        };
+    };
+    adminSatPortraits: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The teachers */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SatPortraits"];
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+        };
+    };
+    adminSatSetPortrait: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Any value. Proves the request comes from the admin panel's own page. */
+                "X-MakonBook-Admin": components["parameters"]["AdminCSRF"];
+            };
+            path: {
+                /** @description HolliHop's teacher id */
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "image/jpeg": string;
+                "image/png": string;
+                "image/webp": string;
+            };
+        };
+        responses: {
+            /** @description The teachers, as GET answers */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SatPortraits"];
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            /** @description `photo_too_large`: over 512 KB */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description `invalid_photo`: not a JPEG, PNG or WebP image that decodes, or over 4096 pixels a side */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    adminSatRemovePortrait: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Any value. Proves the request comes from the admin panel's own page. */
+                "X-MakonBook-Admin": components["parameters"]["AdminCSRF"];
+            };
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The teachers, as GET answers */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SatPortraits"];
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
         };
     };
     adminSatPhoto: {

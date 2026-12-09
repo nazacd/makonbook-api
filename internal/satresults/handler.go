@@ -3,6 +3,7 @@ package satresults
 import (
 	"context"
 	"errors"
+	"io"
 	"log/slog"
 	"mime"
 	"net/http"
@@ -20,6 +21,10 @@ const (
 	CodeInvalid = "invalid_sat_results"
 	// CodeLoading: HolliHop is still being read; ask again in a moment.
 	CodeLoading = "hollihop_loading"
+	// A portrait that is too large, or isn't an image we keep (the same
+	// codes as a profile photo's).
+	CodePortraitTooLarge = "photo_too_large"
+	CodeInvalidPortrait  = "invalid_photo"
 )
 
 // bookWait is how long a request waits for HolliHop to be read before it is
@@ -62,6 +67,10 @@ func (h *Handler) RegisterAdmin(mux *http.ServeMux, require, super func(http.Han
 	mux.HandleFunc("DELETE /v1/admin/sat/merges/{id}", superAdmin(h.unmerge))
 	mux.HandleFunc("PUT /v1/admin/sat/senders/{id}", superAdmin(h.setSender))
 	mux.HandleFunc("POST /v1/admin/sat/rematch", superAdmin(h.rematch))
+	// Portraits don't need HolliHop.
+	mux.HandleFunc("GET /v1/admin/sat/portraits", super(h.portraits))
+	mux.HandleFunc("PUT /v1/admin/sat/portraits/{id}", super(h.setPortrait))
+	mux.HandleFunc("DELETE /v1/admin/sat/portraits/{id}", super(h.removePortrait))
 }
 
 func (h *Handler) fail(w http.ResponseWriter, r *http.Request, what string, err error) {
@@ -161,6 +170,52 @@ func (h *Handler) photo(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "private, max-age=86400")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	_, _ = w.Write(p.Data)
+}
+
+func (h *Handler) portraits(w http.ResponseWriter, r *http.Request) {
+	out, err := h.svc.Portraits(r.Context())
+	h.reply(w, r, "sat portraits", map[string]any{"teachers": out}, err)
+}
+
+// setPortrait takes the portrait as the raw body (JPEG, PNG or WebP, at most
+// 512 KB); its bytes decide what it is.
+func (h *Handler) setPortrait(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r, 32)
+	if !ok {
+		return
+	}
+	data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxPortraitBytes+1))
+	var tooLarge *http.MaxBytesError
+	if errors.As(err, &tooLarge) || len(data) > maxPortraitBytes {
+		httpx.WriteError(w, r, http.StatusRequestEntityTooLarge, CodePortraitTooLarge, ErrPortraitTooLarge.Error())
+		return
+	}
+	if err != nil {
+		httpx.WriteError(w, r, http.StatusBadRequest, httpx.CodeBadRequest, "couldn't read the portrait")
+		return
+	}
+	_, err = h.svc.SetPortrait(r.Context(), int32(id), data) //nolint:gosec // parsed as 32 bits
+	if errors.Is(err, ErrInvalidPortrait) {
+		httpx.WriteError(w, r, http.StatusUnprocessableEntity, CodeInvalidPortrait, err.Error())
+		return
+	}
+	if err != nil {
+		h.fail(w, r, "sat portrait", err)
+		return
+	}
+	h.portraits(w, r)
+}
+
+func (h *Handler) removePortrait(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r, 32)
+	if !ok {
+		return
+	}
+	if err := h.svc.RemovePortrait(r.Context(), int32(id)); err != nil { //nolint:gosec // parsed as 32 bits
+		h.fail(w, r, "sat portrait", err)
+		return
+	}
+	h.portraits(w, r)
 }
 
 func (h *Handler) results(w http.ResponseWriter, r *http.Request) {

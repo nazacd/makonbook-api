@@ -1414,6 +1414,45 @@ export function useSatSetSender() {
   );
 }
 
+export type SatPortrait = Schemas["SatPortrait"];
+
+/** The teachers' portraits (spec 37.10), for super admins. */
+export function useSatPortraits() {
+  return useQuery({
+    queryKey: ["sat", "portraits"],
+    queryFn: () => call(api.GET("/v1/admin/sat/portraits")),
+  });
+}
+
+function useSatPortraitChange<V>(fn: (v: V) => Promise<{ teachers: SatPortrait[] }>) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: fn,
+    onSuccess: (d) => {
+      qc.setQueryData(["sat", "portraits"], d);
+      void qc.invalidateQueries({ predicate: (q) => q.queryKey[0] === "sat" && q.queryKey[1] !== "portraits" });
+    },
+  });
+}
+
+/** Sets a teacher's portrait: the picture is sent as it is (a JPEG the page made). */
+export function useSatSetPortrait() {
+  return useSatPortraitChange(({ id, image }: { id: number; image: Blob }) =>
+    call(
+      api.PUT("/v1/admin/sat/portraits/{id}", {
+        params: { header: CSRF, path: { id } },
+        body: image as unknown as string,
+        bodySerializer: (b: unknown) => b as BodyInit,
+        headers: { "Content-Type": image.type || "image/jpeg" },
+      }),
+    ),
+  );
+}
+
+export function useSatRemovePortrait() {
+  return useSatPortraitChange((id: number) => call(api.DELETE("/v1/admin/sat/portraits/{id}", { params: { header: CSRF, path: { id } } })));
+}
+
 export function useSatRematch() {
   const qc = useQueryClient();
   return useMutation({

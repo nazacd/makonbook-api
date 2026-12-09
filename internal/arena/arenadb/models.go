@@ -1254,6 +1254,7 @@ type Teacher struct {
 	ActivatedAt     pgtype.Timestamptz
 	FirstNameCustom pgtype.Text
 	LastNameCustom  pgtype.Text
+	PortraitID      pgtype.Text
 }
 
 type TelegramLink struct {

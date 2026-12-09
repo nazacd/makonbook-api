@@ -1,19 +1,23 @@
-import { BarChart3 } from 'lucide-react';
 import { useState } from 'react';
 import { Link } from 'react-router';
 
-import { useMe, useSatStats, type SatBucket, type SatOverview, type SatSitting, type SatSubject, type SatTeacherRow } from '../api/hooks';
-import { Empty, ErrorNotice, Loading, Notice, PageIcon } from '../components/ui';
-import { shortDate } from '../lib/dates';
-import { ChartCard, Columns, Legend, Spark, StackBar, type Column } from './charts';
-import { Avatar, month, PeriodBar, periodPhrase, plural, sittingName, SUBJECT, usePeriod } from './common';
+import { useMe, useSatStats, type SatBucket, type SatOverview, type SatPeriod, type SatSitting, type SatSubject, type SatTeacherRow } from '../api/hooks';
+import { Empty, ErrorNotice, Loading, Notice } from '../components/ui';
+import { schoolToday, shortDate } from '../lib/dates';
+import laurel from './art/laurel.webp';
+import placeholder from './art/placeholder.jpg';
+import stage from './art/stage.webp';
+import { ChartCard, Columns, fill, Legend, StackBar, useTip, type Column } from './charts';
+import { comparePhrase, dayMonth, month, PeriodBar, periodPhrase, periodTitle, plural, sittingName, SUBJECT, SUBJECT_SHORT, thisYear, usePeriod } from './common';
 
-// The statistics (spec 37.7): the teachers' students' SAT results. Each
-// student's best score in a subject counts for the teacher who taught them
-// that subject, when it reaches the threshold. For the CEO first: the
-// figures, the teachers ranked, then when and where.
+// The statistics (spec 37.7), for the CEO first: on a phone as much as a
+// laptop, in plain words and pictures. The year so far against the same
+// days a year earlier, the teachers on a podium with their portraits (spec
+// 37.10), how high the students scored, year by year, then where and when,
+// and the best results. The header and the podium stay dark in both themes,
+// like the portraits' studio.
 
-const FIRST = 12;
+const LIST = 12; // teachers after the podium shown at first
 
 export function SatStatsPage() {
   const [period, setPeriod, search] = usePeriod();
@@ -21,26 +25,8 @@ export function SatStatsPage() {
   const me = useMe().data;
   const d = stats.data;
   return (
-    <div className="stack">
-      <div className="page-head">
-        <div>
-          <h1>
-            <PageIcon icon={BarChart3} />
-            SAT results
-          </h1>
-          <p className="muted">
-            Students’ best SAT scores, each counted for the teacher who taught the subject:{' '}
-            {d ? (
-              <>
-                Math from {d.thresholds.math}, Reading and Writing from {d.thresholds.english}.
-              </>
-            ) : (
-              'Math and Reading and Writing, each from its threshold.'
-            )}
-          </p>
-        </div>
-      </div>
-      <PeriodBar period={period} onChange={setPeriod} offices={d?.offices ?? []} />
+    <div className="stack sat-page">
+      <Hero period={period} d={d} onChange={setPeriod} />
       {stats.isPending ? (
         <Loading />
       ) : stats.isError ? (
@@ -53,16 +39,16 @@ export function SatStatsPage() {
               <Link to="/results/certificates?status=review">Check {d!.review === 1 ? 'it' : 'them'}</Link>
             </Notice>
           )}
-          {d!.totals.results === 0 ? (
+          {d!.bands.students === 0 && d!.totals.results === 0 ? (
             <div className="card">
               <Empty>
-                No results counted {periodPhrase(period)}
+                No results {periodPhrase(period)}
                 {period.office ? ' in this branch' : ''}.
                 {me?.super && d!.statuses.counted === 0 && ' Once the history is imported and the bot collects new ones, they show here.'}
               </Empty>
             </div>
           ) : (
-            <Overview d={d!} search={search} />
+            <Overview d={d!} search={search} period={period} />
           )}
         </div>
       )}
@@ -70,62 +56,181 @@ export function SatStatsPage() {
   );
 }
 
-function Overview({ d, search }: { d: SatOverview; search: string }) {
+// ---- The header: the period, its four figures and last year's ----
+
+function Hero({ period, d, onChange }: { period: SatPeriod; d: SatOverview | undefined; onChange: (next: Partial<SatPeriod>) => void }) {
+  const office = d?.offices.find((o) => o.id === period.office);
+  const title = periodTitle(period);
   return (
-    <>
-      <div className="sat-kpis">
-        <Kpi hero value={d.totals.students} label="Students counted" note={`${plural(d.totals.results, 'sitting')}, best score each`} />
-        <Kpi value={d.totals.math} label={`Math ${d.thresholds.math}+`} swatch="math" />
-        <Kpi value={d.totals.english} label={`Reading and Writing ${d.thresholds.english}+`} swatch="english" />
-        <Kpi value={d.totals.perfect} label="Perfect 800s" />
-        <Kpi value={d.totals.teachers} label="Teachers credited" />
+    <section className="sat-hero" style={{ backgroundImage: `url(${laurel})` }}>
+      <div className="sat-hero-text">
+        <p className="sat-eyebrow">SATMAKON students’ SAT results{office ? `, ${branch(office.name)}` : ''}</p>
+        <h1>{title === 'All time' ? 'All time' : /^\d{4}$/.test(title) && period.to === thisYear().to ? `${title} so far` : title}</h1>
+        <p className="sat-hero-sub">{heroSub(period, d)}</p>
       </div>
-      <Teachers rows={d.teachers} sittings={d.sittings} search={search} />
-      <div className="sat-pair">
-        <Sittings sittings={d.sittings} />
-        <Branches rows={d.branches} />
-      </div>
-      <div className="sat-pair">
-        <Scores subject="math" buckets={d.scores.math} />
-        <Scores subject="english" buckets={d.scores.english} />
-      </div>
-      <Top rows={d.top} />
-    </>
+      <PeriodBar dark period={period} onChange={onChange} offices={d?.offices ?? []} years={d?.years.map((y) => y.year) ?? []} />
+      {d && (d.bands.students > 0 || d.totals.results > 0) && <Headline d={d} />}
+    </section>
   );
 }
 
-export function Kpi({ value, label, note, hero, swatch }: { value: number | string; label: string; note?: string; hero?: boolean; swatch?: SatSubject }) {
+function heroSub(p: SatPeriod, d: SatOverview | undefined): string {
+  const c = d?.compare;
+  const vs = c ? `, compared with ${comparePhrase(c)}` : '';
+  if (!p.from && !p.to) {
+    const first = d?.years[0]?.year;
+    return first ? `Every result since ${first}.` : 'Every result.';
+  }
+  const y = p.from.slice(0, 4);
+  if (p.from === `${y}-01-01` && p.to === `${y}-12-31`) return `The whole year${vs}.`;
+  if (p.from === `${y}-01-01` && p.to === schoolToday()) return `1 January to ${dayMonth(p.to)}${vs}.`;
+  return `${periodPhrase(p).replace(/^\w/, (x) => x.toUpperCase())}${vs}.`;
+}
+
+function Headline({ d }: { d: SatOverview }) {
+  const c = d.compare;
+  const of = c ? comparePhrase(c) : '';
   return (
-    <div className={`sat-kpi${hero ? ' hero' : ''}`}>
-      <span className="sat-kpi-label">
-        {swatch && <i style={{ background: `var(--sat-${swatch})` }} aria-hidden />}
-        {label}
-      </span>
-      <b>{typeof value === 'number' ? value.toLocaleString('en-GB') : value}</b>
-      {note && <span className="small muted">{note}</span>}
+    <div className="sat-headline">
+      <Figure value={d.bands.students} label="students got their SAT scores" before={c?.bands.students} of={of} />
+      <Figure value={d.bands.total[0]?.count ?? 0} label="scored 1500 or more" before={c?.bands.total[0]?.count} of={of} />
+      <Figure value={d.bands.average} label="average total score" before={c?.bands.average} of={of} />
+      <Figure value={d.totals.perfect} label="perfect 800s" before={c?.totals.perfect} of={of} />
     </div>
   );
 }
 
-/** The sittings as columns: the month, and the year under its first sitting. */
-export function sittingColumns(sittings: SatSitting[]): Column[] {
-  return sittings.map((s, i) => {
-    const year = s.date.slice(0, 4);
-    const first = sittings[i - 1]?.date.slice(0, 4) !== year;
-    return { key: s.date, tick: [month(s.date), first ? year : undefined], title: sittingName(s.date), values: { math: s.math, english: s.english } };
-  });
+function Figure({ value, label, before, of }: { value: number; label: string; before?: number; of: string }) {
+  return (
+    <div className="sat-figure">
+      <b className="tabular">{value.toLocaleString('en-GB')}</b>
+      <span className="sat-figure-label">{label}</span>
+      {before !== undefined && (
+        <span className="sat-figure-then">
+          <Change now={value} before={before} of={of} />
+          <span>
+            {before.toLocaleString('en-GB')} in {of}
+          </span>
+        </span>
+      )}
+    </div>
+  );
 }
 
-function Teachers({ rows, sittings, search }: { rows: SatTeacherRow[]; sittings: SatSitting[]; search: string }) {
-  const [all, setAll] = useState(false);
-  const shown = all ? rows : rows.slice(0, FIRST);
-  const max = Math.max(1, ...rows.map((t) => t.total));
-  const dates = sittings.map((s) => sittingName(s.date));
+/** Up, down or the same against the comparison, as an arrow, a figure and words for screen readers. */
+export function Change({ now, before, of }: { now: number; before: number | null | undefined; of: string }) {
+  if (before === null || before === undefined) return null;
+  const diff = now - before;
+  const way = diff > 0 ? 'up' : diff < 0 ? 'down' : 'same';
+  const words = diff === 0 ? `the same as in ${of} (${before})` : `${way} ${Math.abs(diff)} from ${before} in ${of}`;
+  return (
+    <span className={`sat-change ${way}`} title={words}>
+      <span aria-hidden>
+        {diff > 0 ? '▲' : diff < 0 ? '▼' : '='} {diff === 0 ? 'same' : Math.abs(diff).toLocaleString('en-GB')}
+      </span>
+      <span className="visually-hidden">{words}</span>
+    </span>
+  );
+}
+
+// ---- The page ----
+
+function Overview({ d, search, period }: { d: SatOverview; search: string; period: SatPeriod }) {
+  const of = d.compare ? comparePhrase(d.compare) : '';
   const href = (id: number) => `/results/teachers/${id}${search ? `?${search}` : ''}`;
   return (
+    <>
+      {d.teachers.length > 0 && (
+        <>
+          <Podium rows={d.teachers.slice(0, 3)} th={d.thresholds} of={of} href={href} />
+          {d.teachers.length > 3 && <Ranks rows={d.teachers} of={of} href={href} />}
+        </>
+      )}
+      <BandsCard d={d} period={period} />
+      {d.years.length > 0 && <Years years={d.years} />}
+      <div className="sat-pair">
+        <Branches rows={d.branches} of={of} />
+        <Sittings sittings={d.sittings} />
+      </div>
+      <Best rows={d.top} />
+      <section className="stack" style={{ gap: 12 }}>
+        <div>
+          <h2>Every top score</h2>
+          <p className="small muted">
+            The scores the teachers are ranked by: Math from {d.thresholds.math}, Reading and Writing from {d.thresholds.english}.
+          </p>
+        </div>
+        <div className="sat-pair">
+          <Scores subject="math" buckets={d.scores.math} />
+          <Scores subject="english" buckets={d.scores.english} />
+        </div>
+      </section>
+    </>
+  );
+}
+
+/** A teacher's portrait (the office's, else their own photo), or the studio's silhouette. */
+function Portrait({ t }: { t: SatTeacherRow }) {
+  return <img className="sat-portrait" src={t.photo_url ?? placeholder} alt="" loading="lazy" decoding="async" />;
+}
+
+/** "Dilbek Nematullayev" for a name typed all in capitals (or all in small letters). */
+export const properName = (name: string) =>
+  name === name.toUpperCase() || name === name.toLowerCase() ? name.toLowerCase().replace(/(^|[\s'-])\p{L}/gu, (x) => x.toUpperCase()) : name;
+
+/** "Novza" for HolliHop's "NOVZA"; short names ("AP") stay as they are. */
+export const branch = (name: string) => (name.length <= 3 ? name : properName(name));
+
+const split = (t: { math: number; english: number }) =>
+  [t.math > 0 && `${t.math} Math`, t.english > 0 && `${t.english} ${SUBJECT_SHORT.english}`].filter(Boolean).join(', ');
+
+function Podium({ rows, th, of, href }: { rows: SatTeacherRow[]; th: SatOverview['thresholds']; of: string; href: (id: number) => string }) {
+  // Second, first, third: the winner in the middle.
+  const order = rows.length === 3 ? [1, 0, 2] : rows.length === 2 ? [1, 0] : [0];
+  return (
+    <section className="sat-stage" style={{ backgroundImage: `url(${stage})` }} aria-labelledby="sat-podium">
+      <div className="sat-stage-head">
+        <h2 id="sat-podium">The top teachers</h2>
+        <p>
+          Ranked by their students’ top scores: Math {th.math} or more, Reading and Writing {th.english} or more, each student once a subject.
+        </p>
+      </div>
+      <ol className={`sat-podium n${rows.length}`}>
+        {order.map((i) => {
+          const t = rows[i]!;
+          return (
+            <li key={t.id} className={`sat-place p${i + 1}`}>
+              <Link to={href(t.id)} className="sat-place-card">
+                <span className="sat-place-frame">
+                  <Portrait t={t} />
+                  <span className="sat-medal" aria-label={`Place ${i + 1}`}>
+                    {i + 1}
+                  </span>
+                </span>
+                <b className="sat-place-name">{t.name}</b>
+                <span className="sat-place-count">
+                  <b className="tabular">{t.total}</b> top {t.total === 1 ? 'score' : 'scores'}
+                </span>
+                <span className="sat-place-split">{split(t)}</span>
+                {t.before !== null && <Change now={t.total} before={t.before} of={of} />}
+              </Link>
+            </li>
+          );
+        })}
+      </ol>
+    </section>
+  );
+}
+
+function Ranks({ rows, of, href }: { rows: SatTeacherRow[]; of: string; href: (id: number) => string }) {
+  const [all, setAll] = useState(false);
+  const rest = rows.slice(3);
+  const shown = all ? rest : rest.slice(0, LIST);
+  const max = Math.max(1, ...rows.map((t) => t.total));
+  return (
     <ChartCard
-      title="Teachers"
-      sub="Ranked by students counted. A student taught both subjects by one teacher counts twice."
+      title="Everyone else on the board"
+      sub="Top scores of each teacher’s students. A student taught both subjects by one teacher counts twice. The table has every teacher."
       legend={<Legend />}
       table={
         <table>
@@ -136,7 +241,8 @@ function Teachers({ rows, sittings, search }: { rows: SatTeacherRow[]; sittings:
               <th>Branches</th>
               <th className="num">Math</th>
               <th className="num">R&amp;W</th>
-              <th className="num">Counted</th>
+              <th className="num">Top scores</th>
+              {rows[0]?.before !== null && <th className="num">Before</th>}
               <th className="num">Best</th>
               <th className="num">Average</th>
               <th className="num">800s</th>
@@ -150,12 +256,13 @@ function Teachers({ rows, sittings, search }: { rows: SatTeacherRow[]; sittings:
                 <td>
                   <Link to={href(t.id)}>{t.name}</Link>
                 </td>
-                <td className="small">{t.offices.join(', ')}</td>
+                <td className="small">{t.offices.map(branch).join(', ')}</td>
                 <td className="num">{t.math}</td>
                 <td className="num">{t.english}</td>
                 <td className="num">
                   <b>{t.total}</b>
                 </td>
+                {t.before !== null && <td className="num">{t.before}</td>}
                 <td className="num">{t.best}</td>
                 <td className="num">{t.average.toFixed(1)}</td>
                 <td className="num">{t.perfect}</td>
@@ -165,49 +272,267 @@ function Teachers({ rows, sittings, search }: { rows: SatTeacherRow[]; sittings:
           </tbody>
         </table>
       }>
-      <div className="sat-board" role="list">
-        <div className="sat-board-head" aria-hidden>
-          <span />
-          <span>Teacher</span>
-          <span>Students counted</span>
-          <span className="num">Best</span>
-          <span className="num">800s</span>
-          <span>By sitting</span>
-        </div>
-        {shown.map((t, i) => (
-          <Link key={t.id} to={href(t.id)} className="sat-board-row" role="listitem">
-            <span className="sat-rank tabular">{i + 1}</span>
-            <span className="sat-who">
-              <Avatar name={t.name} photo={t.photo_url} />
+      <ol className="sat-ranks">
+        {shown.map((t, k) => (
+          <li key={t.id}>
+            <Link to={href(t.id)} className="sat-rank-row">
+              <span className="sat-rank tabular">{k + 4}</span>
+              <Portrait t={t} />
               <span className="sat-who-text">
                 <b>{t.name}</b>
                 <span className="small muted">
-                  {t.offices.join(', ')}
+                  {t.offices.map(branch).join(', ')}
                   {!t.employed && <span className="chip plain sat-left">Left</span>}
                 </span>
               </span>
-            </span>
-            <StackBar values={{ math: t.math, english: t.english }} max={max} title={t.name} />
-            <span className="num tabular">{t.best}</span>
-            <span className="num tabular">{t.perfect || <span className="faint">0</span>}</span>
-            <Spark values={t.trend} dates={dates} />
-          </Link>
+              <StackBar values={{ math: t.math, english: t.english }} max={max} title={t.name} />
+              <span className="sat-rank-change">{t.before !== null && <Change now={t.total} before={t.before} of={of} />}</span>
+            </Link>
+          </li>
         ))}
-      </div>
-      {rows.length > FIRST && (
+      </ol>
+      {rest.length > LIST && (
         <button type="button" className="btn secondary small sat-more" onClick={() => setAll(!all)}>
-          {all ? `Show the first ${FIRST}` : `Show all ${rows.length} teachers`}
+          {all ? 'Show fewer' : `Show all ${rows.length} teachers`}
         </button>
       )}
     </ChartCard>
   );
 }
 
+// ---- How high the students scored ----
+
+type Which = 'total' | SatSubject;
+const WHICH: Record<Which, string> = { total: 'Total', math: 'Math', english: 'Reading and Writing' };
+const bandColor = (w: Which) => (w === 'total' ? 'var(--sat-total)' : fill(w));
+
+function bandName(b: { from: number; to: number }, w: Which): string {
+  if (b.from === b.to) return String(b.from);
+  if (b.from === (w === 'total' ? 400 : 200)) return `Below ${b.to + 10}`;
+  return `${b.from}–${b.to}`;
+}
+
+function BandsCard({ d, period }: { d: SatOverview; period: SatPeriod }) {
+  const [which, setWhich] = useState<Which>('total');
+  const tip = useTip();
+  const rows = d.bands[which];
+  const before = d.compare?.bands[which];
+  const of = d.compare ? comparePhrase(d.compare) : '';
+  const n = rows.reduce((s, b) => s + b.count, 0);
+  const max = Math.max(1, ...rows.map((b) => b.count), ...(before ?? []).map((b) => b.count));
+  const now = periodTitle(period);
+  const nowLabel = /^\d{4}$/.test(now) && period.to === thisYear().to ? `${now} so far` : now;
+  const sub =
+    which === 'total'
+      ? `Every student with a result of ours, by their best total out of 1600.`
+      : `Every student taught ${WHICH[which]} by us, by their best ${WHICH[which]} score out of 800.`;
+  return (
+    <ChartCard
+      title="How high our students scored"
+      sub={sub}
+      legend={
+        <div className="sat-legend">
+          <span>
+            <i style={{ background: bandColor(which) }} aria-hidden />
+            {nowLabel}
+          </span>
+          {before && (
+            <span>
+              <i className="sat-ghost-swatch" aria-hidden />
+              {of.replace(/^the s/, 'S')}
+            </span>
+          )}
+        </div>
+      }
+      table={
+        <table>
+          <thead>
+            <tr>
+              <th>{WHICH[which]}</th>
+              <th className="num">Students</th>
+              <th className="num">Share</th>
+              {before && <th className="num">{of.replace(/^the s/, 'S')}</th>}
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((b, i) => (
+              <tr key={b.from}>
+                <td>{bandName(b, which)}</td>
+                <td className="num">{b.count}</td>
+                <td className="num">{n ? `${Math.round((b.count / n) * 100)}%` : ''}</td>
+                {before && <td className="num">{before[i]?.count ?? 0}</td>}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      }>
+      <div className="seg sat-which" role="group" aria-label="Which score">
+        {(['total', 'math', 'english'] as const).map((w) => (
+          <button key={w} type="button" className={which === w ? 'on' : ''} aria-pressed={which === w} onClick={() => setWhich(w)}>
+            {WHICH[w]}
+          </button>
+        ))}
+      </div>
+      <div className="sat-chart" onPointerLeave={tip.hide}>
+        <ul className="sat-bands">
+          {rows.map((b, i) => {
+            const prev = before?.[i]?.count;
+            const share = n ? Math.round((b.count / n) * 100) : 0;
+            const lines = [
+              { key: 'now', value: String(b.count), label: `${nowLabel}, ${share}%`, color: bandColor(which) },
+              ...(prev !== undefined ? [{ key: 'then', value: String(prev), label: of, color: 'var(--text-3)' }] : []),
+            ];
+            const show = (el: Element, x: number, y: number) => tip.at(el, x, y, `${WHICH[which]} ${bandName(b, which)}`, lines);
+            return (
+              <li
+                key={b.from}
+                className="sat-band"
+                tabIndex={0}
+                aria-label={`${bandName(b, which)}: ${plural(b.count, 'student')}, ${share}%${prev !== undefined ? `; ${prev} in ${of}` : ''}`}
+                onPointerMove={(e) => show(e.currentTarget, e.clientX, e.clientY)}
+                onFocus={(e) => {
+                  const r = e.currentTarget.getBoundingClientRect();
+                  show(e.currentTarget, r.left + r.width / 2, r.top + r.height / 2);
+                }}
+                onBlur={tip.hide}>
+                <span className={`sat-band-name${i === 0 ? ' top' : ''}`}>{bandName(b, which)}</span>
+                <span className="sat-band-bars">
+                  <span className="sat-band-now">
+                    <span className="sat-band-fill" style={{ width: `${(b.count / max) * 100}%`, background: bandColor(which) }} />
+                    <b className="tabular">{b.count}</b>
+                    <span className="sat-band-share">{share}%</span>
+                  </span>
+                  {prev !== undefined && (
+                    <span className="sat-band-then" aria-hidden>
+                      <span style={{ width: `${(prev / max) * 100}%` }} />
+                    </span>
+                  )}
+                </span>
+                <span className="sat-band-change">{prev !== undefined && <Change now={b.count} before={prev} of={of} />}</span>
+              </li>
+            );
+          })}
+        </ul>
+        {tip.view}
+      </div>
+    </ChartCard>
+  );
+}
+
+// ---- Year by year ----
+
+function Years({ years }: { years: SatOverview['years'] }) {
+  const max = Math.max(1, ...years.map((y) => y.students));
+  const current = Number(schoolToday().slice(0, 4));
+  return (
+    <section className="card sat-card" aria-labelledby="sat-years">
+      <div>
+        <h2 id="sat-years">Year by year</h2>
+        <p className="small muted">Each calendar year, every student with a result of ours; in colour, those who scored 1500 or more.</p>
+      </div>
+      <div className="sat-years">
+        {[...years].reverse().map((y) => (
+          <div key={y.year} className="sat-year">
+            <span className="sat-year-name">
+              {y.year}
+              {y.year === current && <span className="small muted"> so far</span>}
+            </span>
+            <b className="tabular">{y.students.toLocaleString('en-GB')}</b>
+            <span className="small muted">students</span>
+            <span className="sat-year-bar" role="img" aria-label={`${y.students} students, ${y.top} of them 1500 or more`}>
+              <span style={{ width: `${(y.students / max) * 100}%` }}>
+                <span style={{ width: `${y.students ? (y.top / y.students) * 100 : 0}%` }} />
+              </span>
+            </span>
+            <dl className="sat-year-facts">
+              <div>
+                <dt>1500 or more</dt>
+                <dd className="tabular">{y.top}</dd>
+              </div>
+              <div>
+                <dt>Average total</dt>
+                <dd className="tabular">{y.average.toLocaleString('en-GB')}</dd>
+              </div>
+              <div>
+                <dt>Perfect 800s</dt>
+                <dd className="tabular">{y.perfect}</dd>
+              </div>
+              <div>
+                <dt>Top scores</dt>
+                <dd className="tabular">{y.math + y.english}</dd>
+              </div>
+            </dl>
+          </div>
+        ))}
+      </div>
+    </section>
+  );
+}
+
+// ---- Where and when ----
+
+function Branches({ rows, of }: { rows: SatOverview['branches']; of: string }) {
+  const max = Math.max(1, ...rows.map((b) => b.math + b.english));
+  return (
+    <ChartCard
+      title="By branch"
+      sub="Top scores by where the students studied."
+      legend={<Legend />}
+      table={
+        <table>
+          <thead>
+            <tr>
+              <th>Branch</th>
+              <th className="num">Math</th>
+              <th className="num">R&amp;W</th>
+              <th className="num">Together</th>
+              {rows[0]?.before !== null && rows.length > 0 && <th className="num">Before</th>}
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((b) => (
+              <tr key={b.id}>
+                <td>{branch(b.name)}</td>
+                <td className="num">{b.math}</td>
+                <td className="num">{b.english}</td>
+                <td className="num">{b.math + b.english}</td>
+                {b.before !== null && <td className="num">{b.before}</td>}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      }>
+      {rows.length === 0 ? (
+        <Empty>No branch named yet.</Empty>
+      ) : (
+        <div className="sat-rows">
+          {rows.map((b) => (
+            <div key={b.id} className="sat-row with-change">
+              <span className="sat-row-name">{branch(b.name)}</span>
+              <StackBar values={{ math: b.math, english: b.english }} max={max} title={branch(b.name)} />
+              <span>{b.before !== null && <Change now={b.math + b.english} before={b.before} of={of} />}</span>
+            </div>
+          ))}
+        </div>
+      )}
+    </ChartCard>
+  );
+}
+
+/** The sittings as columns: the month, and the year under its first sitting. */
+export function sittingColumns(sittings: SatSitting[]): Column[] {
+  return sittings.map((s, i) => {
+    const year = s.date.slice(0, 4);
+    const first = sittings[i - 1]?.date.slice(0, 4) !== year;
+    return { key: s.date, tick: [month(s.date), first ? year : undefined], title: sittingName(s.date), values: { math: s.math, english: s.english } };
+  });
+}
+
 function Sittings({ sittings }: { sittings: SatSitting[] }) {
   return (
     <ChartCard
-      title="By sitting"
-      sub="Scores counted at each SAT date."
+      title="By SAT date"
+      sub="Top scores at each sitting."
       legend={<Legend />}
       table={
         <table>
@@ -233,53 +558,55 @@ function Sittings({ sittings }: { sittings: SatSitting[] }) {
           </tbody>
         </table>
       }>
-      <Columns columns={sittingColumns(sittings)} label="Scores counted at each sitting, Math and Reading and Writing" />
+      <Columns columns={sittingColumns(sittings)} label="Top scores at each sitting, Math and Reading and Writing" />
     </ChartCard>
   );
 }
 
-function Branches({ rows }: { rows: SatOverview['branches'] }) {
-  const max = Math.max(1, ...rows.map((b) => b.math + b.english));
+// ---- The best results ----
+
+function Best({ rows }: { rows: SatOverview['top'] }) {
+  if (rows.length === 0) return null;
   return (
-    <ChartCard
-      title="By branch"
-      sub="Where the students studied: the branch of the group that taught them."
-      legend={<Legend />}
-      table={
-        <table>
-          <thead>
-            <tr>
-              <th>Branch</th>
-              <th className="num">Math</th>
-              <th className="num">R&amp;W</th>
-              <th className="num">Together</th>
-            </tr>
-          </thead>
-          <tbody>
-            {rows.map((b) => (
-              <tr key={b.id}>
-                <td>{b.name}</td>
-                <td className="num">{b.math}</td>
-                <td className="num">{b.english}</td>
-                <td className="num">{b.math + b.english}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      }>
-      {rows.length === 0 ? (
-        <Empty>No branch named yet.</Empty>
-      ) : (
-        <div className="sat-rows">
-          {rows.map((b) => (
-            <div key={b.id} className="sat-row">
-              <span className="sat-row-name">{b.name}</span>
-              <StackBar values={{ math: b.math, english: b.english }} max={max} title={b.name} />
-            </div>
-          ))}
-        </div>
-      )}
-    </ChartCard>
+    <section className="stack" style={{ gap: 12 }} aria-labelledby="sat-best">
+      <div>
+        <h2 id="sat-best">The best results</h2>
+        <p className="small muted">The highest totals among the top scores, and who taught them.</p>
+      </div>
+      <ol className="sat-best">
+        {rows.map((r, i) => (
+          <li key={r.result_id}>
+            <Link to={`/results/certificates/${r.result_id}`} className={`sat-best-card${i < 3 ? ` m${i + 1}` : ''}`}>
+              <span className="sat-best-top">
+                <b className="sat-best-total tabular">{r.total}</b>
+                <span className="sat-best-place">{i + 1}</span>
+              </span>
+              <b className="sat-best-name">{properName(r.student)}</b>
+              <span className="small muted">
+                R&amp;W {r.reading_writing}, Math {r.math}
+              </span>
+              <span className="small muted">{sittingName(r.date)}</span>
+              {r.teachers.length > 0 && <span className="small sat-best-teachers">{r.teachers.join(', ')}</span>}
+            </Link>
+          </li>
+        ))}
+      </ol>
+    </section>
+  );
+}
+
+// ---- Shared with the teacher's page ----
+
+export function Kpi({ value, label, note, hero, swatch }: { value: number | string; label: string; note?: string; hero?: boolean; swatch?: SatSubject }) {
+  return (
+    <div className={`sat-kpi${hero ? ' hero' : ''}`}>
+      <span className="sat-kpi-label">
+        {swatch && <i style={{ background: `var(--sat-${swatch})` }} aria-hidden />}
+        {label}
+      </span>
+      <b>{typeof value === 'number' ? value.toLocaleString('en-GB') : value}</b>
+      {note && <span className="small muted">{note}</span>}
+    </div>
   );
 }
 
@@ -315,46 +642,5 @@ export function Scores({ subject, buckets }: { subject: SatSubject; buckets: Sat
         columns={buckets.map((b) => ({ key: String(b.score), tick: [String(b.score)], title: `${SUBJECT[subject]} ${b.score}`, values: { [subject]: b.count } }))}
       />
     </ChartCard>
-  );
-}
-
-function Top({ rows }: { rows: SatOverview['top'] }) {
-  if (rows.length === 0) return null;
-  return (
-    <section className="stack" style={{ gap: 10 }}>
-      <h2>The best results</h2>
-      <div className="table-wrap">
-        <table>
-          <thead>
-            <tr>
-              <th className="num">#</th>
-              <th>Student</th>
-              <th>Sitting</th>
-              <th className="num">Total</th>
-              <th className="num">R&amp;W</th>
-              <th className="num">Math</th>
-              <th>Credited to</th>
-            </tr>
-          </thead>
-          <tbody>
-            {rows.map((r, i) => (
-              <tr key={r.result_id}>
-                <td className="num">{i + 1}</td>
-                <td>
-                  <Link to={`/results/certificates/${r.result_id}`}>{r.student}</Link>
-                </td>
-                <td className="nowrap">{sittingName(r.date)}</td>
-                <td className="num">
-                  <b>{r.total}</b>
-                </td>
-                <td className="num">{r.reading_writing}</td>
-                <td className="num">{r.math}</td>
-                <td className="small">{r.teachers.join(', ')}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-    </section>
   );
 }

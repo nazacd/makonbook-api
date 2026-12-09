@@ -7604,9 +7604,72 @@ paths:
                   teachers: { type: array, items: { $ref: "#/components/schemas/SatTeacherHit" } }
         "401": { $ref: "#/components/responses/Error" }
         "503": { $ref: "#/components/responses/Error" }
+  /v1/admin/sat/portraits:
+    get:
+      summary: The teachers' portraits
+      description: |
+        Spec 37.10. The teachers working now and those with counted results,
+        each with the office's portrait and their own photo. Super admins.
+      operationId: adminSatPortraits
+      tags: [admin]
+      security: [{ adminCookie: [] }]
+      responses:
+        "200":
+          description: The teachers
+          content: { application/json: { schema: { $ref: "#/components/schemas/SatPortraits" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+  /v1/admin/sat/portraits/{id}:
+    put:
+      summary: Set a teacher's portrait
+      description: |
+        Spec 37.10. The picture is the raw body (JPEG, PNG or WebP, at most
+        512 KB and 4096 pixels a side); its bytes decide what it is. A
+        teacher merged into another gives it to that one. The old portrait
+        is deleted; the new one has a new URL.
+      operationId: adminSatSetPortrait
+      tags: [admin]
+      security: [{ adminCookie: [] }]
+      parameters:
+        - $ref: "#/components/parameters/AdminCSRF"
+        - { name: id, in: path, required: true, schema: { type: integer, format: int32 }, description: HolliHop's teacher id }
+      requestBody:
+        required: true
+        content:
+          image/jpeg: { schema: { type: string, format: binary } }
+          image/png: { schema: { type: string, format: binary } }
+          image/webp: { schema: { type: string, format: binary } }
+      responses:
+        "200":
+          description: The teachers, as GET answers
+          content: { application/json: { schema: { $ref: "#/components/schemas/SatPortraits" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "413":
+          description: "`photo_too_large`: over 512 KB"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "422":
+          description: "`invalid_photo`: not a JPEG, PNG or WebP image that decodes, or over 4096 pixels a side"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+    delete:
+      summary: Remove a teacher's portrait
+      operationId: adminSatRemovePortrait
+      tags: [admin]
+      security: [{ adminCookie: [] }]
+      parameters:
+        - $ref: "#/components/parameters/AdminCSRF"
+        - { name: id, in: path, required: true, schema: { type: integer, format: int32 } }
+      responses:
+        "200":
+          description: The teachers, as GET answers
+          content: { application/json: { schema: { $ref: "#/components/schemas/SatPortraits" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
   /v1/admin/sat/photos/{id}:
     get:
-      summary: A teacher's photo
+      summary: A teacher's portrait or photo
       operationId: adminSatPhoto
       tags: [admin]
       security: [{ adminCookie: [] }]
@@ -11984,31 +12047,23 @@ components:
         english: { type: integer, description: Reading and Writing needs this (700 by default) }
     SatOverview:
       type: object
-      required: [thresholds, totals, teachers, sittings, branches, scores, top, offices, review, statuses]
+      required: [thresholds, totals, teachers, sittings, branches, scores, top, offices, review, statuses, bands, compare, years]
       properties:
         thresholds: { $ref: "#/components/schemas/SatThresholds" }
-        totals:
-          type: object
-          required: [results, students, math, english, teachers, perfect]
-          properties:
-            results: { type: integer, description: Sittings with a subject counted }
-            students: { type: integer, description: Students with a subject counted }
-            math: { type: integer }
-            english: { type: integer }
-            teachers: { type: integer }
-            perfect: { type: integer, description: 800s in either subject }
+        totals: { $ref: "#/components/schemas/SatTotals" }
         teachers: { type: array, items: { $ref: "#/components/schemas/SatTeacherRow" } }
         sittings: { type: array, items: { $ref: "#/components/schemas/SatSitting" } }
         branches:
           type: array
           items:
             type: object
-            required: [id, name, math, english]
+            required: [id, name, math, english, before]
             properties:
               id: { type: integer, format: int32 }
               name: { type: string }
               math: { type: integer }
               english: { type: integer }
+              before: { type: [integer, "null"], description: Math and English counted in the comparison period (null without one) }
         scores: { $ref: "#/components/schemas/SatScores" }
         top:
           type: array
@@ -12035,13 +12090,86 @@ components:
               name: { type: string }
         review: { type: integer, description: Results waiting for a person }
         statuses: { type: object, additionalProperties: { type: integer } }
+        bands: { $ref: "#/components/schemas/SatBands" }
+        compare:
+          description: |
+            The same days a year earlier, when the period has both ends at
+            most a year apart; else null.
+          oneOf:
+            - type: "null"
+            - type: object
+              required: [from, to, totals, bands]
+              properties:
+                from: { type: string, format: date }
+                to: { type: string, format: date }
+                totals: { $ref: "#/components/schemas/SatTotals" }
+                bands: { $ref: "#/components/schemas/SatBands" }
+        years:
+          type: array
+          description: Each calendar year's figures, oldest first (the branch chosen, any dates)
+          items:
+            type: object
+            required: [year, students, math, english, perfect, top, average]
+            properties:
+              year: { type: integer }
+              students: { type: integer, description: Students with a result of ours }
+              math: { type: integer, description: Math counted (at or above the threshold) }
+              english: { type: integer }
+              perfect: { type: integer }
+              top: { type: integer, description: Students whose best total is 1500 or more }
+              average: { type: integer, description: The average of the students' best totals }
+    SatTotals:
+      type: object
+      required: [results, students, math, english, teachers, perfect]
+      properties:
+        results: { type: integer, description: Sittings with a subject counted }
+        students: { type: integer, description: Students with a subject counted }
+        math: { type: integer }
+        english: { type: integer }
+        teachers: { type: integer }
+        perfect: { type: integer, description: 800s in either subject }
+    SatBands:
+      type: object
+      description: |
+        Every student with a result of ours in the period (thresholds or
+        not), by their best total, and by their best score in each section
+        their teacher was credited for. Highest band first.
+      required: [students, average, total, math, english]
+      properties:
+        students: { type: integer }
+        average: { type: integer, description: The average of their best totals }
+        total: { type: array, items: { $ref: "#/components/schemas/SatBand" }, description: "1500-1600, 1400-1490 and so on down to 1000-1090, then 400-990" }
+        math: { type: array, items: { $ref: "#/components/schemas/SatBand" }, description: "800, 750-790, 700-740, 650-690, 600-640, then 200-590" }
+        english: { type: array, items: { $ref: "#/components/schemas/SatBand" } }
+    SatBand:
+      type: object
+      required: [from, to, count]
+      properties:
+        from: { type: integer }
+        to: { type: integer }
+        count: { type: integer }
+    SatPortrait:
+      type: object
+      required: [id, name, employed, credited, portrait_url, photo_url]
+      properties:
+        id: { type: integer, format: int32, description: HolliHop's teacher id }
+        name: { type: string }
+        employed: { type: boolean }
+        credited: { type: boolean, description: Has counted results }
+        portrait_url: { type: [string, "null"], description: The office's portrait, on the admin panel's origin }
+        photo_url: { type: [string, "null"], description: The teacher's own account photo, on the admin panel's origin }
+    SatPortraits:
+      type: object
+      required: [teachers]
+      properties:
+        teachers: { type: array, items: { $ref: "#/components/schemas/SatPortrait" } }
     SatTeacherRow:
       type: object
-      required: [id, name, photo_url, employed, math, english, total, best, average, perfect, offices, last, trend]
+      required: [id, name, photo_url, employed, math, english, total, best, average, perfect, offices, last, trend, before]
       properties:
         id: { type: integer, format: int32 }
         name: { type: string }
-        photo_url: { type: [string, "null"] }
+        photo_url: { type: [string, "null"], description: "The office's portrait (spec 37.10), else the teacher's own photo" }
         employed: { type: boolean, description: In the school's teachers now }
         math: { type: integer }
         english: { type: integer }
@@ -12052,6 +12180,7 @@ components:
         offices: { type: array, items: { type: string } }
         last: { type: string, description: The latest sitting counted (a date) }
         trend: { type: array, items: { type: integer }, description: Counted per sitting, in the order of sittings }
+        before: { type: [integer, "null"], description: Total in the comparison period (the statistics page when it compares; else null) }
     SatSitting:
       type: object
       required: [date, math, english]

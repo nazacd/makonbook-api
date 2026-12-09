@@ -405,9 +405,9 @@ code { font: 12px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
    The subjects' colours, checked for colour blindness and against the card
    in both themes (the dataviz validator): Math violet, Reading and Writing
    orange. Charts are drawn by hand in src/results/charts.tsx. */
-:root { --sat-math: #6a4ce2; --sat-english: #e76624; }
-@media (prefers-color-scheme: dark) { :root:not([data-theme='light']) { --sat-math: #9887ef; } }
-:root[data-theme='dark'] { --sat-math: #9887ef; }
+:root { --sat-math: #6a4ce2; --sat-english: #e76624; --sat-total: #05907f; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme='light']) { --sat-math: #9887ef; --sat-total: #2aa596; } }
+:root[data-theme='dark'] { --sat-math: #9887ef; --sat-total: #2aa596; }
 .sat-refetching { opacity: 0.6; transition: opacity 150ms; }
 .sat-filters .input { width: 160px; }
 .sat-filters .seg { max-width: 100%; overflow-x: auto; scrollbar-width: none; }
@@ -469,36 +469,196 @@ code { font: 12px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
 .sat-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; align-items: start; }
 @media (max-width: 1000px) { .sat-pair { grid-template-columns: minmax(0, 1fr); } }
 
-/* The teachers' board. */
-.sat-board { display: grid; }
-.sat-board-head, .sat-board-row {
-  display: grid; grid-template-columns: 28px minmax(180px, 1.3fr) minmax(120px, 2fr) 52px 44px 96px; align-items: center; gap: 14px; padding: 8px 6px;
-}
-.sat-board-head { font-size: 10.5px; font-weight: 800; letter-spacing: 0.08em; text-transform: uppercase; color: var(--text-3); padding-top: 0; }
-.sat-board-head .num, .sat-board-row .num { text-align: right; }
-.sat-board-row { border-top: 1px solid var(--line); color: var(--text); font-weight: 500; border-radius: 10px; }
-.sat-board-row:hover { background: var(--surface-2); text-decoration: none; }
+/* A teacher in a list: the rank, the name and branches. */
 .sat-rank { color: var(--text-3); font-weight: 800; text-align: right; }
-.sat-who { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .sat-who-text { display: grid; min-width: 0; }
 .sat-who-text b, .sat-who-text span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sat-left { margin-left: 6px; height: 20px; font-size: 11px; vertical-align: 1px; }
-.sat-avatar { border-radius: 50%; object-fit: cover; flex-shrink: 0; display: inline-grid; place-items: center; background: var(--accent-soft); color: var(--primary); font-weight: 800; }
-.sat-spark { display: block; }
-.sat-spark-mark { fill: var(--line-strong); }
-.sat-spark-now { fill: var(--accent); }
-@media (max-width: 900px) {
-  .sat-board-head { display: none; }
-  .sat-board-row { grid-template-columns: 24px minmax(0, 1fr); grid-template-areas: 'rank who' 'rank bar'; row-gap: 8px; }
-  .sat-board-row .sat-rank { grid-area: rank; align-self: start; padding-top: 8px; }
-  .sat-board-row .sat-who { grid-area: who; }
-  .sat-board-row .sat-bar { grid-area: bar; }
-  .sat-board-row .sat-spark { display: none; }
-  .sat-board-row > .num { display: none; }
+
+/* ---- The statistics page, for the CEO ----
+   The header and the podium are a dark studio in both themes, like the
+   teachers' portraits (its art made for it with Higgsfield: the laurel and
+   the stage). Changes against last year: green up, red down, each with its
+   arrow and words, never colour alone. */
+.sat-page { gap: 20px; }
+.sat-hero {
+  position: relative; display: grid; gap: 18px; padding: 26px 26px 22px; border-radius: var(--radius-panel); overflow: hidden;
+  color: #f3f0fa; background-color: #0e0c12; background-size: cover; background-position: 80% 50%; isolation: isolate;
 }
+.sat-hero::before {
+  content: ''; position: absolute; inset: 0; z-index: -1;
+  background: linear-gradient(90deg, rgba(10, 8, 14, 0.92) 0%, rgba(10, 8, 14, 0.72) 42%, rgba(10, 8, 14, 0.18) 75%, rgba(10, 8, 14, 0.05) 100%);
+}
+.sat-hero-text { max-width: 640px; }
+.sat-eyebrow { margin: 0 0 6px; font-size: 12px; font-weight: 800; letter-spacing: 0.1em; text-transform: uppercase; color: #d9c27a; }
+.sat-hero h1 { color: #fff; font-size: 40px; font-weight: 800; letter-spacing: -0.03em; }
+.sat-hero-sub { margin: 6px 0 0; color: rgba(243, 240, 250, 0.78); font-size: 15px; }
+.sat-filters.on-dark .seg { background: rgba(255, 255, 255, 0.08); border-color: rgba(255, 255, 255, 0.14); }
+.sat-filters.on-dark .seg button { color: rgba(243, 240, 250, 0.75); }
+.sat-filters.on-dark .seg button:hover:not(:disabled) { color: #fff; }
+.sat-filters.on-dark .seg button.on { background: #fff; color: #1a0b3d; }
+.sat-filters.on-dark .input, .sat-filters.on-dark .select { background-color: rgba(255, 255, 255, 0.08); border-color: rgba(255, 255, 255, 0.18); color: #fff; color-scheme: dark; }
+.sat-filters.on-dark .select option { color: #10131a; background: #fff; }
+.sat-days { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.sat-headline { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+.sat-figure {
+  display: grid; align-content: start; gap: 2px; padding: 14px 16px; border-radius: var(--radius);
+  background: rgba(20, 16, 28, 0.55); border: 1px solid rgba(255, 255, 255, 0.12); backdrop-filter: blur(6px);
+}
+.sat-figure > b { font-size: 44px; font-weight: 800; letter-spacing: -0.035em; line-height: 1.05; color: #fff; }
+.sat-figure-label { font-size: 14px; font-weight: 700; color: rgba(243, 240, 250, 0.85); }
+.sat-figure-then { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 8px; font-size: 12.5px; color: rgba(243, 240, 250, 0.62); }
+@media (max-width: 900px) { .sat-headline { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 560px) {
+  .sat-hero { padding: 20px 16px 16px; background-position: 72% 50%; }
+  .sat-hero::before { background: linear-gradient(180deg, rgba(10, 8, 14, 0.55) 0%, rgba(10, 8, 14, 0.82) 45%, rgba(10, 8, 14, 0.92) 100%); }
+  .sat-hero h1 { font-size: 32px; }
+  .sat-headline { gap: 8px; }
+  .sat-figure { padding: 12px; }
+  .sat-figure > b { font-size: 34px; }
+  .sat-figure-label { font-size: 13px; }
+}
+
+.sat-change {
+  display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: 999px; white-space: nowrap;
+  font-size: 12px; font-weight: 800; font-variant-numeric: tabular-nums; line-height: 1.5;
+}
+.sat-change.up { background: var(--success-soft); color: var(--success); }
+.sat-change.down { background: var(--danger-soft); color: var(--danger); }
+.sat-change.same { background: var(--surface-2); color: var(--text-2); }
+.sat-hero .sat-change.up, .sat-stage .sat-change.up { background: rgba(74, 222, 128, 0.16); color: #6ee7a0; }
+.sat-hero .sat-change.down, .sat-stage .sat-change.down { background: rgba(248, 113, 113, 0.16); color: #fca5a5; }
+.sat-hero .sat-change.same, .sat-stage .sat-change.same { background: rgba(255, 255, 255, 0.1); color: rgba(243, 240, 250, 0.8); }
+
+/* The podium: second, first, third under the stage's three lights. */
+.sat-stage {
+  position: relative; display: grid; gap: 18px; padding: 24px 22px 26px; border-radius: var(--radius-panel); overflow: hidden;
+  color: #f3f0fa; background-color: #0b0a0e; background-size: cover; background-position: 50% 70%; isolation: isolate;
+}
+.sat-stage::before { content: ''; position: absolute; inset: 0; z-index: -1; background: linear-gradient(180deg, rgba(8, 7, 11, 0.78) 0%, rgba(8, 7, 11, 0.2) 40%, rgba(8, 7, 11, 0.5) 72%, rgba(8, 7, 11, 0.82) 100%); }
+.sat-stage-head h2 { color: #fff; font-size: 22px; font-weight: 800; letter-spacing: -0.02em; }
+.sat-stage-head p { margin: 4px 0 0; color: rgba(243, 240, 250, 0.72); font-size: 13.5px; max-width: 640px; }
+.sat-podium { list-style: none; margin: 0 auto; padding: 0; width: 100%; max-width: 860px; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.18fr) minmax(0, 1fr); gap: 18px; align-items: end; }
+.sat-podium.n1 { grid-template-columns: minmax(0, 280px); justify-content: center; }
+.sat-podium.n2 { grid-template-columns: repeat(2, minmax(0, 260px)); justify-content: center; }
+.sat-place-card { display: grid; justify-items: center; text-align: center; gap: 4px; color: #f3f0fa; font-weight: 600; text-shadow: 0 0 3px rgba(0, 0, 0, 0.95), 0 0 12px rgba(0, 0, 0, 0.95), 0 0 26px rgba(0, 0, 0, 0.75); }
+.sat-place-card .sat-change { text-shadow: none; }
+.sat-place-card:hover { text-decoration: none; }
+.sat-place-card:hover .sat-place-frame { transform: translateY(-3px); }
+.sat-place-frame { position: relative; display: block; width: 100%; max-width: 220px; margin-bottom: 18px; transition: transform 160ms; }
+.sat-place.p1 .sat-place-frame { max-width: 260px; }
+.sat-place .sat-portrait { display: block; width: 100%; aspect-ratio: 3 / 4; object-fit: cover; object-position: 50% 20%; border-radius: 18px; background: #16131c; border: 1px solid rgba(255, 255, 255, 0.14); box-shadow: 0 18px 40px rgba(0, 0, 0, 0.55); }
+.sat-place.p1 .sat-portrait { border: 2px solid #e3c46b; box-shadow: 0 0 0 4px rgba(227, 196, 107, 0.18), 0 22px 50px rgba(0, 0, 0, 0.6); }
+.sat-medal {
+  position: absolute; left: 50%; bottom: -18px; transform: translateX(-50%); width: 40px; height: 40px; border-radius: 50%;
+  display: grid; place-items: center; font-size: 18px; font-weight: 900; color: #2a1d00; border: 3px solid #0b0a0e;
+  background: radial-gradient(circle at 35% 30%, #fff3c4, #e3c46b 45%, #a9822a);
+}
+.sat-place.p2 .sat-medal { background: radial-gradient(circle at 35% 30%, #ffffff, #c9ced8 45%, #8a909c); color: #1c1f26; }
+.sat-place.p3 .sat-medal { background: radial-gradient(circle at 35% 30%, #ffe1c4, #cd8a52 45%, #8a5425); color: #2a1404; }
+.sat-place.p1 .sat-medal { width: 48px; height: 48px; bottom: -22px; font-size: 22px; }
+.sat-place-name { color: #fff; font-size: 17px; font-weight: 800; line-height: 1.25; }
+.sat-place.p1 .sat-place-name { font-size: 19px; }
+.sat-place-count { font-size: 14px; color: rgba(243, 240, 250, 0.85); }
+.sat-place-count b { font-size: 22px; color: #fff; margin-right: 2px; }
+.sat-place-split { font-size: 12.5px; color: rgba(243, 240, 250, 0.6); }
+.sat-place .sat-change { margin-top: 4px; }
+@media (max-width: 560px) {
+  .sat-stage { padding: 18px 10px 20px; }
+  .sat-stage-head { padding: 0 6px; }
+  .sat-podium { gap: 8px; }
+  .sat-place-frame { margin-bottom: 14px; }
+  .sat-place .sat-portrait { border-radius: 12px; }
+  .sat-medal { width: 30px; height: 30px; bottom: -14px; font-size: 14px; border-width: 2px; }
+  .sat-place.p1 .sat-medal { width: 36px; height: 36px; bottom: -17px; font-size: 16px; }
+  .sat-place-name, .sat-place.p1 .sat-place-name { font-size: 13.5px; }
+  .sat-place-count { font-size: 12px; }
+  .sat-place-count b { font-size: 17px; }
+  .sat-place-split { font-size: 11.5px; }
+  .sat-place .sat-change { font-size: 11px; padding: 1px 6px; }
+}
+
+/* Everyone after the podium. */
+.sat-ranks { list-style: none; margin: 0; padding: 0; display: grid; }
+.sat-rank-row {
+  display: grid; grid-template-columns: 28px 48px minmax(140px, 1.1fr) minmax(0, 1.4fr) 76px; align-items: center; gap: 12px;
+  padding: 8px 6px; border-top: 1px solid var(--line); border-radius: 10px; color: var(--text); font-weight: 500;
+}
+.sat-ranks li:first-child .sat-rank-row { border-top: 0; }
+.sat-rank-row:hover { background: var(--surface-2); text-decoration: none; }
+.sat-rank-row .sat-portrait { width: 48px; height: 64px; object-fit: cover; object-position: 50% 20%; border-radius: 10px; background: #16131c; }
+.sat-rank-change { justify-self: end; }
+@media (max-width: 700px) {
+  .sat-rank-row { grid-template-columns: 22px 44px minmax(0, 1fr) auto; grid-template-areas: 'rank pic who change' 'rank pic bar bar'; row-gap: 6px; }
+  .sat-rank-row .sat-rank { grid-area: rank; }
+  .sat-rank-row .sat-portrait { grid-area: pic; width: 44px; height: 58px; }
+  .sat-rank-row .sat-who-text { grid-area: who; }
+  .sat-rank-row .sat-bar { grid-area: bar; }
+  .sat-rank-row .sat-rank-change { grid-area: change; }
+}
+
+/* How high: a band a row, this year's bar and the comparison's thin one under it. */
+.sat-which { justify-self: start; max-width: 100%; overflow-x: auto; scrollbar-width: none; }
+.sat-bands { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.sat-band { display: grid; grid-template-columns: 96px minmax(0, 1fr) 72px; align-items: center; gap: 12px; padding: 6px 4px; border-radius: 10px; outline: none; }
+.sat-band:hover, .sat-band:focus-visible { background: var(--surface-2); }
+.sat-band-name { font-weight: 700; font-variant-numeric: tabular-nums; color: var(--text-2); }
+.sat-band-name.top { color: var(--text); font-weight: 800; }
+.sat-band-bars { display: grid; gap: 3px; min-width: 0; }
+.sat-band-now { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.sat-band-fill { display: block; height: 18px; min-width: 3px; border-radius: 0 4px 4px 0; flex-shrink: 1; }
+.sat-band-now b { font-size: 15px; font-weight: 800; }
+.sat-band-share { font-size: 12px; color: var(--text-3); font-weight: 700; }
+.sat-band-then { display: block; height: 5px; }
+.sat-band-then span { display: block; height: 100%; min-width: 2px; border-radius: 0 3px 3px 0; background: color-mix(in srgb, var(--text-3) 55%, transparent); }
+.sat-ghost-swatch { background: color-mix(in srgb, var(--text-3) 55%, transparent); height: 5px !important; margin-top: 2px; }
+.sat-band-change { justify-self: end; }
+@media (max-width: 560px) { .sat-band { grid-template-columns: 82px minmax(0, 1fr) auto; gap: 8px; } .sat-band-name { font-size: 13px; white-space: nowrap; } }
+
+/* Year by year. */
+.sat-years { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 12px; }
+.sat-year { display: grid; gap: 2px; padding: 14px 16px; border-radius: var(--radius-sm); background: var(--surface-2); }
+.sat-year-name { font-weight: 800; color: var(--text-2); }
+.sat-year > b { font-size: 34px; font-weight: 800; letter-spacing: -0.03em; line-height: 1.1; color: var(--title); }
+.sat-year-bar { display: block; height: 10px; margin: 8px 0 6px; }
+.sat-year-bar > span { display: block; height: 100%; min-width: 4px; border-radius: 0 4px 4px 0; background: color-mix(in srgb, var(--text-3) 40%, transparent); overflow: hidden; }
+.sat-year-bar > span > span { display: block; height: 100%; background: var(--sat-total); border-right: 2px solid var(--surface-2); }
+.sat-year-facts { margin: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 12px; }
+.sat-year-facts div { display: grid; }
+.sat-year-facts dt { font-size: 12px; color: var(--text-2); font-weight: 600; }
+.sat-year-facts dd { margin: 0; font-size: 16px; font-weight: 800; }
+
+.sat-row.with-change { grid-template-columns: minmax(90px, 0.9fr) minmax(0, 2fr) 72px; }
+.sat-row.with-change > :last-child { justify-self: end; }
+@media (max-width: 560px) { .sat-row.with-change { grid-template-columns: minmax(0, 1fr) auto; } .sat-row.with-change .sat-bar { grid-column: 1 / -1; grid-row: 2; } }
+
+/* The best results. */
+.sat-best { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 12px; }
+.sat-best-card { display: grid; align-content: start; gap: 2px; height: 100%; padding: 14px 16px; border-radius: var(--radius); background: var(--surface); border: 1px solid var(--line); color: var(--text); font-weight: 500; }
+.sat-best-card:hover { text-decoration: none; border-color: var(--line-strong); }
+.sat-best-top { display: flex; justify-content: space-between; align-items: center; }
+.sat-best-total { font-size: 32px; font-weight: 800; letter-spacing: -0.03em; color: var(--title); }
+.sat-best-place { width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; font-size: 13px; font-weight: 800; background: var(--surface-2); color: var(--text-2); }
+.sat-best-card.m1 .sat-best-place { background: radial-gradient(circle at 35% 30%, #fff3c4, #e3c46b 45%, #a9822a); color: #2a1d00; }
+.sat-best-card.m2 .sat-best-place { background: radial-gradient(circle at 35% 30%, #ffffff, #c9ced8 45%, #8a909c); color: #1c1f26; }
+.sat-best-card.m3 .sat-best-place { background: radial-gradient(circle at 35% 30%, #ffe1c4, #cd8a52 45%, #8a5425); color: #2a1404; }
+.sat-best-name { font-size: 15px; font-weight: 800; }
+.sat-best-teachers { margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--line); color: var(--text-2); font-weight: 600; }
+@media (max-width: 560px) { .sat-best { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; } .sat-best-card { padding: 12px; } .sat-best-total { font-size: 26px; } }
+
+/* The teachers' portraits in the results' settings. */
+.sat-portraits { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: 12px; }
+.sat-portrait-card { display: grid; align-content: start; gap: 3px; min-width: 0; }
+.sat-portrait-card .sat-portrait { width: 100%; aspect-ratio: 3 / 4; object-fit: cover; object-position: 50% 20%; border-radius: 12px; background: #16131c; margin-bottom: 6px; }
+.sat-portrait-card .sat-portrait.none { opacity: 0.75; }
+.sat-portrait-card b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sat-portrait-actions { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 4px; }
+.sat-portrait-problem { color: var(--danger); }
+@media (max-width: 560px) { .sat-portraits { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; } }
 
 /* A teacher's page. */
 .sat-teacher-head { display: flex; align-items: center; gap: 16px; }
+.sat-teacher-head .sat-portrait { width: 96px; height: 128px; object-fit: cover; object-position: 50% 20%; border-radius: 14px; background: #16131c; flex-shrink: 0; }
 .sat-teacher-head p { margin: 6px 0 0; }
 
 /* A certificate: the file beside the facts. */

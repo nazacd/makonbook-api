@@ -153,6 +153,34 @@ func TestIngest(t *testing.T) {
 	if ov, err := s.Stats(ctx, scope.Offices{IDs: []int32{99}}, Period{}); err != nil || ov.Totals.Math != 0 {
 		t.Errorf("another branch: %+v %v", ov.Totals, err)
 	}
+	// The bands: every student of ours by their best, thresholds or not
+	// (Testbek 1550 with Math 800 and English 750; the nameless picture
+	// 1380, credited in math at 780).
+	ov, err = s.Stats(ctx, scope.Offices{All: true}, Period{From: d("2026-01-01"), To: d("2026-12-09")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := ov.Bands
+	if b.Students != 2 || b.Average != 1465 || b.Total[0].Count != 1 || b.Total[2].Count != 1 ||
+		b.Math[0].Count != 1 || b.Math[1].Count != 1 || b.English[0].Count != 0 || b.English[1].Count != 1 {
+		t.Errorf("bands: %+v", b)
+	}
+	// The same days a year earlier: nothing then.
+	if c := ov.Compare; c == nil || c.From != "2025-01-01" || c.To != "2025-12-09" || c.Bands.Students != 0 || c.Totals.Math != 0 {
+		t.Errorf("compare: %+v", c)
+	}
+	for _, tr := range ov.Teachers {
+		if tr.Before == nil || *tr.Before != 0 {
+			t.Errorf("teacher %d before: %v", tr.ID, tr.Before)
+		}
+	}
+	if len(ov.Years) != 1 || ov.Years[0] != (Year{Year: 2026, Students: 2, Math: 2, Perfect: 1, Top: 1, Average: 1465}) {
+		t.Errorf("years: %+v", ov.Years)
+	}
+	// All time: no comparison.
+	if ov, err := s.Stats(ctx, scope.Offices{All: true}, Period{}); err != nil || ov.Compare != nil || ov.Teachers[0].Before != nil {
+		t.Errorf("all time compares: %+v %v", ov.Compare, err)
+	}
 }
 
 // An account's teacher, set by a person, takes its pictures with no name

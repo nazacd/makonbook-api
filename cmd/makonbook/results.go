@@ -6,7 +6,11 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"os"
+	"path/filepath"
+	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -25,6 +29,10 @@ const resultsUsage = `
                             HOLLIHOP_BASE_URL and HOLLIHOP_AUTHKEY to find the students
   results rematch           look again at the results to review and the ones not ours, with
                             HolliHop read afresh
+  results portraits <folder>
+                            set the teachers' portraits (spec 37.10) from the folder's pictures,
+                            each named by its teacher's HolliHop id: 117.jpg or 117-any-name.jpg
+                            (JPEG, PNG or WebP, at most 512 KB); others are skipped
   results-bot               collect the score reports sent to the results group
                             (TELEGRAM_RESULTS_TOKEN, TELEGRAM_RESULTS_CHAT_ID,
                             TELEGRAM_RESULTS_SKIP_TOPICS, HOLLIHOP_*)
@@ -35,6 +43,8 @@ func validResultsArgs(args []string) bool {
 	case len(args) == 3 && args[1] == "import":
 		return true
 	case len(args) == 2 && args[1] == "rematch":
+		return true
+	case len(args) == 3 && args[1] == "portraits":
 		return true
 	}
 	return false
@@ -54,6 +64,9 @@ func runResults(ctx context.Context, cfg config.Config, args []string, stdout io
 		return err
 	}
 	defer pool.Close()
+	if args[1] == "portraits" { // no students to find
+		return loadPortraits(ctx, satresults.NewService(pool, nil), args[2], stdout)
+	}
 	svc, err := resultsService(cfg, pool)
 	if err != nil {
 		return err
@@ -85,6 +98,78 @@ func runResults(ctx context.Context, cfg config.Config, args []string, stdout io
 		sum.BySender, sum.NoTeacher)
 	if len(sum.Unreadable) > 0 {
 		fmt.Fprintf(stdout, "PDFs that aren't score reports (messages): %v\n", sum.Unreadable)
+	}
+	return nil
+}
+
+// portraitName is a portrait's file: the teacher's HolliHop id, then
+// anything.
+var portraitName = regexp.MustCompile(`(?i)^([0-9]+)(?:[-_ .][^/]*)?\.(?:jpe?g|png|webp)$`)
+
+func loadPortraits(ctx context.Context, svc *satresults.Service, dir string, stdout io.Writer) error {
+	entries, err := os.ReadDir(dir) //nolint:gosec // the operator names the folder
+	if err != nil {
+		return err
+	}
+	set := map[int32]int32{} // the file's id: whose portrait it became
+	var order []int32
+	failed := 0
+	for _, e := range entries {
+		m := portraitName.FindStringSubmatch(e.Name())
+		if e.IsDir() || m == nil {
+			fmt.Fprintf(stdout, "skipped %s: not named by a teacher's id\n", e.Name())
+			continue
+		}
+		id, err := strconv.ParseInt(m[1], 10, 32)
+		if err != nil || id <= 0 {
+			fmt.Fprintf(stdout, "skipped %s: not named by a teacher's id\n", e.Name())
+			continue
+		}
+		data, err := os.ReadFile(filepath.Join(dir, e.Name())) //nolint:gosec // the operator names the folder
+		if err != nil {
+			return err
+		}
+		to, err := svc.SetPortrait(ctx, int32(id), data)
+		switch {
+		case errors.Is(err, satresults.ErrNotFound):
+			fmt.Fprintf(stdout, "FAILED %s: no teacher %d\n", e.Name(), id)
+			failed++
+			continue
+		case errors.Is(err, satresults.ErrPortraitTooLarge), errors.Is(err, satresults.ErrInvalidPortrait):
+			fmt.Fprintf(stdout, "FAILED %s: %v\n", e.Name(), err)
+			failed++
+			continue
+		case err != nil:
+			return fmt.Errorf("%s: %w", e.Name(), err)
+		}
+		set[int32(id)] = to
+		order = append(order, int32(id))
+	}
+	all, err := svc.Portraits(ctx)
+	if err != nil {
+		return err
+	}
+	names := map[int32]string{}
+	missing := []string{}
+	for _, t := range all {
+		names[t.ID] = t.Name
+		if t.PortraitURL == nil && t.Credited {
+			missing = append(missing, t.Name)
+		}
+	}
+	for _, id := range order {
+		if to := set[id]; to != id {
+			fmt.Fprintf(stdout, "%d: set, for %s (%d merged into it)\n", id, names[to], id)
+		} else {
+			fmt.Fprintf(stdout, "%d: set, %s\n", id, names[id])
+		}
+	}
+	fmt.Fprintf(stdout, "%d portraits set\n", len(order))
+	if len(missing) > 0 {
+		fmt.Fprintf(stdout, "with results and no portrait (%d): %s\n", len(missing), strings.Join(missing, ", "))
+	}
+	if failed > 0 {
+		return fmt.Errorf("%d pictures not set", failed)
 	}
 	return nil
 }
