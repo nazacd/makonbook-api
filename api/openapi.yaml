@@ -7963,26 +7963,38 @@ paths:
         "503": { $ref: "#/components/responses/Error" }
   /v1/admin/sat/rematch:
     post:
-      summary: Match again (super admins)
-      description: The results to review and the ones not ours, with HolliHop read afresh. Those a person settled stay.
+      summary: Start Match again (super admins)
+      description: >-
+        The results to review, the ones not ours and the online ones, with HolliHop read afresh; those a person settled
+        stay. It runs in the background (a few hundred results take longer than a request may last): this starts it, or
+        answers the one under way, and GET says how far it has come.
       operationId: adminSatRematch
       tags: [admin]
       security: [{ adminCookie: [] }]
       parameters:
         - $ref: "#/components/parameters/AdminCSRF"
       responses:
-        "200":
-          description: How many results changed
+        "202":
+          description: The run, just started or under way
           content:
             application/json:
-              schema:
-                type: object
-                required: [changed]
-                properties:
-                  changed: { type: integer }
+              schema: { $ref: "#/components/schemas/SatRematch" }
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
-        "503": { $ref: "#/components/responses/Error" }
+    get:
+      summary: How Match again is going (super admins)
+      description: The latest Match again since the API started (`idle` when none). Ask every second or two while it runs.
+      operationId: adminSatRematchStatus
+      tags: [admin]
+      security: [{ adminCookie: [] }]
+      responses:
+        "200":
+          description: The latest run
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SatRematch" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
 components:
   securitySchemes:
     bearer:
@@ -12379,6 +12391,21 @@ components:
               teacher_name: { type: string }
               learned: { type: boolean, description: Worked out from the account's results, not set by a person }
               posts: { type: integer }
+    SatRematch:
+      type: object
+      description: >-
+        A Match again in the background: `reading` HolliHop, then `matching` the results one by one (`done` of
+        `total`, `changed` so far), then `done`, or `failed` with `problem` in words (the results already settled
+        stay; starting again carries on). `idle` when none ran since the API started.
+      required: [state, done, total, changed, problem, started_at, finished_at]
+      properties:
+        state: { type: string, enum: [idle, reading, matching, done, failed] }
+        done: { type: integer }
+        total: { type: integer }
+        changed: { type: integer }
+        problem: { type: string }
+        started_at: { type: [string, "null"], format: date-time }
+        finished_at: { type: [string, "null"], format: date-time }
     SatBot:
       type: object
       description: The results bot's health (spec 37.5), as it last wrote it down.

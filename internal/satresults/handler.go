@@ -66,7 +66,9 @@ func (h *Handler) RegisterAdmin(mux *http.ServeMux, require, super func(http.Han
 	mux.HandleFunc("PUT /v1/admin/sat/merges/{id}", superAdmin(h.merge))
 	mux.HandleFunc("DELETE /v1/admin/sat/merges/{id}", superAdmin(h.unmerge))
 	mux.HandleFunc("PUT /v1/admin/sat/senders/{id}", superAdmin(h.setSender))
-	mux.HandleFunc("POST /v1/admin/sat/rematch", superAdmin(h.rematch))
+	// Match again reads HolliHop in the background, not in the request.
+	mux.HandleFunc("POST /v1/admin/sat/rematch", super(h.rematch))
+	mux.HandleFunc("GET /v1/admin/sat/rematch", super(h.rematchStatus))
 	// Portraits don't need HolliHop.
 	mux.HandleFunc("GET /v1/admin/sat/portraits", super(h.portraits))
 	mux.HandleFunc("PUT /v1/admin/sat/portraits/{id}", super(h.setPortrait))
@@ -411,7 +413,11 @@ func (h *Handler) setSender(w http.ResponseWriter, r *http.Request) {
 	h.reply(w, r, "sat sender", out, err)
 }
 
+// rematch starts Match again, or answers the one under way.
 func (h *Handler) rematch(w http.ResponseWriter, r *http.Request) {
-	n, err := h.svc.Rematch(r.Context())
-	h.reply(w, r, "sat rematch", map[string]int{"changed": n}, err)
+	httpx.WriteJSON(w, r, http.StatusAccepted, h.svc.StartRematch())
+}
+
+func (h *Handler) rematchStatus(w http.ResponseWriter, r *http.Request) {
+	httpx.WriteJSON(w, r, http.StatusOK, h.svc.RematchStatus())
 }

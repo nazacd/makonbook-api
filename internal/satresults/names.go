@@ -159,42 +159,47 @@ func editSimilarity(a, b string) float64 {
 // near are letters one transliteration or another writes for the same
 // sound (G'o'zal, Guzal; Dilmurod, Dilmurat; Ergashev, Ergashov; Yusupov,
 // Yusufov): swapping one for the other costs half a letter.
-var near = map[[2]rune]bool{}
+var near [128][128]bool
 
 func init() {
 	for _, p := range []string{"ou", "ao", "iu", "ei", "eo", "td", "pf", "pb", "sz", "kg"} {
-		a, b := rune(p[0]), rune(p[1])
-		near[[2]rune{a, b}], near[[2]rune{b, a}] = true, true
+		a, b := p[0], p[1]
+		near[a][b], near[b][a] = true, true
 	}
 }
 
+func isNear(a, b rune) bool { return a < 128 && b < 128 && near[a][b] }
+
 // distance is the optimal string alignment distance (Levenshtein with
-// swaps of neighbouring letters), near letters costing half.
+// swaps of neighbouring letters), near letters costing half. It keeps the
+// last three rows of the table only: it runs for every student a name is
+// compared with.
 func distance(a, b []rune) float64 {
-	d := make([][]float64, len(a)+1)
-	for i := range d {
-		d[i] = make([]float64, len(b)+1)
-		d[i][0] = float64(i)
-	}
-	for j := range d[0] {
-		d[0][j] = float64(j)
+	m := len(b) + 1
+	buf := make([]float64, 3*m)
+	before, prev, cur := buf[:m], buf[m:2*m], buf[2*m:]
+	for j := range prev {
+		prev[j] = float64(j)
 	}
 	for i := 1; i <= len(a); i++ {
+		cur[0] = float64(i)
 		for j := 1; j <= len(b); j++ {
 			cost := 1.0
 			switch {
 			case a[i-1] == b[j-1]:
 				cost = 0
-			case near[[2]rune{a[i-1], b[j-1]}]:
+			case isNear(a[i-1], b[j-1]):
 				cost = 0.5
 			}
-			d[i][j] = min(d[i-1][j]+1, d[i][j-1]+1, d[i-1][j-1]+cost)
+			v := min(prev[j]+1, cur[j-1]+1, prev[j-1]+cost)
 			if i > 1 && j > 1 && a[i-1] == b[j-2] && a[i-2] == b[j-1] {
-				d[i][j] = min(d[i][j], d[i-2][j-2]+1)
+				v = min(v, before[j-2]+1)
 			}
+			cur[j] = v
 		}
+		before, prev, cur = prev, cur, before
 	}
-	return d[len(a)][len(b)]
+	return prev[len(b)]
 }
 
 // Likeness is how alike two names are: the mean of the best pairing of
@@ -211,12 +216,13 @@ func (l Likeness) better(o Likeness) bool {
 	return l.Weakest > o.Weakest
 }
 
-// likeness compares two names already split into words.
-func likeness(a, b []string) Likeness {
+// likeness compares two names already split into words and written each
+// way (spellings), words compared by sim.
+func likeness(as, bs [][]string, sim func(a, b string) float64) Likeness {
 	var best Likeness
-	for _, va := range spellings(a) {
-		for _, vb := range spellings(b) {
-			if l := pairWords(va, vb); l.better(best) {
+	for _, va := range as {
+		for _, vb := range bs {
+			if l := pairWords(va, vb, sim); l.better(best) {
 				best = l
 			}
 		}
@@ -224,9 +230,27 @@ func likeness(a, b []string) Likeness {
 	return best
 }
 
+// wordSims remembers the words already compared in one search: many
+// students share a first name or a surname, and the comparison is the
+// same either way round.
+type wordSims map[[2]string]float64
+
+func (m wordSims) of(a, b string) float64 {
+	k := [2]string{a, b}
+	if b < a {
+		k = [2]string{b, a}
+	}
+	if s, ok := m[k]; ok {
+		return s
+	}
+	s := wordSimilarity(a, b)
+	m[k] = s
+	return s
+}
+
 // pairWords pairs every word of the shorter list with a different word of
 // the longer one, the pairing with the highest total.
-func pairWords(a, b []string) Likeness {
+func pairWords(a, b []string, similarity func(a, b string) float64) Likeness {
 	if len(a) > len(b) {
 		a, b = b, a
 	}
@@ -237,7 +261,7 @@ func pairWords(a, b []string) Likeness {
 	for i := range a {
 		sim[i] = make([]float64, len(b))
 		for j := range b {
-			sim[i][j] = wordSimilarity(a[i], b[j])
+			sim[i][j] = similarity(a[i], b[j])
 		}
 	}
 	used := make([]bool, len(b))
@@ -272,9 +296,10 @@ func pairWords(a, b []string) Likeness {
 
 // Person is someone to find by name: a HolliHop student.
 type Person struct {
-	ID    int32
-	Name  string
-	words []string
+	ID        int32
+	Name      string
+	words     []string
+	spellings [][]string
 }
 
 // Directory finds people by a name written another way.
@@ -287,6 +312,7 @@ func NewDirectory(people []Person) *Directory {
 	d := &Directory{people: make([]Person, len(people))}
 	for i, p := range people {
 		p.words = words(p.Name)
+		p.spellings = spellings(p.words)
 		d.people[i] = p
 	}
 	return d
@@ -308,12 +334,13 @@ func (d *Directory) Find(name string, n int, floor float64) []Found {
 	if len(q) == 0 {
 		return nil
 	}
+	qs, sims := spellings(q), wordSims{}
 	var out []Found
 	for _, p := range d.people {
 		if len(p.words) == 0 {
 			continue
 		}
-		if l := likeness(q, p.words); l.Score >= floor {
+		if l := likeness(qs, p.spellings, sims.of); l.Score >= floor {
 			out = append(out, Found{p, l})
 		}
 	}

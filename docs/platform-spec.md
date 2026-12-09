@@ -2231,8 +2231,10 @@ page, a picture as it is) beside what was read, the problems found, the student 
 studied before the test and with whom), the credits, the status and the messages it came in. A person can **choose the
 student** (the teachers are worked out again and the name remembered), **credit a subject** to any teacher or take the
 credit away (a credit set by hand stays), and **count**, set aside (with why), mark not ours or send back to check.
-Results settings (super admins): the thresholds, **Match again** (the results to check and the ones not ours, with
-HolliHop read afresh, the accounts' teachers as they are now; a person's choices stay), teachers counted as one, and
+Results settings (super admins): the thresholds, **Match again** (the results to check, the ones not ours and the online
+ones, with HolliHop read afresh, the accounts' teachers as they are now; a person's choices stay; it runs on the server
+in the background, longer than a request may last, and the card shows how far it has come, then what changed),
+teachers counted as one, and
 each account's teacher: choosing one (or Nobody, or Forget the choice, which works it out from the account's results
 again) settles the account's pictures with no name again at once, except those a person decided, and says how many
 changed: its pictures with no name and its online students (37.4). Whenever an account's worked-out teacher changes,
@@ -2246,7 +2248,8 @@ portraits moved to `teacher_portraits` (37.10), the `online` match and the bot's
 portrait or an account photo), `/results` (status, q, page), `/results/{id}` and its `/file`, `PUT
 /results/{id}/student`, `/credits/{subject}`, `/status`, `GET /students?q=&date=`, `/settings` (with the bot's health,
 `bot`); super admins `PUT
-/settings/thresholds`, `PUT`/`DELETE /merges/{id}`, `PUT /senders/{id}`, `POST /rematch`, `GET /portraits`, `PUT`
+/settings/thresholds`, `PUT`/`DELETE /merges/{id}`, `PUT /senders/{id}`, `POST /rematch` (starts it, 202) and `GET
+/rematch` (its state, done of total, changed), `GET /portraits`, `PUT`
 (the picture as the body) and `DELETE /portraits/{id}` (all under `/v1/admin/sat`). Commands: `results-bot`, `results
 import <folder>`, `results rematch`, `results portraits <folder>`. Settings: `TELEGRAM_RESULTS_TOKEN`,
 `TELEGRAM_RESULTS_CHAT_ID`, `TELEGRAM_RESULTS_SKIP_TOPICS` (deploy/DEPLOY.md).

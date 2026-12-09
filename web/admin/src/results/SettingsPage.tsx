@@ -1,7 +1,7 @@
 import { SlidersHorizontal } from 'lucide-react';
 import { useState } from 'react';
 
-import { readingHolliHop, useSatMerge, useSatRematch, useSatSaveThresholds, useSatSetSender, useSatSettings, type SatSettings, type SatThresholds } from '../api/hooks';
+import { rematchRunning, useSatMerge, useSatRematch, useSatRematchRun, useSatSaveThresholds, useSatSetSender, useSatSettings, type SatSettings, type SatThresholds } from '../api/hooks';
 import { Empty, ErrorNotice, Notice, PageIcon } from '../components/ui';
 import { dateTime } from '../lib/dates';
 import { plural, Waiting } from './common';
@@ -144,20 +144,47 @@ function Thresholds({ s }: { s: SatSettings }) {
   );
 }
 
+/** Match again runs on the server: the card follows it while it goes, and
+ * shows how the last one ended. */
 function Rematch() {
-  const run = useSatRematch();
+  const status = useSatRematchRun();
+  const start = useSatRematch();
+  const run = status.data;
+  const running = rematchRunning(run);
+  const changed = (n: number) => (n === 0 ? 'Nothing changed' : `${plural(n, 'result')} changed`);
   return (
     <section className="card stack" style={{ gap: 12 }}>
       <h2>Match again</h2>
       <p className="small muted">
-        Reads HolliHop afresh for the certificates waiting for a person and the ones not ours: a student added to HolliHop since, or a group corrected, is found
-        now. Whatever a person chose stays.
+        Reads HolliHop afresh for the certificates waiting for a person, the ones not ours and the online ones: a student added to HolliHop since, a group
+        corrected or an account linked to a teacher is found now. Whatever a person chose stays. It runs on the server, so this page can be left.
       </p>
-      {run.isError && <ErrorNotice error={run.error} title="Didn’t finish" />}
-      {run.isSuccess && <Notice tone="success">{run.data.changed === 0 ? 'Nothing changed.' : `${plural(run.data.changed, 'result')} changed.`}</Notice>}
+      {start.isError && <ErrorNotice error={start.error} title="Didn’t start" />}
+      {run?.state === 'reading' && <p className="small">Reading HolliHop: a minute or two.</p>}
+      {run?.state === 'matching' && (
+        <div className="stack" style={{ gap: 6 }}>
+          <span className="small">
+            Matching {run.done} of {run.total}
+            {run.changed > 0 && `, ${plural(run.changed, 'result')} changed so far`}.
+          </span>
+          <span className="progress" style={{ width: '100%', margin: 0 }} role="progressbar" aria-label="Match again" aria-valuemin={0} aria-valuemax={run.total} aria-valuenow={run.done}>
+            <span style={{ width: `${run.total > 0 ? (100 * run.done) / run.total : 0}%` }} />
+          </span>
+        </div>
+      )}
+      {run?.state === 'done' && (
+        <Notice tone="success">
+          {changed(run.changed)} among {plural(run.total, 'result')}. Finished {ago(run.finished_at)}.
+        </Notice>
+      )}
+      {run?.state === 'failed' && (
+        <Notice tone="error" title="Didn’t finish">
+          {run.problem} {run.total > 0 && `${run.done} of ${run.total} were matched first; ${changed(run.changed).toLowerCase()}.`}
+        </Notice>
+      )}
       <div className="toolbar">
-        <button type="button" className="btn small" disabled={run.isPending} onClick={() => run.mutate()}>
-          {run.isPending ? (readingHolliHop(run.failureReason) ? 'Reading HolliHop…' : 'Matching…') : 'Match again'}
+        <button type="button" className="btn small" disabled={running || start.isPending || status.isPending} onClick={() => start.mutate()}>
+          {running ? 'Matching…' : 'Match again'}
         </button>
       </div>
     </section>

@@ -4,6 +4,7 @@ import {
   useQuery,
   useQueryClient,
 } from "@tanstack/react-query";
+import { useEffect, useRef } from "react";
 
 import { api, ApiError, call, CSRF, type Schemas } from "./client";
 
@@ -1253,6 +1254,7 @@ export type SatCandidate = Schemas["SatCandidate"];
 export type SatSettings = Schemas["SatSettings"];
 export type SatThresholds = Schemas["SatThresholds"];
 export type SatSenderChange = Schemas["SatSenderChange"];
+export type SatRematch = Schemas["SatRematch"];
 export type SatStatus = SatResult["status"];
 export type SatSubject = Schemas["SatCredit"]["subject"];
 
@@ -1453,11 +1455,34 @@ export function useSatRemovePortrait() {
   return useSatPortraitChange((id: number) => call(api.DELETE("/v1/admin/sat/portraits/{id}", { params: { header: CSRF, path: { id } } })));
 }
 
+/** Whether a Match again is under way on the server. */
+export function rematchRunning(run: SatRematch | undefined): boolean {
+  return run?.state === "reading" || run?.state === "matching";
+}
+
+/** The latest Match again, asked every 1.5 s while it runs on the server;
+ * when it ends, the results and figures it changed are fetched again. */
+export function useSatRematchRun() {
+  const qc = useQueryClient();
+  const q = useQuery({
+    queryKey: ["sat", "rematch"],
+    queryFn: () => call(api.GET("/v1/admin/sat/rematch")),
+    refetchInterval: (q) => (rematchRunning(q.state.data) ? 1_500 : false),
+  });
+  const running = rematchRunning(q.data);
+  const was = useRef(running);
+  useEffect(() => {
+    if (was.current && !running) void qc.invalidateQueries({ queryKey: ["sat"], predicate: (x) => x.queryKey[1] !== "rematch" });
+    was.current = running;
+  }, [running, qc]);
+  return q;
+}
+
+/** Starts Match again on the server (or finds the one under way). */
 export function useSatRematch() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: () => call(api.POST("/v1/admin/sat/rematch", { params: { header: CSRF } })),
-    onSuccess: () => void qc.invalidateQueries({ queryKey: ["sat"] }),
-    ...changeUntilRead,
+    onSuccess: (run) => qc.setQueryData(["sat", "rematch"], run),
   });
 }
