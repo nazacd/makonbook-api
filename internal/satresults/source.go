@@ -2,6 +2,8 @@ package satresults
 
 import (
 	"context"
+	"errors"
+	"log/slog"
 	"strings"
 	"sync"
 	"time"
@@ -29,33 +31,119 @@ type book struct {
 	enrollments map[int32][]hollihop.EdUnitStudent
 }
 
-// bookAge is how long a book is used before HolliHop is read again.
-const bookAge = 6 * time.Hour
+// ErrLoading: HolliHop is still being read, which takes a minute or two;
+// the admin panel asks again shortly (spec 37.8).
+var ErrLoading = errors.New("satresults: HolliHop is still being read")
 
-// library keeps the latest book and reads a new one when it is old.
+const (
+	// bookAge is how long a book is used before HolliHop is read again.
+	bookAge = 6 * time.Hour
+	// freshAge is how old a book asked for afresh may be: a read that
+	// finished a moment ago is fresh.
+	freshAge = 5 * time.Minute
+	// readTimeout bounds one read of the whole of HolliHop.
+	readTimeout = 10 * time.Minute
+)
+
+// library keeps the latest book. HolliHop is read in the background, one
+// read at a time: the whole of it takes a minute or two, longer than a
+// request may wait, so a request that stops waiting leaves the read going
+// for the next one.
 type library struct {
-	hh  HolliHop
-	now func() time.Time
-	mu  sync.Mutex
-	cur *book
+	hh   HolliHop
+	now  func() time.Time
+	mu   sync.Mutex
+	cur  *book
+	next *reading // the read under way, nil when none
 }
 
-// get returns a book no older than bookAge (fresh: read now).
+// reading is a read of HolliHop under way; done is closed when it ends.
+type reading struct {
+	done chan struct{}
+	b    *book
+	err  error
+}
+
+type waitKey struct{}
+
+// WaitAtMost makes calls with the returned context wait at most d for
+// HolliHop to be read, then answer ErrLoading while the read goes on: for
+// requests, which the server and the proxy cut off.
+func WaitAtMost(ctx context.Context, d time.Duration) context.Context {
+	return context.WithValue(ctx, waitKey{}, d)
+}
+
+// get returns a book no older than bookAge, or freshAge when fresh. Unless
+// fresh, an old book is used while a new one is read.
 func (l *library) get(ctx context.Context, fresh bool) (*book, error) {
+	maxAge := bookAge
+	if fresh {
+		maxAge = freshAge
+	}
+	l.mu.Lock()
+	cur := l.cur
+	if cur != nil && l.now().Sub(cur.at) < maxAge {
+		l.mu.Unlock()
+		return cur, nil
+	}
+	r := l.start(ctx)
+	l.mu.Unlock()
+	if cur != nil && !fresh {
+		return cur, nil
+	}
+	var limit <-chan time.Time
+	if d, ok := ctx.Value(waitKey{}).(time.Duration); ok {
+		t := time.NewTimer(d)
+		defer t.Stop()
+		limit = t.C
+	}
+	select {
+	case <-r.done:
+		return r.b, r.err
+	case <-limit:
+		return nil, ErrLoading
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+// warm starts a read unless there is a book or one is under way.
+func (l *library) warm(ctx context.Context) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if l.cur != nil && !fresh && l.now().Sub(l.cur.at) < bookAge {
-		return l.cur, nil
+	if l.cur == nil {
+		l.start(ctx)
 	}
-	b, err := read(ctx, l.hh, l.now())
-	if err != nil {
-		if l.cur != nil && !fresh {
-			return l.cur, nil // an old book beats none
+}
+
+// start begins a read unless one is under way; l.mu is held. The read keeps
+// ctx's values but not its end.
+func (l *library) start(ctx context.Context) *reading {
+	if l.next != nil {
+		return l.next
+	}
+	r := &reading{done: make(chan struct{})}
+	l.next = r
+	go func() {
+		rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), readTimeout)
+		defer cancel()
+		began := time.Now()
+		r.b, r.err = read(rctx, l.hh, l.now())
+		if r.err != nil {
+			slog.WarnContext(rctx, "SAT results: reading HolliHop failed", "error", r.err)
+		} else {
+			slog.InfoContext(rctx, "SAT results: HolliHop read", "students", len(r.b.students), "groups", len(r.b.groups.byID),
+				"took", time.Since(began).Round(time.Second).String())
 		}
-		return nil, err
-	}
-	l.cur = b
-	return b, nil
+		l.mu.Lock()
+		if r.err == nil {
+			l.cur = r.b
+		}
+		l.next = nil
+		l.mu.Unlock()
+		close(r.done)
+	}()
+	return r
 }
 
 func read(ctx context.Context, hh HolliHop, at time.Time) (*book, error) {

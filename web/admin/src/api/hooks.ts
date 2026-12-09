@@ -5,7 +5,7 @@ import {
   useQueryClient,
 } from "@tanstack/react-query";
 
-import { api, call, CSRF, type Schemas } from "./client";
+import { api, ApiError, call, CSRF, type Schemas } from "./client";
 
 export type Profile = Schemas["AdminProfile"];
 export type Lesson = Schemas["AdminLesson"];
@@ -1255,6 +1255,24 @@ export type SatThresholds = Schemas["SatThresholds"];
 export type SatStatus = SatResult["status"];
 export type SatSubject = Schemas["SatCredit"]["subject"];
 
+/** HolliHop is still being read (a minute or two after the API starts): the API asks to be asked again. */
+export function readingHolliHop(error: unknown): boolean {
+  return error instanceof ApiError && error.code === "hollihop_loading";
+}
+
+/** A query that names HolliHop's people asks again while HolliHop is read (each try waits up to 20 s there). */
+const untilRead = {
+  retry: (count: number, error: Error) =>
+    readingHolliHop(error) ? count < 40 : !(error instanceof ApiError && error.status > 0 && error.status < 500) && count < 2,
+  retryDelay: (count: number, error: Error) => (readingHolliHop(error) ? 3000 : Math.min(1000 * 2 ** count, 30000)),
+};
+
+/** A change asks again only while HolliHop is read; it is safe to send twice. */
+const changeUntilRead = {
+  retry: (count: number, error: Error) => readingHolliHop(error) && count < 40,
+  retryDelay: 3000,
+};
+
 /** The statistics' period and branch: empty strings and 0 mean all. */
 export type SatPeriod = { from: string; to: string; office: number };
 
@@ -1297,6 +1315,7 @@ export function useSatResult(id: number) {
   return useQuery({
     queryKey: ["sat", "result", id],
     queryFn: () => call(api.GET("/v1/admin/sat/results/{id}", { params: { path: { id } } })),
+    ...untilRead,
   });
 }
 
@@ -1309,6 +1328,7 @@ function useSatResultChange<V>(fn: (v: V) => Promise<SatResultDetail>) {
       qc.setQueryData(["sat", "result", d.id], d);
       void qc.invalidateQueries({ predicate: (q) => q.queryKey[0] === "sat" && q.queryKey[1] !== "result" });
     },
+    ...changeUntilRead,
   });
 }
 
@@ -1337,6 +1357,7 @@ export function useSatFindStudents(q: string, date: string) {
     queryFn: () => call(api.GET("/v1/admin/sat/students", { params: { query: { q, date } } })),
     enabled: q.length >= 2,
     placeholderData: keepPreviousData,
+    ...untilRead,
   });
 }
 
@@ -1347,6 +1368,7 @@ export function useSatFindTeachers(q: string) {
     queryFn: () => call(api.GET("/v1/admin/sat/teachers", { params: { query: { q } } })),
     enabled: q.length >= 2,
     placeholderData: keepPreviousData,
+    ...untilRead,
   });
 }
 
@@ -1354,6 +1376,7 @@ export function useSatSettings() {
   return useQuery({
     queryKey: ["sat", "settings"],
     queryFn: () => call(api.GET("/v1/admin/sat/settings")),
+    ...untilRead,
   });
 }
 
@@ -1366,6 +1389,7 @@ function useSatSettingsChange<V>(fn: (v: V) => Promise<SatSettings>) {
       qc.setQueryData(["sat", "settings"], d);
       void qc.invalidateQueries({ predicate: (q) => q.queryKey[0] === "sat" && q.queryKey[1] !== "settings" });
     },
+    ...changeUntilRead,
   });
 }
 
@@ -1394,5 +1418,6 @@ export function useSatRematch() {
   return useMutation({
     mutationFn: () => call(api.POST("/v1/admin/sat/rematch", { params: { header: CSRF } })),
     onSuccess: () => void qc.invalidateQueries({ queryKey: ["sat"] }),
+    ...changeUntilRead,
   });
 }

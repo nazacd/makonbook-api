@@ -211,16 +211,18 @@ func Handler(d Deps) http.Handler {
 	// Teachers' SAT results (spec 37): the certificates the results bot
 	// collects, matched to HolliHop's students and credited to their
 	// teachers; the statistics.
-	if d.Results != nil {
-		satresults.NewHandler(satresults.NewService(d.Pool, d.Results)).RegisterAdmin(mux, adminHandler.Require, adminHandler.RequireSuper)
-	}
-	competitions.NewHandler(roadmapSvc, authHandler.Require, authHandler.RequireContent, adminHandler.RequireEditor).Register(mux)
-	// The Arena (spec 32): live duels, played by an engine in this process.
-	engine := arena.NewEngine(d.Pool, practiceSvc, d.Location, d.Log).WithXP(xpSvc.Hook()).WithModeration(d.Moderation)
 	ctx := d.Ctx
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	if d.Results != nil {
+		results := satresults.NewService(d.Pool, d.Results)
+		results.Warm(ctx) // HolliHop takes a minute or two: read it before the panel asks
+		satresults.NewHandler(results).RegisterAdmin(mux, adminHandler.Require, adminHandler.RequireSuper)
+	}
+	competitions.NewHandler(roadmapSvc, authHandler.Require, authHandler.RequireContent, adminHandler.RequireEditor).Register(mux)
+	// The Arena (spec 32): live duels, played by an engine in this process.
+	engine := arena.NewEngine(d.Pool, practiceSvc, d.Location, d.Log).WithXP(xpSvc.Hook()).WithModeration(d.Moderation)
 	go engine.Run(ctx)
 	arenaHandler := arena.NewHandler(engine, authHandler.RequireContent)
 	arenaHandler.Register(mux)

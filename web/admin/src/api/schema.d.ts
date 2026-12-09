@@ -5755,7 +5755,7 @@ export interface paths {
         };
         /**
          * The results' settings
-         * @description The thresholds, the teachers merged into others, and the Telegram accounts results come from with their teachers.
+         * @description The thresholds, the teachers merged into others, and the Telegram accounts results come from with their teachers. This and the other calls that name HolliHop's students or teachers answer 503 hollihop_loading (with Retry-After) while HolliHop is still being read, a minute or two after the API starts: ask again.
          */
         get: operations["adminSatSettings"];
         put?: never;
@@ -20263,6 +20263,7 @@ export interface operations {
                 };
             };
             401: components["responses"]["Error"];
+            503: components["responses"]["Error"];
         };
     };
     adminSatPhoto: {
@@ -20340,6 +20341,7 @@ export interface operations {
             };
             401: components["responses"]["Error"];
             404: components["responses"]["Error"];
+            503: components["responses"]["Error"];
         };
     };
     adminSatResultFile: {
@@ -20404,6 +20406,7 @@ export interface operations {
             403: components["responses"]["Error"];
             404: components["responses"]["Error"];
             422: components["responses"]["Error"];
+            503: components["responses"]["Error"];
         };
     };
     adminSatSetCredit: {
@@ -20441,6 +20444,7 @@ export interface operations {
             403: components["responses"]["Error"];
             404: components["responses"]["Error"];
             422: components["responses"]["Error"];
+            503: components["responses"]["Error"];
         };
     };
     adminSatSetStatus: {
@@ -20478,6 +20482,7 @@ export interface operations {
             403: components["responses"]["Error"];
             404: components["responses"]["Error"];
             422: components["responses"]["Error"];
+            503: components["responses"]["Error"];
         };
     };
     adminSatFindStudents: {
@@ -20507,6 +20512,7 @@ export interface operations {
             };
             400: components["responses"]["Error"];
             401: components["responses"]["Error"];
+            503: components["responses"]["Error"];
         };
     };
     adminSatSettings: {
@@ -20528,6 +20534,7 @@ export interface operations {
                 };
             };
             401: components["responses"]["Error"];
+            503: components["responses"]["Error"];
         };
     };
     adminSatSaveThresholds: {
@@ -20558,6 +20565,7 @@ export interface operations {
             401: components["responses"]["Error"];
             403: components["responses"]["Error"];
             422: components["responses"]["Error"];
+            503: components["responses"]["Error"];
         };
     };
     adminSatMerge: {
@@ -20593,6 +20601,7 @@ export interface operations {
             401: components["responses"]["Error"];
             403: components["responses"]["Error"];
             422: components["responses"]["Error"];
+            503: components["responses"]["Error"];
         };
     };
     adminSatUnmerge: {
@@ -20620,6 +20629,7 @@ export interface operations {
             };
             401: components["responses"]["Error"];
             403: components["responses"]["Error"];
+            503: components["responses"]["Error"];
         };
     };
     adminSatSetSender: {
@@ -20658,6 +20668,7 @@ export interface operations {
             403: components["responses"]["Error"];
             404: components["responses"]["Error"];
             422: components["responses"]["Error"];
+            503: components["responses"]["Error"];
         };
     };
     adminSatRematch: {
@@ -20685,6 +20696,7 @@ export interface operations {
             };
             401: components["responses"]["Error"];
             403: components["responses"]["Error"];
+            503: components["responses"]["Error"];
         };
     };
 }

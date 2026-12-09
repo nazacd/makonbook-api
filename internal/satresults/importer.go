@@ -63,7 +63,8 @@ type ImportSummary struct {
 }
 
 // Import loads a history folder: every file is checked first and nothing is
-// stored unless all of it passes. PDFs go first, then the pictures with a
+// stored unless all of it passes; then HolliHop is read (progress is told
+// 0 files done once it is). PDFs go first, then the pictures with a
 // name; then each account's teacher is worked out from them, and the
 // pictures with no name are credited to it. Importing the same folder
 // again changes nothing.
@@ -98,6 +99,15 @@ func (s *Service) Import(ctx context.Context, folder string, loc *time.Location,
 		}
 		return a.PostedAt.Compare(b.PostedAt)
 	})
+
+	// HolliHop first, outside any transaction: the whole of it takes a
+	// minute or two.
+	if _, err := s.lib.get(ctx, false); err != nil {
+		return ImportSummary{}, fmt.Errorf("read HolliHop: %w", err)
+	}
+	if progress != nil {
+		progress(0, len(certs))
+	}
 
 	sum := ImportSummary{Posts: map[string]int{}, Statuses: map[string]int{}}
 	var teachers map[int64]SenderTeacher

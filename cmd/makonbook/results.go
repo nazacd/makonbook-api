@@ -60,6 +60,7 @@ func runResults(ctx context.Context, cfg config.Config, args []string, stdout io
 	}
 	switch args[1] {
 	case "rematch":
+		fmt.Fprintln(stdout, "reading HolliHop afresh (a minute or two)")
 		n, err := svc.Rematch(ctx)
 		if err != nil {
 			return err
@@ -67,7 +68,12 @@ func runResults(ctx context.Context, cfg config.Config, args []string, stdout io
 		fmt.Fprintf(stdout, "%d results changed\n", n)
 		return nil
 	}
+	fmt.Fprintln(stdout, "checking the files, then reading HolliHop: every student, group and enrollment (a minute or two)")
 	sum, err := svc.Import(ctx, args[2], cfg.Location, func(done, total int) {
+		if done == 0 {
+			fmt.Fprintf(stdout, "HolliHop read; importing %d files\n", total)
+			return
+		}
 		fmt.Fprintf(stdout, "files: %d of %d\n", done, total)
 	})
 	if err != nil {
@@ -112,6 +118,7 @@ func resultsBot(ctx context.Context, cfg config.Config, log *slog.Logger) error 
 	if err != nil {
 		return err
 	}
+	svc.Warm(ctx) // read HolliHop now, not inside the first certificate's transaction
 	bot := resultsbot.New(telegram.New(cfg.TelegramResultsToken), svc, cfg.TelegramResultsChatID, cfg.TelegramResultsSkipTopics, log)
 	return bot.Run(ctx)
 }

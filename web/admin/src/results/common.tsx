@@ -1,9 +1,16 @@
 import { useSearchParams } from 'react-router';
 
-import type { SatPeriod, SatResult, SatStatus, SatSubject } from '../api/hooks';
+import { readingHolliHop, type SatPeriod, type SatResult, type SatStatus, type SatSubject } from '../api/hooks';
+import { Loading } from '../components/ui';
 import { isDate, schoolToday } from '../lib/dates';
 
 // Words and small pieces the SAT results' pages share (spec 37).
+
+/** Loading; while HolliHop is still being read, why it takes a while. */
+export function Waiting({ reason }: { reason: unknown }) {
+  if (!readingHolliHop(reason)) return <Loading />;
+  return <Loading label="Reading HolliHop’s students, groups and teachers. After the API restarts this takes a minute or two; the page fills in by itself." />;
+}
 
 export const SUBJECT: Record<SatSubject, string> = { math: 'Math', english: 'Reading and Writing' };
 export const SUBJECT_SHORT: Record<SatSubject, string> = { math: 'Math', english: 'R&W' };

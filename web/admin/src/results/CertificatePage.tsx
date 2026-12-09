@@ -3,9 +3,9 @@ import { lazy, Suspense, useState } from 'react';
 import { Link, useParams } from 'react-router';
 
 import { useSatResult, useSatSetCredit, useSatSetStatus, useSatSetStudent, type SatResultDetail, type SatStatus } from '../api/hooks';
-import { ErrorNotice, Loading, Notice, PageIcon } from '../components/ui';
+import { ErrorNotice, Notice, PageIcon } from '../components/ui';
 import { dateTime, longDate } from '../lib/dates';
-import { MATCH, STATUS, StatusChip, VALIDITY } from './common';
+import { MATCH, STATUS, StatusChip, VALIDITY, Waiting } from './common';
 import { CandidateRow, StudentPicker, TeacherPicker } from './pickers';
 import { SubjectTag } from './TeacherPage';
 
@@ -25,7 +25,7 @@ const OUTCOME: Record<SatResultDetail['posts'][number]['outcome'], string> = {
 export function SatCertificatePage() {
   const id = Number(useParams().id);
   const q = useSatResult(id);
-  if (q.isPending) return <Loading />;
+  if (q.isPending) return <Waiting reason={q.failureReason} />;
   if (q.isError) return <ErrorNotice error={q.error} />;
   const r = q.data;
   const file = `/v1/admin/sat/results/${r.id}/file`;
