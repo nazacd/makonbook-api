@@ -3102,191 +3102,6 @@ paths:
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
         "422": { $ref: "#/components/responses/Error" }
-  /v1/teacher/exam-sessions:
-    get:
-      summary: The exam sittings with papers the teacher checks
-      description: |
-        Spec 35.3. A sitting shows when the teacher keeps its room or a
-        paper is of a group they teach (or taught). Newest first.
-      operationId: teacherExamSessions
-      tags: [exams]
-      security: [{ bearer: [] }]
-      responses:
-        "200":
-          description: The sittings
-          content:
-            application/json:
-              schema:
-                type: object
-                required: [sessions]
-                properties:
-                  sessions: { type: array, items: { $ref: "#/components/schemas/TeacherExamSession" } }
-        "401": { $ref: "#/components/responses/Error" }
-        "403": { $ref: "#/components/responses/Error" }
-  /v1/teacher/exam-sessions/{id}:
-    get:
-      summary: A sitting's answer sheet
-      description: |
-        The teacher's papers (every paper for the room's teacher), the key
-        and each paper's marks once the sitting is over, and the journal.
-      operationId: teacherExamSheet
-      tags: [exams]
-      security: [{ bearer: [] }]
-      parameters:
-        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
-      responses:
-        "200":
-          description: The sheet
-          content: { application/json: { schema: { $ref: "#/components/schemas/ExamSheet" } } }
-        "401": { $ref: "#/components/responses/Error" }
-        "403": { $ref: "#/components/responses/Error" }
-        "404": { $ref: "#/components/responses/Error" }
-  /v1/teacher/exam-sessions/{id}/seats:
-    put:
-      summary: Save typed papers
-      description: |
-        Each paper's answers (by question number) and status. Opens when the
-        sitting is over (409 `exam_not_over`) and closes at publication (409
-        `exam_published`: correct a paper instead). A changed answer of a
-        paper typed before, and every status change, go to the journal;
-        `annulled` needs a reason (422 `invalid_exam`); a blank paper marked
-        checked counts as typed. 403 for a paper that isn't the teacher's.
-      operationId: saveExamSheet
-      tags: [exams]
-      security: [{ bearer: [] }]
-      parameters:
-        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [seats]
-              properties:
-                seats:
-                  type: array
-                  items:
-                    type: object
-                    required: [id, answers, status]
-                    properties:
-                      id: { type: integer, format: int64 }
-                      answers: { type: object, additionalProperties: { type: string }, description: "{\"1\": \"B\", \"23\": \"3/4\"}" }
-                      status: { $ref: "#/components/schemas/ExamSeatStatus" }
-                      reason: { type: string, maxLength: 300 }
-      responses:
-        "200":
-          description: The sheet as it is now
-          content: { application/json: { schema: { $ref: "#/components/schemas/ExamSheet" } } }
-        "401": { $ref: "#/components/responses/Error" }
-        "403": { $ref: "#/components/responses/Error" }
-        "404": { $ref: "#/components/responses/Error" }
-        "409": { $ref: "#/components/responses/Error" }
-        "422": { $ref: "#/components/responses/Error" }
-  /v1/teacher/exam-sessions/{id}/checked:
-    post:
-      summary: Mark the teacher's typed, pending papers checked
-      operationId: checkExamPapers
-      tags: [exams]
-      security: [{ bearer: [] }]
-      parameters:
-        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
-      responses:
-        "200":
-          description: The sheet as it is now
-          content: { application/json: { schema: { $ref: "#/components/schemas/ExamSheet" } } }
-        "401": { $ref: "#/components/responses/Error" }
-        "403": { $ref: "#/components/responses/Error" }
-        "404": { $ref: "#/components/responses/Error" }
-        "409": { $ref: "#/components/responses/Error" }
-  /v1/teacher/exam-seats/{id}/correction:
-    post:
-      summary: Correct a published paper
-      description: |
-        Spec 35.4. With a reason (journalled); the term grade follows (a paper
-        no longer checked takes it back, unless another published paper of
-        the student in the exam's subject gives it); the student is told; an
-        open re-check of the paper is answered with the reason, accepted.
-        409 `exam_not_published` before publication; 422 `invalid_exam` with
-        no reason or nothing changed.
-      operationId: correctExamPaper
-      tags: [exams]
-      security: [{ bearer: [] }]
-      parameters:
-        - { name: id, in: path, required: true, schema: { type: integer, format: int64 } }
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [answers, status, reason]
-              properties:
-                answers: { type: object, additionalProperties: { type: string } }
-                status: { type: string, enum: [checked, absent, late, annulled] }
-                reason: { type: string, maxLength: 300 }
-      responses:
-        "200":
-          description: The sitting's sheet as it is now
-          content: { application/json: { schema: { $ref: "#/components/schemas/ExamSheet" } } }
-        "401": { $ref: "#/components/responses/Error" }
-        "403": { $ref: "#/components/responses/Error" }
-        "404": { $ref: "#/components/responses/Error" }
-        "409": { $ref: "#/components/responses/Error" }
-        "422": { $ref: "#/components/responses/Error" }
-  /v1/teacher/exam-appeals:
-    get:
-      summary: Re-checks of the teacher's papers, open first
-      operationId: teacherExamAppeals
-      tags: [exams]
-      security: [{ bearer: [] }]
-      responses:
-        "200":
-          description: The re-checks
-          content:
-            application/json:
-              schema:
-                type: object
-                required: [appeals]
-                properties:
-                  appeals: { type: array, items: { $ref: "#/components/schemas/TeacherExamAppeal" } }
-        "401": { $ref: "#/components/responses/Error" }
-        "403": { $ref: "#/components/responses/Error" }
-  /v1/teacher/exam-appeals/{id}/keep:
-    post:
-      summary: Answer a re-check, keeping the result
-      description: |
-        The student reads the answer. A re-check that changes the result is
-        answered by correcting the paper. 409 `appeal_answered` when answered.
-      operationId: keepExamResult
-      tags: [exams]
-      security: [{ bearer: [] }]
-      parameters:
-        - { name: id, in: path, required: true, schema: { type: integer, format: int64 } }
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [response]
-              properties:
-                response: { type: string, maxLength: 1000 }
-      responses:
-        "200":
-          description: The re-checks as they are now
-          content:
-            application/json:
-              schema:
-                type: object
-                required: [appeals]
-                properties:
-                  appeals: { type: array, items: { $ref: "#/components/schemas/TeacherExamAppeal" } }
-        "401": { $ref: "#/components/responses/Error" }
-        "403": { $ref: "#/components/responses/Error" }
-        "404": { $ref: "#/components/responses/Error" }
-        "409": { $ref: "#/components/responses/Error" }
-        "422": { $ref: "#/components/responses/Error" }
   /v1/teacher/support:
     get:
       summary: The support teacher's planner
@@ -5492,7 +5307,10 @@ paths:
         "422": { $ref: "#/components/responses/Error" }
   /v1/admin/exam-sessions/{id}:
     get:
-      summary: A sitting with its papers
+      summary: A sitting with its papers, the answer sheet
+      description: |
+        Every paper with its answers, its marks against the key and its
+        re-check; the key (empty until the sitting is over); the journal.
       operationId: adminExamSession
       tags: [admin]
       security: [{ adminCookie: [] }]
@@ -5619,6 +5437,152 @@ paths:
         "403": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
         "409": { $ref: "#/components/responses/Error" }
+  /v1/admin/exam-sessions/{id}/papers:
+    put:
+      summary: Save typed papers
+      description: |
+        Spec 35.3 (D59): the examiners type every paper of a sitting. Each
+        paper's answers (by question number) and status. Opens when the
+        sitting is over (409 `exam_not_over`) and closes at publication (409
+        `exam_published`: correct a paper instead). A changed answer of a
+        paper typed before, and every status change, go to the journal under
+        the admin's name; `annulled` needs a reason (422 `invalid_exam`); a
+        blank paper marked checked counts as typed. 422 for a paper that
+        isn't the sitting's.
+      operationId: adminSaveExamPapers
+      tags: [admin]
+      security: [{ adminCookie: [] }]
+      parameters:
+        - $ref: "#/components/parameters/AdminCSRF"
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [seats]
+              properties:
+                seats:
+                  type: array
+                  items:
+                    type: object
+                    required: [id, answers, status]
+                    properties:
+                      id: { type: integer, format: int64 }
+                      answers: { type: object, additionalProperties: { type: string }, description: "{\"1\": \"B\", \"23\": \"3/4\"}" }
+                      status: { $ref: "#/components/schemas/ExamSeatStatus" }
+                      reason: { type: string, maxLength: 300 }
+      responses:
+        "200":
+          description: The sitting as it is now
+          content: { application/json: { schema: { $ref: "#/components/schemas/ExamSessionDetail" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /v1/admin/exam-sessions/{id}/checked:
+    post:
+      summary: Mark the sitting's typed, pending papers checked
+      operationId: adminCheckExamPapers
+      tags: [admin]
+      security: [{ adminCookie: [] }]
+      parameters:
+        - $ref: "#/components/parameters/AdminCSRF"
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200":
+          description: The sitting as it is now
+          content: { application/json: { schema: { $ref: "#/components/schemas/ExamSessionDetail" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+  /v1/admin/exam-seats/{id}/correction:
+    post:
+      summary: Correct a published paper
+      description: |
+        Spec 35.4. With a reason (journalled); the term grade follows (a paper
+        no longer checked takes it back, unless another published paper of
+        the student in the exam's subject gives it); the student is told; an
+        open re-check of the paper is answered with the reason, accepted.
+        409 `exam_not_published` before publication; 422 `invalid_exam` with
+        no reason or nothing changed.
+      operationId: adminCorrectExamPaper
+      tags: [admin]
+      security: [{ adminCookie: [] }]
+      parameters:
+        - $ref: "#/components/parameters/AdminCSRF"
+        - { name: id, in: path, required: true, schema: { type: integer, format: int64 } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [answers, status, reason]
+              properties:
+                answers: { type: object, additionalProperties: { type: string } }
+                status: { type: string, enum: [checked, absent, late, annulled] }
+                reason: { type: string, maxLength: 300 }
+      responses:
+        "200":
+          description: The paper's sitting as it is now
+          content: { application/json: { schema: { $ref: "#/components/schemas/ExamSessionDetail" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /v1/admin/exam-appeals:
+    get:
+      summary: Re-checks students asked for, open first
+      description: Spec 35.6. Open ones first, then the newest; 300 at most.
+      operationId: adminExamAppeals
+      tags: [admin]
+      security: [{ adminCookie: [] }]
+      responses:
+        "200":
+          description: The re-checks
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [appeals]
+                properties:
+                  appeals: { type: array, items: { $ref: "#/components/schemas/ExamAppeal" } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+  /v1/admin/exam-appeals/{id}/keep:
+    post:
+      summary: Answer a re-check, keeping the result
+      description: |
+        The student reads the answer and is told. A re-check that changes
+        the result is answered by correcting the paper. 409 `appeal_answered`
+        when answered already.
+      operationId: adminKeepExamResult
+      tags: [admin]
+      security: [{ adminCookie: [] }]
+      parameters:
+        - $ref: "#/components/parameters/AdminCSRF"
+        - { name: id, in: path, required: true, schema: { type: integer, format: int64 } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [response]
+              properties:
+                response: { type: string, maxLength: 1000 }
+      responses:
+        "204": { description: Answered }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
   /v1/admin/exam-variants:
     get:
       summary: Tests kept for exams
@@ -8451,7 +8415,7 @@ components:
 
     ExamCounts:
       type: object
-      required: [seats, pending, entered, checked, absent, late, annulled]
+      required: [seats, pending, entered, checked, absent, late, annulled, appeals]
       properties:
         seats: { type: integer }
         pending: { type: integer }
@@ -8460,6 +8424,7 @@ components:
         absent: { type: integer }
         late: { type: integer }
         annulled: { type: integer }
+        appeals: { type: integer, description: Re-checks waiting for an answer }
 
     ExamPerson:
       type: object
@@ -8491,7 +8456,7 @@ components:
         minutes: { type: integer }
         room: { type: string }
         teacher:
-          description: Keeps the room and checks every paper
+          description: The teacher in the room (teachers don't see the papers)
           oneOf: [{ $ref: "#/components/schemas/ExamPerson" }, { type: "null" }]
         publish_at: { type: [string, "null"], format: date-time, description: A scheduled publication }
         published_at: { type: [string, "null"], format: date-time }
@@ -8545,7 +8510,7 @@ components:
 
     ExamSeat:
       type: object
-      required: [id, student, group, answers, status, reason, entered, result, entered_by, entered_at, checked_by, checked_at]
+      required: [id, student, group, answers, marks, status, reason, entered, result, entered_by, entered_at, checked_by, checked_at, appeal]
       properties:
         id: { type: integer, format: int64 }
         student:
@@ -8562,6 +8527,7 @@ components:
             id: { type: integer }
             name: { type: string }
         answers: { type: object, additionalProperties: { type: string }, description: "By question number: {\"1\": \"B\"}" }
+        marks: { type: array, items: { type: string, enum: [right, wrong, skipped] }, description: "By question; empty until the sitting is over" }
         status: { $ref: "#/components/schemas/ExamSeatStatus" }
         reason: { type: string }
         entered: { type: boolean, description: The answers were typed }
@@ -8572,6 +8538,43 @@ components:
         entered_at: { type: [string, "null"], format: date-time }
         checked_by: { type: [string, "null"] }
         checked_at: { type: [string, "null"], format: date-time }
+        appeal:
+          description: The student's re-check, if they asked for one
+          oneOf: [{ $ref: "#/components/schemas/ExamSeatAppeal" }, { type: "null" }]
+
+    ExamSeatAppeal:
+      type: object
+      required: [id, reason, status, response, resolved_by, created_at, resolved_at]
+      properties:
+        id: { type: integer, format: int64 }
+        reason: { type: string }
+        status: { type: string, enum: [open, accepted, rejected] }
+        response: { type: string }
+        resolved_by: { type: [string, "null"] }
+        created_at: { type: string, format: date-time }
+        resolved_at: { type: [string, "null"], format: date-time }
+
+    ExamChange:
+      type: object
+      required: [seat_id, field, old, new, reason, by, at]
+      properties:
+        seat_id: { type: integer, format: int64 }
+        field: { type: string, description: "A question's number, or status" }
+        old: { type: string }
+        new: { type: string }
+        reason: { type: string }
+        by: { type: string }
+        at: { type: string, format: date-time }
+
+    ExamKeyItem:
+      type: object
+      required: [number, module, type, correct, accepted]
+      properties:
+        number: { type: integer }
+        module: { type: integer, description: "1 or 2: where the question is on the paper" }
+        type: { type: string, enum: [mcq, grid_in] }
+        correct: { type: [string, "null"], description: "The letter, for mcq" }
+        accepted: { type: array, items: { type: string }, description: "Every accepted form, for grid-in" }
 
     ExamCandidate:
       type: object
@@ -8589,11 +8592,14 @@ components:
       allOf:
         - $ref: "#/components/schemas/ExamSession"
         - type: object
-          required: [exam, questions, seats, candidates]
+          required: [exam, questions, open, key, seats, changes, candidates]
           properties:
             exam: { $ref: "#/components/schemas/ExamRef" }
             questions: { type: integer }
+            open: { type: boolean, description: "The sheet takes answers: over and not published" }
+            key: { type: array, items: { $ref: "#/components/schemas/ExamKeyItem" }, description: "Empty until the sitting is over" }
             seats: { type: array, items: { $ref: "#/components/schemas/ExamSeat" } }
+            changes: { type: array, items: { $ref: "#/components/schemas/ExamChange" }, description: "The journal, newest first" }
             candidates: { type: array, items: { $ref: "#/components/schemas/ExamCandidate" }, description: "A retake: who may be added, absent and late first" }
 
     ExamVariantSubject:
@@ -8632,60 +8638,9 @@ components:
         teachers: { type: array, items: { $ref: "#/components/schemas/ExamPerson" } }
         variants: { type: array, items: { $ref: "#/components/schemas/ExamVariant" } }
 
-    TeacherExamSession:
-      allOf:
-        - $ref: "#/components/schemas/ExamSession"
-        - type: object
-          required: [exam, keeper, mine, open]
-          properties:
-            exam: { $ref: "#/components/schemas/ExamRef" }
-            keeper: { type: boolean, description: "Keeps the room: every paper is theirs" }
-            mine: { $ref: "#/components/schemas/ExamCounts" }
-            open: { type: boolean, description: "The sheet takes answers: over and not published" }
-
-    ExamKeyItem:
+    ExamAppeal:
       type: object
-      required: [number, type, correct, accepted]
-      properties:
-        number: { type: integer }
-        type: { type: string, enum: [mcq, grid_in] }
-        correct: { type: [string, "null"], description: "The letter, for mcq" }
-        accepted: { type: array, items: { type: string }, description: "Every accepted form, for grid-in" }
-
-    ExamSheet:
-      allOf:
-        - $ref: "#/components/schemas/TeacherExamSession"
-        - type: object
-          required: [questions, key, seats, changes]
-          properties:
-            questions: { type: integer }
-            key: { type: array, items: { $ref: "#/components/schemas/ExamKeyItem" }, description: "Empty until the sitting is over" }
-            seats:
-              type: array
-              items:
-                allOf:
-                  - $ref: "#/components/schemas/ExamSeat"
-                  - type: object
-                    required: [marks]
-                    properties:
-                      marks: { type: array, items: { type: string, enum: [right, wrong, skipped] } }
-            changes:
-              type: array
-              items:
-                type: object
-                required: [seat_id, field, old, new, reason, by, at]
-                properties:
-                  seat_id: { type: integer, format: int64 }
-                  field: { type: string, description: "A question's number, or status" }
-                  old: { type: string }
-                  new: { type: string }
-                  reason: { type: string }
-                  by: { type: string }
-                  at: { type: string, format: date-time }
-
-    TeacherExamAppeal:
-      type: object
-      required: [id, seat_id, session_id, student, group_name, exam, subject, retake, result, reason, status, response, resolved_by, created_at, resolved_at]
+      required: [id, seat_id, session_id, student, group_name, exam, subject, retake, starts_at, result, reason, status, response, resolved_by, created_at, resolved_at]
       properties:
         id: { type: integer, format: int64 }
         seat_id: { type: integer, format: int64 }
@@ -8701,6 +8656,7 @@ components:
         exam: { $ref: "#/components/schemas/ExamRef" }
         subject: { type: string, enum: [english, math] }
         retake: { type: boolean }
+        starts_at: { type: string, format: date-time, description: The sitting's start }
         result: { oneOf: [{ $ref: "#/components/schemas/ExamResult" }, { type: "null" }] }
         reason: { type: string }
         status: { type: string, enum: [open, accepted, rejected] }

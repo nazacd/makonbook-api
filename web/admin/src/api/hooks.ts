@@ -1048,6 +1048,12 @@ export type ExamSessionInput = Schemas["ExamSessionInput"];
 export type ExamOptions = Schemas["ExamOptions"];
 export type ExamSeat = Schemas["ExamSeat"];
 export type ExamVariant = Schemas["ExamVariant"];
+export type ExamKeyItem = Schemas["ExamKeyItem"];
+export type ExamChange = Schemas["ExamChange"];
+export type ExamAppeal = Schemas["ExamAppeal"];
+export type ExamSeatStatus = Schemas["ExamSeatStatus"];
+/** One paper as the answer sheet sends it. */
+export type PaperInput = { id: number; answers: Record<string, string>; status: ExamSeatStatus; reason: string };
 
 export function useExams() {
   return useQuery({
@@ -1128,7 +1134,7 @@ export function useExamSession(id: string) {
   });
 }
 
-/** The sitting as the API answered a change: written into its query, and the exams refetched. */
+/** The sitting as the API answered a change: written into its query, and the exams and re-checks refetched. */
 function useSessionChange<T>(
   id: string,
   fn: (v: T) => Promise<ExamSessionDetail>,
@@ -1138,6 +1144,71 @@ function useSessionChange<T>(
     mutationFn: fn,
     onSuccess: (s) => {
       qc.setQueryData(["exam-sessions", id], s);
+      void qc.invalidateQueries({ queryKey: ["exams"] });
+      void qc.invalidateQueries({ queryKey: ["exam-appeals"] });
+    },
+  });
+}
+
+/** Saves typed papers (spec 35.3): their answers and status. */
+export function useSavePapers(id: string) {
+  return useSessionChange(id, (seats: PaperInput[]) =>
+    call(
+      api.PUT("/v1/admin/exam-sessions/{id}/papers", {
+        params: { header: CSRF, path: { id } },
+        body: { seats },
+      }),
+    ),
+  );
+}
+
+/** Marks the sitting's typed, pending papers checked. */
+export function useCheckTyped(id: string) {
+  return useSessionChange(id, () =>
+    call(
+      api.POST("/v1/admin/exam-sessions/{id}/checked", {
+        params: { header: CSRF, path: { id } },
+      }),
+    ),
+  );
+}
+
+/** Corrects a published paper, with a reason; answers its open re-check. */
+export function useCorrectPaper(sessionId: string) {
+  return useSessionChange(
+    sessionId,
+    (v: { seat: number; answers: Record<string, string>; status: Exclude<ExamSeatStatus, "pending">; reason: string }) =>
+      call(
+        api.POST("/v1/admin/exam-seats/{id}/correction", {
+          params: { header: CSRF, path: { id: v.seat } },
+          body: { answers: v.answers, status: v.status, reason: v.reason },
+        }),
+      ),
+  );
+}
+
+/** The re-checks students asked for, open first (spec 35.6). */
+export function useExamAppeals() {
+  return useQuery({
+    queryKey: ["exam-appeals"],
+    queryFn: () => call(api.GET("/v1/admin/exam-appeals")),
+  });
+}
+
+/** Answers a re-check, keeping the result. */
+export function useKeepResult() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (v: { id: number; response: string }) =>
+      call(
+        api.POST("/v1/admin/exam-appeals/{id}/keep", {
+          params: { header: CSRF, path: { id: v.id } },
+          body: { response: v.response },
+        }),
+      ),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ["exam-appeals"] });
+      void qc.invalidateQueries({ queryKey: ["exam-sessions"] });
       void qc.invalidateQueries({ queryKey: ["exams"] });
     },
   });

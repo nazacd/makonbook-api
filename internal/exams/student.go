@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/nazacd/makonbook-api/internal/exams/examsdb"
 )
@@ -118,7 +117,7 @@ func (s *Service) StudentExam(ctx context.Context, student int32, seatID int64) 
 }
 
 // Appeal asks for a published result to be checked again: once, within
-// AppealDays of publication. The paper's teachers are told.
+// AppealDays of publication. The examiners find it in the admin panel.
 func (s *Service) Appeal(ctx context.Context, student int32, seatID int64, reason string) (StudentExam, error) {
 	reason = strings.TrimSpace(reason)
 	if reason == "" {
@@ -152,29 +151,8 @@ func (s *Service) Appeal(ctx context.Context, student int32, seatID int64, reaso
 		if !cur.CanAppeal {
 			return &StateError{CodeAppealClosed, "A re-check is asked for once, within 3 days of the results."}
 		}
-		if _, err := q.InsertAppeal(ctx, examsdb.InsertAppealParams{SeatID: seatID, Reason: reason}); err != nil {
-			return err
-		}
-		names, err := q.StudentName(ctx, seat.StudentClientID)
-		if err != nil {
-			return err
-		}
-		teachers, err := q.SeatTeachers(ctx, examsdb.SeatTeachersParams{GroupID: seat.GroupID, Today: pgtype.Date{Time: s.today(), Valid: true},
-			RoomTeacher: seat.TeacherID.Int32})
-		if err != nil {
-			return err
-		}
-		short := reason
-		if r := []rune(short); len(r) > 200 {
-			short = string(r[:200]) + "…"
-		}
-		for _, t := range teachers {
-			if err := s.notify(ctx, q, "teacher", t, "Re-check requested: "+strings.TrimSpace(names.FirstName+" "+names.LastName),
-				what(seat.Kind, seat.Subject, seat.Retake)+": "+short, "/term-exams/rechecks"); err != nil {
-				return err
-			}
-		}
-		return nil
+		_, err = q.InsertAppeal(ctx, examsdb.InsertAppealParams{SeatID: seatID, Reason: reason})
+		return err
 	})
 	if err != nil {
 		return StudentExam{}, err

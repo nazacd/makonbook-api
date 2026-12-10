@@ -1,9 +1,10 @@
 // Package exams is the mid-term and final exams (spec 35). The office sets an
 // exam for groups, each in its subject; a session is one sitting of a subject
 // on paper, on a test variant kept for exams (the main sitting, then
-// retakes); the groups' teachers type each paper's answers into a sheet and
-// check them; publishing a session writes its results into the term grades
-// (spec 30) and tells the students; a student may ask once for a re-check.
+// retakes); the examiners type each paper's answers into a sheet in the
+// admin panel and check them; publishing a session writes its results into
+// the term grades (spec 30) and tells the students; a student may ask once
+// for a re-check, which the examiners answer.
 package exams
 
 import (
@@ -120,16 +121,23 @@ func what(kind, subject string, retake bool) string {
 
 // Grading ------------------------------------------------------------------------
 
-// KeyItem is one question of a sitting's paper, as its teachers check it.
+// KeyItem is one question of a sitting's paper, as its examiners check it.
 type KeyItem struct {
 	Number   int      `json:"number"`
+	Module   int      `json:"module"`   // 1 or 2: where it is on the paper
 	Type     string   `json:"type"`     // mcq | grid_in
 	Correct  *string  `json:"correct"`  // the letter, for mcq
 	Accepted []string `json:"accepted"` // every accepted form, for grid-in
 }
 
 // paper is a variant's questions of one subject, in the paper's order.
-type paper []practice.PackageQuestion
+type paper []paperItem
+
+// paperItem is a question of a paper and the module it is in.
+type paperItem struct {
+	practice.PackageQuestion
+	module int
+}
 
 // paperOf reads the questions of test in subject, in order. ready: every one
 // is approved (a key nobody checked doesn't grade a term).
@@ -151,12 +159,12 @@ func (s *Service) paperOf(ctx context.Context, q *examsdb.Queries, test pgtype.U
 		return nil, false, err
 	}
 	out := make(paper, 0, len(ids))
-	for _, id := range ids {
+	for i, id := range ids {
 		pq, ok := byID[id]
 		if !ok {
 			return nil, false, fmt.Errorf("exams: question %s is gone", id)
 		}
-		out = append(out, pq)
+		out = append(out, paperItem{PackageQuestion: pq, module: int(rows[i].Module)})
 	}
 	return out, ready, nil
 }
@@ -164,7 +172,7 @@ func (s *Service) paperOf(ctx context.Context, q *examsdb.Queries, test pgtype.U
 func (p paper) key() []KeyItem {
 	out := make([]KeyItem, len(p))
 	for i, q := range p {
-		out[i] = KeyItem{Number: i + 1, Type: q.Type, Correct: q.Key, Accepted: q.Accepted}
+		out[i] = KeyItem{Number: i + 1, Module: q.module, Type: q.Type, Correct: q.Key, Accepted: q.Accepted}
 		if out[i].Accepted == nil {
 			out[i].Accepted = []string{}
 		}

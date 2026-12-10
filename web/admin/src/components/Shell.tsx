@@ -4,7 +4,9 @@ import { Link, Navigate, NavLink, Outlet, useLocation } from 'react-router';
 
 import { useMe, useSignOut, type Profile } from '../api/hooks';
 import { homeOf, LAYOUT, layoutFor, placeOf, scopeLine, tabsFor, type Area } from '../lib/nav';
+import { useNow } from '../lib/now';
 import { useTheme } from '../lib/theme';
+import { useWork, workCount } from '../exams/common';
 import { SignIn } from '../pages/SignIn';
 import { Wordmark } from './brand/Logo';
 import { ErrorNotice, Loading, Notice } from './ui';
@@ -12,7 +14,8 @@ import { ErrorNotice, Loading, Notice } from './ui';
 // Signed out, every address shows the sign-in form; signed in, the panel of
 // the person's role (lib/nav.ts): a floating sidebar of areas, the rarely
 // used ones folded under More, beside the page, whose area's other pages are
-// tabs above it. An examiner has no sidebar: a bar along the top.
+// tabs above it. An examiner has no sidebar: a bar along the top, opening
+// on To do.
 
 const MORE_KEY = 'mb.admin.more';
 
@@ -143,20 +146,28 @@ export function Shell() {
   );
 }
 
-/** An examiner's frame: no sidebar, the exams' pages along the top. */
+/** An examiner's frame: no sidebar, the exams' pages along the top, To do and Re-checks with how many wait. */
 function TopShell({ me }: { me: Profile }) {
   const { pathname } = useLocation();
   const place = placeOf(pathname);
   const exams = layoutFor(me).main.flatMap((a) => tabsFor(me, a));
+  const now = useNow();
+  const { work } = useWork(now);
+  const badge: Record<string, number> = work ? { '/exams/to-do': workCount(work), '/exams/rechecks': work.appeals.length } : {};
   return (
     <div className="topshell">
       <header className="topbar">
         <Wordmark panel={LAYOUT[me.role].title} />
         <nav className="topbar-nav" aria-label="Main">
           {exams.map((t) => (
-            <NavLink key={t.to} to={t.to} className={place?.tab === t ? 'active' : undefined}>
+            <Link key={t.to} to={t.to} className={place?.tab === t ? 'active' : undefined} aria-current={place?.tab === t ? 'page' : undefined}>
               {t.label}
-            </NavLink>
+              {(badge[t.to] ?? 0) > 0 && (
+                <span className="nav-badge" aria-label={`, ${badge[t.to]} waiting`}>
+                  {badge[t.to]}
+                </span>
+              )}
+            </Link>
           ))}
         </nav>
         <Foot me={me} />

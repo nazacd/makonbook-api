@@ -139,26 +139,26 @@ func TestExamFlow(t *testing.T) {
 		seat[st.Student.ClientID] = st.ID
 	}
 
-	// Teacher 3 teaches Math A: every paper; teacher 4 teaches English only: none.
-	sheet, err := svc.Sheet(ctx, 3, main.ID)
+	// The sitting is over: the sheet shows every paper and the key, by module.
+	sheet, err := svc.SessionDetail(ctx, mine, main.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(sheet.Seats) != 3 || len(sheet.Key) != 3 || !sheet.Open || sheet.Keeper || *sheet.Key[0].Correct != "B" {
-		t.Fatalf("sheet: %d seats, key %v, open %v", len(sheet.Seats), sheet.Key, sheet.Open)
-	}
-	if _, err := svc.Sheet(ctx, 4, main.ID); !errors.Is(err, ErrNotFound) {
-		t.Fatalf("teacher of another group: %v", err)
-	}
-	if list, _ := svc.TeacherSessions(ctx, 5); len(list) != 1 || !list[0].Keeper || list[0].Mine.Seats != 3 {
-		t.Fatalf("the keeper's list: %+v", list)
+	if len(sheet.Seats) != 3 || len(sheet.Key) != 3 || !sheet.Open || *sheet.Key[0].Correct != "B" || sheet.Key[1].Module != 1 || sheet.Key[2].Module != 2 {
+		t.Fatalf("sheet: %d seats, key %+v, open %v", len(sheet.Seats), sheet.Key, sheet.Open)
 	}
 
 	// Typing: Ali 2 of 3 (".5" is 1/2), Bek absent, Dana annulled only with a reason.
-	if _, err := svc.SaveSheet(ctx, 3, main.ID, []SeatInput{{ID: seat[13], Status: StatusAnnulled}}); !isInput(err) {
+	if _, err := svc.SaveSheet(ctx, other, "Other", main.ID, []SeatInput{{ID: seat[12], Status: StatusAbsent}}); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("another branch types: %v", err)
+	}
+	if _, err := svc.SaveSheet(ctx, mine, "Nodira", main.ID, []SeatInput{{ID: 999999, Status: StatusAbsent}}); !isInput(err) {
+		t.Fatalf("a paper of no sitting: %v", err)
+	}
+	if _, err := svc.SaveSheet(ctx, mine, "Nodira", main.ID, []SeatInput{{ID: seat[13], Status: StatusAnnulled}}); !isInput(err) {
 		t.Fatalf("annulled without a reason: %v", err)
 	}
-	sheet, err = svc.SaveSheet(ctx, 3, main.ID, []SeatInput{
+	sheet, err = svc.SaveSheet(ctx, mine, "Nodira", main.ID, []SeatInput{
 		{ID: seat[11], Answers: map[string]string{"1": "b", "2": "A", "3": " .5 ", "9": "C"}, Status: StatusPending},
 		{ID: seat[12], Status: StatusAbsent},
 		{ID: seat[13], Status: StatusAnnulled, Reason: "Copied"},
@@ -173,18 +173,21 @@ func TestExamFlow(t *testing.T) {
 		}
 	}
 	// A typed answer changed is journalled.
-	if _, err := svc.SaveSheet(ctx, 3, main.ID, []SeatInput{{ID: seat[11], Answers: map[string]string{"1": "B", "2": "D", "3": ".5"}, Status: StatusPending}}); err != nil {
+	if sheet, err = svc.SaveSheet(ctx, mine, "Nodira", main.ID, []SeatInput{{ID: seat[11], Answers: map[string]string{"1": "B", "2": "D", "3": ".5"}, Status: StatusPending}}); err != nil {
 		t.Fatal(err)
 	}
-	if n := count(t, pool, `SELECT count(*) FROM exam_changes WHERE seat_id = $1 AND field = '2' AND old_value = 'A' AND new_value = 'D'`, seat[11]); n != 1 {
+	if n := count(t, pool, `SELECT count(*) FROM exam_changes WHERE seat_id = $1 AND field = '2' AND old_value = 'A' AND new_value = 'D' AND changed_by = 'Nodira'`, seat[11]); n != 1 {
 		t.Fatalf("journal: %d", n)
+	}
+	if len(sheet.Changes) == 0 || sheet.Changes[0].By != "Nodira" {
+		t.Fatalf("the sheet's journal: %+v", sheet.Changes)
 	}
 
 	// Not ready while Ali is pending; checking the typed papers makes it ready.
 	if _, err := svc.Publish(ctx, mine, "Aziza", main.ID, nil); stateCode(err) != CodeNotReady {
 		t.Fatalf("publish with a pending paper: %v", err)
 	}
-	if sheet, err = svc.CheckEntered(ctx, 3, main.ID); err != nil || sheet.Counts.Pending != 0 || !sheet.Ready {
+	if sheet, err = svc.CheckEntered(ctx, mine, "Nodira", main.ID); err != nil || sheet.Counts.Pending != 0 || !sheet.Ready {
 		t.Fatalf("check entered: %v, %+v", err, sheet.Counts)
 	}
 	if _, err := svc.Publish(ctx, other, "Other", main.ID, nil); !errors.Is(err, ErrNotFound) {
@@ -203,7 +206,7 @@ func TestExamFlow(t *testing.T) {
 	if n := count(t, pool, `SELECT count(*) FROM notifications WHERE person_kind = 'student' AND person_id = 11 AND kind = 'exam' AND title = 'Results are out: Mid-term exam, Math'`); n != 1 {
 		t.Fatalf("Ali told: %d", n)
 	}
-	if _, err := svc.SaveSheet(ctx, 3, main.ID, []SeatInput{{ID: seat[11], Status: StatusChecked}}); stateCode(err) != CodePublished {
+	if _, err := svc.SaveSheet(ctx, mine, "Nodira", main.ID, []SeatInput{{ID: seat[11], Status: StatusChecked}}); stateCode(err) != CodePublished {
 		t.Fatalf("sheet after publication: %v", err)
 	}
 
@@ -224,31 +227,45 @@ func TestExamFlow(t *testing.T) {
 	if _, err := svc.Appeal(ctx, 11, seat[11], "Again"); stateCode(err) != CodeAppealClosed {
 		t.Fatalf("second re-check: %v", err)
 	}
-	if n := count(t, pool, `SELECT count(*) FROM notifications WHERE person_kind = 'teacher' AND person_id IN (3, 5) AND title = 'Re-check requested: Ali Valiyev'`); n != 2 {
+	if n := count(t, pool, `SELECT count(*) FROM notifications WHERE person_kind = 'teacher'`); n != 0 {
 		t.Fatalf("teachers told: %d", n)
 	}
-	appeals, err := svc.Appeals(ctx, 3)
-	if err != nil || len(appeals) != 1 || appeals[0].Status != "open" {
+	appeals, err := svc.Appeals(ctx, mine)
+	if err != nil || len(appeals) != 1 || appeals[0].Status != "open" || appeals[0].Result == nil || appeals[0].Exam.ID != exam.ID {
 		t.Fatalf("appeals: %v %+v", err, appeals)
+	}
+	if list, _ := svc.Appeals(ctx, other); len(list) != 0 {
+		t.Fatalf("another branch sees %d re-checks", len(list))
+	}
+	if sheet, _ = svc.SessionDetail(ctx, mine, main.ID); sheet.Counts.Appeals != 1 {
+		t.Fatalf("open re-checks: %+v", sheet.Counts)
+	}
+	for _, st := range sheet.Seats {
+		if (st.Student.ClientID == 11) != (st.Appeal != nil) {
+			t.Fatalf("the re-check on its paper: %+v", st)
+		}
 	}
 
 	// The correction answers it: 3 of 3, the grade follows.
-	if _, err := svc.Correct(ctx, 3, seat[11], CorrectionInput{Answers: map[string]string{"1": "B", "2": "C", "3": ".5"}, Status: StatusChecked}); !isInput(err) {
+	if _, err := svc.Correct(ctx, mine, "Nodira", seat[11], CorrectionInput{Answers: map[string]string{"1": "B", "2": "C", "3": ".5"}, Status: StatusChecked}); !isInput(err) {
 		t.Fatalf("a correction without a reason: %v", err)
 	}
-	if _, err := svc.Correct(ctx, 4, seat[11], CorrectionInput{Answers: map[string]string{"2": "C"}, Status: StatusChecked, Reason: "x"}); !errors.Is(err, ErrNotFound) {
-		t.Fatalf("another group's teacher corrects: %v", err)
+	if _, err := svc.Correct(ctx, other, "Other", seat[11], CorrectionInput{Answers: map[string]string{"2": "C"}, Status: StatusChecked, Reason: "x"}); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("another branch corrects: %v", err)
 	}
-	if _, err := svc.Correct(ctx, 3, seat[11], CorrectionInput{Answers: map[string]string{"1": "B", "2": "C", "3": ".5"}, Status: StatusChecked, Reason: "Misread question 2"}); err != nil {
-		t.Fatal(err)
+	if err := svc.KeepResult(ctx, other, "Other", appeals[0].ID, "no"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("another branch answers: %v", err)
+	}
+	if sheet, err = svc.Correct(ctx, mine, "Nodira", seat[11], CorrectionInput{Answers: map[string]string{"1": "B", "2": "C", "3": ".5"}, Status: StatusChecked, Reason: "Misread question 2"}); err != nil || sheet.Counts.Appeals != 0 {
+		t.Fatalf("correct: %v %+v", err, sheet.Counts)
 	}
 	if n := count(t, pool, `SELECT count(*) FROM term_grades WHERE student_client_id = 11 AND score = 3`); n != 1 {
 		t.Fatalf("corrected grade: %d", n)
 	}
-	if appeals, _ = svc.Appeals(ctx, 3); appeals[0].Status != "accepted" || appeals[0].Response != "Misread question 2" {
+	if appeals, _ = svc.Appeals(ctx, mine); appeals[0].Status != "accepted" || appeals[0].Response != "Misread question 2" || *appeals[0].ResolvedBy != "Nodira" {
 		t.Fatalf("the re-check answered: %+v", appeals[0])
 	}
-	if err := svc.KeepResult(ctx, 3, appeals[0].ID, "no"); stateCode(err) != CodeAppealDone {
+	if err := svc.KeepResult(ctx, mine, "Nodira", appeals[0].ID, "no"); stateCode(err) != CodeAppealDone {
 		t.Fatalf("answering twice: %v", err)
 	}
 
@@ -295,7 +312,7 @@ func TestExamFlow(t *testing.T) {
 	if n, err := svc.PublishDue(ctx); err != nil || n != 0 {
 		t.Fatalf("publish a pending retake: %d %v", n, err)
 	}
-	if _, err := svc.SaveSheet(ctx, 3, retake.ID, []SeatInput{{ID: retake.Seats[0].ID, Answers: map[string]string{"1": "A"}, Status: StatusChecked}}); err != nil {
+	if _, err := svc.SaveSheet(ctx, mine, "Nodira", retake.ID, []SeatInput{{ID: retake.Seats[0].ID, Answers: map[string]string{"1": "A"}, Status: StatusChecked}}); err != nil {
 		t.Fatal(err)
 	}
 	if n, err := svc.PublishDue(ctx); err != nil || n != 1 {
@@ -305,7 +322,7 @@ func TestExamFlow(t *testing.T) {
 		t.Fatalf("Bek's grade: %d", n)
 	}
 	// Annulling Bek's retake after publication takes his grade back.
-	if _, err := svc.Correct(ctx, 3, retake.Seats[0].ID, CorrectionInput{Status: StatusAnnulled, Reason: "Phone"}); err != nil {
+	if _, err := svc.Correct(ctx, mine, "Nodira", retake.Seats[0].ID, CorrectionInput{Status: StatusAnnulled, Reason: "Phone"}); err != nil {
 		t.Fatal(err)
 	}
 	if n := count(t, pool, `SELECT count(*) FROM term_grades WHERE student_client_id = 12`); n != 0 {
@@ -347,11 +364,10 @@ func TestSheetBeforeTheEnd(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sheet, err := svc.Sheet(ctx, 3, s.ID)
-	if err != nil || sheet.Open || len(sheet.Key) != 0 || sheet.Questions != 3 {
-		t.Fatalf("before the end the key is hidden: %v %+v", err, sheet.Key)
+	if s.Open || len(s.Key) != 0 || s.Questions != 3 || len(s.Seats[0].Marks) != 0 {
+		t.Fatalf("before the end the key is hidden: %+v", s.Key)
 	}
-	if _, err := svc.SaveSheet(ctx, 3, s.ID, []SeatInput{{ID: s.Seats[0].ID, Status: StatusAbsent}}); stateCode(err) != CodeNotOver {
+	if _, err := svc.SaveSheet(ctx, all, "Super", s.ID, []SeatInput{{ID: s.Seats[0].ID, Status: StatusAbsent}}); stateCode(err) != CodeNotOver {
 		t.Fatalf("typing before the end: %v", err)
 	}
 	if list, _ := svc.StudentExams(ctx, 11); len(list) != 1 || list[0].State != "upcoming" {

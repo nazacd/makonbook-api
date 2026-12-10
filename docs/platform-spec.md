@@ -74,13 +74,14 @@ enrol).
 | D49 | **The Arena** (section 32): SatTashkent's Duels, built into the web app (no separate site, no single sign-on) and named Arena. Live **1-on-1 duels** on approved multiple-choice bank questions, the same questions for both at the same time; **students, free accounts included, and teachers** play, teachers marked as such everywhere; a player shows as their **username, else first name and initial**. Ranked matches move an **Elo rating per subject**; bots, rooms, friends, Live spectating (**no camera**), chat and student-made cups are part of it; cups unmoderated at first. Duels earn **XP** (daily cap) and their own achievements. Web first; the phone later. | 2026-12-04. |
 | D50 | **Automatic moderation with Claude** (section 33): what students write for others to read is checked by a Claude model before others see it, in place of D49's "unmoderated at first": Arena chat messages (held until they pass), cup names, usernames and the names people type, shared decks, and every Arena report (clear cases taken down at once). It **never stands in the way**: when the check is off or can't answer, the text goes through unchecked. Anything about **self-harm** alerts the admins. The office sees and **undoes** every action in the admin panel. The key lives only on the server; the model is a setting, **Claude Haiku 5.5 by default** (the owner's choice). | 2026-12-05. |
 | D51 | **Mako the tutor** (section 34): the mascot becomes an AI tutor for **enrolled students** only, on bank questions in sets and every review: hints (also **allowed in open homework and level checks**, counted for the teacher), Ask, **Solve together** (step by step, the student doing each step) and **Remix** (a new question on the same skill, before or after the original is answered). **Haiku for easy and medium questions, Sonnet for hard ones**; 50 typed messages a student a day and one new remix in any 15 days (the owner's choices, 2026-12-06). Teachers see **counts only**, never the words. Cost kept low by making what can be shared once per question (guides, remixes) and answering the buttons from it; only typed messages reach a model, within a daily allowance. | 2026-12-06. |
-| D52 | **Mid-term and final exams** (section 35), from the old MakonBook's term exams: the office sets an exam for groups (each in its subject), sittings on paper on **test variants kept for exams** (never published, their questions out of the bank for good), a main sitting per subject and retakes on new variants. The groups' teachers (and the room's teacher) **type each paper's answers** into a sheet that checks them against the key, mark papers checked, absent, late or annulled, every change journalled. **Publishing writes the term grades** (section 30: right answers out of the questions) and tells the students, now or at a set time once every paper is done; a student sees right, wrong and skipped by number, never the questions, and may **ask once for a re-check within three days**, which a teacher answers by keeping or correcting the result. Taking the exam in the browser comes later; the old locked Windows app only if asked. | 2026-12-06. |
+| D52 | **Mid-term and final exams** (section 35), from the old MakonBook's term exams: the office sets an exam for groups (each in its subject), sittings on paper on **test variants kept for exams** (never published, their questions out of the bank for good), a main sitting per subject and retakes on new variants. The groups' teachers (and the room's teacher) **type each paper's answers** into a sheet that checks them against the key, mark papers checked, absent, late or annulled, every change journalled (since D59 the examiners do this in the admin panel). **Publishing writes the term grades** (section 30: right answers out of the questions) and tells the students, now or at a set time once every paper is done; a student sees right, wrong and skipped by number, never the questions, and may **ask once for a re-check within three days**, which a teacher answers by keeping or correcting the result. Taking the exam in the browser comes later; the old locked Windows app only if asked. | 2026-12-06. |
 | D53 | **Support lessons** (section 36), from the old MakonBook's support booking: extra lessons in small groups with **support teachers**. HolliHop has **no mark** for a support teacher (GetTeachers gives a name, phone, a free-text status and Fired), so **admins choose them** among the synced HolliHop teachers in the panel, **each for one branch**: a branch admin only for their own branches, and only a teacher of their branches' groups or one teaching no group. Students of the branch (enrolled only) **ask for a topic**; the support teacher **plans a session** for it inside their weekly hours and the waiting requests join it, oldest first; later requests join a planned session that is still open. Students cancel online until a few hours before (the teacher's notice, 2 by default) and **rate a lesson privately** (the office reads names, the teacher doesn't). Topics are one list for every branch, set by super admins. | 2026-12-06. |
 | D54 | **Students' reports are voted on by the teachers and fixed by the AI** (9.6): a question report goes to the teachers' Telegram group; three teachers calling it genuine send the question to Claude Opus, whose fix is applied at once with no approval (the owner's decision); three saying it isn't close the reports. What the AI can't fix goes to the editors. | 2026-12-08. |
 | D55 | **Teachers' SAT results** (section 37): the statistics the CEO reads of each teacher's students' SAT scores, from the score reports teachers post in the results group. **Every result is kept, one teacher is credited per subject** (the main teacher of the student's group of that subject in its last two months before the test, so covers never win; however long ago the student left), and a subject **counts** at Math 770 and Reading and Writing 700, thresholds a super admin sets. Each student's **best** score per subject counts, once. Students who joined after the test, or aren't in HolliHop, never count. From now on only **College Board's own PDF** counts (the bot takes it from anyone; the teacher always comes from HolliHop); the group's history (PDFs and pictures) is imported once, a nameless picture credited to the sender's teacher. A statistics section in the admin panel for now; the CEO's own role later. | 2026-12-09. |
 | D56 | **The school's statistics** (section 38): a page for the CEO, super admins only, of the school as HolliHop keeps it: who studies now, who came, stayed and left, the trial lessons, the teachers with their students and **academic hours** (90 minutes, one lesson), branch by branch, the year so far against the **same days of the year before**. **Read from HolliHop, nothing stored**; HolliHop keeps no history of statuses, so students who came are counted by what they are now, and the day someone stopped is estimated from their groups and their card. **Trial lessons are counted from the CRM's leads**, whose status says whether the lead came: attendance can't, since a student's first day is marked absent ("demo") either way. No money. | 2026-12-10. |
 | D57 | **Roles in the admin panel** (13.1): each person on the access list has **one role**: **CEO**, **IT moderator**, **manager**, **admin**, **methodist** or **examiner**. A role is a set of **rights** the server checks on every route (the panel only lays itself out by them). Only an admin is limited to branches; every other role sees all of them. The CEO and the IT moderator have every right and are made **only on the server** (`makonbook admin grant … --role ceo|it`); the CEO's panel opens on the school's figures with the rest folded under More, the IT moderator's shows everything and alone moderates the Arena day to day. A manager runs the school (figures, attendance, HolliHop, the rating, support, practice, parents, the access list) with **no exams and no Arena**. The CEO and the IT moderator give and change managers, admins, methodists and examiners; a manager gives admins, methodists and examiners. Nobody changes their own access; the last CEO or IT moderator can't be removed. Every change is kept (who, what, by whom). **Only examiners type the exams' papers** (35); nobody else sees exams but the CEO and the IT moderator. The old super admins became IT moderators; branch admins stayed admins; editors became methodists. | 2026-12-10, the product owner. |
 | D58 | **SATMAKON accounts in the admin panel** (13.2): someone HolliHop doesn't list gets an account of ours, a **username and a password**, with one role like anyone on the access list. Whoever may give that role makes the account and gets a **one-time setup link** (48 hours) to send on; the person **chooses their own password** there (10 to 128 characters, without the username), and a new link replaces a forgotten one. The sign-in page asks which: a HolliHop login or a SATMAKON account. Taking the access away deletes the account. The CEO and the IT moderator can be SATMAKON accounts too, made only on the server. | 2026-12-10, the product owner. |
+| D59 | **The examiners' workspace** (35): the exams' papers are typed, checked, published and re-checked **in the admin panel by the examiners** (whoever has the `exams` right: examiners, the CEO, the IT moderator), every paper of every sitting. Teachers no longer see sittings, papers or re-checks in the web app, and aren't told about re-checks; the teacher in the room is a name on the sitting only. The examiner's panel opens on **To do**: papers to type, re-checks to answer, sittings ready to publish, retakes to arrange, then the sittings coming up by day. A sitting's page is its **answer sheet**: the papers in a list, one typed at a time into numbered cells by module, right and wrong previewed from the key, saved together; after publication a paper is corrected with a reason, and its re-check is answered on the same page. | 2026-12-10, the product owner. |
 | D44 | **Competitions** (section 26): editors make them in the admin panel from bank topics or reserved questions; strict (one attempt, the server's clock, answers hidden until the end); open to free accounts; prizes only as a line of text for now. | 2026-11-14. |
 | D43 | **The question bank** (section 22.8): every answer to a bank question is kept (`question_answers`) for solved counts and analytics; practice sets as a timed rush or at one's own pace with each question checked; analytics and the bank open to every student with a phone, no paid tier. | 2026-11-13. |
 | D42 | **Vocabulary, social** (section 11.4–11.6): word games (Pairs, Unscramble, Fill the gap) whose results are kept on the server and shown to teachers; a monthly **leaderboard** of everyone (names shortened) for all students, and of their own groups for enrolled students only; **students make decks**, private or shared with everyone, moderated by teachers and by students' reports. | 2026-11-11. |
@@ -652,7 +653,7 @@ Each person on the access list has one role. The server keeps the rights of each
 | Manager | all but `exams` and `arena` | all | Figures, attendance, HolliHop, the rating, support and Admins; parents, practice, competitions and reports under More |
 | Admin | `attendance`, `hollihop`, `support`, `support_lessons`, `parents` | their own | Attendance, HolliHop, Support, Parents |
 | Methodist | `practice`, `reports`, `support`, `support_topics` | all | Practice tests, competitions, reports, support teachers and topics |
-| Examiner | `exams` | all | No sidebar: a top bar with Exams and Term grades |
+| Examiner | `exams` | all | No sidebar: a top bar with To do, Exams, Re-checks and Term grades |
 
 The sidebar lists **areas**; an area's other pages are **tabs** over the page (Attendance: Lessons, Teacher corrections; HolliHop: Writes, Issues; Rating: Missed ratings, Lesson calendars, Rules; Exams: Exams, Term grades; Support: Teachers, Lessons, Topics; Practice tests: Tests, Questions to fix; SAT results: Statistics, Certificates, Settings). **More** folds the areas a role uses rarely; it stays open once opened (per browser) and opens by itself on a page under it.
 
@@ -2044,9 +2045,9 @@ tools, hints opened, earlier conversations), `POST …/questions/{id}/hints {ass
 
 ## 35. Mid-term and final exams (built, paper sittings; D52)
 
-The old MakonBook's term exams: the office sets the exam, students sit it on paper, the teachers type the papers in
-and check them, and the published results become the term grades (section 30). Step 2, sitting it in the browser,
-comes later.
+The old MakonBook's term exams: the office sets the exam, students sit it on paper, the examiners type the papers in
+the admin panel and check them (D59), and the published results become the term grades (section 30). Step 2, sitting
+it in the browser, comes later.
 
 ### 35.1 Variants
 A **variant** is a practice test kept for exams (`practice_tests.exam`): never published to students (publishing skips
@@ -2063,14 +2064,18 @@ A paper is a variant's questions of one subject, in order (module 1, then module
 - `exam_sessions`: a sitting of a subject: **the main one** (one per exam and subject: every student of the exam's
   groups in that subject gets a seat, `exam_seats`; "Add new students" seats those who joined later) and **retakes**
   (students added by hand, absent and late first). Each on a variant **no other sitting uses**, with the subject's
-  questions all approved; a start, minutes (70 by default), a room and the teacher who keeps it (optional).
+  questions all approved; a start, minutes (70 by default), a room and the teacher in the room (optional, a name
+  only: teachers don't see the papers).
 - A sitting nobody typed into can be deleted (`409 exam_touched`); an exam without sittings too.
-- The panel: Exams (list, new), an exam's page (groups, sittings, adding them, retakes), a sitting's papers (read
-  only), publishing.
+- The panel (an examiner's has no sidebar: To do, Exams, Re-checks and Term grades along the top): **To do** (papers to
+  type, re-checks to answer, sittings ready to publish, main sittings with absent or late students and no retake
+  yet, then the sittings of the next weeks by day), **Exams** (a card per exam, each sitting with where it stands:
+  coming, being sat, to type, ready, published), an exam's page (groups, sittings, adding them, retakes), a
+  sitting's page (its answer sheet, publishing, a retake's students) and **Re-checks**.
 
-### 35.3 The answer sheet (teachers)
-A sitting shows to the teachers of its students' groups (any schedule of the group, past ones too: an exam outlives a
-term) and to the teacher who keeps the room, who sees every paper. **The sheet opens when the sitting ends** (`409
+### 35.3 The answer sheet (examiners, D59)
+The examiners type **every paper** of a sitting in the admin panel, on the sitting's page; the journal and the
+papers carry the admin's name. Teachers see none of it. **The sheet opens when the sitting ends** (`409
 exam_not_over`; the key is hidden until then) and closes at publication (`409 exam_published`).
 - Each paper: its answers by number (a letter, or what was written for a grid-in; 12 characters at most) and its
   status: `pending` (not checked yet), `checked`, `absent`, `late`, `annulled` (with a reason). The sheet shows
@@ -2078,6 +2083,9 @@ exam_not_over`; the key is hidden until then) and closes at publication (`409 ex
   (a grid-in's accepted forms, or the same number).
 - A blank paper marked checked counts as typed, every question skipped. "Mark typed papers checked" checks the
   pending ones already typed.
+- The panel keeps typed papers in the tab until they are saved (asking before the tab closes with any unsaved),
+  shows the cells by module (the key's `module`), moves on by itself after a letter, and saves a paper and opens
+  the next one not checked with one key (Ctrl+Enter).
 - **The journal** (`exam_changes`): each changed answer of a paper typed before, and every status change, with who
   and when (and why, for corrections).
 
@@ -2087,7 +2095,7 @@ message says what is left), by an admin now or at a time they set (the worker pu
 as it is ready; a schedule can be taken back). Then each checked paper becomes its student's **term grade** for
 the group (right answers out of the questions, on the sitting's day) and the student is told ("Results are out");
 an annulled paper takes the grade back. Absent and late papers leave the grades alone.
-**Corrections** after publication: a teacher of the paper changes its answers or status with a reason (journalled);
+**Corrections** after publication: an examiner changes a paper's answers or status with a reason (journalled);
 the grade follows (a paper no longer checked takes it back, unless another published paper of the student in the
 exam's subject gives it); the student is told ("Result corrected").
 
@@ -2100,17 +2108,17 @@ questions or the answers.
 
 ### 35.6 Re-checks
 A student may ask once per paper, **within three days** of publication, for a checked paper to be looked at again
-(`exam_appeals`), saying why; the paper's group teachers and the room's teacher are told. A teacher answers by
-keeping the result (with an answer the student reads) or by correcting the paper (the reason is the answer,
-accepted). The student is told either way.
+(`exam_appeals`), saying why. The examiners find it under Re-checks, on To do and on the paper itself (the
+sitting's `counts.appeals` says how many wait). An examiner answers by keeping the result (with an answer the student
+reads) or by correcting the paper (the reason is the answer, accepted). The student is told either way.
 
 ### 35.7 The API
-Students: `GET /v1/me/exams`, `GET /v1/me/exams/{seat}`, `POST /v1/me/exams/{seat}/appeal`. Teachers:
-`GET /v1/teacher/exam-sessions`, `GET /v1/teacher/exam-sessions/{id}`, `PUT …/{id}/seats`, `POST …/{id}/checked`,
-`POST /v1/teacher/exam-seats/{seat}/correction`, `GET /v1/teacher/exam-appeals`, `POST
-/v1/teacher/exam-appeals/{id}/keep`. Admins: `/v1/admin/exams` (list, new, options, one, change, delete,
-`…/{id}/sessions`), `/v1/admin/exam-sessions/{id}` (one, change, delete, `…/seats`, `…/publication`),
-`/v1/admin/exam-variants`. Notifications of kind `exam`.
+Students: `GET /v1/me/exams`, `GET /v1/me/exams/{seat}`, `POST /v1/me/exams/{seat}/appeal`. Admins with the `exams`
+right: `/v1/admin/exams` (list, new, options, one, change, delete, `…/{id}/sessions`), `/v1/admin/exam-sessions/{id}`
+(one, the answer sheet with the key, marks, re-checks and journal; change, delete, `…/seats`, `…/publication`, `PUT
+…/papers`, `POST …/checked`), `POST /v1/admin/exam-seats/{seat}/correction`, `GET /v1/admin/exam-appeals`, `POST
+/v1/admin/exam-appeals/{id}/keep`; `/v1/admin/exam-variants` (the `practice` right). Notifications of kind `exam`, to
+students only (migration 00072 cleared the teachers' old ones).
 
 ## 36. Support lessons (built, for the web; D53)
 
