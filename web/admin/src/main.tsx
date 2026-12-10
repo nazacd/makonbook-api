@@ -24,6 +24,7 @@ import { RatingCalendarsPage } from "./pages/RatingCalendars";
 import { RatingMissedPage } from "./pages/RatingMissed";
 import { RatingSettingsPage } from "./pages/RatingSettings";
 import { SessionPage } from "./pages/Session";
+import { SetupPage } from "./pages/Setup";
 import { TermGradesPage } from "./pages/TermGrades";
 import { ReportsPage } from "./pages/Reports";
 import { WritesPage } from "./pages/Writes";
@@ -60,6 +61,8 @@ window.addEventListener("vite:preloadError", (event) => {
 });
 
 const router = createBrowserRouter([
+  // A SATMAKON account's setup link (spec 13.2): no session needed.
+  { path: "setup", element: <SetupPage />, errorElement: <RouteError /> },
   {
     element: <Shell />,
     errorElement: <RouteError />,

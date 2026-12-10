@@ -80,6 +80,7 @@ enrol).
 | D55 | **Teachers' SAT results** (section 37): the statistics the CEO reads of each teacher's students' SAT scores, from the score reports teachers post in the results group. **Every result is kept, one teacher is credited per subject** (the main teacher of the student's group of that subject in its last two months before the test, so covers never win; however long ago the student left), and a subject **counts** at Math 770 and Reading and Writing 700, thresholds a super admin sets. Each student's **best** score per subject counts, once. Students who joined after the test, or aren't in HolliHop, never count. From now on only **College Board's own PDF** counts (the bot takes it from anyone; the teacher always comes from HolliHop); the group's history (PDFs and pictures) is imported once, a nameless picture credited to the sender's teacher. A statistics section in the admin panel for now; the CEO's own role later. | 2026-12-09. |
 | D56 | **The school's statistics** (section 38): a page for the CEO, super admins only, of the school as HolliHop keeps it: who studies now, who came, stayed and left, the trial lessons, the teachers with their students and **academic hours** (90 minutes, one lesson), branch by branch, the year so far against the **same days of the year before**. **Read from HolliHop, nothing stored**; HolliHop keeps no history of statuses, so students who came are counted by what they are now, and the day someone stopped is estimated from their groups and their card. **Trial lessons are counted from the CRM's leads**, whose status says whether the lead came: attendance can't, since a student's first day is marked absent ("demo") either way. No money. | 2026-12-10. |
 | D57 | **Roles in the admin panel** (13.1): each person on the access list has **one role**: **CEO**, **IT moderator**, **manager**, **admin**, **methodist** or **examiner**. A role is a set of **rights** the server checks on every route (the panel only lays itself out by them). Only an admin is limited to branches; every other role sees all of them. The CEO and the IT moderator have every right and are made **only on the server** (`makonbook admin grant … --role ceo|it`); the CEO's panel opens on the school's figures with the rest folded under More, the IT moderator's shows everything and alone moderates the Arena day to day. A manager runs the school (figures, attendance, HolliHop, the rating, support, practice, parents, the access list) with **no exams and no Arena**. The CEO and the IT moderator give and change managers, admins, methodists and examiners; a manager gives admins, methodists and examiners. Nobody changes their own access; the last CEO or IT moderator can't be removed. Every change is kept (who, what, by whom). **Only examiners type the exams' papers** (35); nobody else sees exams but the CEO and the IT moderator. The old super admins became IT moderators; branch admins stayed admins; editors became methodists. | 2026-12-10, the product owner. |
+| D58 | **SATMAKON accounts in the admin panel** (13.2): someone HolliHop doesn't list gets an account of ours, a **username and a password**, with one role like anyone on the access list. Whoever may give that role makes the account and gets a **one-time setup link** (48 hours) to send on; the person **chooses their own password** there (10 to 128 characters, without the username), and a new link replaces a forgotten one. The sign-in page asks which: a HolliHop login or a SATMAKON account. Taking the access away deletes the account. The CEO and the IT moderator can be SATMAKON accounts too, made only on the server. | 2026-12-10, the product owner. |
 | D44 | **Competitions** (section 26): editors make them in the admin panel from bank topics or reserved questions; strict (one attempt, the server's clock, answers hidden until the end); open to free accounts; prizes only as a line of text for now. | 2026-11-14. |
 | D43 | **The question bank** (section 22.8): every answer to a bank question is kept (`question_answers`) for solved counts and analytics; practice sets as a timed rush or at one's own pace with each question checked; analytics and the bank open to every student with a phone, no paid tier. | 2026-11-13. |
 | D42 | **Vocabulary, social** (section 11.4–11.6): word games (Pairs, Unscramble, Fill the gap) whose results are kept on the server and shown to teachers; a monthly **leaderboard** of everyone (names shortened) for all students, and of their own groups for enrolled students only; **students make decks**, private or shared with everyone, moderated by teachers and by students' reports. | 2026-11-11. |
@@ -658,6 +659,32 @@ The sidebar lists **areas**; an area's other pages are **tabs** over the page (A
 **Who gives what.** The CEO and the IT moderator give, change and remove managers, admins, methodists and examiners; a manager gives admins, methodists and examiners. The panel never makes or changes a CEO or an IT moderator (`role_protected`), nor anyone's own access (`own_access`); a fired person can't be given access (`fired`). An admin needs at least one branch; no other role has branches. Every change is kept in `admin_access_changes` (when, who, the role and branches before and after, by whom, or "on the server") and shown under Admins → History.
 
 The person's sessions end at once when they are removed; a changed role takes effect on their next request.
+
+
+### 13.2 SATMAKON accounts (D58)
+
+For people HolliHop doesn't list (an examiner from outside, the CEO's assistant). An account is `admin_accounts`: a
+**username** (3 to 30: latin letters, digits, `_` or `.`, starting with a letter; kept in lower case), a **name**,
+and an argon2id **password**, NULL until set. Its access is an ordinary `admin_access` row of member type `Account`,
+given, changed and removed like anyone's (13.1), and in the history; **removing it deletes the account**, so the
+username is free again.
+
+- **Making one:** Admins → Give access → New SATMAKON account (name, username, role, an admin's branches):
+  `POST /v1/admin/accounts`, with the limits of the reader's role (`role_protected`; `username_taken`,
+  `invalid_username`). A CEO or an IT moderator account only on the server: `makonbook admin account create
+  <username> "<name>" --role ceo`.
+- **The setup link:** the answer is a one-time token, shown once, that the panel makes into `<panel>/setup#<token>`
+  (after `#`, so it never reaches a server log). Only its sha256 is kept. It works for **48 hours** and **once**: the
+  page asks `POST /v1/admin/setup/check` whom it is for, then `POST /v1/admin/setup` sets the password (10 to 128
+  characters, not containing the username: `weak_password`); a used or expired link answers 410
+  `setup_link_invalid`. Setting the password ends every session of the account.
+- **A forgotten password:** a new link (the row's New link, `POST /v1/admin/accounts/{id}/setup`, or `makonbook admin
+  account link <username>`), from whoever may change that person's role; the old password works until the new link is
+  used. Nobody makes their own link.
+- **Signing in:** the sign-in page has two ways, HolliHop login and SATMAKON account (`kind: satmakon`), the last one
+  used remembered in the browser. A SATMAKON account is checked by us alone: HolliHop isn't asked, and nothing about
+  being fired applies. The limits are the sign-in's (20 a network, 5 a name and kind, in 15 minutes); a wrong
+  username or password costs the same time either way.
 
 ## 14. Backend architecture (Go)
 

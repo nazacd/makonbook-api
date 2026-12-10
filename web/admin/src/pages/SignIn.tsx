@@ -1,16 +1,27 @@
 import { useState, type FormEvent } from 'react';
 
 import { ApiError, describe } from '../api/client';
-import { useSignIn } from '../api/hooks';
+import { useSignIn, type SignInKind } from '../api/hooks';
 import { ShieldMark } from '../components/brand/Logo';
 
-function message(error: unknown): string {
+// Two ways in (spec 13.2): a HolliHop login, checked by HolliHop, or a
+// SATMAKON account for someone HolliHop doesn't list. The last one used is
+// remembered in this browser; the setup page sets it to SATMAKON.
+export const KIND_KEY = 'mb.admin.signin';
+/** The username the setup page just set, for this tab's sign-in. */
+export const USERNAME_KEY = 'mb.admin.signin.username';
+
+function savedKind(): SignInKind {
+  return localStorage.getItem(KIND_KEY) === 'satmakon' ? 'satmakon' : 'hollihop';
+}
+
+function message(error: unknown, kind: SignInKind): string {
   if (!(error instanceof ApiError)) return describe(error);
   switch (error.code) {
     case 'invalid_credentials':
-      return 'Wrong HolliHop login or password.';
+      return kind === 'satmakon' ? 'Wrong username or password.' : 'Wrong HolliHop login or password.';
     case 'not_admin':
-      return 'This HolliHop account can’t use the admin panel. Ask a manager, the CEO or the IT moderator to give you access.';
+      return 'This account can’t use the admin panel. Ask a manager, the CEO or the IT moderator to give you access.';
     case 'rate_limited':
       return 'Too many attempts. Wait 15 minutes and try again.';
     case 'unavailable':
@@ -21,14 +32,22 @@ function message(error: unknown): string {
 }
 
 export function SignIn() {
-  const [login, setLogin] = useState('');
+  const [kind, setKind] = useState<SignInKind>(savedKind);
+  const [login, setLogin] = useState(() => (savedKind() === 'satmakon' ? (sessionStorage.getItem(USERNAME_KEY) ?? '') : ''));
   const [password, setPassword] = useState('');
   const signIn = useSignIn();
+  const satmakon = kind === 'satmakon';
+
+  function choose(k: SignInKind) {
+    setKind(k);
+    localStorage.setItem(KIND_KEY, k);
+    signIn.reset();
+  }
 
   function submit(e: FormEvent) {
     e.preventDefault();
     if (!login.trim() || !password) return;
-    signIn.mutate({ login: login.trim(), password });
+    signIn.mutate({ kind, login: login.trim(), password });
   }
 
   return (
@@ -38,17 +57,27 @@ export function SignIn() {
           <ShieldMark size={64} />
           <h1>SATMAKON Admin</h1>
           <p className="muted" style={{ margin: 0 }}>
-            Sign in with your HolliHop login and password.
+            {satmakon ? 'Sign in with your SATMAKON username and password.' : 'Sign in with your HolliHop login and password.'}
           </p>
         </div>
         <div className="card">
+          <div className="seg signin-kind" role="group" aria-label="Account">
+            <button type="button" className={satmakon ? undefined : 'on'} aria-pressed={!satmakon} onClick={() => choose('hollihop')}>
+              HolliHop login
+            </button>
+            <button type="button" className={satmakon ? 'on' : undefined} aria-pressed={satmakon} onClick={() => choose('satmakon')}>
+              SATMAKON account
+            </button>
+          </div>
           <div className="field">
-            <label htmlFor="login">HolliHop login</label>
+            <label htmlFor="login">{satmakon ? 'Username' : 'HolliHop login'}</label>
             <input
               id="login"
               className="input"
               autoComplete="username"
-              autoFocus
+              autoCapitalize="none"
+              spellCheck={false}
+              autoFocus={!login}
               value={login}
               onChange={(e) => setLogin(e.target.value)}
             />
@@ -60,21 +89,24 @@ export function SignIn() {
               className="input"
               type="password"
               autoComplete="current-password"
+              autoFocus={!!login}
               value={password}
               onChange={(e) => setPassword(e.target.value)}
             />
           </div>
           {signIn.isError && (
             <div className="field-error" role="alert">
-              {message(signIn.error)}
+              {message(signIn.error, kind)}
             </div>
           )}
           <button className="btn" type="submit" disabled={signIn.isPending || !login.trim() || !password}>
-            {signIn.isPending ? 'Checking with HolliHop…' : 'Sign in'}
+            {signIn.isPending ? (satmakon ? 'Checking…' : 'Checking with HolliHop…') : 'Sign in'}
           </button>
         </div>
         <p className="small faint" style={{ textAlign: 'center', margin: 0 }}>
-          SATMAKON doesn’t store your HolliHop password.
+          {satmakon
+            ? 'Forgot your password? Ask whoever gave you access for a new link.'
+            : 'SATMAKON doesn’t store your HolliHop password.'}
         </p>
       </form>
     </div>

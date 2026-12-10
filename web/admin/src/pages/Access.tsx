@@ -1,26 +1,50 @@
-import { ShieldCheck } from 'lucide-react';
+import { Copy, ShieldCheck } from 'lucide-react';
 import { Fragment, useDeferredValue, useState } from 'react';
 
 import { ApiError, describe } from '../api/client';
-import { useAccess, useAccessHistory, useGrant, useMe, useRevoke, useStaffSearch, type Access, type AccessChange, type Role } from '../api/hooks';
+import {
+  useAccess,
+  useAccessHistory,
+  useCreateAccount,
+  useGrant,
+  useMe,
+  useNewSetupLink,
+  useRevoke,
+  useStaffSearch,
+  type Access,
+  type AccessChange,
+  type Role,
+  type SetupLink,
+} from '../api/hooks';
 import { Empty, ErrorNotice, Loading, Notice, PageIcon } from '../components/ui';
 import { dateTime } from '../lib/dates';
+import { useNow } from '../lib/now';
 import { andList, ROLE_ABOUT, ROLE_NAME } from '../lib/nav';
 
 // Who can use the panel, and as what (spec 13.1). The CEO and the IT
 // moderator give every role but theirs (made on the server); a manager gives
 // admins, methodists and examiners. The API says which roles the reader may
-// give (`grantable`) and whom they may change (`can_change`).
+// give (`grantable`) and whom they may change (`can_change`). Someone
+// HolliHop doesn't list gets a SATMAKON account (spec 13.2): a username, and a
+// one-time link where they choose their password, shown here once to pass on.
 
-type Member = { type: 'employee' | 'teacher'; id: number; name: string };
+type Member = { type: 'employee' | 'teacher' | 'account'; id: number; name: string };
 
 const ORDER: Role[] = ['ceo', 'it', 'manager', 'admin', 'methodist', 'examiner'];
 
+const TYPES: Record<string, Member['type']> = { Teacher: 'teacher', Employee: 'employee', Account: 'account' };
+
 const memberOf = (a: { member_type: string; member_id: number; name: string }): Member => ({
-  type: a.member_type === 'Teacher' ? 'teacher' : 'employee',
+  type: TYPES[a.member_type] ?? 'employee',
   id: a.member_id,
   name: a.name,
 });
+
+/** Where the person comes from, under their name. */
+function origin(a: Access): string {
+  if (a.member_type === 'Account') return `SATMAKON account, ${a.username ?? ''}`;
+  return `HolliHop ${a.member_type.toLowerCase()} ${a.member_id}`;
+}
 
 function grantError(error: unknown): string {
   if (error instanceof ApiError) {
@@ -33,6 +57,10 @@ function grantError(error: unknown): string {
         return 'HolliHop lists this person as fired.';
       case 'not_found':
         return 'HolliHop (or, for a teacher, SATMAKON) has no one with this id.';
+      case 'username_taken':
+        return 'Someone already has this username. Choose another.';
+      case 'invalid_username':
+        return 'A username is 3 to 30 characters: latin letters, digits, “_” or “.”, starting with a letter.';
     }
   }
   return describe(error);
@@ -43,8 +71,10 @@ export function AccessPage() {
   const allowed = !!me?.rights.includes('access');
   const access = useAccess(allowed);
   const revoke = useRevoke();
+  const newLink = useNewSetupLink();
   const [view, setView] = useState<'people' | 'history'>('people');
   const [editing, setEditing] = useState<Member | 'new' | null>(null);
+  const [link, setLink] = useState<SetupLink | null>(null);
 
   if (!me || !allowed) {
     return <Notice tone="warning" title="Not in your panel">Ask a manager, the CEO or the IT moderator to change who can use the panel.</Notice>;
@@ -54,8 +84,16 @@ export function AccessPage() {
   const current = editing && editing !== 'new' ? access.data?.access.find((a) => memberOf(a).type === editing.type && a.member_id === editing.id) : undefined;
 
   function remove(a: Access) {
-    if (window.confirm(`Take away ${a.name || 'this person'}’s access? They’re signed out at once.`)) {
+    const account = a.member_type === 'Account' ? ' Their SATMAKON account is deleted with it.' : '';
+    if (window.confirm(`Take away ${a.name || 'this person'}’s access? They’re signed out at once.${account}`)) {
       revoke.mutate(memberOf(a));
+    }
+  }
+
+  function relink(a: Access) {
+    const set = a.password_set ? ' Their password works until they use the new link.' : '';
+    if (window.confirm(`Make a new setup link for ${a.name}? Any earlier link stops working.${set}`)) {
+      newLink.mutate(a.member_id, { onSuccess: setLink });
     }
   }
 
@@ -67,7 +105,7 @@ export function AccessPage() {
             <PageIcon icon={ShieldCheck} />
             Admins
           </h1>
-          <p className="muted">Who can use the panel, and as what. Everyone signs in with their own HolliHop login.</p>
+          <p className="muted">Who can use the panel, and as what. Everyone signs in with their own HolliHop login, or a SATMAKON account if HolliHop doesn’t list them.</p>
         </div>
         <div className="toolbar">
           <div className="seg" role="group" aria-label="Show">
@@ -79,7 +117,12 @@ export function AccessPage() {
             </button>
           </div>
           {editing === null && grantable.length > 0 && (
-            <button className="btn" onClick={() => setEditing('new')}>
+            <button
+              className="btn"
+              onClick={() => {
+                setEditing('new');
+                setLink(null);
+              }}>
               Give access
             </button>
           )}
@@ -94,7 +137,19 @@ export function AccessPage() {
           grantable={grantable}
           offices={me.offices}
           onDone={() => setEditing(null)}
+          onCreated={(l) => {
+            setEditing(null);
+            setLink(l);
+          }}
         />
+      )}
+
+      {link && <LinkCard link={link} onDone={() => setLink(null)} />}
+
+      {newLink.isError && (
+        <Notice tone="error" title="Couldn’t make a new link">
+          {grantError(newLink.error)}
+        </Notice>
       )}
 
       {revoke.isError && (
@@ -139,9 +194,8 @@ export function AccessPage() {
                           <td>
                             {a.name || <span className="faint">Not signed in yet</span>}
                             {self && <span className="small faint"> (you)</span>}
-                            <div className="small faint">
-                              HolliHop {a.member_type.toLowerCase()} {a.member_id}
-                            </div>
+                            <div className="small faint">{origin(a)}</div>
+                            {a.member_type === 'Account' && !a.password_set && <SetupState a={a} />}
                           </td>
                           <td>
                             {a.offices.length > 0 ? (
@@ -166,6 +220,11 @@ export function AccessPage() {
                                 <button className="btn secondary small" onClick={() => setEditing(memberOf(a))}>
                                   Change
                                 </button>
+                                {a.member_type === 'Account' && (
+                                  <button className="btn secondary small" disabled={newLink.isPending} onClick={() => relink(a)}>
+                                    New link
+                                  </button>
+                                )}
                                 <button className="btn danger small" disabled={revoke.isPending} onClick={() => remove(a)}>
                                   Remove
                                 </button>
@@ -197,34 +256,57 @@ export function AccessPage() {
   );
 }
 
+/** A username guessed from a name in latin letters: "Madina Karimova" is madina.k. */
+function suggestUsername(name: string): string {
+  const words = name.toLowerCase().split(/\s+/).filter(Boolean);
+  const first = words[0]?.replace(/[^a-z0-9]/g, '') ?? '';
+  const last = words[1]?.match(/[a-z]/)?.[0] ?? '';
+  if (!/^[a-z]/.test(first)) return '';
+  return (last ? `${first}.${last}` : first).slice(0, 30);
+}
+
 function AccessForm({
   member,
   initial,
   grantable,
   offices,
   onDone,
+  onCreated,
 }: {
   member: Member | null; // null: giving someone access
   initial?: Access;
   grantable: Role[];
   offices: { id: number; name: string }[];
   onDone: () => void;
+  onCreated: (link: SetupLink) => void;
 }) {
+  const [source, setSource] = useState<'hollihop' | 'account'>('hollihop');
   const [picked, setPicked] = useState<Member | null>(member);
+  const [name, setName] = useState('');
+  const [username, setUsername] = useState('');
+  const [typed, setTyped] = useState(false); // the username was typed, not suggested
   const [role, setRole] = useState<Role | null>(initial && grantable.includes(initial.role) ? initial.role : null);
   const [officeIds, setOfficeIds] = useState<number[]>(initial?.offices.map((o) => o.id) ?? []);
   const grant = useGrant();
+  const create = useCreateAccount();
 
+  const isNew = !member && source === 'account';
   const needsBranches = role === 'admin';
-  const valid = picked !== null && role !== null && (!needsBranches || officeIds.length > 0);
+  const who = isNew ? name.trim() !== '' && username.trim() !== '' : picked !== null;
+  const valid = who && role !== null && (!needsBranches || officeIds.length > 0);
   const toggle = (id: number) => setOfficeIds((ids) => (ids.includes(id) ? ids.filter((x) => x !== id) : [...ids, id]));
+  const busy = grant.isPending || create.isPending;
+  const error = isNew ? create.error : grant.error;
 
   return (
     <form
       className="panel"
       onSubmit={(e) => {
         e.preventDefault();
-        if (picked && role && valid) grant.mutate({ member: picked, role, officeIds: needsBranches ? officeIds : [] }, { onSuccess: onDone });
+        if (!valid || !role) return;
+        const ids = needsBranches ? officeIds : [];
+        if (isNew) create.mutate({ username: username.trim(), name: name.trim(), role, office_ids: ids }, { onSuccess: onCreated });
+        else if (picked) grant.mutate({ member: picked, role, officeIds: ids }, { onSuccess: onDone });
       }}>
       <div className="card-head" style={{ margin: 0 }}>
         <h2>{member ? `Change ${member.name || 'their access'}` : 'Give someone access'}</h2>
@@ -233,7 +315,57 @@ function AccessForm({
         </button>
       </div>
 
-      {!member && <PersonPicker picked={picked} onPick={setPicked} />}
+      {!member && (
+        <div className="seg acc-source" role="group" aria-label="Who">
+          <button type="button" className={source === 'hollihop' ? 'on' : undefined} aria-pressed={source === 'hollihop'} onClick={() => setSource('hollihop')}>
+            In HolliHop
+          </button>
+          <button type="button" className={source === 'account' ? 'on' : undefined} aria-pressed={source === 'account'} onClick={() => setSource('account')}>
+            New SATMAKON account
+          </button>
+        </div>
+      )}
+
+      {!member && source === 'hollihop' && <PersonPicker picked={picked} onPick={setPicked} />}
+
+      {isNew && (
+        <div className="acc-new">
+          <div className="field">
+            <label htmlFor="acc-name">Name</label>
+            <input
+              id="acc-name"
+              className="input"
+              placeholder="First name and surname"
+              maxLength={100}
+              value={name}
+              onChange={(e) => {
+                setName(e.target.value);
+                if (!typed) setUsername(suggestUsername(e.target.value));
+              }}
+            />
+          </div>
+          <div className="field">
+            <label htmlFor="acc-username">Username</label>
+            <input
+              id="acc-username"
+              className="input"
+              placeholder="madina.k"
+              autoCapitalize="none"
+              spellCheck={false}
+              maxLength={30}
+              value={username}
+              onChange={(e) => {
+                setUsername(e.target.value);
+                setTyped(true);
+              }}
+            />
+            <span className="small faint">Latin letters, digits, “_” or “.”, starting with a letter. They sign in with it.</span>
+          </div>
+          <p className="small muted acc-new-note">
+            After saving you get a link to send them. It works once, for 48 hours: they choose their own password there.
+          </p>
+        </div>
+      )}
 
       <div className="field">
         <label id="role-label">Role</label>
@@ -262,17 +394,17 @@ function AccessForm({
         </div>
       )}
 
-      {grant.isError && (
+      {error && (
         <div className="field-error" role="alert">
-          {grantError(grant.error)}
+          {grantError(error)}
         </div>
       )}
 
       <div className="toolbar">
-        <button className="btn" type="submit" disabled={!valid || grant.isPending}>
-          {grant.isPending ? 'Saving…' : 'Save'}
+        <button className="btn" type="submit" disabled={!valid || busy}>
+          {busy ? 'Saving…' : isNew ? 'Make the account' : 'Save'}
         </button>
-        {picked && role === null && <span className="small faint">Choose a role.</span>}
+        {who && role === null && <span className="small faint">Choose a role.</span>}
         {needsBranches && officeIds.length === 0 && <span className="small faint">Choose at least one branch.</span>}
       </div>
     </form>
@@ -354,13 +486,62 @@ function History() {
           {history.data.changes.map((c, i) => (
             <tr key={i}>
               <td className="small muted nowrap">{dateTime(c.at)}</td>
-              <td>{c.name || `HolliHop ${c.member_type.toLowerCase()} ${c.member_id}`}</td>
+              <td>{c.name || (c.member_type === 'Account' ? 'A SATMAKON account' : `HolliHop ${c.member_type.toLowerCase()} ${c.member_id}`)}</td>
               <td>{changeText(c)}</td>
               <td className="small">{c.by || <span className="faint">On the server</span>}</td>
             </tr>
           ))}
         </tbody>
       </table>
+    </div>
+  );
+}
+
+/** An account whose password isn't set yet: until when its link works. */
+function SetupState({ a }: { a: Access }) {
+  const now = useNow();
+  const until = a.setup_expires_at;
+  const live = !!until && new Date(until).getTime() > now;
+  return (
+    <div className="acc-setup">
+      <span className={`chip ${live ? 'plain' : 'warning'}`}>{live ? 'Waiting for a password' : 'Link expired'}</span>
+      {live && until && <span className="small faint">link works until {dateTime(until)}</span>}
+      {!live && <span className="small faint">make a new link</span>}
+    </div>
+  );
+}
+
+/** A setup link, shown once: the reader copies it and sends it on. */
+function LinkCard({ link, onDone }: { link: SetupLink; onDone: () => void }) {
+  const url = `${window.location.origin}/setup#${link.token}`;
+  const [copied, setCopied] = useState(false);
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(url);
+      setCopied(true);
+    } catch {
+      setCopied(false);
+    }
+  }
+  return (
+    <div className="panel acc-link" role="status">
+      <div className="card-head" style={{ margin: 0 }}>
+        <h2>Send this link to {link.name}</h2>
+        <button type="button" className="btn link" onClick={onDone}>
+          Done
+        </button>
+      </div>
+      <p className="muted" style={{ margin: 0 }}>
+        It works once, until {dateTime(link.expires_at)}. Whoever opens it sets the password, so send it to {link.name} alone, in a private
+        message. Then they sign in with “SATMAKON account”, username <b>{link.username}</b>. This page won’t show the link again.
+      </p>
+      <div className="acc-link-row">
+        <input className="input" readOnly value={url} onFocus={(e) => e.currentTarget.select()} aria-label="Setup link" />
+        <button type="button" className="btn secondary" onClick={() => void copy()}>
+          <Copy size={16} aria-hidden />
+          {copied ? 'Copied' : 'Copy'}
+        </button>
+      </div>
     </div>
   );
 }

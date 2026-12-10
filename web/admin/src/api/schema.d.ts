@@ -4335,11 +4335,59 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Admin sign-in with HolliHop credentials
-         * @description HolliHop checks the login and password; then the person must be on
-         *     the admin access list and not fired. Sets the `mb_admin` cookie.
+         * Admin sign-in, with HolliHop credentials or a SATMAKON account
+         * @description `kind: hollihop` (the default): HolliHop checks the login and
+         *     password; then the person must be on the admin access list and not
+         *     fired. `kind: satmakon`: a SATMAKON account's username (any case) and
+         *     the password set through its setup link (spec 13.2); HolliHop isn't
+         *     asked. Sets the `mb_admin` cookie.
          */
         post: operations["adminLogin"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/setup/check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Whom a SATMAKON account's setup link is for
+         * @description No session: the link's token is the proof. The panel opens the link
+         *     (`/setup#<token>`) and asks this before showing the password form.
+         *     Shares the sign-in's limit per network.
+         */
+        post: operations["adminSetupCheck"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/setup": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Set a SATMAKON account's password from its setup link
+         * @description The link stops working, and every session of the account ends (a new
+         *     link replaces a forgotten password). The password is 10 to 128
+         *     characters and doesn't contain the username. Then they sign in with
+         *     `kind: satmakon`.
+         */
+        post: operations["adminSetup"];
         delete?: never;
         options?: never;
         head?: never;
@@ -4609,8 +4657,8 @@ export interface paths {
             query?: never;
             header?: never;
             path: {
-                member_type: "employee" | "teacher";
-                /** @description HolliHop employee or teacher id */
+                member_type: "employee" | "teacher" | "account";
+                /** @description HolliHop employee or teacher id, or a SATMAKON account's id */
                 member_id: number;
             };
             cookie?: never;
@@ -4618,7 +4666,8 @@ export interface paths {
         get?: never;
         /**
          * Give someone a role in the panel, or change it (the access right)
-         * @description The name comes from HolliHop. An admin needs at least one branch; the
+         * @description The name comes from HolliHop (a SATMAKON account's from the account,
+         *     which `POST /v1/admin/accounts` makes). An admin needs at least one branch; the
          *     other roles see every branch and keep none (`office_ids` is ignored).
          *     The CEO and the IT moderator give managers, admins, methodists and
          *     examiners; a manager gives admins, methodists and examiners. Nobody
@@ -4631,8 +4680,58 @@ export interface paths {
         /**
          * Take someone's access away (the access right); their sessions end at once
          * @description The same limits as giving a role (403 `role_protected`, `own_access`).
+         *     A SATMAKON account is deleted with its access; its username is free
+         *     again.
          */
         delete: operations["adminRevokeAccess"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/accounts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Make a SATMAKON account for someone HolliHop doesn't list (the access right)
+         * @description A username and a name, with the role to give (the same limits as
+         *     `PUT /v1/admin/access/…`: 403 `role_protected`; a CEO or an IT
+         *     moderator only with `makonbook admin account create`). Answers a
+         *     one-time setup token, shown once: the panel makes the link
+         *     `<panel>/setup#<token>` for the reader to pass on; it works for 48
+         *     hours, and the person chooses their password there (spec 13.2).
+         */
+        post: operations["adminCreateAccount"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/accounts/{id}/setup": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * A new setup link for a SATMAKON account (the access right)
+         * @description In place of any earlier link, for a forgotten password: the password,
+         *     if set, works until the new link is used. Only for an account whose
+         *     role the reader could give, never their own (403 `role_protected`,
+         *     `own_access`).
+         */
+        post: operations["adminNewSetupLink"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -6086,8 +6185,11 @@ export interface components {
             since: string;
         };
         AdminAccess: {
-            /** @enum {string} */
-            member_type: "Employee" | "Teacher";
+            /**
+             * @description HolliHop's two, or a SATMAKON account (spec 13.2)
+             * @enum {string}
+             */
+            member_type: "Employee" | "Teacher" | "Account";
             member_id: number;
             name: string;
             role: components["schemas"]["AdminRole"];
@@ -6099,6 +6201,31 @@ export interface components {
             last_login_at: string | null;
             /** @description The reader may change or remove them: not themselves, and only a role the reader may give */
             can_change: boolean;
+            /** @description A SATMAKON account's only */
+            username?: string;
+            /** @description A SATMAKON account's only: its setup link was used */
+            password_set?: boolean;
+            /**
+             * Format: date-time
+             * @description A SATMAKON account's only, while it has a setup link that works or expired unused
+             */
+            setup_expires_at?: string;
+        };
+        AdminSetupLink: {
+            /** @description The account's id (member_type Account) */
+            member_id: number;
+            username: string;
+            name: string;
+            /** @description The one-time token; the link is <panel>/setup#<token> */
+            token: string;
+            /** Format: date-time */
+            expires_at: string;
+        };
+        AdminSetupInfo: {
+            username: string;
+            name: string;
+            /** Format: date-time */
+            expires_at?: string;
         };
         AdminAccessChange: {
             /** Format: date-time */
@@ -6106,7 +6233,7 @@ export interface components {
             /** @description Who changed it; empty for the server command */
             by: string;
             /** @enum {string} */
-            member_type: "Employee" | "Teacher";
+            member_type: "Employee" | "Teacher" | "Account";
             member_id: number;
             name: string;
             /** @description null: they had no access */
@@ -8770,17 +8897,23 @@ export interface components {
             difficulty?: "easy" | "medium" | "hard" | "";
         };
         AdminLoginRequest: {
-            /** @description HolliHop login */
+            /**
+             * @description hollihop: a HolliHop login; satmakon: a SATMAKON account's username
+             * @default hollihop
+             * @enum {string}
+             */
+            kind: "hollihop" | "satmakon";
+            /** @description HolliHop login, or a SATMAKON account's username */
             login: string;
             password: string;
         };
         AdminProfile: {
             name: string;
             /**
-             * @description As HolliHop reports it
+             * @description As HolliHop reports it, or Account for a SATMAKON account
              * @enum {string}
              */
-            member_type: "Employee" | "Teacher";
+            member_type: "Employee" | "Teacher" | "Account";
             /** @description HolliHop employee or teacher id */
             member_id: number;
             role: components["schemas"]["AdminRole"];
@@ -18659,7 +18792,7 @@ export interface operations {
                 };
             };
             400: components["responses"]["Error"];
-            /** @description `invalid_credentials` — HolliHop refused the login or password */
+            /** @description `invalid_credentials` — HolliHop refused the login or password, or no SATMAKON account has them (or its password isn't set yet) */
             401: {
                 headers: {
                     [name: string]: unknown;
@@ -18677,7 +18810,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description `rate_limited` — 20 attempts per network or 5 per login name in 15 min. `Retry-After` gives seconds. */
+            /** @description `rate_limited` — 20 attempts per network or 5 per login name (and kind) in 15 min. `Retry-After` gives seconds. */
             429: {
                 headers: {
                     "Retry-After"?: number;
@@ -18696,6 +18829,96 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
+        };
+    };
+    adminSetupCheck: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Any value. Proves the request comes from the admin panel's own page. */
+                "X-MakonBook-Admin": components["parameters"]["AdminCSRF"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    token: string;
+                };
+            };
+        };
+        responses: {
+            /** @description The account */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminSetupInfo"];
+                };
+            };
+            403: components["responses"]["Error"];
+            /** @description `setup_link_invalid` — no such link, expired (48 hours), or already used */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            429: components["responses"]["Error"];
+        };
+    };
+    adminSetup: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Any value. Proves the request comes from the admin panel's own page. */
+                "X-MakonBook-Admin": components["parameters"]["AdminCSRF"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    token: string;
+                    password: string;
+                };
+            };
+        };
+        responses: {
+            /** @description The password is set (`expires_at` is absent) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminSetupInfo"];
+                };
+            };
+            403: components["responses"]["Error"];
+            /** @description `setup_link_invalid` */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description `weak_password` */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            429: components["responses"]["Error"];
         };
     };
     adminLogout: {
@@ -19042,8 +19265,8 @@ export interface operations {
                 "X-MakonBook-Admin": components["parameters"]["AdminCSRF"];
             };
             path: {
-                member_type: "employee" | "teacher";
-                /** @description HolliHop employee or teacher id */
+                member_type: "employee" | "teacher" | "account";
+                /** @description HolliHop employee or teacher id, or a SATMAKON account's id */
                 member_id: number;
             };
             cookie?: never;
@@ -19107,8 +19330,8 @@ export interface operations {
                 "X-MakonBook-Admin": components["parameters"]["AdminCSRF"];
             };
             path: {
-                member_type: "employee" | "teacher";
-                /** @description HolliHop employee or teacher id */
+                member_type: "employee" | "teacher" | "account";
+                /** @description HolliHop employee or teacher id, or a SATMAKON account's id */
                 member_id: number;
             };
             cookie?: never;
@@ -19116,6 +19339,105 @@ export interface operations {
         requestBody?: never;
         responses: {
             200: components["responses"]["AccessList"];
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    adminCreateAccount: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Any value. Proves the request comes from the admin panel's own page. */
+                "X-MakonBook-Admin": components["parameters"]["AdminCSRF"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @description 3 to 30: latin letters, digits, '_' or '.', starting with a letter; kept in lower case */
+                    username: string;
+                    name: string;
+                    role: components["schemas"]["AdminRole"];
+                    /** @description An admin's branches, at least one */
+                    office_ids?: number[];
+                };
+            };
+        };
+        responses: {
+            /** @description Made, with its role */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminSetupLink"];
+                };
+            };
+            /** @description `bad_request`: no name, an unknown role or branch, or an admin without branches */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            401: components["responses"]["Error"];
+            /** @description `role_protected`, `forbidden` */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description `username_taken` */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description `invalid_username` */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    adminNewSetupLink: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Any value. Proves the request comes from the admin panel's own page. */
+                "X-MakonBook-Admin": components["parameters"]["AdminCSRF"];
+            };
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The new link's token */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminSetupLink"];
+                };
+            };
             401: components["responses"]["Error"];
             403: components["responses"]["Error"];
             404: components["responses"]["Error"];

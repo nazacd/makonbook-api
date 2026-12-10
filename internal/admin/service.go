@@ -10,9 +10,7 @@ package admin
 
 import (
 	"context"
-	"crypto/rand"
 	"crypto/sha256"
-	"encoding/base64"
 	"errors"
 	"fmt"
 	"slices"
@@ -24,6 +22,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/nazacd/makonbook-api/internal/admin/admindb"
+	"github.com/nazacd/makonbook-api/internal/auth"
 	"github.com/nazacd/makonbook-api/internal/hollihop"
 	"github.com/nazacd/makonbook-api/internal/platform/scope"
 )
@@ -48,10 +47,12 @@ var (
 	ErrSelf            = errors.New("you can't change or remove your own access")
 )
 
-// Member types, as HolliHop reports them.
+// Member types: HolliHop's two, as it reports them, and SATMAKON's own
+// accounts (accounts.go).
 const (
 	TypeEmployee = "Employee"
 	TypeTeacher  = "Teacher"
+	TypeAccount  = "Account"
 )
 
 // HolliHop is what admin needs from the HolliHop client.
@@ -92,11 +93,12 @@ func (p Principal) CanSeeOffice(officeID int32) bool { return p.Scope().Has(offi
 type Service struct {
 	pool     *pgxpool.Pool
 	hollihop HolliHop
+	hasher   *auth.Hasher // SATMAKON accounts' passwords
 	now      func() time.Time
 }
 
 func NewService(pool *pgxpool.Pool, hh HolliHop) *Service {
-	return &Service{pool: pool, hollihop: hh, now: time.Now}
+	return &Service{pool: pool, hollihop: hh, hasher: auth.NewHasher(), now: time.Now}
 }
 
 // Login checks the credentials with HolliHop, then the access list, and
@@ -130,27 +132,36 @@ func (s *Service) Login(ctx context.Context, login, password string) (token stri
 		return "", Principal{}, ErrNotAdmin
 	}
 
-	now := s.now()
 	name := strings.TrimSpace(m.FirstName + " " + m.LastName)
-	raw := make([]byte, 32)
-	if _, err := rand.Read(raw); err != nil {
-		return "", Principal{}, err
-	}
-	token = base64.RawURLEncoding.EncodeToString(raw)
-	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		q := admindb.New(tx)
-		if err := q.RecordLogin(ctx, admindb.RecordLoginParams{Name: name, At: ts(now), MemberType: m.Type, MemberID: m.ID}); err != nil {
-			return err
-		}
-		return q.CreateSession(ctx, admindb.CreateSessionParams{
-			TokenHash: hash(token), MemberType: m.Type, MemberID: m.ID, CreatedAt: ts(now), ExpiresAt: ts(now.Add(SessionTTL)),
-		})
-	})
+	token, err = s.openSession(ctx, m.Type, m.ID, name)
 	if err != nil {
-		return "", Principal{}, fmt.Errorf("open session: %w", err)
+		return "", Principal{}, err
 	}
 	access.Name = name
 	return token, principal(access), nil
+}
+
+// openSession records the sign-in (and the name they go by now) and opens a
+// session, returning its token.
+func (s *Service) openSession(ctx context.Context, memberType string, memberID int32, name string) (string, error) {
+	now := s.now()
+	token, err := newToken()
+	if err != nil {
+		return "", err
+	}
+	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		q := admindb.New(tx)
+		if err := q.RecordLogin(ctx, admindb.RecordLoginParams{Name: name, At: ts(now), MemberType: memberType, MemberID: memberID}); err != nil {
+			return err
+		}
+		return q.CreateSession(ctx, admindb.CreateSessionParams{
+			TokenHash: hash(token), MemberType: memberType, MemberID: memberID, CreatedAt: ts(now), ExpiresAt: ts(now.Add(SessionTTL)),
+		})
+	})
+	if err != nil {
+		return "", fmt.Errorf("open session: %w", err)
+	}
+	return token, nil
 }
 
 // gone reports whether the person has left: fired in HolliHop (employees),
@@ -233,63 +244,87 @@ func (s *Service) GrantAs(ctx context.Context, by Principal, memberType string, 
 }
 
 func (s *Service) grant(ctx context.Context, by *Principal, memberType string, memberID int32, name string, role Role, officeIDs []int32) (admindb.AdminAccess, error) {
-	if !role.Valid() {
-		return admindb.AdminAccess{}, ErrUnknownRole
+	officeIDs, err := checkRole(role, officeIDs)
+	if err != nil {
+		return admindb.AdminAccess{}, err
 	}
-	if !role.Branched() || officeIDs == nil {
-		officeIDs = []int32{}
-	}
-	if role.Branched() && len(officeIDs) == 0 {
-		return admindb.AdminAccess{}, ErrInvalid
-	}
-	name, err := s.checkGrant(ctx, memberType, memberID, name, officeIDs)
+	name, err = s.checkGrant(ctx, memberType, memberID, name, officeIDs)
 	if err != nil {
 		return admindb.AdminAccess{}, err
 	}
 	var a admindb.AdminAccess
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		q := admindb.New(tx)
-		if err := keepATop(ctx, q, memberType, memberID, role); err != nil {
-			return err
-		}
-		before, err := q.LockAccess(ctx, admindb.LockAccessParams{MemberType: memberType, MemberID: memberID})
-		had := err == nil
-		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-			return err
-		}
-		if had && by != nil && !by.Role.CanGrant(Role(before.Role)) {
-			return ErrRoleProtected
-		}
-		a, err = q.UpsertAccess(ctx, admindb.UpsertAccessParams{
-			MemberType: memberType, MemberID: memberID, Name: name, Role: string(role), OfficeIds: officeIDs,
-		})
-		if err != nil {
-			return err
-		}
-		change := admindb.RecordChangeParams{
-			MemberType: memberType, MemberID: memberID, Name: a.Name, RoleAfter: text(a.Role),
-			OfficesBefore: []int32{}, OfficesAfter: a.OfficeIds,
-		}
-		if had {
-			if before.Role == a.Role && slices.Equal(before.OfficeIds, a.OfficeIds) {
-				return nil // nothing changed
-			}
-			change.RoleBefore, change.OfficesBefore = text(before.Role), before.OfficeIds
-		}
-		return s.record(ctx, q, by, change)
+		a, err = s.grantTx(ctx, admindb.New(tx), by, memberType, memberID, name, role, officeIDs)
+		return err
 	})
 	return a, err
 }
 
+// checkRole checks a role and its branches, and returns the branches to
+// keep: an admin's, none for the others.
+func checkRole(role Role, officeIDs []int32) ([]int32, error) {
+	if !role.Valid() {
+		return nil, ErrUnknownRole
+	}
+	if !role.Branched() || officeIDs == nil {
+		officeIDs = []int32{}
+	}
+	if role.Branched() && len(officeIDs) == 0 {
+		return nil, ErrInvalid
+	}
+	return officeIDs, nil
+}
+
+// grantTx is grant's part inside the transaction, the role and the person
+// already checked.
+func (s *Service) grantTx(ctx context.Context, q *admindb.Queries, by *Principal, memberType string, memberID int32, name string, role Role, officeIDs []int32) (admindb.AdminAccess, error) {
+	if err := keepATop(ctx, q, memberType, memberID, role); err != nil {
+		return admindb.AdminAccess{}, err
+	}
+	before, err := q.LockAccess(ctx, admindb.LockAccessParams{MemberType: memberType, MemberID: memberID})
+	had := err == nil
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return admindb.AdminAccess{}, err
+	}
+	if had && by != nil && !by.Role.CanGrant(Role(before.Role)) {
+		return admindb.AdminAccess{}, ErrRoleProtected
+	}
+	a, err := q.UpsertAccess(ctx, admindb.UpsertAccessParams{
+		MemberType: memberType, MemberID: memberID, Name: name, Role: string(role), OfficeIds: officeIDs,
+	})
+	if err != nil {
+		return admindb.AdminAccess{}, err
+	}
+	change := admindb.RecordChangeParams{
+		MemberType: memberType, MemberID: memberID, Name: a.Name, RoleAfter: text(a.Role),
+		OfficesBefore: []int32{}, OfficesAfter: a.OfficeIds,
+	}
+	if had {
+		if before.Role == a.Role && slices.Equal(before.OfficeIds, a.OfficeIds) {
+			return a, nil // nothing changed
+		}
+		change.RoleBefore, change.OfficesBefore = text(before.Role), before.OfficeIds
+	}
+	return a, s.record(ctx, q, by, change)
+}
+
 // checkGrant validates a grant and returns the person's name.
 func (s *Service) checkGrant(ctx context.Context, memberType string, memberID int32, name string, officeIDs []int32) (string, error) {
-	if memberType != TypeEmployee && memberType != TypeTeacher {
-		return "", fmt.Errorf("member type must be %s or %s", TypeEmployee, TypeTeacher)
+	if memberType != TypeEmployee && memberType != TypeTeacher && memberType != TypeAccount {
+		return "", fmt.Errorf("member type must be %s, %s or %s", TypeEmployee, TypeTeacher, TypeAccount)
 	}
 	if err := s.checkOffices(ctx, officeIDs); err != nil {
 		return "", err
 	}
 	switch memberType {
+	case TypeAccount:
+		a, err := admindb.New(s.pool).GetAccount(ctx, memberID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return "", ErrNotFound
+		} else if err != nil {
+			return "", fmt.Errorf("load account: %w", err)
+		}
+		name = a.Name
 	case TypeTeacher:
 		t, err := admindb.New(s.pool).GetTeacher(ctx, memberID)
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -356,6 +391,12 @@ func (s *Service) revoke(ctx context.Context, by *Principal, memberType string, 
 		}
 		if _, err := q.DeleteAccess(ctx, admindb.DeleteAccessParams{MemberType: memberType, MemberID: memberID}); err != nil {
 			return err
+		}
+		// A SATMAKON account exists only for its access.
+		if memberType == TypeAccount {
+			if err := q.DeleteAccount(ctx, memberID); err != nil {
+				return err
+			}
 		}
 		return s.record(ctx, q, by, admindb.RecordChangeParams{
 			MemberType: memberType, MemberID: memberID, Name: before.Name, RoleBefore: text(before.Role),

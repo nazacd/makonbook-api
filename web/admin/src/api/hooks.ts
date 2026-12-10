@@ -55,9 +55,40 @@ function switchPerson(qc: ReturnType<typeof useQueryClient>, profile: Profile | 
 export function useSignIn() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (body: { login: string; password: string }) =>
-      call(api.POST("/v1/admin/login", { params: { header: CSRF }, body })),
+    mutationFn: (body: {
+      kind: SignInKind;
+      login: string;
+      password: string;
+    }) => call(api.POST("/v1/admin/login", { params: { header: CSRF }, body })),
     onSuccess: (profile) => switchPerson(qc, profile),
+  });
+}
+
+/** How one signs in: a HolliHop login, or a SATMAKON account (spec 13.2). */
+export type SignInKind = "hollihop" | "satmakon";
+
+/** Whom a setup link is for; a link that doesn't work answers 410. */
+export function useSetupCheck(token: string) {
+  return useQuery({
+    queryKey: ["setup", token],
+    queryFn: () =>
+      call(
+        api.POST("/v1/admin/setup/check", {
+          params: { header: CSRF },
+          body: { token },
+        }),
+      ),
+    enabled: token !== "",
+    retry: false,
+    staleTime: Infinity,
+  });
+}
+
+/** Sets a SATMAKON account's password from its setup link. */
+export function useSetPassword() {
+  return useMutation({
+    mutationFn: (body: { token: string; password: string }) =>
+      call(api.POST("/v1/admin/setup", { params: { header: CSRF }, body })),
   });
 }
 
@@ -225,7 +256,45 @@ export function useAccessHistory(enabled: boolean) {
   });
 }
 
-type Member = { type: "employee" | "teacher"; id: number };
+type Member = { type: "employee" | "teacher" | "account"; id: number };
+
+/** A one-time setup link's token, from making an account or a new link. */
+export type SetupLink = Schemas["AdminSetupLink"];
+
+/** Makes a SATMAKON account with a role; answers its setup link. */
+export function useCreateAccount() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: {
+      username: string;
+      name: string;
+      role: Role;
+      office_ids: number[];
+    }) =>
+      call(
+        api.POST("/v1/admin/accounts", { params: { header: CSRF }, body }),
+      ),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ["access"] });
+    },
+  });
+}
+
+/** A new setup link for an account (a forgotten password). */
+export function useNewSetupLink() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: number) =>
+      call(
+        api.POST("/v1/admin/accounts/{id}/setup", {
+          params: { header: CSRF, path: { id } },
+        }),
+      ),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ["access"], exact: true });
+    },
+  });
+}
 
 export function useGrant() {
   const qc = useQueryClient();

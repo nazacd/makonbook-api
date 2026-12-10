@@ -6004,10 +6004,13 @@ paths:
 
   /v1/admin/login:
     post:
-      summary: Admin sign-in with HolliHop credentials
+      summary: Admin sign-in, with HolliHop credentials or a SATMAKON account
       description: |
-        HolliHop checks the login and password; then the person must be on
-        the admin access list and not fired. Sets the `mb_admin` cookie.
+        `kind: hollihop` (the default): HolliHop checks the login and
+        password; then the person must be on the admin access list and not
+        fired. `kind: satmakon`: a SATMAKON account's username (any case) and
+        the password set through its setup link (spec 13.2); HolliHop isn't
+        asked. Sets the `mb_admin` cookie.
       operationId: adminLogin
       tags: [admin]
       parameters:
@@ -6027,19 +6030,88 @@ paths:
               schema: { $ref: "#/components/schemas/AdminProfile" }
         "400": { $ref: "#/components/responses/Error" }
         "401":
-          description: "`invalid_credentials` — HolliHop refused the login or password"
+          description: "`invalid_credentials` — HolliHop refused the login or password, or no SATMAKON account has them (or its password isn't set yet)"
           content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
         "403":
           description: "`not_admin` (right credentials, but no panel access, or fired), `forbidden` (no `X-MakonBook-Admin` header)"
           content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
         "429":
-          description: "`rate_limited` — 20 attempts per network or 5 per login name in 15 min. `Retry-After` gives seconds."
+          description: "`rate_limited` — 20 attempts per network or 5 per login name (and kind) in 15 min. `Retry-After` gives seconds."
           headers:
             Retry-After: { schema: { type: integer } }
           content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
         "503":
           description: "`unavailable` — HolliHop isn't answering"
           content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+
+  /v1/admin/setup/check:
+    post:
+      summary: Whom a SATMAKON account's setup link is for
+      description: |
+        No session: the link's token is the proof. The panel opens the link
+        (`/setup#<token>`) and asks this before showing the password form.
+        Shares the sign-in's limit per network.
+      operationId: adminSetupCheck
+      tags: [admin]
+      parameters:
+        - $ref: "#/components/parameters/AdminCSRF"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [token]
+              properties:
+                token: { type: string, maxLength: 100 }
+      responses:
+        "200":
+          description: The account
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AdminSetupInfo" }
+        "403": { $ref: "#/components/responses/Error" }
+        "410":
+          description: "`setup_link_invalid` — no such link, expired (48 hours), or already used"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "429": { $ref: "#/components/responses/Error" }
+
+  /v1/admin/setup:
+    post:
+      summary: Set a SATMAKON account's password from its setup link
+      description: |
+        The link stops working, and every session of the account ends (a new
+        link replaces a forgotten password). The password is 10 to 128
+        characters and doesn't contain the username. Then they sign in with
+        `kind: satmakon`.
+      operationId: adminSetup
+      tags: [admin]
+      parameters:
+        - $ref: "#/components/parameters/AdminCSRF"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [token, password]
+              properties:
+                token: { type: string, maxLength: 100 }
+                password: { type: string, minLength: 10, maxLength: 128 }
+      responses:
+        "200":
+          description: The password is set (`expires_at` is absent)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AdminSetupInfo" }
+        "403": { $ref: "#/components/responses/Error" }
+        "410":
+          description: "`setup_link_invalid`"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "422":
+          description: "`weak_password`"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "429": { $ref: "#/components/responses/Error" }
 
   /v1/admin/logout:
     post:
@@ -6319,12 +6391,13 @@ paths:
 
   /v1/admin/access/{member_type}/{member_id}:
     parameters:
-      - { name: member_type, in: path, required: true, schema: { type: string, enum: [employee, teacher] } }
-      - { name: member_id, in: path, required: true, schema: { type: integer }, description: HolliHop employee or teacher id }
+      - { name: member_type, in: path, required: true, schema: { type: string, enum: [employee, teacher, account] } }
+      - { name: member_id, in: path, required: true, schema: { type: integer }, description: "HolliHop employee or teacher id, or a SATMAKON account's id" }
     put:
       summary: Give someone a role in the panel, or change it (the access right)
       description: |
-        The name comes from HolliHop. An admin needs at least one branch; the
+        The name comes from HolliHop (a SATMAKON account's from the account,
+        which `POST /v1/admin/accounts` makes). An admin needs at least one branch; the
         other roles see every branch and keep none (`office_ids` is ignored).
         The CEO and the IT moderator give managers, admins, methodists and
         examiners; a manager gives admins, methodists and examiners. Nobody
@@ -6364,7 +6437,10 @@ paths:
         "503": { $ref: "#/components/responses/Error" }
     delete:
       summary: Take someone's access away (the access right); their sessions end at once
-      description: The same limits as giving a role (403 `role_protected`, `own_access`).
+      description: |
+        The same limits as giving a role (403 `role_protected`, `own_access`).
+        A SATMAKON account is deleted with its access; its username is free
+        again.
       operationId: adminRevokeAccess
       tags: [admin]
       security: [{ adminCookie: [] }]
@@ -6372,6 +6448,77 @@ paths:
         - $ref: "#/components/parameters/AdminCSRF"
       responses:
         "200": { $ref: "#/components/responses/AccessList" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+
+  /v1/admin/accounts:
+    post:
+      summary: Make a SATMAKON account for someone HolliHop doesn't list (the access right)
+      description: |
+        A username and a name, with the role to give (the same limits as
+        `PUT /v1/admin/access/…`: 403 `role_protected`; a CEO or an IT
+        moderator only with `makonbook admin account create`). Answers a
+        one-time setup token, shown once: the panel makes the link
+        `<panel>/setup#<token>` for the reader to pass on; it works for 48
+        hours, and the person chooses their password there (spec 13.2).
+      operationId: adminCreateAccount
+      tags: [admin]
+      security: [{ adminCookie: [] }]
+      parameters:
+        - $ref: "#/components/parameters/AdminCSRF"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [username, name, role]
+              properties:
+                username: { type: string, description: "3 to 30: latin letters, digits, '_' or '.', starting with a letter; kept in lower case" }
+                name: { type: string, maxLength: 100 }
+                role: { $ref: "#/components/schemas/AdminRole" }
+                office_ids: { type: array, items: { type: integer }, description: "An admin's branches, at least one" }
+      responses:
+        "201":
+          description: Made, with its role
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AdminSetupLink" }
+        "400":
+          description: "`bad_request`: no name, an unknown role or branch, or an admin without branches"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403":
+          description: "`role_protected`, `forbidden`"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "409":
+          description: "`username_taken`"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "422":
+          description: "`invalid_username`"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+
+  /v1/admin/accounts/{id}/setup:
+    post:
+      summary: A new setup link for a SATMAKON account (the access right)
+      description: |
+        In place of any earlier link, for a forgotten password: the password,
+        if set, works until the new link is used. Only for an account whose
+        role the reader could give, never their own (403 `role_protected`,
+        `own_access`).
+      operationId: adminNewSetupLink
+      tags: [admin]
+      security: [{ adminCookie: [] }]
+      parameters:
+        - $ref: "#/components/parameters/AdminCSRF"
+        - { name: id, in: path, required: true, schema: { type: integer } }
+      responses:
+        "200":
+          description: The new link's token
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AdminSetupLink" }
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
@@ -8205,7 +8352,7 @@ components:
       type: object
       required: [member_type, member_id, name, role, offices, granted_at, last_login_at, can_change]
       properties:
-        member_type: { type: string, enum: [Employee, Teacher] }
+        member_type: { type: string, enum: [Employee, Teacher, Account], description: "HolliHop's two, or a SATMAKON account (spec 13.2)" }
         member_id: { type: integer }
         name: { type: string }
         role: { $ref: "#/components/schemas/AdminRole" }
@@ -8213,6 +8360,27 @@ components:
         granted_at: { type: string, format: date-time }
         last_login_at: { type: [string, "null"], format: date-time }
         can_change: { type: boolean, description: "The reader may change or remove them: not themselves, and only a role the reader may give" }
+        username: { type: string, description: "A SATMAKON account's only" }
+        password_set: { type: boolean, description: "A SATMAKON account's only: its setup link was used" }
+        setup_expires_at: { type: string, format: date-time, description: "A SATMAKON account's only, while it has a setup link that works or expired unused" }
+
+    AdminSetupLink:
+      type: object
+      required: [member_id, username, name, token, expires_at]
+      properties:
+        member_id: { type: integer, description: "The account's id (member_type Account)" }
+        username: { type: string }
+        name: { type: string }
+        token: { type: string, description: "The one-time token; the link is <panel>/setup#<token>" }
+        expires_at: { type: string, format: date-time }
+
+    AdminSetupInfo:
+      type: object
+      required: [username, name]
+      properties:
+        username: { type: string }
+        name: { type: string }
+        expires_at: { type: string, format: date-time }
 
     AdminAccessChange:
       type: object
@@ -8220,7 +8388,7 @@ components:
       properties:
         at: { type: string, format: date-time }
         by: { type: string, description: "Who changed it; empty for the server command" }
-        member_type: { type: string, enum: [Employee, Teacher] }
+        member_type: { type: string, enum: [Employee, Teacher, Account] }
         member_id: { type: integer }
         name: { type: string }
         role_before: { oneOf: [{ $ref: "#/components/schemas/AdminRole" }, { type: "null" }], description: "null: they had no access" }
@@ -11039,7 +11207,8 @@ components:
       type: object
       required: [login, password]
       properties:
-        login: { type: string, maxLength: 100, description: HolliHop login }
+        kind: { type: string, enum: [hollihop, satmakon], default: hollihop, description: "hollihop: a HolliHop login; satmakon: a SATMAKON account's username" }
+        login: { type: string, maxLength: 100, description: "HolliHop login, or a SATMAKON account's username" }
         password: { type: string, maxLength: 256 }
 
     AdminProfile:
@@ -11047,7 +11216,7 @@ components:
       required: [name, member_type, member_id, role, rights, all_branches, offices]
       properties:
         name: { type: string }
-        member_type: { type: string, enum: [Employee, Teacher], description: As HolliHop reports it }
+        member_type: { type: string, enum: [Employee, Teacher, Account], description: "As HolliHop reports it, or Account for a SATMAKON account" }
         member_id: { type: integer, description: HolliHop employee or teacher id }
         role: { $ref: "#/components/schemas/AdminRole" }
         rights: { type: array, items: { $ref: "#/components/schemas/AdminRight" }, description: "What the role may see and do, in the panel's order" }

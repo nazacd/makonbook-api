@@ -11,6 +11,85 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const accountBySetup = `-- name: AccountBySetup :one
+SELECT id, username, name, password_hash, password_set_at, setup_hash, setup_expires_at, created_at FROM admin_accounts WHERE setup_hash = $1 FOR UPDATE
+`
+
+func (q *Queries) AccountBySetup(ctx context.Context, setupHash []byte) (AdminAccount, error) {
+	row := q.db.QueryRow(ctx, accountBySetup, setupHash)
+	var i AdminAccount
+	err := row.Scan(
+		&i.ID,
+		&i.Username,
+		&i.Name,
+		&i.PasswordHash,
+		&i.PasswordSetAt,
+		&i.SetupHash,
+		&i.SetupExpiresAt,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
+const accountByUsername = `-- name: AccountByUsername :one
+SELECT id, username, name, password_hash, password_set_at, setup_hash, setup_expires_at, created_at FROM admin_accounts WHERE username = $1
+`
+
+func (q *Queries) AccountByUsername(ctx context.Context, username string) (AdminAccount, error) {
+	row := q.db.QueryRow(ctx, accountByUsername, username)
+	var i AdminAccount
+	err := row.Scan(
+		&i.ID,
+		&i.Username,
+		&i.Name,
+		&i.PasswordHash,
+		&i.PasswordSetAt,
+		&i.SetupHash,
+		&i.SetupExpiresAt,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
+const createAccount = `-- name: CreateAccount :one
+
+INSERT INTO admin_accounts (username, name, setup_hash, setup_expires_at, created_at)
+VALUES ($1, $2, $3, $4, $5)
+RETURNING id, username, name, password_hash, password_set_at, setup_hash, setup_expires_at, created_at
+`
+
+type CreateAccountParams struct {
+	Username       string
+	Name           string
+	SetupHash      []byte
+	SetupExpiresAt pgtype.Timestamptz
+	CreatedAt      pgtype.Timestamptz
+}
+
+// not the demo's (internal/demo)
+// SATMAKON's own accounts (spec 13.2).
+func (q *Queries) CreateAccount(ctx context.Context, arg CreateAccountParams) (AdminAccount, error) {
+	row := q.db.QueryRow(ctx, createAccount,
+		arg.Username,
+		arg.Name,
+		arg.SetupHash,
+		arg.SetupExpiresAt,
+		arg.CreatedAt,
+	)
+	var i AdminAccount
+	err := row.Scan(
+		&i.ID,
+		&i.Username,
+		&i.Name,
+		&i.PasswordHash,
+		&i.PasswordSetAt,
+		&i.SetupHash,
+		&i.SetupExpiresAt,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
 const createSession = `-- name: CreateSession :exec
 INSERT INTO admin_sessions (token_hash, member_type, member_id, created_at, expires_at)
 VALUES ($1, $2, $3, $4, $5)
@@ -50,6 +129,32 @@ func (q *Queries) DeleteAccess(ctx context.Context, arg DeleteAccessParams) (int
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const deleteAccount = `-- name: DeleteAccount :exec
+DELETE FROM admin_accounts WHERE id = $1
+`
+
+func (q *Queries) DeleteAccount(ctx context.Context, id int32) error {
+	_, err := q.db.Exec(ctx, deleteAccount, id)
+	return err
+}
+
+const endSessions = `-- name: EndSessions :exec
+UPDATE admin_sessions SET revoked_at = $1
+WHERE member_type = $2 AND member_id = $3 AND revoked_at IS NULL
+`
+
+type EndSessionsParams struct {
+	At         pgtype.Timestamptz
+	MemberType string
+	MemberID   int32
+}
+
+// Ends every session of someone (a new password ends the old ones).
+func (q *Queries) EndSessions(ctx context.Context, arg EndSessionsParams) error {
+	_, err := q.db.Exec(ctx, endSessions, arg.At, arg.MemberType, arg.MemberID)
+	return err
 }
 
 const findTeachers = `-- name: FindTeachers :many
@@ -114,6 +219,26 @@ func (q *Queries) GetAccess(ctx context.Context, arg GetAccessParams) (AdminAcce
 	return i, err
 }
 
+const getAccount = `-- name: GetAccount :one
+SELECT id, username, name, password_hash, password_set_at, setup_hash, setup_expires_at, created_at FROM admin_accounts WHERE id = $1
+`
+
+func (q *Queries) GetAccount(ctx context.Context, id int32) (AdminAccount, error) {
+	row := q.db.QueryRow(ctx, getAccount, id)
+	var i AdminAccount
+	err := row.Scan(
+		&i.ID,
+		&i.Username,
+		&i.Name,
+		&i.PasswordHash,
+		&i.PasswordSetAt,
+		&i.SetupHash,
+		&i.SetupExpiresAt,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
 const getTeacher = `-- name: GetTeacher :one
 SELECT fired, (first_name || ' ' || last_name)::text AS name FROM teachers WHERE id = $1
 `
@@ -152,6 +277,39 @@ func (q *Queries) ListAccess(ctx context.Context) ([]AdminAccess, error) {
 			&i.GrantedAt,
 			&i.LastLoginAt,
 			&i.Role,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listAccounts = `-- name: ListAccounts :many
+SELECT id, username, name, password_hash, password_set_at, setup_hash, setup_expires_at, created_at FROM admin_accounts ORDER BY id
+`
+
+func (q *Queries) ListAccounts(ctx context.Context) ([]AdminAccount, error) {
+	rows, err := q.db.Query(ctx, listAccounts)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []AdminAccount
+	for rows.Next() {
+		var i AdminAccount
+		if err := rows.Scan(
+			&i.ID,
+			&i.Username,
+			&i.Name,
+			&i.PasswordHash,
+			&i.PasswordSetAt,
+			&i.SetupHash,
+			&i.SetupExpiresAt,
+			&i.CreatedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -383,6 +541,51 @@ func (q *Queries) SessionAccess(ctx context.Context, arg SessionAccessParams) (A
 		&i.GrantedAt,
 		&i.LastLoginAt,
 		&i.Role,
+	)
+	return i, err
+}
+
+const setPassword = `-- name: SetPassword :exec
+UPDATE admin_accounts
+SET password_hash = $1, password_set_at = $2, setup_hash = NULL, setup_expires_at = NULL
+WHERE id = $3
+`
+
+type SetPasswordParams struct {
+	PasswordHash pgtype.Text
+	At           pgtype.Timestamptz
+	ID           int32
+}
+
+func (q *Queries) SetPassword(ctx context.Context, arg SetPasswordParams) error {
+	_, err := q.db.Exec(ctx, setPassword, arg.PasswordHash, arg.At, arg.ID)
+	return err
+}
+
+const setSetup = `-- name: SetSetup :one
+UPDATE admin_accounts SET setup_hash = $1, setup_expires_at = $2
+WHERE id = $3
+RETURNING id, username, name, password_hash, password_set_at, setup_hash, setup_expires_at, created_at
+`
+
+type SetSetupParams struct {
+	SetupHash      []byte
+	SetupExpiresAt pgtype.Timestamptz
+	ID             int32
+}
+
+func (q *Queries) SetSetup(ctx context.Context, arg SetSetupParams) (AdminAccount, error) {
+	row := q.db.QueryRow(ctx, setSetup, arg.SetupHash, arg.SetupExpiresAt, arg.ID)
+	var i AdminAccount
+	err := row.Scan(
+		&i.ID,
+		&i.Username,
+		&i.Name,
+		&i.PasswordHash,
+		&i.PasswordSetAt,
+		&i.SetupHash,
+		&i.SetupExpiresAt,
+		&i.CreatedAt,
 	)
 	return i, err
 }

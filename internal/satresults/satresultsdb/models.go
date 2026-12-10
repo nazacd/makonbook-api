@@ -40,6 +40,17 @@ type AdminAccessChange struct {
 	OfficesAfter  []int32
 }
 
+type AdminAccount struct {
+	ID             int32
+	Username       string
+	Name           string
+	PasswordHash   pgtype.Text
+	PasswordSetAt  pgtype.Timestamptz
+	SetupHash      []byte
+	SetupExpiresAt pgtype.Timestamptz
+	CreatedAt      pgtype.Timestamptz
+}
+
 type AdminSession struct {
 	ID         int64
 	TokenHash  []byte

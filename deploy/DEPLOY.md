@@ -266,6 +266,22 @@ moderator. Every change, here or in the panel, is in Admins → History.
 `grant` again with other options changes someone's access. A fired employee
 or teacher is refused at sign-in even while still on the list.
 
+**Someone HolliHop doesn't list** gets a SATMAKON account (spec 13.2): a
+username and a password they choose through a one-time link (48 hours). In the
+panel: Admins → Give access → New SATMAKON account. On the server, for any role
+(the only way for a CEO or an IT moderator account):
+
+```bash
+docker compose run --rm api admin account create madina.k "Madina Karimova" --role examiner
+docker compose run --rm api admin account create aziz.t "Aziz Toshev" --role admin --offices NOVZA
+docker compose run --rm api admin account link madina.k   # a new link: a forgotten password
+docker compose run --rm api admin grant account 3 --role manager
+docker compose run --rm api admin revoke account 3        # deletes the account
+```
+
+The link printed is `https://$ADMIN_HOST/setup#…`: send it to that person
+alone. They sign in with "SATMAKON account" and the username.
+
 Check a sign-in (needs `jq`: `apt install jq`; the `X-MakonBook-Admin` header is required; type the
 password at the prompt, don't put it in shell history):
 
@@ -277,7 +293,7 @@ curl -s -c /tmp/mb -H 'X-MakonBook-Admin: 1' -H 'Content-Type: application/json'
 curl -s -b /tmp/mb https://api.makonbook.uz/v1/admin/me; rm -f /tmp/mb
 ```
 
-### Roles (migration 00070)
+### Roles and SATMAKON accounts (migrations 00070, 00071)
 
 `migrate up` gives everyone on the list a role: a **super admin becomes IT
 moderator** (and sees every branch), a **branch admin stays admin** with the
@@ -293,6 +309,8 @@ docker compose run --rm api admin list
 
 Managers and examiners are new: give them in the panel. Migrating down deletes
 managers and examiners, and makes the CEO and IT moderators super admins again.
+00071 adds SATMAKON accounts (above); nothing to run. Migrating it down
+deletes them.
 
 ## Practice tests: loading reviewed tests
 
