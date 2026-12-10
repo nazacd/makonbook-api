@@ -63,7 +63,7 @@ func (s *Service) publish(ctx context.Context, id pgtype.UUID, by string) error 
 				if r == nil {
 					continue
 				}
-				if err := s.notify(ctx, q, "student", st.StudentClientID, "Results are out: "+label, resultText(*r), seatLink(st.ID)); err != nil {
+				if err := s.notify(ctx, q, st.StudentClientID, "Results are out: "+label, resultText(*r), seatLink(st.ID)); err != nil {
 					return err
 				}
 			case StatusAnnulled:
@@ -111,8 +111,9 @@ func (s *Service) ungrade(ctx context.Context, q *examsdb.Queries, row examsdb.G
 	return q.DeleteTermGrade(ctx, examsdb.DeleteTermGradeParams{StudentClientID: student, GroupID: group, AcademicYear: row.AcademicYear, Term: row.Kind})
 }
 
-func (s *Service) notify(ctx context.Context, q *examsdb.Queries, kind string, person int32, title, body, link string) error {
-	return q.Notify(ctx, examsdb.NotifyParams{PersonKind: kind, PersonID: person, Title: title, Body: body, Link: optText(link)})
+// notify tells a student about their exam (only students hear of exams: D59).
+func (s *Service) notify(ctx context.Context, q *examsdb.Queries, student int32, title, body, link string) error {
+	return q.Notify(ctx, examsdb.NotifyParams{PersonKind: "student", PersonID: student, Title: title, Body: body, Link: optText(link)})
 }
 
 // The worker ---------------------------------------------------------------------
@@ -203,7 +204,7 @@ func (s *Service) Remind(ctx context.Context) (int, error) {
 			body += ", " + st.Room
 		}
 		body += fmt.Sprintf(", %d minutes.", st.Minutes)
-		if err := s.notify(ctx, q, "student", st.StudentClientID, "Exam "+when+": "+label, body, "/term-exams"); err != nil {
+		if err := s.notify(ctx, q, st.StudentClientID, "Exam "+when+": "+label, body, "/term-exams"); err != nil {
 			return sent, err
 		}
 		sent++

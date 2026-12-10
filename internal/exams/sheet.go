@@ -346,11 +346,11 @@ func (s *Service) Correct(ctx context.Context, sc scope.Offices, by string, seat
 			if err := q.ResolveAppeal(ctx, examsdb.ResolveAppealParams{ID: appeal.ID, Status: "accepted", Response: reason, ResolvedBy: optText(by)}); err != nil {
 				return err
 			}
-			return s.notify(ctx, q, "student", cur.StudentClientID, "Re-check answered: "+label, "Your result was changed. "+reason, seatLink(cur.ID))
+			return s.notify(ctx, q, cur.StudentClientID, "Re-check answered: "+label, "Your result was changed. "+reason, seatLink(cur.ID))
 		case !errors.Is(err, pgx.ErrNoRows):
 			return err
 		}
-		return s.notify(ctx, q, "student", cur.StudentClientID, "Result corrected: "+label, body, seatLink(cur.ID))
+		return s.notify(ctx, q, cur.StudentClientID, "Result corrected: "+label, body, seatLink(cur.ID))
 	})
 	if err != nil {
 		return SessionDetail{}, err
@@ -437,7 +437,7 @@ func (s *Service) KeepResult(ctx context.Context, sc scope.Offices, by string, i
 		if err := q.ResolveAppeal(ctx, examsdb.ResolveAppealParams{ID: a.ID, Status: "rejected", Response: response, ResolvedBy: optText(by)}); err != nil {
 			return err
 		}
-		return s.notify(ctx, q, "student", seat.StudentClientID, "Re-check answered: "+what(seat.Kind, seat.Subject, seat.Retake),
+		return s.notify(ctx, q, seat.StudentClientID, "Re-check answered: "+what(seat.Kind, seat.Subject, seat.Retake),
 			"Your result stays the same. "+response, seatLink(seat.ID))
 	})
 }
