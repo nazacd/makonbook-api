@@ -22,7 +22,8 @@ type HolliHop interface {
 	GetStudents(ctx context.Context, updatedSince string) ([]hollihop.Student, string, error)
 	GetEnrollmentHistory(ctx context.Context, clientID int32) ([]hollihop.EdUnitStudent, error)
 	GetLessonDays(ctx context.Context, from, to string) ([]hollihop.EdUnitDays, error)
-	GetStudentDaysOf(ctx context.Context, clientID int32, from, to string) ([]hollihop.EdUnitStudentDays, error)
+	GetLeads(ctx context.Context, createdFrom string) ([]hollihop.Lead, error)
+	GetLeadStatuses(ctx context.Context) ([]hollihop.LeadStatus, error)
 }
 
 // ErrLoading: HolliHop is still being read, which takes a minute or two;
@@ -44,10 +45,9 @@ const (
 // read at a time: a request that stops waiting leaves the read going for
 // the next one.
 type cache struct {
-	hh    HolliHop
-	loc   *time.Location
-	now   func() time.Time
-	after func(context.Context, *snapshot) // once a reading is new: the trial days are checked
+	hh  HolliHop
+	loc *time.Location
+	now func() time.Time
 
 	mu   sync.Mutex
 	cur  *snapshot
@@ -123,7 +123,8 @@ func (c *cache) start(ctx context.Context) *reading {
 			slog.WarnContext(rctx, "school statistics: reading HolliHop failed", "error", r.err)
 		} else {
 			slog.InfoContext(rctx, "school statistics: HolliHop read", "students", len(r.s.students),
-				"groups", len(r.s.units), "lesson days", len(r.s.days), "took", time.Since(began).Round(time.Second).String())
+				"groups", len(r.s.units), "lesson days", len(r.s.days), "leads", len(r.s.leads),
+				"took", time.Since(began).Round(time.Second).String())
 		}
 		c.mu.Lock()
 		if r.err == nil {
@@ -132,9 +133,6 @@ func (c *cache) start(ctx context.Context) *reading {
 		c.next = nil
 		c.mu.Unlock()
 		close(r.done)
-		if r.err == nil && c.after != nil {
-			c.after(context.WithoutCancel(ctx), r.s)
-		}
 	}()
 	return r
 }
@@ -164,5 +162,23 @@ func read(ctx context.Context, hh HolliHop, at time.Time, loc *time.Location) (*
 	if err != nil {
 		return nil, err
 	}
-	return build(at, today, teachers, units, students, enrollments, days), nil
+	s := build(at, today, teachers, units, students, enrollments, days)
+	// The leads are a part of the page, not the whole of it: without them
+	// (a key that can't read the CRM) the rest is still answered.
+	statuses, err := hh.GetLeadStatuses(ctx)
+	if err == nil {
+		var leads []hollihop.Lead
+		// A day early: createdFrom is UTC, and the school's 1 January
+		// begins on the 31st there.
+		if leads, err = hh.GetLeads(ctx, (from - 1).String()); err == nil {
+			s.addLeads(leads, statuses, loc)
+		}
+	}
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil, err
+		}
+		slog.WarnContext(ctx, "school statistics: reading HolliHop's leads failed", "error", err)
+	}
+	return s, nil
 }

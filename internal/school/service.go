@@ -7,19 +7,12 @@ import (
 
 // Service answers the school statistics from HolliHop.
 type Service struct {
-	cache  *cache
-	trials *trials
+	cache *cache
 }
 
 // NewService reads HolliHop with hh; loc is the school's time zone.
 func NewService(hh HolliHop, loc *time.Location) *Service {
-	t := newTrials(hh)
-	return &Service{
-		trials: t,
-		cache: &cache{hh: hh, loc: loc, now: time.Now, after: func(ctx context.Context, s *snapshot) {
-			t.check(ctx, s)
-		}},
-	}
+	return &Service{cache: &cache{hh: hh, loc: loc, now: time.Now}}
 }
 
 // Warm starts reading HolliHop, so the page has figures when first opened.
@@ -42,7 +35,7 @@ func (s *Service) Stats(ctx context.Context, year int, office int32) (Stats, err
 	if !ok {
 		return Stats{}, &InputError{Message: "year is not one HolliHop has students for"}
 	}
-	return snap.stats(year, office, s.trials.came(snap)), nil
+	return snap.stats(year, office), nil
 }
 
 // InputError is a request the statistics can't answer.

@@ -10131,6 +10131,15 @@ export interface components {
                 lessons: number;
                 students: number;
             }[];
+            /** @description The period's leads by their status in HolliHop's CRM, in the CRM's order, with the same days a year before; statuses with none in either are left out, and the list is empty when the leads couldn't be read */
+            lead_statuses: {
+                /** @description As HolliHop names it */
+                name: string;
+                /** @description The status's type in the CRM: regular (still being worked on), successful (came to the trial lesson), unsuccessful (didn't come), pending (put off); empty for a status the CRM no longer lists */
+                kind: string;
+                leads: number;
+                before: number;
+            }[];
         };
         SchoolOffice: {
             /** Format: int32 */
@@ -10187,10 +10196,8 @@ export interface components {
             still_studying: number;
             /** @description Of them */
             trial_left: number;
-            /** @description Of those, never came to it (absent from every lesson); null until each one's days are read */
-            no_show: number | null;
-            /** @description Trial leavers whose days were read so far */
-            trials_checked: number;
+            /** @description The leads made in the period by where they stand now in HolliHop's CRM, where trial lessons are booked and whether the lead came is marked; null when the leads couldn't be read */
+            trials: components["schemas"]["SchoolTrials"] | null;
             /** @description Left before finishing */
             left: number;
             finished: number;
@@ -10204,10 +10211,23 @@ export interface components {
             /** @description Teachers' cards made (the whole school only) */
             new_teachers: number;
         };
+        SchoolTrials: {
+            leads: number;
+            /** @description A successful status */
+            came: number;
+            /** @description An unsuccessful status */
+            no_show: number;
+            /** @description A pending status */
+            postponed: number;
+            /** @description Still being worked on */
+            waiting: number;
+        };
         SchoolMonth: {
             new: number;
             stayed: number;
             trial_left: number;
+            /** @description Leads made in the month who didn't come to the trial lesson (0 without the leads) */
+            no_show: number;
             left: number;
             finished: number;
             hours: number;
@@ -10232,6 +10252,10 @@ export interface components {
             new_before: number;
             stayed: number;
             trial_left: number;
+            /** @description The period's leads who came to the trial lesson */
+            came: number;
+            /** @description And who didn't */
+            no_show: number;
             left: number;
             left_before: number;
             hours: number;

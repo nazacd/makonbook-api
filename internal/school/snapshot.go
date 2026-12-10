@@ -90,6 +90,30 @@ type snapshot struct {
 	students []*student
 	byID     map[int32]*student
 	days     []lessonDay
+	// The CRM's leads, when they could be read (leadsRead).
+	leadsRead    bool
+	leadStatuses []leadStatus // in the CRM's order
+	leads        []lead
+}
+
+// The kinds of the CRM's lead statuses (GetLeadStatuses' Type).
+const (
+	leadCame   = "successful"   // a finished lead: came to the trial lesson
+	leadNoShow = "unsuccessful" // a finished lead: didn't come
+	leadPutOff = "pending"      // put off; "regular" is still being worked on
+)
+
+type leadStatus struct {
+	id         int32
+	name, kind string
+}
+
+// lead is one who got in touch: when, in which branch (0 when the CRM
+// doesn't say) and their status now, an index into leadStatuses.
+type lead struct {
+	created day
+	office  int32
+	status  int
 }
 
 type teacher struct {
@@ -282,6 +306,50 @@ func build(at time.Time, today day, teachers []hollihop.Teacher, units []holliho
 		}
 	}
 	return s
+}
+
+// addLeads adds the CRM's leads. Their times are UTC: each is counted on
+// its day at the school (loc).
+func (s *snapshot) addLeads(leads []hollihop.Lead, statuses []hollihop.LeadStatus, loc *time.Location) {
+	s.leadsRead = true
+	idx := make(map[int32]int, len(statuses))
+	for _, st := range statuses {
+		idx[st.ID] = len(s.leadStatuses)
+		s.leadStatuses = append(s.leadStatuses, leadStatus{id: st.ID, name: strings.TrimSpace(st.Name),
+			kind: strings.ToLower(strings.TrimSpace(st.Type))})
+	}
+	for _, l := range leads {
+		created, ok := utcDay(l.Created, loc)
+		if !ok {
+			continue
+		}
+		i, ok := idx[l.StatusID]
+		if !ok { // a status the list doesn't have: counted, of no kind
+			i = len(s.leadStatuses)
+			idx[l.StatusID] = i
+			s.leadStatuses = append(s.leadStatuses, leadStatus{id: l.StatusID, name: strings.TrimSpace(l.Status)})
+		}
+		ld := lead{created: created, status: i}
+		for _, o := range l.OfficesAndCompanies {
+			if o.ID != 0 {
+				ld.office = o.ID
+				break
+			}
+		}
+		s.leads = append(s.leads, ld)
+	}
+}
+
+// utcDay is the school's day (loc) of a UTC time as HolliHop sends it,
+// "2006-01-02T15:04:05" (seconds and a zone optional).
+func utcDay(s string, loc *time.Location) (day, bool) {
+	s = strings.TrimSpace(s)
+	for _, layout := range []string{time.RFC3339Nano, "2006-01-02T15:04:05.999999999", "2006-01-02T15:04"} {
+		if t, err := time.ParseInLocation(layout, s, time.UTC); err == nil {
+			return dayOf(t.In(loc)), true
+		}
+	}
+	return parseDay(s)
 }
 
 // settle works out when a student who no longer studies stopped, and their

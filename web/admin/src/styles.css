@@ -857,6 +857,24 @@ code { font: 12px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
 .sch-funnel-bar b { font-size: 15px; font-weight: 800; }
 .sch-funnel-text { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; font-size: 13px; font-weight: 700; }
 .sch-funnel-text .faint { font-weight: 600; }
+/* Trial lessons: a bar a year, the leads' shares, then the key with the figures. */
+.sch-split-rows { display: grid; gap: 10px; }
+.sch-split-row { display: grid; grid-template-columns: 96px minmax(0, 1fr); align-items: center; gap: 12px; }
+.sch-split-year { display: grid; line-height: 1.25; }
+.sch-split-year b { font-size: 14px; }
+.sch-split-year small { font-size: 12px; }
+.sch-split { display: flex; gap: 2px; height: 24px; }
+.sch-split span { min-width: 3px; height: 100%; }
+.sch-split span:first-child { border-radius: 4px 0 0 4px; }
+.sch-split span:last-child { border-radius: 0 4px 4px 0; }
+.sch-split span:only-child { border-radius: 4px; }
+.sch-split-key { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px 20px; margin-top: 16px; }
+.sch-split-item { display: grid; grid-template-columns: 12px minmax(0, 1fr); column-gap: 8px; row-gap: 2px; align-items: center; font-size: 13px; font-weight: 600; }
+.sch-split-item i { width: 12px; height: 12px; border-radius: 3px; }
+.sch-split-item b { grid-column: 2; font-size: 20px; font-weight: 800; }
+.sch-split-item .faint { grid-column: 2; font-size: 12.5px; }
+@media (max-width: 1000px) { .sch-split-key { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 560px) { .sch-split-row { grid-template-columns: 64px minmax(0, 1fr); } }
 .sch-pair-row { display: grid; grid-template-columns: minmax(110px, 0.8fr) minmax(0, 2fr); align-items: center; gap: 12px; }
 .sch-pair-bars { display: grid; gap: 4px; }
 @media (max-width: 560px) { .sch-pair-row { grid-template-columns: minmax(0, 1fr); gap: 4px; } }

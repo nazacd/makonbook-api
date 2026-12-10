@@ -29,6 +29,9 @@ type Stats struct {
 	LearningTypes []Count      `json:"learning_types"`
 	Sources       []Source     `json:"sources"`
 	Timetable     []Slot       `json:"timetable"`
+	// LeadStatuses is the period's leads by their status in HolliHop's CRM,
+	// in the CRM's order; empty when the leads couldn't be read.
+	LeadStatuses []LeadCount `json:"lead_statuses"`
 }
 
 type Office struct {
@@ -74,8 +77,7 @@ type Period struct {
 	Stayed        int     `json:"stayed"`         // of them, studied after the trial
 	StillStudying int     `json:"still_studying"` // of them, studying now
 	TrialLeft     int     `json:"trial_left"`     // of them, left after the trial lesson
-	NoShow        *int    `json:"no_show"`        // of those, never came to it; null until every one is checked
-	TrialsChecked int     `json:"trials_checked"` // of those, whose trial days were read
+	Trials        *Trials `json:"trials"`         // null when HolliHop's leads couldn't be read
 	Left          int     `json:"left"`           // left before finishing
 	Finished      int     `json:"finished"`
 	Paused        int     `json:"paused"`
@@ -84,6 +86,26 @@ type Period struct {
 	Hours         float64 `json:"hours"`           // held
 	Lessons       int     `json:"lessons"`
 	NewTeachers   int     `json:"new_teachers"` // teachers' cards made
+}
+
+// Trials is the leads made in a period, by where they stand now. The
+// school books trial lessons in HolliHop's CRM and marks there whether the
+// lead came; a student's first day is marked absent ("demo") either way, so
+// attendance can't tell.
+type Trials struct {
+	Leads     int `json:"leads"`
+	Came      int `json:"came"`      // a successful status: came to the trial lesson
+	NoShow    int `json:"no_show"`   // an unsuccessful one: didn't come
+	Postponed int `json:"postponed"` // put off
+	Waiting   int `json:"waiting"`   // still being worked on: booked, or waiting for an answer
+}
+
+// LeadCount is the leads of one CRM status, in the period and a year before.
+type LeadCount struct {
+	Name   string `json:"name"` // as HolliHop names it
+	Kind   string `json:"kind"` // regular, successful, unsuccessful or pending
+	Leads  int    `json:"leads"`
+	Before int    `json:"before"`
 }
 
 // Month is one month of the year and the same month a year before; null
@@ -98,6 +120,7 @@ type MonthFigures struct {
 	New       int     `json:"new"`
 	Stayed    int     `json:"stayed"`
 	TrialLeft int     `json:"trial_left"`
+	NoShow    int     `json:"no_show"` // leads who didn't come to the trial lesson
 	Left      int     `json:"left"`
 	Finished  int     `json:"finished"`
 	Hours     float64 `json:"hours"`
@@ -129,6 +152,8 @@ type Branch struct {
 	NewBefore       int     `json:"new_before"`
 	Stayed          int     `json:"stayed"`
 	TrialLeft       int     `json:"trial_left"`
+	Came            int     `json:"came"`    // leads who came to the trial lesson
+	NoShow          int     `json:"no_show"` // and who didn't
 	Left            int     `json:"left"`
 	LeftBefore      int     `json:"left_before"`
 	Hours           float64 `json:"hours"`
@@ -183,7 +208,6 @@ const sourcesShown = 8
 type view struct {
 	*snapshot
 	office int32
-	came   map[int32]bool // trial leavers whose trial days were read: whether they came
 }
 
 // noOffice narrows a view to the students and groups with no branch.
@@ -197,6 +221,16 @@ func (v view) student(p *student) bool {
 		return p.branch == 0
 	}
 	return p.branch == v.office
+}
+
+func (v view) lead(l lead) bool {
+	switch v.office {
+	case 0:
+		return true
+	case noOffice:
+		return l.office == 0
+	}
+	return l.office == v.office
 }
 
 func (v view) unit(u *unit) bool {
@@ -247,8 +281,8 @@ func (s *snapshot) bounds(year int) (from, to, bfrom, bto day) {
 	return from, to, from.yearStart(-1), to.yearAgo()
 }
 
-func (s *snapshot) stats(year int, office int32, came map[int32]bool) Stats {
-	v := view{snapshot: s, office: office, came: came}
+func (s *snapshot) stats(year int, office int32) Stats {
+	v := view{snapshot: s, office: office}
 	from, to, bfrom, bto := s.bounds(year)
 	out := Stats{
 		AsOf: s.at, Today: s.today.String(), Year: year, Years: s.years(), Office: office,
@@ -263,6 +297,7 @@ func (s *snapshot) stats(year int, office int32, came map[int32]bool) Stats {
 		Sources:     v.sources(from, to, bfrom, bto),
 		Timetable:   v.timetable(),
 	}
+	out.LeadStatuses = v.leadCounts(from, to, bfrom, bto)
 	out.Courses, out.LearningTypes = v.courses()
 	for id, n := range s.offices {
 		out.Offices = append(out.Offices, Office{ID: id, Name: n})
@@ -434,7 +469,7 @@ func (v view) period(from, to day) Period {
 	out := Period{From: from.String(), To: to.String()}
 	out.Hours, out.Lessons = v.held(from, to)
 	var leftFor, finishedFor []float64
-	noShow, checked := 0, 0
+	out.Trials = v.trials(from, to)
 	for _, p := range v.students {
 		if !v.student(p) {
 			continue
@@ -444,12 +479,6 @@ func (v view) period(from, to day) Period {
 			switch p.status {
 			case statusTrialLeft:
 				out.TrialLeft++
-				if came, ok := v.came[p.id]; ok {
-					checked++
-					if !came {
-						noShow++
-					}
-				}
 			case statusStudying, statusFinished, statusLeft, statusPaused:
 				out.Stayed++
 				if p.status == statusStudying {
@@ -475,10 +504,6 @@ func (v view) period(from, to day) Period {
 			out.Paused++
 		}
 	}
-	out.TrialsChecked = checked
-	if checked == out.TrialLeft {
-		out.NoShow = &noShow
-	}
 	out.LeftMonths, out.FinishedMonth = median(leftFor), median(finishedFor)
 	if v.office == 0 {
 		for _, t := range v.teachers {
@@ -488,6 +513,62 @@ func (v view) period(from, to day) Period {
 		}
 	}
 	return out
+}
+
+// trials counts the leads made between two days by the kind of their
+// status now; nil when the leads couldn't be read.
+func (v view) trials(from, to day) *Trials {
+	if !v.leadsRead {
+		return nil
+	}
+	var t Trials
+	for _, l := range v.leads {
+		if l.created < from || l.created > to || !v.lead(l) {
+			continue
+		}
+		t.Leads++
+		switch v.leadStatuses[l.status].kind {
+		case leadCame:
+			t.Came++
+		case leadNoShow:
+			t.NoShow++
+		case leadPutOff:
+			t.Postponed++
+		default:
+			t.Waiting++
+		}
+	}
+	return &t
+}
+
+// leadCounts is the leads of each CRM status made in the period and the
+// same days a year before; statuses with none in either are left out.
+func (v view) leadCounts(from, to, bfrom, bto day) []LeadCount {
+	if !v.leadsRead {
+		return []LeadCount{}
+	}
+	out := make([]LeadCount, len(v.leadStatuses))
+	for i, st := range v.leadStatuses {
+		out[i] = LeadCount{Name: st.name, Kind: st.kind}
+	}
+	for _, l := range v.leads {
+		if !v.lead(l) {
+			continue
+		}
+		if l.created >= from && l.created <= to {
+			out[l.status].Leads++
+		}
+		if l.created >= bfrom && l.created <= bto {
+			out[l.status].Before++
+		}
+	}
+	kept := out[:0]
+	for _, c := range out {
+		if c.Leads+c.Before > 0 {
+			kept = append(kept, c)
+		}
+	}
+	return kept
 }
 
 func (v view) months(year int) []Month {
@@ -559,6 +640,9 @@ func (v view) monthFigures(from, to day) MonthFigures {
 			f.InGroups++
 		}
 	}
+	if t := v.trials(from, to); t != nil {
+		f.NoShow = t.NoShow
+	}
 	return f
 }
 
@@ -626,6 +710,9 @@ func (s *snapshot) branches(from, to, bfrom, bto day) []Branch {
 		p, q := v.period(from, to), v.period(bfrom, bto)
 		b.New, b.NewBefore, b.Stayed, b.TrialLeft = p.New, q.New, p.Stayed, p.TrialLeft
 		b.Left, b.LeftBefore, b.Hours, b.HoursBefore = p.Left, q.Left, p.Hours, q.Hours
+		if p.Trials != nil {
+			b.Came, b.NoShow = p.Trials.Came, p.Trials.NoShow
+		}
 		if id == 0 && b.Studying+b.New+b.NewBefore == 0 {
 			continue
 		}

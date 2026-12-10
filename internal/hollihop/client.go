@@ -194,21 +194,35 @@ func (c *Client) GetStudentDays(ctx context.Context, from, to string) ([]EdUnitS
 	return out, err
 }
 
-// GetStudentDaysOf returns one student's lesson days between from and to
-// (inclusive, "2006-01-02") in every group they were in, whatever the
-// enrollment's status: whether they came to a trial lesson (spec 38).
-func (c *Client) GetStudentDaysOf(ctx context.Context, clientID int32, from, to string) ([]EdUnitStudentDays, error) {
-	var out []EdUnitStudentDays
-	params := url.Values{"studentClientId": {strconv.Itoa(int(clientID))}, "queryDays": {"true"}, "dateFrom": {from}, "dateTo": {to}}
-	err := c.paged(ctx, "GetEdUnitStudents", params, func(body []byte) (int, error) {
-		var r struct{ EdUnitStudents []EdUnitStudentDays }
+// GetLeads returns the leads of HolliHop's CRM made since createdFrom
+// ("2006-01-02", UTC): those who got in touch, with where each stands now;
+// the school books trial lessons there and keeps whether they came (spec 38).
+func (c *Client) GetLeads(ctx context.Context, createdFrom string) ([]Lead, error) {
+	var out []Lead
+	params := url.Values{"createdFrom": {createdFrom}}
+	err := c.paged(ctx, "GetLeads", params, func(body []byte) (int, error) {
+		var r struct{ Leads []Lead }
 		if err := json.Unmarshal(body, &r); err != nil {
 			return 0, err
 		}
-		out = append(out, r.EdUnitStudents...)
-		return len(r.EdUnitStudents), nil
+		out = append(out, r.Leads...)
+		return len(r.Leads), nil
 	})
 	return out, err
+}
+
+// GetLeadStatuses returns the CRM's lead statuses in the order its settings
+// give them.
+func (c *Client) GetLeadStatuses(ctx context.Context) ([]LeadStatus, error) {
+	body, err := c.get(ctx, "GetLeadStatuses", url.Values{})
+	if err != nil {
+		return nil, err
+	}
+	var r struct{ Statuses []LeadStatus }
+	if err := json.Unmarshal(body, &r); err != nil {
+		return nil, fmt.Errorf("hollihop GetLeadStatuses: decode response: %w", err)
+	}
+	return r.Statuses, nil
 }
 
 // paged calls method with skip/take until a page comes back short. decode

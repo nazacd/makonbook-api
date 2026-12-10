@@ -78,7 +78,7 @@ enrol).
 | D53 | **Support lessons** (section 36), from the old MakonBook's support booking: extra lessons in small groups with **support teachers**. HolliHop has **no mark** for a support teacher (GetTeachers gives a name, phone, a free-text status and Fired), so **admins choose them** among the synced HolliHop teachers in the panel, **each for one branch**: a branch admin only for their own branches, and only a teacher of their branches' groups or one teaching no group. Students of the branch (enrolled only) **ask for a topic**; the support teacher **plans a session** for it inside their weekly hours and the waiting requests join it, oldest first; later requests join a planned session that is still open. Students cancel online until a few hours before (the teacher's notice, 2 by default) and **rate a lesson privately** (the office reads names, the teacher doesn't). Topics are one list for every branch, set by super admins. | 2026-12-06. |
 | D54 | **Students' reports are voted on by the teachers and fixed by the AI** (9.6): a question report goes to the teachers' Telegram group; three teachers calling it genuine send the question to Claude Opus, whose fix is applied at once with no approval (the owner's decision); three saying it isn't close the reports. What the AI can't fix goes to the editors. | 2026-12-08. |
 | D55 | **Teachers' SAT results** (section 37): the statistics the CEO reads of each teacher's students' SAT scores, from the score reports teachers post in the results group. **Every result is kept, one teacher is credited per subject** (the main teacher of the student's group of that subject in its last two months before the test, so covers never win; however long ago the student left), and a subject **counts** at Math 770 and Reading and Writing 700, thresholds a super admin sets. Each student's **best** score per subject counts, once. Students who joined after the test, or aren't in HolliHop, never count. From now on only **College Board's own PDF** counts (the bot takes it from anyone; the teacher always comes from HolliHop); the group's history (PDFs and pictures) is imported once, a nameless picture credited to the sender's teacher. A statistics section in the admin panel for now; the CEO's own role later. | 2026-12-09. |
-| D56 | **The school's statistics** (section 38): a page for the CEO, super admins only, of the school as HolliHop keeps it: who studies now, who came, stayed and left, the trial lessons, the teachers with their students and **academic hours** (90 minutes, one lesson), branch by branch, the year so far against the **same days of the year before**. **Read from HolliHop, nothing stored**; HolliHop keeps no history of statuses, so students who came are counted by what they are now, and the day someone stopped is estimated from their groups and their card. No money. | 2026-12-10. |
+| D56 | **The school's statistics** (section 38): a page for the CEO, super admins only, of the school as HolliHop keeps it: who studies now, who came, stayed and left, the trial lessons, the teachers with their students and **academic hours** (90 minutes, one lesson), branch by branch, the year so far against the **same days of the year before**. **Read from HolliHop, nothing stored**; HolliHop keeps no history of statuses, so students who came are counted by what they are now, and the day someone stopped is estimated from their groups and their card. **Trial lessons are counted from the CRM's leads**, whose status says whether the lead came: attendance can't, since a student's first day is marked absent ("demo") either way. No money. | 2026-12-10. |
 | D44 | **Competitions** (section 26): editors make them in the admin panel from bank topics or reserved questions; strict (one attempt, the server's clock, answers hidden until the end); open to free accounts; prizes only as a line of text for now. | 2026-11-14. |
 | D43 | **The question bank** (section 22.8): every answer to a bank question is kept (`question_answers`) for solved counts and analytics; practice sets as a timed rush or at one's own pace with each question checked; analytics and the bank open to every student with a phone, no paid tier. | 2026-11-13. |
 | D42 | **Vocabulary, social** (section 11.4–11.6): word games (Pairs, Unscramble, Fill the gap) whose results are kept on the server and shown to teachers; a monthly **leaderboard** of everyone (names shortened) for all students, and of their own groups for enrolled students only; **students make decks**, private or shared with everyone, moderated by teachers and by students' reports. | 2026-11-11. |
@@ -2294,7 +2294,8 @@ The CEO's page of the whole school, at School → Overview in the admin panel, f
 ### 38.1 What is read
 HolliHop is read whole about once an hour, in the background (`internal/school`): its teachers, groups and their
 timetables, every student with their status, card dates and how they heard of the school, every enrollment past and
-present, and every group's lesson days from 1 January two years back to the end of this month. The first read after
+present, every group's lesson days from 1 January two years back to the end of this month, and the CRM's leads made
+since then with its list of lead statuses (38.3). The first read after
 the API starts takes a minute or two; until it ends the call waits at most 20 s, then answers 503 `hollihop_loading`
 with `Retry-After` (as the SAT results do, 37.9). After that an older copy is answered while the next is read, and
 `as_of` says when it was.
@@ -2306,8 +2307,8 @@ with `Retry-After` (as the SAT results do, 37.9). After that an older copy is an
 - **Academic hours** are 90 minutes, one lesson (HolliHop's а.ч.). Hours taught are the lesson days held, called-off
   ones left out; a lesson's minutes go to the teachers of its slots, so a lesson with two teachers counts for each.
 - **Students who came** are counted by the day their card was made, and by what they are now: **stayed** (studying,
-  finished, paused, or left later) or **left after the trial** (status 5). Of those, the ones who **never came** to the
-  trial (38.3).
+  finished, paused, or left later) or **left after the trial** (status 5). Whether a trial lesson's lead came is the
+  CRM's (38.3).
 - **Who stopped** (left before finishing, finished, paused) is counted by when they stopped. HolliHop keeps no history of
   statuses, so that day is the end of their last group, or the day their card last changed, whichever came first.
 - A **year** is set against the same days of the year before (the whole year before for a past year); this month against
@@ -2318,19 +2319,28 @@ with `Retry-After` (as the SAT results do, 37.9). After that an older copy is an
   and beyond the first eight the rest are "everything else".
 
 ### 38.3 Trial lessons
-A trial lesson is a place in a regular group for a day. One who doesn't come is marked absent with the reason, and the
-trial is moved to a later lesson. So a student who left after the trial (status 5) and has no lesson day they weren't
-absent from (or no lesson day at all) **never came**. HolliHop answers this one student at a time
-(`GetEdUnitStudents` with `studentClientId` and `queryDays`), so after each read the trial leavers since 1 January last
-year are read in the background, three at a time, and a student is read again only once their card changes. Until
-every one in a period is read, `no_show` is null and `trials_checked` says how far it has come.
+A trial lesson is a place in a regular group for a day, booked in HolliHop's CRM as a **lead** (`GetLeads`). The
+lead's status says how it went, and each status has a type (`GetLeadStatuses`): **successful** is came to the trial
+lesson (the school's "УСПЕШНО (Пришел на пробный)"), **unsuccessful** is didn't come ("НЕУСПЕШНО (Не пришел на
+пробный)"), **pending** is put off, and **regular** is still being worked on (booked, or waiting for an answer). One
+who doesn't come is called and the trial moved to a later lesson; the lead's status follows. Attendance can't tell
+any of this: a new student's first day is marked absent with a "demo" note whether they came or not.
+
+Leads are counted by the day they were made at the school (the CRM's times are UTC) and by their status now, in the
+branch the lead names. The period's leads are `period.trials` (`leads`, `came`, `no_show`, `postponed`, `waiting`),
+each status's count is `lead_statuses` in the CRM's order, and each branch and month has its `no_show`. The
+students' cards are still what "came to SATMAKON", "stayed" and "left after the trial" count (38.2); the leads are
+another list, so the page's funnel goes from the leads to the cards. Leads are read with everything else; when they
+can't be (a key without the CRM), the rest is answered and `trials` is null.
 
 ### 38.4 The page
 A dark header with its picture (the school lit at night, made with Higgsfield): today's four figures (studying, teachers
 teaching, hours a week, hours this month) against the same day a year ago, the year and the branch. Then today in more
-detail; the year so far against the same days of the year before (who came, stayed, left after the trial, never came,
-left, finished, paused, the hours), from trial to student, who stopped; month by month (a choice of six figures, the
-year beside the one before); what became of the students who came each month; the branches (choosing one shows the
+detail; the year so far against the same days of the year before (who came, stayed, left after the trial, didn't
+come to it, left, finished, paused, the hours), from first call to student (the leads, those who came to the trial,
+the students who stayed, those still studying), who stopped, and the trial lessons (a bar a year of how the leads
+stand: came, booked or still being called, put off, didn't come; the CRM's statuses in its table); month by month (a
+choice of seven figures, the year beside the one before); what became of the students who came each month; the branches (choosing one shows the
 whole page for it); the teachers (sortable, with their students, the hours a week, this month, last month, the year and
 the year before); courses and kinds of group; where new students come from; the week's timetable as a grid of weekday
 and starting hour; and how the figures are counted. Every chart has its table.

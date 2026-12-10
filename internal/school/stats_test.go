@@ -2,14 +2,18 @@ package school
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
 	"github.com/nazacd/makonbook-api/internal/hollihop"
 )
 
+// tashkent is the school's time zone in the tests.
+var tashkent = time.FixedZone("UZT", 5*3600)
+
 // A small made-up school: two branches, three groups (one of them
-// finished last year), eight students and three teachers.
+// finished last year), eight students, three teachers and seven leads.
 func sample() *snapshot {
 	teachers := []hollihop.Teacher{
 		{ID: 10, FirstName: "Aziza", LastName: "Karimova", Created: "2025-01-02T10:00:00"},
@@ -68,12 +72,31 @@ func sample() *snapshot {
 		{ID: 101, Days: []hollihop.LessonDay{ld("2026-12-08", false, 1010), ld("2026-12-10", false)}},
 	}
 	at := time.Date(2026, time.December, 10, 12, 0, 0, 0, time.UTC)
-	return build(at, dayOf(at), teachers, units, students, enrollments, days)
+	s := build(at, dayOf(at), teachers, units, students, enrollments, days)
+	statuses := []hollihop.LeadStatus{{ID: 1, Name: "MEETING", Type: "regular"}, {ID: 2, Name: "CAME", Type: "successful"},
+		{ID: 3, Name: "NO SHOW", Type: "unsuccessful"}, {ID: 4, Name: "PUT OFF", Type: "pending"}}
+	lead := func(created string, status int32, office int32) hollihop.Lead {
+		l := hollihop.Lead{Created: created, StatusID: status, Status: "OLD"}
+		if office != 0 {
+			l.OfficesAndCompanies = []hollihop.Office{{ID: office}}
+		}
+		return l
+	}
+	s.addLeads([]hollihop.Lead{
+		lead("2026-02-01T05:00:00", 2, 1),
+		lead("2026-03-01T05:00:00", 2, 2),
+		lead("2026-04-01T05:00:00", 3, 1),
+		lead("2025-12-31T20:00:00", 3, 1), // 1 January at the school
+		lead("2025-04-10T05:00:00", 2, 0),
+		lead("2025-05-01T05:00:00", 4, 0),
+		lead("2026-06-01T05:00:00", 99, 2), // a status the list doesn't have
+	}, statuses, tashkent)
+	return s
 }
 
 func TestStats(t *testing.T) {
 	s := sample()
-	out := s.stats(2026, 0, map[int32]bool{7: false})
+	out := s.stats(2026, 0)
 
 	n := out.Now
 	if n.Studying != 3 || n.InGroups != 2 || n.NotInGroup != 1 || n.Paused != 1 || n.Groups != 2 || n.Teachers != 2 || n.Staff != 2 {
@@ -98,8 +121,8 @@ func TestStats(t *testing.T) {
 	if p.New != 3 || p.Stayed != 2 || p.StillStudying != 2 || p.TrialLeft != 1 || p.Left != 1 || p.Finished != 0 || p.Paused != 1 {
 		t.Errorf("period = %+v", p)
 	}
-	if p.NoShow != nil || p.TrialsChecked != 0 {
-		t.Errorf("this year's trial isn't checked yet: no show %v, checked %d", p.NoShow, p.TrialsChecked)
+	if p.Trials == nil || *p.Trials != (Trials{Leads: 5, Came: 2, NoShow: 2, Waiting: 1}) {
+		t.Errorf("trials = %+v", p.Trials)
 	}
 	if p.Hours != 6 || p.Lessons != 6 || p.LeftMonths != 16.2 || p.NewTeachers != 1 {
 		t.Errorf("hours %v, lessons %d, left after %v months, new teachers %d", p.Hours, p.Lessons, p.LeftMonths, p.NewTeachers)
@@ -108,8 +131,18 @@ func TestStats(t *testing.T) {
 	if b.From != "2025-01-01" || b.To != "2025-12-10" || b.New != 5 || b.Stayed != 4 || b.TrialLeft != 1 || b.Finished != 1 || b.Hours != 1 {
 		t.Errorf("before = %+v", b)
 	}
-	if b.NoShow == nil || *b.NoShow != 1 || b.TrialsChecked != 1 {
-		t.Errorf("last year's trial leaver never came: %v", b.NoShow)
+	if b.Trials == nil || *b.Trials != (Trials{Leads: 2, Came: 1, Postponed: 1}) {
+		t.Errorf("trials before = %+v", b.Trials)
+	}
+	want := []LeadCount{{Name: "CAME", Kind: "successful", Leads: 2, Before: 1}, {Name: "NO SHOW", Kind: "unsuccessful", Leads: 2},
+		{Name: "PUT OFF", Kind: "pending", Before: 1}, {Name: "OLD", Leads: 1}}
+	if len(out.LeadStatuses) != len(want) {
+		t.Fatalf("lead statuses = %+v", out.LeadStatuses)
+	}
+	for i := range want {
+		if out.LeadStatuses[i] != want[i] {
+			t.Errorf("lead status %d = %+v, want %+v", i, out.LeadStatuses[i], want[i])
+		}
 	}
 
 	if len(out.Months) != 12 || out.Months[11].This == nil || out.Months[11].This.Hours != 5 || out.Months[0].Last == nil {
@@ -117,7 +150,10 @@ func TestStats(t *testing.T) {
 	}
 	// On 30 April: the two studying, the one who left in May and the one
 	// who paused in June.
-	if m := out.Months[3].This; m.New != 1 || m.TrialLeft != 1 || m.InGroups != 4 {
+	if m := out.Months[0].This; m.NoShow != 1 {
+		t.Errorf("January = %+v", m)
+	}
+	if m := out.Months[3].This; m.New != 1 || m.TrialLeft != 1 || m.InGroups != 4 || m.NoShow != 1 {
 		t.Errorf("April = %+v", m)
 	}
 	// December so far against 1 to 10 December last year.
@@ -146,6 +182,11 @@ func TestStats(t *testing.T) {
 	if len(out.Branches) != 2 || out.Branches[0].Studying+out.Branches[1].Studying != 3 {
 		t.Errorf("branches = %+v", out.Branches)
 	}
+	for _, br := range out.Branches {
+		if br.Name == "NORTH" && (br.Came != 1 || br.NoShow != 2) || br.Name == "SOUTH" && (br.Came != 1 || br.NoShow != 0) {
+			t.Errorf("branch %s: came %d, no show %d", br.Name, br.Came, br.NoShow)
+		}
+	}
 	if len(out.Courses) != 3 || out.Courses[2].Name != "" || out.Courses[2].Students != 1 {
 		t.Errorf("courses = %+v", out.Courses)
 	}
@@ -157,50 +198,58 @@ func TestStats(t *testing.T) {
 		t.Errorf("timetable = %+v", out.Timetable)
 	}
 
-	south := s.stats(2026, 2, nil)
+	south := s.stats(2026, 2)
 	if south.Now.Studying != 2 || south.Now.InGroups != 1 || south.Now.Teachers != 1 || south.Now.WeekHours != 2 ||
-		len(south.Teachers) != 1 || south.Period.New != 1 {
-		t.Errorf("SOUTH = %+v, teachers %+v", south.Now, south.Teachers)
+		len(south.Teachers) != 1 || south.Period.New != 1 || south.Period.Trials.Leads != 2 {
+		t.Errorf("SOUTH = %+v, teachers %+v, trials %+v", south.Now, south.Teachers, south.Period.Trials)
+	}
+
+	s.leadsRead = false
+	if out := s.stats(2026, 0); out.Period.Trials != nil || out.LeadStatuses == nil || len(out.LeadStatuses) != 0 || out.Months[0].This.NoShow != 0 {
+		t.Errorf("leads not read: trials %+v, statuses %+v", out.Period.Trials, out.LeadStatuses)
 	}
 }
 
-// A trial leaver came when they were at any lesson; absent from every one,
-// or never placed on one, they didn't.
-func TestTrials(t *testing.T) {
-	s := sample()
-	s.today = dayOf(time.Date(2026, time.December, 10, 0, 0, 0, 0, time.UTC))
-	hh := &fakeDays{days: map[int32][]hollihop.StudentDay{
-		3: {{Date: "2026-04-03", Pass: true}, {Date: "2026-04-06"}}, // moved, then came
-		7: {{Date: "2025-04-14", Pass: true}},
-	}}
-	tr := newTrials(hh)
-	tr.check(context.Background(), s)
-	came := tr.came(s)
-	if !came[3] || came[7] || len(came) != 2 {
-		t.Fatalf("came = %v", came)
+// When the CRM's leads can't be read, the rest of the page is still read.
+func TestReadWithoutLeads(t *testing.T) {
+	hh := &fakeHH{leadsErr: errors.New("no access to the CRM")}
+	at := time.Date(2026, time.December, 10, 12, 0, 0, 0, time.UTC)
+	s, err := read(context.Background(), hh, at, tashkent)
+	if err != nil {
+		t.Fatal(err)
 	}
-	hh.calls = 0
-	tr.check(context.Background(), s)
-	if hh.calls != 0 {
-		t.Errorf("read again with nothing changed: %d calls", hh.calls)
+	if s.leadsRead || len(s.students) != 1 {
+		t.Errorf("leads read %v, students %d", s.leadsRead, len(s.students))
 	}
-	s.byID[3].changed = "2026-12-01T09:00:00" // the card changed: read again
-	if len(tr.came(s)) != 1 {
-		t.Errorf("a changed card's mark is still used")
+	hh.leadsErr = nil
+	if s, err = read(context.Background(), hh, at, tashkent); err != nil || !s.leadsRead || len(s.leads) != 1 {
+		t.Errorf("err %v, leads read %v, leads %d", err, s.leadsRead, len(s.leads))
 	}
-	tr.check(context.Background(), s)
-	if hh.calls != 1 {
-		t.Errorf("calls = %d", hh.calls)
+	if hh.createdFrom != "2023-12-31" {
+		t.Errorf("leads asked from %s", hh.createdFrom)
 	}
 }
 
-type fakeDays struct {
-	HolliHop
-	days  map[int32][]hollihop.StudentDay
-	calls int
+type fakeHH struct {
+	leadsErr    error
+	createdFrom string
 }
 
-func (f *fakeDays) GetStudentDaysOf(_ context.Context, id int32, _, _ string) ([]hollihop.EdUnitStudentDays, error) {
-	f.calls++
-	return []hollihop.EdUnitStudentDays{{StudentClientID: id, Days: f.days[id]}}, nil
+func (f *fakeHH) GetTeachers(context.Context) ([]hollihop.Teacher, error) { return nil, nil }
+func (f *fakeHH) GetEdUnits(context.Context) ([]hollihop.EdUnit, error)   { return nil, nil }
+func (f *fakeHH) GetStudents(context.Context, string) ([]hollihop.Student, string, error) {
+	return []hollihop.Student{{ClientID: 1, StatusID: statusStudying}}, "", nil
+}
+func (f *fakeHH) GetEnrollmentHistory(context.Context, int32) ([]hollihop.EdUnitStudent, error) {
+	return nil, nil
+}
+func (f *fakeHH) GetLessonDays(context.Context, string, string) ([]hollihop.EdUnitDays, error) {
+	return nil, nil
+}
+func (f *fakeHH) GetLeads(_ context.Context, from string) ([]hollihop.Lead, error) {
+	f.createdFrom = from
+	return []hollihop.Lead{{Created: "2026-12-01T10:00:00", StatusID: 1}}, f.leadsErr
+}
+func (f *fakeHH) GetLeadStatuses(context.Context) ([]hollihop.LeadStatus, error) {
+	return []hollihop.LeadStatus{{ID: 1, Name: "CAME", Type: "successful"}}, nil
 }

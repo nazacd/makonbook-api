@@ -69,6 +69,24 @@ type Office struct {
 	Name string `json:"Name"`
 }
 
+// Lead is one row of GetLeads: someone who got in touch, in HolliHop's CRM.
+// Only what the school statistics count is decoded (spec 38).
+type Lead struct {
+	ID                  int32    `json:"Id"`
+	Created             string   `json:"Created"` // "2006-01-02T15:04:05", UTC
+	StatusID            int32    `json:"StatusId"`
+	Status              string   `json:"Status"`
+	OfficesAndCompanies []Office `json:"OfficesAndCompanies"`
+}
+
+// LeadStatus is one of the CRM's lead statuses. Type is regular (still being
+// worked on), successful, unsuccessful or pending (put off).
+type LeadStatus struct {
+	ID   int32  `json:"Id"`
+	Name string `json:"Name"`
+	Type string `json:"Type"`
+}
+
 // EdUnitStudent is one row of GetEdUnitStudents: a student's membership of an
 // EdUnit over a date range.
 type EdUnitStudent struct {
