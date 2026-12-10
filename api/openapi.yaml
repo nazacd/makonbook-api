@@ -7995,6 +7995,31 @@ paths:
               schema: { $ref: "#/components/schemas/SatRematch" }
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
+  /v1/admin/school:
+    get:
+      summary: The school's statistics (super admins)
+      description: |
+        Spec 38. The school as HolliHop keeps it: who studies now, who came, stayed and left, the teachers and their
+        academic hours (90 minutes each), branch by branch, a year against the same days of the year before. HolliHop
+        is read in the background about once an hour (`as_of` says when); until the first read ends this answers 503
+        hollihop_loading with Retry-After. HolliHop keeps no history of statuses: the students who came are counted by
+        what they are now, and the day someone stopped is the end of their last group or the day their card last
+        changed, whichever came first.
+      operationId: adminSchoolStats
+      tags: [admin]
+      security: [{ adminCookie: [] }]
+      parameters:
+        - { name: year, in: query, schema: { type: integer }, description: "The year (one of `years`); this one by default" }
+        - { name: office, in: query, schema: { type: integer, format: int32 }, description: One branch (HolliHop's office id) }
+      responses:
+        "200":
+          description: The statistics
+          content: { application/json: { schema: { $ref: "#/components/schemas/SchoolStats" } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
 components:
   securitySchemes:
     bearer:
@@ -12424,6 +12449,224 @@ components:
         started_at: { type: [string, "null"], format: date-time }
         seen_at: { type: [string, "null"], format: date-time, description: When it last got through to Telegram }
         report_at: { type: [string, "null"], format: date-time, description: When it last read a report }
+    SchoolStats:
+      type: object
+      description: >-
+        Spec 38. Hours are academic hours (`hour_minutes`). With `office`, every figure is that branch's but
+        `branches`, which has them all. `period` is the year so far (the whole of an earlier year) and `before` the same
+        days of the year before.
+      required: [as_of, today, year, years, office, offices, hour_minutes, now, period, before, months, cohorts, branches,
+        teachers, courses, learning_types, sources, timetable, lead_statuses]
+      properties:
+        as_of: { type: string, format: date-time, description: When HolliHop was read }
+        today: { type: string, format: date }
+        year: { type: integer }
+        years: { type: array, items: { type: integer }, description: The years HolliHop has students for, this one last }
+        office: { type: integer, format: int32, description: The branch shown; 0 for the whole school }
+        offices: { type: array, items: { $ref: "#/components/schemas/SchoolOffice" } }
+        hour_minutes: { type: integer, description: Minutes in an academic hour (90) }
+        now: { $ref: "#/components/schemas/SchoolNow" }
+        period: { $ref: "#/components/schemas/SchoolPeriod" }
+        before: { $ref: "#/components/schemas/SchoolPeriod" }
+        months:
+          type: array
+          description: January to December; `this` is null for months still to come, `last` for months before HolliHop has anything
+          items:
+            type: object
+            required: [month, this, last]
+            properties:
+              month: { type: integer }
+              this: { oneOf: [{ $ref: "#/components/schemas/SchoolMonth" }, { type: "null" }] }
+              last: { oneOf: [{ $ref: "#/components/schemas/SchoolMonth" }, { type: "null" }] }
+        cohorts:
+          type: array
+          description: The students who came each month of the two years, by what they are now
+          items:
+            type: object
+            required: [month, new, studying, finished, paused, left, trial_left]
+            properties:
+              month: { type: string, description: "2026-03" }
+              new: { type: integer }
+              studying: { type: integer }
+              finished: { type: integer }
+              paused: { type: integer }
+              left: { type: integer }
+              trial_left: { type: integer }
+        branches: { type: array, items: { $ref: "#/components/schemas/SchoolBranch" } }
+        teachers: { type: array, items: { $ref: "#/components/schemas/SchoolTeacher" } }
+        courses: { type: array, items: { $ref: "#/components/schemas/SchoolCount" }, description: Students in groups now by course }
+        learning_types: { type: array, items: { $ref: "#/components/schemas/SchoolCount" } }
+        sources:
+          type: array
+          description: >-
+            How the period's new students heard of the school, the most first: the named ones, then `other` (the rest
+            together) and `none` (not given)
+          items:
+            type: object
+            required: [name, kind, new, stayed, trial_left, before]
+            properties:
+              name: { type: string, description: As typed in HolliHop, in capitals; empty for other and none }
+              kind: { type: string, enum: [source, other, none] }
+              new: { type: integer }
+              stayed: { type: integer }
+              trial_left: { type: integer }
+              before: { type: integer, description: New in the period a year before }
+        timetable:
+          type: array
+          description: The week's lessons now by weekday (Monday 0) and starting hour, with the students in them
+          items:
+            type: object
+            required: [day, hour, lessons, students]
+            properties:
+              day: { type: integer }
+              hour: { type: integer }
+              lessons: { type: integer }
+              students: { type: integer }
+        lead_statuses:
+          type: array
+          description: >-
+            The period's leads by their status in HolliHop's CRM, in the CRM's order, with the same days a year before;
+            statuses with none in either are left out, and the list is empty when the leads couldn't be read
+          items:
+            type: object
+            required: [name, kind, leads, before]
+            properties:
+              name: { type: string, description: As HolliHop names it }
+              kind:
+                type: string
+                description: >-
+                  The status's type in the CRM: regular (still being worked on), successful (came to the trial
+                  lesson), unsuccessful (didn't come), pending (put off); empty for a status the CRM no longer lists
+              leads: { type: integer }
+              before: { type: integer }
+    SchoolOffice:
+      type: object
+      required: [id, name]
+      properties:
+        id: { type: integer, format: int32 }
+        name: { type: string }
+    SchoolNow:
+      type: object
+      description: The school today, and the same figures on this day a year ago
+      required: [studying, paused, in_groups, not_in_group, groups, group_size, teachers, staff, per_teacher, week_hours,
+        month_hours, month_planned, last_month_hours, year_ago]
+      properties:
+        studying: { type: integer, description: "HolliHop's status Studying" }
+        paused: { type: integer, description: Postponed their studies }
+        in_groups: { type: integer, description: In a group today }
+        not_in_group: { type: integer, description: Studying but in no group today (online, one to one) }
+        groups: { type: integer, description: Groups with lessons and students now }
+        group_size: { type: number }
+        teachers: { type: integer, description: Teaching a group now }
+        staff: { type: integer, description: Teachers not dismissed (the branch's working teachers with `office`) }
+        per_teacher: { type: number, description: Students a working teacher has, on average }
+        week_hours: { type: number, description: On the timetable, a week }
+        month_hours: { type: number, description: Held this month so far }
+        month_planned: { type: number, description: This month's held and to come }
+        last_month_hours: { type: number }
+        year_ago:
+          type: object
+          required: [date, in_groups, groups, teachers, week_hours, month_hours]
+          properties:
+            date: { type: string, format: date }
+            in_groups: { type: integer }
+            groups: { type: integer }
+            teachers: { type: integer }
+            week_hours: { type: number }
+            month_hours: { type: number, description: Held in that month up to that day }
+    SchoolPeriod:
+      type: object
+      required: [from, to, new, stayed, still_studying, trial_left, trials, left, finished, paused,
+        left_months, finished_months, hours, lessons, new_teachers]
+      properties:
+        from: { type: string, format: date }
+        to: { type: string, format: date }
+        new: { type: integer, description: Students whose cards were made }
+        stayed: { type: integer, description: Of them, studied after the trial lesson }
+        still_studying: { type: integer, description: Of them, studying now }
+        trial_left: { type: integer, description: Of them, left after the trial lesson }
+        trials:
+          description: >-
+            The leads made in the period by where they stand now in HolliHop's CRM, where trial lessons are booked and
+            whether the lead came is marked; null when the leads couldn't be read
+          oneOf: [{ $ref: "#/components/schemas/SchoolTrials" }, { type: "null" }]
+        left: { type: integer, description: Left before finishing }
+        finished: { type: integer }
+        paused: { type: integer }
+        left_months: { type: number, description: Months those who left had studied (median; 0 without any) }
+        finished_months: { type: number }
+        hours: { type: number, description: Held }
+        lessons: { type: integer }
+        new_teachers: { type: integer, description: "Teachers' cards made (the whole school only)" }
+    SchoolTrials:
+      type: object
+      required: [leads, came, no_show, postponed, waiting]
+      properties:
+        leads: { type: integer }
+        came: { type: integer, description: A successful status, came to the trial lesson }
+        no_show: { type: integer, description: An unsuccessful status, didn't come }
+        postponed: { type: integer, description: A pending status, put off }
+        waiting: { type: integer, description: Still being worked on, a trial booked or an answer awaited }
+    SchoolMonth:
+      type: object
+      required: [new, stayed, trial_left, no_show, left, finished, hours, in_groups]
+      properties:
+        new: { type: integer }
+        stayed: { type: integer }
+        trial_left: { type: integer }
+        no_show: { type: integer, description: "Leads made in the month who didn't come to the trial lesson (0 without the leads)" }
+        left: { type: integer }
+        finished: { type: integer }
+        hours: { type: number }
+        in_groups: { type: integer, description: "On the month's last day, or today" }
+    SchoolBranch:
+      type: object
+      required: [id, name, studying, in_groups, in_groups_year_ago, groups, teachers, week_hours, month_hours, new,
+        new_before, stayed, trial_left, came, no_show, left, left_before, hours, hours_before]
+      properties:
+        id: { type: integer, format: int32, description: 0 for students whose branch HolliHop doesn't say }
+        name: { type: string }
+        studying: { type: integer }
+        in_groups: { type: integer }
+        in_groups_year_ago: { type: integer }
+        groups: { type: integer }
+        teachers: { type: integer }
+        week_hours: { type: number }
+        month_hours: { type: number }
+        new: { type: integer }
+        new_before: { type: integer }
+        stayed: { type: integer }
+        trial_left: { type: integer }
+        came: { type: integer, description: "The period's leads who came to the trial lesson" }
+        no_show: { type: integer, description: And who didn't }
+        left: { type: integer }
+        left_before: { type: integer }
+        hours: { type: number }
+        hours_before: { type: number }
+    SchoolTeacher:
+      type: object
+      required: [id, name, branches, working, fired, since, groups, students, week_hours, month_hours, last_month_hours,
+        hours, hours_before]
+      properties:
+        id: { type: integer, format: int32, description: HolliHop's teacher id }
+        name: { type: string }
+        branches: { type: array, items: { type: string }, description: Where they teach now, else in the period }
+        working: { type: boolean, description: Teaches a group now }
+        fired: { type: boolean }
+        since: { type: [string, "null"], format: date, description: When their card was made }
+        groups: { type: integer }
+        students: { type: integer }
+        week_hours: { type: number }
+        month_hours: { type: number }
+        last_month_hours: { type: number }
+        hours: { type: number, description: In the period }
+        hours_before: { type: number, description: In the period a year before }
+    SchoolCount:
+      type: object
+      required: [name, students]
+      properties:
+        name: { type: string, description: Empty for the students studying in no group now }
+        students: { type: integer }
   parameters:
     OfficeFilter:
       name: office_id

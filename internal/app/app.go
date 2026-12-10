@@ -35,6 +35,7 @@ import (
 	"github.com/nazacd/makonbook-api/internal/rating"
 	"github.com/nazacd/makonbook-api/internal/roadmap"
 	"github.com/nazacd/makonbook-api/internal/satresults"
+	"github.com/nazacd/makonbook-api/internal/school"
 	"github.com/nazacd/makonbook-api/internal/support"
 	"github.com/nazacd/makonbook-api/internal/system"
 	"github.com/nazacd/makonbook-api/internal/system/systemdb"
@@ -58,6 +59,9 @@ type Deps struct {
 	// Results reads HolliHop's students, groups and their history for the
 	// teachers' SAT results (spec 37); nil: no results in the admin panel.
 	Results satresults.HolliHop
+	// School reads HolliHop for the school's statistics (spec 38); nil: no
+	// statistics page.
+	School school.HolliHop
 	// SecureCookies marks cookies Secure (HTTPS only); off only for local
 	// development over plain HTTP.
 	SecureCookies bool
@@ -219,6 +223,13 @@ func Handler(d Deps) http.Handler {
 		results := satresults.NewService(d.Pool, d.Results)
 		results.Warm(ctx) // HolliHop takes a minute or two: read it before the panel asks
 		satresults.NewHandler(results).RegisterAdmin(mux, adminHandler.Require, adminHandler.RequireSuper)
+	}
+	// The school's statistics for its leaders (spec 38): HolliHop's
+	// students, groups, teachers and lessons, counted.
+	if d.School != nil {
+		stats := school.NewService(d.School, d.Location)
+		stats.Warm(ctx)
+		school.NewHandler(stats).RegisterAdmin(mux, adminHandler.RequireSuper)
 	}
 	competitions.NewHandler(roadmapSvc, authHandler.Require, authHandler.RequireContent, adminHandler.RequireEditor).Register(mux)
 	// The Arena (spec 32): live duels, played by an engine in this process.

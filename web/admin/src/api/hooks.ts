@@ -1486,3 +1486,27 @@ export function useSatRematch() {
     onSuccess: (run) => qc.setQueryData(["sat", "rematch"], run),
   });
 }
+
+// ---- The school's statistics (spec 38, super admins) ----
+
+export type SchoolStats = Schemas["SchoolStats"];
+export type SchoolPeriod = Schemas["SchoolPeriod"];
+export type SchoolMonth = Schemas["SchoolMonth"];
+export type SchoolBranch = Schemas["SchoolBranch"];
+export type SchoolTeacher = Schemas["SchoolTeacher"];
+export type SchoolCount = Schemas["SchoolCount"];
+
+/** A year (0: this one) and a branch (0: the whole school). */
+export function useSchoolStats(year: number, office: number) {
+  return useQuery({
+    queryKey: ["school", "stats", year, office],
+    queryFn: () =>
+      call(
+        api.GET("/v1/admin/school", {
+          params: { query: { ...(year ? { year } : {}), ...(office > 0 ? { office } : {}) } },
+        }),
+      ),
+    placeholderData: keepPreviousData,
+    ...untilRead,
+  });
+}

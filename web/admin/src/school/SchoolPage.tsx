@@ -1,0 +1,1115 @@
+import { ArrowDown, ArrowUp, Search } from 'lucide-react';
+import { useMemo, useState, type ReactNode } from 'react';
+import { useSearchParams } from 'react-router';
+
+import { useSchoolStats, type SchoolBranch, type SchoolCount, type SchoolMonth, type SchoolPeriod, type SchoolStats, type SchoolTeacher } from '../api/hooks';
+import { ErrorNotice } from '../components/ui';
+import { clock, longDate, shortDate } from '../lib/dates';
+import { ChartCard, useTip } from '../results/charts';
+import { Waiting } from '../results/common';
+import { branch, properName } from '../results/StatsPage';
+import art from './art/school.webp';
+import { Bar, ColumnChart, Heatmap, Legend, num, pct, type Cell, type Group, type Series } from './charts';
+
+// The school's statistics (spec 38), for the CEO: everything HolliHop knows,
+// counted. Today's figures first (who studies, who teaches, the hours), then
+// the year so far against the same days of the year before, month by month,
+// what became of the students who came, then the branches, the teachers,
+// the courses, where new students come from and the week's timetable. The
+// header is a dark band like the SAT statistics', its picture made for it
+// with Higgsfield (the school lit at night); the rest are cards, every chart
+// with its table.
+
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const MONTHS_LONG = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+const DAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+const TEACHERS_SHOWN = 15;
+/** The timetable's grid: lessons starting from 7:00 to 22:59. */
+const DAY_FROM = 7;
+const DAY_TO = 22;
+
+const hours = (h: number) => num(h >= 100 ? Math.round(h) : h);
+
+export function SchoolPage() {
+  const [search, setSearch] = useSearchParams();
+  const year = Number(search.get('year')) || 0;
+  const office = Number(search.get('office')) || 0;
+  const q = useSchoolStats(year, office);
+  const set = (next: { year?: number; office?: number }) => {
+    const s = new URLSearchParams(search);
+    for (const [k, v] of Object.entries(next)) {
+      if (v) s.set(k, String(v));
+      else s.delete(k);
+    }
+    setSearch(s, { replace: true });
+  };
+  const d = q.data;
+  return (
+    <div className="stack sat-page sch-page">
+      <Hero d={d} onChange={set} />
+      {q.isPending ? (
+        <Waiting reason={q.failureReason} />
+      ) : q.isError ? (
+        <ErrorNotice error={q.error} />
+      ) : (
+        <div className={`stack sch-body${q.isPlaceholderData ? ' sat-refetching' : ''}`}>
+          <Today d={d!} />
+          <YearSoFar d={d!} />
+          <MonthByMonth d={d!} />
+          <WhoStays d={d!} />
+          {office === 0 && <Branches d={d!} onPick={(id) => set({ office: id })} />}
+          <Teachers d={d!} />
+          <div className="sat-pair">
+            <Counts title="Courses" sub="Students in groups now, by course. A student in two courses counts in each." rows={d!.courses} name={course} />
+            <Counts title="How they study" sub="Students in groups now, by the kind of group." rows={d!.learning_types} name={learningType} />
+          </div>
+          <Sources d={d!} />
+          <Timetable d={d!} />
+          <HowCounted d={d!} />
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ---- Words ----
+
+/** "2026 so far" or "2025". */
+function yearTitle(d: SchoolStats) {
+  return d.period.to === d.today ? `${d.year} so far` : String(d.year);
+}
+
+/** "the same days of 2025" or "2025": what the year is set against. */
+function beforePhrase(d: SchoolStats) {
+  return d.period.to === d.today ? `the same days of ${d.year - 1}` : String(d.year - 1);
+}
+
+const SOURCE: Record<string, string> = {
+  INSTA: 'Instagram',
+  INSTAGRAM: 'Instagram',
+  TARGET: 'Targeted ads',
+  FRIEND: 'A friend',
+  TELEGRAM: 'Telegram',
+  'CALL CENTER': 'Call centre',
+  TEACHERS: 'Teachers',
+  RESULT: 'Results posts',
+  FACEBOOK: 'Facebook',
+  GOOGLE: 'Google',
+  'YOU TUBE': 'YouTube',
+  YOUTUBE: 'YouTube',
+};
+
+function sourceName(s: { name: string; kind: string }) {
+  if (s.kind === 'other') return 'Everything else';
+  if (s.kind === 'none') return 'Not written down';
+  return SOURCE[s.name] ?? properName(s.name);
+}
+
+const TYPE: Record<string, string> = { GROUP: 'Groups in a branch', ONLINE: 'Online groups', 'IV OFFLINE': 'One to one, in a branch', 'IV ONLINE': 'One to one, online' };
+
+function learningType(name: string) {
+  if (name === '') return 'Studying, in no group now';
+  return TYPE[name.toUpperCase()] ?? properName(name);
+}
+
+const WORD: Record<string, string> = { SAT: 'SAT', AP: 'AP', ENG: 'English', MATH: 'Math', IELTS: 'IELTS', '-': ',' };
+
+/** "SAT Booster, Core" for HolliHop's "SAT BOOSTER - Core". */
+function course(name: string) {
+  if (name === '') return 'Studying, in no group now';
+  return name
+    .split(/\s+/)
+    .map((w) => WORD[w.toUpperCase()] ?? (w === w.toUpperCase() ? w.charAt(0) + w.slice(1).toLowerCase() : w))
+    .join(' ')
+    .replace(/ ,/g, ',');
+}
+
+// ---- Change against the year before ----
+
+/**
+ * Up or down against the year before as an arrow and a percentage (the
+ * difference when there was nothing to compare with). Green is better:
+ * more students is, more leaving isn't (`good="down"`).
+ */
+function Change({ now, before, good = 'up', of }: { now: number; before: number | null | undefined; good?: 'up' | 'down'; of: string }) {
+  if (before === null || before === undefined) return null;
+  const diff = now - before;
+  if (diff === 0 || (before === 0 && now === 0)) {
+    return (
+      <span className="sat-change same" title={`The same as ${of}`}>
+        = same
+      </span>
+    );
+  }
+  const better = diff > 0 === (good === 'up');
+  const p = before > 0 ? Math.round((Math.abs(diff) / before) * 100) : null;
+  const text = p !== null && p < 1000 ? `${p}%` : num(Math.abs(diff));
+  const words = `${diff > 0 ? 'up' : 'down'} ${num(Math.abs(diff))}${p !== null ? ` (${p}%)` : ''} from ${num(before)} in ${of}`;
+  return (
+    <span className={`sat-change ${better ? 'up' : 'down'}`} title={words}>
+      <span aria-hidden>
+        {diff > 0 ? '▲' : '▼'} {text}
+      </span>
+      <span className="visually-hidden">{words}</span>
+    </span>
+  );
+}
+
+// ---- The header ----
+
+function Hero({ d, onChange }: { d: SchoolStats | undefined; onChange: (next: { year?: number; office?: number }) => void }) {
+  const office = d?.offices.find((o) => o.id === d.office);
+  const n = d?.now;
+  const ago = 'a year ago';
+  return (
+    <section className="sat-hero sch-hero" style={{ backgroundImage: `url(${art})` }}>
+      <div className="sat-hero-text">
+        <p className="sat-eyebrow">SATMAKON{office ? `, ${branch(office.name)}` : ', every branch'}</p>
+        <h1>The school today</h1>
+        <p className="sat-hero-sub">
+          {d ? (
+            <>
+              {longDate(d.today)}. From HolliHop, read at {clock(d.as_of)}.
+            </>
+          ) : (
+            'Students, teachers and hours, as HolliHop has them.'
+          )}
+        </p>
+      </div>
+      {d && (
+        <div className="toolbar sat-filters on-dark">
+          {d.years.length > 1 && (
+            <div className="seg" role="group" aria-label="Year">
+              {d.years.map((y) => (
+                <button key={y} type="button" className={y === d.year ? 'on' : ''} aria-pressed={y === d.year} onClick={() => onChange({ year: y === d.years.at(-1) ? 0 : y })}>
+                  {y}
+                </button>
+              ))}
+            </div>
+          )}
+          {d.offices.length > 1 && (
+            <label>
+              <span className="visually-hidden">Branch</span>
+              <select className="select" value={d.office || ''} onChange={(e) => onChange({ office: e.target.value === '' ? 0 : Number(e.target.value) })}>
+                <option value="">Every branch</option>
+                {d.offices.map((o) => (
+                  <option key={o.id} value={o.id}>
+                    {branch(o.name)}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+        </div>
+      )}
+      {n && (
+        <div className="sat-headline">
+          <Figure value={num(n.studying)} label="students studying now">
+            <Change now={n.in_groups} before={n.year_ago.in_groups} of={ago} />
+            <span>
+              {num(n.in_groups)} in groups, {num(n.year_ago.in_groups)} {ago}
+            </span>
+          </Figure>
+          <Figure value={num(n.teachers)} label="teachers teaching now">
+            <Change now={n.teachers} before={n.year_ago.teachers} of={ago} />
+            <span>
+              {num(n.year_ago.teachers)} {ago}
+            </span>
+          </Figure>
+          <Figure value={hours(n.week_hours)} label="academic hours a week">
+            <Change now={n.week_hours} before={n.year_ago.week_hours} of={ago} />
+            <span>
+              {hours(n.year_ago.week_hours)} {ago}
+            </span>
+          </Figure>
+          <Figure value={hours(n.month_hours)} label={`hours taught in ${MONTHS_LONG[Number(d!.today.slice(5, 7)) - 1]} so far`}>
+            <Change now={n.month_hours} before={n.year_ago.month_hours} of={`the same days ${ago}`} />
+            <span>of {hours(n.month_planned)} planned</span>
+          </Figure>
+        </div>
+      )}
+    </section>
+  );
+}
+
+function Figure({ value, label, children }: { value: string; label: string; children?: ReactNode }) {
+  return (
+    <div className="sat-figure">
+      <b className="tabular">{value}</b>
+      <span className="sat-figure-label">{label}</span>
+      {children && <span className="sat-figure-then">{children}</span>}
+    </div>
+  );
+}
+
+// ---- Today, in more detail ----
+
+function Today({ d }: { d: SchoolStats }) {
+  const n = d.now;
+  const facts: [string, string, string?][] = [
+    [num(n.groups), 'groups running', `${num(n.year_ago.groups)} a year ago`],
+    [num(n.group_size), 'students in a group, on average'],
+    [num(n.per_teacher), 'students a teacher has, on average'],
+    [num(n.not_in_group), 'studying in no group', 'online or one to one, outside HolliHop’s groups'],
+    [num(n.paused), 'paused their studies'],
+    [hours(n.last_month_hours), `hours taught in ${MONTHS_LONG[(Number(d.today.slice(5, 7)) + 10) % 12]}`],
+  ];
+  if (d.office === 0) facts.splice(3, 0, [num(n.staff), 'teachers on the staff', 'not dismissed in HolliHop']);
+  return (
+    <section className="sch-facts" aria-label="Today in more detail">
+      {facts.map(([v, l, s]) => (
+        <div key={l} className="sch-fact">
+          <b className="tabular">{v}</b>
+          <span>{l}</span>
+          {s && <small>{s}</small>}
+        </div>
+      ))}
+    </section>
+  );
+}
+
+// ---- The year so far ----
+
+type Trials = NonNullable<SchoolPeriod['trials']>;
+
+/** The trial lessons that came due: the lead came, or didn't. */
+const due = (t: Trials) => t.came + t.no_show;
+
+function YearSoFar({ d }: { d: SchoolStats }) {
+  const p = d.period;
+  const b = d.before;
+  const of = beforePhrase(d);
+  const t = p.trials;
+  const bt = b.trials;
+  // Of those who came to the trial lesson, how many stayed.
+  const tried = (x: SchoolPeriod) => x.stayed + x.trial_left;
+  return (
+    <section className="stack sch-section">
+      <div className="sch-section-head">
+        <h2>{yearTitle(d)}</h2>
+        <p className="muted">Against {of}.</p>
+      </div>
+      <div className="sch-kpis">
+        <Kpi label="Came to SATMAKON" value={p.new} before={b.new} of={of} note="Students whose HolliHop card was made" />
+        <Kpi label="Stayed after the trial" value={p.stayed} before={b.stayed} of={of} note={`${pct(p.stayed, tried(p))}% of those who came to it, ${pct(b.stayed, tried(b))}% in ${d.year - 1}`} />
+        <Kpi label="Left after the trial" value={p.trial_left} before={b.trial_left} of={of} good="down" note="Came to the trial lesson, didn’t stay" />
+        <Kpi
+          label="Didn’t come to the trial"
+          value={t ? t.no_show : null}
+          before={bt ? bt.no_show : null}
+          of={of}
+          good="down"
+          note={t ? `${pct(t.no_show, due(t))}% of the trials booked${bt && due(bt) > 0 ? `, ${pct(bt.no_show, due(bt))}% in ${d.year - 1}` : ''}` : 'Not known: HolliHop’s leads couldn’t be read'}
+        />
+        <Kpi label="Left before finishing" value={p.left} before={b.left} of={of} good="down" note={p.left_months > 0 ? `After ${num(p.left_months)} months of study, half of them` : undefined} />
+        <Kpi label="Finished their course" value={p.finished} before={b.finished} of={of} note={p.finished_months > 0 ? `After ${num(p.finished_months)} months, half of them` : undefined} />
+        <Kpi label="Paused their studies" value={p.paused} before={b.paused} of={of} good="down" />
+        <Kpi label="Academic hours taught" value={p.hours} before={b.hours} of={of} note={`${num(p.lessons)} lessons of ${d.hour_minutes} minutes`} />
+      </div>
+      <div className="sat-pair">
+        <Funnel d={d} />
+        <Leaving d={d} />
+      </div>
+      <TrialLessons d={d} />
+    </section>
+  );
+}
+
+function Kpi({ label, value, before, of, note, good = 'up' }: { label: string; value: number | null; before: number | null; of: string; note?: string; good?: 'up' | 'down' }) {
+  return (
+    <div className="sch-kpi">
+      <span className="sch-kpi-label">{label}</span>
+      <b className="tabular">{value === null ? '?' : hours(value)}</b>
+      <span className="sch-kpi-then">
+        {value !== null && <Change now={value} before={before} of={of} good={good} />}
+        {before !== null && (
+          <span>
+            {hours(before)} in {of}
+          </span>
+        )}
+      </span>
+      {note && <small className="faint">{note}</small>}
+    </div>
+  );
+}
+
+type Step = { label: string; value: number };
+
+/**
+ * From the first call to those still studying, this year and the one before:
+ * the leads, those who came to the trial lesson, then the students' cards.
+ * Without leads, from the students who came.
+ */
+function Funnel({ d }: { d: SchoolStats }) {
+  const leads = (d.period.trials?.leads ?? 0) > 0;
+  const steps = (x: SchoolPeriod, withLeads: boolean): Step[] => [
+    ...(withLeads && x.trials
+      ? [
+          { label: 'Got in touch', value: x.trials.leads },
+          { label: 'Came to the trial lesson', value: x.trials.came },
+        ]
+      : [{ label: 'Came to SATMAKON', value: x.new }]),
+    { label: 'Stayed to study', value: x.stayed },
+    { label: 'Still studying today', value: x.still_studying },
+  ];
+  const now = steps(d.period, leads);
+  // The year before has shares of its own only when it starts from the same step.
+  const same = !leads || (d.before.trials?.leads ?? 0) > 0;
+  const then = steps(d.before, leads && same);
+  const top = Math.max(1, now[0]!.value);
+  const first = then[0]!.value;
+  const rows = now.map((s) => ({ ...s, before: then.find((t) => t.label === s.label)?.value ?? null }));
+  const of = leads ? 'of those who got in touch' : 'of those who came';
+  return (
+    <ChartCard
+      title={leads ? 'From first call to student' : 'From trial to student'}
+      sub={
+        leads
+          ? `The leads made in ${yearTitle(d)}, then the students who came in it, by what they are now. ${d.year - 1} beside them.`
+          : `The students who came in ${yearTitle(d)}, by what they are now. ${d.year - 1} beside them.`
+      }
+      table={
+        <table>
+          <thead>
+            <tr>
+              <th>Step</th>
+              <th>{d.year}</th>
+              <th>Share</th>
+              <th>{d.year - 1}</th>
+              <th>Share</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((r) => (
+              <tr key={r.label}>
+                <td>{r.label}</td>
+                <td className="tabular">{num(r.value)}</td>
+                <td className="tabular">{pct(r.value, now[0]!.value)}%</td>
+                <td className="tabular">{r.before === null ? '' : num(r.before)}</td>
+                <td className="tabular">{r.before === null || !same ? '' : `${pct(r.before, first)}%`}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      }>
+      <ol className="sch-funnel">
+        {rows.map((r, i) => (
+          <li key={r.label}>
+            <div className="sch-funnel-bar" style={{ width: `${Math.min(Math.max((r.value / top) * 100, 2), 100)}%`, opacity: 1 - i * 0.12 }}>
+              <b className="tabular">{num(r.value)}</b>
+            </div>
+            <div className="sch-funnel-text">
+              <span>{r.label}</span>
+              <span className="sch-funnel-then tabular">
+                {i > 0 && (
+                  <b>
+                    {pct(r.value, now[0]!.value)}% {of}
+                  </b>
+                )}
+                {r.before !== null && (
+                  <span className="faint">
+                    {d.year - 1}: {num(r.before)}
+                    {i > 0 && same && ` (${pct(r.before, first)}%)`}
+                  </span>
+                )}
+              </span>
+            </div>
+          </li>
+        ))}
+      </ol>
+    </ChartCard>
+  );
+}
+
+/** Where a lead stands, from came to didn't, in the order the bar draws them. */
+const TRIAL_PARTS = [
+  { key: 'came', label: 'Came to the trial', color: 'var(--sch-studying)' },
+  { key: 'waiting', label: 'Booked, or still being called', color: 'var(--sch-finished)' },
+  { key: 'postponed', label: 'Put it off', color: 'var(--sch-paused)' },
+  { key: 'no_show', label: 'Didn’t come', color: 'var(--sch-left)' },
+] as const;
+
+/** The CRM's kinds of status in words. */
+const LEAD_KIND: Record<string, string> = { successful: 'Came to the trial', unsuccessful: 'Didn’t come', pending: 'Put it off', regular: 'Booked, or still being called' };
+
+/** How the period's trial lessons went, by the leads' status now, against the year before. */
+function TrialLessons({ d }: { d: SchoolStats }) {
+  const tip = useTip();
+  const t = d.period.trials;
+  const bt = d.before.trials;
+  if (!t || t.leads === 0) return null;
+  const years = [{ year: d.year, x: t }, ...(bt && bt.leads > 0 ? [{ year: d.year - 1, x: bt }] : [])];
+  return (
+    <ChartCard
+      title="Trial lessons"
+      sub={`The leads made in ${yearTitle(d)}, by where they stand in HolliHop’s CRM now, against ${beforePhrase(d)}.`}
+      table={
+        <table>
+          <thead>
+            <tr>
+              <th>Status in HolliHop</th>
+              <th>Means</th>
+              <th>{d.year}</th>
+              <th>{d.year - 1}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {d.lead_statuses.map((s) => (
+              <tr key={s.name}>
+                <td>{s.name}</td>
+                <td>{LEAD_KIND[s.kind] ?? 'No longer in the CRM’s list'}</td>
+                <td className="tabular">{num(s.leads)}</td>
+                <td className="tabular">{num(s.before)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      }>
+      <div className="sat-chart sch-split-rows" onMouseLeave={tip.hide}>
+        {years.map(({ year, x }) => (
+          <div key={year} className="sch-split-row">
+            <span className="sch-split-year">
+              <b>{year}</b>
+              <small className="faint tabular">{num(x.leads)} leads</small>
+            </span>
+            <span className="sch-split" role="img" aria-label={`${year}: ${TRIAL_PARTS.map((p) => `${p.label} ${num(x[p.key])}`).join(', ')}`}>
+              {TRIAL_PARTS.filter((p) => x[p.key] > 0).map((p) => (
+                <span
+                  key={p.key}
+                  style={{ flexGrow: x[p.key], background: p.color }}
+                  onMouseMove={(e) =>
+                    tip.at(e.currentTarget, e.clientX, e.clientY, `${year}, ${num(x.leads)} leads`, [
+                      { key: p.key, value: num(x[p.key]), label: `${p.label}, ${pct(x[p.key], x.leads)}%`, color: p.color },
+                    ])
+                  }
+                />
+              ))}
+            </span>
+          </div>
+        ))}
+        {tip.view}
+      </div>
+      <div className="sch-split-key">
+        {TRIAL_PARTS.map((p) => (
+          <div key={p.key} className="sch-split-item">
+            <i style={{ background: p.color }} aria-hidden />
+            <span>{p.label}</span>
+            <b className="tabular">{num(t[p.key])}</b>
+            <span className="tabular faint">
+              {pct(t[p.key], t.leads)}%{bt && bt.leads > 0 && `, ${d.year - 1}: ${num(bt[p.key])} (${pct(bt[p.key], bt.leads)}%)`}
+            </span>
+          </div>
+        ))}
+      </div>
+    </ChartCard>
+  );
+}
+
+/** Who stopped this year: before finishing, after it, a pause; and after the trial. */
+function Leaving({ d }: { d: SchoolStats }) {
+  const p = d.period;
+  const b = d.before;
+  const rows = [
+    { label: 'Left before finishing', now: p.left, then: b.left, color: 'var(--sch-left)' },
+    { label: 'Finished their course', now: p.finished, then: b.finished, color: 'var(--sch-finished)' },
+    { label: 'Paused their studies', now: p.paused, then: b.paused, color: 'var(--sch-paused)' },
+    { label: 'Left after the trial', now: p.trial_left, then: b.trial_left, color: 'var(--sch-trial)' },
+  ];
+  const max = Math.max(1, ...rows.flatMap((r) => [r.now, r.then]));
+  return (
+    <ChartCard
+      title="Who stopped"
+      sub={`In ${yearTitle(d)}, by HolliHop’s dates. The lighter bar is ${beforePhrase(d)}.`}
+      table={
+        <table>
+          <thead>
+            <tr>
+              <th>Who</th>
+              <th>{d.year}</th>
+              <th>{d.year - 1}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((r) => (
+              <tr key={r.label}>
+                <td>{r.label}</td>
+                <td className="tabular">{num(r.now)}</td>
+                <td className="tabular">{num(r.then)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      }>
+      <div className="sat-rows">
+        {rows.map((r) => (
+          <div key={r.label} className="sch-pair-row">
+            <span className="sat-row-name">{r.label}</span>
+            <div className="sch-pair-bars">
+              <Bar
+                value={r.now}
+                max={max}
+                color={r.color}
+                label={`${r.label}, ${d.year}`}
+                after={<Change now={r.now} before={r.then} of={beforePhrase(d)} good={r.label.startsWith('Finished') ? 'up' : 'down'} />}
+              />
+              <Bar value={r.then} max={max} color={`color-mix(in srgb, ${r.color} 38%, var(--surface))`} label={`${r.label}, ${d.year - 1}`} />
+            </div>
+          </div>
+        ))}
+      </div>
+    </ChartCard>
+  );
+}
+
+// ---- Month by month ----
+
+const METRICS = [
+  { key: 'new', label: 'Came', sub: 'Students who came each month', good: 'up' },
+  { key: 'stayed', label: 'Stayed', sub: 'Of those who came each month, how many stayed after the trial', good: 'up' },
+  { key: 'trial_left', label: 'Left after the trial', sub: 'Of those who came each month, how many left after the trial lesson', good: 'down' },
+  { key: 'no_show', label: 'Didn’t come', sub: 'Leads made each month who didn’t come to the trial lesson', good: 'down' },
+  { key: 'left', label: 'Left', sub: 'Students who left before finishing, by HolliHop’s dates', good: 'down' },
+  { key: 'hours', label: 'Hours', sub: 'Academic hours taught', good: 'up' },
+  { key: 'in_groups', label: 'In groups', sub: 'Students in groups on the month’s last day (today, this month)', good: 'up' },
+] as const;
+
+function MonthByMonth({ d }: { d: SchoolStats }) {
+  const [metric, setMetric] = useState<(typeof METRICS)[number]['key']>('new');
+  // Without the leads, nobody is known to have missed a trial.
+  const metrics = METRICS.filter((x) => x.key !== 'no_show' || d.period.trials !== null);
+  const m = metrics.find((x) => x.key === metric) ?? metrics[0]!;
+  const series: Series[] = [
+    { key: 'this', label: String(d.year), color: 'var(--sch-this)' },
+    { key: 'last', label: String(d.year - 1), color: 'var(--sch-last)' },
+  ];
+  const val = (x: SchoolMonth | null) => (x ? x[m.key] : null);
+  const groups: Group[] = d.months.map((x) => ({ key: String(x.month), tick: [MONTHS[x.month - 1]!], title: MONTHS_LONG[x.month - 1]!, values: { this: val(x.this), last: val(x.last) } }));
+  return (
+    <ChartCard
+      title="Month by month"
+      sub={`${m.sub}, ${d.year} beside ${d.year - 1}.`}
+      legend={
+        <div className="sch-chart-tools">
+          <div className="seg sch-metrics" role="group" aria-label="What to show">
+            {metrics.map((x) => (
+              <button key={x.key} type="button" className={m.key === x.key ? 'on' : ''} aria-pressed={m.key === x.key} onClick={() => setMetric(x.key)}>
+                {x.label}
+              </button>
+            ))}
+          </div>
+          <Legend series={series} />
+        </div>
+      }
+      table={
+        <table>
+          <thead>
+            <tr>
+              <th>Month</th>
+              {metrics.map((x) => (
+                <th key={x.key} colSpan={2}>
+                  {x.label}
+                </th>
+              ))}
+            </tr>
+            <tr>
+              <th />
+              {metrics.map((x) => [<th key={`${x.key}-a`}>{d.year}</th>, <th key={`${x.key}-b`}>{d.year - 1}</th>])}
+            </tr>
+          </thead>
+          <tbody>
+            {d.months.map((x) => (
+              <tr key={x.month}>
+                <td>{MONTHS_LONG[x.month - 1]}</td>
+                {metrics.map((k) => [
+                  <td key={`${k.key}-a`} className="tabular">
+                    {x.this ? hours(x.this[k.key]) : ''}
+                  </td>,
+                  <td key={`${k.key}-b`} className="tabular faint">
+                    {x.last ? hours(x.last[k.key]) : ''}
+                  </td>,
+                ])}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      }>
+      <ColumnChart groups={groups} series={series} label={`${m.sub}, ${d.year} and ${d.year - 1}, by month`} unit={m.key === 'hours' ? 'hours' : ''} />
+    </ChartCard>
+  );
+}
+
+// ---- What became of those who came ----
+
+const OUTCOMES: Series[] = [
+  { key: 'studying', label: 'Studying', color: 'var(--sch-studying)' },
+  { key: 'finished', label: 'Finished', color: 'var(--sch-finished)' },
+  { key: 'paused', label: 'Paused', color: 'var(--sch-paused)' },
+  { key: 'left', label: 'Left before finishing', color: 'var(--sch-left)' },
+  { key: 'trial_left', label: 'Left after the trial', color: 'var(--sch-trial)' },
+];
+
+function WhoStays({ d }: { d: SchoolStats }) {
+  const [share, setShare] = useState(false);
+  const rows = d.cohorts;
+  const groups: Group[] = rows.map((c) => {
+    const [y, m] = c.month.split('-').map(Number) as [number, number];
+    return {
+      key: c.month,
+      tick: [MONTHS[m - 1]!.slice(0, 1), m === 1 || c === rows[0] ? String(y) : undefined],
+      title: `Came in ${MONTHS_LONG[m - 1]} ${y}`,
+      values: { studying: c.studying, finished: c.finished, paused: c.paused, left: c.left, trial_left: c.trial_left },
+    };
+  });
+  const year = rows.filter((c) => c.month.startsWith(String(d.year)));
+  const came = year.reduce((n, c) => n + c.new, 0);
+  const still = year.reduce((n, c) => n + c.studying + c.finished, 0);
+  return (
+    <ChartCard
+      title="What became of them"
+      sub={
+        came > 0
+          ? `By the month they came, what they are now. Of the ${num(came)} who came in ${d.year}, ${pct(still, came)}% are studying or have finished.`
+          : 'By the month they came, what they are now.'
+      }
+      legend={
+        <div className="sch-chart-tools">
+          <div className="seg" role="group" aria-label="Show as">
+            <button type="button" className={share ? '' : 'on'} aria-pressed={!share} onClick={() => setShare(false)}>
+              Students
+            </button>
+            <button type="button" className={share ? 'on' : ''} aria-pressed={share} onClick={() => setShare(true)}>
+              Share
+            </button>
+          </div>
+          <Legend series={OUTCOMES} />
+        </div>
+      }
+      table={
+        <table>
+          <thead>
+            <tr>
+              <th>Came in</th>
+              <th>Came</th>
+              {OUTCOMES.map((o) => (
+                <th key={o.key}>{o.label}</th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((c) => (
+              <tr key={c.month}>
+                <td>{`${MONTHS_LONG[Number(c.month.slice(5)) - 1]} ${c.month.slice(0, 4)}`}</td>
+                <td className="tabular">{num(c.new)}</td>
+                {OUTCOMES.map((o) => (
+                  <td key={o.key} className="tabular">
+                    {num(c[o.key as keyof typeof c] as number)}
+                  </td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      }>
+      <ColumnChart groups={groups} series={OUTCOMES} stacked share={share} height={240} label="Students by the month they came and what they are now" unit="came" />
+    </ChartCard>
+  );
+}
+
+// ---- Branches ----
+
+function Branches({ d, onPick }: { d: SchoolStats; onPick: (id: number) => void }) {
+  const rows = d.branches;
+  const max = Math.max(1, ...rows.map((r) => Math.max(r.studying, r.in_groups_year_ago)));
+  const of = beforePhrase(d);
+  const name = (r: SchoolBranch) => (r.id === 0 ? 'No branch in HolliHop' : branch(r.name));
+  const leads = d.period.trials !== null;
+  return (
+    <ChartCard
+      title="Branches"
+      sub="Students studying now in each, against those in its groups a year ago. Choose one to see the whole page for it."
+      table={
+        <table>
+          <thead>
+            <tr>
+              <th>Branch</th>
+              <th>Studying</th>
+              <th>In groups</th>
+              <th>A year ago</th>
+              <th>Groups</th>
+              <th>Teachers</th>
+              <th>Hours a week</th>
+              <th>Hours this month</th>
+              <th>Came in {d.year}</th>
+              <th>{d.year - 1}</th>
+              <th>Stayed after the trial</th>
+              {leads && <th>Didn’t come to the trial</th>}
+              <th>Left in {d.year}</th>
+              <th>{d.year - 1}</th>
+              <th>Hours in {d.year}</th>
+              <th>{d.year - 1}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((r) => (
+              <tr key={r.id}>
+                <td>{name(r)}</td>
+                <td className="tabular">{num(r.studying)}</td>
+                <td className="tabular">{num(r.in_groups)}</td>
+                <td className="tabular">{num(r.in_groups_year_ago)}</td>
+                <td className="tabular">{num(r.groups)}</td>
+                <td className="tabular">{num(r.teachers)}</td>
+                <td className="tabular">{hours(r.week_hours)}</td>
+                <td className="tabular">{hours(r.month_hours)}</td>
+                <td className="tabular">{num(r.new)}</td>
+                <td className="tabular">{num(r.new_before)}</td>
+                <td className="tabular">{pct(r.stayed, r.stayed + r.trial_left)}%</td>
+                {leads && (
+                  <td className="tabular">
+                    {num(r.no_show)} ({pct(r.no_show, r.came + r.no_show)}%)
+                  </td>
+                )}
+                <td className="tabular">{num(r.left)}</td>
+                <td className="tabular">{num(r.left_before)}</td>
+                <td className="tabular">{hours(r.hours)}</td>
+                <td className="tabular">{hours(r.hours_before)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      }>
+      <div className="sch-branches">
+        {rows.map((r) => (
+          <button key={r.id} type="button" className="sch-branch" disabled={r.id === 0} onClick={() => onPick(r.id)} aria-label={`${name(r)}: show the page for this branch`}>
+            <span className="sch-branch-name">{name(r)}</span>
+            <span className="sch-branch-bar">
+              <Bar value={r.studying} max={max} label={`${name(r)}, studying now`} after={<Change now={r.in_groups} before={r.in_groups_year_ago} of="its groups a year ago" />} />
+            </span>
+            <span className="sch-branch-facts faint">
+              <span>{num(r.groups)} groups</span>
+              <span>{num(r.teachers)} teachers</span>
+              <span>{hours(r.week_hours)} hours a week</span>
+              <span>
+                {num(r.new)} came in {d.year}, {num(r.new_before)} in {of}
+              </span>
+              <span>{pct(r.stayed, r.stayed + r.trial_left)}% stayed after the trial</span>
+              {leads && r.came + r.no_show > 0 && <span>{pct(r.no_show, r.came + r.no_show)}% didn’t come to it</span>}
+              <span>
+                {num(r.left)} left, {num(r.left_before)} in {d.year - 1}
+              </span>
+            </span>
+          </button>
+        ))}
+      </div>
+    </ChartCard>
+  );
+}
+
+// ---- Teachers ----
+
+type SortKey = 'name' | 'groups' | 'students' | 'week_hours' | 'month_hours' | 'last_month_hours' | 'hours' | 'hours_before';
+
+function Teachers({ d }: { d: SchoolStats }) {
+  const [sort, setSort] = useState<{ key: SortKey; desc: boolean }>({ key: 'students', desc: true });
+  const [all, setAll] = useState(false);
+  const [find, setFind] = useState('');
+  const working = d.teachers.filter((t) => t.working).length;
+  const month = MONTHS_LONG[Number(d.today.slice(5, 7)) - 1]!;
+  const last = MONTHS_LONG[(Number(d.today.slice(5, 7)) + 10) % 12]!;
+  const rows = useMemo(() => {
+    const f = find.trim().toLowerCase();
+    const list = d.teachers.filter((t) => !f || t.name.toLowerCase().includes(f));
+    const dir = sort.desc ? -1 : 1;
+    return [...list].sort((a, b) => (sort.key === 'name' ? dir * a.name.localeCompare(b.name) : dir * ((a[sort.key] as number) - (b[sort.key] as number)) || a.name.localeCompare(b.name)));
+  }, [d.teachers, sort, find]);
+  const shown = all || find ? rows : rows.slice(0, TEACHERS_SHOWN);
+  const maxStudents = Math.max(1, ...d.teachers.map((t) => t.students));
+  const maxWeek = Math.max(1, ...d.teachers.map((t) => t.week_hours));
+  const head = (key: SortKey, label: string, title?: string) => (
+    <th aria-sort={sort.key === key ? (sort.desc ? 'descending' : 'ascending') : 'none'}>
+      <button type="button" className="sch-sort" title={title} onClick={() => setSort((s) => ({ key, desc: s.key === key ? !s.desc : key !== 'name' }))}>
+        {label}
+        {sort.key === key && (sort.desc ? <ArrowDown size={13} aria-hidden /> : <ArrowUp size={13} aria-hidden />)}
+      </button>
+    </th>
+  );
+  return (
+    <section className="card sat-card">
+      <div className="sat-card-head">
+        <div>
+          <h2>Teachers</h2>
+          <p className="small muted">
+            {num(working)} teaching now
+            {d.office === 0 ? `, ${num(d.now.staff)} on the staff` : ''}
+            {d.office === 0 && d.period.new_teachers > 0 ? `, ${num(d.period.new_teachers)} joined in ${d.year}` : ''}. Students in their groups now, the timetable’s hours a week, and the hours they
+            taught.
+          </p>
+        </div>
+        <label className="sch-find">
+          <Search size={15} aria-hidden />
+          <span className="visually-hidden">Find a teacher</span>
+          <input className="input" type="search" placeholder="Find a teacher" value={find} onChange={(e) => setFind(e.target.value)} />
+        </label>
+      </div>
+      <div className="sch-table">
+        <table>
+          <thead>
+            <tr>
+              {head('name', 'Teacher')}
+              {head('groups', 'Groups')}
+              {head('students', 'Students')}
+              {head('week_hours', 'Hours a week', 'On the timetable now')}
+              {head('month_hours', month, `Taught in ${month} so far`)}
+              {head('last_month_hours', last)}
+              {head('hours', String(d.year), `Taught in ${yearTitle(d)}`)}
+              {head('hours_before', String(d.year - 1), `Taught in ${beforePhrase(d)}`)}
+            </tr>
+          </thead>
+          <tbody>
+            {shown.map((t) => (
+              <TeacherRow key={t.id} t={t} maxStudents={maxStudents} maxWeek={maxWeek} of={beforePhrase(d)} />
+            ))}
+            {shown.length === 0 && (
+              <tr>
+                <td colSpan={8} className="muted">
+                  No teacher by that name.
+                </td>
+              </tr>
+            )}
+          </tbody>
+        </table>
+      </div>
+      {!find && rows.length > TEACHERS_SHOWN && (
+        <button type="button" className="btn secondary small sat-more" onClick={() => setAll((a) => !a)}>
+          {all ? 'Show fewer' : `Show all ${rows.length}`}
+        </button>
+      )}
+    </section>
+  );
+}
+
+function TeacherRow({ t, maxStudents, maxWeek, of }: { t: SchoolTeacher; maxStudents: number; maxWeek: number; of: string }) {
+  return (
+    <tr className={t.working ? '' : 'sch-idle'}>
+      <td>
+        <div className="sch-teacher">
+          <b>{properName(t.name) || `Teacher ${t.id}`}</b>
+          <span className="small faint">
+            {t.branches.map(branch).join(', ')}
+            {t.fired ? (t.branches.length ? ', left the school' : 'Left the school') : !t.working ? (t.branches.length ? ', no groups now' : 'No groups now') : ''}
+          </span>
+        </div>
+      </td>
+      <td className="tabular">{t.groups || ''}</td>
+      <td className="sch-bar-cell">{t.students > 0 && <Bar value={t.students} max={maxStudents} label="Students" />}</td>
+      <td className="sch-bar-cell">{t.week_hours > 0 && <Bar value={t.week_hours} max={maxWeek} color="var(--sch-last)" label="Hours a week" />}</td>
+      <td className="tabular">{t.month_hours ? hours(t.month_hours) : ''}</td>
+      <td className="tabular">{t.last_month_hours ? hours(t.last_month_hours) : ''}</td>
+      <td className="tabular">
+        <span className="sch-year-cell">
+          {hours(t.hours)}
+          {t.hours_before > 0 && <Change now={t.hours} before={t.hours_before} of={of} />}
+        </span>
+      </td>
+      <td className="tabular faint">{t.hours_before ? hours(t.hours_before) : ''}</td>
+    </tr>
+  );
+}
+
+// ---- Courses and kinds of group ----
+
+function Counts({ title, sub, rows, name }: { title: string; sub: string; rows: SchoolCount[]; name: (n: string) => string }) {
+  const max = Math.max(1, ...rows.map((r) => r.students));
+  return (
+    <ChartCard
+      title={title}
+      sub={sub}
+      table={
+        <table>
+          <thead>
+            <tr>
+              <th>{title}</th>
+              <th>Students</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((r) => (
+              <tr key={r.name}>
+                <td>{name(r.name)}</td>
+                <td className="tabular">{num(r.students)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      }>
+      <div className="sat-rows">
+        {rows.map((r) => (
+          <div key={r.name} className="sat-row">
+            <span className={`sat-row-name${r.name === '' ? ' faint' : ''}`}>{name(r.name)}</span>
+            <Bar value={r.students} max={max} color={r.name === '' ? 'var(--line-strong)' : 'var(--sch-this)'} label={name(r.name)} />
+          </div>
+        ))}
+      </div>
+    </ChartCard>
+  );
+}
+
+// ---- Where new students come from ----
+
+function Sources({ d }: { d: SchoolStats }) {
+  const rows = d.sources;
+  const max = Math.max(1, ...rows.map((r) => r.new));
+  const of = beforePhrase(d);
+  return (
+    <ChartCard
+      title="Where new students come from"
+      sub={`How the students who came in ${yearTitle(d)} heard of SATMAKON, as written on their HolliHop card, and how many stayed after the trial.`}
+      table={
+        <table>
+          <thead>
+            <tr>
+              <th>Source</th>
+              <th>Came in {d.year}</th>
+              <th>Stayed</th>
+              <th>Left after the trial</th>
+              <th>Came in {of}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((r) => (
+              <tr key={`${r.kind}${r.name}`}>
+                <td>{sourceName(r)}</td>
+                <td className="tabular">{num(r.new)}</td>
+                <td className="tabular">
+                  {num(r.stayed)} ({pct(r.stayed, r.stayed + r.trial_left)}%)
+                </td>
+                <td className="tabular">{num(r.trial_left)}</td>
+                <td className="tabular">{num(r.before)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      }>
+      <div className="sat-rows">
+        {rows.map((r) => (
+          <div key={`${r.kind}${r.name}`} className="sat-row">
+            <span className={`sat-row-name${r.kind !== 'source' ? ' faint' : ''}`}>{sourceName(r)}</span>
+            <Bar
+              value={r.new}
+              max={max}
+              color={r.kind === 'source' ? 'var(--sch-this)' : 'var(--line-strong)'}
+              label={sourceName(r)}
+              after={
+                <span className="sch-source-after">
+                  <Change now={r.new} before={r.before} of={of} />
+                  {r.stayed + r.trial_left > 0 && <span className="small faint">{pct(r.stayed, r.stayed + r.trial_left)}% stayed</span>}
+                </span>
+              }
+            />
+          </div>
+        ))}
+      </div>
+    </ChartCard>
+  );
+}
+
+// ---- The week's timetable ----
+
+function Timetable({ d }: { d: SchoolStats }) {
+  const [by, setBy] = useState<'lessons' | 'students'>('students');
+  const slots = d.timetable;
+  // The school day; a slot HolliHop has at night is usually a typing slip,
+  // so it stays in the table and is named under the grid.
+  const day = slots.filter((s) => s.hour >= DAY_FROM && s.hour <= DAY_TO);
+  if (day.length === 0) return null;
+  const odd = slots.filter((s) => !day.includes(s)).reduce((n, s) => n + s.lessons, 0);
+  const first = Math.min(...day.map((s) => s.hour));
+  const lastHour = Math.max(...day.map((s) => s.hour));
+  const cols = Array.from({ length: lastHour - first + 1 }, (_, i) => `${first + i}`);
+  const used = [...new Set(day.map((s) => s.day))].sort();
+  const rows = used.map((dd) => DAYS[dd]!.slice(0, 3));
+  const cells: Cell[] = day.map((s) => ({
+    row: used.indexOf(s.day),
+    col: s.hour - first,
+    value: s[by],
+    title: `${DAYS[s.day]}, ${s.hour}:00 to ${s.hour}:59`,
+    lines: [`${num(s.lessons)} ${s.lessons === 1 ? 'lesson starts' : 'lessons start'}`, `${num(s.students)} students in them`],
+  }));
+  return (
+    <ChartCard
+      title="The week’s timetable"
+      sub="When lessons start on today’s timetable, by weekday and hour, and the students in them: where rooms and teachers are busiest."
+      legend={
+        <div className="seg" role="group" aria-label="Count">
+          <button type="button" className={by === 'students' ? 'on' : ''} aria-pressed={by === 'students'} onClick={() => setBy('students')}>
+            Students
+          </button>
+          <button type="button" className={by === 'lessons' ? 'on' : ''} aria-pressed={by === 'lessons'} onClick={() => setBy('lessons')}>
+            Lessons
+          </button>
+        </div>
+      }
+      table={
+        <table>
+          <thead>
+            <tr>
+              <th>Day</th>
+              <th>Starts</th>
+              <th>Lessons</th>
+              <th>Students</th>
+            </tr>
+          </thead>
+          <tbody>
+            {slots.map((s) => (
+              <tr key={`${s.day}-${s.hour}`}>
+                <td>{DAYS[s.day]}</td>
+                <td className="tabular">{s.hour}:00</td>
+                <td className="tabular">{num(s.lessons)}</td>
+                <td className="tabular">{num(s.students)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      }>
+      <Heatmap rows={rows} cols={cols} cells={cells} label={`${by === 'students' ? 'Students' : 'Lessons'} by weekday and starting hour`} />
+      <p className="small faint sch-heat-note">
+        Columns are the hour a lesson starts.
+        {odd > 0 && ` ${num(odd)} ${odd === 1 ? 'lesson starts' : 'lessons start'} before ${DAY_FROM}:00 or after ${DAY_TO}:59 on HolliHop’s timetable, which looks like a typing slip: see the table.`}
+      </p>
+    </ChartCard>
+  );
+}
+
+// ---- How it is counted ----
+
+/** The CRM's statuses of one kind, quoted: “УСПЕШНО (Пришел на пробный)”. */
+function kinds(d: SchoolStats, kind: string) {
+  const names = d.lead_statuses.filter((s) => s.kind === kind).map((s) => `“${s.name}”`);
+  return names.length > 0 ? names.join(' or ') : `a ${kind} status`;
+}
+
+function HowCounted({ d }: { d: SchoolStats }) {
+  return (
+    <details className="card sch-how">
+      <summary>How these figures are counted</summary>
+      <ul>
+        <li>
+          Everything comes from HolliHop, read about once an hour (last at {clock(d.as_of)}, {shortDate(d.as_of.slice(0, 10))}).
+        </li>
+        <li>Studying now is HolliHop’s status “Занимается”. In groups means in a group’s list on that day.</li>
+        <li>An academic hour is {d.hour_minutes} minutes, one lesson. Hours taught are the lessons held (called-off ones aren’t); a lesson with two teachers counts for each.</li>
+        <li>Students who came are counted by when their card was made, and by what they are now: stayed (studying, finished, paused or left later) or left after the trial.</li>
+        <li>
+          Trial lessons are counted from HolliHop’s leads, by when each lead was made and its status now
+          {d.lead_statuses.length > 0 && (
+            <>
+              : {kinds(d, 'successful')} means they came, {kinds(d, 'unsuccessful')} that they didn’t
+            </>
+          )}
+          . Attendance can’t tell: a student’s first day is marked absent with a “demo” note either way.
+        </li>
+        <li>HolliHop keeps no history of statuses: the day someone stopped is the end of their last group, or the day their card last changed, whichever came first.</li>
+        <li>A year is set against the same days of the year before; a student counts in the branch of their group now, else their last one.</li>
+      </ul>
+    </details>
+  );
+}

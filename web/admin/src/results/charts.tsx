@@ -84,7 +84,7 @@ export function useTip() {
 }
 
 /** The width the chart has, followed as the window changes. */
-function useWidth() {
+export function useWidth() {
   const ref = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(0);
   useLayoutEffect(() => {
@@ -110,7 +110,7 @@ function niceTicks(max: number): number[] {
 }
 
 /** A rectangle with its top corners rounded (a column's data end). */
-function topRounded(x: number, y: number, w: number, h: number, r = 4) {
+export function topRounded(x: number, y: number, w: number, h: number, r = 4) {
   const k = Math.min(r, h, w / 2);
   return `M${x},${y + h}V${y + k}Q${x},${y} ${x + k},${y}H${x + w - k}Q${x + w},${y} ${x + w},${y + k}V${y + h}Z`;
 }

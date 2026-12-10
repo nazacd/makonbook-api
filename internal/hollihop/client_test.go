@@ -235,6 +235,42 @@ func TestGetLessonDays(t *testing.T) {
 	}
 }
 
+func TestGetLeadsAndStatuses(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		switch r.URL.Path {
+		case "/GetLeads":
+			if q.Get("createdFrom") != "2025-01-01" || q.Get("authkey") != testKey {
+				t.Errorf("unexpected query %v", q)
+			}
+			// As documented, less the contacts, which are never decoded.
+			_, _ = w.Write([]byte(`{"Leads":[{"Id":123,"Created":"2026-03-01T19:30:00","FirstName":"X","StatusId":52,
+				"Status":"Came","OfficesAndCompanies":[{"Id":4,"Name":"North"}],"StudentClientId":9}],"Now":"2026-03-02T00:00:00"}`))
+		case "/GetLeadStatuses":
+			_, _ = w.Write([]byte(`{"Statuses":[{"Id":52,"Name":"Came","Type":"successful"},{"Id":53,"Name":"No","Type":"unsuccessful"}]}`))
+		default:
+			t.Errorf("unexpected request %s", r.URL.Path)
+		}
+	}))
+	defer srv.Close()
+
+	c := New(srv.URL, testKey)
+	leads, err := c.GetLeads(t.Context(), "2025-01-01")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(leads) != 1 || leads[0].ID != 123 || leads[0].Created != "2026-03-01T19:30:00" || leads[0].StatusID != 52 || leads[0].OfficesAndCompanies[0].ID != 4 {
+		t.Errorf("leads %+v", leads)
+	}
+	statuses, err := c.GetLeadStatuses(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(statuses) != 2 || statuses[1].Type != "unsuccessful" || statuses[0].ID != 52 {
+		t.Errorf("statuses %+v", statuses)
+	}
+}
+
 func TestSetStudentPasses(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost || r.URL.Path != "/SetStudentPasses" || r.URL.Query().Get("authkey") != testKey ||

@@ -121,6 +121,13 @@ const router = createBrowserRouter([
           Component: (await import("./support/TopicsPage")).SupportTopicsPage,
         }),
       },
+      // The school's statistics (spec 38), for super admins.
+      {
+        path: "school",
+        lazy: async () => ({
+          Component: (await import("./school/SchoolPage")).SchoolPage,
+        }),
+      },
       // SAT results (spec 37): the statistics load on first visit.
       {
         path: "results",
