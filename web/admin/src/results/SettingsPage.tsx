@@ -8,7 +8,7 @@ import { plural, Waiting } from './common';
 import { Portraits } from './Portraits';
 import { TeacherPicker } from './pickers';
 
-// The results' settings (spec 37.5 to 37.10), for super admins: how the
+// The results' settings (spec 37.5 to 37.10), the results_settings right: how the
 // results bot is doing, the thresholds, matching again, teachers HolliHop
 // has twice, whose results each Telegram account posts, and the teachers'
 // portraits.

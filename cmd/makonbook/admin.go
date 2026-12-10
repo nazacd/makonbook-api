@@ -16,10 +16,12 @@ import (
 const adminUsage = `
   admin find <name>         search HolliHop staff, to get the id for grant
   admin offices             list branches (ids and names)
-  admin list                who can use the admin panel
-  admin grant employee|teacher <id> --super
-  admin grant employee|teacher <id> --offices NOVZA,MINOR
-                            give panel access: all branches, or the ones listed (names or ids)
+  admin list                who can use the admin panel, and as what
+  admin grant employee|teacher <id> --role ceo|it|manager|methodist|examiner
+  admin grant employee|teacher <id> --role admin --offices NOVZA,MINOR
+                            give panel access as that role, or change it (an admin
+                            sees only the branches listed, names or ids); the only
+                            way to make a CEO or an IT moderator
   admin revoke employee|teacher <id>
                             take it away (their sessions end at once)
 `
@@ -32,12 +34,19 @@ func validAdminArgs(args []string) bool {
 		return true
 	case len(args) == 4 && args[1] == "revoke":
 		return memberType(args[2]) != "" && isID(args[3])
-	case len(args) == 5 && args[1] == "grant" && args[4] == "--super":
-		return memberType(args[2]) != "" && isID(args[3])
-	case len(args) == 6 && args[1] == "grant" && args[4] == "--offices":
-		return memberType(args[2]) != "" && isID(args[3]) && args[5] != ""
+	case len(args) == 6 && args[1] == "grant" && args[4] == "--role":
+		role := admin.Role(args[5])
+		return memberType(args[2]) != "" && isID(args[3]) && role.Valid() && !role.Branched()
+	case len(args) == 8 && args[1] == "grant" && args[4] == "--role" && args[6] == "--offices":
+		return memberType(args[2]) != "" && isID(args[3]) && admin.Role(args[5]).Branched() && args[7] != ""
 	}
 	return false
+}
+
+// roleNames are the roles as the panel names them.
+var roleNames = map[admin.Role]string{
+	admin.RoleCEO: "CEO", admin.RoleIT: "IT moderator", admin.RoleManager: "Manager", admin.RoleAdmin: "Admin",
+	admin.RoleMethodist: "Methodist", admin.RoleExaminer: "Examiner",
 }
 
 func memberType(s string) string {
@@ -117,13 +126,13 @@ func runAdmin(ctx context.Context, cfg config.Config, args []string, stdout io.W
 			fmt.Fprintln(stdout, "Nobody has panel access yet.")
 		}
 		for _, a := range list {
-			scope := "ALL branches (super admin)"
-			if !a.Super {
+			scope := roleNames[admin.Role(a.Role)] + ", all branches"
+			if admin.Role(a.Role).Branched() {
 				var names []string
 				for _, id := range a.OfficeIds {
 					names = append(names, officeName[id])
 				}
-				scope = strings.Join(names, ", ")
+				scope = roleNames[admin.Role(a.Role)] + ": " + strings.Join(names, ", ")
 			}
 			last := "never signed in"
 			if a.LastLoginAt.Valid {
@@ -145,10 +154,10 @@ func runAdmin(ctx context.Context, cfg config.Config, args []string, stdout io.W
 
 	// grant
 	id, _ := strconv.ParseInt(args[3], 10, 32)
-	super := args[4] == "--super"
+	role := admin.Role(args[5])
 	var ids []int32
-	if !super {
-		for _, want := range strings.Split(args[5], ",") {
+	if role.Branched() {
+		for _, want := range strings.Split(args[7], ",") {
 			want = strings.TrimSpace(want)
 			found := false
 			for _, o := range offices {
@@ -162,17 +171,17 @@ func runAdmin(ctx context.Context, cfg config.Config, args []string, stdout io.W
 			}
 		}
 	}
-	a, err := svc.Grant(ctx, memberType(args[2]), int32(id), "", super, ids)
+	a, err := svc.Grant(ctx, memberType(args[2]), int32(id), "", role, ids)
 	if err != nil {
 		return fmt.Errorf("%s %d: %w", args[2], id, err)
 	}
-	scope := "all branches (super admin)"
-	if !super {
+	scope := roleNames[role] + ", all branches"
+	if role.Branched() {
 		var names []string
 		for _, id := range a.OfficeIds {
 			names = append(names, officeName[id])
 		}
-		scope = strings.Join(names, ", ")
+		scope = roleNames[role] + ": " + strings.Join(names, ", ")
 	}
 	fmt.Fprintf(stdout, "%s %d (%s) can now sign in to the admin panel with their HolliHop login: %s.\n", args[2], id, a.Name, scope)
 	return nil

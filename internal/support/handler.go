@@ -47,20 +47,22 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("PUT /v1/teacher/support/requests/{id}/missed", h.require(h.teacher(h.setMissed)))
 }
 
-// RegisterAdmin adds the admin panel's routes.
-func (h *Handler) RegisterAdmin(mux *http.ServeMux, require func(http.HandlerFunc) http.HandlerFunc) {
-	mux.HandleFunc("GET /v1/admin/support/teachers", require(h.adminTeachers))
-	mux.HandleFunc("POST /v1/admin/support/teachers", require(h.adminAdd))
-	mux.HandleFunc("GET /v1/admin/support/candidates", require(h.adminCandidates))
-	mux.HandleFunc("GET /v1/admin/support/teachers/{id}", require(h.adminTeacher))
-	mux.HandleFunc("PUT /v1/admin/support/teachers/{id}", require(h.adminChange))
-	mux.HandleFunc("DELETE /v1/admin/support/teachers/{id}", require(h.adminRemove))
-	mux.HandleFunc("PUT /v1/admin/support/teachers/{id}/hours", require(h.adminHours))
-	mux.HandleFunc("GET /v1/admin/support/topics", require(h.adminTopics))
-	mux.HandleFunc("POST /v1/admin/support/topics", require(h.adminAddTopic))
-	mux.HandleFunc("PUT /v1/admin/support/topics/{id}", require(h.adminChangeTopic))
-	mux.HandleFunc("GET /v1/admin/support/lessons", require(h.adminLessons))
-	mux.HandleFunc("POST /v1/admin/support/sessions/{id}/cancel", require(h.adminCancelSession))
+// RegisterAdmin adds the admin panel's routes: teachers guards the support
+// teachers', lessons the support lessons', topics the topics' changes; the
+// topics are read with any of them.
+func (h *Handler) RegisterAdmin(mux *http.ServeMux, teachers, lessons, topics, anyOf func(http.HandlerFunc) http.HandlerFunc) {
+	mux.HandleFunc("GET /v1/admin/support/teachers", teachers(h.adminTeachers))
+	mux.HandleFunc("POST /v1/admin/support/teachers", teachers(h.adminAdd))
+	mux.HandleFunc("GET /v1/admin/support/candidates", teachers(h.adminCandidates))
+	mux.HandleFunc("GET /v1/admin/support/teachers/{id}", teachers(h.adminTeacher))
+	mux.HandleFunc("PUT /v1/admin/support/teachers/{id}", teachers(h.adminChange))
+	mux.HandleFunc("DELETE /v1/admin/support/teachers/{id}", teachers(h.adminRemove))
+	mux.HandleFunc("PUT /v1/admin/support/teachers/{id}/hours", teachers(h.adminHours))
+	mux.HandleFunc("GET /v1/admin/support/topics", anyOf(h.adminTopics))
+	mux.HandleFunc("POST /v1/admin/support/topics", topics(h.adminAddTopic))
+	mux.HandleFunc("PUT /v1/admin/support/topics/{id}", topics(h.adminChangeTopic))
+	mux.HandleFunc("GET /v1/admin/support/lessons", lessons(h.adminLessons))
+	mux.HandleFunc("POST /v1/admin/support/sessions/{id}/cancel", lessons(h.adminCancelSession))
 }
 
 func (h *Handler) fail(w http.ResponseWriter, r *http.Request, what string, err error) {

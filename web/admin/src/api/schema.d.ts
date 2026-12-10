@@ -1707,10 +1707,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Every competition, drafts included (editors) */
+        /** Every competition, drafts included (the practice right) */
         get: operations["adminCompetitions"];
         put?: never;
-        /** Make a competition, as a draft (editors) */
+        /** Make a competition, as a draft (the practice right) */
         post: operations["adminCreateCompetition"];
         delete?: never;
         options?: never;
@@ -1728,7 +1728,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Draw bank questions for a competition (editors)
+         * Draw bank questions for a competition (the practice right)
          * @description The counts asked per difficulty from the skills (none, the whole subject), the same for everyone, easy to hard. Held questions are left out.
          */
         post: operations["adminDrawCompetition"];
@@ -1746,7 +1746,7 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Questions a reserved competition may use (editors)
+         * Questions a reserved competition may use (the practice right)
          * @description In review or approved, in no mock test and held by no other competition; newest first, 100 at most.
          */
         get: operations["adminReservableQuestions"];
@@ -1767,15 +1767,15 @@ export interface paths {
             };
             cookie?: never;
         };
-        /** A competition with its questions (editors) */
+        /** A competition with its questions (the practice right) */
         get: operations["adminCompetition"];
         /**
-         * Change a competition (editors)
+         * Change a competition (the practice right)
          * @description Once it has started or anyone has taken it, only the title, description and prize change; the rest stays.
          */
         put: operations["adminUpdateCompetition"];
         post?: never;
-        /** Delete a competition nobody has taken (editors) */
+        /** Delete a competition nobody has taken (the practice right) */
         delete: operations["adminDeleteCompetition"];
         options?: never;
         head?: never;
@@ -1793,12 +1793,12 @@ export interface paths {
         };
         get?: never;
         /**
-         * Publish a competition (editors)
+         * Publish a competition (the practice right)
          * @description Checks its questions first, at least one and all approved, of its subject, held by no other competition and, for a reserved one, in no mock test.
          */
         put: operations["adminPublishCompetition"];
         post?: never;
-        /** Take a competition back before it starts (editors) */
+        /** Take a competition back before it starts (the practice right) */
         delete: operations["adminUnpublishCompetition"];
         options?: never;
         head?: never;
@@ -3696,7 +3696,7 @@ export interface paths {
         /** The rating's rules */
         get: operations["adminRatingSettings"];
         /**
-         * Change the rating's rules (super admins)
+         * Change the rating's rules (the rating right)
          * @description Spec 29.6. They apply from now: to the months as they are computed,
          *     and to what closes and is fined afterwards. 422 `invalid_rating` for
          *     a value out of range.
@@ -4216,7 +4216,7 @@ export interface paths {
         put?: never;
         /**
          * Add a topic
-         * @description The topics are every branch's, so super admins only (403 otherwise). A name is once per subject.
+         * @description The topics are every branch's, so only with the support_topics right (403 otherwise). A name is once per subject.
          */
         post: operations["adminAddSupportTopic"];
         delete?: never;
@@ -4235,7 +4235,7 @@ export interface paths {
         get?: never;
         /**
          * Change a topic, or retire it
-         * @description A topic is retired (`active` false), never deleted; requests keep it. Super admins only.
+         * @description A topic is retired (`active` false), never deleted; requests keep it. The support_topics right.
          */
         put: operations["adminChangeSupportTopic"];
         post?: never;
@@ -4548,7 +4548,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Merge the web account that holds a person's number into them (super admins)
+         * Merge the web account that holds a person's number into them (the merge_accounts right)
          * @description For an open `self_account_conflict` issue: the person signed up on
          *     the web with their number before HolliHop had it (or their HolliHop
          *     number is now a web account's). The web account is merged into them
@@ -4572,8 +4572,30 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Who can use the admin panel (super admins only) */
+        /**
+         * Who can use the admin panel, and as what (the access right)
+         * @description From the top role down (spec 13.1). `can_change` says whether the
+         *     reader may change or remove each one; `grantable` the roles the reader
+         *     may give.
+         */
         get: operations["adminAccessList"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/access/history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The access list's latest 200 changes, newest first (the access right) */
+        get: operations["adminAccessHistory"];
         put?: never;
         post?: never;
         delete?: never;
@@ -4595,19 +4617,20 @@ export interface paths {
         };
         get?: never;
         /**
-         * Make someone a branch admin and/or practice editor, or change that (super admins only)
-         * @description The name comes from HolliHop. An editor needs no branches, but a grant
-         *     must give at least one branch or `editor`. The panel only manages
-         *     branch admins and editors:
-         *     it can't make anyone a super admin, nor change any super admin
-         *     (another one or yourself) — 403 `super_admin_protected`. Super admins
-         *     are managed on the server (`makonbook admin grant|revoke`).
+         * Give someone a role in the panel, or change it (the access right)
+         * @description The name comes from HolliHop. An admin needs at least one branch; the
+         *     other roles see every branch and keep none (`office_ids` is ignored).
+         *     The CEO and the IT moderator give managers, admins, methodists and
+         *     examiners; a manager gives admins, methodists and examiners. Nobody
+         *     gives a role above that, changes someone whose role they couldn't give,
+         *     or changes themselves: 403 `role_protected`, `own_access`. CEOs and IT
+         *     moderators are made on the server (`makonbook admin grant|revoke`).
          */
         put: operations["adminGrantAccess"];
         post?: never;
         /**
-         * Remove a branch admin (super admins only); their sessions end at once
-         * @description Super admins can't be removed in the panel (403 `super_admin_protected`), yourself included.
+         * Take someone's access away (the access right); their sessions end at once
+         * @description The same limits as giving a role (403 `role_protected`, `own_access`).
          */
         delete: operations["adminRevokeAccess"];
         options?: never;
@@ -4622,7 +4645,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Search HolliHop's employees, to give one access (super admins only) */
+        /** Search the teachers and HolliHop's employees, to give one access (the access right) */
         get: operations["adminFindStaff"];
         put?: never;
         post?: never;
@@ -4639,7 +4662,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Practice tests and how far their review has come (editors) */
+        /** Practice tests and how far their review has come (the practice right) */
         get: operations["adminPracticeTests"];
         put?: never;
         post?: never;
@@ -4656,7 +4679,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** One test with its questions in order (editors) */
+        /** One test with its questions in order (the practice right) */
         get: operations["adminPracticeTest"];
         put?: never;
         post?: never;
@@ -4676,7 +4699,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Apply the AI's fixes to the test's questions and approve them (editors)
+         * Apply the AI's fixes to the test's questions and approve them (the practice right)
          * @description An editor's "Apply fix, Save, Approve" for every question of the test
          *     still in review, in the editor's name. A question nobody has edited
          *     (version 1) first gets the AI's fix from this test's review (the fix
@@ -4702,7 +4725,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Questions to work on, red first, then yellow, then green (editors) */
+        /** Questions to work on, red first, then yellow, then green (the practice right) */
         get: operations["adminPracticeQuestions"];
         put?: never;
         post?: never;
@@ -4721,10 +4744,10 @@ export interface paths {
             };
             cookie?: never;
         };
-        /** A question with its AI reviews and versions (editors) */
+        /** A question with its AI reviews and versions (the practice right) */
         get: operations["adminPracticeQuestion"];
         /**
-         * Save an edit as a new version (editors)
+         * Save an edit as a new version (the practice right)
          * @description The whole content, plus the version it was made on. An approved
          *     question goes back to review. Subject and type don't change.
          */
@@ -4748,7 +4771,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Approve a question, or take an approval back (editors)
+         * Approve a question, or take an approval back (the practice right)
          * @description Approves the version the editor saw (a test opens to students once
          *     all its questions are approved). Approving runs the checks a save
          *     does, so a question without a key can't pass. `approved: false`
@@ -4795,7 +4818,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The digital SAT's domains and skills, per subject (editors) */
+        /** The digital SAT's domains and skills, per subject (the practice right) */
         get: operations["adminPracticeTaxonomy"];
         put?: never;
         post?: never;
@@ -4815,7 +4838,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Upload an image for a question (editors)
+         * Upload an image for a question (the practice right)
          * @description PNG, JPEG, GIF or WebP, at most 5 MB and 6000 px a side; kept in
          *     MakonBook's database. The answer's `key` goes into the text as
          *     `![description](r2:<key>)` and into `figures`. The same file uploaded
@@ -4835,7 +4858,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Students' issue reports on questions (any admin) */
+        /** Students' issue reports on questions (the reports right) */
         get: operations["adminPracticeReports"];
         put?: never;
         post?: never;
@@ -4854,7 +4877,7 @@ export interface paths {
         };
         get?: never;
         /**
-         * Resolve a report, or open it again (any admin)
+         * Resolve a report, or open it again (the reports right)
          * @description Resolving keeps who resolved it first and when; opening again clears both.
          */
         put: operations["adminSetPracticeReport"];
@@ -4872,7 +4895,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** A question image, from the bank's R2 bucket or an upload (editors) */
+        /** A question image, from the bank's R2 bucket or an upload (the practice right) */
         get: operations["adminPracticeFigure"];
         put?: never;
         post?: never;
@@ -5595,7 +5618,7 @@ export interface paths {
         /**
          * The teachers' portraits
          * @description Spec 37.10. The teachers working now and those with counted results,
-         *     each with the office's portrait and their own photo. Super admins.
+         *     each with the office's portrait and their own photo. The results_settings right.
          */
         get: operations["adminSatPortraits"];
         put?: never;
@@ -5656,9 +5679,9 @@ export interface paths {
         };
         /**
          * The results, to check
-         * @description Spec 37.8. Newest sitting first, 50 a page (from 0). A branch admin
-         *     sees the results credited in their branches; results with no credit
-         *     yet only super admins see.
+         * @description Spec 37.8. Newest sitting first, 50 a page (from 0). Someone kept to
+         *     branches sees the results credited in them; results with no credit
+         *     yet only those who see every branch.
          */
         get: operations["adminSatResults"];
         put?: never;
@@ -5820,7 +5843,7 @@ export interface paths {
         };
         get?: never;
         /**
-         * Set the thresholds (super admins)
+         * Set the thresholds (the results_settings right)
          * @description The scores a subject needs to count for its teacher, 200 to 800 in tens. The statistics follow at once.
          */
         put: operations["adminSatSaveThresholds"];
@@ -5840,12 +5863,12 @@ export interface paths {
         };
         get?: never;
         /**
-         * Count one HolliHop teacher as another (super admins)
+         * Count one HolliHop teacher as another (the results_settings right)
          * @description For a teacher HolliHop has twice. The statistics show the two as one.
          */
         put: operations["adminSatMerge"];
         post?: never;
-        /** Count a merged teacher on their own again (super admins) */
+        /** Count a merged teacher on their own again (the results_settings right) */
         delete: operations["adminSatUnmerge"];
         options?: never;
         head?: never;
@@ -5861,7 +5884,7 @@ export interface paths {
         };
         get?: never;
         /**
-         * Set a Telegram account's teacher (super admins)
+         * Set a Telegram account's teacher (the results_settings right)
          * @description Spec 37.6. Whose results the account posts: a picture with no name in
          *     the group's history is credited to them. learn true forgets the
          *     choice and works it out from the account's results again. The
@@ -5884,13 +5907,13 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * How Match again is going (super admins)
+         * How Match again is going (the results_settings right)
          * @description The latest Match again since the API started (`idle` when none). Ask every second or two while it runs.
          */
         get: operations["adminSatRematchStatus"];
         put?: never;
         /**
-         * Start Match again (super admins)
+         * Start Match again (the results_settings right)
          * @description The results to review, the ones not ours and the online ones, with HolliHop read afresh; those a person settled stay. It runs in the background (a few hundred results take longer than a request may last): this starts it, or answers the one under way, and GET says how far it has come.
          */
         post: operations["adminSatRematch"];
@@ -5908,7 +5931,7 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * The school's statistics (super admins)
+         * The school's statistics (the school right)
          * @description Spec 38. The school as HolliHop keeps it: who studies now, who came, stayed and left, the teachers and their
          *     academic hours (90 minutes each), branch by branch, a year against the same days of the year before. HolliHop
          *     is read in the background about once an hour (`as_of` says when); until the first read ends this answers 503
@@ -6067,16 +6090,46 @@ export interface components {
             member_type: "Employee" | "Teacher";
             member_id: number;
             name: string;
-            super: boolean;
-            /** @description May edit practice content (super admins may anyway) */
-            editor: boolean;
-            /** @description Empty for super admins and editors only */
+            role: components["schemas"]["AdminRole"];
+            /** @description An admin's branches; empty for the other roles, which see all */
             offices: components["schemas"]["Office"][];
             /** Format: date-time */
             granted_at: string;
             /** Format: date-time */
             last_login_at: string | null;
+            /** @description The reader may change or remove them: not themselves, and only a role the reader may give */
+            can_change: boolean;
         };
+        AdminAccessChange: {
+            /** Format: date-time */
+            at: string;
+            /** @description Who changed it; empty for the server command */
+            by: string;
+            /** @enum {string} */
+            member_type: "Employee" | "Teacher";
+            member_id: number;
+            name: string;
+            /** @description null: they had no access */
+            role_before: components["schemas"]["AdminRole"] | null;
+            /** @description null: access taken away */
+            role_after: components["schemas"]["AdminRole"] | null;
+            offices_before: components["schemas"]["Office"][];
+            offices_after: components["schemas"]["Office"][];
+        };
+        /**
+         * @description One a person (spec 13.1). ceo and it: every right (made on the server
+         *     only); manager: everything but the exams and the Arena; admin: the
+         *     attendance, HolliHop, support and parents of their branches;
+         *     methodist: practice content, issue reports, support teachers and
+         *     topics; examiner: the mid-term and final exams.
+         * @enum {string}
+         */
+        AdminRole: "ceo" | "it" | "manager" | "admin" | "methodist" | "examiner";
+        /**
+         * @description What the panel lets someone see or do; every admin route needs one (else 403 `forbidden`).
+         * @enum {string}
+         */
+        AdminRight: "school" | "results" | "results_settings" | "activity" | "attendance" | "hollihop" | "merge_accounts" | "rating" | "exams" | "support" | "support_lessons" | "support_topics" | "parents" | "practice" | "reports" | "arena" | "access";
         PracticeTestSummary: {
             /** @description The bank's test id, e.g. DAY12 */
             code: string;
@@ -8056,7 +8109,7 @@ export interface components {
             attendance: number;
             behavior: number;
         };
-        /** @description The rating's rules as they are now (super admins change them, spec 29.6) */
+        /** @description The rating's rules as they are now (the rating right changes them, spec 29.6) */
         RatingRules: {
             /** @description The weight of the newest rating in a group's month figure */
             alpha: number;
@@ -8730,11 +8783,12 @@ export interface components {
             member_type: "Employee" | "Teacher";
             /** @description HolliHop employee or teacher id */
             member_id: number;
-            /** @description Sees every branch and manages the access list */
-            super: boolean;
-            /** @description May edit practice tests (true for super admins) */
-            editor: boolean;
-            /** @description The branches this admin can see (all of them, for a super admin). */
+            role: components["schemas"]["AdminRole"];
+            /** @description What the role may see and do, in the panel's order */
+            rights: components["schemas"]["AdminRight"][];
+            /** @description Sees every branch (every role but admin) */
+            all_branches: boolean;
+            /** @description The branches they can see (all of them but for an admin). */
             offices: components["schemas"]["Office"][];
         };
         Office: {
@@ -8986,7 +9040,7 @@ export interface components {
                  * @description Stable machine-readable code.
                  * @enum {string}
                  */
-                code: "not_found" | "internal" | "unavailable" | "bad_request" | "unauthorized" | "forbidden" | "rate_limited" | "invalid_credentials" | "account_locked" | "password_change_required" | "wrong_password" | "weak_password" | "invalid_username" | "username_taken" | "attendance_disabled" | "too_early" | "lesson_over" | "session_closed" | "invalid_code" | "code_expired" | "not_in_roster" | "device_already_used" | "marked_absent" | "edit_window_closed" | "not_admin" | "set_by_admin" | "super_admin_protected" | "fired" | "version_conflict" | "invalid_question" | "invalid_attempt" | "attempt_id_taken" | "invalid_reviews" | "invalid_parent_code" | "invalid_report" | "test_not_found" | "invalid_parked" | "report_id_taken" | "invalid_goals" | "sms_unavailable" | "invalid_phone" | "too_many_tries" | "invalid_ticket" | "invalid_profile" | "no_account" | "google_taken" | "invalid_email" | "email_taken" | "email_unavailable" | "telegram_unavailable" | "telegram_no_phone" | "phone_already_set" | "phone_required" | "photo_too_large" | "invalid_photo" | "google_unavailable" | "apple_unavailable" | "school_account" | "enrolled_only" | "invalid_onboarding" | "not_needed" | "lesson_locked" | "no_questions" | "finished" | "invalid_answers" | "invalid_assessment" | "invalid_assignment" | "assignment_closed" | "not_open" | "not_an_assessment" | "has_work" | "invalid_page" | "invalid_games" | "invalid_deck" | "too_many_decks" | "deck_too_small" | "own_deck" | "invalid_practice" | "practice_open" | "already_checked" | "not_mergeable" | "competition_locked" | "invalid_competition" | "time_up" | "already_attempted" | "not_live" | "not_checkable" | "in_match" | "invalid_arena" | "not_your_match" | "match_over" | "question_closed" | "already_answered" | "invalid_choice" | "match_not_over" | "blocked" | "not_friends" | "not_accepting" | "no_room" | "slow_down" | "yourself" | "no_cup" | "cup_full" | "cup_started" | "wrong_password" | "not_cup_creator" | "too_few_players" | "too_many_cups" | "muted" | "name_not_allowed" | "tutor_off" | "tutor_limit" | "tutor_busy" | "tutor_unavailable" | "not_remixable" | "remix_failed" | "remix_limit" | "invalid_tutor";
+                code: "not_found" | "internal" | "unavailable" | "bad_request" | "unauthorized" | "forbidden" | "rate_limited" | "invalid_credentials" | "account_locked" | "password_change_required" | "wrong_password" | "weak_password" | "invalid_username" | "username_taken" | "attendance_disabled" | "too_early" | "lesson_over" | "session_closed" | "invalid_code" | "code_expired" | "not_in_roster" | "device_already_used" | "marked_absent" | "edit_window_closed" | "not_admin" | "set_by_admin" | "role_protected" | "own_access" | "fired" | "version_conflict" | "invalid_question" | "invalid_attempt" | "attempt_id_taken" | "invalid_reviews" | "invalid_parent_code" | "invalid_report" | "test_not_found" | "invalid_parked" | "report_id_taken" | "invalid_goals" | "sms_unavailable" | "invalid_phone" | "too_many_tries" | "invalid_ticket" | "invalid_profile" | "no_account" | "google_taken" | "invalid_email" | "email_taken" | "email_unavailable" | "telegram_unavailable" | "telegram_no_phone" | "phone_already_set" | "phone_required" | "photo_too_large" | "invalid_photo" | "google_unavailable" | "apple_unavailable" | "school_account" | "enrolled_only" | "invalid_onboarding" | "not_needed" | "lesson_locked" | "no_questions" | "finished" | "invalid_answers" | "invalid_assessment" | "invalid_assignment" | "assignment_closed" | "not_open" | "not_an_assessment" | "has_work" | "invalid_page" | "invalid_games" | "invalid_deck" | "too_many_decks" | "deck_too_small" | "own_deck" | "invalid_practice" | "practice_open" | "already_checked" | "not_mergeable" | "competition_locked" | "invalid_competition" | "time_up" | "already_attempted" | "not_live" | "not_checkable" | "in_match" | "invalid_arena" | "not_your_match" | "match_over" | "question_closed" | "already_answered" | "invalid_choice" | "match_not_over" | "blocked" | "not_friends" | "not_accepting" | "no_room" | "slow_down" | "yourself" | "no_cup" | "cup_full" | "cup_started" | "wrong_password" | "not_cup_creator" | "too_few_players" | "too_many_cups" | "muted" | "name_not_allowed" | "tutor_off" | "tutor_limit" | "tutor_busy" | "tutor_unavailable" | "not_remixable" | "remix_failed" | "remix_limit" | "invalid_tutor";
                 /** @description Human-readable explanation; may change. */
                 message: string;
                 /** @description For a rejected form (`invalid_question`): what is wrong, per field (e.g. `stem`, `choices.B`). */
@@ -10321,6 +10375,8 @@ export interface components {
             content: {
                 "application/json": {
                     access: components["schemas"]["AdminAccess"][];
+                    /** @description The roles the reader may give, from the top */
+                    grantable: components["schemas"]["AdminRole"][];
                 };
             };
         };
@@ -18954,6 +19010,30 @@ export interface operations {
             403: components["responses"]["Error"];
         };
     };
+    adminAccessHistory: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Changes */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        changes: components["schemas"]["AdminAccessChange"][];
+                    };
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+        };
+    };
     adminGrantAccess: {
         parameters: {
             query?: never;
@@ -18971,23 +19051,25 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": {
-                    /**
-                     * @description Must be false or absent: super admins are made on the server
-                     * @constant
-                     */
-                    super?: false;
-                    /** @description May be empty for an editor only */
-                    office_ids: number[];
-                    /** @description May edit practice tests and questions */
-                    editor?: boolean;
+                    role: components["schemas"]["AdminRole"];
+                    /** @description An admin's branches, at least one */
+                    office_ids?: number[];
                 };
             };
         };
         responses: {
             200: components["responses"]["AccessList"];
-            400: components["responses"]["Error"];
+            /** @description `bad_request`: an unknown role or branch, or an admin without branches */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             401: components["responses"]["Error"];
-            /** @description `super_admin_protected` (a super admin, or `super: true`), `forbidden` (not a super admin, or no CSRF header) */
+            /** @description `role_protected` (a role above the reader's to give, or someone with one), `own_access`, `forbidden` (no access right, or no CSRF header) */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -18996,7 +19078,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description `not_found` — no such employee in HolliHop, or teacher in MakonBook */
+            /** @description `not_found`: no such employee in HolliHop, or teacher in MakonBook */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -19042,7 +19124,7 @@ export interface operations {
     adminFindStaff: {
         parameters: {
             query: {
-                /** @description Name, phone or email */
+                /** @description A name; for employees also a phone or email */
                 q: string;
             };
             header?: never;
@@ -19051,7 +19133,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Up to 50 employees */
+            /** @description Up to 20 teachers (MakonBook's copy of HolliHop's), then up to 50 employees */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -19059,6 +19141,8 @@ export interface operations {
                 content: {
                     "application/json": {
                         staff: {
+                            /** @enum {string} */
+                            member_type: "Employee" | "Teacher";
                             id: number;
                             name: string;
                             position: string;

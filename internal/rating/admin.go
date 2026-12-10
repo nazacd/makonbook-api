@@ -470,23 +470,24 @@ func (s *Service) SetHidden(ctx context.Context, sc scope.Offices, by string, st
 
 // The admins' routes -------------------------------------------------------------
 
-// RegisterAdmin adds the admin panel's routes: require is the admin panel's
-// Require, requireSuper its RequireSuper (the rules are the super admins').
-func (h *Handler) RegisterAdmin(mux *http.ServeMux, require, requireSuper func(http.HandlerFunc) http.HandlerFunc) {
-	mux.HandleFunc("GET /v1/admin/rating/settings", require(h.adminSettings))
-	mux.HandleFunc("PUT /v1/admin/rating/settings", requireSuper(h.adminSaveSettings))
-	mux.HandleFunc("GET /v1/admin/rating/groups", require(h.adminGroups))
-	mux.HandleFunc("PUT /v1/admin/rating/groups/{id}", require(h.adminSetRequired))
-	mux.HandleFunc("PUT /v1/admin/rating/groups/{id}/exceptions/{date}", require(h.adminSetException))
-	mux.HandleFunc("DELETE /v1/admin/rating/groups/{id}/exceptions/{date}", require(h.adminDeleteException))
-	mux.HandleFunc("GET /v1/admin/rating/report", require(h.adminReport))
-	mux.HandleFunc("GET /v1/admin/rating/penalties.csv", require(h.adminCSV))
-	mux.HandleFunc("POST /v1/admin/rating/penalties/{id}/review", require(h.adminReview))
-	mux.HandleFunc("POST /v1/admin/rating/settle", require(h.adminSettle))
-	mux.HandleFunc("GET /v1/admin/rating/hidden", require(h.adminHidden))
-	mux.HandleFunc("PUT /v1/admin/rating/hidden/{client_id}", require(h.adminSetHidden))
-	mux.HandleFunc("GET /v1/admin/term-grades", require(h.adminGrades))
-	mux.HandleFunc("PUT /v1/admin/term-grades", require(h.adminSaveGrades))
+// RegisterAdmin adds the admin panel's routes: rating guards the rating's
+// (calendars, missed ratings, the rules), grades the term grades (the
+// exams' right, spec 13.1).
+func (h *Handler) RegisterAdmin(mux *http.ServeMux, rating, grades func(http.HandlerFunc) http.HandlerFunc) {
+	mux.HandleFunc("GET /v1/admin/rating/settings", rating(h.adminSettings))
+	mux.HandleFunc("PUT /v1/admin/rating/settings", rating(h.adminSaveSettings))
+	mux.HandleFunc("GET /v1/admin/rating/groups", rating(h.adminGroups))
+	mux.HandleFunc("PUT /v1/admin/rating/groups/{id}", rating(h.adminSetRequired))
+	mux.HandleFunc("PUT /v1/admin/rating/groups/{id}/exceptions/{date}", rating(h.adminSetException))
+	mux.HandleFunc("DELETE /v1/admin/rating/groups/{id}/exceptions/{date}", rating(h.adminDeleteException))
+	mux.HandleFunc("GET /v1/admin/rating/report", rating(h.adminReport))
+	mux.HandleFunc("GET /v1/admin/rating/penalties.csv", rating(h.adminCSV))
+	mux.HandleFunc("POST /v1/admin/rating/penalties/{id}/review", rating(h.adminReview))
+	mux.HandleFunc("POST /v1/admin/rating/settle", rating(h.adminSettle))
+	mux.HandleFunc("GET /v1/admin/rating/hidden", rating(h.adminHidden))
+	mux.HandleFunc("PUT /v1/admin/rating/hidden/{client_id}", rating(h.adminSetHidden))
+	mux.HandleFunc("GET /v1/admin/term-grades", grades(h.adminGrades))
+	mux.HandleFunc("PUT /v1/admin/term-grades", grades(h.adminSaveGrades))
 }
 
 // adminScope is the signed-in admin's branches, narrowed to ?office_id= when

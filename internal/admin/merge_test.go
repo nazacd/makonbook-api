@@ -8,7 +8,7 @@ import (
 )
 
 // A teacher whose number HolliHop gained only after they made a web account
-// with it: a super admin merges the web account into them.
+// with it: the IT moderator merges the web account into them.
 func TestMergeWebAccount(t *testing.T) {
 	e := setup(t)
 	ctx := t.Context()
@@ -33,7 +33,7 @@ func TestMergeWebAccount(t *testing.T) {
 
 	_, _, novza := e.login("novza", "pw-novza")
 	if status, _, _ := e.do("POST", path, novza, nil, true); status != 403 {
-		t.Errorf("a branch admin merges: %d", status)
+		t.Errorf("an admin merges: %d", status)
 	}
 	_, _, boss := e.login("boss", "pw-boss")
 	if status, body, _ := e.do("POST", path, boss, nil, true); status != 204 {

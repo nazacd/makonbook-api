@@ -10,7 +10,7 @@ function message(error: unknown): string {
     case 'invalid_credentials':
       return 'Wrong HolliHop login or password.';
     case 'not_admin':
-      return 'This HolliHop account can’t use the admin panel. Ask a super admin to give you access.';
+      return 'This HolliHop account can’t use the admin panel. Ask a manager, the CEO or the IT moderator to give you access.';
     case 'rate_limited':
       return 'Too many attempts. Wait 15 minutes and try again.';
     case 'unavailable':

@@ -15,6 +15,9 @@ export type Mark = Session["marks"][number];
 export type MarkState = Mark["state"];
 export type WriteStatus = Schemas["WriteStatus"];
 export type Access = Schemas["AdminAccess"];
+export type AccessChange = Schemas["AdminAccessChange"];
+export type Role = Schemas["AdminRole"];
+export type Right = Schemas["AdminRight"];
 export type PracticeTest = Schemas["PracticeTestSummary"];
 export type QuestionSummary = Schemas["PracticeQuestionSummary"];
 export type Question = Schemas["PracticeQuestion"];
@@ -179,7 +182,7 @@ export function useRetryWrite() {
   });
 }
 
-/** Merges the web account holding a person's number into them (super admins). */
+/** Merges the web account holding a person's number into them (the merge_accounts right). */
 export function useMergeWebAccount() {
   const qc = useQueryClient();
   return useMutation({
@@ -210,7 +213,15 @@ export function useAccess(enabled: boolean) {
   return useQuery({
     queryKey: ["access"],
     queryFn: () => call(api.GET("/v1/admin/access")),
-    enabled, // super admins only
+    enabled, // the access right only
+  });
+}
+
+export function useAccessHistory(enabled: boolean) {
+  return useQuery({
+    queryKey: ["access", "history"],
+    queryFn: () => call(api.GET("/v1/admin/access/history")),
+    enabled,
   });
 }
 
@@ -219,15 +230,15 @@ type Member = { type: "employee" | "teacher"; id: number };
 export function useGrant() {
   const qc = useQueryClient();
   return useMutation({
-    // The panel only makes branch admins and editors; super admins are managed on the server.
+    // The API refuses a role above what the reader may give (role_protected).
     mutationFn: ({
       member,
+      role,
       officeIds,
-      editor,
     }: {
       member: Member;
+      role: Role;
       officeIds: number[];
-      editor: boolean;
     }) =>
       call(
         api.PUT("/v1/admin/access/{member_type}/{member_id}", {
@@ -235,10 +246,13 @@ export function useGrant() {
             header: CSRF,
             path: { member_type: member.type, member_id: member.id },
           },
-          body: { office_ids: officeIds, editor },
+          body: { role, office_ids: officeIds },
         }),
       ),
-    onSuccess: (list) => qc.setQueryData(["access"], list),
+    onSuccess: (list) => {
+      qc.setQueryData(["access"], list);
+      void qc.invalidateQueries({ queryKey: ["access", "history"] });
+    },
   });
 }
 
@@ -254,7 +268,10 @@ export function useRevoke() {
           },
         }),
       ),
-    onSuccess: (list) => qc.setQueryData(["access"], list),
+    onSuccess: (list) => {
+      qc.setQueryData(["access"], list);
+      void qc.invalidateQueries({ queryKey: ["access", "history"] });
+    },
   });
 }
 
@@ -269,7 +286,7 @@ export function useStaffSearch(q: string) {
   });
 }
 
-// ---- Practice tests (editors) ----
+// ---- Practice tests (the practice right) ----
 
 export function usePracticeTests() {
   return useQuery({
@@ -504,7 +521,7 @@ export function useSetReportStatus() {
   });
 }
 
-// ---- Competitions (editors; spec 26) ----
+// ---- Competitions (the practice right; spec 26) ----
 
 export type Competition = Schemas["Competition"];
 export type CompetitionInput = Schemas["CompetitionInput"];
@@ -1108,7 +1125,7 @@ export function useDeleteExamSession(id: string) {
   });
 }
 
-/** Keeps a test for exams (editors), or gives it back to practice. */
+/** Keeps a test for exams (the practice right), or gives it back to practice. */
 export function useSetExamVariant(code: string) {
   const qc = useQueryClient();
   return useMutation({
@@ -1418,7 +1435,7 @@ export function useSatSetSender() {
 
 export type SatPortrait = Schemas["SatPortrait"];
 
-/** The teachers' portraits (spec 37.10), for super admins. */
+/** The teachers' portraits (spec 37.10), with the results_settings right. */
 export function useSatPortraits() {
   return useQuery({
     queryKey: ["sat", "portraits"],
@@ -1487,7 +1504,7 @@ export function useSatRematch() {
   });
 }
 
-// ---- The school's statistics (spec 38, super admins) ----
+// ---- The school's statistics (spec 38, the school right) ----
 
 export type SchoolStats = Schemas["SchoolStats"];
 export type SchoolPeriod = Schemas["SchoolPeriod"];

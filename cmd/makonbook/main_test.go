@@ -17,6 +17,9 @@ func TestRunRejectsBadUsageBeforeLoadingConfig(t *testing.T) {
 		{"reset-password"}, {"reset-password", "admin", "1"}, {"reset-password", "student", "x"},
 		{"reset-password", "student", "99999999999"},
 		{"sms"}, {"sms", "test"}, {"sms", "send", "+998901234567"}, {"sms", "test", "+998901234567", "extra"},
+		{"admin", "grant", "employee", "1", "--super"}, {"admin", "grant", "employee", "1", "--offices", "NOVZA"},
+		{"admin", "grant", "employee", "1", "--role", "boss"}, {"admin", "grant", "employee", "1", "--role", "admin"},
+		{"admin", "grant", "employee", "1", "--role", "it", "--offices", "NOVZA"}, {"admin", "grant", "student", "1", "--role", "it"},
 	} {
 		if err := run(t.Context(), args, noEnv, io.Discard, io.Discard); !errors.Is(err, errUsage) {
 			t.Errorf("run(%q) = %v, want errUsage", args, err)
@@ -66,5 +69,18 @@ func TestHealthcheck(t *testing.T) {
 	srv.Close()
 	if err := run(t.Context(), []string{"healthcheck"}, env, io.Discard, io.Discard); err == nil {
 		t.Error("stopped server reported healthy")
+	}
+}
+
+func TestValidAdminArgs(t *testing.T) {
+	for _, args := range [][]string{
+		{"admin", "grant", "employee", "1", "--role", "ceo"}, {"admin", "grant", "teacher", "10", "--role", "it"},
+		{"admin", "grant", "employee", "1", "--role", "manager"}, {"admin", "grant", "employee", "1", "--role", "methodist"},
+		{"admin", "grant", "employee", "1", "--role", "examiner"}, {"admin", "grant", "employee", "1", "--role", "admin", "--offices", "NOVZA,3"},
+		{"admin", "revoke", "teacher", "10"}, {"admin", "list"},
+	} {
+		if !validAdminArgs(args) {
+			t.Errorf("validAdminArgs(%q) = false", args)
+		}
 	}
 }

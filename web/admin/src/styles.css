@@ -105,6 +105,36 @@ h2 { font-size: 16px; font-weight: 700; color: var(--text); }
 .nav a svg { flex-shrink: 0; }
 .nav a:hover { background: var(--surface-2); color: var(--text); text-decoration: none; }
 .nav a.active { background: var(--primary); color: var(--on-primary); font-weight: 600; }
+/* More: the areas a role rarely needs, folded under the others. */
+.nav-more {
+  display: flex; align-items: center; justify-content: space-between; height: 34px; margin-top: 8px; padding: 0 10px;
+  border: 0; border-top: 1px solid var(--line-soft); border-radius: 0; background: none; cursor: pointer;
+  color: var(--text-3); font-size: 10.5px; font-weight: 800; letter-spacing: 0.1em; text-transform: uppercase;
+}
+.nav-more:hover { color: var(--text); }
+.nav-more svg { transition: transform 150ms; }
+.nav-more[aria-expanded='true'] svg { transform: rotate(180deg); }
+/* An area's pages, as tabs above each of them. */
+.area-tabs { display: flex; gap: 4px; margin: -6px 0 18px; padding-bottom: 0; border-bottom: 1px solid var(--line); overflow-x: auto; scrollbar-width: none; }
+.area-tabs a {
+  padding: 8px 12px 10px; margin-bottom: -1px; border-bottom: 2px solid transparent; white-space: nowrap;
+  color: var(--text-2); font-weight: 600; font-size: 14px;
+}
+.area-tabs a:hover { color: var(--text); text-decoration: none; }
+.area-tabs a.on { color: var(--primary); border-bottom-color: var(--primary); }
+/* An examiner's frame: a bar along the top, no sidebar. */
+.topshell { min-height: 100vh; }
+.topbar {
+  position: sticky; top: 0; z-index: 5; display: flex; align-items: center; gap: 20px; margin: 8px; padding: 8px 12px;
+  border: 1px solid var(--line-soft); border-radius: var(--radius-panel); background: var(--surface);
+}
+.topbar .logo { padding: 0; }
+.topbar-nav { display: flex; gap: 4px; flex: 1; }
+.topbar-nav a { display: flex; align-items: center; height: 38px; padding: 0 14px; border-radius: var(--radius-chip); color: var(--nav); font-weight: 600; }
+.topbar-nav a:hover { background: var(--surface-2); color: var(--text); text-decoration: none; }
+.topbar-nav a.active { background: var(--primary); color: var(--on-primary); }
+.topbar .sidebar-foot { margin: 0; padding: 0; border: 0; display: flex; align-items: center; gap: 14px; }
+.topshell .main { margin: 0 auto; }
 .sidebar-foot { margin-top: auto; padding: 12px 6px 0; border-top: 1px solid var(--line); display: grid; gap: 10px; }
 .who { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .who-avatar { width: 32px; height: 32px; border-radius: 50%; flex-shrink: 0; display: grid; place-items: center; background: var(--accent-soft); color: var(--primary); font-weight: 800; font-size: 13px; }
@@ -130,6 +160,10 @@ h2 { font-size: 16px; font-weight: 700; color: var(--text); }
   .nav { flex-direction: row; flex-wrap: nowrap; overflow-x: auto; order: 3; flex: 1 1 100%; width: 100%; scrollbar-width: none; }
   .nav-label { display: none; }
   .nav a { height: 36px; font-size: 14px; white-space: nowrap; }
+  .nav-more { margin: 0; height: 36px; border: 0; gap: 4px; white-space: nowrap; }
+  .topbar { flex-wrap: wrap; gap: 8px; }
+  .topbar-nav { order: 3; flex: 1 1 100%; }
+  .topbar .sidebar-foot { margin-left: auto; }
   .sidebar-foot { margin: 0 0 0 auto; padding: 0; border: 0; display: flex; align-items: center; }
   .who-text { display: none; }
   .main { padding: 16px 16px 40px; }
@@ -937,3 +971,29 @@ code { font: 12px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
 .sch-funnel-then { display: inline-flex; gap: 10px; flex-wrap: wrap; }
 .sch-funnel-then b { font-weight: 700; color: var(--text-2); }
 .sch-heat-note { margin: 6px 0 0; }
+
+/* ---- Admins: roles ---- */
+.acc-count { margin-left: 6px; color: var(--text-3); font-variant-numeric: tabular-nums; }
+.acc-about { display: block; margin-top: 3px; font-size: 12.5px; font-weight: 500; letter-spacing: 0; text-transform: none; color: var(--text-3); }
+.acc-label { display: none; }
+/* On a phone each person is a block: name, branches, last sign-in, then the buttons. */
+@media (max-width: 600px) {
+  .acc-table thead { display: none; }
+  .acc-table, .acc-table tbody, .acc-table tr, .acc-table td { display: block; }
+  .acc-table tr:not(.group-row) { padding: 10px 14px; border-bottom: 1px solid var(--line); }
+  .acc-table tbody tr:last-child { border-bottom: 0; }
+  .acc-table tr:not(.group-row) td { padding: 3px 0; border: 0; }
+  .acc-table td.nowrap { padding-top: 8px; text-align: left !important; }
+  .acc-table td.nowrap .toolbar { justify-content: flex-start !important; }
+  .acc-label { display: inline; }
+}
+.acc-roles { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 8px; }
+.acc-role {
+  position: relative; display: grid; align-content: start; gap: 4px; padding: 12px 14px 12px 40px; border: 1px solid var(--line); border-radius: var(--radius-sm);
+  background: var(--surface); cursor: pointer; transition: border-color 150ms, background-color 150ms;
+}
+.acc-role:hover { border-color: var(--accent); }
+.acc-role.on { border-color: var(--primary); background: var(--accent-soft); }
+.acc-role input { position: absolute; left: 14px; top: 14px; accent-color: var(--primary); }
+.acc-role b { font-size: 15px; }
+.acc-role span { font-size: 12.5px; color: var(--text-2); line-height: 1.4; }

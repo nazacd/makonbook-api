@@ -4,32 +4,32 @@
 SELECT * FROM admin_access WHERE member_type = @member_type AND member_id = @member_id;
 
 -- name: ListAccess :many
-SELECT * FROM admin_access ORDER BY super DESC, name, member_id;
+SELECT * FROM admin_access
+ORDER BY array_position(ARRAY['ceo', 'it', 'manager', 'admin', 'methodist', 'examiner'], role), name, member_id;
+
+-- The row as it stands, held until the change commits.
+-- name: LockAccess :one
+SELECT * FROM admin_access WHERE member_type = @member_type AND member_id = @member_id FOR UPDATE;
 
 -- name: UpsertAccess :one
-INSERT INTO admin_access (member_type, member_id, name, super, office_ids)
-VALUES (@member_type, @member_id, @name, @super, @office_ids::int[])
+INSERT INTO admin_access (member_type, member_id, name, role, office_ids)
+VALUES (@member_type, @member_id, @name, @role, @office_ids::int[])
 ON CONFLICT (member_type, member_id) DO UPDATE
-SET super = excluded.super, office_ids = excluded.office_ids,
+SET role = excluded.role, office_ids = excluded.office_ids,
     name = CASE WHEN excluded.name <> '' THEN excluded.name ELSE admin_access.name END
 RETURNING *;
-
--- The panel's grant: only ever a branch admin and/or editor, and never over a
--- super admin (then no row comes back). Super admins are managed on the server.
--- name: UpsertBranchAccess :one
-INSERT INTO admin_access (member_type, member_id, name, super, office_ids, editor)
-VALUES (@member_type, @member_id, @name, false, @office_ids::int[], @editor)
-ON CONFLICT (member_type, member_id) DO UPDATE
-SET office_ids = excluded.office_ids, editor = excluded.editor,
-    name = CASE WHEN excluded.name <> '' THEN excluded.name ELSE admin_access.name END
-WHERE NOT admin_access.super
-RETURNING *;
-
--- name: DeleteBranchAccess :execrows
-DELETE FROM admin_access WHERE member_type = @member_type AND member_id = @member_id AND NOT super;
 
 -- name: DeleteAccess :execrows
 DELETE FROM admin_access WHERE member_type = @member_type AND member_id = @member_id;
+
+-- name: RecordChange :exec
+INSERT INTO admin_access_changes (at, by_type, by_id, by_name, member_type, member_id, name,
+                                  role_before, role_after, offices_before, offices_after)
+VALUES (@at, @by_type, @by_id, @by_name, @member_type, @member_id, @name,
+        sqlc.narg('role_before'), sqlc.narg('role_after'), @offices_before::int[], @offices_after::int[]);
+
+-- name: ListChanges :many
+SELECT * FROM admin_access_changes ORDER BY at DESC, id DESC LIMIT @lim;
 
 -- name: RecordLogin :exec
 UPDATE admin_access SET name = @name, last_login_at = @at
@@ -52,9 +52,19 @@ UPDATE admin_sessions SET revoked_at = @at WHERE token_hash = @token_hash AND re
 -- name: GetTeacher :one
 SELECT fired, (first_name || ' ' || last_name)::text AS name FROM teachers WHERE id = @id;
 
--- Locks the super admins, so two changes can't both remove "the other" one.
--- name: LockSupers :many
-SELECT member_type, member_id FROM admin_access WHERE super FOR UPDATE;
+-- Locks the CEOs and IT moderators, so two changes can't both remove "the
+-- other" one.
+-- name: LockTop :many
+SELECT member_type, member_id FROM admin_access WHERE role IN ('ceo', 'it') FOR UPDATE;
+
+-- Teachers by name, to give one access.
+-- name: FindTeachers :many
+SELECT id, (first_name || ' ' || last_name)::text AS name, fired
+FROM teachers
+WHERE (first_name || ' ' || last_name) ILIKE '%' || @term::text || '%'
+   OR (last_name || ' ' || first_name) ILIKE '%' || @term::text || '%'
+ORDER BY fired, last_name, first_name
+LIMIT 20;
 
 -- name: Offices :many
 SELECT id, name FROM offices WHERE id > 0 ORDER BY name; -- not the demo's (internal/demo)

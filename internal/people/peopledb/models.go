@@ -19,11 +19,25 @@ type AdminAccess struct {
 	MemberType  string
 	MemberID    int32
 	Name        string
-	Super       bool
 	OfficeIds   []int32
 	GrantedAt   pgtype.Timestamptz
 	LastLoginAt pgtype.Timestamptz
-	Editor      bool
+	Role        string
+}
+
+type AdminAccessChange struct {
+	ID            int64
+	At            pgtype.Timestamptz
+	ByType        string
+	ByID          int32
+	ByName        string
+	MemberType    string
+	MemberID      int32
+	Name          string
+	RoleBefore    pgtype.Text
+	RoleAfter     pgtype.Text
+	OfficesBefore []int32
+	OfficesAfter  []int32
 }
 
 type AdminSession struct {

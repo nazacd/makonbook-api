@@ -13,9 +13,10 @@ import (
 // Parents' reports and the students' parent codes (spec 12), for the admins
 // of the students' branches.
 func (h *Handler) registerParents(mux *http.ServeMux) {
-	mux.HandleFunc("GET /v1/admin/parent-reports", h.Require(h.parentReports))
-	mux.HandleFunc("POST /v1/admin/parent-reports/{id}/handled", h.Require(h.handleParentReport))
-	mux.HandleFunc("GET /v1/admin/parent-codes", h.Require(h.parentCodes))
+	parents := h.Need(RightParents)
+	mux.HandleFunc("GET /v1/admin/parent-reports", parents(h.parentReports))
+	mux.HandleFunc("POST /v1/admin/parent-reports/{id}/handled", parents(h.handleParentReport))
+	mux.HandleFunc("GET /v1/admin/parent-codes", parents(h.parentCodes))
 }
 
 func (h *Handler) parentReports(w http.ResponseWriter, r *http.Request) {

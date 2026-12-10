@@ -368,7 +368,7 @@ func applyLoginPhones(ctx context.Context, q *peopledb.Queries, plan loginPlan, 
 			delete(login, k)
 			issues = append(issues, Issue{Person: k, Kind: IssueSelfAccount, Detail: fmt.Sprintf(
 				"mobile %s is the number of a web account (%s %s, id %d) made before HolliHop had it; "+
-					"if it is the same person, a super admin merges the accounts here, otherwise correct the number in HolliHop",
+					"if it is the same person, the IT moderator or a manager merges the accounts here, otherwise correct the number in HolliHop",
 				phone, r.LastName, r.FirstName, r.ClientID)})
 		}
 		sortIssues(issues)

@@ -46,7 +46,7 @@ export function IssuesPage() {
   const data = useDataQuality(officeId);
   const groups = data.data?.groups ?? [];
   const people = data.data?.issues ?? [];
-  const isSuper = !!useMe().data?.super;
+  const canMerge = !!useMe().data?.rights.includes('merge_accounts');
   const merge = useMergeWebAccount();
   type Issue = (typeof people)[number];
   const confirmMerge = (i: Issue) => {
@@ -174,7 +174,7 @@ export function IssuesPage() {
                       <td className="tabular">{i.phone || <span className="faint">—</span>}</td>
                       <td className="small muted">
                         {i.detail}
-                        {i.kind === 'self_account_conflict' && isSuper && (
+                        {i.kind === 'self_account_conflict' && canMerge && (
                           <div style={{ marginTop: 6 }}>
                             <button className="btn small secondary" disabled={merge.isPending} onClick={() => confirmMerge(i)}>
                               {merge.isPending && merge.variables === i.id ? 'Merging…' : 'Same person: merge accounts'}

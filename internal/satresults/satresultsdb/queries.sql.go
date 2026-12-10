@@ -851,7 +851,7 @@ type ResultsRow struct {
 
 // The results list: a status (or all), a search in the names, newest
 // sitting first. A branch admin sees results credited in their branches;
-// results with no credit yet only super admins see.
+// results with no credit yet only those who see every branch.
 func (q *Queries) Results(ctx context.Context, arg ResultsParams) ([]ResultsRow, error) {
 	rows, err := q.db.Query(ctx, results,
 		arg.Status,

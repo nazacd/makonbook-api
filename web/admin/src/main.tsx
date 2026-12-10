@@ -121,7 +121,7 @@ const router = createBrowserRouter([
           Component: (await import("./support/TopicsPage")).SupportTopicsPage,
         }),
       },
-      // The school's statistics (spec 38), for super admins.
+      // The school's statistics (spec 38), the school right.
       {
         path: "school",
         lazy: async () => ({

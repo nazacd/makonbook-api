@@ -9,6 +9,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgtype"
+
 	"github.com/nazacd/makonbook-api/internal/attendance"
 	"github.com/nazacd/makonbook-api/internal/lessons"
 	"github.com/nazacd/makonbook-api/internal/parents"
@@ -39,27 +41,31 @@ type Panel struct {
 
 // Error codes of the panel's pages (see api/openapi.yaml).
 const (
-	CodeSuperProtected = "super_admin_protected"
-	CodeFired          = "fired"
+	CodeRoleProtected = "role_protected"
+	CodeSelf          = "own_access"
+	CodeFired         = "fired"
 )
 
 // maxReportDays bounds a report's date range.
 const maxReportDays = 366
 
 func (h *Handler) registerPanel(mux *http.ServeMux) {
-	mux.HandleFunc("GET /v1/admin/lessons", h.Require(h.lessons))
-	mux.HandleFunc("GET /v1/admin/attendance/sessions/{id}", h.Require(h.session))
-	mux.HandleFunc("PUT /v1/admin/attendance/sessions/{id}/marks/{client_id}", h.Require(h.setMark))
-	mux.HandleFunc("GET /v1/admin/reports/corrections", h.Require(h.corrections))
-	mux.HandleFunc("GET /v1/admin/hollihop/writes", h.Require(h.writes))
-	mux.HandleFunc("POST /v1/admin/hollihop/writes/{id}/retry", h.Require(h.retryWrite))
-	mux.HandleFunc("GET /v1/admin/data-quality", h.Require(h.dataQuality))
-	mux.HandleFunc("POST /v1/admin/data-quality/issues/{id}/merge", h.RequireSuper(h.mergeWebAccount))
+	attendance, hh := h.Need(RightAttendance), h.Need(RightHolliHop)
+	mux.HandleFunc("GET /v1/admin/lessons", attendance(h.lessons))
+	mux.HandleFunc("GET /v1/admin/attendance/sessions/{id}", attendance(h.session))
+	mux.HandleFunc("PUT /v1/admin/attendance/sessions/{id}/marks/{client_id}", attendance(h.setMark))
+	mux.HandleFunc("GET /v1/admin/reports/corrections", attendance(h.corrections))
+	mux.HandleFunc("GET /v1/admin/hollihop/writes", hh(h.writes))
+	mux.HandleFunc("POST /v1/admin/hollihop/writes/{id}/retry", hh(h.retryWrite))
+	mux.HandleFunc("GET /v1/admin/data-quality", hh(h.dataQuality))
+	mux.HandleFunc("POST /v1/admin/data-quality/issues/{id}/merge", h.Need(RightMergeAccounts)(h.mergeWebAccount))
 
-	mux.HandleFunc("GET /v1/admin/access", h.RequireSuper(h.accessList))
-	mux.HandleFunc("PUT /v1/admin/access/{member_type}/{member_id}", h.RequireSuper(h.grant))
-	mux.HandleFunc("DELETE /v1/admin/access/{member_type}/{member_id}", h.RequireSuper(h.revoke))
-	mux.HandleFunc("GET /v1/admin/staff", h.RequireSuper(h.staff))
+	access := h.Need(RightAccess)
+	mux.HandleFunc("GET /v1/admin/access", access(h.accessList))
+	mux.HandleFunc("GET /v1/admin/access/history", access(h.accessHistory))
+	mux.HandleFunc("PUT /v1/admin/access/{member_type}/{member_id}", access(h.grant))
+	mux.HandleFunc("DELETE /v1/admin/access/{member_type}/{member_id}", access(h.revoke))
+	mux.HandleFunc("GET /v1/admin/staff", access(h.staff))
 
 	h.registerPractice(mux)
 	h.registerParents(mux)
@@ -270,7 +276,7 @@ func (h *Handler) dataQuality(w http.ResponseWriter, r *http.Request) {
 // since the page was loaded (see api/openapi.yaml).
 const CodeNotMergeable = "not_mergeable"
 
-// mergeWebAccount settles an open self_account_conflict issue (super admins):
+// mergeWebAccount settles an open self_account_conflict issue (RightMergeAccounts):
 // the self-made account holding the person's number is merged into them.
 func (h *Handler) mergeWebAccount(w http.ResponseWriter, r *http.Request) {
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
@@ -317,54 +323,119 @@ type Access struct {
 	MemberType  string     `json:"member_type"`
 	MemberID    int32      `json:"member_id"`
 	Name        string     `json:"name"`
-	Super       bool       `json:"super"`
-	Editor      bool       `json:"editor"`
-	Offices     []Office   `json:"offices"` // empty for super admins
+	Role        Role       `json:"role"`
+	Offices     []Office   `json:"offices"` // an admin's branches; empty for the other roles
 	GrantedAt   time.Time  `json:"granted_at"`
 	LastLoginAt *time.Time `json:"last_login_at"`
+	// CanChange: the reader may change or remove them (not themselves, and
+	// only a role their own may give).
+	CanChange bool `json:"can_change"`
 }
 
 type accessResponse struct {
 	Access []Access `json:"access"`
+	// Grantable: the roles the reader may give, from the top.
+	Grantable []Role `json:"grantable"`
 }
 
-func (h *Handler) accessList(w http.ResponseWriter, r *http.Request) {
-	list, err := h.svc.List(r.Context())
+func (h *Handler) officeNames(ctx context.Context) (map[int32]string, error) {
+	offices, err := h.svc.Offices(ctx)
 	if err != nil {
-		h.internal(w, r, "access list", err)
-		return
-	}
-	offices, err := h.svc.Offices(r.Context())
-	if err != nil {
-		h.internal(w, r, "offices", err)
-		return
+		return nil, err
 	}
 	names := make(map[int32]string, len(offices))
 	for _, o := range offices {
 		names[o.ID] = o.Name
 	}
+	return names, nil
+}
+
+func officesOf(ids []int32, names map[int32]string) []Office {
+	out := make([]Office, 0, len(ids))
+	for _, id := range ids {
+		out = append(out, Office{ID: id, Name: names[id]})
+	}
+	return out
+}
+
+func (h *Handler) accessList(w http.ResponseWriter, r *http.Request) {
+	p, _ := PrincipalFrom(r.Context())
+	list, err := h.svc.List(r.Context())
+	if err != nil {
+		h.internal(w, r, "access list", err)
+		return
+	}
+	names, err := h.officeNames(r.Context())
+	if err != nil {
+		h.internal(w, r, "offices", err)
+		return
+	}
 	out := make([]Access, 0, len(list))
 	for _, a := range list {
-		e := Access{MemberType: a.MemberType, MemberID: a.MemberID, Name: a.Name, Super: a.Super, Editor: a.Editor,
-			Offices: []Office{}, GrantedAt: a.GrantedAt.Time}
-		for _, id := range a.OfficeIds {
-			e.Offices = append(e.Offices, Office{ID: id, Name: names[id]})
-		}
+		e := Access{MemberType: a.MemberType, MemberID: a.MemberID, Name: a.Name, Role: Role(a.Role),
+			Offices: officesOf(a.OfficeIds, names), GrantedAt: a.GrantedAt.Time,
+			CanChange: !p.Is(a.MemberType, a.MemberID) && p.Role.CanGrant(Role(a.Role))}
 		if a.LastLoginAt.Valid {
 			t := a.LastLoginAt.Time
 			e.LastLoginAt = &t
 		}
 		out = append(out, e)
 	}
-	httpx.WriteJSON(w, r, http.StatusOK, accessResponse{Access: out})
+	httpx.WriteJSON(w, r, http.StatusOK, accessResponse{Access: out, Grantable: p.Role.Grantable()})
 }
 
-// grantRequest: the panel only makes branch admins and editors; super must
-// be false.
+// AccessChange is one change of the access list: someone given access,
+// their role or branches changed, or their access taken away.
+type AccessChange struct {
+	At         time.Time `json:"at"`
+	By         string    `json:"by"` // who did it; empty for the server command
+	MemberType string    `json:"member_type"`
+	MemberID   int32     `json:"member_id"`
+	Name       string    `json:"name"`
+	RoleBefore *Role     `json:"role_before"` // null: had no access
+	RoleAfter  *Role     `json:"role_after"`  // null: access taken away
+	Before     []Office  `json:"offices_before"`
+	After      []Office  `json:"offices_after"`
+}
+
+type historyResponse struct {
+	Changes []AccessChange `json:"changes"`
+}
+
+// accessHistory lists the latest 200 changes, newest first.
+func (h *Handler) accessHistory(w http.ResponseWriter, r *http.Request) {
+	list, err := h.svc.Changes(r.Context(), 200)
+	if err != nil {
+		h.internal(w, r, "access history", err)
+		return
+	}
+	names, err := h.officeNames(r.Context())
+	if err != nil {
+		h.internal(w, r, "offices", err)
+		return
+	}
+	role := func(t pgtype.Text) *Role {
+		if !t.Valid {
+			return nil
+		}
+		r := Role(t.String)
+		return &r
+	}
+	out := make([]AccessChange, 0, len(list))
+	for _, c := range list {
+		out = append(out, AccessChange{
+			At: c.At.Time, By: c.ByName, MemberType: c.MemberType, MemberID: c.MemberID, Name: c.Name,
+			RoleBefore: role(c.RoleBefore), RoleAfter: role(c.RoleAfter),
+			Before: officesOf(c.OfficesBefore, names), After: officesOf(c.OfficesAfter, names),
+		})
+	}
+	httpx.WriteJSON(w, r, http.StatusOK, historyResponse{Changes: out})
+}
+
+// grantRequest: the role, and an admin's branches (ignored for the others).
 type grantRequest struct {
-	Super     bool    `json:"super"`
+	Role      Role    `json:"role"`
 	OfficeIDs []int32 `json:"office_ids"`
-	Editor    bool    `json:"editor"`
 }
 
 // member reads {member_type}/{member_id}: "employee" or "teacher", and an id.
@@ -381,6 +452,7 @@ func member(r *http.Request) (string, int32, bool) {
 }
 
 func (h *Handler) grant(w http.ResponseWriter, r *http.Request) {
+	p, _ := PrincipalFrom(r.Context())
 	typ, id, ok := member(r)
 	if !ok {
 		httpx.WriteError(w, r, http.StatusNotFound, httpx.CodeNotFound, "use /v1/admin/access/employee/{id} or /teacher/{id}")
@@ -390,11 +462,7 @@ func (h *Handler) grant(w http.ResponseWriter, r *http.Request) {
 	if !httpx.DecodeJSON(w, r, &req) {
 		return
 	}
-	if req.Super {
-		h.accessError(w, r, ErrSuperProtected)
-		return
-	}
-	if _, err := h.svc.GrantBranch(r.Context(), typ, id, req.OfficeIDs, req.Editor); err != nil {
+	if _, err := h.svc.GrantAs(r.Context(), p, typ, id, req.Role, req.OfficeIDs); err != nil {
 		h.accessError(w, r, err)
 		return
 	}
@@ -402,12 +470,13 @@ func (h *Handler) grant(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) revoke(w http.ResponseWriter, r *http.Request) {
+	p, _ := PrincipalFrom(r.Context())
 	typ, id, ok := member(r)
 	if !ok {
 		httpx.WriteError(w, r, http.StatusNotFound, httpx.CodeNotFound, "use /v1/admin/access/employee/{id} or /teacher/{id}")
 		return
 	}
-	if err := h.svc.RevokeBranch(r.Context(), typ, id); err != nil {
+	if err := h.svc.RevokeAs(r.Context(), p, typ, id); err != nil {
 		h.accessError(w, r, err)
 		return
 	}
@@ -420,9 +489,11 @@ func (h *Handler) accessError(w http.ResponseWriter, r *http.Request, err error)
 		httpx.WriteError(w, r, http.StatusNotFound, httpx.CodeNotFound, err.Error())
 	case errors.Is(err, ErrFired):
 		httpx.WriteError(w, r, http.StatusUnprocessableEntity, CodeFired, err.Error())
-	case errors.Is(err, ErrSuperProtected):
-		httpx.WriteError(w, r, http.StatusForbidden, CodeSuperProtected, err.Error())
-	case errors.Is(err, ErrInvalid), errors.Is(err, ErrUnknownOffice):
+	case errors.Is(err, ErrRoleProtected):
+		httpx.WriteError(w, r, http.StatusForbidden, CodeRoleProtected, err.Error())
+	case errors.Is(err, ErrSelf):
+		httpx.WriteError(w, r, http.StatusForbidden, CodeSelf, err.Error())
+	case errors.Is(err, ErrInvalid), errors.Is(err, ErrUnknownOffice), errors.Is(err, ErrUnknownRole):
 		httpx.WriteError(w, r, http.StatusBadRequest, httpx.CodeBadRequest, err.Error())
 	case errors.Is(err, ErrUnavailable):
 		httpx.WriteError(w, r, http.StatusServiceUnavailable, httpx.CodeUnavailable, ErrUnavailable.Error())
@@ -431,27 +502,30 @@ func (h *Handler) accessError(w http.ResponseWriter, r *http.Request, err error)
 	}
 }
 
-// StaffMember is a HolliHop employee found by name, to grant access to.
+// StaffMember is someone found by name to give access to: a HolliHop
+// employee, or a teacher.
 type StaffMember struct {
-	ID       int32    `json:"id"`
-	Name     string   `json:"name"`
-	Position string   `json:"position"`
-	Fired    bool     `json:"fired"`
-	Offices  []string `json:"offices"`
+	MemberType string   `json:"member_type"` // Employee or Teacher
+	ID         int32    `json:"id"`
+	Name       string   `json:"name"`
+	Position   string   `json:"position"`
+	Fired      bool     `json:"fired"`
+	Offices    []string `json:"offices"`
 }
 
 type staffResponse struct {
 	Staff []StaffMember `json:"staff"`
 }
 
-// staff searches HolliHop's employees (?q= name, phone or email).
+// staff searches the teachers and HolliHop's employees (?q= a name; for
+// employees also a phone or email).
 func (h *Handler) staff(w http.ResponseWriter, r *http.Request) {
 	q := strings.TrimSpace(r.URL.Query().Get("q"))
 	if len(q) < 2 || len(q) > 100 {
 		httpx.WriteError(w, r, http.StatusBadRequest, httpx.CodeBadRequest, "q: 2 to 100 characters")
 		return
 	}
-	found, err := h.svc.FindStaff(r.Context(), q)
+	found, err := h.svc.FindPeople(r.Context(), q)
 	if errors.Is(err, ErrUnavailable) {
 		httpx.WriteError(w, r, http.StatusServiceUnavailable, httpx.CodeUnavailable, ErrUnavailable.Error())
 		return
@@ -461,12 +535,8 @@ func (h *Handler) staff(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	out := make([]StaffMember, 0, len(found))
-	for _, e := range found {
-		m := StaffMember{ID: e.ID, Name: strings.TrimSpace(e.FirstName + " " + e.LastName), Position: e.Position, Fired: e.Fired, Offices: []string{}}
-		for _, o := range e.Offices {
-			m.Offices = append(m.Offices, o.Name)
-		}
-		out = append(out, m)
+	for _, f := range found {
+		out = append(out, StaffMember{MemberType: f.Type, ID: f.ID, Name: f.Name, Position: f.Position, Fired: f.Fired, Offices: append([]string{}, f.Offices...)})
 	}
 	httpx.WriteJSON(w, r, http.StatusOK, staffResponse{Staff: out})
 }

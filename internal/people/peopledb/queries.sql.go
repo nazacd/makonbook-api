@@ -1055,7 +1055,7 @@ type OpenIssuesRow struct {
 // Open data-quality issues for the admin panel (spec 13), in the admin's
 // branches: students by their HolliHop offices or their groups' branches,
 // teachers by the branches they teach in. People with no branch at all are
-// visible to super admins only.
+// visible only to those who see every branch.
 func (q *Queries) OpenIssues(ctx context.Context, arg OpenIssuesParams) ([]OpenIssuesRow, error) {
 	rows, err := q.db.Query(ctx, openIssues, arg.AllOffices, arg.OfficeIds)
 	if err != nil {

@@ -199,19 +199,20 @@ func Handler(d Deps) http.Handler {
 	}
 	adminHandler := admin.NewHandler(admin.NewService(d.Pool, d.HolliHop), panel, d.TrustProxy, d.SecureCookies)
 	adminHandler.Register(mux)
-	ratingHandler.RegisterAdmin(mux, adminHandler.Require, adminHandler.RequireSuper)
+	ratingHandler.RegisterAdmin(mux, adminHandler.Need(admin.RightRating), adminHandler.Need(admin.RightExams))
 	// Mid-term and final exams (spec 35): their results become term grades.
 	examsHandler := exams.NewHandler(exams.NewService(d.Pool, practiceSvc.BankQuestions, d.Location, d.Log), authHandler.Require)
 	examsHandler.Register(mux)
-	examsHandler.RegisterAdmin(mux, adminHandler.Require, adminHandler.RequireEditor)
+	examsHandler.RegisterAdmin(mux, adminHandler.Need(admin.RightExams), adminHandler.Need(admin.RightPractice))
 	// Support lessons (spec 36): the support teachers admins choose among
 	// HolliHop's, branch by branch.
 	supportSvc := support.NewService(d.Pool, d.Location, d.Log)
 	authSvc.WithSupport(supportSvc.IsSupportTeacher)
 	supportHandler := support.NewHandler(supportSvc, authHandler.Require)
 	supportHandler.Register(mux)
-	supportHandler.RegisterAdmin(mux, adminHandler.Require)
-	seen.RegisterAdmin(mux, adminHandler.Require)
+	supportHandler.RegisterAdmin(mux, adminHandler.Need(admin.RightSupport), adminHandler.Need(admin.RightSupportLessons),
+		adminHandler.Need(admin.RightSupportTopics), adminHandler.Need(admin.RightSupport, admin.RightSupportLessons, admin.RightSupportTopics))
+	seen.RegisterAdmin(mux, adminHandler.Need(admin.RightActivity))
 	// Teachers' SAT results (spec 37): the certificates the results bot
 	// collects, matched to HolliHop's students and credited to their
 	// teachers; the statistics.
@@ -222,22 +223,22 @@ func Handler(d Deps) http.Handler {
 	if d.Results != nil {
 		results := satresults.NewService(d.Pool, d.Results)
 		results.Warm(ctx) // HolliHop takes a minute or two: read it before the panel asks
-		satresults.NewHandler(results).RegisterAdmin(mux, adminHandler.Require, adminHandler.RequireSuper)
+		satresults.NewHandler(results).RegisterAdmin(mux, adminHandler.Need(admin.RightResults), adminHandler.Need(admin.RightResultsSettings))
 	}
 	// The school's statistics for its leaders (spec 38): HolliHop's
 	// students, groups, teachers and lessons, counted.
 	if d.School != nil {
 		stats := school.NewService(d.School, d.Location)
 		stats.Warm(ctx)
-		school.NewHandler(stats).RegisterAdmin(mux, adminHandler.RequireSuper)
+		school.NewHandler(stats).RegisterAdmin(mux, adminHandler.Need(admin.RightSchool))
 	}
-	competitions.NewHandler(roadmapSvc, authHandler.Require, authHandler.RequireContent, adminHandler.RequireEditor).Register(mux)
+	competitions.NewHandler(roadmapSvc, authHandler.Require, authHandler.RequireContent, adminHandler.Need(admin.RightPractice)).Register(mux)
 	// The Arena (spec 32): live duels, played by an engine in this process.
 	engine := arena.NewEngine(d.Pool, practiceSvc, d.Location, d.Log).WithXP(xpSvc.Hook()).WithModeration(d.Moderation)
 	go engine.Run(ctx)
 	arenaHandler := arena.NewHandler(engine, authHandler.RequireContent)
 	arenaHandler.Register(mux)
-	arenaHandler.RegisterAdmin(mux, adminHandler.Require)
+	arenaHandler.RegisterAdmin(mux, adminHandler.Need(admin.RightArena))
 
 	var root http.Handler = mux
 	if d.AdminHost != "" {

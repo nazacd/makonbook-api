@@ -397,7 +397,7 @@ SELECT id, first_name, last_name FROM teachers WHERE id = ANY (@ids::int[]);
 -- Open data-quality issues for the admin panel (spec 13), in the admin's
 -- branches: students by their HolliHop offices or their groups' branches,
 -- teachers by the branches they teach in. People with no branch at all are
--- visible to super admins only.
+-- visible only to those who see every branch.
 -- name: OpenIssues :many
 SELECT i.id, i.person_kind, i.person_id, i.kind, i.detail, i.first_seen_at,
        coalesce(st.first_name, t.first_name, '')::text AS first_name,

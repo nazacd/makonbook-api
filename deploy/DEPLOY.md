@@ -241,25 +241,28 @@ and only the admin API is reachable on this host.
 ## Admin panel access
 
 Admins sign in with their **HolliHop login and password** (HolliHop checks
-them; MakonBook stores neither). Who may sign in is our own list — HolliHop
-has no roles. Super admins see every branch; branch admins only theirs.
+them; MakonBook stores neither). Who may sign in, and as what, is our own list:
+HolliHop has no roles. Each person has one **role** (spec 13.1): **ceo**,
+**it** (IT moderator), **manager**, **admin**, **methodist** or **examiner**.
+Only an admin is limited to branches.
 
 ```bash
 docker compose run --rm api admin find Nodira          # HolliHop staff → employee id
 docker compose run --rm api admin offices              # branch ids and names
-docker compose run --rm api admin grant employee 123 --super
-docker compose run --rm api admin grant employee 456 --offices NOVZA,MINOR
-docker compose run --rm api admin grant teacher 789 --offices CHILONZOR
+docker compose run --rm api admin grant employee 123 --role ceo
+docker compose run --rm api admin grant employee 124 --role it
+docker compose run --rm api admin grant employee 456 --role admin --offices NOVZA,MINOR
+docker compose run --rm api admin grant teacher 789 --role methodist
 docker compose run --rm api admin list
 docker compose run --rm api admin revoke employee 456  # their sessions end at once
 ```
 
-Once a super admin can sign in, they manage **branch admins** and **practice
-editors** in the panel (Admins → Add admin or editor; an editor needs no
-branch).
-**Super admins are managed only here, with these commands**: the panel can't
-make, change or remove a super admin (not even yourself). The commands refuse
-to remove or demote the last super admin.
+**The CEO and the IT moderator are made only here, with these commands**: the
+panel can't make, change or remove either (not even yourself). Once one of
+them can sign in, managers, admins, methodists and examiners are given in the
+panel (Admins → Give access); a manager can give admins, methodists and
+examiners. The commands refuse to remove or change the last CEO or IT
+moderator. Every change, here or in the panel, is in Admins → History.
 `grant` again with other options changes someone's access. A fired employee
 or teacher is refused at sign-in even while still on the list.
 
@@ -273,6 +276,23 @@ curl -s -c /tmp/mb -H 'X-MakonBook-Admin: 1' -H 'Content-Type: application/json'
   https://api.makonbook.uz/v1/admin/login; unset P; echo
 curl -s -b /tmp/mb https://api.makonbook.uz/v1/admin/me; rm -f /tmp/mb
 ```
+
+### Roles (migration 00070)
+
+`migrate up` gives everyone on the list a role: a **super admin becomes IT
+moderator** (and sees every branch), a **branch admin stays admin** with the
+same branches (one who was also an editor stays admin and no longer edits
+practice tests), and an **editor becomes methodist**. Nobody is CEO yet, and
+nobody signs out. Then make the CEO and check the list:
+
+```bash
+docker compose run --rm api admin find <name>
+docker compose run --rm api admin grant employee <id> --role ceo
+docker compose run --rm api admin list
+```
+
+Managers and examiners are new: give them in the panel. Migrating down deletes
+managers and examiners, and makes the CEO and IT moderators super admins again.
 
 ## Practice tests: loading reviewed tests
 
@@ -713,7 +733,7 @@ Teachers post their students' SAT score reports in the results group
 it is College Board's own file, finds the student in HolliHop and credits each
 subject to the teacher who taught it before the test; the admin panel's
 SAT results → Statistics shows the counts (Math 770 and Reading and Writing
-700 by default, set in SAT results → Results settings by a super admin). The bot answers every PDF in
+700 by default, set in SAT results → Settings by a manager, the CEO or the IT moderator). The bot answers every PDF in
 the group: who it counted it for (each subject and its teacher), or why it didn't; a counted one also
 gets a 🏆 reaction.
 

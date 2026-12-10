@@ -24,14 +24,14 @@ export function ShieldMark({ size = 32 }: { size?: number }) {
   );
 }
 
-/** The shield, the name and "Admin", as at the top of the sidebar. */
-export function Wordmark() {
+/** The shield, the name and which panel it is, as at the top of the sidebar. */
+export function Wordmark({ panel = 'Admin panel' }: { panel?: string }) {
   return (
     <span className="logo">
       <ShieldMark size={34} />
       <span className="logo-name">
         <b>SATMAKON</b>
-        <span>Admin panel</span>
+        <span>{panel}</span>
       </span>
     </span>
   );

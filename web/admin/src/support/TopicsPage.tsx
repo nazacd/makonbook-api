@@ -14,7 +14,7 @@ export function SupportTopicsPage() {
   const me = useMe().data;
   const topics = useSupportTopics();
   const [editing, setEditing] = useState<number | 'new' | null>(null);
-  const canEdit = !!me?.super;
+  const canEdit = !!me?.rights.includes('support_topics');
   const list = topics.data?.topics ?? [];
   return (
     <div className="stack">
@@ -32,7 +32,7 @@ export function SupportTopicsPage() {
           </button>
         )}
       </div>
-      {!canEdit && <Notice tone="info">The topics are every branch’s, so a super admin changes them.</Notice>}
+      {!canEdit && <Notice tone="info">The topics are every branch’s, so a manager or a methodist changes them.</Notice>}
       {editing === 'new' && <TopicForm onDone={() => setEditing(null)} position={(list.at(-1)?.position ?? 0) + 10} />}
       {topics.isPending ? (
         <Loading />

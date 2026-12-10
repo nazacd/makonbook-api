@@ -38,9 +38,10 @@ type Handler struct {
 
 func NewHandler(svc *Service) *Handler { return &Handler{svc: svc} }
 
-// RegisterAdmin adds the admin panel's routes: the statistics and the
-// results for every admin (their branches), the settings for super admins.
-func (h *Handler) RegisterAdmin(mux *http.ServeMux, require, super func(http.HandlerFunc) http.HandlerFunc) {
+// RegisterAdmin adds the admin panel's routes: require guards the
+// statistics and the results (by the reader's branches), settings the
+// settings (thresholds, merges, the bot's senders, portraits, Match again).
+func (h *Handler) RegisterAdmin(mux *http.ServeMux, require, settings func(http.HandlerFunc) http.HandlerFunc) {
 	// A request waits a little for HolliHop to be read, then answers
 	// hollihop_loading and the read goes on.
 	wait := func(next http.HandlerFunc) http.HandlerFunc {
@@ -49,7 +50,7 @@ func (h *Handler) RegisterAdmin(mux *http.ServeMux, require, super func(http.Han
 		}
 	}
 	admin := func(next http.HandlerFunc) http.HandlerFunc { return require(wait(next)) }
-	superAdmin := func(next http.HandlerFunc) http.HandlerFunc { return super(wait(next)) }
+	setting := func(next http.HandlerFunc) http.HandlerFunc { return settings(wait(next)) }
 	mux.HandleFunc("GET /v1/admin/sat/stats", admin(h.stats))
 	mux.HandleFunc("GET /v1/admin/sat/teachers/{id}", admin(h.teacher))
 	mux.HandleFunc("GET /v1/admin/sat/photos/{id}", admin(h.photo))
@@ -62,17 +63,17 @@ func (h *Handler) RegisterAdmin(mux *http.ServeMux, require, super func(http.Han
 	mux.HandleFunc("GET /v1/admin/sat/students", admin(h.findStudents))
 	mux.HandleFunc("GET /v1/admin/sat/teachers", admin(h.findTeachers))
 	mux.HandleFunc("GET /v1/admin/sat/settings", admin(h.settings))
-	mux.HandleFunc("PUT /v1/admin/sat/settings/thresholds", superAdmin(h.saveThresholds))
-	mux.HandleFunc("PUT /v1/admin/sat/merges/{id}", superAdmin(h.merge))
-	mux.HandleFunc("DELETE /v1/admin/sat/merges/{id}", superAdmin(h.unmerge))
-	mux.HandleFunc("PUT /v1/admin/sat/senders/{id}", superAdmin(h.setSender))
+	mux.HandleFunc("PUT /v1/admin/sat/settings/thresholds", setting(h.saveThresholds))
+	mux.HandleFunc("PUT /v1/admin/sat/merges/{id}", setting(h.merge))
+	mux.HandleFunc("DELETE /v1/admin/sat/merges/{id}", setting(h.unmerge))
+	mux.HandleFunc("PUT /v1/admin/sat/senders/{id}", setting(h.setSender))
 	// Match again reads HolliHop in the background, not in the request.
-	mux.HandleFunc("POST /v1/admin/sat/rematch", super(h.rematch))
-	mux.HandleFunc("GET /v1/admin/sat/rematch", super(h.rematchStatus))
+	mux.HandleFunc("POST /v1/admin/sat/rematch", settings(h.rematch))
+	mux.HandleFunc("GET /v1/admin/sat/rematch", settings(h.rematchStatus))
 	// Portraits don't need HolliHop.
-	mux.HandleFunc("GET /v1/admin/sat/portraits", super(h.portraits))
-	mux.HandleFunc("PUT /v1/admin/sat/portraits/{id}", super(h.setPortrait))
-	mux.HandleFunc("DELETE /v1/admin/sat/portraits/{id}", super(h.removePortrait))
+	mux.HandleFunc("GET /v1/admin/sat/portraits", settings(h.portraits))
+	mux.HandleFunc("PUT /v1/admin/sat/portraits/{id}", settings(h.setPortrait))
+	mux.HandleFunc("DELETE /v1/admin/sat/portraits/{id}", settings(h.removePortrait))
 }
 
 func (h *Handler) fail(w http.ResponseWriter, r *http.Request, what string, err error) {

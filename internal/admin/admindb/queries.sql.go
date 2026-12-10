@@ -52,26 +52,45 @@ func (q *Queries) DeleteAccess(ctx context.Context, arg DeleteAccessParams) (int
 	return result.RowsAffected(), nil
 }
 
-const deleteBranchAccess = `-- name: DeleteBranchAccess :execrows
-DELETE FROM admin_access WHERE member_type = $1 AND member_id = $2 AND NOT super
+const findTeachers = `-- name: FindTeachers :many
+SELECT id, (first_name || ' ' || last_name)::text AS name, fired
+FROM teachers
+WHERE (first_name || ' ' || last_name) ILIKE '%' || $1::text || '%'
+   OR (last_name || ' ' || first_name) ILIKE '%' || $1::text || '%'
+ORDER BY fired, last_name, first_name
+LIMIT 20
 `
 
-type DeleteBranchAccessParams struct {
-	MemberType string
-	MemberID   int32
+type FindTeachersRow struct {
+	ID    int32
+	Name  string
+	Fired bool
 }
 
-func (q *Queries) DeleteBranchAccess(ctx context.Context, arg DeleteBranchAccessParams) (int64, error) {
-	result, err := q.db.Exec(ctx, deleteBranchAccess, arg.MemberType, arg.MemberID)
+// Teachers by name, to give one access.
+func (q *Queries) FindTeachers(ctx context.Context, term string) ([]FindTeachersRow, error) {
+	rows, err := q.db.Query(ctx, findTeachers, term)
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
-	return result.RowsAffected(), nil
+	defer rows.Close()
+	var items []FindTeachersRow
+	for rows.Next() {
+		var i FindTeachersRow
+		if err := rows.Scan(&i.ID, &i.Name, &i.Fired); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const getAccess = `-- name: GetAccess :one
 
-SELECT member_type, member_id, name, super, office_ids, granted_at, last_login_at, editor FROM admin_access WHERE member_type = $1 AND member_id = $2
+SELECT member_type, member_id, name, office_ids, granted_at, last_login_at, role FROM admin_access WHERE member_type = $1 AND member_id = $2
 `
 
 type GetAccessParams struct {
@@ -87,11 +106,10 @@ func (q *Queries) GetAccess(ctx context.Context, arg GetAccessParams) (AdminAcce
 		&i.MemberType,
 		&i.MemberID,
 		&i.Name,
-		&i.Super,
 		&i.OfficeIds,
 		&i.GrantedAt,
 		&i.LastLoginAt,
-		&i.Editor,
+		&i.Role,
 	)
 	return i, err
 }
@@ -113,7 +131,8 @@ func (q *Queries) GetTeacher(ctx context.Context, id int32) (GetTeacherRow, erro
 }
 
 const listAccess = `-- name: ListAccess :many
-SELECT member_type, member_id, name, super, office_ids, granted_at, last_login_at, editor FROM admin_access ORDER BY super DESC, name, member_id
+SELECT member_type, member_id, name, office_ids, granted_at, last_login_at, role FROM admin_access
+ORDER BY array_position(ARRAY['ceo', 'it', 'manager', 'admin', 'methodist', 'examiner'], role), name, member_id
 `
 
 func (q *Queries) ListAccess(ctx context.Context) ([]AdminAccess, error) {
@@ -129,11 +148,10 @@ func (q *Queries) ListAccess(ctx context.Context) ([]AdminAccess, error) {
 			&i.MemberType,
 			&i.MemberID,
 			&i.Name,
-			&i.Super,
 			&i.OfficeIds,
 			&i.GrantedAt,
 			&i.LastLoginAt,
-			&i.Editor,
+			&i.Role,
 		); err != nil {
 			return nil, err
 		}
@@ -145,25 +163,88 @@ func (q *Queries) ListAccess(ctx context.Context) ([]AdminAccess, error) {
 	return items, nil
 }
 
-const lockSupers = `-- name: LockSupers :many
-SELECT member_type, member_id FROM admin_access WHERE super FOR UPDATE
+const listChanges = `-- name: ListChanges :many
+SELECT id, at, by_type, by_id, by_name, member_type, member_id, name, role_before, role_after, offices_before, offices_after FROM admin_access_changes ORDER BY at DESC, id DESC LIMIT $1
 `
 
-type LockSupersRow struct {
-	MemberType string
-	MemberID   int32
-}
-
-// Locks the super admins, so two changes can't both remove "the other" one.
-func (q *Queries) LockSupers(ctx context.Context) ([]LockSupersRow, error) {
-	rows, err := q.db.Query(ctx, lockSupers)
+func (q *Queries) ListChanges(ctx context.Context, lim int32) ([]AdminAccessChange, error) {
+	rows, err := q.db.Query(ctx, listChanges, lim)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []LockSupersRow
+	var items []AdminAccessChange
 	for rows.Next() {
-		var i LockSupersRow
+		var i AdminAccessChange
+		if err := rows.Scan(
+			&i.ID,
+			&i.At,
+			&i.ByType,
+			&i.ByID,
+			&i.ByName,
+			&i.MemberType,
+			&i.MemberID,
+			&i.Name,
+			&i.RoleBefore,
+			&i.RoleAfter,
+			&i.OfficesBefore,
+			&i.OfficesAfter,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const lockAccess = `-- name: LockAccess :one
+SELECT member_type, member_id, name, office_ids, granted_at, last_login_at, role FROM admin_access WHERE member_type = $1 AND member_id = $2 FOR UPDATE
+`
+
+type LockAccessParams struct {
+	MemberType string
+	MemberID   int32
+}
+
+// The row as it stands, held until the change commits.
+func (q *Queries) LockAccess(ctx context.Context, arg LockAccessParams) (AdminAccess, error) {
+	row := q.db.QueryRow(ctx, lockAccess, arg.MemberType, arg.MemberID)
+	var i AdminAccess
+	err := row.Scan(
+		&i.MemberType,
+		&i.MemberID,
+		&i.Name,
+		&i.OfficeIds,
+		&i.GrantedAt,
+		&i.LastLoginAt,
+		&i.Role,
+	)
+	return i, err
+}
+
+const lockTop = `-- name: LockTop :many
+SELECT member_type, member_id FROM admin_access WHERE role IN ('ceo', 'it') FOR UPDATE
+`
+
+type LockTopRow struct {
+	MemberType string
+	MemberID   int32
+}
+
+// Locks the CEOs and IT moderators, so two changes can't both remove "the
+// other" one.
+func (q *Queries) LockTop(ctx context.Context) ([]LockTopRow, error) {
+	rows, err := q.db.Query(ctx, lockTop)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []LockTopRow
+	for rows.Next() {
+		var i LockTopRow
 		if err := rows.Scan(&i.MemberType, &i.MemberID); err != nil {
 			return nil, err
 		}
@@ -204,6 +285,44 @@ func (q *Queries) Offices(ctx context.Context) ([]OfficesRow, error) {
 	return items, nil
 }
 
+const recordChange = `-- name: RecordChange :exec
+INSERT INTO admin_access_changes (at, by_type, by_id, by_name, member_type, member_id, name,
+                                  role_before, role_after, offices_before, offices_after)
+VALUES ($1, $2, $3, $4, $5, $6, $7,
+        $8, $9, $10::int[], $11::int[])
+`
+
+type RecordChangeParams struct {
+	At            pgtype.Timestamptz
+	ByType        string
+	ByID          int32
+	ByName        string
+	MemberType    string
+	MemberID      int32
+	Name          string
+	RoleBefore    pgtype.Text
+	RoleAfter     pgtype.Text
+	OfficesBefore []int32
+	OfficesAfter  []int32
+}
+
+func (q *Queries) RecordChange(ctx context.Context, arg RecordChangeParams) error {
+	_, err := q.db.Exec(ctx, recordChange,
+		arg.At,
+		arg.ByType,
+		arg.ByID,
+		arg.ByName,
+		arg.MemberType,
+		arg.MemberID,
+		arg.Name,
+		arg.RoleBefore,
+		arg.RoleAfter,
+		arg.OfficesBefore,
+		arg.OfficesAfter,
+	)
+	return err
+}
+
 const recordLogin = `-- name: RecordLogin :exec
 UPDATE admin_access SET name = $1, last_login_at = $2
 WHERE member_type = $3 AND member_id = $4
@@ -241,7 +360,7 @@ func (q *Queries) RevokeSession(ctx context.Context, arg RevokeSessionParams) er
 }
 
 const sessionAccess = `-- name: SessionAccess :one
-SELECT a.member_type, a.member_id, a.name, a.super, a.office_ids, a.granted_at, a.last_login_at, a.editor
+SELECT a.member_type, a.member_id, a.name, a.office_ids, a.granted_at, a.last_login_at, a.role
 FROM admin_sessions s
 JOIN admin_access a ON a.member_type = s.member_type AND a.member_id = s.member_id
 WHERE s.token_hash = $1 AND s.revoked_at IS NULL AND s.expires_at > $2
@@ -260,29 +379,28 @@ func (q *Queries) SessionAccess(ctx context.Context, arg SessionAccessParams) (A
 		&i.MemberType,
 		&i.MemberID,
 		&i.Name,
-		&i.Super,
 		&i.OfficeIds,
 		&i.GrantedAt,
 		&i.LastLoginAt,
-		&i.Editor,
+		&i.Role,
 	)
 	return i, err
 }
 
 const upsertAccess = `-- name: UpsertAccess :one
-INSERT INTO admin_access (member_type, member_id, name, super, office_ids)
+INSERT INTO admin_access (member_type, member_id, name, role, office_ids)
 VALUES ($1, $2, $3, $4, $5::int[])
 ON CONFLICT (member_type, member_id) DO UPDATE
-SET super = excluded.super, office_ids = excluded.office_ids,
+SET role = excluded.role, office_ids = excluded.office_ids,
     name = CASE WHEN excluded.name <> '' THEN excluded.name ELSE admin_access.name END
-RETURNING member_type, member_id, name, super, office_ids, granted_at, last_login_at, editor
+RETURNING member_type, member_id, name, office_ids, granted_at, last_login_at, role
 `
 
 type UpsertAccessParams struct {
 	MemberType string
 	MemberID   int32
 	Name       string
-	Super      bool
+	Role       string
 	OfficeIds  []int32
 }
 
@@ -291,7 +409,7 @@ func (q *Queries) UpsertAccess(ctx context.Context, arg UpsertAccessParams) (Adm
 		arg.MemberType,
 		arg.MemberID,
 		arg.Name,
-		arg.Super,
+		arg.Role,
 		arg.OfficeIds,
 	)
 	var i AdminAccess
@@ -299,53 +417,10 @@ func (q *Queries) UpsertAccess(ctx context.Context, arg UpsertAccessParams) (Adm
 		&i.MemberType,
 		&i.MemberID,
 		&i.Name,
-		&i.Super,
 		&i.OfficeIds,
 		&i.GrantedAt,
 		&i.LastLoginAt,
-		&i.Editor,
-	)
-	return i, err
-}
-
-const upsertBranchAccess = `-- name: UpsertBranchAccess :one
-INSERT INTO admin_access (member_type, member_id, name, super, office_ids, editor)
-VALUES ($1, $2, $3, false, $4::int[], $5)
-ON CONFLICT (member_type, member_id) DO UPDATE
-SET office_ids = excluded.office_ids, editor = excluded.editor,
-    name = CASE WHEN excluded.name <> '' THEN excluded.name ELSE admin_access.name END
-WHERE NOT admin_access.super
-RETURNING member_type, member_id, name, super, office_ids, granted_at, last_login_at, editor
-`
-
-type UpsertBranchAccessParams struct {
-	MemberType string
-	MemberID   int32
-	Name       string
-	OfficeIds  []int32
-	Editor     bool
-}
-
-// The panel's grant: only ever a branch admin and/or editor, and never over a
-// super admin (then no row comes back). Super admins are managed on the server.
-func (q *Queries) UpsertBranchAccess(ctx context.Context, arg UpsertBranchAccessParams) (AdminAccess, error) {
-	row := q.db.QueryRow(ctx, upsertBranchAccess,
-		arg.MemberType,
-		arg.MemberID,
-		arg.Name,
-		arg.OfficeIds,
-		arg.Editor,
-	)
-	var i AdminAccess
-	err := row.Scan(
-		&i.MemberType,
-		&i.MemberID,
-		&i.Name,
-		&i.Super,
-		&i.OfficeIds,
-		&i.GrantedAt,
-		&i.LastLoginAt,
-		&i.Editor,
+		&i.Role,
 	)
 	return i, err
 }

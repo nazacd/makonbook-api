@@ -42,24 +42,24 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/teacher/exam-appeals/{id}/keep", h.require(h.teacher(h.keep)))
 }
 
-// RegisterAdmin adds the admin panel's routes: require is the panel's
-// Require, requireEditor its RequireEditor (variants are practice content).
-func (h *Handler) RegisterAdmin(mux *http.ServeMux, require, requireEditor func(http.HandlerFunc) http.HandlerFunc) {
-	mux.HandleFunc("GET /v1/admin/exams", require(h.adminExams))
-	mux.HandleFunc("POST /v1/admin/exams", require(h.adminCreate))
-	mux.HandleFunc("GET /v1/admin/exams/options", require(h.adminOptions))
-	mux.HandleFunc("GET /v1/admin/exams/{id}", require(h.adminExam))
-	mux.HandleFunc("PUT /v1/admin/exams/{id}", require(h.adminUpdate))
-	mux.HandleFunc("DELETE /v1/admin/exams/{id}", require(h.adminDelete))
-	mux.HandleFunc("POST /v1/admin/exams/{id}/sessions", require(h.adminAddSession))
-	mux.HandleFunc("GET /v1/admin/exam-sessions/{id}", require(h.adminSession))
-	mux.HandleFunc("PUT /v1/admin/exam-sessions/{id}", require(h.adminUpdateSession))
-	mux.HandleFunc("DELETE /v1/admin/exam-sessions/{id}", require(h.adminDeleteSession))
-	mux.HandleFunc("POST /v1/admin/exam-sessions/{id}/seats", require(h.adminAddSeats))
-	mux.HandleFunc("PUT /v1/admin/exam-sessions/{id}/publication", require(h.adminPublish))
-	mux.HandleFunc("DELETE /v1/admin/exam-sessions/{id}/publication", require(h.adminCancelPublish))
-	mux.HandleFunc("GET /v1/admin/exam-variants", requireEditor(h.adminVariants))
-	mux.HandleFunc("PUT /v1/admin/exam-variants/{code}", requireEditor(h.adminSetVariant))
+// RegisterAdmin adds the admin panel's routes: exams guards the exams' (the
+// examiners'), practice the variants (practice content, spec 13.1).
+func (h *Handler) RegisterAdmin(mux *http.ServeMux, exams, practice func(http.HandlerFunc) http.HandlerFunc) {
+	mux.HandleFunc("GET /v1/admin/exams", exams(h.adminExams))
+	mux.HandleFunc("POST /v1/admin/exams", exams(h.adminCreate))
+	mux.HandleFunc("GET /v1/admin/exams/options", exams(h.adminOptions))
+	mux.HandleFunc("GET /v1/admin/exams/{id}", exams(h.adminExam))
+	mux.HandleFunc("PUT /v1/admin/exams/{id}", exams(h.adminUpdate))
+	mux.HandleFunc("DELETE /v1/admin/exams/{id}", exams(h.adminDelete))
+	mux.HandleFunc("POST /v1/admin/exams/{id}/sessions", exams(h.adminAddSession))
+	mux.HandleFunc("GET /v1/admin/exam-sessions/{id}", exams(h.adminSession))
+	mux.HandleFunc("PUT /v1/admin/exam-sessions/{id}", exams(h.adminUpdateSession))
+	mux.HandleFunc("DELETE /v1/admin/exam-sessions/{id}", exams(h.adminDeleteSession))
+	mux.HandleFunc("POST /v1/admin/exam-sessions/{id}/seats", exams(h.adminAddSeats))
+	mux.HandleFunc("PUT /v1/admin/exam-sessions/{id}/publication", exams(h.adminPublish))
+	mux.HandleFunc("DELETE /v1/admin/exam-sessions/{id}/publication", exams(h.adminCancelPublish))
+	mux.HandleFunc("GET /v1/admin/exam-variants", practice(h.adminVariants))
+	mux.HandleFunc("PUT /v1/admin/exam-variants/{code}", practice(h.adminSetVariant))
 }
 
 func (h *Handler) fail(w http.ResponseWriter, r *http.Request, what string, err error) {
