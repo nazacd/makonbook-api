@@ -2,7 +2,8 @@ package hollihop
 
 // Only the fields MakonBook uses are decoded; everything else HolliHop sends
 // (emails, birthdays, parents, notes…) is ignored on purpose (spec 16, data
-// minimisation).
+// minimisation). The cards' dates and where a student heard of the school
+// are for the school's statistics (spec 38), never shown per person.
 //
 // Dates come as "2006-01-02" and times as "15:04"; absent dates mean
 // "open-ended" and are decoded as "". Ids are int32 to match the database;
@@ -15,6 +16,7 @@ type Teacher struct {
 	LastName  string `json:"LastName"`
 	Mobile    string `json:"Mobile"`
 	Fired     bool   `json:"Fired"`
+	Created   string `json:"Created"` // when the card was made, "2006-01-02T15:04:05"
 }
 
 // EdUnit is one row of GetEdUnits: a group, or a one-to-one "group".
@@ -54,6 +56,12 @@ type Student struct {
 	Mobile              string   `json:"Mobile"`
 	StatusID            int32    `json:"StatusId"` // 0 when HolliHop sends none
 	OfficesAndCompanies []Office `json:"OfficesAndCompanies"`
+	// Created is when the card was made and Updated when its status,
+	// contacts or assignees last changed ("2006-01-02T15:04:05").
+	Created       string   `json:"Created"`
+	Updated       string   `json:"Updated"`
+	AdSource      string   `json:"AdSource"` // how they heard of the school, as typed
+	LearningTypes []string `json:"LearningTypes"`
 }
 
 type Office struct {
@@ -84,6 +92,7 @@ type EdUnitDays struct {
 type LessonDay struct {
 	Date            string  `json:"Date"`
 	Minutes         float64 `json:"Minutes"`
+	Pass            bool    `json:"Pass"` // the lesson was called off
 	ScheduleItemIDs []int32 `json:"ScheduleItemIds"`
 }
 

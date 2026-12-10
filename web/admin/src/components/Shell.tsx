@@ -18,6 +18,7 @@ import {
   Moon,
   PenLine,
   ReceiptText,
+  School,
   Send,
   ShieldCheck,
   SlidersHorizontal,
@@ -79,6 +80,14 @@ export function Shell() {
       <aside className="sidebar">
         <Wordmark />
         <nav className="nav" aria-label="Main">
+          {p.super && (
+            <>
+              <div className="nav-label">School</div>
+              <Item to="/school" icon={School}>
+                Overview
+              </Item>
+            </>
+          )}
           {branches && (
             <>
               <div className="nav-label">SAT results</div>

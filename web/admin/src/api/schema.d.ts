@@ -5900,6 +5900,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/admin/school": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The school's statistics (super admins)
+         * @description Spec 38. The school as HolliHop keeps it: who studies now, who came, stayed and left, the teachers and their
+         *     academic hours (90 minutes each), branch by branch, a year against the same days of the year before. HolliHop
+         *     is read in the background about once an hour (`as_of` says when); until the first read ends this answers 503
+         *     hollihop_loading with Retry-After. HolliHop keeps no history of statuses: the students who came are counted by
+         *     what they are now, and the day someone stopped is the end of their last group or the day their card last
+         *     changed, whichever came first.
+         */
+        get: operations["adminSchoolStats"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -10041,6 +10066,208 @@ export interface components {
              * @description When it last read a report
              */
             report_at: string | null;
+        };
+        /** @description Spec 38. Hours are academic hours (`hour_minutes`). With `office`, every figure is that branch's but `branches`, which has them all. `period` is the year so far (the whole of an earlier year) and `before` the same days of the year before. */
+        SchoolStats: {
+            /**
+             * Format: date-time
+             * @description When HolliHop was read
+             */
+            as_of: string;
+            /** Format: date */
+            today: string;
+            year: number;
+            /** @description The years HolliHop has students for */
+            years: number[];
+            /**
+             * Format: int32
+             * @description The branch shown; 0 for the whole school
+             */
+            office: number;
+            offices: components["schemas"]["SchoolOffice"][];
+            /** @description Minutes in an academic hour (90) */
+            hour_minutes: number;
+            now: components["schemas"]["SchoolNow"];
+            period: components["schemas"]["SchoolPeriod"];
+            before: components["schemas"]["SchoolPeriod"];
+            /** @description January to December; `this` is null for months still to come, `last` for months before HolliHop has anything */
+            months: {
+                month: number;
+                this: components["schemas"]["SchoolMonth"] | null;
+                last: components["schemas"]["SchoolMonth"] | null;
+            }[];
+            /** @description The students who came each month of the two years, by what they are now */
+            cohorts: {
+                /** @description 2026-03 */
+                month: string;
+                new: number;
+                studying: number;
+                finished: number;
+                paused: number;
+                left: number;
+                trial_left: number;
+            }[];
+            branches: components["schemas"]["SchoolBranch"][];
+            teachers: components["schemas"]["SchoolTeacher"][];
+            /** @description Students in groups now by course */
+            courses: components["schemas"]["SchoolCount"][];
+            learning_types: components["schemas"]["SchoolCount"][];
+            /** @description How the period's new students heard of the school, the most first: the named ones, then `other` (the rest together) and `none` (not given) */
+            sources: {
+                /** @description As typed in HolliHop */
+                name: string;
+                /** @enum {string} */
+                kind: "source" | "other" | "none";
+                new: number;
+                stayed: number;
+                trial_left: number;
+                /** @description New in the period a year before */
+                before: number;
+            }[];
+            /** @description The week's lessons now by weekday (Monday 0) and starting hour, with the students in them */
+            timetable: {
+                day: number;
+                hour: number;
+                lessons: number;
+                students: number;
+            }[];
+        };
+        SchoolOffice: {
+            /** Format: int32 */
+            id: number;
+            name: string;
+        };
+        /** @description The school today, and the same figures on this day a year ago */
+        SchoolNow: {
+            /** @description HolliHop's status Studying */
+            studying: number;
+            /** @description Postponed their studies */
+            paused: number;
+            /** @description In a group today */
+            in_groups: number;
+            /** @description Studying but in no group today (online */
+            not_in_group: number;
+            /** @description Groups with lessons and students now */
+            groups: number;
+            group_size: number;
+            /** @description Teaching a group now */
+            teachers: number;
+            /** @description Teachers not dismissed (the branch's working teachers with `office`) */
+            staff: number;
+            /** @description Students a working teacher has */
+            per_teacher: number;
+            /** @description On the timetable */
+            week_hours: number;
+            /** @description Held this month so far */
+            month_hours: number;
+            /** @description This month's held and to come */
+            month_planned: number;
+            last_month_hours: number;
+            year_ago: {
+                /** Format: date */
+                date: string;
+                in_groups: number;
+                groups: number;
+                teachers: number;
+                week_hours: number;
+                /** @description Held in that month up to that day */
+                month_hours: number;
+            };
+        };
+        SchoolPeriod: {
+            /** Format: date */
+            from: string;
+            /** Format: date */
+            to: string;
+            /** @description Students whose cards were made */
+            new: number;
+            /** @description Of them */
+            stayed: number;
+            /** @description Of them */
+            still_studying: number;
+            /** @description Of them */
+            trial_left: number;
+            /** @description Of those, never came to it (absent from every lesson); null until each one's days are read */
+            no_show: number | null;
+            /** @description Trial leavers whose days were read so far */
+            trials_checked: number;
+            /** @description Left before finishing */
+            left: number;
+            finished: number;
+            paused: number;
+            /** @description Months those who left had studied (median; 0 without any) */
+            left_months: number;
+            finished_months: number;
+            /** @description Held */
+            hours: number;
+            lessons: number;
+            /** @description Teachers' cards made (the whole school only) */
+            new_teachers: number;
+        };
+        SchoolMonth: {
+            new: number;
+            stayed: number;
+            trial_left: number;
+            left: number;
+            finished: number;
+            hours: number;
+            /** @description On the month's last day, or today */
+            in_groups: number;
+        };
+        SchoolBranch: {
+            /**
+             * Format: int32
+             * @description 0 for students whose branch HolliHop doesn't say
+             */
+            id: number;
+            name: string;
+            studying: number;
+            in_groups: number;
+            in_groups_year_ago: number;
+            groups: number;
+            teachers: number;
+            week_hours: number;
+            month_hours: number;
+            new: number;
+            new_before: number;
+            stayed: number;
+            trial_left: number;
+            left: number;
+            left_before: number;
+            hours: number;
+            hours_before: number;
+        };
+        SchoolTeacher: {
+            /**
+             * Format: int32
+             * @description HolliHop's teacher id
+             */
+            id: number;
+            name: string;
+            /** @description Where they teach now */
+            branches: string[];
+            /** @description Teaches a group now */
+            working: boolean;
+            fired: boolean;
+            /**
+             * Format: date
+             * @description When their card was made
+             */
+            since: string | null;
+            groups: number;
+            students: number;
+            week_hours: number;
+            month_hours: number;
+            last_month_hours: number;
+            /** @description In the period */
+            hours: number;
+            /** @description In the period a year before */
+            hours_before: number;
+        };
+        SchoolCount: {
+            /** @description Empty for the students studying in no group now */
+            name: string;
+            students: number;
         };
     };
     responses: {
@@ -21000,6 +21227,36 @@ export interface operations {
             };
             401: components["responses"]["Error"];
             403: components["responses"]["Error"];
+        };
+    };
+    adminSchoolStats: {
+        parameters: {
+            query?: {
+                /** @description The year (one of `years`); this one by default */
+                year?: number;
+                /** @description One branch (HolliHop's office id) */
+                office?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The statistics */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SchoolStats"];
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            422: components["responses"]["Error"];
+            503: components["responses"]["Error"];
         };
     };
 }

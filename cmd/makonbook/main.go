@@ -254,7 +254,7 @@ func serve(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 	}
 	if cfg.HolliHopBaseURL != "" && cfg.HolliHopAuthKey != "" {
 		hh := hollihop.New(cfg.HolliHopBaseURL, cfg.HolliHopAuthKey)
-		deps.HolliHop, deps.Results = hh, hh
+		deps.HolliHop, deps.Results, deps.School = hh, hh, hh
 	} else {
 		log.Warn("HOLLIHOP_BASE_URL/HOLLIHOP_AUTHKEY not set: admin sign-in is unavailable")
 	}
