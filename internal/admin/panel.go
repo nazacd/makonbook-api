@@ -11,6 +11,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/nazacd/makonbook-api/internal/admin/admindb"
 	"github.com/nazacd/makonbook-api/internal/attendance"
 	"github.com/nazacd/makonbook-api/internal/lessons"
 	"github.com/nazacd/makonbook-api/internal/parents"
@@ -41,9 +42,11 @@ type Panel struct {
 
 // Error codes of the panel's pages (see api/openapi.yaml).
 const (
-	CodeRoleProtected = "role_protected"
-	CodeSelf          = "own_access"
-	CodeFired         = "fired"
+	CodeRoleProtected   = "role_protected"
+	CodeSelf            = "own_access"
+	CodeFired           = "fired"
+	CodeUsernameTaken   = "username_taken"
+	CodeInvalidUsername = "invalid_username"
 )
 
 // maxReportDays bounds a report's date range.
@@ -66,6 +69,8 @@ func (h *Handler) registerPanel(mux *http.ServeMux) {
 	mux.HandleFunc("PUT /v1/admin/access/{member_type}/{member_id}", access(h.grant))
 	mux.HandleFunc("DELETE /v1/admin/access/{member_type}/{member_id}", access(h.revoke))
 	mux.HandleFunc("GET /v1/admin/staff", access(h.staff))
+	mux.HandleFunc("POST /v1/admin/accounts", access(h.createAccount))
+	mux.HandleFunc("POST /v1/admin/accounts/{id}/setup", access(h.newSetupLink))
 
 	h.registerPractice(mux)
 	h.registerParents(mux)
@@ -330,6 +335,11 @@ type Access struct {
 	// CanChange: the reader may change or remove them (not themselves, and
 	// only a role their own may give).
 	CanChange bool `json:"can_change"`
+	// A SATMAKON account's (member_type Account; spec 13.2): its username,
+	// whether its password is set, and until when its setup link works.
+	Username       *string    `json:"username,omitempty"`
+	PasswordSet    *bool      `json:"password_set,omitempty"`
+	SetupExpiresAt *time.Time `json:"setup_expires_at,omitempty"`
 }
 
 type accessResponse struct {
@@ -370,6 +380,15 @@ func (h *Handler) accessList(w http.ResponseWriter, r *http.Request) {
 		h.internal(w, r, "offices", err)
 		return
 	}
+	accounts, err := h.svc.Accounts(r.Context())
+	if err != nil {
+		h.internal(w, r, "accounts", err)
+		return
+	}
+	byID := make(map[int32]admindb.AdminAccount, len(accounts))
+	for _, a := range accounts {
+		byID[a.ID] = a
+	}
 	out := make([]Access, 0, len(list))
 	for _, a := range list {
 		e := Access{MemberType: a.MemberType, MemberID: a.MemberID, Name: a.Name, Role: Role(a.Role),
@@ -378,6 +397,14 @@ func (h *Handler) accessList(w http.ResponseWriter, r *http.Request) {
 		if a.LastLoginAt.Valid {
 			t := a.LastLoginAt.Time
 			e.LastLoginAt = &t
+		}
+		if acc, ok := byID[a.MemberID]; ok && a.MemberType == TypeAccount {
+			set := acc.PasswordHash.Valid
+			e.Username, e.PasswordSet = &acc.Username, &set
+			if acc.SetupExpiresAt.Valid {
+				t := acc.SetupExpiresAt.Time
+				e.SetupExpiresAt = &t
+			}
 		}
 		out = append(out, e)
 	}
@@ -438,7 +465,8 @@ type grantRequest struct {
 	OfficeIDs []int32 `json:"office_ids"`
 }
 
-// member reads {member_type}/{member_id}: "employee" or "teacher", and an id.
+// member reads {member_type}/{member_id}: "employee", "teacher" or
+// "account", and an id.
 func member(r *http.Request) (string, int32, bool) {
 	var typ string
 	switch r.PathValue("member_type") {
@@ -446,6 +474,8 @@ func member(r *http.Request) (string, int32, bool) {
 		typ = TypeEmployee
 	case "teacher":
 		typ = TypeTeacher
+	case "account":
+		typ = TypeAccount
 	}
 	id, err := strconv.ParseInt(r.PathValue("member_id"), 10, 32)
 	return typ, int32(id), typ != "" && err == nil && id > 0
@@ -455,7 +485,7 @@ func (h *Handler) grant(w http.ResponseWriter, r *http.Request) {
 	p, _ := PrincipalFrom(r.Context())
 	typ, id, ok := member(r)
 	if !ok {
-		httpx.WriteError(w, r, http.StatusNotFound, httpx.CodeNotFound, "use /v1/admin/access/employee/{id} or /teacher/{id}")
+		httpx.WriteError(w, r, http.StatusNotFound, httpx.CodeNotFound, "use /v1/admin/access/employee/{id}, /teacher/{id} or /account/{id}")
 		return
 	}
 	var req grantRequest
@@ -473,7 +503,7 @@ func (h *Handler) revoke(w http.ResponseWriter, r *http.Request) {
 	p, _ := PrincipalFrom(r.Context())
 	typ, id, ok := member(r)
 	if !ok {
-		httpx.WriteError(w, r, http.StatusNotFound, httpx.CodeNotFound, "use /v1/admin/access/employee/{id} or /teacher/{id}")
+		httpx.WriteError(w, r, http.StatusNotFound, httpx.CodeNotFound, "use /v1/admin/access/employee/{id}, /teacher/{id} or /account/{id}")
 		return
 	}
 	if err := h.svc.RevokeAs(r.Context(), p, typ, id); err != nil {
@@ -495,11 +525,70 @@ func (h *Handler) accessError(w http.ResponseWriter, r *http.Request, err error)
 		httpx.WriteError(w, r, http.StatusForbidden, CodeSelf, err.Error())
 	case errors.Is(err, ErrInvalid), errors.Is(err, ErrUnknownOffice), errors.Is(err, ErrUnknownRole):
 		httpx.WriteError(w, r, http.StatusBadRequest, httpx.CodeBadRequest, err.Error())
+	case errors.Is(err, ErrUsernameFormat):
+		httpx.WriteError(w, r, http.StatusUnprocessableEntity, CodeInvalidUsername, err.Error())
+	case errors.Is(err, ErrAccountName):
+		httpx.WriteError(w, r, http.StatusBadRequest, httpx.CodeBadRequest, err.Error())
+	case errors.Is(err, ErrUsernameTaken):
+		httpx.WriteError(w, r, http.StatusConflict, CodeUsernameTaken, err.Error())
 	case errors.Is(err, ErrUnavailable):
 		httpx.WriteError(w, r, http.StatusServiceUnavailable, httpx.CodeUnavailable, ErrUnavailable.Error())
 	default:
 		h.internal(w, r, "access", err)
 	}
+}
+
+// accountRequest makes a SATMAKON account: who, and the role to give.
+type accountRequest struct {
+	Username  string  `json:"username"`
+	Name      string  `json:"name"`
+	Role      Role    `json:"role"`
+	OfficeIDs []int32 `json:"office_ids"`
+}
+
+// SetupLinkResponse is a one-time setup link's token; the panel makes the
+// link from it (/setup#<token>) and shows it once.
+type SetupLinkResponse struct {
+	MemberID  int32     `json:"member_id"`
+	Username  string    `json:"username"`
+	Name      string    `json:"name"`
+	Token     string    `json:"token"`
+	ExpiresAt time.Time `json:"expires_at"`
+}
+
+func setupLinkResponse(l SetupLink) SetupLinkResponse {
+	return SetupLinkResponse{MemberID: l.Account.ID, Username: l.Account.Username, Name: l.Account.Name, Token: l.Token, ExpiresAt: l.ExpiresAt}
+}
+
+// createAccount makes a SATMAKON account with a role the reader may give.
+func (h *Handler) createAccount(w http.ResponseWriter, r *http.Request) {
+	p, _ := PrincipalFrom(r.Context())
+	var req accountRequest
+	if !httpx.DecodeJSON(w, r, &req) {
+		return
+	}
+	link, err := h.svc.CreateAccount(r.Context(), &p, req.Username, req.Name, req.Role, req.OfficeIDs)
+	if err != nil {
+		h.accessError(w, r, err)
+		return
+	}
+	httpx.WriteJSON(w, r, http.StatusCreated, setupLinkResponse(link))
+}
+
+// newSetupLink replaces an account's setup link (a forgotten password).
+func (h *Handler) newSetupLink(w http.ResponseWriter, r *http.Request) {
+	p, _ := PrincipalFrom(r.Context())
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 32)
+	if err != nil || id <= 0 {
+		httpx.WriteError(w, r, http.StatusNotFound, httpx.CodeNotFound, "no such account")
+		return
+	}
+	link, err := h.svc.NewSetupLink(r.Context(), &p, int32(id))
+	if err != nil {
+		h.accessError(w, r, err)
+		return
+	}
+	httpx.WriteJSON(w, r, http.StatusOK, setupLinkResponse(link))
 }
 
 // StaffMember is someone found by name to give access to: a HolliHop

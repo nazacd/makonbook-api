@@ -20,6 +20,8 @@ func TestRunRejectsBadUsageBeforeLoadingConfig(t *testing.T) {
 		{"admin", "grant", "employee", "1", "--super"}, {"admin", "grant", "employee", "1", "--offices", "NOVZA"},
 		{"admin", "grant", "employee", "1", "--role", "boss"}, {"admin", "grant", "employee", "1", "--role", "admin"},
 		{"admin", "grant", "employee", "1", "--role", "it", "--offices", "NOVZA"}, {"admin", "grant", "student", "1", "--role", "it"},
+		{"admin", "account", "create", "madina.k", "--role", "ceo"}, {"admin", "account", "create", "madina.k", "Madina K", "--role", "admin"},
+		{"admin", "account", "create", "madina.k", " ", "--role", "ceo"}, {"admin", "account", "link"}, {"admin", "account", "delete", "madina.k"},
 	} {
 		if err := run(t.Context(), args, noEnv, io.Discard, io.Discard); !errors.Is(err, errUsage) {
 			t.Errorf("run(%q) = %v, want errUsage", args, err)
@@ -77,7 +79,10 @@ func TestValidAdminArgs(t *testing.T) {
 		{"admin", "grant", "employee", "1", "--role", "ceo"}, {"admin", "grant", "teacher", "10", "--role", "it"},
 		{"admin", "grant", "employee", "1", "--role", "manager"}, {"admin", "grant", "employee", "1", "--role", "methodist"},
 		{"admin", "grant", "employee", "1", "--role", "examiner"}, {"admin", "grant", "employee", "1", "--role", "admin", "--offices", "NOVZA,3"},
-		{"admin", "revoke", "teacher", "10"}, {"admin", "list"},
+		{"admin", "revoke", "teacher", "10"}, {"admin", "list"}, {"admin", "revoke", "account", "3"},
+		{"admin", "account", "create", "madina.k", "Madina Karimova", "--role", "ceo"},
+		{"admin", "account", "create", "madina.k", "Madina Karimova", "--role", "admin", "--offices", "NOVZA"},
+		{"admin", "account", "link", "madina.k"}, {"admin", "grant", "account", "3", "--role", "examiner"},
 	} {
 		if !validAdminArgs(args) {
 			t.Errorf("validAdminArgs(%q) = false", args)

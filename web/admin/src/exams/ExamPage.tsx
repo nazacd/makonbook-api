@@ -1,15 +1,18 @@
 import { ClipboardCheck } from 'lucide-react';
-import { useMemo, useState, type FormEvent } from 'react';
-import { Link, useNavigate, useParams } from 'react-router';
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
 
-import { useAddExamSession, useDeleteExam, useExam, useExamOptions, useSaveExam, type Exam, type ExamOptions } from '../api/hooks';
+import { useAddExamSession, useDeleteExam, useExam, useExamOptions, useMe, useSaveExam, type Exam, type ExamOptions } from '../api/hooks';
 import { Empty, ErrorNotice, Loading, Notice, PageIcon } from '../components/ui';
 import { dateTime, schoolToday } from '../lib/dates';
+import { can } from '../lib/nav';
 import { useNow } from '../lib/now';
-import { fromLocal, KIND, SittingChip, SUBJECT, toLocal, years } from './common';
+import { fromLocal, KIND, SittingChip, stageOf, SUBJECT, toLocal, years } from './common';
+import { Track } from './ExamsPage';
 
 // An exam (spec 35.2): its groups, each in its subject, and its sittings:
-// the main one of each subject, then retakes.
+// the main one of each subject, then retakes. A new exam goes on to its
+// first sitting; "?add=math" opens the form for a subject's sitting.
 
 type Subject = 'english' | 'math';
 
@@ -21,7 +24,7 @@ export function ExamPage() {
   if ((!isNew && exam.isPending) || options.isPending) return <Loading />;
   if (!isNew && exam.isError) return <ErrorNotice error={exam.error} />;
   if (options.isError) return <ErrorNotice error={options.error} title="Couldn’t load the groups" />;
-  return <ExamEditor key={`${id}:${exam.dataUpdatedAt}`} exam={isNew ? undefined : exam.data} options={options.data} />;
+  return <ExamEditor key={id} exam={isNew ? undefined : exam.data} options={options.data} />;
 }
 
 function ExamEditor({ exam, options }: { exam?: Exam; options: ExamOptions }) {
@@ -64,7 +67,9 @@ function ExamEditor({ exam, options }: { exam?: Exam; options: ExamOptions }) {
       {
         onSuccess: (x) => {
           setSaved(true);
-          if (!exam) void navigate(`/exams/${x.id}`, { replace: true });
+          // A new exam goes straight on to its first subject's sitting.
+          const first = x.groups.find((g) => g.subject === 'english')?.subject ?? x.groups[0]?.subject;
+          if (!exam) void navigate(`/exams/${x.id}${first ? `?add=${first}` : ''}`, { replace: true });
         },
       },
     );
@@ -201,9 +206,20 @@ function ExamEditor({ exam, options }: { exam?: Exam; options: ExamOptions }) {
 
 function Sittings({ exam, options, now }: { exam: Exam; options: ExamOptions; now: number }) {
   const subjects = (['english', 'math'] as const).filter((s) => exam.groups.some((g) => g.subject === s));
-  const [adding, setAdding] = useState<{ subject: Subject; retake: boolean } | null>(null);
+  const [params, setParams] = useSearchParams();
+  const asked = params.get('add');
+  const [adding, setAdding] = useState<{ subject: Subject; retake: boolean } | null>(() =>
+    exam.editable && (asked === 'english' || asked === 'math') && subjects.includes(asked) ? { subject: asked, retake: exam.sessions.some((s) => s.subject === asked && !s.retake) } : null,
+  );
+  const panel = useRef<HTMLDivElement>(null);
+  // Opened from a link: the form is where the eye goes, and the address forgets it.
+  useEffect(() => {
+    if (!asked) return;
+    setParams({}, { replace: true });
+    panel.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }, [asked, setParams]);
   return (
-    <div className="panel">
+    <div className="panel" ref={panel}>
       <h2>Sittings</h2>
       {subjects.length === 0 && <p className="small muted">Choose the groups first.</p>}
       {subjects.map((sub) => {
@@ -245,7 +261,10 @@ function Sittings({ exam, options, now }: { exam: Exam; options: ExamOptions; no
                         </td>
                         <td className="num">{s.counts.seats}</td>
                         <td>
-                          <SittingChip s={s} now={now} />
+                          <div className="stack" style={{ gap: 6 }}>
+                            <Track stage={stageOf(s, now)} />
+                            <SittingChip s={s} now={now} />
+                          </div>
                         </td>
                       </tr>
                     ))}
@@ -272,6 +291,7 @@ function Sittings({ exam, options, now }: { exam: Exam; options: ExamOptions; no
 
 function AddSitting({ exam, options, subject, retake, onDone }: { exam: Exam; options: ExamOptions; subject: Subject; retake: boolean; onDone: () => void }) {
   const add = useAddExamSession(exam.id);
+  const me = useMe().data;
   const navigate = useNavigate();
   const free = options.variants.filter((v) => v.used_by === null && v[subject].questions > 0);
   const ready = (v: (typeof free)[number]) => v[subject].approved === v[subject].questions;
@@ -331,13 +351,16 @@ function AddSitting({ exam, options, subject, retake, onDone }: { exam: Exam; op
           </select>
         </div>
       </div>
-      {free.length === 0 && (
-        <Notice tone="warning">
-          No variant is free for {SUBJECT[subject]}. Open a new test in <Link to="/practice">Practice tests</Link> and choose “Use as an exam variant”.
-        </Notice>
-      )}
+      {free.length === 0 &&
+        (me && can(me, 'practice') ? (
+          <Notice tone="warning">
+            No variant is free for {SUBJECT[subject]}. Open a new test in <Link to="/practice">Practice tests</Link> and choose “Use as an exam variant”.
+          </Notice>
+        ) : (
+          <Notice tone="warning">No variant is free for {SUBJECT[subject]}. Ask a methodist to keep a new practice test for exams: it then shows here.</Notice>
+        ))}
       <p className="small muted" style={{ margin: 0 }}>
-        The teacher in the room checks every paper of the sitting; the groups’ teachers check their own groups’ papers.
+        The teacher in the room is a name on the sitting for the students; teachers don’t see the papers. You type them in here once the sitting is over.
       </p>
       {add.isError && <ErrorNotice error={add.error} title="Not added" />}
       <div className="toolbar">

@@ -50,7 +50,8 @@ type Person struct {
 	Name string `json:"name"`
 }
 
-// Counts is a sitting's papers by status; entered: pending ones already typed.
+// Counts is a sitting's papers by status; entered: pending ones already
+// typed; appeals: the re-checks waiting for an answer.
 type Counts struct {
 	Seats    int `json:"seats"`
 	Pending  int `json:"pending"`
@@ -59,6 +60,7 @@ type Counts struct {
 	Absent   int `json:"absent"`
 	Late     int `json:"late"`
 	Annulled int `json:"annulled"`
+	Appeals  int `json:"appeals"`
 }
 
 // Session is a sitting.
@@ -121,7 +123,7 @@ func baseOf(r examsdb.ExamSessionsRow) examsdb.ExamSession {
 
 func countsOf(r examsdb.ExamSessionsRow) Counts {
 	return Counts{Seats: int(r.Seats), Pending: int(r.Pending), Entered: int(r.Entered), Checked: int(r.Checked),
-		Absent: int(r.Absent), Late: int(r.Late), Annulled: int(r.Annulled)}
+		Absent: int(r.Absent), Late: int(r.Late), Annulled: int(r.Annulled), Appeals: int(r.Appeals)}
 }
 
 // exams builds the Exams of these rows, for an admin with sc.
@@ -463,6 +465,7 @@ type Seat struct {
 		Name string `json:"name"`
 	} `json:"group"`
 	Answers   map[string]string `json:"answers"`
+	Marks     []string          `json:"marks"` // right, wrong or skipped per question, once the sitting is over
 	Status    string            `json:"status"`
 	Reason    string            `json:"reason"`
 	Entered   bool              `json:"entered"`
@@ -471,10 +474,11 @@ type Seat struct {
 	EnteredAt *time.Time        `json:"entered_at"`
 	CheckedBy *string           `json:"checked_by"`
 	CheckedAt *time.Time        `json:"checked_at"`
+	Appeal    *SeatAppeal       `json:"appeal"` // the student's re-check, if they asked
 }
 
 func seatFrom(r examsdb.SessionSeatsRow, subject string) Seat {
-	out := Seat{ID: r.ID, Answers: answersOf(r.Answers), Status: r.Status, Reason: r.Reason, Entered: r.EnteredAt.Valid,
+	out := Seat{ID: r.ID, Answers: answersOf(r.Answers), Marks: []string{}, Status: r.Status, Reason: r.Reason, Entered: r.EnteredAt.Valid,
 		EnteredBy: textPtr(r.EnteredBy), EnteredAt: timePtr(r.EnteredAt), CheckedBy: textPtr(r.CheckedBy), CheckedAt: timePtr(r.CheckedAt)}
 	out.Student.ClientID, out.Student.FirstName, out.Student.LastName = r.StudentClientID, r.FirstName, r.LastName
 	out.Group.ID, out.Group.Name = r.GroupID, r.GroupName
@@ -484,12 +488,15 @@ func seatFrom(r examsdb.SessionSeatsRow, subject string) Seat {
 	return out
 }
 
-// SessionDetail is a sitting with its papers, for the admins.
+// SessionDetail is a sitting with its papers: the answer sheet (spec 35.3).
 type SessionDetail struct {
 	Session
 	Exam       ExamRef     `json:"exam"`
 	Questions  int         `json:"questions"`
+	Open       bool        `json:"open"` // the sheet takes answers: over and not published
+	Key        []KeyItem   `json:"key"`  // once the sitting is over
 	Seats      []Seat      `json:"seats"`
+	Changes    []Change    `json:"changes"`    // the journal, newest first
 	Candidates []Candidate `json:"candidates"` // a retake: who may be added, absent and late first
 }
 
@@ -543,25 +550,59 @@ func (s *Service) detail(ctx context.Context, q *examsdb.Queries, row examsdb.Ge
 		return SessionDetail{}, err
 	}
 	out := SessionDetail{Exam: ExamRef{ID: uuidString(row.ExamID), Kind: row.Kind, AcademicYear: row.AcademicYear, Title: row.ExamTitle},
-		Seats: []Seat{}, Candidates: []Candidate{}}
+		Key: []KeyItem{}, Seats: []Seat{}, Changes: []Change{}, Candidates: []Candidate{}}
+	now := s.now()
 	for _, r := range list {
 		if r.ID == row.ID {
-			out.Session = sessionFrom(baseOf(r), r.TestCode, r.TeacherName, countsOf(r), s.now())
+			out.Session = sessionFrom(baseOf(r), r.TestCode, r.TeacherName, countsOf(r), now)
 		}
 	}
-	qs, err := q.SubjectQuestions(ctx, examsdb.SubjectQuestionsParams{TestID: row.TestID, Subject: row.Subject})
-	if err != nil {
-		return out, err
+	over := !now.Before(out.EndsAt)
+	out.Open = over && out.PublishedAt == nil
+	// The key shows once the sitting is over.
+	var p paper
+	if over {
+		if p, _, err = s.paperOf(ctx, q, row.TestID, row.Subject); err != nil {
+			return out, err
+		}
+		out.Key, out.Questions = p.key(), len(p)
+	} else {
+		qs, err := q.SubjectQuestions(ctx, examsdb.SubjectQuestionsParams{TestID: row.TestID, Subject: row.Subject})
+		if err != nil {
+			return out, err
+		}
+		out.Questions = len(qs)
 	}
-	out.Questions = len(qs)
 	seats, err := q.SessionSeats(ctx, row.ID)
 	if err != nil {
 		return out, err
 	}
+	appeals, err := q.SessionAppeals(ctx, row.ID)
+	if err != nil {
+		return out, err
+	}
+	bySeat := map[int64]*SeatAppeal{}
+	for _, a := range appeals {
+		bySeat[a.SeatID] = &SeatAppeal{ID: a.ID, Reason: a.Reason, Status: a.Status, Response: a.Response, ResolvedBy: textPtr(a.ResolvedBy),
+			CreatedAt: a.CreatedAt.Time.UTC(), ResolvedAt: timePtr(a.ResolvedAt)}
+	}
 	seated := map[int32]bool{}
 	for _, r := range seats {
-		out.Seats = append(out.Seats, seatFrom(r, row.Subject))
+		st := seatFrom(r, row.Subject)
+		if p != nil {
+			st.Marks, _ = p.marks(st.Answers)
+		}
+		st.Appeal = bySeat[r.ID]
+		out.Seats = append(out.Seats, st)
 		seated[r.StudentClientID] = true
+	}
+	changes, err := q.SessionChanges(ctx, row.ID)
+	if err != nil {
+		return out, err
+	}
+	for _, c := range changes {
+		out.Changes = append(out.Changes, Change{SeatID: c.SeatID, Field: c.Field, Old: c.OldValue, New: c.NewValue, Reason: c.Reason,
+			By: c.ChangedBy, At: c.ChangedAt.Time.UTC()})
 	}
 	if !row.Retake || row.PublishedAt.Valid {
 		return out, nil

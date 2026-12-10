@@ -68,3 +68,39 @@ LIMIT 20;
 
 -- name: Offices :many
 SELECT id, name FROM offices WHERE id > 0 ORDER BY name; -- not the demo's (internal/demo)
+
+-- SATMAKON's own accounts (spec 13.2).
+-- name: CreateAccount :one
+INSERT INTO admin_accounts (username, name, setup_hash, setup_expires_at, created_at)
+VALUES (@username, @name, @setup_hash, @setup_expires_at, @created_at)
+RETURNING *;
+
+-- name: GetAccount :one
+SELECT * FROM admin_accounts WHERE id = @id;
+
+-- name: AccountByUsername :one
+SELECT * FROM admin_accounts WHERE username = @username;
+
+-- name: AccountBySetup :one
+SELECT * FROM admin_accounts WHERE setup_hash = @setup_hash FOR UPDATE;
+
+-- name: ListAccounts :many
+SELECT * FROM admin_accounts ORDER BY id;
+
+-- name: SetSetup :one
+UPDATE admin_accounts SET setup_hash = @setup_hash, setup_expires_at = @setup_expires_at
+WHERE id = @id
+RETURNING *;
+
+-- name: SetPassword :exec
+UPDATE admin_accounts
+SET password_hash = @password_hash, password_set_at = @at, setup_hash = NULL, setup_expires_at = NULL
+WHERE id = @id;
+
+-- name: DeleteAccount :exec
+DELETE FROM admin_accounts WHERE id = @id;
+
+-- Ends every session of someone (a new password ends the old ones).
+-- name: EndSessions :exec
+UPDATE admin_sessions SET revoked_at = @at
+WHERE member_type = @member_type AND member_id = @member_id AND revoked_at IS NULL;

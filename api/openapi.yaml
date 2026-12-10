@@ -3102,191 +3102,6 @@ paths:
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
         "422": { $ref: "#/components/responses/Error" }
-  /v1/teacher/exam-sessions:
-    get:
-      summary: The exam sittings with papers the teacher checks
-      description: |
-        Spec 35.3. A sitting shows when the teacher keeps its room or a
-        paper is of a group they teach (or taught). Newest first.
-      operationId: teacherExamSessions
-      tags: [exams]
-      security: [{ bearer: [] }]
-      responses:
-        "200":
-          description: The sittings
-          content:
-            application/json:
-              schema:
-                type: object
-                required: [sessions]
-                properties:
-                  sessions: { type: array, items: { $ref: "#/components/schemas/TeacherExamSession" } }
-        "401": { $ref: "#/components/responses/Error" }
-        "403": { $ref: "#/components/responses/Error" }
-  /v1/teacher/exam-sessions/{id}:
-    get:
-      summary: A sitting's answer sheet
-      description: |
-        The teacher's papers (every paper for the room's teacher), the key
-        and each paper's marks once the sitting is over, and the journal.
-      operationId: teacherExamSheet
-      tags: [exams]
-      security: [{ bearer: [] }]
-      parameters:
-        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
-      responses:
-        "200":
-          description: The sheet
-          content: { application/json: { schema: { $ref: "#/components/schemas/ExamSheet" } } }
-        "401": { $ref: "#/components/responses/Error" }
-        "403": { $ref: "#/components/responses/Error" }
-        "404": { $ref: "#/components/responses/Error" }
-  /v1/teacher/exam-sessions/{id}/seats:
-    put:
-      summary: Save typed papers
-      description: |
-        Each paper's answers (by question number) and status. Opens when the
-        sitting is over (409 `exam_not_over`) and closes at publication (409
-        `exam_published`: correct a paper instead). A changed answer of a
-        paper typed before, and every status change, go to the journal;
-        `annulled` needs a reason (422 `invalid_exam`); a blank paper marked
-        checked counts as typed. 403 for a paper that isn't the teacher's.
-      operationId: saveExamSheet
-      tags: [exams]
-      security: [{ bearer: [] }]
-      parameters:
-        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [seats]
-              properties:
-                seats:
-                  type: array
-                  items:
-                    type: object
-                    required: [id, answers, status]
-                    properties:
-                      id: { type: integer, format: int64 }
-                      answers: { type: object, additionalProperties: { type: string }, description: "{\"1\": \"B\", \"23\": \"3/4\"}" }
-                      status: { $ref: "#/components/schemas/ExamSeatStatus" }
-                      reason: { type: string, maxLength: 300 }
-      responses:
-        "200":
-          description: The sheet as it is now
-          content: { application/json: { schema: { $ref: "#/components/schemas/ExamSheet" } } }
-        "401": { $ref: "#/components/responses/Error" }
-        "403": { $ref: "#/components/responses/Error" }
-        "404": { $ref: "#/components/responses/Error" }
-        "409": { $ref: "#/components/responses/Error" }
-        "422": { $ref: "#/components/responses/Error" }
-  /v1/teacher/exam-sessions/{id}/checked:
-    post:
-      summary: Mark the teacher's typed, pending papers checked
-      operationId: checkExamPapers
-      tags: [exams]
-      security: [{ bearer: [] }]
-      parameters:
-        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
-      responses:
-        "200":
-          description: The sheet as it is now
-          content: { application/json: { schema: { $ref: "#/components/schemas/ExamSheet" } } }
-        "401": { $ref: "#/components/responses/Error" }
-        "403": { $ref: "#/components/responses/Error" }
-        "404": { $ref: "#/components/responses/Error" }
-        "409": { $ref: "#/components/responses/Error" }
-  /v1/teacher/exam-seats/{id}/correction:
-    post:
-      summary: Correct a published paper
-      description: |
-        Spec 35.4. With a reason (journalled); the term grade follows (a paper
-        no longer checked takes it back, unless another published paper of
-        the student in the exam's subject gives it); the student is told; an
-        open re-check of the paper is answered with the reason, accepted.
-        409 `exam_not_published` before publication; 422 `invalid_exam` with
-        no reason or nothing changed.
-      operationId: correctExamPaper
-      tags: [exams]
-      security: [{ bearer: [] }]
-      parameters:
-        - { name: id, in: path, required: true, schema: { type: integer, format: int64 } }
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [answers, status, reason]
-              properties:
-                answers: { type: object, additionalProperties: { type: string } }
-                status: { type: string, enum: [checked, absent, late, annulled] }
-                reason: { type: string, maxLength: 300 }
-      responses:
-        "200":
-          description: The sitting's sheet as it is now
-          content: { application/json: { schema: { $ref: "#/components/schemas/ExamSheet" } } }
-        "401": { $ref: "#/components/responses/Error" }
-        "403": { $ref: "#/components/responses/Error" }
-        "404": { $ref: "#/components/responses/Error" }
-        "409": { $ref: "#/components/responses/Error" }
-        "422": { $ref: "#/components/responses/Error" }
-  /v1/teacher/exam-appeals:
-    get:
-      summary: Re-checks of the teacher's papers, open first
-      operationId: teacherExamAppeals
-      tags: [exams]
-      security: [{ bearer: [] }]
-      responses:
-        "200":
-          description: The re-checks
-          content:
-            application/json:
-              schema:
-                type: object
-                required: [appeals]
-                properties:
-                  appeals: { type: array, items: { $ref: "#/components/schemas/TeacherExamAppeal" } }
-        "401": { $ref: "#/components/responses/Error" }
-        "403": { $ref: "#/components/responses/Error" }
-  /v1/teacher/exam-appeals/{id}/keep:
-    post:
-      summary: Answer a re-check, keeping the result
-      description: |
-        The student reads the answer. A re-check that changes the result is
-        answered by correcting the paper. 409 `appeal_answered` when answered.
-      operationId: keepExamResult
-      tags: [exams]
-      security: [{ bearer: [] }]
-      parameters:
-        - { name: id, in: path, required: true, schema: { type: integer, format: int64 } }
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [response]
-              properties:
-                response: { type: string, maxLength: 1000 }
-      responses:
-        "200":
-          description: The re-checks as they are now
-          content:
-            application/json:
-              schema:
-                type: object
-                required: [appeals]
-                properties:
-                  appeals: { type: array, items: { $ref: "#/components/schemas/TeacherExamAppeal" } }
-        "401": { $ref: "#/components/responses/Error" }
-        "403": { $ref: "#/components/responses/Error" }
-        "404": { $ref: "#/components/responses/Error" }
-        "409": { $ref: "#/components/responses/Error" }
-        "422": { $ref: "#/components/responses/Error" }
   /v1/teacher/support:
     get:
       summary: The support teacher's planner
@@ -5492,7 +5307,10 @@ paths:
         "422": { $ref: "#/components/responses/Error" }
   /v1/admin/exam-sessions/{id}:
     get:
-      summary: A sitting with its papers
+      summary: A sitting with its papers, the answer sheet
+      description: |
+        Every paper with its answers, its marks against the key and its
+        re-check; the key (empty until the sitting is over); the journal.
       operationId: adminExamSession
       tags: [admin]
       security: [{ adminCookie: [] }]
@@ -5619,6 +5437,152 @@ paths:
         "403": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
         "409": { $ref: "#/components/responses/Error" }
+  /v1/admin/exam-sessions/{id}/papers:
+    put:
+      summary: Save typed papers
+      description: |
+        Spec 35.3 (D59): the examiners type every paper of a sitting. Each
+        paper's answers (by question number) and status. Opens when the
+        sitting is over (409 `exam_not_over`) and closes at publication (409
+        `exam_published`: correct a paper instead). A changed answer of a
+        paper typed before, and every status change, go to the journal under
+        the admin's name; `annulled` needs a reason (422 `invalid_exam`); a
+        blank paper marked checked counts as typed. 422 for a paper that
+        isn't the sitting's.
+      operationId: adminSaveExamPapers
+      tags: [admin]
+      security: [{ adminCookie: [] }]
+      parameters:
+        - $ref: "#/components/parameters/AdminCSRF"
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [seats]
+              properties:
+                seats:
+                  type: array
+                  items:
+                    type: object
+                    required: [id, answers, status]
+                    properties:
+                      id: { type: integer, format: int64 }
+                      answers: { type: object, additionalProperties: { type: string }, description: "{\"1\": \"B\", \"23\": \"3/4\"}" }
+                      status: { $ref: "#/components/schemas/ExamSeatStatus" }
+                      reason: { type: string, maxLength: 300 }
+      responses:
+        "200":
+          description: The sitting as it is now
+          content: { application/json: { schema: { $ref: "#/components/schemas/ExamSessionDetail" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /v1/admin/exam-sessions/{id}/checked:
+    post:
+      summary: Mark the sitting's typed, pending papers checked
+      operationId: adminCheckExamPapers
+      tags: [admin]
+      security: [{ adminCookie: [] }]
+      parameters:
+        - $ref: "#/components/parameters/AdminCSRF"
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200":
+          description: The sitting as it is now
+          content: { application/json: { schema: { $ref: "#/components/schemas/ExamSessionDetail" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+  /v1/admin/exam-seats/{id}/correction:
+    post:
+      summary: Correct a published paper
+      description: |
+        Spec 35.4. With a reason (journalled); the term grade follows (a paper
+        no longer checked takes it back, unless another published paper of
+        the student in the exam's subject gives it); the student is told; an
+        open re-check of the paper is answered with the reason, accepted.
+        409 `exam_not_published` before publication; 422 `invalid_exam` with
+        no reason or nothing changed.
+      operationId: adminCorrectExamPaper
+      tags: [admin]
+      security: [{ adminCookie: [] }]
+      parameters:
+        - $ref: "#/components/parameters/AdminCSRF"
+        - { name: id, in: path, required: true, schema: { type: integer, format: int64 } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [answers, status, reason]
+              properties:
+                answers: { type: object, additionalProperties: { type: string } }
+                status: { type: string, enum: [checked, absent, late, annulled] }
+                reason: { type: string, maxLength: 300 }
+      responses:
+        "200":
+          description: The paper's sitting as it is now
+          content: { application/json: { schema: { $ref: "#/components/schemas/ExamSessionDetail" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /v1/admin/exam-appeals:
+    get:
+      summary: Re-checks students asked for, open first
+      description: Spec 35.6. Open ones first, then the newest; 300 at most.
+      operationId: adminExamAppeals
+      tags: [admin]
+      security: [{ adminCookie: [] }]
+      responses:
+        "200":
+          description: The re-checks
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [appeals]
+                properties:
+                  appeals: { type: array, items: { $ref: "#/components/schemas/ExamAppeal" } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+  /v1/admin/exam-appeals/{id}/keep:
+    post:
+      summary: Answer a re-check, keeping the result
+      description: |
+        The student reads the answer and is told. A re-check that changes
+        the result is answered by correcting the paper. 409 `appeal_answered`
+        when answered already.
+      operationId: adminKeepExamResult
+      tags: [admin]
+      security: [{ adminCookie: [] }]
+      parameters:
+        - $ref: "#/components/parameters/AdminCSRF"
+        - { name: id, in: path, required: true, schema: { type: integer, format: int64 } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [response]
+              properties:
+                response: { type: string, maxLength: 1000 }
+      responses:
+        "204": { description: Answered }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
   /v1/admin/exam-variants:
     get:
       summary: Tests kept for exams
@@ -6004,10 +5968,13 @@ paths:
 
   /v1/admin/login:
     post:
-      summary: Admin sign-in with HolliHop credentials
+      summary: Admin sign-in, with HolliHop credentials or a SATMAKON account
       description: |
-        HolliHop checks the login and password; then the person must be on
-        the admin access list and not fired. Sets the `mb_admin` cookie.
+        `kind: hollihop` (the default): HolliHop checks the login and
+        password; then the person must be on the admin access list and not
+        fired. `kind: satmakon`: a SATMAKON account's username (any case) and
+        the password set through its setup link (spec 13.2); HolliHop isn't
+        asked. Sets the `mb_admin` cookie.
       operationId: adminLogin
       tags: [admin]
       parameters:
@@ -6027,19 +5994,88 @@ paths:
               schema: { $ref: "#/components/schemas/AdminProfile" }
         "400": { $ref: "#/components/responses/Error" }
         "401":
-          description: "`invalid_credentials` — HolliHop refused the login or password"
+          description: "`invalid_credentials` — HolliHop refused the login or password, or no SATMAKON account has them (or its password isn't set yet)"
           content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
         "403":
           description: "`not_admin` (right credentials, but no panel access, or fired), `forbidden` (no `X-MakonBook-Admin` header)"
           content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
         "429":
-          description: "`rate_limited` — 20 attempts per network or 5 per login name in 15 min. `Retry-After` gives seconds."
+          description: "`rate_limited` — 20 attempts per network or 5 per login name (and kind) in 15 min. `Retry-After` gives seconds."
           headers:
             Retry-After: { schema: { type: integer } }
           content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
         "503":
           description: "`unavailable` — HolliHop isn't answering"
           content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+
+  /v1/admin/setup/check:
+    post:
+      summary: Whom a SATMAKON account's setup link is for
+      description: |
+        No session: the link's token is the proof. The panel opens the link
+        (`/setup#<token>`) and asks this before showing the password form.
+        Shares the sign-in's limit per network.
+      operationId: adminSetupCheck
+      tags: [admin]
+      parameters:
+        - $ref: "#/components/parameters/AdminCSRF"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [token]
+              properties:
+                token: { type: string, maxLength: 100 }
+      responses:
+        "200":
+          description: The account
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AdminSetupInfo" }
+        "403": { $ref: "#/components/responses/Error" }
+        "410":
+          description: "`setup_link_invalid` — no such link, expired (48 hours), or already used"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "429": { $ref: "#/components/responses/Error" }
+
+  /v1/admin/setup:
+    post:
+      summary: Set a SATMAKON account's password from its setup link
+      description: |
+        The link stops working, and every session of the account ends (a new
+        link replaces a forgotten password). The password is 10 to 128
+        characters and doesn't contain the username. Then they sign in with
+        `kind: satmakon`.
+      operationId: adminSetup
+      tags: [admin]
+      parameters:
+        - $ref: "#/components/parameters/AdminCSRF"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [token, password]
+              properties:
+                token: { type: string, maxLength: 100 }
+                password: { type: string, minLength: 10, maxLength: 128 }
+      responses:
+        "200":
+          description: The password is set (`expires_at` is absent)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AdminSetupInfo" }
+        "403": { $ref: "#/components/responses/Error" }
+        "410":
+          description: "`setup_link_invalid`"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "422":
+          description: "`weak_password`"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "429": { $ref: "#/components/responses/Error" }
 
   /v1/admin/logout:
     post:
@@ -6319,12 +6355,13 @@ paths:
 
   /v1/admin/access/{member_type}/{member_id}:
     parameters:
-      - { name: member_type, in: path, required: true, schema: { type: string, enum: [employee, teacher] } }
-      - { name: member_id, in: path, required: true, schema: { type: integer }, description: HolliHop employee or teacher id }
+      - { name: member_type, in: path, required: true, schema: { type: string, enum: [employee, teacher, account] } }
+      - { name: member_id, in: path, required: true, schema: { type: integer }, description: "HolliHop employee or teacher id, or a SATMAKON account's id" }
     put:
       summary: Give someone a role in the panel, or change it (the access right)
       description: |
-        The name comes from HolliHop. An admin needs at least one branch; the
+        The name comes from HolliHop (a SATMAKON account's from the account,
+        which `POST /v1/admin/accounts` makes). An admin needs at least one branch; the
         other roles see every branch and keep none (`office_ids` is ignored).
         The CEO and the IT moderator give managers, admins, methodists and
         examiners; a manager gives admins, methodists and examiners. Nobody
@@ -6364,7 +6401,10 @@ paths:
         "503": { $ref: "#/components/responses/Error" }
     delete:
       summary: Take someone's access away (the access right); their sessions end at once
-      description: The same limits as giving a role (403 `role_protected`, `own_access`).
+      description: |
+        The same limits as giving a role (403 `role_protected`, `own_access`).
+        A SATMAKON account is deleted with its access; its username is free
+        again.
       operationId: adminRevokeAccess
       tags: [admin]
       security: [{ adminCookie: [] }]
@@ -6372,6 +6412,77 @@ paths:
         - $ref: "#/components/parameters/AdminCSRF"
       responses:
         "200": { $ref: "#/components/responses/AccessList" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+
+  /v1/admin/accounts:
+    post:
+      summary: Make a SATMAKON account for someone HolliHop doesn't list (the access right)
+      description: |
+        A username and a name, with the role to give (the same limits as
+        `PUT /v1/admin/access/…`: 403 `role_protected`; a CEO or an IT
+        moderator only with `makonbook admin account create`). Answers a
+        one-time setup token, shown once: the panel makes the link
+        `<panel>/setup#<token>` for the reader to pass on; it works for 48
+        hours, and the person chooses their password there (spec 13.2).
+      operationId: adminCreateAccount
+      tags: [admin]
+      security: [{ adminCookie: [] }]
+      parameters:
+        - $ref: "#/components/parameters/AdminCSRF"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [username, name, role]
+              properties:
+                username: { type: string, description: "3 to 30: latin letters, digits, '_' or '.', starting with a letter; kept in lower case" }
+                name: { type: string, maxLength: 100 }
+                role: { $ref: "#/components/schemas/AdminRole" }
+                office_ids: { type: array, items: { type: integer }, description: "An admin's branches, at least one" }
+      responses:
+        "201":
+          description: Made, with its role
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AdminSetupLink" }
+        "400":
+          description: "`bad_request`: no name, an unknown role or branch, or an admin without branches"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403":
+          description: "`role_protected`, `forbidden`"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "409":
+          description: "`username_taken`"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "422":
+          description: "`invalid_username`"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+
+  /v1/admin/accounts/{id}/setup:
+    post:
+      summary: A new setup link for a SATMAKON account (the access right)
+      description: |
+        In place of any earlier link, for a forgotten password: the password,
+        if set, works until the new link is used. Only for an account whose
+        role the reader could give, never their own (403 `role_protected`,
+        `own_access`).
+      operationId: adminNewSetupLink
+      tags: [admin]
+      security: [{ adminCookie: [] }]
+      parameters:
+        - $ref: "#/components/parameters/AdminCSRF"
+        - { name: id, in: path, required: true, schema: { type: integer } }
+      responses:
+        "200":
+          description: The new link's token
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AdminSetupLink" }
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
@@ -8205,7 +8316,7 @@ components:
       type: object
       required: [member_type, member_id, name, role, offices, granted_at, last_login_at, can_change]
       properties:
-        member_type: { type: string, enum: [Employee, Teacher] }
+        member_type: { type: string, enum: [Employee, Teacher, Account], description: "HolliHop's two, or a SATMAKON account (spec 13.2)" }
         member_id: { type: integer }
         name: { type: string }
         role: { $ref: "#/components/schemas/AdminRole" }
@@ -8213,6 +8324,27 @@ components:
         granted_at: { type: string, format: date-time }
         last_login_at: { type: [string, "null"], format: date-time }
         can_change: { type: boolean, description: "The reader may change or remove them: not themselves, and only a role the reader may give" }
+        username: { type: string, description: "A SATMAKON account's only" }
+        password_set: { type: boolean, description: "A SATMAKON account's only: its setup link was used" }
+        setup_expires_at: { type: string, format: date-time, description: "A SATMAKON account's only, while it has a setup link that works or expired unused" }
+
+    AdminSetupLink:
+      type: object
+      required: [member_id, username, name, token, expires_at]
+      properties:
+        member_id: { type: integer, description: "The account's id (member_type Account)" }
+        username: { type: string }
+        name: { type: string }
+        token: { type: string, description: "The one-time token; the link is <panel>/setup#<token>" }
+        expires_at: { type: string, format: date-time }
+
+    AdminSetupInfo:
+      type: object
+      required: [username, name]
+      properties:
+        username: { type: string }
+        name: { type: string }
+        expires_at: { type: string, format: date-time }
 
     AdminAccessChange:
       type: object
@@ -8220,7 +8352,7 @@ components:
       properties:
         at: { type: string, format: date-time }
         by: { type: string, description: "Who changed it; empty for the server command" }
-        member_type: { type: string, enum: [Employee, Teacher] }
+        member_type: { type: string, enum: [Employee, Teacher, Account] }
         member_id: { type: integer }
         name: { type: string }
         role_before: { oneOf: [{ $ref: "#/components/schemas/AdminRole" }, { type: "null" }], description: "null: they had no access" }
@@ -8283,7 +8415,7 @@ components:
 
     ExamCounts:
       type: object
-      required: [seats, pending, entered, checked, absent, late, annulled]
+      required: [seats, pending, entered, checked, absent, late, annulled, appeals]
       properties:
         seats: { type: integer }
         pending: { type: integer }
@@ -8292,6 +8424,7 @@ components:
         absent: { type: integer }
         late: { type: integer }
         annulled: { type: integer }
+        appeals: { type: integer, description: Re-checks waiting for an answer }
 
     ExamPerson:
       type: object
@@ -8323,7 +8456,7 @@ components:
         minutes: { type: integer }
         room: { type: string }
         teacher:
-          description: Keeps the room and checks every paper
+          description: The teacher in the room (teachers don't see the papers)
           oneOf: [{ $ref: "#/components/schemas/ExamPerson" }, { type: "null" }]
         publish_at: { type: [string, "null"], format: date-time, description: A scheduled publication }
         published_at: { type: [string, "null"], format: date-time }
@@ -8377,7 +8510,7 @@ components:
 
     ExamSeat:
       type: object
-      required: [id, student, group, answers, status, reason, entered, result, entered_by, entered_at, checked_by, checked_at]
+      required: [id, student, group, answers, marks, status, reason, entered, result, entered_by, entered_at, checked_by, checked_at, appeal]
       properties:
         id: { type: integer, format: int64 }
         student:
@@ -8394,6 +8527,7 @@ components:
             id: { type: integer }
             name: { type: string }
         answers: { type: object, additionalProperties: { type: string }, description: "By question number: {\"1\": \"B\"}" }
+        marks: { type: array, items: { type: string, enum: [right, wrong, skipped] }, description: "By question; empty until the sitting is over" }
         status: { $ref: "#/components/schemas/ExamSeatStatus" }
         reason: { type: string }
         entered: { type: boolean, description: The answers were typed }
@@ -8404,6 +8538,43 @@ components:
         entered_at: { type: [string, "null"], format: date-time }
         checked_by: { type: [string, "null"] }
         checked_at: { type: [string, "null"], format: date-time }
+        appeal:
+          description: The student's re-check, if they asked for one
+          oneOf: [{ $ref: "#/components/schemas/ExamSeatAppeal" }, { type: "null" }]
+
+    ExamSeatAppeal:
+      type: object
+      required: [id, reason, status, response, resolved_by, created_at, resolved_at]
+      properties:
+        id: { type: integer, format: int64 }
+        reason: { type: string }
+        status: { type: string, enum: [open, accepted, rejected] }
+        response: { type: string }
+        resolved_by: { type: [string, "null"] }
+        created_at: { type: string, format: date-time }
+        resolved_at: { type: [string, "null"], format: date-time }
+
+    ExamChange:
+      type: object
+      required: [seat_id, field, old, new, reason, by, at]
+      properties:
+        seat_id: { type: integer, format: int64 }
+        field: { type: string, description: "A question's number, or status" }
+        old: { type: string }
+        new: { type: string }
+        reason: { type: string }
+        by: { type: string }
+        at: { type: string, format: date-time }
+
+    ExamKeyItem:
+      type: object
+      required: [number, module, type, correct, accepted]
+      properties:
+        number: { type: integer }
+        module: { type: integer, description: "1 or 2: where the question is on the paper" }
+        type: { type: string, enum: [mcq, grid_in] }
+        correct: { type: [string, "null"], description: "The letter, for mcq" }
+        accepted: { type: array, items: { type: string }, description: "Every accepted form, for grid-in" }
 
     ExamCandidate:
       type: object
@@ -8421,11 +8592,14 @@ components:
       allOf:
         - $ref: "#/components/schemas/ExamSession"
         - type: object
-          required: [exam, questions, seats, candidates]
+          required: [exam, questions, open, key, seats, changes, candidates]
           properties:
             exam: { $ref: "#/components/schemas/ExamRef" }
             questions: { type: integer }
+            open: { type: boolean, description: "The sheet takes answers: over and not published" }
+            key: { type: array, items: { $ref: "#/components/schemas/ExamKeyItem" }, description: "Empty until the sitting is over" }
             seats: { type: array, items: { $ref: "#/components/schemas/ExamSeat" } }
+            changes: { type: array, items: { $ref: "#/components/schemas/ExamChange" }, description: "The journal, newest first" }
             candidates: { type: array, items: { $ref: "#/components/schemas/ExamCandidate" }, description: "A retake: who may be added, absent and late first" }
 
     ExamVariantSubject:
@@ -8464,60 +8638,9 @@ components:
         teachers: { type: array, items: { $ref: "#/components/schemas/ExamPerson" } }
         variants: { type: array, items: { $ref: "#/components/schemas/ExamVariant" } }
 
-    TeacherExamSession:
-      allOf:
-        - $ref: "#/components/schemas/ExamSession"
-        - type: object
-          required: [exam, keeper, mine, open]
-          properties:
-            exam: { $ref: "#/components/schemas/ExamRef" }
-            keeper: { type: boolean, description: "Keeps the room: every paper is theirs" }
-            mine: { $ref: "#/components/schemas/ExamCounts" }
-            open: { type: boolean, description: "The sheet takes answers: over and not published" }
-
-    ExamKeyItem:
+    ExamAppeal:
       type: object
-      required: [number, type, correct, accepted]
-      properties:
-        number: { type: integer }
-        type: { type: string, enum: [mcq, grid_in] }
-        correct: { type: [string, "null"], description: "The letter, for mcq" }
-        accepted: { type: array, items: { type: string }, description: "Every accepted form, for grid-in" }
-
-    ExamSheet:
-      allOf:
-        - $ref: "#/components/schemas/TeacherExamSession"
-        - type: object
-          required: [questions, key, seats, changes]
-          properties:
-            questions: { type: integer }
-            key: { type: array, items: { $ref: "#/components/schemas/ExamKeyItem" }, description: "Empty until the sitting is over" }
-            seats:
-              type: array
-              items:
-                allOf:
-                  - $ref: "#/components/schemas/ExamSeat"
-                  - type: object
-                    required: [marks]
-                    properties:
-                      marks: { type: array, items: { type: string, enum: [right, wrong, skipped] } }
-            changes:
-              type: array
-              items:
-                type: object
-                required: [seat_id, field, old, new, reason, by, at]
-                properties:
-                  seat_id: { type: integer, format: int64 }
-                  field: { type: string, description: "A question's number, or status" }
-                  old: { type: string }
-                  new: { type: string }
-                  reason: { type: string }
-                  by: { type: string }
-                  at: { type: string, format: date-time }
-
-    TeacherExamAppeal:
-      type: object
-      required: [id, seat_id, session_id, student, group_name, exam, subject, retake, result, reason, status, response, resolved_by, created_at, resolved_at]
+      required: [id, seat_id, session_id, student, group_name, exam, subject, retake, starts_at, result, reason, status, response, resolved_by, created_at, resolved_at]
       properties:
         id: { type: integer, format: int64 }
         seat_id: { type: integer, format: int64 }
@@ -8533,6 +8656,7 @@ components:
         exam: { $ref: "#/components/schemas/ExamRef" }
         subject: { type: string, enum: [english, math] }
         retake: { type: boolean }
+        starts_at: { type: string, format: date-time, description: The sitting's start }
         result: { oneOf: [{ $ref: "#/components/schemas/ExamResult" }, { type: "null" }] }
         reason: { type: string }
         status: { type: string, enum: [open, accepted, rejected] }
@@ -11039,7 +11163,8 @@ components:
       type: object
       required: [login, password]
       properties:
-        login: { type: string, maxLength: 100, description: HolliHop login }
+        kind: { type: string, enum: [hollihop, satmakon], default: hollihop, description: "hollihop: a HolliHop login; satmakon: a SATMAKON account's username" }
+        login: { type: string, maxLength: 100, description: "HolliHop login, or a SATMAKON account's username" }
         password: { type: string, maxLength: 256 }
 
     AdminProfile:
@@ -11047,7 +11172,7 @@ components:
       required: [name, member_type, member_id, role, rights, all_branches, offices]
       properties:
         name: { type: string }
-        member_type: { type: string, enum: [Employee, Teacher], description: As HolliHop reports it }
+        member_type: { type: string, enum: [Employee, Teacher, Account], description: "As HolliHop reports it, or Account for a SATMAKON account" }
         member_id: { type: integer, description: HolliHop employee or teacher id }
         role: { $ref: "#/components/schemas/AdminRole" }
         rights: { type: array, items: { $ref: "#/components/schemas/AdminRight" }, description: "What the role may see and do, in the panel's order" }

@@ -71,6 +71,7 @@ type env struct {
 	t       *testing.T
 	srv     *httptest.Server
 	svc     *Service
+	h       *Handler
 	hh      *fakeHolliHop
 	pool    *pgxpool.Pool
 	figs    fakeFigures // SAT MAKON's bucket
@@ -178,10 +179,11 @@ func setup(t *testing.T) *env {
 		MergeWebAccount: auth.NewService(pool, people.NewDirectory(pool), auth.NewHasher()).MergeWebAccount, ErrNotMergeable: auth.ErrNotMergeable,
 	}
 	mux := http.NewServeMux()
-	NewHandler(svc, panel, false, false).Register(mux)
+	h := NewHandler(svc, panel, false, false)
+	h.Register(mux)
 	srv := httptest.NewServer(httpx.Chain(mux, httpx.WithRequestContext(slog.New(slog.NewTextHandler(io.Discard, nil)))))
 	t.Cleanup(srv.Close)
-	return &env{t: t, srv: srv, svc: svc, hh: hh, pool: pool, figs: figs, uploads: uploads}
+	return &env{t: t, srv: srv, svc: svc, h: h, hh: hh, pool: pool, figs: figs, uploads: uploads}
 }
 
 func (e *env) do(method, path, cookie string, body any, csrf bool) (int, map[string]any, []*http.Cookie) {

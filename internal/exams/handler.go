@@ -18,7 +18,7 @@ const (
 	CodeEnrolledOnly = "enrolled_only"
 )
 
-// Handler serves the exams to students, teachers and the admin panel.
+// Handler serves the exams to students and the admin panel.
 type Handler struct {
 	svc     *Service
 	require func(http.HandlerFunc) http.HandlerFunc
@@ -28,22 +28,16 @@ func NewHandler(svc *Service, require func(http.HandlerFunc) http.HandlerFunc) *
 	return &Handler{svc: svc, require: require}
 }
 
-// Register adds the students' and teachers' routes.
+// Register adds the students' routes.
 func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/me/exams", h.require(h.student(h.mine)))
 	mux.HandleFunc("GET /v1/me/exams/{id}", h.require(h.student(h.mineOne)))
 	mux.HandleFunc("POST /v1/me/exams/{id}/appeal", h.require(h.student(h.appeal)))
-	mux.HandleFunc("GET /v1/teacher/exam-sessions", h.require(h.teacher(h.sessions)))
-	mux.HandleFunc("GET /v1/teacher/exam-sessions/{id}", h.require(h.teacher(h.sheet)))
-	mux.HandleFunc("PUT /v1/teacher/exam-sessions/{id}/seats", h.require(h.teacher(h.saveSheet)))
-	mux.HandleFunc("POST /v1/teacher/exam-sessions/{id}/checked", h.require(h.teacher(h.checkEntered)))
-	mux.HandleFunc("POST /v1/teacher/exam-seats/{id}/correction", h.require(h.teacher(h.correct)))
-	mux.HandleFunc("GET /v1/teacher/exam-appeals", h.require(h.teacher(h.appeals)))
-	mux.HandleFunc("POST /v1/teacher/exam-appeals/{id}/keep", h.require(h.teacher(h.keep)))
 }
 
 // RegisterAdmin adds the admin panel's routes: exams guards the exams' (the
-// examiners'), practice the variants (practice content, spec 13.1).
+// examiners': setting them, typing the papers, publishing, re-checks),
+// practice the variants (practice content, spec 13.1).
 func (h *Handler) RegisterAdmin(mux *http.ServeMux, exams, practice func(http.HandlerFunc) http.HandlerFunc) {
 	mux.HandleFunc("GET /v1/admin/exams", exams(h.adminExams))
 	mux.HandleFunc("POST /v1/admin/exams", exams(h.adminCreate))
@@ -58,6 +52,11 @@ func (h *Handler) RegisterAdmin(mux *http.ServeMux, exams, practice func(http.Ha
 	mux.HandleFunc("POST /v1/admin/exam-sessions/{id}/seats", exams(h.adminAddSeats))
 	mux.HandleFunc("PUT /v1/admin/exam-sessions/{id}/publication", exams(h.adminPublish))
 	mux.HandleFunc("DELETE /v1/admin/exam-sessions/{id}/publication", exams(h.adminCancelPublish))
+	mux.HandleFunc("PUT /v1/admin/exam-sessions/{id}/papers", exams(h.adminSavePapers))
+	mux.HandleFunc("POST /v1/admin/exam-sessions/{id}/checked", exams(h.adminCheckEntered))
+	mux.HandleFunc("POST /v1/admin/exam-seats/{id}/correction", exams(h.adminCorrect))
+	mux.HandleFunc("GET /v1/admin/exam-appeals", exams(h.adminAppeals))
+	mux.HandleFunc("POST /v1/admin/exam-appeals/{id}/keep", exams(h.adminKeep))
 	mux.HandleFunc("GET /v1/admin/exam-variants", practice(h.adminVariants))
 	mux.HandleFunc("PUT /v1/admin/exam-variants/{code}", practice(h.adminSetVariant))
 }
@@ -89,17 +88,6 @@ func (h *Handler) student(next func(http.ResponseWriter, *http.Request, int32)) 
 		}
 		if p.Registered {
 			httpx.WriteError(w, r, http.StatusForbidden, CodeEnrolledOnly, "exams are for SAT MAKON's students")
-			return
-		}
-		next(w, r, p.ID)
-	}
-}
-
-func (h *Handler) teacher(next func(http.ResponseWriter, *http.Request, int32)) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		p, _ := auth.PrincipalFrom(r.Context())
-		if p.Kind != people.KindTeacher {
-			httpx.WriteError(w, r, http.StatusForbidden, httpx.CodeForbidden, "only teachers check exam papers")
 			return
 		}
 		next(w, r, p.ID)
@@ -156,99 +144,6 @@ func (h *Handler) appeal(w http.ResponseWriter, r *http.Request, student int32) 
 		return
 	}
 	httpx.WriteJSON(w, r, http.StatusOK, out)
-}
-
-// Teachers ---------------------------------------------------------------------
-
-func (h *Handler) sessions(w http.ResponseWriter, r *http.Request, teacher int32) {
-	out, err := h.svc.TeacherSessions(r.Context(), teacher)
-	if err != nil {
-		h.fail(w, r, "exam sessions", err)
-		return
-	}
-	httpx.WriteJSON(w, r, http.StatusOK, map[string]any{"sessions": out})
-}
-
-func (h *Handler) sheet(w http.ResponseWriter, r *http.Request, teacher int32) {
-	out, err := h.svc.Sheet(r.Context(), teacher, r.PathValue("id"))
-	if err != nil {
-		h.fail(w, r, "exam sheet", err)
-		return
-	}
-	httpx.WriteJSON(w, r, http.StatusOK, out)
-}
-
-func (h *Handler) saveSheet(w http.ResponseWriter, r *http.Request, teacher int32) {
-	var in struct {
-		Seats []SeatInput `json:"seats"`
-	}
-	if !httpx.DecodeJSON(w, r, &in) {
-		return
-	}
-	out, err := h.svc.SaveSheet(r.Context(), teacher, r.PathValue("id"), in.Seats)
-	if err != nil {
-		h.fail(w, r, "save exam sheet", err)
-		return
-	}
-	httpx.WriteJSON(w, r, http.StatusOK, out)
-}
-
-func (h *Handler) checkEntered(w http.ResponseWriter, r *http.Request, teacher int32) {
-	out, err := h.svc.CheckEntered(r.Context(), teacher, r.PathValue("id"))
-	if err != nil {
-		h.fail(w, r, "check exam papers", err)
-		return
-	}
-	httpx.WriteJSON(w, r, http.StatusOK, out)
-}
-
-func (h *Handler) correct(w http.ResponseWriter, r *http.Request, teacher int32) {
-	id, ok := seatID(w, r)
-	if !ok {
-		return
-	}
-	var in CorrectionInput
-	if !httpx.DecodeJSON(w, r, &in) {
-		return
-	}
-	out, err := h.svc.Correct(r.Context(), teacher, id, in)
-	if err != nil {
-		h.fail(w, r, "correct exam paper", err)
-		return
-	}
-	httpx.WriteJSON(w, r, http.StatusOK, out)
-}
-
-func (h *Handler) appeals(w http.ResponseWriter, r *http.Request, teacher int32) {
-	out, err := h.svc.Appeals(r.Context(), teacher)
-	if err != nil {
-		h.fail(w, r, "exam re-checks", err)
-		return
-	}
-	httpx.WriteJSON(w, r, http.StatusOK, map[string]any{"appeals": out})
-}
-
-func (h *Handler) keep(w http.ResponseWriter, r *http.Request, teacher int32) {
-	id, ok := seatID(w, r)
-	if !ok {
-		return
-	}
-	var in struct {
-		Response string `json:"response"`
-	}
-	if !httpx.DecodeJSON(w, r, &in) {
-		return
-	}
-	if err := h.svc.KeepResult(r.Context(), teacher, id, in.Response); err != nil {
-		h.fail(w, r, "answer exam re-check", err)
-		return
-	}
-	out, err := h.svc.Appeals(r.Context(), teacher)
-	if err != nil {
-		h.fail(w, r, "exam re-checks", err)
-		return
-	}
-	httpx.WriteJSON(w, r, http.StatusOK, map[string]any{"appeals": out})
 }
 
 // Admins -----------------------------------------------------------------------
@@ -405,6 +300,79 @@ func (h *Handler) adminCancelPublish(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	httpx.WriteJSON(w, r, http.StatusOK, out)
+}
+
+func (h *Handler) adminSavePapers(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Seats []SeatInput `json:"seats"`
+	}
+	if !httpx.DecodeJSON(w, r, &in) {
+		return
+	}
+	p, _ := admin.PrincipalFrom(r.Context())
+	out, err := h.svc.SaveSheet(r.Context(), p.Scope(), p.Name, r.PathValue("id"), in.Seats)
+	if err != nil {
+		h.fail(w, r, "save exam papers", err)
+		return
+	}
+	httpx.WriteJSON(w, r, http.StatusOK, out)
+}
+
+func (h *Handler) adminCheckEntered(w http.ResponseWriter, r *http.Request) {
+	p, _ := admin.PrincipalFrom(r.Context())
+	out, err := h.svc.CheckEntered(r.Context(), p.Scope(), p.Name, r.PathValue("id"))
+	if err != nil {
+		h.fail(w, r, "check exam papers", err)
+		return
+	}
+	httpx.WriteJSON(w, r, http.StatusOK, out)
+}
+
+func (h *Handler) adminCorrect(w http.ResponseWriter, r *http.Request) {
+	id, ok := seatID(w, r)
+	if !ok {
+		return
+	}
+	var in CorrectionInput
+	if !httpx.DecodeJSON(w, r, &in) {
+		return
+	}
+	p, _ := admin.PrincipalFrom(r.Context())
+	out, err := h.svc.Correct(r.Context(), p.Scope(), p.Name, id, in)
+	if err != nil {
+		h.fail(w, r, "correct exam paper", err)
+		return
+	}
+	httpx.WriteJSON(w, r, http.StatusOK, out)
+}
+
+func (h *Handler) adminAppeals(w http.ResponseWriter, r *http.Request) {
+	p, _ := admin.PrincipalFrom(r.Context())
+	out, err := h.svc.Appeals(r.Context(), p.Scope())
+	if err != nil {
+		h.fail(w, r, "exam re-checks", err)
+		return
+	}
+	httpx.WriteJSON(w, r, http.StatusOK, map[string]any{"appeals": out})
+}
+
+func (h *Handler) adminKeep(w http.ResponseWriter, r *http.Request) {
+	id, ok := seatID(w, r)
+	if !ok {
+		return
+	}
+	var in struct {
+		Response string `json:"response"`
+	}
+	if !httpx.DecodeJSON(w, r, &in) {
+		return
+	}
+	p, _ := admin.PrincipalFrom(r.Context())
+	if err := h.svc.KeepResult(r.Context(), p.Scope(), p.Name, id, in.Response); err != nil {
+		h.fail(w, r, "answer exam re-check", err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (h *Handler) adminVariants(w http.ResponseWriter, r *http.Request) {

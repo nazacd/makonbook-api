@@ -55,9 +55,40 @@ function switchPerson(qc: ReturnType<typeof useQueryClient>, profile: Profile | 
 export function useSignIn() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (body: { login: string; password: string }) =>
-      call(api.POST("/v1/admin/login", { params: { header: CSRF }, body })),
+    mutationFn: (body: {
+      kind: SignInKind;
+      login: string;
+      password: string;
+    }) => call(api.POST("/v1/admin/login", { params: { header: CSRF }, body })),
     onSuccess: (profile) => switchPerson(qc, profile),
+  });
+}
+
+/** How one signs in: a HolliHop login, or a SATMAKON account (spec 13.2). */
+export type SignInKind = "hollihop" | "satmakon";
+
+/** Whom a setup link is for; a link that doesn't work answers 410. */
+export function useSetupCheck(token: string) {
+  return useQuery({
+    queryKey: ["setup", token],
+    queryFn: () =>
+      call(
+        api.POST("/v1/admin/setup/check", {
+          params: { header: CSRF },
+          body: { token },
+        }),
+      ),
+    enabled: token !== "",
+    retry: false,
+    staleTime: Infinity,
+  });
+}
+
+/** Sets a SATMAKON account's password from its setup link. */
+export function useSetPassword() {
+  return useMutation({
+    mutationFn: (body: { token: string; password: string }) =>
+      call(api.POST("/v1/admin/setup", { params: { header: CSRF }, body })),
   });
 }
 
@@ -225,7 +256,45 @@ export function useAccessHistory(enabled: boolean) {
   });
 }
 
-type Member = { type: "employee" | "teacher"; id: number };
+type Member = { type: "employee" | "teacher" | "account"; id: number };
+
+/** A one-time setup link's token, from making an account or a new link. */
+export type SetupLink = Schemas["AdminSetupLink"];
+
+/** Makes a SATMAKON account with a role; answers its setup link. */
+export function useCreateAccount() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: {
+      username: string;
+      name: string;
+      role: Role;
+      office_ids: number[];
+    }) =>
+      call(
+        api.POST("/v1/admin/accounts", { params: { header: CSRF }, body }),
+      ),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ["access"] });
+    },
+  });
+}
+
+/** A new setup link for an account (a forgotten password). */
+export function useNewSetupLink() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: number) =>
+      call(
+        api.POST("/v1/admin/accounts/{id}/setup", {
+          params: { header: CSRF, path: { id } },
+        }),
+      ),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ["access"], exact: true });
+    },
+  });
+}
 
 export function useGrant() {
   const qc = useQueryClient();
@@ -979,6 +1048,12 @@ export type ExamSessionInput = Schemas["ExamSessionInput"];
 export type ExamOptions = Schemas["ExamOptions"];
 export type ExamSeat = Schemas["ExamSeat"];
 export type ExamVariant = Schemas["ExamVariant"];
+export type ExamKeyItem = Schemas["ExamKeyItem"];
+export type ExamChange = Schemas["ExamChange"];
+export type ExamAppeal = Schemas["ExamAppeal"];
+export type ExamSeatStatus = Schemas["ExamSeatStatus"];
+/** One paper as the answer sheet sends it. */
+export type PaperInput = { id: number; answers: Record<string, string>; status: ExamSeatStatus; reason: string };
 
 export function useExams() {
   return useQuery({
@@ -1059,7 +1134,7 @@ export function useExamSession(id: string) {
   });
 }
 
-/** The sitting as the API answered a change: written into its query, and the exams refetched. */
+/** The sitting as the API answered a change: written into its query, and the exams and re-checks refetched. */
 function useSessionChange<T>(
   id: string,
   fn: (v: T) => Promise<ExamSessionDetail>,
@@ -1069,6 +1144,71 @@ function useSessionChange<T>(
     mutationFn: fn,
     onSuccess: (s) => {
       qc.setQueryData(["exam-sessions", id], s);
+      void qc.invalidateQueries({ queryKey: ["exams"] });
+      void qc.invalidateQueries({ queryKey: ["exam-appeals"] });
+    },
+  });
+}
+
+/** Saves typed papers (spec 35.3): their answers and status. */
+export function useSavePapers(id: string) {
+  return useSessionChange(id, (seats: PaperInput[]) =>
+    call(
+      api.PUT("/v1/admin/exam-sessions/{id}/papers", {
+        params: { header: CSRF, path: { id } },
+        body: { seats },
+      }),
+    ),
+  );
+}
+
+/** Marks the sitting's typed, pending papers checked. */
+export function useCheckTyped(id: string) {
+  return useSessionChange(id, () =>
+    call(
+      api.POST("/v1/admin/exam-sessions/{id}/checked", {
+        params: { header: CSRF, path: { id } },
+      }),
+    ),
+  );
+}
+
+/** Corrects a published paper, with a reason; answers its open re-check. */
+export function useCorrectPaper(sessionId: string) {
+  return useSessionChange(
+    sessionId,
+    (v: { seat: number; answers: Record<string, string>; status: Exclude<ExamSeatStatus, "pending">; reason: string }) =>
+      call(
+        api.POST("/v1/admin/exam-seats/{id}/correction", {
+          params: { header: CSRF, path: { id: v.seat } },
+          body: { answers: v.answers, status: v.status, reason: v.reason },
+        }),
+      ),
+  );
+}
+
+/** The re-checks students asked for, open first (spec 35.6). */
+export function useExamAppeals() {
+  return useQuery({
+    queryKey: ["exam-appeals"],
+    queryFn: () => call(api.GET("/v1/admin/exam-appeals")),
+  });
+}
+
+/** Answers a re-check, keeping the result. */
+export function useKeepResult() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (v: { id: number; response: string }) =>
+      call(
+        api.POST("/v1/admin/exam-appeals/{id}/keep", {
+          params: { header: CSRF, path: { id: v.id } },
+          body: { response: v.response },
+        }),
+      ),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ["exam-appeals"] });
+      void qc.invalidateQueries({ queryKey: ["exam-sessions"] });
       void qc.invalidateQueries({ queryKey: ["exams"] });
     },
   });

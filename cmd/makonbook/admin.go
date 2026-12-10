@@ -22,8 +22,15 @@ const adminUsage = `
                             give panel access as that role, or change it (an admin
                             sees only the branches listed, names or ids); the only
                             way to make a CEO or an IT moderator
-  admin revoke employee|teacher <id>
-                            take it away (their sessions end at once)
+  admin revoke employee|teacher|account <id>
+                            take it away (their sessions end at once; an account
+                            is deleted with it)
+  admin account create <username> "<name>" --role <role> [--offices NOVZA,MINOR]
+                            a SATMAKON account for someone HolliHop doesn't list:
+                            prints a one-time link (48 hours) where they choose
+                            their password; grant account <id> changes its role
+  admin account link <username>
+                            a new link, for a forgotten password
 `
 
 func validAdminArgs(args []string) bool {
@@ -34,6 +41,13 @@ func validAdminArgs(args []string) bool {
 		return true
 	case len(args) == 4 && args[1] == "revoke":
 		return memberType(args[2]) != "" && isID(args[3])
+	case len(args) == 4 && args[1] == "account" && args[2] == "link":
+		return args[3] != ""
+	case len(args) == 7 && args[1] == "account" && args[2] == "create" && args[5] == "--role":
+		role := admin.Role(args[6])
+		return args[3] != "" && strings.TrimSpace(args[4]) != "" && role.Valid() && !role.Branched()
+	case len(args) == 9 && args[1] == "account" && args[2] == "create" && args[5] == "--role" && args[7] == "--offices":
+		return args[3] != "" && strings.TrimSpace(args[4]) != "" && admin.Role(args[6]).Branched() && args[8] != ""
 	case len(args) == 6 && args[1] == "grant" && args[4] == "--role":
 		role := admin.Role(args[5])
 		return memberType(args[2]) != "" && isID(args[3]) && role.Valid() && !role.Branched()
@@ -55,6 +69,8 @@ func memberType(s string) string {
 		return admin.TypeEmployee
 	case "teacher":
 		return admin.TypeTeacher
+	case "account":
+		return admin.TypeAccount
 	}
 	return ""
 }
@@ -125,20 +141,25 @@ func runAdmin(ctx context.Context, cfg config.Config, args []string, stdout io.W
 		if len(list) == 0 {
 			fmt.Fprintln(stdout, "Nobody has panel access yet.")
 		}
+		accounts, err := svc.Accounts(ctx)
+		if err != nil {
+			return err
+		}
+		usernames := map[int32]string{}
+		for _, a := range accounts {
+			usernames[a.ID] = a.Username
+		}
 		for _, a := range list {
-			scope := roleNames[admin.Role(a.Role)] + ", all branches"
-			if admin.Role(a.Role).Branched() {
-				var names []string
-				for _, id := range a.OfficeIds {
-					names = append(names, officeName[id])
-				}
-				scope = roleNames[admin.Role(a.Role)] + ": " + strings.Join(names, ", ")
-			}
+			scope := scopeText(admin.Role(a.Role), a.OfficeIds, officeName)
 			last := "never signed in"
 			if a.LastLoginAt.Valid {
 				last = "last sign-in " + a.LastLoginAt.Time.Format("2006-01-02 15:04")
 			}
-			fmt.Fprintf(stdout, "%s %d  %s  %s  (%s)\n", strings.ToLower(a.MemberType), a.MemberID, a.Name, scope, last)
+			name := a.Name
+			if u, ok := usernames[a.MemberID]; ok && a.MemberType == admin.TypeAccount {
+				name += " (@" + u + ")"
+			}
+			fmt.Fprintf(stdout, "%s %d  %s  %s  (%s)\n", strings.ToLower(a.MemberType), a.MemberID, name, scope, last)
 		}
 		return nil
 	case "revoke":
@@ -150,6 +171,8 @@ func runAdmin(ctx context.Context, cfg config.Config, args []string, stdout io.W
 		}
 		fmt.Fprintf(stdout, "Panel access of %s %d removed.\n", args[2], id)
 		return nil
+	case "account":
+		return runAccount(ctx, cfg, svc, offices, officeName, args, stdout)
 	}
 
 	// grant
@@ -157,32 +180,85 @@ func runAdmin(ctx context.Context, cfg config.Config, args []string, stdout io.W
 	role := admin.Role(args[5])
 	var ids []int32
 	if role.Branched() {
-		for _, want := range strings.Split(args[7], ",") {
-			want = strings.TrimSpace(want)
-			found := false
-			for _, o := range offices {
-				if strings.EqualFold(o.Name, want) || strconv.Itoa(int(o.ID)) == want {
-					ids, found = append(ids, o.ID), true
-					break
-				}
-			}
-			if !found {
-				return fmt.Errorf("no branch %q (see: makonbook admin offices)", want)
-			}
+		if ids, err = officeIDs(offices, args[7]); err != nil {
+			return err
 		}
 	}
 	a, err := svc.Grant(ctx, memberType(args[2]), int32(id), "", role, ids)
 	if err != nil {
 		return fmt.Errorf("%s %d: %w", args[2], id, err)
 	}
-	scope := roleNames[role] + ", all branches"
-	if role.Branched() {
-		var names []string
-		for _, id := range a.OfficeIds {
-			names = append(names, officeName[id])
-		}
-		scope = roleNames[role] + ": " + strings.Join(names, ", ")
+	how := "with their HolliHop login"
+	if a.MemberType == admin.TypeAccount {
+		how = "with their SATMAKON account"
 	}
-	fmt.Fprintf(stdout, "%s %d (%s) can now sign in to the admin panel with their HolliHop login: %s.\n", args[2], id, a.Name, scope)
+	fmt.Fprintf(stdout, "%s %d (%s) can now sign in to the admin panel %s: %s.\n", args[2], id, a.Name, how, scopeText(role, a.OfficeIds, officeName))
 	return nil
+}
+
+// runAccount makes a SATMAKON account, or a new setup link for one.
+func runAccount(ctx context.Context, cfg config.Config, svc *admin.Service, offices []admin.Office, officeName map[int32]string, args []string, stdout io.Writer) error {
+	var link admin.SetupLink
+	if args[2] == "link" {
+		a, err := svc.AccountByUsername(ctx, args[3])
+		if errors.Is(err, admin.ErrNotFound) {
+			return fmt.Errorf("no SATMAKON account %q (see: makonbook admin list)", args[3])
+		} else if err != nil {
+			return err
+		}
+		if link, err = svc.NewSetupLink(ctx, nil, a.ID); err != nil {
+			return err
+		}
+	} else {
+		role := admin.Role(args[6])
+		var ids []int32
+		var err error
+		if role.Branched() {
+			if ids, err = officeIDs(offices, args[8]); err != nil {
+				return err
+			}
+		}
+		if link, err = svc.CreateAccount(ctx, nil, args[3], args[4], role, ids); err != nil {
+			return err
+		}
+		fmt.Fprintf(stdout, "account %d  %s (@%s)  %s\n", link.Account.ID, link.Account.Name, link.Account.Username, scopeText(role, ids, officeName))
+	}
+	base := "https://<admin host>"
+	if cfg.AdminHost != "" {
+		base = "https://" + cfg.AdminHost
+	}
+	fmt.Fprintf(stdout, "Send this link to %s; it works once, until %s:\n%s/setup#%s\n",
+		link.Account.Name, link.ExpiresAt.Format("2006-01-02 15:04 MST"), base, link.Token)
+	return nil
+}
+
+// officeIDs reads a list of branches, by name or id.
+func officeIDs(offices []admin.Office, list string) ([]int32, error) {
+	var ids []int32
+	for _, want := range strings.Split(list, ",") {
+		want = strings.TrimSpace(want)
+		found := false
+		for _, o := range offices {
+			if strings.EqualFold(o.Name, want) || strconv.Itoa(int(o.ID)) == want {
+				ids, found = append(ids, o.ID), true
+				break
+			}
+		}
+		if !found {
+			return nil, fmt.Errorf("no branch %q (see: makonbook admin offices)", want)
+		}
+	}
+	return ids, nil
+}
+
+// scopeText is a role with its branches: "Admin: NOVZA, MINOR".
+func scopeText(role admin.Role, ids []int32, officeName map[int32]string) string {
+	if !role.Branched() {
+		return roleNames[role] + ", all branches"
+	}
+	var names []string
+	for _, id := range ids {
+		names = append(names, officeName[id])
+	}
+	return roleNames[role] + ": " + strings.Join(names, ", ")
 }

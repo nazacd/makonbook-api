@@ -91,7 +91,9 @@ export const AREAS: Area[] = [
     label: 'Exams',
     icon: ClipboardCheck,
     tabs: [
+      { to: '/exams/to-do', label: 'To do', right: 'exams' },
       { to: '/exams', label: 'Exams', right: 'exams' },
+      { to: '/exams/rechecks', label: 'Re-checks', right: 'exams' },
       { to: '/term-grades', label: 'Term grades', right: 'exams' },
     ],
   },
@@ -158,7 +160,7 @@ export const ROLE_ABOUT: Record<Role, string> = {
   manager: 'Runs the school: the figures, attendance, HolliHop, the rating, support and the admins. No exams, no Arena.',
   admin: 'Attendance, HolliHop, support and parents of their branches only.',
   methodist: 'Practice tests, competitions, issue reports, support teachers and topics.',
-  examiner: 'Mid-term and final exams, and term grades. Nothing else.',
+  examiner: 'Mid-term and final exams: sets them, types and checks the papers, publishes, answers re-checks. Nothing else.',
 };
 
 export function can(me: Profile, right: Right): boolean {

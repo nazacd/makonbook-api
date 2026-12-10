@@ -109,7 +109,7 @@ UPDATE practice_tests SET exam = @exam WHERE id = @id;
 
 -- A variant's questions of one subject, in the paper's order.
 -- name: SubjectQuestions :many
-SELECT tq.question_id, q.status FROM practice_test_questions tq
+SELECT tq.question_id, tq.module, q.status FROM practice_test_questions tq
 JOIN questions q ON q.id = tq.question_id
 WHERE tq.test_id = @test_id AND tq.subject = @subject
 ORDER BY tq.module, tq.position;
@@ -125,11 +125,13 @@ SELECT s.*, t.code AS test_code, t.title AS test_title,
        count(st.id) FILTER (WHERE st.status = 'checked')::int AS checked,
        count(st.id) FILTER (WHERE st.status = 'absent')::int AS absent,
        count(st.id) FILTER (WHERE st.status = 'late')::int AS late,
-       count(st.id) FILTER (WHERE st.status = 'annulled')::int AS annulled
+       count(st.id) FILTER (WHERE st.status = 'annulled')::int AS annulled,
+       count(a.id) FILTER (WHERE a.status = 'open')::int AS appeals
 FROM exam_sessions s
 JOIN practice_tests t ON t.id = s.test_id
 LEFT JOIN teachers tc ON tc.id = s.teacher_id
 LEFT JOIN exam_seats st ON st.session_id = s.id
+LEFT JOIN exam_appeals a ON a.seat_id = st.id
 WHERE s.exam_id = ANY (@exam_ids::uuid[])
 GROUP BY s.id, t.code, t.title, tc.first_name, tc.last_name
 ORDER BY s.subject, s.retake, s.starts_at;
@@ -218,54 +220,28 @@ VALUES (@seat_id, @field, @old_value, @new_value, @reason, @changed_by);
 
 -- name: SessionChanges :many
 SELECT c.* FROM exam_changes c JOIN exam_seats st ON st.id = c.seat_id
-WHERE st.session_id = @session_id ORDER BY c.changed_at DESC, c.id DESC LIMIT 500;
-
--- name: SeatChanges :many
-SELECT * FROM exam_changes WHERE seat_id = @seat_id ORDER BY changed_at DESC, id DESC;
-
--- Teachers ---------------------------------------------------------------------
-
--- The groups a teacher teaches or taught (an exam outlives a term's schedule).
--- name: TaughtGroupIDs :many
-SELECT DISTINCT s.group_id FROM schedule_items s WHERE @teacher_id::int = ANY (s.teacher_ids);
-
--- Sessions a teacher may open: they keep the room, or a seat is in their group.
--- name: TeacherSessions :many
-SELECT s.id FROM exam_sessions s
-WHERE s.teacher_id = @teacher_id
-   OR EXISTS (SELECT 1 FROM exam_seats st WHERE st.session_id = s.id AND st.group_id = ANY (@group_ids::int[]))
-ORDER BY s.starts_at DESC
-LIMIT 200;
-
--- name: SessionsByID :many
-SELECT s.*, e.kind, e.academic_year, e.title AS exam_title, t.code AS test_code,
-       coalesce(tc.first_name || ' ' || tc.last_name, '')::text AS teacher_name
-FROM exam_sessions s
-JOIN exams e ON e.id = s.exam_id
-JOIN practice_tests t ON t.id = s.test_id
-LEFT JOIN teachers tc ON tc.id = s.teacher_id
-WHERE s.id = ANY (@ids::uuid[])
-ORDER BY s.starts_at DESC;
-
--- name: SeatsOfSessions :many
-SELECT st.session_id, st.group_id, st.status, (st.entered_at IS NOT NULL)::bool AS entered
-FROM exam_seats st WHERE st.session_id = ANY (@ids::uuid[]);
+WHERE st.session_id = @session_id ORDER BY c.changed_at DESC, c.id DESC LIMIT 2000;
 
 -- Re-checks ----------------------------------------------------------------------
 
--- Re-checks of seats in these groups or sessions kept by the teacher, open first.
--- name: TeacherAppeals :many
+-- Every re-check of the exams' seats in these branches (all: every branch), open first.
+-- name: Appeals :many
 SELECT a.*, st.session_id, st.student_client_id, st.group_id, st.correct, st.total, st.status AS seat_status,
-       s.first_name, s.last_name, g.name AS group_name, se.subject, se.retake, e.kind, e.academic_year, e.title AS exam_title
+       s.first_name, s.last_name, g.name AS group_name, se.exam_id, se.subject, se.retake, se.starts_at,
+       e.kind, e.academic_year, e.title AS exam_title
 FROM exam_appeals a
 JOIN exam_seats st ON st.id = a.seat_id
 JOIN exam_sessions se ON se.id = st.session_id
 JOIN exams e ON e.id = se.exam_id
 JOIN students s ON s.client_id = st.student_client_id
 JOIN groups g ON g.id = st.group_id
-WHERE st.group_id = ANY (@group_ids::int[]) OR se.teacher_id = @teacher_id
+WHERE @all_offices::bool OR g.office_id = ANY (@office_ids::int[])
 ORDER BY (a.status = 'open') DESC, a.created_at DESC
-LIMIT 200;
+LIMIT 300;
+
+-- The re-checks of a session's seats.
+-- name: SessionAppeals :many
+SELECT a.* FROM exam_appeals a JOIN exam_seats st ON st.id = a.seat_id WHERE st.session_id = @session_id;
 
 -- name: LockAppeal :one
 SELECT * FROM exam_appeals WHERE id = @id FOR UPDATE;
@@ -302,14 +278,6 @@ FROM exam_seats st
 JOIN exam_sessions se ON se.id = st.session_id
 JOIN exams e ON e.id = se.exam_id
 WHERE st.id = @id;
-
--- Teachers to tell about a seat's re-check: its group's and the room's.
--- name: SeatTeachers :many
-SELECT DISTINCT x.teacher_id::int AS teacher_id FROM (
-    SELECT unnest(si.teacher_ids) AS teacher_id FROM schedule_items si
-    WHERE si.group_id = @group_id AND (si.end_date IS NULL OR si.end_date >= @today::date)
-    UNION SELECT @room_teacher::int WHERE @room_teacher::int > 0
-) x;
 
 -- Reminders ----------------------------------------------------------------------
 
@@ -367,6 +335,3 @@ ORDER BY se.published_at DESC LIMIT 1;
 
 -- name: TeacherActive :one
 SELECT EXISTS (SELECT 1 FROM teachers WHERE id = @id AND deactivated_at IS NULL AND NOT fired)::bool;
-
--- name: StudentName :one
-SELECT first_name, last_name FROM students WHERE client_id = @client_id;

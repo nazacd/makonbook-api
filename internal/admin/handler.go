@@ -29,6 +29,8 @@ const CSRFHeader = "X-MakonBook-Admin"
 const (
 	CodeInvalidCredentials = "invalid_credentials"
 	CodeNotAdmin           = "not_admin"
+	CodeSetupInvalid       = "setup_link_invalid"
+	CodeWeakPassword       = "weak_password"
 )
 
 // Sign-in limits: per client IP, and per login name — the panel must not
@@ -63,6 +65,8 @@ func NewHandler(svc *Service, panel Panel, trustProxy, secureCookie bool) *Handl
 
 func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/admin/login", h.login)
+	mux.HandleFunc("POST /v1/admin/setup/check", h.setupCheck)
+	mux.HandleFunc("POST /v1/admin/setup", h.setup)
 	mux.HandleFunc("POST /v1/admin/logout", h.Require(h.logout))
 	mux.HandleFunc("GET /v1/admin/me", h.Require(h.me))
 	h.registerPanel(mux)
@@ -121,9 +125,18 @@ func (h *Handler) Need(rights ...Right) Guard {
 }
 
 type loginRequest struct {
+	// Kind: "hollihop" (the default) checks the login with HolliHop;
+	// "satmakon" is a SATMAKON account's username (accounts.go).
+	Kind     string `json:"kind"`
 	Login    string `json:"login"`
 	Password string `json:"password"`
 }
+
+// Sign-in kinds.
+const (
+	KindHolliHop = "hollihop"
+	KindSATMAKON = "satmakon"
+)
 
 // Profile is what the panel shows about the signed-in admin.
 type Profile struct {
@@ -145,21 +158,35 @@ func (h *Handler) login(w http.ResponseWriter, r *http.Request) {
 	if !httpx.DecodeJSON(w, r, &req) {
 		return
 	}
+	if req.Kind == "" {
+		req.Kind = KindHolliHop
+	}
+	if req.Kind != KindHolliHop && req.Kind != KindSATMAKON {
+		httpx.WriteError(w, r, http.StatusBadRequest, httpx.CodeBadRequest, "kind is hollihop or satmakon")
+		return
+	}
 	if req.Login == "" || req.Password == "" || len(req.Login) > 100 || len(req.Password) > 256 {
 		httpx.WriteError(w, r, http.StatusBadRequest, httpx.CodeBadRequest, "login and password are required")
 		return
 	}
 	now := time.Now()
-	if !h.byIP.Allow(httpx.ClientIP(r, h.trustProxy), now) || !h.byLogin.Allow(strings.ToLower(strings.TrimSpace(req.Login)), now) {
+	if !h.byIP.Allow(httpx.ClientIP(r, h.trustProxy), now) || !h.byLogin.Allow(req.Kind+":"+strings.ToLower(strings.TrimSpace(req.Login)), now) {
 		w.Header().Set("Retry-After", strconv.Itoa(int(window.Seconds())))
 		httpx.WriteError(w, r, http.StatusTooManyRequests, httpx.CodeRateLimited, "too many sign-in attempts; try again in 15 minutes")
 		return
 	}
 
-	token, p, err := h.svc.Login(r.Context(), req.Login, req.Password)
+	var token string
+	var p Principal
+	var err error
+	if req.Kind == KindSATMAKON {
+		token, p, err = h.svc.LoginAccount(r.Context(), req.Login, req.Password)
+	} else {
+		token, p, err = h.svc.Login(r.Context(), req.Login, req.Password)
+	}
 	switch {
-	case errors.Is(err, ErrBadCredentials):
-		httpx.WriteError(w, r, http.StatusUnauthorized, CodeInvalidCredentials, ErrBadCredentials.Error())
+	case errors.Is(err, ErrBadCredentials), errors.Is(err, ErrBadAccount):
+		httpx.WriteError(w, r, http.StatusUnauthorized, CodeInvalidCredentials, err.Error())
 		return
 	case errors.Is(err, ErrNotAdmin):
 		httpx.WriteError(w, r, http.StatusForbidden, CodeNotAdmin, ErrNotAdmin.Error()+"; ask a manager, the CEO or the IT moderator")
@@ -178,6 +205,87 @@ func (h *Handler) login(w http.ResponseWriter, r *http.Request) {
 		HttpOnly: true, Secure: h.secure, SameSite: http.SameSiteStrictMode,
 	})
 	h.writeProfile(w, r, p)
+}
+
+type setupRequest struct {
+	Token    string `json:"token"`
+	Password string `json:"password"`
+}
+
+// SetupInfo is whom a working setup link is for.
+type SetupInfo struct {
+	Username  string     `json:"username"`
+	Name      string     `json:"name"`
+	ExpiresAt *time.Time `json:"expires_at,omitempty"` // while the link works
+}
+
+// setupStart checks what every setup request needs (no session: the link is
+// the proof) and reads it.
+func (h *Handler) setupStart(w http.ResponseWriter, r *http.Request) (setupRequest, bool) {
+	var req setupRequest
+	if r.Header.Get(CSRFHeader) == "" {
+		httpx.WriteError(w, r, http.StatusForbidden, httpx.CodeForbidden, "missing "+CSRFHeader+" header")
+		return req, false
+	}
+	if !httpx.DecodeJSON(w, r, &req) {
+		return req, false
+	}
+	if !h.byIP.Allow(httpx.ClientIP(r, h.trustProxy), time.Now()) {
+		w.Header().Set("Retry-After", strconv.Itoa(int(window.Seconds())))
+		httpx.WriteError(w, r, http.StatusTooManyRequests, httpx.CodeRateLimited, "too many attempts; try again in 15 minutes")
+		return req, false
+	}
+	if req.Token == "" || len(req.Token) > 100 {
+		httpx.WriteError(w, r, http.StatusGone, CodeSetupInvalid, ErrSetupInvalid.Error())
+		return req, false
+	}
+	return req, true
+}
+
+// setupCheck says whom a setup link is for, before they choose a password.
+func (h *Handler) setupCheck(w http.ResponseWriter, r *http.Request) {
+	req, ok := h.setupStart(w, r)
+	if !ok {
+		return
+	}
+	a, err := h.svc.SetupAccount(r.Context(), req.Token)
+	if h.setupError(w, r, err) {
+		return
+	}
+	until := a.SetupExpiresAt.Time
+	httpx.WriteJSON(w, r, http.StatusOK, SetupInfo{Username: a.Username, Name: a.Name, ExpiresAt: &until})
+}
+
+// setup sets a SATMAKON account's password from its setup link.
+func (h *Handler) setup(w http.ResponseWriter, r *http.Request) {
+	req, ok := h.setupStart(w, r)
+	if !ok {
+		return
+	}
+	if len(req.Password) > 1024 {
+		httpx.WriteError(w, r, http.StatusUnprocessableEntity, CodeWeakPassword, ErrWeakPassword.Error())
+		return
+	}
+	a, err := h.svc.SetPassword(r.Context(), req.Token, req.Password)
+	if h.setupError(w, r, err) {
+		return
+	}
+	httpx.Logger(r.Context()).Info("admin account password set", slog.Int("account", int(a.ID)))
+	httpx.WriteJSON(w, r, http.StatusOK, SetupInfo{Username: a.Username, Name: a.Name})
+}
+
+func (h *Handler) setupError(w http.ResponseWriter, r *http.Request, err error) bool {
+	switch {
+	case err == nil:
+		return false
+	case errors.Is(err, ErrSetupInvalid):
+		httpx.WriteError(w, r, http.StatusGone, CodeSetupInvalid, err.Error())
+	case errors.Is(err, ErrWeakPassword):
+		httpx.WriteError(w, r, http.StatusUnprocessableEntity, CodeWeakPassword, err.Error())
+	default:
+		h.internal(w, r, "admin account setup", err)
+	}
+	return true
 }
 
 func (h *Handler) logout(w http.ResponseWriter, r *http.Request) {
