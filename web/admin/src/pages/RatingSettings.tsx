@@ -7,7 +7,7 @@ import { Empty, ErrorNotice, Loading, Notice, PageIcon } from '../components/ui'
 import { dateTime } from '../lib/dates';
 
 // The rating's rules (spec 29.6) and the students kept off the board
-// (29.10). Every admin reads the rules; super admins change them.
+// (29.10). Whoever has the rating right reads and changes them.
 
 type Field = { key: Exclude<keyof RatingSettings, 'updated_by' | 'updated_at'>; label: string; help: string; min: number; max: number; step?: number; unit?: string };
 
@@ -47,7 +47,7 @@ function Rules({ saved }: { saved: RatingSettings }) {
   const me = useMe().data;
   const save = useSaveRatingSettings();
   const [draft, setDraft] = useState(saved);
-  const canEdit = !!me?.super;
+  const canEdit = !!me?.rights.includes('rating');
   const changed = [...BOARD, ...DUTY].some((f) => draft[f.key] !== saved[f.key]);
   const group = (title: string, fields: Field[]) => (
     <section className="card stack" style={{ gap: 14 }}>
@@ -77,7 +77,7 @@ function Rules({ saved }: { saved: RatingSettings }) {
         e.preventDefault();
         save.mutate(draft);
       }}>
-      {!canEdit && <Notice>Only super admins change the rules.</Notice>}
+      {!canEdit && <Notice>Only a manager, the CEO or the IT moderator changes the rules.</Notice>}
       {group('The month and the board', BOARD)}
       {group('What teachers must do', DUTY)}
       {save.isError && (

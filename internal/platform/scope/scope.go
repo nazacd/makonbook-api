@@ -4,10 +4,10 @@
 //	(@all_offices::bool OR g.office_id = ANY (@office_ids::int[]))
 //
 // so a branch admin never receives another branch's rows, whatever the page
-// asks for. Rows without an office are visible only to super admins.
+// asks for. Rows without an office are visible only to those who see all.
 package scope
 
-// Offices: All for super admins; otherwise only IDs.
+// Offices: All for every admin panel role but admin; otherwise only IDs.
 type Offices struct {
 	All bool
 	IDs []int32

@@ -1,58 +1,98 @@
-import {
-  Activity,
-  BarChart3,
-  FileCheck2,
-  Settings2,
-  BookOpenCheck,
-  CalendarCheck,
-  CalendarClock,
-  CalendarRange,
-  CircleAlert,
-  ClipboardCheck,
-  Flag,
-  ShieldAlert,
-  GraduationCap,
-  LifeBuoy,
-  ListChecks,
-  LogOut,
-  Moon,
-  PenLine,
-  ReceiptText,
-  School,
-  Send,
-  ShieldCheck,
-  SlidersHorizontal,
-  Sun,
-  Users,
-  Trophy,
-  type LucideIcon,
-} from 'lucide-react';
-import type { ReactNode } from 'react';
-import { Navigate, NavLink, Outlet } from 'react-router';
+import { ChevronDown, LogOut, Moon, Sun, type LucideIcon } from 'lucide-react';
+import { useState, type ReactNode } from 'react';
+import { Link, Navigate, NavLink, Outlet, useLocation } from 'react-router';
 
-import { useMe, useSignOut } from '../api/hooks';
+import { useMe, useSignOut, type Profile } from '../api/hooks';
+import { homeOf, LAYOUT, layoutFor, placeOf, scopeLine, tabsFor, type Area } from '../lib/nav';
 import { useTheme } from '../lib/theme';
 import { SignIn } from '../pages/SignIn';
 import { Wordmark } from './brand/Logo';
-import { ErrorNotice, Loading } from './ui';
+import { ErrorNotice, Loading, Notice } from './ui';
 
-// Signed out, every address shows the sign-in form; signed in, the panel:
-// a floating sidebar (sections by area, as the admin may see them) beside
-// the page, as on sat.makonbook.uz.
+// Signed out, every address shows the sign-in form; signed in, the panel of
+// the person's role (lib/nav.ts): a floating sidebar of areas, the rarely
+// used ones folded under More, beside the page, whose area's other pages are
+// tabs above it. An examiner has no sidebar: a bar along the top.
 
-function Item({ to, end, icon: I, children }: { to: string; end?: boolean; icon: LucideIcon; children: ReactNode }) {
+const MORE_KEY = 'mb.admin.more';
+
+function Item({ area, me, active }: { area: Area; me: Profile; active: boolean }) {
+  const I: LucideIcon = area.icon;
   return (
-    <NavLink to={to} end={end}>
+    <Link to={tabsFor(me, area)[0]?.to ?? '/'} className={active ? 'active' : undefined} aria-current={active ? 'page' : undefined}>
       <I size={18} strokeWidth={1.9} aria-hidden />
-      <span>{children}</span>
-    </NavLink>
+      <span>{area.label}</span>
+    </Link>
+  );
+}
+
+function initials(name: string) {
+  return name
+    .split(/\s+/)
+    .map((w) => w[0])
+    .join('')
+    .slice(0, 2)
+    .toUpperCase();
+}
+
+function Foot({ me }: { me: Profile }) {
+  const signOut = useSignOut();
+  const { dark, toggle } = useTheme();
+  return (
+    <div className="sidebar-foot">
+      <div className="who">
+        <span className="who-avatar" aria-hidden>
+          {initials(me.name)}
+        </span>
+        <div className="who-text">
+          <div>{me.name}</div>
+          <div className="small faint">{scopeLine(me)}</div>
+        </div>
+      </div>
+      <div className="foot-row">
+        <button className="icon-btn" onClick={toggle} aria-label={dark ? 'Light mode' : 'Dark mode'} title={dark ? 'Light mode' : 'Dark mode'}>
+          {dark ? <Sun size={17} /> : <Moon size={17} />}
+        </button>
+        <button className="btn secondary small" style={{ flex: 1 }} onClick={() => signOut.mutate()} disabled={signOut.isPending}>
+          <LogOut size={15} aria-hidden /> Sign out
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/** The page, or a notice when its area isn't the person's; tabs above it when the area has several. */
+function Page({ me }: { me: Profile }) {
+  const { pathname } = useLocation();
+  const place = placeOf(pathname);
+  if (place && !me.rights.includes(place.tab.right)) {
+    return (
+      <Notice tone="warning" title="Not in your panel">
+        Your role doesn’t open this page. <Link to={homeOf(me)}>Back to your first page</Link>
+      </Notice>
+    );
+  }
+  const tabs = place ? tabsFor(me, place.area) : [];
+  return (
+    <>
+      {tabs.length > 1 && (
+        <nav className="area-tabs" aria-label={place!.area.label}>
+          {tabs.map((t) => (
+            <NavLink key={t.to} to={t.to} className={t === place!.tab ? 'on' : undefined} aria-current={t === place!.tab ? 'page' : undefined}>
+              {t.label}
+            </NavLink>
+          ))}
+        </nav>
+      )}
+      <Outlet />
+    </>
   );
 }
 
 export function Shell() {
   const me = useMe();
-  const signOut = useSignOut();
-  const { dark, toggle } = useTheme();
+  const { pathname } = useLocation();
+  const [moreOpen, setMoreOpen] = useState(() => localStorage.getItem(MORE_KEY) === '1');
 
   if (me.isPending) return <Loading />;
   if (me.isError) {
@@ -65,153 +105,78 @@ export function Shell() {
   if (!me.data) return <SignIn />;
 
   const p = me.data;
-  const branches = p.super || p.offices.length > 0;
-  const scope = p.super
-    ? 'Super admin · all branches'
-    : [p.offices.map((o) => o.name).join(', '), p.editor ? 'Practice editor' : ''].filter(Boolean).join(' · ');
-  const initials = p.name
-    .split(/\s+/)
-    .map((w) => w[0])
-    .join('')
-    .slice(0, 2)
-    .toUpperCase();
+  if (p.role === 'examiner') return <TopShell me={p} />;
+
+  const { main, more } = layoutFor(p);
+  const here = placeOf(pathname)?.area.id;
+  // A page under More shows its row even while More is folded.
+  const showMore = moreOpen || more.some((a) => a.id === here);
+  const toggleMore = () => {
+    localStorage.setItem(MORE_KEY, showMore ? '0' : '1');
+    setMoreOpen(!showMore);
+  };
+
   return (
     <div className="shell">
       <aside className="sidebar">
-        <Wordmark />
+        <Wordmark panel={LAYOUT[p.role].title} />
         <nav className="nav" aria-label="Main">
-          {p.super && (
+          {main.map((a) => (
+            <Item key={a.id} area={a} me={p} active={a.id === here} />
+          ))}
+          {more.length > 0 && (
             <>
-              <div className="nav-label">School</div>
-              <Item to="/school" icon={School}>
-                Overview
-              </Item>
-            </>
-          )}
-          {branches && (
-            <>
-              <div className="nav-label">SAT results</div>
-              <Item to="/results" end icon={BarChart3}>
-                Statistics
-              </Item>
-              <Item to="/results/certificates" icon={FileCheck2}>
-                Certificates
-              </Item>
-              {p.super && (
-                <Item to="/results/settings" icon={Settings2}>
-                  Results settings
-                </Item>
-              )}
-              <div className="nav-label">Attendance</div>
-              <Item to="/lessons" icon={CalendarCheck}>
-                Lessons
-              </Item>
-              <Item to="/corrections" icon={PenLine}>
-                Teacher corrections
-              </Item>
-              <div className="nav-label">HolliHop</div>
-              <Item to="/writes" icon={Send}>
-                HolliHop writes
-              </Item>
-              <Item to="/issues" icon={CircleAlert}>
-                HolliHop issues
-              </Item>
-              <div className="nav-label">Rating</div>
-              <Item to="/rating/calendars" icon={CalendarRange}>
-                Lesson calendars
-              </Item>
-              <Item to="/rating/missed" icon={ReceiptText}>
-                Missed ratings
-              </Item>
-              <Item to="/exams" icon={ClipboardCheck}>
-                Exams
-              </Item>
-              <Item to="/term-grades" icon={GraduationCap}>
-                Term grades
-              </Item>
-              <Item to="/rating/settings" icon={SlidersHorizontal}>
-                Rating rules
-              </Item>
-              <div className="nav-label">Support</div>
-              <Item to="/support/teachers" icon={LifeBuoy}>
-                Support teachers
-              </Item>
-              <Item to="/support/lessons" icon={CalendarClock}>
-                Support lessons
-              </Item>
-              <Item to="/support/topics" icon={ListChecks}>
-                Support topics
-              </Item>
-              <div className="nav-label">People</div>
-              <Item to="/parents" icon={Users}>
-                Parents
-              </Item>
-              <Item to="/activity" icon={Activity}>
-                Who uses it
-              </Item>
-            </>
-          )}
-          <div className="nav-label">Practice</div>
-          {p.editor && (
-            <>
-              <Item to="/practice" icon={BookOpenCheck}>
-                Practice tests
-              </Item>
-              <Item to="/practice/queue" icon={ListChecks}>
-                Questions to fix
-              </Item>
-              <Item to="/competitions" icon={Trophy}>
-                Competitions
-              </Item>
-            </>
-          )}
-          <Item to="/reports" icon={Flag}>
-            Issue reports
-          </Item>
-          <div className="nav-label">Arena</div>
-          <Item to="/arena" icon={ShieldAlert}>
-            Moderation
-          </Item>
-          {p.super && (
-            <>
-              <div className="nav-label">Access</div>
-              <Item to="/access" icon={ShieldCheck}>
-                Admins
-              </Item>
+              <button type="button" className="nav-more" aria-expanded={showMore} onClick={toggleMore}>
+                <span>More</span>
+                <ChevronDown size={16} aria-hidden />
+              </button>
+              {showMore && more.map((a) => <Item key={a.id} area={a} me={p} active={a.id === here} />)}
             </>
           )}
         </nav>
-        <div className="sidebar-foot">
-          <div className="who">
-            <span className="who-avatar" aria-hidden>
-              {initials}
-            </span>
-            <div className="who-text">
-              <div>{p.name}</div>
-              <div className="small faint">{scope}</div>
-            </div>
-          </div>
-          <div className="foot-row">
-            <button className="icon-btn" onClick={toggle} aria-label={dark ? 'Light mode' : 'Dark mode'} title={dark ? 'Light mode' : 'Dark mode'}>
-              {dark ? <Sun size={17} /> : <Moon size={17} />}
-            </button>
-            <button className="btn secondary small" style={{ flex: 1 }} onClick={() => signOut.mutate()} disabled={signOut.isPending}>
-              <LogOut size={15} aria-hidden /> Sign out
-            </button>
-          </div>
-        </div>
+        <Foot me={p} />
       </aside>
       <main className="main">
-        <Outlet />
+        <Page me={p} />
       </main>
     </div>
   );
 }
 
-/** The first page: lessons, or practice tests for an editor with no branches. */
+/** An examiner's frame: no sidebar, the exams' pages along the top. */
+function TopShell({ me }: { me: Profile }) {
+  const { pathname } = useLocation();
+  const place = placeOf(pathname);
+  const exams = layoutFor(me).main.flatMap((a) => tabsFor(me, a));
+  return (
+    <div className="topshell">
+      <header className="topbar">
+        <Wordmark panel={LAYOUT[me.role].title} />
+        <nav className="topbar-nav" aria-label="Main">
+          {exams.map((t) => (
+            <NavLink key={t.to} to={t.to} className={place?.tab === t ? 'active' : undefined}>
+              {t.label}
+            </NavLink>
+          ))}
+        </nav>
+        <Foot me={me} />
+      </header>
+      <main className="main">
+        <TopPage me={me} />
+      </main>
+    </div>
+  );
+}
+
+function TopPage({ me }: { me: Profile }): ReactNode {
+  const { pathname } = useLocation();
+  const place = placeOf(pathname);
+  if (place && !me.rights.includes(place.tab.right)) return <Navigate to={homeOf(me)} replace />;
+  return <Outlet />;
+}
+
+/** The first page: the first of the person's sidebar. */
 export function Home() {
   const me = useMe().data;
-  const editorOnly = me && !me.super && me.offices.length === 0 && me.editor;
-  const reportsOnly = me && !me.super && me.offices.length === 0 && !me.editor;
-  return <Navigate to={reportsOnly ? '/reports' : editorOnly ? '/practice' : '/lessons'} replace />;
+  return me ? <Navigate to={homeOf(me)} replace /> : null;
 }

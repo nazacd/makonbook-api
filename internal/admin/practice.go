@@ -21,22 +21,23 @@ const (
 var figureKey = regexp.MustCompile(`^[\p{L}\p{N}._/ ()\-]+$`)
 
 func (h *Handler) registerPractice(mux *http.ServeMux) {
-	mux.HandleFunc("GET /v1/admin/practice/tests", h.RequireEditor(h.practiceTests))
-	mux.HandleFunc("GET /v1/admin/practice/tests/{code}", h.RequireEditor(h.practiceTest))
-	mux.HandleFunc("POST /v1/admin/practice/tests/{code}/approval", h.RequireEditor(h.practiceApproveTest))
-	mux.HandleFunc("GET /v1/admin/practice/questions", h.RequireEditor(h.practiceQuestions))
-	mux.HandleFunc("GET /v1/admin/practice/questions/{id}", h.RequireEditor(h.practiceQuestion))
-	mux.HandleFunc("PUT /v1/admin/practice/questions/{id}", h.RequireEditor(h.practiceUpdate))
-	mux.HandleFunc("POST /v1/admin/practice/questions/{id}/approval", h.RequireEditor(h.practiceApproval))
-	mux.HandleFunc("POST /v1/admin/practice/questions/{id}/picture", h.RequireEditor(h.practicePicture))
-	mux.HandleFunc("GET /v1/admin/practice/taxonomy", h.RequireEditor(h.practiceTaxonomy))
-	mux.HandleFunc("GET /v1/admin/practice/figures", h.RequireEditor(h.practiceFigure))
-	mux.HandleFunc("POST /v1/admin/practice/images", h.RequireEditor(h.practiceUpload))
-	mux.HandleFunc("GET /v1/admin/practice/reports", h.Require(h.practiceReports))
-	mux.HandleFunc("PUT /v1/admin/practice/reports/{id}", h.Require(h.practiceReportStatus))
+	edit, reports := h.Need(RightPractice), h.Need(RightReports)
+	mux.HandleFunc("GET /v1/admin/practice/tests", edit(h.practiceTests))
+	mux.HandleFunc("GET /v1/admin/practice/tests/{code}", edit(h.practiceTest))
+	mux.HandleFunc("POST /v1/admin/practice/tests/{code}/approval", edit(h.practiceApproveTest))
+	mux.HandleFunc("GET /v1/admin/practice/questions", edit(h.practiceQuestions))
+	mux.HandleFunc("GET /v1/admin/practice/questions/{id}", edit(h.practiceQuestion))
+	mux.HandleFunc("PUT /v1/admin/practice/questions/{id}", edit(h.practiceUpdate))
+	mux.HandleFunc("POST /v1/admin/practice/questions/{id}/approval", edit(h.practiceApproval))
+	mux.HandleFunc("POST /v1/admin/practice/questions/{id}/picture", edit(h.practicePicture))
+	mux.HandleFunc("GET /v1/admin/practice/taxonomy", edit(h.practiceTaxonomy))
+	mux.HandleFunc("GET /v1/admin/practice/figures", edit(h.practiceFigure))
+	mux.HandleFunc("POST /v1/admin/practice/images", edit(h.practiceUpload))
+	mux.HandleFunc("GET /v1/admin/practice/reports", reports(h.practiceReports))
+	mux.HandleFunc("PUT /v1/admin/practice/reports/{id}", reports(h.practiceReportStatus))
 }
 
-// practiceReports lists students' issue reports (spec 9.6); any admin.
+// practiceReports lists students' issue reports (spec 9.6).
 func (h *Handler) practiceReports(w http.ResponseWriter, r *http.Request) {
 	status := r.URL.Query().Get("status")
 	if status == "" {

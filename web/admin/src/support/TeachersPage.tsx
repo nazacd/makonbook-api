@@ -179,7 +179,7 @@ function AddTeacher({ onClose }: { onClose: () => void }) {
         </div>
       )}
       <p className="small muted" style={{ margin: 0 }}>
-        Not in the list? They must be in HolliHop and not fired; a teacher of another branch is added by that branch, or by a super admin. See also <Link to="/support/topics">the topics</Link>.
+        Not in the list? They must be in HolliHop and not fired; a teacher of another branch is added by that branch’s admin, or by a manager. See also <Link to="/support/topics">the topics</Link>.
       </p>
     </div>
   );

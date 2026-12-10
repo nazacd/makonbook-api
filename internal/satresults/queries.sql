@@ -145,7 +145,7 @@ LEFT JOIN credentials cr ON cr.person_kind = 'teacher' AND cr.person_id = x.id;
 -- name: Results :many
 -- The results list: a status (or all), a search in the names, newest
 -- sitting first. A branch admin sees results credited in their branches;
--- results with no credit yet only super admins see.
+-- results with no credit yet only those who see every branch.
 SELECT r.id, r.kind, r.validity, r.problems, r.paper_name, r.test_date, r.total, r.reading_writing, r.math,
        r.student_id, r.student_name, r.match_outcome, r.match_why, r.match_score, r.status, r.note,
        r.reviewed_by, r.reviewed_at, r.created_at, r.file_id,

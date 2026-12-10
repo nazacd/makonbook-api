@@ -2,9 +2,10 @@
 //
 // Admins sign in with their HolliHop login and password, which HolliHop
 // checks; MakonBook never stores them, nor the HolliHop key that comes back.
-// HolliHop has no roles, so admin_access lists who may use the panel: super
-// admins see every branch and manage the list, branch admins see only the
-// offices they were given — enforced in every admin query, not in the page.
+// HolliHop has no roles, so admin_access lists who may use the panel and as
+// what (roles.go): each role is a set of rights checked on every request,
+// and admins see only the branches they were given, enforced in every admin
+// query, not in the page.
 package admin
 
 import (
@@ -14,6 +15,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -35,13 +37,15 @@ var (
 	ErrUnavailable     = errors.New("HolliHop isn't answering; try again in a minute")
 	ErrUnauthorized    = errors.New("not signed in")
 	ErrNotFound        = errors.New("no such admin")
-	ErrInvalid         = errors.New("give at least one branch, or the editor right")
+	ErrInvalid         = errors.New("an admin needs at least one branch")
+	ErrUnknownRole     = errors.New("no such role")
 	ErrUnknownTeacher  = errors.New("no such teacher in MakonBook (only teachers with classes are synced)")
 	ErrUnknownEmployee = errors.New("no such employee in HolliHop")
 	ErrFired           = errors.New("fired in HolliHop")
-	ErrLastSuper       = errors.New("this is the last super admin; make someone else super admin first")
+	ErrLastTop         = errors.New("this is the last CEO or IT moderator; make someone else one first")
 	ErrUnknownOffice   = errors.New("no such branch")
-	ErrSuperProtected  = errors.New("super admins are managed on the server, not in the panel")
+	ErrRoleProtected   = errors.New("your role can't give, change or remove this one")
+	ErrSelf            = errors.New("you can't change or remove your own access")
 )
 
 // Member types, as HolliHop reports them.
@@ -57,22 +61,26 @@ type HolliHop interface {
 	FindEmployees(ctx context.Context, term string) ([]hollihop.Employee, error)
 }
 
-// Principal is a signed-in admin.
+// Principal is someone signed in to the panel.
 type Principal struct {
 	MemberType string
 	MemberID   int32
 	Name       string
-	Super      bool
-	OfficeIDs  []int32 // ignored for super admins
-	Editor     bool    // may edit practice content (super admins may too)
+	Role       Role
+	OfficeIDs  []int32 // an admin's branches; every other role sees all
 }
 
-// CanEdit reports whether the admin may edit practice tests and questions.
-func (p Principal) CanEdit() bool { return p.Super || p.Editor }
+// Has reports whether they have the right.
+func (p Principal) Has(r Right) bool { return p.Role.Has(r) }
 
-// Scope is the branches the admin may see and change.
+// Is reports whether p is the given person.
+func (p Principal) Is(memberType string, memberID int32) bool {
+	return p.MemberType == memberType && p.MemberID == memberID
+}
+
+// Scope is the branches they may see and change.
 func (p Principal) Scope() scope.Offices {
-	if p.Super {
+	if !p.Role.Branched() {
 		return scope.Offices{All: true}
 	}
 	return scope.Offices{IDs: p.OfficeIDs}
@@ -202,65 +210,81 @@ func (s *Service) Offices(ctx context.Context) ([]Office, error) {
 	return out, nil
 }
 
-// Grant gives (or changes) panel access; the server command's way, the only
-// one that can make, change or remove super admins. Super admins need no
-// branches. The person must exist and not be fired: teachers in our copy of
-// HolliHop (sign-in checks them there), employees in HolliHop itself when
-// it's configured. name, if empty, comes from there too.
-func (s *Service) Grant(ctx context.Context, memberType string, memberID int32, name string, super bool, officeIDs []int32) (admindb.AdminAccess, error) {
-	if super {
+// Grant gives (or changes) panel access from the server command, the only
+// way to make, change or remove a CEO or an IT moderator. The person must
+// exist and not be fired: teachers in our copy of HolliHop (sign-in checks
+// them there), employees in HolliHop itself when it's configured. name, if
+// empty, comes from there too.
+func (s *Service) Grant(ctx context.Context, memberType string, memberID int32, name string, role Role, officeIDs []int32) (admindb.AdminAccess, error) {
+	return s.grant(ctx, nil, memberType, memberID, name, role, officeIDs)
+}
+
+// GrantAs is the panel's grant, by someone signed in: they may give only
+// the roles their own allows (Role.CanGrant), change only someone whose role
+// they could give, and never themselves.
+func (s *Service) GrantAs(ctx context.Context, by Principal, memberType string, memberID int32, role Role, officeIDs []int32) (admindb.AdminAccess, error) {
+	if by.Is(memberType, memberID) {
+		return admindb.AdminAccess{}, ErrSelf
+	}
+	if role.Valid() && !by.Role.CanGrant(role) {
+		return admindb.AdminAccess{}, ErrRoleProtected
+	}
+	return s.grant(ctx, &by, memberType, memberID, "", role, officeIDs)
+}
+
+func (s *Service) grant(ctx context.Context, by *Principal, memberType string, memberID int32, name string, role Role, officeIDs []int32) (admindb.AdminAccess, error) {
+	if !role.Valid() {
+		return admindb.AdminAccess{}, ErrUnknownRole
+	}
+	if !role.Branched() || officeIDs == nil {
 		officeIDs = []int32{}
 	}
-	name, err := s.checkGrant(ctx, memberType, memberID, name, super || len(officeIDs) > 0, officeIDs)
+	if role.Branched() && len(officeIDs) == 0 {
+		return admindb.AdminAccess{}, ErrInvalid
+	}
+	name, err := s.checkGrant(ctx, memberType, memberID, name, officeIDs)
 	if err != nil {
 		return admindb.AdminAccess{}, err
 	}
 	var a admindb.AdminAccess
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := admindb.New(tx)
-		if !super {
-			if err := keepASuper(ctx, q, memberType, memberID); err != nil {
-				return err
-			}
+		if err := keepATop(ctx, q, memberType, memberID, role); err != nil {
+			return err
 		}
-		var err error
+		before, err := q.LockAccess(ctx, admindb.LockAccessParams{MemberType: memberType, MemberID: memberID})
+		had := err == nil
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return err
+		}
+		if had && by != nil && !by.Role.CanGrant(Role(before.Role)) {
+			return ErrRoleProtected
+		}
 		a, err = q.UpsertAccess(ctx, admindb.UpsertAccessParams{
-			MemberType: memberType, MemberID: memberID, Name: name, Super: super, OfficeIds: officeIDs,
+			MemberType: memberType, MemberID: memberID, Name: name, Role: string(role), OfficeIds: officeIDs,
 		})
-		return err
+		if err != nil {
+			return err
+		}
+		change := admindb.RecordChangeParams{
+			MemberType: memberType, MemberID: memberID, Name: a.Name, RoleAfter: text(a.Role),
+			OfficesBefore: []int32{}, OfficesAfter: a.OfficeIds,
+		}
+		if had {
+			if before.Role == a.Role && slices.Equal(before.OfficeIds, a.OfficeIds) {
+				return nil // nothing changed
+			}
+			change.RoleBefore, change.OfficesBefore = text(before.Role), before.OfficeIds
+		}
+		return s.record(ctx, q, by, change)
 	})
-	return a, err
-}
-
-// GrantBranch is the panel's grant: it makes or changes a branch admin and/or
-// an editor (editing needs no branches), and never touches a super admin
-// (ErrSuperProtected) — a super admin can't demote, remove or create another,
-// or themselves, from the panel.
-func (s *Service) GrantBranch(ctx context.Context, memberType string, memberID int32, officeIDs []int32, editor bool) (admindb.AdminAccess, error) {
-	if officeIDs == nil {
-		officeIDs = []int32{}
-	}
-	name, err := s.checkGrant(ctx, memberType, memberID, "", editor || len(officeIDs) > 0, officeIDs)
-	if err != nil {
-		return admindb.AdminAccess{}, err
-	}
-	a, err := admindb.New(s.pool).UpsertBranchAccess(ctx, admindb.UpsertBranchAccessParams{
-		MemberType: memberType, MemberID: memberID, Name: name, OfficeIds: officeIDs, Editor: editor,
-	})
-	if errors.Is(err, pgx.ErrNoRows) {
-		return admindb.AdminAccess{}, ErrSuperProtected
-	}
 	return a, err
 }
 
 // checkGrant validates a grant and returns the person's name.
-// granted says the grant gives some right (super, a branch, or editing).
-func (s *Service) checkGrant(ctx context.Context, memberType string, memberID int32, name string, granted bool, officeIDs []int32) (string, error) {
+func (s *Service) checkGrant(ctx context.Context, memberType string, memberID int32, name string, officeIDs []int32) (string, error) {
 	if memberType != TypeEmployee && memberType != TypeTeacher {
 		return "", fmt.Errorf("member type must be %s or %s", TypeEmployee, TypeTeacher)
-	}
-	if !granted {
-		return "", ErrInvalid
 	}
 	if err := s.checkOffices(ctx, officeIDs); err != nil {
 		return "", err
@@ -299,50 +323,69 @@ func (s *Service) checkGrant(ctx context.Context, memberType string, memberID in
 	return name, nil
 }
 
-// Revoke takes panel access away (the server command); their sessions end
-// with it.
+// Revoke takes panel access away from the server command; their sessions
+// end with it.
 func (s *Service) Revoke(ctx context.Context, memberType string, memberID int32) error {
+	return s.revoke(ctx, nil, memberType, memberID)
+}
+
+// RevokeAs is the panel's revoke: only someone whose role they could give,
+// and never themselves.
+func (s *Service) RevokeAs(ctx context.Context, by Principal, memberType string, memberID int32) error {
+	if by.Is(memberType, memberID) {
+		return ErrSelf
+	}
+	return s.revoke(ctx, &by, memberType, memberID)
+}
+
+func (s *Service) revoke(ctx context.Context, by *Principal, memberType string, memberID int32) error {
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := admindb.New(tx)
-		if err := keepASuper(ctx, q, memberType, memberID); err != nil {
+		if err := keepATop(ctx, q, memberType, memberID, ""); err != nil {
 			return err
 		}
-		n, err := q.DeleteAccess(ctx, admindb.DeleteAccessParams{MemberType: memberType, MemberID: memberID})
+		before, err := q.LockAccess(ctx, admindb.LockAccessParams{MemberType: memberType, MemberID: memberID})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrNotFound
+		}
 		if err != nil {
 			return err
 		}
-		if n == 0 {
-			return ErrNotFound
+		if by != nil && !by.Role.CanGrant(Role(before.Role)) {
+			return ErrRoleProtected
 		}
-		return nil
+		if _, err := q.DeleteAccess(ctx, admindb.DeleteAccessParams{MemberType: memberType, MemberID: memberID}); err != nil {
+			return err
+		}
+		return s.record(ctx, q, by, admindb.RecordChangeParams{
+			MemberType: memberType, MemberID: memberID, Name: before.Name, RoleBefore: text(before.Role),
+			OfficesBefore: before.OfficeIds, OfficesAfter: []int32{},
+		})
 	})
 }
 
-// RevokeBranch is the panel's revoke: branch admins only (ErrSuperProtected).
-func (s *Service) RevokeBranch(ctx context.Context, memberType string, memberID int32) error {
-	q := admindb.New(s.pool)
-	n, err := q.DeleteBranchAccess(ctx, admindb.DeleteBranchAccessParams{MemberType: memberType, MemberID: memberID})
-	if err != nil {
-		return err
+// record writes a change to the access list's history; by is nil for the
+// server command.
+func (s *Service) record(ctx context.Context, q *admindb.Queries, by *Principal, c admindb.RecordChangeParams) error {
+	c.At = ts(s.now())
+	if by != nil {
+		c.ByType, c.ByID, c.ByName = by.MemberType, by.MemberID, by.Name
 	}
-	if n > 0 {
-		return nil
+	if err := q.RecordChange(ctx, c); err != nil {
+		return fmt.Errorf("record access change: %w", err)
 	}
-	if a, err := q.GetAccess(ctx, admindb.GetAccessParams{MemberType: memberType, MemberID: memberID}); err == nil && a.Super {
-		return ErrSuperProtected
-	}
-	return ErrNotFound
+	return nil
 }
 
-// keepASuper refuses to take super admin away from the last one, which
-// would leave nobody able to manage admins from the panel.
-func keepASuper(ctx context.Context, q *admindb.Queries, memberType string, memberID int32) error {
-	supers, err := q.LockSupers(ctx)
+// keepATop refuses to leave nobody who is a CEO or an IT moderator, who alone
+// may make managers: role is the person's new one ("" when access goes).
+func keepATop(ctx context.Context, q *admindb.Queries, memberType string, memberID int32, role Role) error {
+	tops, err := q.LockTop(ctx)
 	if err != nil {
-		return fmt.Errorf("load super admins: %w", err)
+		return fmt.Errorf("load CEOs and IT moderators: %w", err)
 	}
-	if len(supers) == 1 && supers[0].MemberType == memberType && supers[0].MemberID == memberID {
-		return ErrLastSuper
+	if !role.Top() && len(tops) == 1 && tops[0].MemberType == memberType && tops[0].MemberID == memberID {
+		return ErrLastTop
 	}
 	return nil
 }
@@ -364,16 +407,49 @@ func (s *Service) checkOffices(ctx context.Context, ids []int32) error {
 	return nil
 }
 
-// FindStaff searches HolliHop's employees, to grant one access.
-func (s *Service) FindStaff(ctx context.Context, term string) ([]hollihop.Employee, error) {
+// Person is someone found by name to give access to: a HolliHop employee
+// or a teacher.
+type Person struct {
+	Type     string // TypeEmployee or TypeTeacher
+	ID       int32
+	Name     string
+	Position string
+	Fired    bool
+	Offices  []string
+}
+
+// FindPeople searches the teachers (our copy of HolliHop's) and HolliHop's
+// employees, to give one access. Teachers come first; without HolliHop,
+// only teachers.
+func (s *Service) FindPeople(ctx context.Context, term string) ([]Person, error) {
+	teachers, err := admindb.New(s.pool).FindTeachers(ctx, term)
+	if err != nil {
+		return nil, fmt.Errorf("find teachers: %w", err)
+	}
+	out := make([]Person, 0, len(teachers))
+	for _, t := range teachers {
+		out = append(out, Person{Type: TypeTeacher, ID: t.ID, Name: t.Name, Position: "Teacher", Fired: t.Fired})
+	}
 	if s.hollihop == nil {
-		return nil, ErrUnavailable
+		return out, nil
 	}
 	found, err := s.hollihop.FindEmployees(ctx, term)
 	if err != nil {
 		return nil, fmt.Errorf("%w (%w)", ErrUnavailable, err)
 	}
-	return found, nil
+	for _, e := range found {
+		p := Person{Type: TypeEmployee, ID: e.ID, Name: strings.TrimSpace(e.FirstName + " " + e.LastName), Position: e.Position, Fired: e.Fired}
+		for _, o := range e.Offices {
+			p.Offices = append(p.Offices, o.Name)
+		}
+		out = append(out, p)
+	}
+	return out, nil
+}
+
+// Changes is the access list's history, newest first.
+func (s *Service) Changes(ctx context.Context, limit int32) ([]admindb.AdminAccessChange, error) {
+	return admindb.New(s.pool).ListChanges(ctx, limit)
 }
 
 // List returns the access list.
@@ -382,7 +458,7 @@ func (s *Service) List(ctx context.Context) ([]admindb.AdminAccess, error) {
 }
 
 func principal(a admindb.AdminAccess) Principal {
-	return Principal{MemberType: a.MemberType, MemberID: a.MemberID, Name: a.Name, Super: a.Super, OfficeIDs: a.OfficeIds, Editor: a.Editor}
+	return Principal{MemberType: a.MemberType, MemberID: a.MemberID, Name: a.Name, Role: Role(a.Role), OfficeIDs: a.OfficeIds}
 }
 
 func hash(token string) []byte {
@@ -391,3 +467,5 @@ func hash(token string) []byte {
 }
 
 func ts(t time.Time) pgtype.Timestamptz { return pgtype.Timestamptz{Time: t, Valid: true} }
+
+func text(s string) pgtype.Text { return pgtype.Text{String: s, Valid: true} }

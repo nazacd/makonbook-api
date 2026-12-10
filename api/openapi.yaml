@@ -2558,7 +2558,7 @@ paths:
   /v1/admin/competitions:
     get:
       security: [{ adminCookie: [] }]
-      summary: Every competition, drafts included (editors)
+      summary: Every competition, drafts included (the practice right)
       operationId: adminCompetitions
       tags: [admin]
       responses:
@@ -2573,7 +2573,7 @@ paths:
       security: [{ adminCookie: [] }]
       parameters:
         - $ref: "#/components/parameters/AdminCSRF"
-      summary: Make a competition, as a draft (editors)
+      summary: Make a competition, as a draft (the practice right)
       operationId: adminCreateCompetition
       tags: [admin]
       requestBody:
@@ -2596,7 +2596,7 @@ paths:
       security: [{ adminCookie: [] }]
       parameters:
         - $ref: "#/components/parameters/AdminCSRF"
-      summary: Draw bank questions for a competition (editors)
+      summary: Draw bank questions for a competition (the practice right)
       description: The counts asked per difficulty from the skills (none, the whole subject), the same for everyone, easy to hard. Held questions are left out.
       operationId: adminDrawCompetition
       tags: [admin]
@@ -2636,7 +2636,7 @@ paths:
   /v1/admin/competitions/reservable:
     get:
       security: [{ adminCookie: [] }]
-      summary: Questions a reserved competition may use (editors)
+      summary: Questions a reserved competition may use (the practice right)
       description: In review or approved, in no mock test and held by no other competition; newest first, 100 at most.
       operationId: adminReservableQuestions
       tags: [admin]
@@ -2658,7 +2658,7 @@ paths:
       - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
     get:
       security: [{ adminCookie: [] }]
-      summary: A competition with its questions (editors)
+      summary: A competition with its questions (the practice right)
       operationId: adminCompetition
       tags: [admin]
       responses:
@@ -2678,7 +2678,7 @@ paths:
       security: [{ adminCookie: [] }]
       parameters:
         - $ref: "#/components/parameters/AdminCSRF"
-      summary: Change a competition (editors)
+      summary: Change a competition (the practice right)
       description: Once it has started or anyone has taken it, only the title, description and prize change; the rest stays.
       operationId: adminUpdateCompetition
       tags: [admin]
@@ -2700,7 +2700,7 @@ paths:
       security: [{ adminCookie: [] }]
       parameters:
         - $ref: "#/components/parameters/AdminCSRF"
-      summary: Delete a competition nobody has taken (editors)
+      summary: Delete a competition nobody has taken (the practice right)
       operationId: adminDeleteCompetition
       tags: [admin]
       responses:
@@ -2718,7 +2718,7 @@ paths:
       security: [{ adminCookie: [] }]
       parameters:
         - $ref: "#/components/parameters/AdminCSRF"
-      summary: Publish a competition (editors)
+      summary: Publish a competition (the practice right)
       description: Checks its questions first, at least one and all approved, of its subject, held by no other competition and, for a reserved one, in no mock test.
       operationId: adminPublishCompetition
       tags: [admin]
@@ -2733,7 +2733,7 @@ paths:
       security: [{ adminCookie: [] }]
       parameters:
         - $ref: "#/components/parameters/AdminCSRF"
-      summary: Take a competition back before it starts (editors)
+      summary: Take a competition back before it starts (the practice right)
       operationId: adminUnpublishCompetition
       tags: [admin]
       responses:
@@ -5057,7 +5057,7 @@ paths:
           content: { application/json: { schema: { $ref: "#/components/schemas/RatingSettings" } } }
         "401": { $ref: "#/components/responses/Error" }
     put:
-      summary: Change the rating's rules (super admins)
+      summary: Change the rating's rules (the rating right)
       description: |
         Spec 29.6. They apply from now: to the months as they are computed,
         and to what closes and is fined afterwards. 422 `invalid_rating` for
@@ -5836,7 +5836,7 @@ paths:
         "401": { $ref: "#/components/responses/Error" }
     post:
       summary: Add a topic
-      description: The topics are every branch's, so super admins only (403 otherwise). A name is once per subject.
+      description: The topics are every branch's, so only with the support_topics right (403 otherwise). A name is once per subject.
       operationId: adminAddSupportTopic
       tags: [admin]
       security: [{ adminCookie: [] }]
@@ -5861,7 +5861,7 @@ paths:
   /v1/admin/support/topics/{id}:
     put:
       summary: Change a topic, or retire it
-      description: A topic is retired (`active` false), never deleted; requests keep it. Super admins only.
+      description: A topic is retired (`active` false), never deleted; requests keep it. The support_topics right.
       operationId: adminChangeSupportTopic
       tags: [admin]
       security: [{ adminCookie: [] }]
@@ -6258,7 +6258,7 @@ paths:
 
   /v1/admin/data-quality/issues/{id}/merge:
     post:
-      summary: Merge the web account that holds a person's number into them (super admins)
+      summary: Merge the web account that holds a person's number into them (the merge_accounts right)
       description: |
         For an open `self_account_conflict` issue: the person signed up on
         the web with their number before HolliHop had it (or their HolliHop
@@ -6285,7 +6285,11 @@ paths:
 
   /v1/admin/access:
     get:
-      summary: Who can use the admin panel (super admins only)
+      summary: Who can use the admin panel, and as what (the access right)
+      description: |
+        From the top role down (spec 13.1). `can_change` says whether the
+        reader may change or remove each one; `grantable` the roles the reader
+        may give.
       operationId: adminAccessList
       tags: [admin]
       security: [{ adminCookie: [] }]
@@ -6294,19 +6298,39 @@ paths:
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
 
+  /v1/admin/access/history:
+    get:
+      summary: The access list's latest 200 changes, newest first (the access right)
+      operationId: adminAccessHistory
+      tags: [admin]
+      security: [{ adminCookie: [] }]
+      responses:
+        "200":
+          description: Changes
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [changes]
+                properties:
+                  changes: { type: array, items: { $ref: "#/components/schemas/AdminAccessChange" } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+
   /v1/admin/access/{member_type}/{member_id}:
     parameters:
       - { name: member_type, in: path, required: true, schema: { type: string, enum: [employee, teacher] } }
       - { name: member_id, in: path, required: true, schema: { type: integer }, description: HolliHop employee or teacher id }
     put:
-      summary: Make someone a branch admin and/or practice editor, or change that (super admins only)
+      summary: Give someone a role in the panel, or change it (the access right)
       description: |
-        The name comes from HolliHop. An editor needs no branches, but a grant
-        must give at least one branch or `editor`. The panel only manages
-        branch admins and editors:
-        it can't make anyone a super admin, nor change any super admin
-        (another one or yourself) — 403 `super_admin_protected`. Super admins
-        are managed on the server (`makonbook admin grant|revoke`).
+        The name comes from HolliHop. An admin needs at least one branch; the
+        other roles see every branch and keep none (`office_ids` is ignored).
+        The CEO and the IT moderator give managers, admins, methodists and
+        examiners; a manager gives admins, methodists and examiners. Nobody
+        gives a role above that, changes someone whose role they couldn't give,
+        or changes themselves: 403 `role_protected`, `own_access`. CEOs and IT
+        moderators are made on the server (`makonbook admin grant|revoke`).
       operationId: adminGrantAccess
       tags: [admin]
       security: [{ adminCookie: [] }]
@@ -6318,28 +6342,29 @@ paths:
           application/json:
             schema:
               type: object
-              required: [office_ids]
+              required: [role]
               properties:
-                super: { type: boolean, const: false, description: "Must be false or absent: super admins are made on the server" }
-                office_ids: { type: array, items: { type: integer }, description: "May be empty for an editor only" }
-                editor: { type: boolean, description: May edit practice tests and questions }
+                role: { $ref: "#/components/schemas/AdminRole" }
+                office_ids: { type: array, items: { type: integer }, description: "An admin's branches, at least one" }
       responses:
         "200": { $ref: "#/components/responses/AccessList" }
-        "400": { $ref: "#/components/responses/Error" }
+        "400":
+          description: "`bad_request`: an unknown role or branch, or an admin without branches"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
         "401": { $ref: "#/components/responses/Error" }
         "403":
-          description: "`super_admin_protected` (a super admin, or `super: true`), `forbidden` (not a super admin, or no CSRF header)"
+          description: "`role_protected` (a role above the reader's to give, or someone with one), `own_access`, `forbidden` (no access right, or no CSRF header)"
           content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
         "404":
-          description: "`not_found` — no such employee in HolliHop, or teacher in MakonBook"
+          description: "`not_found`: no such employee in HolliHop, or teacher in MakonBook"
           content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
         "422":
           description: "`fired` in HolliHop"
           content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
         "503": { $ref: "#/components/responses/Error" }
     delete:
-      summary: Remove a branch admin (super admins only); their sessions end at once
-      description: Super admins can't be removed in the panel (403 `super_admin_protected`), yourself included.
+      summary: Take someone's access away (the access right); their sessions end at once
+      description: The same limits as giving a role (403 `role_protected`, `own_access`).
       operationId: adminRevokeAccess
       tags: [admin]
       security: [{ adminCookie: [] }]
@@ -6353,15 +6378,15 @@ paths:
 
   /v1/admin/staff:
     get:
-      summary: Search HolliHop's employees, to give one access (super admins only)
+      summary: Search the teachers and HolliHop's employees, to give one access (the access right)
       operationId: adminFindStaff
       tags: [admin]
       security: [{ adminCookie: [] }]
       parameters:
-        - { name: q, in: query, required: true, schema: { type: string, minLength: 2, maxLength: 100 }, description: "Name, phone or email" }
+        - { name: q, in: query, required: true, schema: { type: string, minLength: 2, maxLength: 100 }, description: "A name; for employees also a phone or email" }
       responses:
         "200":
-          description: Up to 50 employees
+          description: Up to 20 teachers (MakonBook's copy of HolliHop's), then up to 50 employees
           content:
             application/json:
               schema:
@@ -6372,8 +6397,9 @@ paths:
                     type: array
                     items:
                       type: object
-                      required: [id, name, position, fired, offices]
+                      required: [member_type, id, name, position, fired, offices]
                       properties:
+                        member_type: { type: string, enum: [Employee, Teacher] }
                         id: { type: integer }
                         name: { type: string }
                         position: { type: string }
@@ -6386,7 +6412,7 @@ paths:
 
   /v1/admin/practice/tests:
     get:
-      summary: Practice tests and how far their review has come (editors)
+      summary: Practice tests and how far their review has come (the practice right)
       operationId: adminPracticeTests
       tags: [admin]
       security: [{ adminCookie: [] }]
@@ -6405,7 +6431,7 @@ paths:
 
   /v1/admin/practice/tests/{code}:
     get:
-      summary: One test with its questions in order (editors)
+      summary: One test with its questions in order (the practice right)
       operationId: adminPracticeTest
       tags: [admin]
       security: [{ adminCookie: [] }]
@@ -6432,7 +6458,7 @@ paths:
 
   /v1/admin/practice/tests/{code}/approval:
     post:
-      summary: Apply the AI's fixes to the test's questions and approve them (editors)
+      summary: Apply the AI's fixes to the test's questions and approve them (the practice right)
       description: |
         An editor's "Apply fix, Save, Approve" for every question of the test
         still in review, in the editor's name. A question nobody has edited
@@ -6479,7 +6505,7 @@ paths:
 
   /v1/admin/practice/questions:
     get:
-      summary: Questions to work on, red first, then yellow, then green (editors)
+      summary: Questions to work on, red first, then yellow, then green (the practice right)
       operationId: adminPracticeQuestions
       tags: [admin]
       security: [{ adminCookie: [] }]
@@ -6508,7 +6534,7 @@ paths:
     parameters:
       - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
     get:
-      summary: A question with its AI reviews and versions (editors)
+      summary: A question with its AI reviews and versions (the practice right)
       operationId: adminPracticeQuestion
       tags: [admin]
       security: [{ adminCookie: [] }]
@@ -6518,7 +6544,7 @@ paths:
         "403": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
     put:
-      summary: Save an edit as a new version (editors)
+      summary: Save an edit as a new version (the practice right)
       description: |
         The whole content, plus the version it was made on. An approved
         question goes back to review. Subject and type don't change.
@@ -6549,7 +6575,7 @@ paths:
     parameters:
       - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
     post:
-      summary: Approve a question, or take an approval back (editors)
+      summary: Approve a question, or take an approval back (the practice right)
       description: |
         Approves the version the editor saw (a test opens to students once
         all its questions are approved). Approving runs the checks a save
@@ -6618,7 +6644,7 @@ paths:
 
   /v1/admin/practice/taxonomy:
     get:
-      summary: The digital SAT's domains and skills, per subject (editors)
+      summary: The digital SAT's domains and skills, per subject (the practice right)
       operationId: adminPracticeTaxonomy
       tags: [admin]
       security: [{ adminCookie: [] }]
@@ -6641,7 +6667,7 @@ paths:
 
   /v1/admin/practice/images:
     post:
-      summary: Upload an image for a question (editors)
+      summary: Upload an image for a question (the practice right)
       description: |
         PNG, JPEG, GIF or WebP, at most 5 MB and 6000 px a side; kept in
         MakonBook's database. The answer's `key` goes into the text as
@@ -6680,7 +6706,7 @@ paths:
 
   /v1/admin/practice/reports:
     get:
-      summary: Students' issue reports on questions (any admin)
+      summary: Students' issue reports on questions (the reports right)
       operationId: adminPracticeReports
       tags: [admin]
       security: [{ adminCookie: [] }]
@@ -6701,7 +6727,7 @@ paths:
 
   /v1/admin/practice/reports/{id}:
     put:
-      summary: Resolve a report, or open it again (any admin)
+      summary: Resolve a report, or open it again (the reports right)
       description: Resolving keeps who resolved it first and when; opening again clears both.
       operationId: adminSetPracticeReport
       tags: [admin]
@@ -6733,7 +6759,7 @@ paths:
 
   /v1/admin/practice/figures:
     get:
-      summary: A question image, from the bank's R2 bucket or an upload (editors)
+      summary: A question image, from the bank's R2 bucket or an upload (the practice right)
       operationId: adminPracticeFigure
       tags: [admin]
       security: [{ adminCookie: [] }]
@@ -7609,7 +7635,7 @@ paths:
       summary: The teachers' portraits
       description: |
         Spec 37.10. The teachers working now and those with counted results,
-        each with the office's portrait and their own photo. Super admins.
+        each with the office's portrait and their own photo. The results_settings right.
       operationId: adminSatPortraits
       tags: [admin]
       security: [{ adminCookie: [] }]
@@ -7687,9 +7713,9 @@ paths:
     get:
       summary: The results, to check
       description: |
-        Spec 37.8. Newest sitting first, 50 a page (from 0). A branch admin
-        sees the results credited in their branches; results with no credit
-        yet only super admins see.
+        Spec 37.8. Newest sitting first, 50 a page (from 0). Someone kept to
+        branches sees the results credited in them; results with no credit
+        yet only those who see every branch.
       operationId: adminSatResults
       tags: [admin]
       security: [{ adminCookie: [] }]
@@ -7867,7 +7893,7 @@ paths:
         "503": { $ref: "#/components/responses/Error" }
   /v1/admin/sat/settings/thresholds:
     put:
-      summary: Set the thresholds (super admins)
+      summary: Set the thresholds (the results_settings right)
       description: The scores a subject needs to count for its teacher, 200 to 800 in tens. The statistics follow at once.
       operationId: adminSatSaveThresholds
       tags: [admin]
@@ -7887,7 +7913,7 @@ paths:
         "503": { $ref: "#/components/responses/Error" }
   /v1/admin/sat/merges/{id}:
     put:
-      summary: Count one HolliHop teacher as another (super admins)
+      summary: Count one HolliHop teacher as another (the results_settings right)
       description: For a teacher HolliHop has twice. The statistics show the two as one.
       operationId: adminSatMerge
       tags: [admin]
@@ -7913,7 +7939,7 @@ paths:
         "422": { $ref: "#/components/responses/Error" }
         "503": { $ref: "#/components/responses/Error" }
     delete:
-      summary: Count a merged teacher on their own again (super admins)
+      summary: Count a merged teacher on their own again (the results_settings right)
       operationId: adminSatUnmerge
       tags: [admin]
       security: [{ adminCookie: [] }]
@@ -7929,7 +7955,7 @@ paths:
         "503": { $ref: "#/components/responses/Error" }
   /v1/admin/sat/senders/{id}:
     put:
-      summary: Set a Telegram account's teacher (super admins)
+      summary: Set a Telegram account's teacher (the results_settings right)
       description: |
         Spec 37.6. Whose results the account posts: a picture with no name in
         the group's history is credited to them. learn true forgets the
@@ -7963,7 +7989,7 @@ paths:
         "503": { $ref: "#/components/responses/Error" }
   /v1/admin/sat/rematch:
     post:
-      summary: Start Match again (super admins)
+      summary: Start Match again (the results_settings right)
       description: >-
         The results to review, the ones not ours and the online ones, with HolliHop read afresh; those a person settled
         stay. It runs in the background (a few hundred results take longer than a request may last): this starts it, or
@@ -7982,7 +8008,7 @@ paths:
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
     get:
-      summary: How Match again is going (super admins)
+      summary: How Match again is going (the results_settings right)
       description: The latest Match again since the API started (`idle` when none). Ask every second or two while it runs.
       operationId: adminSatRematchStatus
       tags: [admin]
@@ -7997,7 +8023,7 @@ paths:
         "403": { $ref: "#/components/responses/Error" }
   /v1/admin/school:
     get:
-      summary: The school's statistics (super admins)
+      summary: The school's statistics (the school right)
       description: |
         Spec 38. The school as HolliHop keeps it: who studies now, who came, stayed and left, the teachers and their
         academic hours (90 minutes each), branch by branch, a year against the same days of the year before. HolliHop
@@ -8177,16 +8203,45 @@ components:
 
     AdminAccess:
       type: object
-      required: [member_type, member_id, name, super, editor, offices, granted_at, last_login_at]
+      required: [member_type, member_id, name, role, offices, granted_at, last_login_at, can_change]
       properties:
         member_type: { type: string, enum: [Employee, Teacher] }
         member_id: { type: integer }
         name: { type: string }
-        super: { type: boolean }
-        editor: { type: boolean, description: May edit practice content (super admins may anyway) }
-        offices: { type: array, items: { $ref: "#/components/schemas/Office" }, description: Empty for super admins and editors only }
+        role: { $ref: "#/components/schemas/AdminRole" }
+        offices: { type: array, items: { $ref: "#/components/schemas/Office" }, description: "An admin's branches; empty for the other roles, which see all" }
         granted_at: { type: string, format: date-time }
         last_login_at: { type: [string, "null"], format: date-time }
+        can_change: { type: boolean, description: "The reader may change or remove them: not themselves, and only a role the reader may give" }
+
+    AdminAccessChange:
+      type: object
+      required: [at, by, member_type, member_id, name, role_before, role_after, offices_before, offices_after]
+      properties:
+        at: { type: string, format: date-time }
+        by: { type: string, description: "Who changed it; empty for the server command" }
+        member_type: { type: string, enum: [Employee, Teacher] }
+        member_id: { type: integer }
+        name: { type: string }
+        role_before: { oneOf: [{ $ref: "#/components/schemas/AdminRole" }, { type: "null" }], description: "null: they had no access" }
+        role_after: { oneOf: [{ $ref: "#/components/schemas/AdminRole" }, { type: "null" }], description: "null: access taken away" }
+        offices_before: { type: array, items: { $ref: "#/components/schemas/Office" } }
+        offices_after: { type: array, items: { $ref: "#/components/schemas/Office" } }
+
+    AdminRole:
+      type: string
+      enum: [ceo, it, manager, admin, methodist, examiner]
+      description: |
+        One a person (spec 13.1). ceo and it: every right (made on the server
+        only); manager: everything but the exams and the Arena; admin: the
+        attendance, HolliHop, support and parents of their branches;
+        methodist: practice content, issue reports, support teachers and
+        topics; examiner: the mid-term and final exams.
+
+    AdminRight:
+      type: string
+      enum: [school, results, results_settings, activity, attendance, hollihop, merge_accounts, rating, exams, support, support_lessons, support_topics, parents, practice, reports, arena, access]
+      description: What the panel lets someone see or do; every admin route needs one (else 403 `forbidden`).
 
     PracticeTestSummary:
       type: object
@@ -10282,7 +10337,7 @@ components:
         behavior: { type: number, minimum: 0, maximum: 10, multipleOf: 0.5 }
     RatingRules:
       type: object
-      description: The rating's rules as they are now (super admins change them, spec 29.6)
+      description: The rating's rules as they are now (the rating right changes them, spec 29.6)
       required: [alpha, min_ratings, min_groups, top, edit_days, required_per_week, fine_uzs]
       properties:
         alpha: { type: number, description: "The weight of the newest rating in a group's month figure" }
@@ -10989,16 +11044,17 @@ components:
 
     AdminProfile:
       type: object
-      required: [name, member_type, member_id, super, editor, offices]
+      required: [name, member_type, member_id, role, rights, all_branches, offices]
       properties:
         name: { type: string }
         member_type: { type: string, enum: [Employee, Teacher], description: As HolliHop reports it }
         member_id: { type: integer, description: HolliHop employee or teacher id }
-        super: { type: boolean, description: Sees every branch and manages the access list }
-        editor: { type: boolean, description: "May edit practice tests (true for super admins)" }
+        role: { $ref: "#/components/schemas/AdminRole" }
+        rights: { type: array, items: { $ref: "#/components/schemas/AdminRight" }, description: "What the role may see and do, in the panel's order" }
+        all_branches: { type: boolean, description: "Sees every branch (every role but admin)" }
         offices:
           type: array
-          description: The branches this admin can see (all of them, for a super admin).
+          description: The branches they can see (all of them but for an admin).
           items: { $ref: "#/components/schemas/Office" }
 
     Office:
@@ -11266,7 +11322,8 @@ components:
                 - edit_window_closed
                 - not_admin
                 - set_by_admin
-                - super_admin_protected
+                - role_protected
+                - own_access
                 - fired
                 - version_conflict
                 - invalid_question
@@ -12707,9 +12764,10 @@ components:
         application/json:
           schema:
             type: object
-            required: [access]
+            required: [access, grantable]
             properties:
               access: { type: array, items: { $ref: "#/components/schemas/AdminAccess" } }
+              grantable: { type: array, items: { $ref: "#/components/schemas/AdminRole" }, description: "The roles the reader may give, from the top" }
     AttendanceSession:
       description: The session as the teacher's screen shows it
       content:

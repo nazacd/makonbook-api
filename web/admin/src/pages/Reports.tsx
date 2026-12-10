@@ -31,7 +31,7 @@ export function ReportsPage() {
   const open = usePracticeReports('open');
   const resolved = usePracticeReports('resolved');
   const list = status === 'open' ? open : resolved;
-  const editor = useMe().data?.editor ?? false;
+  const editor = useMe().data?.rights.includes('practice') ?? false;
   const set = useSetReportStatus();
 
   return (

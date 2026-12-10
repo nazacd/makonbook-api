@@ -378,8 +378,8 @@ func (e *Engine) Unmute(ctx context.Context, player int64) error {
 	return arenadb.New(e.pool).UnmutePlayer(ctx, player)
 }
 
-// RegisterAdmin adds the office's routes; require is the admin panel's
-// Require (signed-in staff).
+// RegisterAdmin adds the office's routes; require is the admin panel's guard
+// for Arena moderation.
 func (h *Handler) RegisterAdmin(mux *http.ServeMux, require func(http.HandlerFunc) http.HandlerFunc) {
 	mux.HandleFunc("GET /v1/admin/arena/moderation", require(h.adminState))
 	mux.HandleFunc("GET /v1/admin/arena/reports", require(h.adminReports))

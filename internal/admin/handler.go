@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -100,26 +101,23 @@ func (h *Handler) Require(next http.HandlerFunc) http.HandlerFunc {
 	}
 }
 
-// RequireEditor is Require for those who may edit practice content.
-func (h *Handler) RequireEditor(next http.HandlerFunc) http.HandlerFunc {
-	return h.Require(func(w http.ResponseWriter, r *http.Request) {
-		if p, _ := PrincipalFrom(r.Context()); !p.CanEdit() {
-			httpx.WriteError(w, r, http.StatusForbidden, httpx.CodeForbidden, "only editors can do this")
-			return
-		}
-		next(w, r)
-	})
-}
+// Guard wraps a handler: Require, and then a check.
+type Guard = func(http.HandlerFunc) http.HandlerFunc
 
-// RequireSuper is Require for super admins only.
-func (h *Handler) RequireSuper(next http.HandlerFunc) http.HandlerFunc {
-	return h.Require(func(w http.ResponseWriter, r *http.Request) {
-		if p, _ := PrincipalFrom(r.Context()); !p.Super {
-			httpx.WriteError(w, r, http.StatusForbidden, httpx.CodeForbidden, "only super admins can do this")
-			return
-		}
-		next(w, r)
-	})
+// Need is Require for those whose role has one of the rights (roles.go):
+// every page of the panel asks for one, so a page that isn't in someone's
+// panel refuses them too.
+func (h *Handler) Need(rights ...Right) Guard {
+	return func(next http.HandlerFunc) http.HandlerFunc {
+		return h.Require(func(w http.ResponseWriter, r *http.Request) {
+			p, _ := PrincipalFrom(r.Context())
+			if !slices.ContainsFunc(rights, p.Has) {
+				httpx.WriteError(w, r, http.StatusForbidden, httpx.CodeForbidden, "your role in the panel can't do this")
+				return
+			}
+			next(w, r)
+		})
+	}
 }
 
 type loginRequest struct {
@@ -129,12 +127,13 @@ type loginRequest struct {
 
 // Profile is what the panel shows about the signed-in admin.
 type Profile struct {
-	Name       string   `json:"name"`
-	MemberType string   `json:"member_type"`
-	MemberID   int32    `json:"member_id"`
-	Super      bool     `json:"super"`
-	Editor     bool     `json:"editor"`  // may edit practice tests (true for super admins)
-	Offices    []Office `json:"offices"` // the branches they can see (all, for super admins)
+	Name        string   `json:"name"`
+	MemberType  string   `json:"member_type"`
+	MemberID    int32    `json:"member_id"`
+	Role        Role     `json:"role"`
+	Rights      []Right  `json:"rights"`       // what the role may see and do, in the panel's order
+	AllBranches bool     `json:"all_branches"` // every role but admin
+	Offices     []Office `json:"offices"`      // the branches they can see
 }
 
 func (h *Handler) login(w http.ResponseWriter, r *http.Request) {
@@ -163,7 +162,7 @@ func (h *Handler) login(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, r, http.StatusUnauthorized, CodeInvalidCredentials, ErrBadCredentials.Error())
 		return
 	case errors.Is(err, ErrNotAdmin):
-		httpx.WriteError(w, r, http.StatusForbidden, CodeNotAdmin, ErrNotAdmin.Error()+"; ask a super admin")
+		httpx.WriteError(w, r, http.StatusForbidden, CodeNotAdmin, ErrNotAdmin.Error()+"; ask a manager, the CEO or the IT moderator")
 		return
 	case errors.Is(err, ErrUnavailable):
 		httpx.Logger(r.Context()).Warn("admin sign-in: HolliHop unavailable", slog.Any("err", err))
@@ -210,7 +209,10 @@ func (h *Handler) writeProfile(w http.ResponseWriter, r *http.Request, p Princip
 			offices = append(offices, o)
 		}
 	}
-	httpx.WriteJSON(w, r, http.StatusOK, Profile{Name: p.Name, MemberType: p.MemberType, MemberID: p.MemberID, Super: p.Super, Editor: p.CanEdit(), Offices: offices})
+	httpx.WriteJSON(w, r, http.StatusOK, Profile{
+		Name: p.Name, MemberType: p.MemberType, MemberID: p.MemberID, Role: p.Role, Rights: p.Role.Rights(),
+		AllBranches: p.Scope().All, Offices: offices,
+	})
 }
 
 func (h *Handler) internal(w http.ResponseWriter, r *http.Request, what string, err error) {

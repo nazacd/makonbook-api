@@ -1,0 +1,106 @@
+package admin
+
+import "slices"
+
+// Role is what someone is in the admin panel (spec 13.1): one a person. A
+// role is a fixed set of rights, which the API checks on every request; the
+// panel only lays its pages out by them.
+type Role string
+
+const (
+	RoleCEO       Role = "ceo"       // every right; the school's figures first
+	RoleIT        Role = "it"        // every right; the whole panel open
+	RoleManager   Role = "manager"   // the school's running, all branches
+	RoleAdmin     Role = "admin"     // a branch's attendance, HolliHop, support, parents
+	RoleMethodist Role = "methodist" // practice content and support teachers
+	RoleExaminer  Role = "examiner"  // mid-term and final exams
+)
+
+// Roles in order, from the top.
+var Roles = []Role{RoleCEO, RoleIT, RoleManager, RoleAdmin, RoleMethodist, RoleExaminer}
+
+// Valid reports whether r is a role.
+func (r Role) Valid() bool { return slices.Contains(Roles, r) }
+
+// Top reports whether r is made on the server only (the CEO and the IT
+// moderator): the panel never makes, changes or removes one.
+func (r Role) Top() bool { return r == RoleCEO || r == RoleIT }
+
+// Branched reports whether r is kept to branches; every other role sees all.
+func (r Role) Branched() bool { return r == RoleAdmin }
+
+// Right is something the panel lets someone see or do.
+type Right string
+
+const (
+	RightSchool          Right = "school"           // the school's figures (spec 38)
+	RightResults         Right = "results"          // SAT results: statistics, certificates
+	RightResultsSettings Right = "results_settings" // thresholds, merges, the bot's senders, portraits
+	RightActivity        Right = "activity"         // who uses the platform
+	RightAttendance      Right = "attendance"       // lessons, marks, teacher corrections
+	RightHolliHop        Right = "hollihop"         // HolliHop writes and data issues
+	RightMergeAccounts   Right = "merge_accounts"   // fold a web account into a HolliHop person
+	RightRating          Right = "rating"           // lesson calendars, missed ratings, the rules
+	RightExams           Right = "exams"            // mid-term and final exams, term grades
+	RightSupport         Right = "support"          // support teachers
+	RightSupportLessons  Right = "support_lessons"  // support lessons
+	RightSupportTopics   Right = "support_topics"   // support topics (school-wide)
+	RightParents         Right = "parents"          // parents' reports and codes
+	RightPractice        Right = "practice"         // practice tests, questions, competitions, exam variants
+	RightReports         Right = "reports"          // students' issue reports on questions
+	RightArena           Right = "arena"            // Arena moderation
+	RightAccess          Right = "access"           // who may use the panel
+)
+
+// AllRights in the panel's order.
+var AllRights = []Right{
+	RightSchool, RightResults, RightResultsSettings, RightActivity, RightAttendance, RightHolliHop, RightMergeAccounts,
+	RightRating, RightExams, RightSupport, RightSupportLessons, RightSupportTopics, RightParents, RightPractice,
+	RightReports, RightArena, RightAccess,
+}
+
+var roleRights = map[Role][]Right{
+	RoleCEO: AllRights,
+	RoleIT:  AllRights,
+	// Everything but the exams (the examiners') and the Arena (the IT
+	// moderator's).
+	RoleManager: {
+		RightSchool, RightResults, RightResultsSettings, RightActivity, RightAttendance, RightHolliHop, RightMergeAccounts,
+		RightRating, RightSupport, RightSupportLessons, RightSupportTopics, RightParents, RightPractice, RightReports,
+		RightAccess,
+	},
+	RoleAdmin:     {RightAttendance, RightHolliHop, RightSupport, RightSupportLessons, RightParents},
+	RoleMethodist: {RightPractice, RightReports, RightSupport, RightSupportTopics},
+	RoleExaminer:  {RightExams},
+}
+
+// Rights lists what r may see and do, in the panel's order.
+func (r Role) Rights() []Right { return roleRights[r] }
+
+// Has reports whether r has the right.
+func (r Role) Has(right Right) bool { return slices.Contains(roleRights[r], right) }
+
+// CanGrant reports whether someone of role r may give the role to another
+// in the panel, or change or remove someone who has it. The CEO and the IT
+// moderator give every role but their own two; a manager gives admins,
+// methodists and examiners. Nobody else gives any.
+func (r Role) CanGrant(role Role) bool {
+	switch r {
+	case RoleCEO, RoleIT:
+		return role.Valid() && !role.Top()
+	case RoleManager:
+		return role == RoleAdmin || role == RoleMethodist || role == RoleExaminer
+	}
+	return false
+}
+
+// Grantable lists the roles r may give, from the top.
+func (r Role) Grantable() []Role {
+	out := []Role{}
+	for _, role := range Roles {
+		if r.CanGrant(role) {
+			out = append(out, role)
+		}
+	}
+	return out
+}

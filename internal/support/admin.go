@@ -16,7 +16,7 @@ import (
 
 // The office's side (spec 36.2): choosing support teachers among HolliHop's
 // teachers, each for one branch (a branch admin only for theirs), their
-// profile and hours, the topics (super admins), and the lessons.
+// profile and hours, the topics (every branch's), and the lessons.
 
 // AdminTeacher is a support teacher in the office's list.
 type AdminTeacher struct {
@@ -260,7 +260,7 @@ func (s *Service) AddTeacher(ctx context.Context, sc scope.Offices, by string, i
 				mine = mine || sc.Has(o)
 			}
 			if !mine {
-				return &InputError{"they teach in other branches: ask their branch, or a super admin"}
+				return &InputError{"they teach in other branches: ask their branch's admin, or a manager"}
 			}
 		}
 		err = q.InsertSupportTeacher(ctx, supportdb.InsertSupportTeacherParams{TeacherID: in.TeacherID, OfficeID: in.OfficeID, Headline: in.Headline,
@@ -354,7 +354,7 @@ type AdminTopic struct {
 	Requests int  `json:"requests"`
 }
 
-// TopicInput is a topic as super admins set it.
+// TopicInput is a topic as the panel sets it.
 type TopicInput struct {
 	Subject     string `json:"subject"`
 	Name        string `json:"name"`
@@ -406,7 +406,7 @@ func (s *Service) Topics(ctx context.Context) ([]AdminTopic, error) {
 }
 
 // SaveTopic adds a topic (id 0) or changes one; topics are the same in every
-// branch, so only super admins change them. A topic is retired, never
+// branch, so only those who see every branch change them. A topic is retired, never
 // deleted: requests keep it.
 func (s *Service) SaveTopic(ctx context.Context, sc scope.Offices, id int64, in TopicInput) ([]AdminTopic, error) {
 	if !sc.All {

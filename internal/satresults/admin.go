@@ -284,7 +284,7 @@ func (s *Service) candidacy(b *book, id int32, score float64, test time.Time) Ca
 }
 
 // inScope: a branch admin may see a result credited in their branches; one
-// with no credit only a super admin may.
+// with no credit only those who see every branch may.
 func (s *Service) inScope(ctx context.Context, q *db.Queries, sc scope.Offices, id int64) error {
 	ok, err := q.InScope(ctx, db.InScopeParams{ID: id, AllOffices: sc.All, OfficeIds: sc.List()})
 	if err != nil {

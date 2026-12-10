@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -67,18 +68,17 @@ func TestPracticeEditor(t *testing.T) {
 	_, _, boss := e.login("boss", "pw-boss")
 	_, _, novza := e.login("novza", "pw-novza")
 
-	// A branch admin isn't an editor.
+	// An admin doesn't edit practice content.
 	if status, _, _ := e.do("GET", "/v1/admin/practice/tests", novza, nil, false); status != 403 {
-		t.Errorf("branch admin: %d", status)
+		t.Errorf("admin: %d", status)
 	}
-	// A super admin makes the teacher an editor only: they see the practice
-	// pages and no branch.
-	if status, _, _ := e.do("PUT", "/v1/admin/access/teacher/10", boss, map[string]any{"office_ids": []int{}, "editor": true}, true); status != 200 {
-		t.Fatalf("make editor: %d", status)
+	// The IT moderator makes the teacher a methodist: the practice pages.
+	if status, _, _ := e.do("PUT", "/v1/admin/access/teacher/10", boss, map[string]any{"role": "methodist"}, true); status != 200 {
+		t.Fatalf("make methodist: %d", status)
 	}
 	_, profile, teacher := e.login("teacher", "pw-teacher")
-	if profile["editor"] != true || len(profile["offices"].([]any)) != 0 {
-		t.Errorf("editor's profile: %v", profile)
+	if rights, _ := profile["rights"].([]any); profile["role"] != "methodist" || !slices.Contains(rights, any("practice")) {
+		t.Errorf("methodist's profile: %v", profile)
 	}
 
 	status, body, _ := e.do("GET", "/v1/admin/practice/tests", teacher, nil, false)
@@ -321,8 +321,16 @@ func TestPracticeReports(t *testing.T) {
 		        'question', 'answer_key_wrong', 'B is right.')`); err != nil {
 		t.Fatal(err)
 	}
-	// Any admin, of any branch: the report's student is in CHILONZOR.
-	_, _, novza := e.login("novza", "pw-novza")
+	// Not an admin's: methodists (and those above) check them, whatever the
+	// student's branch.
+	_, _, admin := e.login("novza", "pw-novza")
+	if status, _, _ := e.do("GET", "/v1/admin/practice/reports", admin, nil, false); status != 403 {
+		t.Errorf("an admin reads the reports: %d", status)
+	}
+	if _, err := e.svc.Grant(t.Context(), TypeEmployee, 4, "", RoleMethodist, nil); err != nil {
+		t.Fatal(err)
+	}
+	_, _, novza := e.login("nobody", "pw-nobody")
 	status, body, _ := e.do("GET", "/v1/admin/practice/reports", novza, nil, false)
 	reports, _ := body["reports"].([]any)
 	if status != 200 || len(reports) != 1 {
@@ -342,7 +350,7 @@ func TestPracticeReports(t *testing.T) {
 		t.Errorf("without CSRF header: %d", status)
 	}
 	status, body, _ = e.do("PUT", path, novza, map[string]string{"status": "resolved"}, true)
-	if status != 200 || body["status"] != "resolved" || body["resolved_by"] != "Nodira N" || body["resolved_at"] == nil {
+	if status != 200 || body["status"] != "resolved" || body["resolved_by"] != "Recep R" || body["resolved_at"] == nil {
 		t.Errorf("resolve: %d %v", status, body)
 	}
 	if _, body, _ := e.do("GET", "/v1/admin/practice/reports?status=resolved", novza, nil, false); len(body["reports"].([]any)) != 1 {

@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -153,17 +154,17 @@ func setup(t *testing.T) *env {
 	}
 	svc := NewService(pool, hh)
 	for _, g := range []struct {
-		typ   string
-		id    int32
-		super bool
-		offs  []int32
+		typ  string
+		id   int32
+		role Role
+		offs []int32
 	}{
-		{TypeEmployee, 1, true, nil},
-		{TypeEmployee, 2, false, []int32{3, 4}},
-		{TypeEmployee, 3, false, []int32{3}},
-		{TypeTeacher, 10, false, []int32{5}},
+		{TypeEmployee, 1, RoleIT, nil},
+		{TypeEmployee, 2, RoleAdmin, []int32{3, 4}},
+		{TypeEmployee, 3, RoleAdmin, []int32{3}},
+		{TypeTeacher, 10, RoleAdmin, []int32{5}},
 	} {
-		if _, err := svc.Grant(t.Context(), g.typ, g.id, "", g.super, g.offs); err != nil {
+		if _, err := svc.Grant(t.Context(), g.typ, g.id, "", g.role, g.offs); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -241,7 +242,7 @@ func TestSignIn(t *testing.T) {
 
 	// A branch admin sees only their branches.
 	status, body, cookie := e.login("novza", "pw-novza")
-	if status != 200 || cookie == "" || body["super"] != false || body["name"] != "Nodira N" {
+	if status != 200 || cookie == "" || body["role"] != "admin" || body["all_branches"] != false || body["name"] != "Nodira N" {
 		t.Fatalf("novza: %d %v", status, body)
 	}
 	if got := officeNames(body); len(got) != 2 || got[0] != "MINOR" || got[1] != "NOVZA" {
@@ -251,10 +252,17 @@ func TestSignIn(t *testing.T) {
 		t.Errorf("me: %d %v", status, me)
 	}
 
-	// A super admin sees all branches.
+	if rights, _ := body["rights"].([]any); len(rights) != 5 || rights[0] != "attendance" {
+		t.Errorf("novza's rights = %v", body["rights"])
+	}
+
+	// An IT moderator sees all branches and has every right.
 	_, body, _ = e.login("boss", "pw-boss")
-	if got := officeNames(body); len(got) != 3 || body["super"] != true {
+	if got := officeNames(body); len(got) != 3 || body["role"] != "it" || body["all_branches"] != true {
 		t.Errorf("boss: %v", body)
+	}
+	if rights, _ := body["rights"].([]any); len(rights) != len(AllRights) {
+		t.Errorf("boss's rights = %v", body["rights"])
 	}
 	// A teacher can be an admin too.
 	if status, body, _ := e.login("teacher", "pw-teacher"); status != 200 || officeNames(body)[0] != "CHILONZOR" {
@@ -308,7 +316,7 @@ func TestRevokeEndsSessions(t *testing.T) {
 	if status, _, _ := e.do("GET", "/v1/admin/me", cookie, nil, false); status != 401 {
 		t.Errorf("after revoke: %d", status)
 	}
-	if _, err := e.svc.Grant(t.Context(), TypeEmployee, 9, "", false, nil); !errors.Is(err, ErrInvalid) {
+	if _, err := e.svc.Grant(t.Context(), TypeEmployee, 9, "", RoleAdmin, nil); !errors.Is(err, ErrInvalid) {
 		t.Errorf("branch admin without branches: %v", err)
 	}
 }
@@ -327,21 +335,75 @@ func TestSignInRateLimit(t *testing.T) {
 }
 
 func TestPrincipalScope(t *testing.T) {
-	branch := Principal{OfficeIDs: []int32{3, 4}}
+	branch := Principal{Role: RoleAdmin, OfficeIDs: []int32{3, 4}}
 	if !branch.CanSeeOffice(3) || branch.CanSeeOffice(5) || branch.Scope().All {
-		t.Error("branch admin scope")
+		t.Error("admin scope")
 	}
-	if super := (Principal{Super: true}); !super.CanSeeOffice(5) || !super.Scope().All {
-		t.Error("super admin scope")
+	for _, role := range []Role{RoleCEO, RoleIT, RoleManager, RoleMethodist, RoleExaminer} {
+		if p := (Principal{Role: role, OfficeIDs: []int32{3}}); !p.CanSeeOffice(5) || !p.Scope().All {
+			t.Errorf("%s scope", role)
+		}
+	}
+}
+
+func TestRoles(t *testing.T) {
+	for _, role := range Roles {
+		if len(role.Rights()) == 0 {
+			t.Errorf("%s has no rights", role)
+		}
+		for _, r := range role.Rights() {
+			if !slices.Contains(AllRights, r) {
+				t.Errorf("%s: unknown right %s", role, r)
+			}
+		}
+	}
+	// What each role may never do.
+	for role, nots := range map[Role][]Right{
+		RoleManager:   {RightExams, RightArena},
+		RoleAdmin:     {RightSchool, RightResults, RightActivity, RightRating, RightExams, RightSupportTopics, RightPractice, RightReports, RightArena, RightAccess},
+		RoleMethodist: {RightSchool, RightResults, RightAttendance, RightHolliHop, RightRating, RightExams, RightSupportLessons, RightParents, RightArena, RightAccess},
+		RoleExaminer:  {RightSchool, RightResults, RightAttendance, RightHolliHop, RightRating, RightSupport, RightParents, RightPractice, RightReports, RightArena, RightAccess},
+	} {
+		for _, r := range nots {
+			if role.Has(r) {
+				t.Errorf("%s has %s", role, r)
+			}
+		}
+	}
+	// Who gives whom.
+	for _, tc := range []struct {
+		by   Role
+		want []Role
+	}{
+		{RoleCEO, []Role{RoleManager, RoleAdmin, RoleMethodist, RoleExaminer}},
+		{RoleIT, []Role{RoleManager, RoleAdmin, RoleMethodist, RoleExaminer}},
+		{RoleManager, []Role{RoleAdmin, RoleMethodist, RoleExaminer}},
+		{RoleAdmin, []Role{}},
+		{RoleMethodist, []Role{}},
+		{RoleExaminer, []Role{}},
+	} {
+		if got := tc.by.Grantable(); !slices.Equal(got, tc.want) {
+			t.Errorf("%s grants %v, want %v", tc.by, got, tc.want)
+		}
+	}
+	if Role("super").Valid() || Role("").CanGrant(RoleAdmin) {
+		t.Error("an unknown role")
 	}
 }
 
 func TestGrant(t *testing.T) {
 	e := setup(t)
-	if _, err := e.svc.Grant(t.Context(), TypeTeacher, 99, "", true, nil); !errors.Is(err, ErrUnknownTeacher) {
+	if _, err := e.svc.Grant(t.Context(), TypeTeacher, 99, "", RoleIT, nil); !errors.Is(err, ErrUnknownTeacher) {
 		t.Errorf("unknown teacher: %v", err)
 	}
-	if _, err := e.svc.Grant(t.Context(), TypeEmployee, 4, "", false, nil); !errors.Is(err, ErrInvalid) {
+	if _, err := e.svc.Grant(t.Context(), TypeEmployee, 4, "", RoleAdmin, nil); !errors.Is(err, ErrInvalid) {
 		t.Errorf("branch admin without branches: %v", err)
+	}
+	if _, err := e.svc.Grant(t.Context(), TypeEmployee, 4, "", "super", nil); !errors.Is(err, ErrUnknownRole) {
+		t.Errorf("unknown role: %v", err)
+	}
+	// Other roles keep no branches.
+	if a, err := e.svc.Grant(t.Context(), TypeEmployee, 4, "", RoleExaminer, []int32{3}); err != nil || len(a.OfficeIds) != 0 || a.Role != "examiner" {
+		t.Errorf("examiner: %+v %v", a, err)
 	}
 }

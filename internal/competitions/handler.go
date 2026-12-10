@@ -33,7 +33,7 @@ type Handler struct {
 }
 
 // NewHandler: require and requireContent are auth's; editor is the admin
-// panel's RequireEditor.
+// panel's guard for the practice right.
 func NewHandler(svc *roadmap.Service, require, requireContent, editor func(http.HandlerFunc) http.HandlerFunc) *Handler {
 	return &Handler{svc: svc, require: require, requireContent: requireContent, editor: editor}
 }

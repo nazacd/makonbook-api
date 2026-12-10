@@ -93,7 +93,7 @@ export function OfficeSelect({ value, onChange }: { value: number | undefined; o
         className="select"
         value={value ?? ''}
         onChange={(e) => onChange(e.target.value === '' ? undefined : Number(e.target.value))}>
-        <option value="">{me.super ? 'All branches' : 'All my branches'}</option>
+        <option value="">{me.all_branches ? 'All branches' : 'All my branches'}</option>
         {me.offices.map((o) => (
           <option key={o.id} value={o.id}>
             {o.name}

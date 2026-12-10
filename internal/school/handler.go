@@ -27,7 +27,7 @@ type Handler struct{ svc *Service }
 
 func NewHandler(svc *Service) *Handler { return &Handler{svc: svc} }
 
-// RegisterAdmin adds the statistics, for super admins only.
+// RegisterAdmin adds the statistics, behind the school right (spec 13.1).
 func (h *Handler) RegisterAdmin(mux *http.ServeMux, super func(http.HandlerFunc) http.HandlerFunc) {
 	mux.HandleFunc("GET /v1/admin/school", super(h.stats))
 }

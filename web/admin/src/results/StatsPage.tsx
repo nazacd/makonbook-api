@@ -45,7 +45,7 @@ export function SatStatsPage() {
               <Empty>
                 No results {periodPhrase(period)}
                 {period.office ? ' in this branch' : ''}.
-                {me?.super && d!.statuses.counted === 0 && ' Once the history is imported and the bot collects new ones, they show here.'}
+                {me?.rights.includes('results_settings') && d!.statuses.counted === 0 && ' Once the history is imported and the bot collects new ones, they show here.'}
               </Empty>
             </div>
           ) : (

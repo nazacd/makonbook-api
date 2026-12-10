@@ -83,7 +83,7 @@ func scoresOf(homework, progress, activity, attendance, behavior int16) Scores {
 	return Scores{float64(homework) / 2, float64(progress) / 2, float64(activity) / 2, float64(attendance) / 2, float64(behavior) / 2}
 }
 
-// Settings are the rules (spec 29.6), one row that super admins change. The
+// Settings are the rules (spec 29.6), one row the rating right changes. The
 // defaults are the old MakonBook's.
 type Settings struct {
 	// Alpha is the weight of the newest rating in a group's running month figure.
