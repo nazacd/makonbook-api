@@ -20,6 +20,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/nazacd/makonbook-api/internal/push"
 	"github.com/nazacd/makonbook-api/internal/rating/ratingdb"
 )
 
@@ -786,6 +787,10 @@ func (s *Service) Save(ctx context.Context, teacher, group int32, day, today tim
 			PersonID: p.StudentClientID, Title: "New rating: " + g.Name,
 			Body: fmt.Sprintf("Your teacher rated the lesson of %s: %s of 10.", day.Format("2 Jan"), trim(means[i])),
 		}); err != nil {
+			return Sheet{}, err
+		}
+		// Their parents too, on the phones that hold the child's code (spec 39.6).
+		if err := push.TellParentsRating(ctx, tx, p.StudentClientID, g.Name, day, trim(means[i])); err != nil {
 			return Sheet{}, err
 		}
 	}

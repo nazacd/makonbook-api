@@ -56,6 +56,7 @@ import (
 	"github.com/nazacd/makonbook-api/internal/platform/r2"
 	"github.com/nazacd/makonbook-api/internal/platform/render"
 	"github.com/nazacd/makonbook-api/internal/practice"
+	"github.com/nazacd/makonbook-api/internal/push"
 	"github.com/nazacd/makonbook-api/internal/rating"
 	"github.com/nazacd/makonbook-api/internal/roadmap"
 	hhsync "github.com/nazacd/makonbook-api/internal/sync"
@@ -77,7 +78,7 @@ commands:
   reset-password student|teacher <id>
                             back to the default password (last 4 digits of the phone),
                             unlock the account and log out everywhere
-` + adminUsage + practiceUsage + vocabUsage + curriculumUsage + universitiesUsage + libraryUsage + gamificationUsage + demoUsage + tutorUsage + smsUsage + resultsUsage
+` + adminUsage + practiceUsage + vocabUsage + curriculumUsage + universitiesUsage + libraryUsage + gamificationUsage + demoUsage + tutorUsage + smsUsage + resultsUsage + pushUsage
 
 var errUsage = errors.New("invalid usage")
 
@@ -156,6 +157,8 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout,
 		return resultsBot(ctx, cfg, log)
 	case "sms":
 		return runSMS(ctx, cfg, args, log, stdout)
+	case "push":
+		return runPush(ctx, cfg, args, log, stdout)
 	case "reset-password":
 		id, _ := strconv.ParseInt(arg, 10, 32) // validated in validArgs
 		return resetPassword(ctx, cfg, sub, int32(id), stdout)
@@ -189,6 +192,8 @@ func validArgs(args []string) bool {
 		return args[1] == "import"
 	case len(args) == 2 && args[0] == "gamification":
 		return args[1] == "backfill"
+	case len(args) >= 2 && args[0] == "push":
+		return (len(args) == 2 && args[1] == "run") || (len(args) >= 4 && len(args) <= 6 && args[1] == "test")
 	case len(args) == 3 && args[0] == "sms":
 		return args[1] == "test"
 	case len(args) >= 2 && args[0] == "curriculum":
@@ -234,6 +239,7 @@ func serve(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 	deps := app.Deps{Ctx: ctx, Pool: pool, Log: log, Location: cfg.Location, TrustProxy: cfg.TrustProxy, SecureCookies: cfg.Env == config.EnvProduction,
 		HolliHopWriteEnabled: cfg.HolliHopWriteEnabled,
 		AdminHost:            cfg.AdminHost,
+		Push:                 cfg.PushProvider != "",
 	}
 	if cfg.R2Endpoint != "" {
 		deps.Figures = &r2.Client{Endpoint: cfg.R2Endpoint, Bucket: cfg.R2Bucket, Region: cfg.R2Region,
@@ -418,6 +424,18 @@ func worker(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 		}
 		go rating.NewService(pool).OpsLoop(ctx, 10*time.Minute, cfg.Location, notifier, adminURL, log)
 	}
+	// What the notifications table holds goes to people's phones (spec 37).
+	if p, err := newPusher(cfg, pool, log); err != nil {
+		return err
+	} else {
+		if p.Sender == nil {
+			log.Info("PUSH_PROVIDER not set: no push notifications")
+		}
+		go p.Loop(ctx, pushEvery)
+	}
+	// What is told on a clock: work due soon, a class or a support lesson
+	// about to begin, a streak about to break (spec 37.8).
+	go (&push.Reminders{Pool: pool, Location: cfg.Location, Log: log}).Loop(ctx, remindersEvery)
 	// Old sign-up codes and tickets go (spec 21).
 	go func() {
 		for {

@@ -12,6 +12,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"log/slog"
 	"math/big"
 	"strings"
 	"time"
@@ -26,6 +27,7 @@ import (
 	"github.com/nazacd/makonbook-api/internal/people"
 	"github.com/nazacd/makonbook-api/internal/platform/alert"
 	"github.com/nazacd/makonbook-api/internal/platform/scope"
+	"github.com/nazacd/makonbook-api/internal/push"
 )
 
 var (
@@ -381,6 +383,11 @@ func (s *Service) MarkHandled(ctx context.Context, sc scope.Offices, id int64, b
 	}
 	if n == 0 {
 		return ErrNotFound
+	}
+	// The phone that wrote is told (spec 39.6). The report is handled either
+	// way: a notice that could not be written must not undo that.
+	if err := push.TellParentReportAnswered(ctx, s.pool, id); err != nil {
+		slog.Default().Error("parents: tell the phone its report was answered", "report", id, "err", err)
 	}
 	return nil
 }

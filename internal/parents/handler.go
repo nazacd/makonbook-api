@@ -92,6 +92,12 @@ func (h *Handler) Register(mux *http.ServeMux) {
 }
 
 // require lets a parent's session through (never a student's or teacher's).
+// Require lets another package's handler behind a parent's token (push
+// notifications, spec 39).
+func (h *Handler) Require(next func(http.ResponseWriter, *http.Request, Session)) http.HandlerFunc {
+	return h.require(next)
+}
+
 func (h *Handler) require(next func(http.ResponseWriter, *http.Request, Session)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		token, _ := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")

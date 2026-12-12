@@ -82,6 +82,7 @@ enrol).
 | D57 | **Roles in the admin panel** (13.1): each person on the access list has **one role**: **CEO**, **IT moderator**, **manager**, **admin**, **methodist** or **examiner**. A role is a set of **rights** the server checks on every route (the panel only lays itself out by them). Only an admin is limited to branches; every other role sees all of them. The CEO and the IT moderator have every right and are made **only on the server** (`makonbook admin grant … --role ceo|it`); the CEO's panel opens on the school's figures with the rest folded under More, the IT moderator's shows everything and alone moderates the Arena day to day. A manager runs the school (figures, attendance, HolliHop, the rating, support, practice, parents, the access list) with **no exams and no Arena**. The CEO and the IT moderator give and change managers, admins, methodists and examiners; a manager gives admins, methodists and examiners. Nobody changes their own access; the last CEO or IT moderator can't be removed. Every change is kept (who, what, by whom). **Only examiners type the exams' papers** (35); nobody else sees exams but the CEO and the IT moderator. The old super admins became IT moderators; branch admins stayed admins; editors became methodists. | 2026-12-10, the product owner. |
 | D58 | **SATMAKON accounts in the admin panel** (13.2): someone HolliHop doesn't list gets an account of ours, a **username and a password**, with one role like anyone on the access list. Whoever may give that role makes the account and gets a **one-time setup link** (48 hours) to send on; the person **chooses their own password** there (10 to 128 characters, without the username), and a new link replaces a forgotten one. The sign-in page asks which: a HolliHop login or a SATMAKON account. Taking the access away deletes the account. The CEO and the IT moderator can be SATMAKON accounts too, made only on the server. | 2026-12-10, the product owner. |
 | D59 | **The examiners' workspace** (35): the exams' papers are typed, checked, published and re-checked **in the admin panel by the examiners** (whoever has the `exams` right: examiners, the CEO, the IT moderator), every paper of every sitting. Teachers no longer see sittings, papers or re-checks in the web app, and aren't told about re-checks; the teacher in the room is a name on the sitting only. The examiner's panel opens on **To do**: papers to type, re-checks to answer, sittings ready to publish, retakes to arrange, then the sittings coming up by day. A sitting's page is its **answer sheet**: the papers in a list, one typed at a time into numbered cells by module, right and wrong previewed from the key, saved together; after publication a paper is corrected with a reason, and its re-check is answered on the same page. | 2026-12-10, the product owner. |
+| D60 | **Push notifications** (section 39): what the notifications table holds also goes to people's phones, through **Expo's push service**. A phone belongs to a session; a notification row is the outbox the worker sends from. Each person switches categories off one by one; the night is quiet. **Parents get a list and pushes too** (the child absent or late, a rating, a term exam's results, the office's answer). | 2026-12-07. Replaces D39's "nothing outside the app yet". |
 | D44 | **Competitions** (section 26): editors make them in the admin panel from bank topics or reserved questions; strict (one attempt, the server's clock, answers hidden until the end); open to free accounts; prizes only as a line of text for now. | 2026-11-14. |
 | D43 | **The question bank** (section 22.8): every answer to a bank question is kept (`question_answers`) for solved counts and analytics; practice sets as a timed rush or at one's own pace with each question checked; analytics and the bank open to every student with a phone, no paid tier. | 2026-11-13. |
 | D42 | **Vocabulary, social** (section 11.4–11.6): word games (Pairs, Unscramble, Fill the gap) whose results are kept on the server and shown to teachers; a monthly **leaderboard** of everyone (names shortened) for all students, and of their own groups for enrolled students only; **students make decks**, private or shared with everyone, moderated by teachers and by students' reports. | 2026-11-11. |
@@ -971,7 +972,7 @@ Lesson days, sessions, QR, scanning, overrides, outbox write-back (dry-run until
 - **Registered students in the phone app** (D27): allowed for now; decide whether the app should offer them
   anything, or send them to the web.
 
-Deferred on purpose: stricter device policy (D14), substitute-teacher handling without a HolliHop change (D12), Telegram, push notifications.
+Deferred on purpose: stricter device policy (D14), substitute-teacher handling without a HolliHop change (D12), Telegram.
 
 ## 21. Accounts (built; reworked by D31)
 
@@ -1383,15 +1384,16 @@ such assignment), and students get `403` from every teacher endpoint.
 
 ### 23.5 Notifications (D39)
 - `notifications`: one row per person and event. When an assignment is created, every student enrolled in the
-  group then gets one (`kind: assignment`, the title, the deadline, a link to the tab). Nothing is sent outside
-  the app yet (Telegram later). As built: the title "New homework: <title>" ("New level check: …", "New exam:
+  group then gets one (`kind: assignment`, the title, the deadline, a link to the tab). Every row also goes to
+  the person's phones as a push notification (section 39). As built: the title "New homework: <title>" ("New level check: …", "New exam:
   …"), the body "<group> · Due 12 November, 18:00" in Tashkent time ("<group> · Opens 10 November, 08:00 · Due
   …" for one that opens later), the link `/homework`, `/level-checks` or
   `/exams`. Deleting the assignment deletes them. A merge (21.4) moves a registered student's notifications
   (deletes them when merged into a teacher); there is no foreign key to people.
 - `GET /v1/me/notifications`: newest first, 100 at most, with `unread`; `PUT /v1/me/notifications/read {ids}`
   or `{all: true}` marks them read and answers `unread` (another person's ids are ignored; neither is `400
-  bad_request`). Teachers have none yet.
+  bad_request`). Teachers get theirs since the rating (29), the term exams (35) and the support lessons (36).
+  A row that is pushed only (39.4) is never in this list.
 
 ### 23.6 A group's roadmap, for its teachers
 - `GET /v1/teacher/groups/{id}/roadmap`: the course(s) the group teaches (22.2, with D38's fallback to the
@@ -2419,3 +2421,142 @@ choice of seven figures, the year beside the one before); what became of the stu
 whole page for it); the teachers (sortable, with their students, the hours a week, this month, last month, the year and
 the year before); courses and kinds of group; where new students come from; the week's timetable as a grid of weekday
 and starting hour; and how the figures are counted. Every chart has its table.
+
+## 39. Push notifications (being built; D60)
+
+What the `notifications` table holds (23.5) also reaches the person's phones, when the app is closed. The phone app
+asks for permission, gets an **Expo push token** and registers it; the worker sends through Expo's push service,
+which hands on to Apple and Google. The web shows the same rows in its drawer and gets no push.
+
+### 39.1 The shape
+- **The notification row is the outbox.** The features write their notifications as before, inside the event's own
+  transaction (assignments, rating, exams, support), or with `push.Notify` for the columns 23.5 did not have. A row
+  with `pushed_at` NULL is the pusher's to take. Nothing else is needed for an event to be pushed.
+- **A phone belongs to a session** (`push_devices`: the token, tied to an `auth_sessions` row or to a parent's
+  `parent_sessions` row). A session that is revoked or expired gets nothing: logging out, a password change, a
+  merge, an account's deletion need no code here.
+- **A phone notifies for what it shows.** When a student or teacher registers a phone, the same token under any
+  other session goes (another account, a parent's children). When a parent registers it, the accounts' go and the
+  other children on that phone stay.
+- **At least once.** A delivery is leased while it is sent; what the push service could not take is tried again
+  (15 s, 1 min, 5 min, then every 15 min) until the notification is too old to matter (its `expires_at`; a day
+  after it was written when it has none). A phone shows a repeat once: every message carries a collapse id.
+- **Nothing piles up.** With no sender configured the pusher marks rows taken, so switching push on later sends
+  nothing old; the migration marked every row that existed.
+
+### 39.2 Registering a phone
+`PUT /v1/me/push-device {token, platform, lang?, channels?, app_version?}` (204), `DELETE /v1/me/push-device`; for a
+parent `PUT` and `DELETE /v1/parent/push-device` (one registration per child, with the same token). The token must
+look like an Expo push token (`422 invalid_push_token`). `channels` are the Android notification channels the app
+has made on the phone: a notification goes to its category's channel when the phone has it, else to `general`,
+else to Expo's default channel (Android shows nothing for a channel that does not exist). `lang` is the language
+of what exists in several (a parent's). `GET /v1/app/config` says `push: true` when the server sends: the app asks
+for permission only then.
+
+The app deletes its registration before it logs out. A logout the server never hears of would otherwise leave the
+phone notified for an account it no longer shows.
+
+### 39.3 Sending
+The worker's pusher (`internal/push`, every 3 s; `makonbook push run` runs it alone):
+1. takes rows nobody has taken (500 a pass, in one transaction with their deliveries) and gives each a delivery per
+   live phone of the person whose category is not switched off;
+2. sends due deliveries to Expo, 100 a request: title, body, sound, the app icon's number (the unread list), the
+   Android channel, a collapse id, and `data {v, nid, kind, cat, link, for}`. `for` is whose it is (`student:123`,
+   `teacher:5`, `parent:<child>`): a phone that shows someone else by then leaves it alone. `link` is the row's link,
+   a path in the web app; the phone app maps it to its own screen;
+3. reads the receipts 15 minutes later: a phone Apple or Google no longer knows (`DeviceNotRegistered`) stops being
+   sent to until it registers again; refused credentials go to the admins' Telegram, hourly at most;
+4. deletes deliveries after 14 days and pushed-only rows after 2.
+
+`PUSH_PROVIDER`: empty (nothing is sent), `log` (development: written to the log) or `expo`; `EXPO_ACCESS_TOKEN`
+only when the Expo project has "enhanced security" on; `PUSH_QUIET_HOURS` (`22:00-07:00`, or `off`).
+
+### 39.4 What a row can say about its push
+`inbox` false: pushed only, never listed (a friend's chat message, "class in 30 minutes"). `category`: what it can
+be switched off as, when its kind alone does not say. `dedup_key`: the same event is told once. `collapse_key`: a
+later one replaces an earlier one on the phone. `not_before`, `expires_at`. `texts`: other languages. `device_id`:
+one phone of a parent's alone.
+
+**The quiet hours** (the school's time zone, 22:00 to 07:00 unless set otherwise; each person can switch them off):
+what can wait comes when they end; what is only worth knowing now (the Arena) is dropped; what would be too late
+by then (it expires before they end) comes anyway.
+
+### 39.5 What a person switches off
+`GET` and `PUT /v1/me/notification-settings` (`{categories: [{id, enabled}], quiet_hours}`; a change names only
+what changes). Everything is on until switched off. It concerns pushes only: the list always gets its rows.
+
+| Whose | Categories |
+|---|---|
+| Student | `homework` (work from a teacher and its deadlines), `exams` (mid-term and final), `support`, `rating`, `classes` (a class starts soon), `reminders` (the streak), `news` (a new mock test, a competition), `arena`, `arena_chat` |
+| Teacher | `teaching` (ratings due, re-checks, support requests), `arena`, `arena_chat` |
+| Parent | `attendance`, `rating`, `exams`, `office` |
+
+A student's and a teacher's settings follow the account; a parent's are their phone's, for one child
+(`/v1/parent/notification-settings`).
+
+### 39.6 Parents
+A parent has no account, only a session per child on a phone: their notifications are kept under the child
+(`person_kind = 'parent'`, `person_id` the child's client id) and reach every phone that holds the child's code,
+or one phone alone (`device_id`: the office's answer to that phone's report). `GET /v1/parent/notifications?lang=`
+(100 at most, each with `read`) and `PUT /v1/parent/notifications/read {upto}`: each phone reads on its own, up to
+a notification's id. The words are written in Uzbek, with Russian (and English) in `texts`; each names the child.
+Their links are the phone app's own (`/parent/attendance/{groupId}`, `/parent/rating`, `/parent/report`): there is
+no web app for parents.
+
+### 39.7 What is told
+Pushed with no change to what wrote them: a new assignment (23.5); a student's new rating and a teacher's
+"ratings due today" (29); a term exam's reminders, results, corrections and re-checks (35); every support event
+(36). New kinds: `arena`, `practice`, `competition`, `reminder`, `attendance`, `office`.
+
+### 39.8 Reminders: what is told on a clock
+The worker's reminders (`internal/push/reminders.go`, every 5 minutes) read the features' tables and write
+notifications for who should be told now and has not been (the row's `dedup_key`):
+
+| What | To | When | In the list |
+|---|---|---|---|
+| "Homework due tomorrow: Ratios" (or "due today") | students of the group who haven't handed it in (homework and level checks: no finished assessment; an exam: no attempt since it opened with the sections asked) | a day before the deadline, not in its last 3 hours, not for work given less than 12 hours ago | yes |
+| "Due at 18:00: Ratios" | the same | 2 hours before | pushed only |
+| "Now open: Scheduled set" | the group's students | when work scheduled for later opens | yes |
+| "Math A starts at 16:00", "Room 4. In 30 minutes." | the students whose days include today | 30 minutes before the day's first period (`lesson_days`, `schedule_items`); category `classes` | pushed only |
+| "Support lesson at 17:00: Quadratics" | each student booked, and the support teacher once | an hour before | yes |
+| "Keep your 5-day streak" | students with a streak of 2 days or more and no XP today, who have a phone registered | once, between 19:00 and 22:00 | pushed only |
+| "Winter Cup starts at 20:30" | every student with a phone registered | 30 minutes before a published competition | pushed only |
+
+A reminder about an assignment is deleted with it. Not told: a deadline that has passed, a student's own
+absence.
+
+The same pass tells what was added a little while ago, each once:
+
+| What | To | In the list |
+|---|---|---|
+| "Mid-term exam, Math on 10 December", "10 December at 15:00, Room 4, 70 minutes." | the student of each seat of a sitting more than a day away (its last day has the exams' own reminders, 35) | yes |
+| "New mock test: Day 11" | every student who used the platform in the last 45 days and may open it (a test for the school's students is not told to an account made in the app); only a test's first publication, for a day after it | yes |
+| "New competition: Winter Cup" | every student who used the platform in the last 45 days; for a day after it is published | yes |
+
+And what parents are told (39.6), written only for a child whose code some phone holds:
+
+| What | When |
+|---|---|
+| "Ali darsga kelmadi" / "Ali darsga kechikdi" (absent, late), with the group and the day | 10 minutes after the lesson's attendance was closed (a mark the teacher sets right at once is not told wrong), for lessons closed in the last 6 hours |
+| "Yangi baho: Math A" | with the student's own notification of a new rating (29), in its transaction |
+| "Imtihon natijasi: Mid-term exam, Math" | when a term exam's results are published (35) |
+| "Ofis javob berdi", with the answer | when the office handles a report: to the phone that wrote it alone |
+
+All of a parent's wording, in Uzbek with Russian and English beside it, is in `internal/push/parents.go`.
+
+### 39.9 The Arena: telling a player who is away
+
+Whoever has the Arena open (a stream, 32.9; the web's tab counts) sees a request, a challenge or a message there
+and then, and is told nothing more. A player with **no stream open** gets a row instead (`internal/arena/away.go`,
+kind `arena`), so the phone's Arena closes its stream when the app goes to the background. In the quiet hours the
+pusher drops these (39.4); `arena` and `arena_chat` can each be switched off (39.5).
+
+| What | To | In the list | Notes |
+|---|---|---|---|
+| "Friend request": "Aziz K. wants to be friends in the Arena." (`/arena/friends`) | the one asked | yes | once per pair and direction, however often it is asked again |
+| "You're friends now": "Bonu A. accepted your friend request." | the one who asked | no | |
+| "Aziz K. challenges you": "Math Blitz, best of 3. Open the Arena to answer." (`/arena/rooms`) | the one invited | no | lives as long as the room (30 minutes); a new challenge from the same host replaces it on the phone |
+| A friend's message: their name, the text (140 characters) (`/arena/chat/dm-<id>`), category `arena_chat` | the other one | no | direct messages only, never the global chat or a match's; only once the message has passed the check (33), never one taken down; one per conversation and direction in 30 seconds, the latest replacing the one before on the phone |
+| "Evening Cup starts at 19:00": "Be in the Arena when it starts: a match you miss is lost." (`/arena/cups/<id>`) | the cup's players | yes | once, 10 minutes before the start |
+| "Your cup match is starting": "Evening Cup: you play Bonu A. Open the Arena now, or the match is lost." | a player whose tie waits for them | no | once a tie, while the grace runs (32.12) |
+

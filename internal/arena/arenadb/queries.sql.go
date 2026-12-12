@@ -479,6 +479,55 @@ func (q *Queries) CupTies(ctx context.Context, cupID pgtype.UUID) ([]ArenaCupTie
 	return items, nil
 }
 
+const cupsSoon = `-- name: CupsSoon :many
+SELECT id, code, name, official, public, subject, format, best_of, size, password_hash, creator, starts_at, status, round, round_at, knockout_from, created_at, finished_at FROM arena_cups WHERE status = 'registration' AND starts_at > $1 AND starts_at <= $2 ORDER BY starts_at
+`
+
+type CupsSoonParams struct {
+	Now   pgtype.Timestamptz
+	Until pgtype.Timestamptz
+}
+
+// Cups about to start, to tell their players who aren't in the Arena (spec 37.9).
+func (q *Queries) CupsSoon(ctx context.Context, arg CupsSoonParams) ([]ArenaCup, error) {
+	rows, err := q.db.Query(ctx, cupsSoon, arg.Now, arg.Until)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ArenaCup
+	for rows.Next() {
+		var i ArenaCup
+		if err := rows.Scan(
+			&i.ID,
+			&i.Code,
+			&i.Name,
+			&i.Official,
+			&i.Public,
+			&i.Subject,
+			&i.Format,
+			&i.BestOf,
+			&i.Size,
+			&i.PasswordHash,
+			&i.Creator,
+			&i.StartsAt,
+			&i.Status,
+			&i.Round,
+			&i.RoundAt,
+			&i.KnockoutFrom,
+			&i.CreatedAt,
+			&i.FinishedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const cupsToStart = `-- name: CupsToStart :many
 SELECT id FROM arena_cups WHERE status = 'registration' AND starts_at <= $1 ORDER BY starts_at
 `

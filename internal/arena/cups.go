@@ -792,6 +792,7 @@ func (e *Engine) cupStep(ctx context.Context) {
 			e.log.Error("arena: start a cup", "cup", uuidString(id), "err", err)
 		}
 	}
+	e.awayCupsSoon(ctx, q)
 	running, err := q.RunningCups(ctx)
 	if err != nil {
 		e.log.Error("arena: running cups", "err", err)
@@ -1215,6 +1216,12 @@ func (e *Engine) startTie(ctx context.Context, c arenadb.ArenaCup, t *arenadb.Ar
 		}
 	}
 	if now.Sub(c.RoundAt.Time) < e.t.CupGrace {
+		// Whoever isn't there is told their match waits, once.
+		for i, p := range []int64{t.P1.Int64, t.P2.Int64} {
+			if ![]bool{r1, r2}[i] {
+				e.awayCupTie(ctx, c, t, p, []int64{t.P2.Int64, t.P1.Int64}[i])
+			}
+		}
 		return nil
 	}
 	var winner pgtype.Int8

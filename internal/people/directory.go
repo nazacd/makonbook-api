@@ -179,6 +179,7 @@ func MergeSelfStudent(ctx context.Context, db peopledb.DBTX, from, toStudent int
 			func(ctx context.Context) error {
 				return q.MoveStudentNotifications(ctx, peopledb.MoveStudentNotificationsParams{ToID: toStudent, FromID: from})
 			},
+			func(ctx context.Context) error { return q.DeleteStudentPushPrefs(ctx, from) },
 			func(ctx context.Context) error {
 				return q.MoveStudentOnboarding(ctx, peopledb.MoveStudentOnboardingParams{ToID: toStudent, FromID: from})
 			},
@@ -225,6 +226,9 @@ func MergeSelfStudent(ctx context.Context, db peopledb.DBTX, from, toStudent int
 			return fmt.Errorf("merge %d: %w", from, err)
 		}
 		if err := q.DeleteStudentNotifications(ctx, from); err != nil {
+			return fmt.Errorf("merge %d: %w", from, err)
+		}
+		if err := q.DeleteStudentPushPrefs(ctx, from); err != nil {
 			return fmt.Errorf("merge %d: %w", from, err)
 		}
 	}

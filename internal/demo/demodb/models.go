@@ -660,6 +660,15 @@ type Notification struct {
 	AssignmentID pgtype.UUID
 	CreatedAt    pgtype.Timestamptz
 	ReadAt       pgtype.Timestamptz
+	Inbox        bool
+	Category     pgtype.Text
+	DeviceID     pgtype.Text
+	Texts        []byte
+	CollapseKey  pgtype.Text
+	DedupKey     pgtype.Text
+	NotBefore    pgtype.Timestamptz
+	ExpiresAt    pgtype.Timestamptz
+	PushedAt     pgtype.Timestamptz
 }
 
 type OauthState struct {
@@ -691,6 +700,12 @@ type ParentCode struct {
 	StudentClientID int32
 	Code            string
 	CreatedAt       pgtype.Timestamptz
+}
+
+type ParentInboxRead struct {
+	StudentClientID int32
+	DeviceID        string
+	ReadUpto        int64
 }
 
 type ParentReport struct {
@@ -832,6 +847,45 @@ type PracticeTestVersion struct {
 	Package     []byte
 	Bytes       int32
 	PublishedAt pgtype.Timestamptz
+}
+
+type PushDelivery struct {
+	ID             int64
+	NotificationID int64
+	DeviceID       int64
+	Status         string
+	Attempts       int32
+	NextAttemptAt  pgtype.Timestamptz
+	ExpiresAt      pgtype.Timestamptz
+	TicketID       pgtype.Text
+	SentAt         pgtype.Timestamptz
+	CheckedAt      pgtype.Timestamptz
+	LastError      pgtype.Text
+	CreatedAt      pgtype.Timestamptz
+}
+
+type PushDevice struct {
+	ID              int64
+	Token           string
+	AuthSessionID   pgtype.Int8
+	ParentSessionID pgtype.Int8
+	Platform        string
+	Lang            string
+	Channels        []string
+	AppVersion      string
+	CreatedAt       pgtype.Timestamptz
+	UpdatedAt       pgtype.Timestamptz
+	DisabledAt      pgtype.Timestamptz
+	DisabledReason  pgtype.Text
+}
+
+type PushPref struct {
+	PersonKind string
+	PersonID   int32
+	DeviceID   string
+	Muted      []string
+	Quiet      bool
+	UpdatedAt  pgtype.Timestamptz
 }
 
 type QuestProgress struct {

@@ -32,6 +32,7 @@ import (
 	"github.com/nazacd/makonbook-api/internal/platform/render"
 	"github.com/nazacd/makonbook-api/internal/platform/sms"
 	"github.com/nazacd/makonbook-api/internal/practice"
+	"github.com/nazacd/makonbook-api/internal/push"
 	"github.com/nazacd/makonbook-api/internal/rating"
 	"github.com/nazacd/makonbook-api/internal/roadmap"
 	"github.com/nazacd/makonbook-api/internal/satresults"
@@ -65,6 +66,9 @@ type Deps struct {
 	// SecureCookies marks cookies Secure (HTTPS only); off only for local
 	// development over plain HTTP.
 	SecureCookies bool
+	// Push: a sender is configured (PUSH_PROVIDER), so phones may register for
+	// push notifications (spec 37). The worker does the sending.
+	Push bool
 	// HolliHopWriteEnabled: attendance is really written to HolliHop (the
 	// worker's setting), so the admin panel can say when it's a dry run.
 	HolliHopWriteEnabled bool
@@ -138,7 +142,7 @@ func Handler(d Deps) http.Handler {
 	} else if d.Telegram != nil {
 		signIn.WebOrigin = d.Telegram.WebOrigin
 	}
-	system.NewHandler(systemdb.New(d.Pool), d.Pool).WithSignIn(signIn).Register(mux)
+	system.NewHandler(systemdb.New(d.Pool), d.Pool).WithSignIn(signIn).WithPush(d.Push).Register(mux)
 	seen := activity.NewRecorder(d.Pool, d.Location) // who used the platform today (spec 31)
 	authHandler := auth.NewHandler(authSvc, d.Location, d.TrustProxy).WithActivity(seen.Seen)
 	authHandler.Register(mux)
@@ -159,7 +163,14 @@ func Handler(d Deps) http.Handler {
 		adminURL = "https://" + d.AdminHost
 	}
 	parentsSvc := parents.NewService(d.Pool, directory, attendanceSvc, notifier, adminURL)
-	parents.NewHandler(parentsSvc, d.Location, authHandler.Require, d.TrustProxy, d.Log).WithActivity(seen.Seen).WithRating(ratingHandler.ForParent).Register(mux)
+	parentsHandler := parents.NewHandler(parentsSvc, d.Location, authHandler.Require, d.TrustProxy, d.Log).WithActivity(seen.Seen).WithRating(ratingHandler.ForParent)
+	parentsHandler.Register(mux)
+	// Push notifications (spec 37): the phones, what each person switched off, a parent's list.
+	push.NewHandler(push.NewService(d.Pool), authHandler.Require, func(next func(http.ResponseWriter, *http.Request, push.ParentSession)) http.HandlerFunc {
+		return parentsHandler.Require(func(w http.ResponseWriter, r *http.Request, s parents.Session) {
+			next(w, r, push.ParentSession{ID: s.ID, Student: s.Student, DeviceID: s.DeviceID})
+		})
+	}).Register(mux)
 	var logos universities.Store // the uploads bucket, where the import put the logos
 	if d.Uploads != nil {
 		logos = d.Uploads

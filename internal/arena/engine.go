@@ -71,6 +71,7 @@ type Engine struct {
 
 	cupMu    sync.Mutex // one change to the cups at a time; taken before mu and a match's
 	cupNudge chan struct{}
+	cupTold  map[string]bool // cups whose players were told it starts soon (under cupMu)
 
 	ctx  context.Context // the process's; set by Run
 	done chan struct{}

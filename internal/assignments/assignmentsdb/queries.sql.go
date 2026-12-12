@@ -366,6 +366,8 @@ type InsertNotificationParams struct {
 }
 
 // Notifications (spec 23.5) -------------------------------------------------------
+// inbox: some notifications are pushed to the phone only and never listed
+// (spec 37): the list, its count and marking read leave them out.
 func (q *Queries) InsertNotification(ctx context.Context, arg InsertNotificationParams) error {
 	_, err := q.db.Exec(ctx, insertNotification,
 		arg.PersonKind,
@@ -412,7 +414,7 @@ func (q *Queries) MarkRead(ctx context.Context, arg MarkReadParams) error {
 
 const notifications = `-- name: Notifications :many
 SELECT id, kind, title, body, link, created_at, read_at FROM notifications
-WHERE person_kind = $1 AND person_id = $2
+WHERE person_kind = $1 AND person_id = $2 AND inbox
 ORDER BY created_at DESC, id DESC
 LIMIT 100
 `
@@ -714,7 +716,7 @@ func (q *Queries) TutorHelp(ctx context.Context, ids []pgtype.UUID) ([]TutorHelp
 
 const unreadCount = `-- name: UnreadCount :one
 SELECT count(*)::int FROM notifications
-WHERE person_kind = $1 AND person_id = $2 AND read_at IS NULL
+WHERE person_kind = $1 AND person_id = $2 AND inbox AND read_at IS NULL
 `
 
 type UnreadCountParams struct {

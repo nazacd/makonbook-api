@@ -254,6 +254,17 @@ func (q *Queries) DeleteStudentNotifications(ctx context.Context, fromID int32) 
 	return err
 }
 
+const deleteStudentPushPrefs = `-- name: DeleteStudentPushPrefs :exec
+DELETE FROM push_prefs WHERE person_kind = 'student' AND person_id = $1
+`
+
+// What the registered student switched off in push notifications (spec 37)
+// goes: the enrolled account keeps its own.
+func (q *Queries) DeleteStudentPushPrefs(ctx context.Context, fromID int32) error {
+	_, err := q.db.Exec(ctx, deleteStudentPushPrefs, fromID)
+	return err
+}
+
 const deleteStudentReviews = `-- name: DeleteStudentReviews :exec
 DELETE FROM vocab_reviews WHERE student_client_id = $1
 `

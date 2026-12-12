@@ -3034,6 +3034,56 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/me/push-device": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Register this phone for push notifications (spec 39)
+         * @description The phone app sends its Expo push token once the person has allowed
+         *     notifications, and again whenever the token, the language or the
+         *     channels change. The phone belongs to the session: logging out, a
+         *     password change or the account's deletion stop its pushes. A phone
+         *     notifies for what it shows: the same token under any other session
+         *     (another account, a parent's child) is dropped.
+         */
+        put: operations["registerPushDevice"];
+        post?: never;
+        /**
+         * Stop push notifications to this phone
+         * @description Sent before logging out, so that a logout the server never hears of does not leave the phone notified.
+         */
+        delete: operations["unregisterPushDevice"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/me/notification-settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * What the person gets push notifications about (spec 39.5)
+         * @description Follows the account, not the phone. Everything is on until switched off; the list of notifications is not affected.
+         */
+        get: operations["notificationSettings"];
+        /** Switch categories of push notifications on or off */
+        put: operations["saveNotificationSettings"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/teacher/assignments": {
         parameters: {
             query?: never;
@@ -3360,6 +3410,87 @@ export interface paths {
          * @description Goes to the admins of the child's branches (admin panel, Parent reports) and to their Telegram chat.
          */
         post: operations["sendParentReport"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/parent/notifications": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * What happened for the child, newest first (spec 39.6)
+         * @description A parent's list: the child was absent or late, a teacher's rating, a
+         *     term exam's results, the office's answer to this phone's report. At
+         *     most 100. Each phone reads on its own (two parents of one child).
+         */
+        get: operations["parentNotifications"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/parent/notifications/read": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Mark the child's notifications read on this phone */
+        put: operations["readParentNotifications"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/parent/push-device": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Register this phone for the child's push notifications (spec 39)
+         * @description As `PUT /v1/me/push-device`, for a parent's session (one per child:
+         *     a phone with two children registers twice, with the same token).
+         *     `lang` is the language the notifications come in. It takes the phone
+         *     from whoever was signed in on it.
+         */
+        put: operations["registerParentPushDevice"];
+        post?: never;
+        /** Stop the child's push notifications to this phone */
+        delete: operations["unregisterParentPushDevice"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/parent/notification-settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** What this phone gets push notifications about, for the child */
+        get: operations["parentNotificationSettings"];
+        /** Switch the child's push notifications on or off, on this phone */
+        put: operations["saveParentNotificationSettings"];
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -8704,10 +8835,17 @@ export interface components {
         Notification: {
             id: number;
             /**
-             * @description rating: a teacher rated a lesson (spec 29); exam: a mid-term or final exam, its results or a re-check (spec 35); support: a support lesson or request (spec 36)
+             * @description assignment: work from a teacher, or its deadline (spec 23); rating:
+             *     a teacher rated a lesson (spec 29); exam: a mid-term or final exam,
+             *     its time, results or a re-check (spec 35); support: a support
+             *     lesson or request (spec 36); arena: a friend request or a cup
+             *     (spec 32); practice: a new mock test; competition: a contest
+             *     (spec 26); reminder: something due soon; attendance and office: a
+             *     parent's (spec 39.6). A client shows a kind it doesn't know with a
+             *     plain icon: more may come.
              * @enum {string}
              */
-            kind: "assignment" | "rating" | "exam" | "support";
+            kind: "assignment" | "rating" | "exam" | "support" | "arena" | "practice" | "competition" | "reminder" | "attendance" | "office";
             title: string;
             body: string;
             /** @description A path in the web app, e.g. /homework */
@@ -8716,6 +8854,71 @@ export interface components {
             created_at: string;
             /** Format: date-time */
             read_at: string | null;
+        };
+        /** @description One row of a parent's list (spec 39.6), in the language asked for. */
+        ParentNotification: {
+            id: number;
+            /**
+             * @description attendance: the child was absent or late; rating: a teacher rated a lesson; exam: a term exam's results; office: the office answered this phone's report. More may come.
+             * @enum {string}
+             */
+            kind: "attendance" | "rating" | "exam" | "office";
+            title: string;
+            body: string;
+            /** @description Where the phone app opens it: /parent/attendance/{groupId}, /parent/rating, /parent/report */
+            link: string | null;
+            /** Format: date-time */
+            created_at: string;
+            /** @description This phone has read it */
+            read: boolean;
+        };
+        /** @description A phone as it registers for push notifications (spec 39.2). */
+        PushDevice: {
+            /**
+             * @description The Expo push token, `ExponentPushToken[…]`
+             * @example ExponentPushToken[xxxxxxxxxxxxxxxxxxxxxx]
+             */
+            token: string;
+            /** @enum {string} */
+            platform: "ios" | "android";
+            /**
+             * @description The language its notifications come in, where they exist in several (a parent's)
+             * @default en
+             * @enum {string}
+             */
+            lang: "en" | "uz" | "ru";
+            /**
+             * @description Android: the notification channels the app has made on this phone
+             *     (category ids, and `general`). A notification goes to its
+             *     category's channel when the phone has it, else to `general`, else
+             *     to Expo's default channel: Android shows nothing for a channel
+             *     that does not exist.
+             */
+            channels?: string[];
+            app_version?: string;
+        };
+        /** @description What a person gets push notifications about (spec 39.5). */
+        NotificationSettings: {
+            /**
+             * @description The person's categories, in the order to list them. A student's:
+             *     homework, exams, support, rating, classes, reminders, news, arena,
+             *     arena_chat; a teacher's: teaching, arena, arena_chat; a parent's:
+             *     attendance, rating, exams, office.
+             */
+            categories: {
+                id: string;
+                enabled: boolean;
+            }[];
+            /** @description The night stays quiet (22:00 to 07:00, the school's time): what can wait comes in the morning */
+            quiet_hours: boolean;
+        };
+        /** @description The categories named change, and the quiet hours when given; the rest stays. */
+        NotificationSettingsChange: {
+            categories?: {
+                id: string;
+                enabled: boolean;
+            }[];
+            quiet_hours?: boolean;
         };
         /**
          * @description A report from a test's question (`test`, `version`, `module` and
@@ -9136,6 +9339,8 @@ export interface components {
             telegram?: boolean;
             /** @description Sign in with Apple is available (the phone app shows it on iPhones) */
             apple?: boolean;
+            /** @description The server sends push notifications (spec 39): the phone app asks for permission and registers its token only then */
+            push?: boolean;
             /**
              * @description The web app's origin (`https://sat.makonbook.uz`), where Google's
              *     and Telegram's callbacks live; empty when neither is configured.
@@ -9157,7 +9362,7 @@ export interface components {
                  * @description Stable machine-readable code.
                  * @enum {string}
                  */
-                code: "not_found" | "internal" | "unavailable" | "bad_request" | "unauthorized" | "forbidden" | "rate_limited" | "invalid_credentials" | "account_locked" | "password_change_required" | "wrong_password" | "weak_password" | "invalid_username" | "username_taken" | "attendance_disabled" | "too_early" | "lesson_over" | "session_closed" | "invalid_code" | "code_expired" | "not_in_roster" | "device_already_used" | "marked_absent" | "edit_window_closed" | "not_admin" | "set_by_admin" | "role_protected" | "own_access" | "fired" | "version_conflict" | "invalid_question" | "invalid_attempt" | "attempt_id_taken" | "invalid_reviews" | "invalid_parent_code" | "invalid_report" | "test_not_found" | "invalid_parked" | "report_id_taken" | "invalid_goals" | "sms_unavailable" | "invalid_phone" | "too_many_tries" | "invalid_ticket" | "invalid_profile" | "no_account" | "google_taken" | "invalid_email" | "email_taken" | "email_unavailable" | "telegram_unavailable" | "telegram_no_phone" | "phone_already_set" | "phone_required" | "photo_too_large" | "invalid_photo" | "google_unavailable" | "apple_unavailable" | "school_account" | "enrolled_only" | "invalid_onboarding" | "not_needed" | "lesson_locked" | "no_questions" | "finished" | "invalid_answers" | "invalid_assessment" | "invalid_assignment" | "assignment_closed" | "not_open" | "not_an_assessment" | "has_work" | "invalid_page" | "invalid_games" | "invalid_deck" | "too_many_decks" | "deck_too_small" | "own_deck" | "invalid_practice" | "practice_open" | "already_checked" | "not_mergeable" | "competition_locked" | "invalid_competition" | "time_up" | "already_attempted" | "not_live" | "not_checkable" | "in_match" | "invalid_arena" | "not_your_match" | "match_over" | "question_closed" | "already_answered" | "invalid_choice" | "match_not_over" | "blocked" | "not_friends" | "not_accepting" | "no_room" | "slow_down" | "yourself" | "no_cup" | "cup_full" | "cup_started" | "wrong_password" | "not_cup_creator" | "too_few_players" | "too_many_cups" | "muted" | "name_not_allowed" | "tutor_off" | "tutor_limit" | "tutor_busy" | "tutor_unavailable" | "not_remixable" | "remix_failed" | "remix_limit" | "invalid_tutor";
+                code: "not_found" | "internal" | "unavailable" | "bad_request" | "unauthorized" | "forbidden" | "rate_limited" | "invalid_credentials" | "account_locked" | "password_change_required" | "wrong_password" | "weak_password" | "invalid_username" | "username_taken" | "attendance_disabled" | "too_early" | "lesson_over" | "session_closed" | "invalid_code" | "code_expired" | "not_in_roster" | "device_already_used" | "marked_absent" | "edit_window_closed" | "not_admin" | "set_by_admin" | "role_protected" | "own_access" | "fired" | "version_conflict" | "invalid_question" | "invalid_attempt" | "attempt_id_taken" | "invalid_reviews" | "invalid_parent_code" | "invalid_report" | "test_not_found" | "invalid_parked" | "report_id_taken" | "invalid_goals" | "sms_unavailable" | "invalid_phone" | "too_many_tries" | "invalid_ticket" | "invalid_profile" | "no_account" | "google_taken" | "invalid_email" | "email_taken" | "email_unavailable" | "telegram_unavailable" | "telegram_no_phone" | "phone_already_set" | "phone_required" | "photo_too_large" | "invalid_photo" | "google_unavailable" | "apple_unavailable" | "school_account" | "enrolled_only" | "invalid_onboarding" | "not_needed" | "lesson_locked" | "no_questions" | "finished" | "invalid_answers" | "invalid_assessment" | "invalid_assignment" | "assignment_closed" | "not_open" | "not_an_assessment" | "has_work" | "invalid_page" | "invalid_games" | "invalid_deck" | "too_many_decks" | "deck_too_small" | "own_deck" | "invalid_practice" | "practice_open" | "already_checked" | "not_mergeable" | "competition_locked" | "invalid_competition" | "time_up" | "already_attempted" | "not_live" | "not_checkable" | "in_match" | "invalid_arena" | "not_your_match" | "match_over" | "question_closed" | "already_answered" | "invalid_choice" | "match_not_over" | "blocked" | "not_friends" | "not_accepting" | "no_room" | "slow_down" | "yourself" | "no_cup" | "cup_full" | "cup_started" | "wrong_password" | "not_cup_creator" | "too_few_players" | "too_many_cups" | "muted" | "name_not_allowed" | "tutor_off" | "tutor_limit" | "tutor_busy" | "tutor_unavailable" | "not_remixable" | "remix_failed" | "remix_limit" | "invalid_tutor" | "invalid_push_token" | "invalid_push";
                 /** @description Human-readable explanation; may change. */
                 message: string;
                 /** @description For a rejected form (`invalid_question`): what is wrong, per field (e.g. `stem`, `choices.B`). */
@@ -16293,6 +16498,114 @@ export interface operations {
             401: components["responses"]["Error"];
         };
     };
+    registerPushDevice: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PushDevice"];
+            };
+        };
+        responses: {
+            /** @description Registered */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            /** @description `invalid_push_token`: not an Expo push token; `invalid_push`: an unknown platform, language or channel name */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    unregisterPushDevice: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Gone (also when there was none) */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Error"];
+        };
+    };
+    notificationSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Every category of the person's kind, in the order to list them */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotificationSettings"];
+                };
+            };
+            401: components["responses"]["Error"];
+        };
+    };
+    saveNotificationSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NotificationSettingsChange"];
+            };
+        };
+        responses: {
+            /** @description The settings now */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotificationSettings"];
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            /** @description `invalid_push`: a category the person doesn't have */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
     teacherAssignments: {
         parameters: {
             query?: {
@@ -16931,6 +17244,190 @@ export interface operations {
             400: components["responses"]["Error"];
             401: components["responses"]["Error"];
             /** @description `invalid_report`: empty or too long, unknown lang, or a class the child isn't in */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    parentNotifications: {
+        parameters: {
+            query?: {
+                /** @description The language of the titles and bodies (Uzbek when left out) */
+                lang?: "uz" | "ru" | "en";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The notifications, and how many this phone has not read */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["ParentNotification"][];
+                        unread: number;
+                    };
+                };
+            };
+            401: components["responses"]["Error"];
+            /** @description `invalid_push`: an unknown lang */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    readParentNotifications: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @description The id of the newest notification read: it and everything older are read */
+                    upto: number;
+                };
+            };
+        };
+        responses: {
+            /** @description How many are unread now */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        unread: number;
+                    };
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            /** @description `invalid_push`: no `upto` */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    registerParentPushDevice: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PushDevice"];
+            };
+        };
+        responses: {
+            /** @description Registered */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            /** @description `invalid_push_token` or `invalid_push`, as for a person */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    unregisterParentPushDevice: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Gone (also when there was none) */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Error"];
+        };
+    };
+    parentNotificationSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The parent's categories (attendance, rating, exams, office) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotificationSettings"];
+                };
+            };
+            401: components["responses"]["Error"];
+        };
+    };
+    saveParentNotificationSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NotificationSettingsChange"];
+            };
+        };
+        responses: {
+            /** @description The settings now */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotificationSettings"];
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            /** @description `invalid_push`: a category a parent doesn't have */
             422: {
                 headers: {
                     [name: string]: unknown;

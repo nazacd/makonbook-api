@@ -442,6 +442,10 @@ SELECT count(*)::int FROM arena_cups WHERE creator = @creator AND status = 'regi
 -- name: CupsToStart :many
 SELECT id FROM arena_cups WHERE status = 'registration' AND starts_at <= @now ORDER BY starts_at;
 
+-- Cups about to start, to tell their players who aren't in the Arena (spec 37.9).
+-- name: CupsSoon :many
+SELECT * FROM arena_cups WHERE status = 'registration' AND starts_at > @now AND starts_at <= @until ORDER BY starts_at;
+
 -- name: RunningCups :many
 SELECT * FROM arena_cups WHERE status IN ('groups', 'knockout') ORDER BY starts_at;
 

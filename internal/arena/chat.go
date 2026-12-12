@@ -241,6 +241,7 @@ func (e *Engine) Send(ctx context.Context, sender int64, name, body string) (Mes
 	if err := e.deliver(ctx, row, c); err != nil {
 		return Message{}, err
 	}
+	e.awayMessage(ctx, row, c) // with the check on it is told once it has passed (checkLater)
 	e.checkLater(row, c, false)
 	return e.messageOut(ctx, row, c, sender, nil)
 }

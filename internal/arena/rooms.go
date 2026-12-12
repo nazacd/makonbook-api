@@ -161,6 +161,7 @@ func (e *Engine) OpenRoom(ctx context.Context, host int64, in RoomInput) (Room, 
 	}
 	if r.invited != 0 {
 		e.toPlayer(r.invited, event("challenge", map[string]any{"room": out}))
+		e.awayChallenge(ctx, out)
 	}
 	return out, nil
 }

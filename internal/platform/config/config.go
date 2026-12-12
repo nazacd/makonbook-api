@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/mail"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -102,6 +103,12 @@ type Config struct {
 	EskizEmail, EskizPassword, EskizFrom string
 	PlayMobile                           PlayMobileConfig
 	SMSText                              string
+	// Push notifications (spec 39). PushProvider: "" (nothing is sent),
+	// "log" (development: to the log) or "expo" (Expo's push service).
+	// ExpoAccessToken (a secret) is needed only when the Expo project has
+	// "enhanced security" on. PushQuietHours, like "22:00-07:00" in the
+	// school's time zone ("off": none): what can wait is pushed when they end.
+	PushProvider, ExpoAccessToken, PushQuietHours string
 	// Google sign-in: the OAuth client's id and secret (a secret); both or
 	// neither. It needs WebOrigin, the web app's origin (e.g.
 	// https://sat.makonbook.uz), which serves /v1/ from this API: Google sends
@@ -350,6 +357,7 @@ func Load(getenv func(string) string) (Config, error) {
 	}
 
 	errs = append(errs, cfg.loadAccounts(getenv)...)
+	errs = append(errs, cfg.loadPush(getenv)...)
 
 	return cfg, errors.Join(errs...)
 }
@@ -374,6 +382,30 @@ func (c *Config) loadPlayMobile(getenv func(string) string) (errs []error) {
 		errs = append(errs, errors.New("PLAYMOBILE_API_URL must be an http(s) URL"))
 	}
 	c.PlayMobile = pm
+	return errs
+}
+
+// DefaultPushQuietHours keeps the night quiet.
+const DefaultPushQuietHours = "22:00-07:00"
+
+var quietHoursShape = regexp.MustCompile(`^([01]\d|2[0-3]):[0-5]\d-([01]\d|2[0-3]):[0-5]\d$`)
+
+func (c *Config) loadPush(getenv func(string) string) (errs []error) {
+	c.PushProvider = strings.ToLower(strings.TrimSpace(getenv("PUSH_PROVIDER")))
+	c.ExpoAccessToken = strings.TrimSpace(getenv("EXPO_ACCESS_TOKEN"))
+	c.PushQuietHours = withDefault(strings.ToLower(strings.TrimSpace(getenv("PUSH_QUIET_HOURS"))), DefaultPushQuietHours)
+	switch c.PushProvider {
+	case "", "expo":
+	case "log":
+		if c.Env == EnvProduction {
+			errs = append(errs, errors.New("PUSH_PROVIDER=log only writes notifications to the log: not in production"))
+		}
+	default:
+		errs = append(errs, fmt.Errorf("PUSH_PROVIDER must be empty, \"log\" or \"expo\", got %q", c.PushProvider))
+	}
+	if c.PushQuietHours != "off" && !quietHoursShape.MatchString(c.PushQuietHours) {
+		errs = append(errs, fmt.Errorf("PUSH_QUIET_HOURS is like 22:00-07:00, or \"off\", got %q", c.PushQuietHours))
+	}
 	return errs
 }
 

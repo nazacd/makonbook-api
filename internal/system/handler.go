@@ -26,6 +26,7 @@ type Handler struct {
 	store  Store
 	db     Pinger
 	signIn SignIn
+	push   bool
 }
 
 // SignIn is which ways in the app config offers (spec 21).
@@ -40,6 +41,13 @@ type SignIn struct {
 	// sign-in come back ("" when neither is on). The phone app starts
 	// Google's sign-in there, since its state is a cookie of that origin.
 	WebOrigin string
+}
+
+// WithPush says the server sends push notifications (spec 39): the phone app
+// asks for permission and registers only then.
+func (h *Handler) WithPush(on bool) *Handler {
+	h.push = on
+	return h
 }
 
 func NewHandler(store Store, db Pinger) *Handler {
@@ -97,6 +105,9 @@ type AppConfig struct {
 	// WebOrigin: the web app's origin ("" when neither Google nor Telegram
 	// is on). The phone app opens Google's sign-in on it.
 	WebOrigin string `json:"web_origin"`
+	// Push: the server sends push notifications; a phone registers for them
+	// (spec 39). False: it must not ask for permission.
+	Push bool `json:"push"`
 }
 
 func (h *Handler) appConfig(w http.ResponseWriter, r *http.Request) {
@@ -108,7 +119,7 @@ func (h *Handler) appConfig(w http.ResponseWriter, r *http.Request) {
 	}
 
 	cfg := AppConfig{Signup: h.signIn.Signup, Reset: h.signIn.Reset, Email: h.signIn.Email, Google: h.signIn.Google, Telegram: h.signIn.Telegram,
-		Apple: h.signIn.Apple, WebOrigin: h.signIn.WebOrigin}
+		Apple: h.signIn.Apple, WebOrigin: h.signIn.WebOrigin, Push: h.push}
 	if err := json.Unmarshal(raw, &cfg.MinAppVersion); err != nil {
 		httpx.Logger(r.Context()).Error("decode min_app_version", slog.Any("err", err))
 		httpx.WriteError(w, r, http.StatusInternalServerError, httpx.CodeInternal, "internal error")

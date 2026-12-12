@@ -445,6 +445,11 @@ UPDATE notifications SET person_id = @to_id WHERE person_kind = 'student' AND pe
 -- name: DeleteStudentNotifications :exec
 DELETE FROM notifications WHERE person_kind = 'student' AND person_id = @from_id;
 
+-- What the registered student switched off in push notifications (spec 37)
+-- goes: the enrolled account keeps its own.
+-- name: DeleteStudentPushPrefs :exec
+DELETE FROM push_prefs WHERE person_kind = 'student' AND person_id = @from_id;
+
 -- The registered student's place in the library's books goes with them
 -- (CopyStudentLibrary, then DeleteStudentLibrary): where both have opened a
 -- book, the further page stays.

@@ -4229,6 +4229,69 @@ paths:
         "400": { $ref: "#/components/responses/Error" }
         "401": { $ref: "#/components/responses/Error" }
 
+  /v1/me/push-device:
+    put:
+      summary: Register this phone for push notifications (spec 39)
+      description: |
+        The phone app sends its Expo push token once the person has allowed
+        notifications, and again whenever the token, the language or the
+        channels change. The phone belongs to the session: logging out, a
+        password change or the account's deletion stop its pushes. A phone
+        notifies for what it shows: the same token under any other session
+        (another account, a parent's child) is dropped.
+      operationId: registerPushDevice
+      tags: [notifications]
+      security: [{ bearer: [] }]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/PushDevice" } } }
+      responses:
+        "204": { description: Registered }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "422":
+          description: "`invalid_push_token`: not an Expo push token; `invalid_push`: an unknown platform, language or channel name"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+    delete:
+      summary: Stop push notifications to this phone
+      description: Sent before logging out, so that a logout the server never hears of does not leave the phone notified.
+      operationId: unregisterPushDevice
+      tags: [notifications]
+      security: [{ bearer: [] }]
+      responses:
+        "204": { description: Gone (also when there was none) }
+        "401": { $ref: "#/components/responses/Error" }
+
+  /v1/me/notification-settings:
+    get:
+      summary: What the person gets push notifications about (spec 39.5)
+      description: Follows the account, not the phone. Everything is on until switched off; the list of notifications is not affected.
+      operationId: notificationSettings
+      tags: [notifications]
+      security: [{ bearer: [] }]
+      responses:
+        "200":
+          description: Every category of the person's kind, in the order to list them
+          content: { application/json: { schema: { $ref: "#/components/schemas/NotificationSettings" } } }
+        "401": { $ref: "#/components/responses/Error" }
+    put:
+      summary: Switch categories of push notifications on or off
+      operationId: saveNotificationSettings
+      tags: [notifications]
+      security: [{ bearer: [] }]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/NotificationSettingsChange" } } }
+      responses:
+        "200":
+          description: The settings now
+          content: { application/json: { schema: { $ref: "#/components/schemas/NotificationSettings" } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "422":
+          description: "`invalid_push`: a category the person doesn't have"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+
   /v1/teacher/assignments:
     get:
       summary: The assignments of the teacher's groups (spec 23)
@@ -4652,6 +4715,124 @@ paths:
         "401": { $ref: "#/components/responses/Error" }
         "422":
           description: "`invalid_report`: empty or too long, unknown lang, or a class the child isn't in"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+
+  /v1/parent/notifications:
+    get:
+      summary: What happened for the child, newest first (spec 39.6)
+      description: |
+        A parent's list: the child was absent or late, a teacher's rating, a
+        term exam's results, the office's answer to this phone's report. At
+        most 100. Each phone reads on its own (two parents of one child).
+      operationId: parentNotifications
+      tags: [parents]
+      security: [{ parent: [] }]
+      parameters:
+        - { name: lang, in: query, schema: { type: string, enum: [uz, ru, en] }, description: "The language of the titles and bodies (Uzbek when left out)" }
+      responses:
+        "200":
+          description: The notifications, and how many this phone has not read
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, unread]
+                properties:
+                  items: { type: array, items: { $ref: "#/components/schemas/ParentNotification" } }
+                  unread: { type: integer }
+        "401": { $ref: "#/components/responses/Error" }
+        "422":
+          description: "`invalid_push`: an unknown lang"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+
+  /v1/parent/notifications/read:
+    put:
+      summary: Mark the child's notifications read on this phone
+      operationId: readParentNotifications
+      tags: [parents]
+      security: [{ parent: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [upto]
+              properties:
+                upto: { type: integer, description: "The id of the newest notification read: it and everything older are read" }
+      responses:
+        "200":
+          description: How many are unread now
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [unread]
+                properties:
+                  unread: { type: integer }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "422":
+          description: "`invalid_push`: no `upto`"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+
+  /v1/parent/push-device:
+    put:
+      summary: Register this phone for the child's push notifications (spec 39)
+      description: |
+        As `PUT /v1/me/push-device`, for a parent's session (one per child:
+        a phone with two children registers twice, with the same token).
+        `lang` is the language the notifications come in. It takes the phone
+        from whoever was signed in on it.
+      operationId: registerParentPushDevice
+      tags: [parents]
+      security: [{ parent: [] }]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/PushDevice" } } }
+      responses:
+        "204": { description: Registered }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "422":
+          description: "`invalid_push_token` or `invalid_push`, as for a person"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+    delete:
+      summary: Stop the child's push notifications to this phone
+      operationId: unregisterParentPushDevice
+      tags: [parents]
+      security: [{ parent: [] }]
+      responses:
+        "204": { description: Gone (also when there was none) }
+        "401": { $ref: "#/components/responses/Error" }
+
+  /v1/parent/notification-settings:
+    get:
+      summary: What this phone gets push notifications about, for the child
+      operationId: parentNotificationSettings
+      tags: [parents]
+      security: [{ parent: [] }]
+      responses:
+        "200":
+          description: The parent's categories (attendance, rating, exams, office)
+          content: { application/json: { schema: { $ref: "#/components/schemas/NotificationSettings" } } }
+        "401": { $ref: "#/components/responses/Error" }
+    put:
+      summary: Switch the child's push notifications on or off, on this phone
+      operationId: saveParentNotificationSettings
+      tags: [parents]
+      security: [{ parent: [] }]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/NotificationSettingsChange" } } }
+      responses:
+        "200":
+          description: The settings now
+          content: { application/json: { schema: { $ref: "#/components/schemas/NotificationSettings" } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "422":
+          description: "`invalid_push`: a category a parent doesn't have"
           content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
 
   /v1/admin/parent-reports:
@@ -11001,12 +11182,89 @@ components:
       required: [id, kind, title, body, link, created_at, read_at]
       properties:
         id: { type: integer }
-        kind: { type: string, enum: [assignment, rating, exam, support], description: "rating: a teacher rated a lesson (spec 29); exam: a mid-term or final exam, its results or a re-check (spec 35); support: a support lesson or request (spec 36)" }
+        kind:
+          type: string
+          enum: [assignment, rating, exam, support, arena, practice, competition, reminder, attendance, office]
+          description: |
+            assignment: work from a teacher, or its deadline (spec 23); rating:
+            a teacher rated a lesson (spec 29); exam: a mid-term or final exam,
+            its time, results or a re-check (spec 35); support: a support
+            lesson or request (spec 36); arena: a friend request or a cup
+            (spec 32); practice: a new mock test; competition: a contest
+            (spec 26); reminder: something due soon; attendance and office: a
+            parent's (spec 39.6). A client shows a kind it doesn't know with a
+            plain icon: more may come.
         title: { type: string }
         body: { type: string }
         link: { type: [string, "null"], description: "A path in the web app, e.g. /homework" }
         created_at: { type: string, format: date-time }
         read_at: { type: [string, "null"], format: date-time }
+
+    ParentNotification:
+      type: object
+      description: One row of a parent's list (spec 39.6), in the language asked for.
+      required: [id, kind, title, body, link, created_at, read]
+      properties:
+        id: { type: integer }
+        kind: { type: string, enum: [attendance, rating, exam, office], description: "attendance: the child was absent or late; rating: a teacher rated a lesson; exam: a term exam's results; office: the office answered this phone's report. More may come." }
+        title: { type: string }
+        body: { type: string }
+        link: { type: [string, "null"], description: "Where the phone app opens it: /parent/attendance/{groupId}, /parent/rating, /parent/report" }
+        created_at: { type: string, format: date-time }
+        read: { type: boolean, description: This phone has read it }
+
+    PushDevice:
+      type: object
+      description: A phone as it registers for push notifications (spec 39.2).
+      required: [token, platform]
+      properties:
+        token: { type: string, description: "The Expo push token, `ExponentPushToken[…]`", example: "ExponentPushToken[xxxxxxxxxxxxxxxxxxxxxx]" }
+        platform: { type: string, enum: [ios, android] }
+        lang: { type: string, enum: [en, uz, ru], default: en, description: "The language its notifications come in, where they exist in several (a parent's)" }
+        channels:
+          type: array
+          items: { type: string }
+          description: |
+            Android: the notification channels the app has made on this phone
+            (category ids, and `general`). A notification goes to its
+            category's channel when the phone has it, else to `general`, else
+            to Expo's default channel: Android shows nothing for a channel
+            that does not exist.
+        app_version: { type: string, maxLength: 32 }
+
+    NotificationSettings:
+      type: object
+      description: What a person gets push notifications about (spec 39.5).
+      required: [categories, quiet_hours]
+      properties:
+        categories:
+          type: array
+          description: |
+            The person's categories, in the order to list them. A student's:
+            homework, exams, support, rating, classes, reminders, news, arena,
+            arena_chat; a teacher's: teaching, arena, arena_chat; a parent's:
+            attendance, rating, exams, office.
+          items:
+            type: object
+            required: [id, enabled]
+            properties:
+              id: { type: string }
+              enabled: { type: boolean }
+        quiet_hours: { type: boolean, description: "The night stays quiet (22:00 to 07:00, the school's time): what can wait comes in the morning" }
+
+    NotificationSettingsChange:
+      type: object
+      description: The categories named change, and the quiet hours when given; the rest stays.
+      properties:
+        categories:
+          type: array
+          items:
+            type: object
+            required: [id, enabled]
+            properties:
+              id: { type: string }
+              enabled: { type: boolean }
+        quiet_hours: { type: boolean }
 
     AdminPracticeReport:
       type: object
@@ -11394,6 +11652,7 @@ components:
         google: { type: boolean, description: Google sign-in is available }
         telegram: { type: boolean, description: Telegram sign-in is available }
         apple: { type: boolean, description: "Sign in with Apple is available (the phone app shows it on iPhones)" }
+        push: { type: boolean, description: "The server sends push notifications (spec 39): the phone app asks for permission and registers its token only then" }
         web_origin:
           type: string
           description: |
@@ -11540,6 +11799,8 @@ components:
                 - remix_failed
                 - remix_limit
                 - invalid_tutor
+                - invalid_push_token
+                - invalid_push
             message:
               type: string
               description: Human-readable explanation; may change.

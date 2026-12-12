@@ -105,19 +105,21 @@ SELECT DISTINCT unnest(question_ids)::uuid AS id FROM assignments WHERE group_id
 
 -- Notifications (spec 23.5) -------------------------------------------------------
 
+-- inbox: some notifications are pushed to the phone only and never listed
+-- (spec 37): the list, its count and marking read leave them out.
 -- name: InsertNotification :exec
 INSERT INTO notifications (person_kind, person_id, kind, title, body, link, assignment_id)
 VALUES (@person_kind, @person_id, @kind, @title, @body, @link, @assignment_id);
 
 -- name: Notifications :many
 SELECT id, kind, title, body, link, created_at, read_at FROM notifications
-WHERE person_kind = @person_kind AND person_id = @person_id
+WHERE person_kind = @person_kind AND person_id = @person_id AND inbox
 ORDER BY created_at DESC, id DESC
 LIMIT 100;
 
 -- name: UnreadCount :one
 SELECT count(*)::int FROM notifications
-WHERE person_kind = @person_kind AND person_id = @person_id AND read_at IS NULL;
+WHERE person_kind = @person_kind AND person_id = @person_id AND inbox AND read_at IS NULL;
 
 -- name: MarkRead :exec
 UPDATE notifications SET read_at = now()

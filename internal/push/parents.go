@@ -1,0 +1,148 @@
+package push
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strconv"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/nazacd/makonbook-api/internal/push/pushdb"
+)
+
+// What parents are told (spec 39.6), and its words. A parent uses the app in
+// Uzbek or Russian: every notice is written in Uzbek, with Russian and
+// English beside it, and each phone gets its own language. Every notice names
+// the child: a phone may hold several.
+//
+// All of a parent's wording is here, in one place, for whoever reads Uzbek
+// and Russian to check.
+
+var monthsUz = [...]string{"yanvar", "fevral", "mart", "aprel", "may", "iyun", "iyul", "avgust", "sentabr", "oktabr", "noyabr", "dekabr"}
+var monthsRu = [...]string{"января", "февраля", "марта", "апреля", "мая", "июня", "июля", "августа", "сентября", "октября", "ноября", "декабря"}
+
+// dayIn is a date as each language says it: "7-dekabr", "7 декабря", "7 December".
+func dayIn(d time.Time) (uz, ru, en string) {
+	n := strconv.Itoa(d.Day())
+	return n + "-" + monthsUz[d.Month()-1], n + " " + monthsRu[d.Month()-1], d.Format("2 January")
+}
+
+// tellParents writes a notice for the phones that hold the child's code, if
+// any does. words gets the child's first name.
+func tellParents(ctx context.Context, db pushdb.DBTX, now time.Time, student int32, n Notice, words func(name string) (uz, ru, en Text)) (bool, error) {
+	name, err := pushdb.New(db).WatchedChild(ctx, pushdb.WatchedChildParams{Student: student, Now: ts(now)})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil // nobody watches this child
+	}
+	if err != nil {
+		return false, err
+	}
+	uz, ru, en := words(properName(name))
+	n.PersonKind, n.PersonID = KindParent, student
+	n.Title, n.Body = uz.Title, uz.Body
+	n.Texts = map[string]Text{"ru": ru, "en": en}
+	return Notify(ctx, db, n)
+}
+
+// properName is a first name as it is written: the school's records keep
+// some in capitals.
+func properName(s string) string {
+	s = strings.TrimSpace(s)
+	if s == "" || s != strings.ToUpper(s) {
+		return s
+	}
+	r, size := utf8.DecodeRuneInString(s)
+	return string(r) + strings.ToLower(s[size:])
+}
+
+// parentsAttendance tells parents that a child was absent from a lesson, or
+// late for it: a little after the lesson was closed, so that a mark the
+// teacher sets right at once is not told wrong.
+func (r *Reminders) parentsAttendance(ctx context.Context, now time.Time) (int, error) {
+	rows, err := pushdb.New(r.Pool).AttendanceToTell(ctx, pushdb.AttendanceToTellParams{
+		FinishedAfter: ts(now.Add(-attendanceWithin)), FinishedBefore: ts(now.Add(-attendanceAfter)), Now: ts(now)})
+	if err != nil {
+		return 0, err
+	}
+	n := 0
+	for _, a := range rows {
+		uzDay, ruDay, enDay := dayIn(a.Date.Time)
+		wrote, err := tellParents(ctx, r.Pool, now, a.Student, Notice{Kind: "attendance",
+			Link:  "/parent/attendance/" + strconv.Itoa(int(a.GroupID)),
+			Dedup: "att:" + uuidText(a.ID) + ":" + strconv.Itoa(int(a.Student)) + ":" + a.State,
+		}, func(name string) (uz, ru, en Text) {
+			if a.State == "late" {
+				return Text{Title: name + " darsga kechikdi", Body: a.GroupName + ", " + uzDay},
+					Text{Title: name + ": опоздание на урок", Body: a.GroupName + ", " + ruDay},
+					Text{Title: name + " was late for class", Body: a.GroupName + ", " + enDay}
+			}
+			return Text{Title: name + " darsga kelmadi", Body: a.GroupName + ", " + uzDay},
+				Text{Title: name + ": пропуск урока", Body: a.GroupName + ", " + ruDay},
+				Text{Title: name + " missed a class", Body: a.GroupName + ", " + enDay}
+		})
+		if err != nil {
+			return n, err
+		}
+		if wrote {
+			n++
+		}
+	}
+	return n, nil
+}
+
+// TellParentsRating tells a child's parents that a teacher rated a lesson
+// (spec 29): beside the student's own notification, in its transaction.
+func TellParentsRating(ctx context.Context, db pushdb.DBTX, student int32, group string, lesson time.Time, mean string) error {
+	uzDay, ruDay, enDay := dayIn(lesson)
+	_, err := tellParents(ctx, db, time.Now(), student, Notice{Kind: "rating", Link: "/parent/rating"}, func(name string) (uz, ru, en Text) {
+		return Text{Title: "Yangi baho: " + group, Body: fmt.Sprintf("%s: %s kungi dars uchun 10 dan %s.", name, uzDay, mean)},
+			Text{Title: "Новая оценка: " + group, Body: fmt.Sprintf("%s: урок %s, %s из 10.", name, ruDay, mean)},
+			Text{Title: "New rating: " + group, Body: fmt.Sprintf("%s: the lesson of %s, %s of 10.", name, enDay, mean)}
+	})
+	return err
+}
+
+// TellParentsExam tells a child's parents a term exam's result (spec 35),
+// when the results are published.
+func TellParentsExam(ctx context.Context, db pushdb.DBTX, student int32, label string, correct, total, percent int) error {
+	_, err := tellParents(ctx, db, time.Now(), student, Notice{Kind: "exam", Link: "/parent/rating"}, func(name string) (uz, ru, en Text) {
+		return Text{Title: "Imtihon natijasi: " + label, Body: fmt.Sprintf("%s: %d tadan %d ta to‘g‘ri (%d%%).", name, total, correct, percent)},
+			Text{Title: "Результат экзамена: " + label, Body: fmt.Sprintf("%s: %d из %d (%d%%).", name, correct, total, percent)},
+			Text{Title: "Exam result: " + label, Body: fmt.Sprintf("%s: %d of %d (%d%%).", name, correct, total, percent)}
+	})
+	return err
+}
+
+// TellParentReportAnswered tells the phone that wrote a report that the
+// office has answered it (spec 12): that phone alone.
+func TellParentReportAnswered(ctx context.Context, db pushdb.DBTX, reportID int64) error {
+	rep, err := pushdb.New(db).HandledReport(ctx, reportID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	answer := clipRunes(rep.Reply, 140)
+	_, err = tellParents(ctx, db, time.Now(), rep.StudentClientID, Notice{Kind: "office", Link: "/parent/report", DeviceID: rep.DeviceID,
+		Dedup: "report:" + strconv.FormatInt(reportID, 10)}, func(name string) (uz, ru, en Text) {
+		if answer == "" {
+			return Text{Title: "Ofis xabaringizni ko‘rib chiqdi", Body: name + " haqidagi xabaringiz ko‘rib chiqildi."},
+				Text{Title: "Офис рассмотрел ваше сообщение", Body: "Ваше сообщение о " + name + " рассмотрено."},
+				Text{Title: "The office has seen your message", Body: "Your message about " + name + " was handled."}
+		}
+		return Text{Title: "Ofis javob berdi", Body: answer}, Text{Title: "Офис ответил", Body: answer}, Text{Title: "The office answered", Body: answer}
+	})
+	return err
+}
+
+func clipRunes(s string, n int) string {
+	if utf8.RuneCountInString(s) <= n {
+		return s
+	}
+	return string([]rune(s)[:n-1]) + "…"
+}

@@ -204,3 +204,11 @@ sql:
         package: satresultsdb
         out: internal/satresults/satresultsdb
         sql_package: pgx/v5
+  - engine: postgresql
+    schema: db/migrations
+    queries: internal/push/queries.sql
+    gen:
+      go:
+        package: pushdb
+        out: internal/push/pushdb
+        sql_package: pgx/v5

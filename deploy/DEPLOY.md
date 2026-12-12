@@ -927,6 +927,45 @@ one alert to the Telegram chat with the networks they came from. If that alert
 comes, look at `docker compose logs api | grep parent/login`. A code can't be
 changed yet; ask for that if a code leaks.
 
+## Push notifications (migration 00073; spec 39)
+
+What the app's notification list holds (new homework, exam times and results,
+ratings, support lessons, and more as features add them) also goes to people's
+phones. The **worker** sends, through Expo's push service; the API only takes
+the phones' registrations.
+
+1. Migration 00073 applies itself at start. It marks every notification that
+   exists as already taken: nothing old is pushed.
+2. In `.env`: `PUSH_PROVIDER=expo`, then `docker compose up -d`. The app config
+   (`GET /v1/app/config`) then says `push: true`, and the phone app starts
+   asking people for permission. Leave it empty until the phone app with push
+   is in the stores: with it empty nothing is sent and nothing waits.
+3. The worker needs outbound HTTPS to `exp.host`
+   (`docker compose exec worker wget -qO- https://exp.host/ >/dev/null && echo ok`).
+4. The credentials Apple and Google ask for are not on this server: they are
+   the Expo project's (`eas credentials`: the Android FCM V1 service account
+   key, the iOS push key). If they are missing or revoked, the worker's log
+   says `push: the push credentials are refused` and the alerts chat gets one
+   message an hour until they are fixed.
+
+**Checking.** `docker compose exec api makonbook push test student <client id>`
+writes a test notification for a person (`teacher <id>`, or `parent <the
+child's client id>`); it arrives within seconds on every phone they are signed
+in on. `docker compose logs worker | grep push:` shows each pass that did
+something (`taken`, `deliveries`, `sent`, `failed`). In the database:
+`push_devices` (who has a phone registered; `disabled_at` when Apple or Google
+said the token is gone), `push_deliveries` (one row per notification and
+phone, `status` and `last_error`).
+
+**The night.** `PUSH_QUIET_HOURS=22:00-07:00` (Tashkent time): what can wait
+comes at 07:00, Arena challenges and messages are dropped, and what would be
+too late by then ("exam in an hour") comes anyway. Each person can switch the
+quiet hours off for themselves in the app. `off` for none.
+
+**Enhanced security** (optional): with it switched on for the Expo project
+(expo.dev → the account's access tokens), nobody can push to the app's users
+with a leaked token alone; put the access token in `EXPO_ACCESS_TOKEN`.
+
 ## Accounts: sign-up, SMS codes, Google (spec 21)
 
 The web app (sat.makonbook.uz) lets anyone sign up as a student (first an

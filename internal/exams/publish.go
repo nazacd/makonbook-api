@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/nazacd/makonbook-api/internal/exams/examsdb"
+	"github.com/nazacd/makonbook-api/internal/push"
 )
 
 // Publishing (spec 35.4): a sitting that is over, with every paper checked
@@ -64,6 +65,10 @@ func (s *Service) publish(ctx context.Context, id pgtype.UUID, by string) error 
 					continue
 				}
 				if err := s.notify(ctx, q, st.StudentClientID, "Results are out: "+label, resultText(*r), seatLink(st.ID)); err != nil {
+					return err
+				}
+				// Their parents too, on the phones that hold the child's code (spec 39.6).
+				if err := push.TellParentsExam(ctx, tx, st.StudentClientID, label, r.Correct, r.Total, r.Percent); err != nil {
 					return err
 				}
 			case StatusAnnulled:

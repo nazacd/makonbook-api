@@ -173,6 +173,7 @@ func (e *Engine) Befriend(ctx context.Context, player, other int64) (string, err
 	}
 	if n > 0 {
 		e.toPlayer(other, event("friends", map[string]any{}))
+		e.awayFriend(ctx, player, other, true)
 		return "friends", nil
 	}
 	if _, err := q.RequestFriend(ctx, arenadb.RequestFriendParams{Requester: player, Addressee: other}); err != nil {
@@ -182,6 +183,7 @@ func (e *Engine) Befriend(ctx context.Context, player, other int64) (string, err
 		return "friends", nil
 	}
 	e.toPlayer(other, event("friends", map[string]any{}))
+	e.awayFriend(ctx, player, other, false)
 	return "requested", nil
 }
 

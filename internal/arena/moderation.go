@@ -139,6 +139,9 @@ func (e *Engine) checkLater(row arenadb.ArenaMessage, c channel, shown bool) {
 		if err := deliver(ctx, out, c); err != nil {
 			e.log.Error("arena: deliver a checked message", "err", err)
 		}
+		if !shown {
+			e.awayMessage(ctx, out, c)
+		}
 	}()
 }
 
