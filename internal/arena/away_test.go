@@ -81,7 +81,7 @@ func TestAway(t *testing.T) {
 
 	// With a stream open, nothing: they see it there.
 	cb := w.e.connect(b, "")
-	w.e.now = func() time.Time { return time.Now().Add(time.Minute) } // past the pace
+	w.shift.Store(int64(time.Minute)) // past the pace
 	if _, err := w.e.Send(ctx, a, "dm-"+itoa(b), "Are you there?"); err != nil {
 		t.Fatal(err)
 	}
@@ -92,7 +92,7 @@ func TestAway(t *testing.T) {
 		t.Errorf("told while in the Arena: %d rows", n)
 	}
 	w.e.disconnect(cb)
-	w.e.now = time.Now
+	w.shift.Store(0)
 }
 
 // With the check on, a direct message is told once it has passed, and never
@@ -169,7 +169,7 @@ func TestAwayCup(t *testing.T) {
 	// Nine minutes before: everyone but the one in the Arena.
 	c0 := w.e.connect(ps[0], "")
 	defer w.e.disconnect(c0)
-	w.e.now = func() time.Time { return time.Now().Add(51 * time.Minute) }
+	w.shift.Store(int64(51 * time.Minute))
 	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) && soon() < 3 {
 		time.Sleep(10 * time.Millisecond)
@@ -182,7 +182,7 @@ func TestAwayCup(t *testing.T) {
 		t.Errorf("told the player who is in the Arena")
 	}
 	// It starts: the three who are away are told their match waits.
-	w.e.now = func() time.Time { return time.Now().Add(61 * time.Minute) }
+	w.shift.Store(int64(61 * time.Minute))
 	waiting := func() int {
 		return w.count(t, `SELECT count(*) FROM notifications WHERE kind = 'arena' AND NOT inbox AND title = 'Your cup match is starting' AND body LIKE 'Evening Cup: you play %'`)
 	}

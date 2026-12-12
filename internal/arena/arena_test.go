@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -111,6 +112,10 @@ type world struct {
 	xp   *xpLog
 	stop context.CancelFunc
 	loc  *time.Location
+	// shift moves the engine's clock forward (set with Store): the engine's
+	// loops read the clock in their own goroutines, so a test never replaces
+	// e.now once the engine runs.
+	shift atomic.Int64
 }
 
 func newWorld(t *testing.T) *world {
@@ -120,6 +125,7 @@ func newWorld(t *testing.T) *world {
 	w := &world{pool: pool, xp: &xpLog{}, loc: loc}
 	w.e = NewEngine(pool, practice.NewService(pool, nil), loc, slog.New(slog.NewTextHandler(io.Discard, nil))).WithXP(w.xp.hook)
 	w.e.t = fastTiming
+	w.e.now = func() time.Time { return time.Now().Add(time.Duration(w.shift.Load())) }
 	ctx, cancel := context.WithCancel(context.Background())
 	w.stop = cancel
 	go w.e.Run(ctx)
