@@ -375,7 +375,7 @@ func (r *Reminders) examsScheduled(ctx context.Context, now time.Time) (int, err
 		}
 		body += ", " + strconv.Itoa(int(e.Minutes)) + " minutes."
 		wrote, err := Notify(ctx, r.Pool, Notice{PersonKind: KindStudent, PersonID: e.Student, Kind: "exam",
-			Title: label + " on " + at.Format("2 January"), Body: body, Link: "/term-exams",
+			Title: label + " on " + at.Format("2 January"), Body: body, Link: "/grades",
 			Dedup: "exam-seat:" + strconv.FormatInt(e.Seat, 10), Expires: e.StartsAt.Time})
 		if err != nil {
 			return n, err

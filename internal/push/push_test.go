@@ -380,7 +380,7 @@ func TestPushLeavesOutEndedSessionsAndMutedCategories(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.plain(KindStudent, 11, "assignment", "two", "/homework")
-	r.plain(KindStudent, 11, "exam", "Results are out", "/term-exams/5")
+	r.plain(KindStudent, 11, "exam", "Results are out", "/grades/5")
 	r.run()
 	msgs := r.sender.take()
 	if len(msgs) != 1 || msgs[0].Title != "Results are out" {
@@ -393,7 +393,7 @@ func TestPushLeavesOutEndedSessionsAndMutedCategories(t *testing.T) {
 
 	// A session that ends between the taking and the sending: not sent.
 	r.sender.fail = errors.New("network")
-	r.plain(KindStudent, 11, "exam", "three", "/term-exams")
+	r.plain(KindStudent, 11, "exam", "three", "/grades")
 	r.run()
 	r.sender.fail = nil
 	if _, err := r.pool.Exec(ctx, `UPDATE auth_sessions SET revoked_at = now() WHERE id = 1`); err != nil {

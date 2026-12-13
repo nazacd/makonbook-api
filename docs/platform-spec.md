@@ -2111,7 +2111,7 @@ the grade follows (a paper no longer checked takes it back, unless another publi
 exam's subject gives it); the student is told ("Result corrected").
 
 ### 35.5 What students see
-`/term-exams` in the web app: their sittings, coming (when, where, how long; reminded the day before, or that
+`/grades` in the web app (Grades; once `/term-exams`, which still leads there): their sittings, coming (when, where, how long; reminded the day before, or that
 morning, and within the hour) and past: being checked, absent or late (a retake is for them), annulled (with the
 reason) or the result: right answers out of the questions, the percentage, and about what that would be on the SAT
 scale (the practice tests' scale; a guide only), and **right, wrong or skipped for each number**, never the
@@ -2614,7 +2614,7 @@ decimal) and, from it, a **letter and points** on a scale the office sets. Four 
   first), then each student's ratings, each exam's result, the four parts and the grade; and the settings
   (`grade_settings`, one row: the four weights, which add up to 100, Drop the lowest, the scale).
   `GET /v1/admin/grades?group_id=&course=`, `GET|PUT /v1/admin/grades/settings`.
-- **Students** (enrolled) on Term exams in the web app: each of their courses, newest first, with the grade, the
+- **Students** (enrolled) on Grades in the web app: each of their courses, newest first, with the grade, the
   parts with their weights, and each exam's result. `GET /v1/me/grades` (403 `enrolled_only` for free accounts).
 - Parents and teachers: later (40.6).
 
