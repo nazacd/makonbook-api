@@ -107,7 +107,7 @@ func (s *Service) today() time.Time {
 
 // Words ------------------------------------------------------------------------
 
-var kindWords = map[string]string{"midterm": "Mid-term exam", "final": "Final exam"}
+var kindWords = map[string]string{"monthly": "Monthly exam", "midterm": "Mid-term exam", "final": "Final exam"}
 var subjectWords = map[string]string{"english": "Reading and Writing", "math": "Math"}
 
 // what names a sitting for people: "Mid-term exam, Math", "Final exam, Math retake".

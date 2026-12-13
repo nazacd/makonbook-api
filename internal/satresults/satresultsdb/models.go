@@ -504,6 +504,18 @@ type GoogleLink struct {
 	CreatedAt  pgtype.Timestamptz
 }
 
+type GradeSetting struct {
+	ID                bool
+	RatingWeight      int16
+	MonthlyWeight     int16
+	MidtermWeight     int16
+	FinalWeight       int16
+	DropLowestMonthly bool
+	Scale             []byte
+	UpdatedBy         pgtype.Text
+	UpdatedAt         pgtype.Timestamptz
+}
+
 type Group struct {
 	ID           int32
 	Name         string
@@ -1381,6 +1393,7 @@ type TermGrade struct {
 	AwardedOn       pgtype.Date
 	UpdatedBy       string
 	UpdatedAt       pgtype.Timestamptz
+	ExamID          pgtype.UUID
 }
 
 type TutorGuide struct {

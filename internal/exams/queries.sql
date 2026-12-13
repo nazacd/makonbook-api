@@ -36,13 +36,6 @@ ON CONFLICT (exam_id, group_id) DO UPDATE SET subject = EXCLUDED.subject;
 DELETE FROM exam_groups WHERE exam_id = @exam_id AND NOT (group_id = ANY (@keep::int[]));
 
 -- Groups of these that already sit another exam of the same year and kind.
--- name: GroupsInOtherExam :many
-SELECT g.name FROM exam_groups eg
-JOIN exams e ON e.id = eg.exam_id
-JOIN groups g ON g.id = eg.group_id
-WHERE eg.group_id = ANY (@group_ids::int[]) AND e.academic_year = @academic_year AND e.kind = @kind AND e.id <> @exam_id
-ORDER BY g.name;
-
 -- The groups of these ids in the admin's branches (and not removed).
 -- name: GroupsInScope :many
 SELECT id, name, discipline, office_id FROM groups
@@ -305,14 +298,16 @@ WHERE id = @id AND reminded_hour_at IS NULL;
 INSERT INTO notifications (person_kind, person_id, kind, title, body, link)
 VALUES (@person_kind, @person_id, 'exam', @title, @body, @link);
 
+-- A result the exam gives (spec 30): one per student, group and exam.
 -- name: UpsertTermGrade :exec
-INSERT INTO term_grades (student_client_id, group_id, academic_year, term, score, maximum, awarded_on, updated_by)
-VALUES (@student_client_id, @group_id, @academic_year, @term, @score, @maximum, @awarded_on, @updated_by)
-ON CONFLICT (student_client_id, group_id, academic_year, term) DO UPDATE
-    SET score = EXCLUDED.score, maximum = EXCLUDED.maximum, awarded_on = EXCLUDED.awarded_on, updated_by = EXCLUDED.updated_by, updated_at = now();
+INSERT INTO term_grades (student_client_id, group_id, exam_id, academic_year, term, score, maximum, awarded_on, updated_by)
+VALUES (@student_client_id, @group_id, @exam_id, @academic_year, @term, @score, @maximum, @awarded_on, @updated_by)
+ON CONFLICT (student_client_id, group_id, exam_id) WHERE exam_id IS NOT NULL DO UPDATE
+    SET academic_year = EXCLUDED.academic_year, term = EXCLUDED.term, score = EXCLUDED.score, maximum = EXCLUDED.maximum,
+        awarded_on = EXCLUDED.awarded_on, updated_by = EXCLUDED.updated_by, updated_at = now();
 
 -- name: DeleteTermGrade :exec
-DELETE FROM term_grades WHERE student_client_id = @student_client_id AND group_id = @group_id AND academic_year = @academic_year AND term = @term;
+DELETE FROM term_grades WHERE student_client_id = @student_client_id AND group_id = @group_id AND exam_id = @exam_id;
 
 -- Of these groups, those with a seat in the exam.
 -- name: SeatedGroups :many
@@ -335,3 +330,70 @@ ORDER BY se.published_at DESC LIMIT 1;
 
 -- name: TeacherActive :one
 SELECT EXISTS (SELECT 1 FROM teachers WHERE id = @id AND deactivated_at IS NULL AND NOT fired)::bool;
+
+-- Course grades (spec 40) --------------------------------------------------------
+
+-- name: GradeSettings :one
+SELECT rating_weight, monthly_weight, midterm_weight, final_weight, drop_lowest_monthly, scale, updated_by, updated_at
+FROM grade_settings;
+
+-- name: SaveGradeSettings :exec
+UPDATE grade_settings SET rating_weight = @rating_weight, monthly_weight = @monthly_weight, midterm_weight = @midterm_weight,
+    final_weight = @final_weight, drop_lowest_monthly = @drop_lowest_monthly, scale = @scale, updated_by = @updated_by,
+    updated_at = now();
+
+-- The exams of these groups that have a main sitting in the group's subject:
+-- its day puts the exam in one of the group's courses.
+-- name: GradeExams :many
+SELECT eg.group_id, e.id, e.kind, e.title, s.starts_at, (s.published_at IS NOT NULL)::bool AS published
+FROM exam_groups eg
+JOIN exams e ON e.id = eg.exam_id
+JOIN exam_sessions s ON s.exam_id = e.id AND s.subject = eg.subject AND NOT s.retake
+WHERE eg.group_id = ANY (@group_ids::int[])
+ORDER BY s.starts_at, e.id;
+
+-- The results in these groups (spec 30), of one student or (0) everyone.
+-- name: GradeResults :many
+SELECT t.student_client_id, t.group_id, t.exam_id, t.term, t.score, t.maximum, t.awarded_on
+FROM term_grades t
+WHERE t.group_id = ANY (@group_ids::int[]) AND (@student::int = 0 OR t.student_client_id = @student::int);
+
+-- Published papers that gave no result (absent, late, annulled), the latest
+-- sitting last.
+-- name: GradeMissed :many
+SELECT st.student_client_id, st.group_id, s.exam_id, st.status
+FROM exam_seats st JOIN exam_sessions s ON s.id = st.session_id
+WHERE st.group_id = ANY (@group_ids::int[]) AND (@student::int = 0 OR st.student_client_id = @student::int)
+  AND s.published_at IS NOT NULL AND st.status IN ('absent', 'late', 'annulled')
+ORDER BY s.starts_at, st.id;
+
+-- Ratings in these groups (spec 29): the five in halves add up to a percent.
+-- name: GradeRatings :many
+SELECT student_client_id, group_id, lesson_date, (homework + progress + activity + attendance + behavior)::int AS points
+FROM lesson_ratings
+WHERE group_id = ANY (@group_ids::int[]) AND (@student::int = 0 OR student_client_id = @student::int);
+
+-- A group's students now, and these others (who have something in it).
+-- name: GradeStudents :many
+SELECT st.client_id, st.first_name, st.last_name,
+       EXISTS (SELECT 1 FROM enrollments e WHERE e.group_id = @group_id AND e.student_client_id = st.client_id
+               AND (e.begin_date IS NULL OR e.begin_date <= @today::date)
+               AND (e.end_date IS NULL OR e.end_date >= @today::date))::bool AS current
+FROM students st
+WHERE st.client_id = ANY (@others::int[])
+   OR (st.deactivated_at IS NULL AND EXISTS (
+        SELECT 1 FROM enrollments e WHERE e.group_id = @group_id AND e.student_client_id = st.client_id
+          AND (e.begin_date IS NULL OR e.begin_date <= @today::date) AND (e.end_date IS NULL OR e.end_date >= @today::date)))
+ORDER BY st.last_name, st.first_name, st.client_id;
+
+-- The groups a student may have a grade in: theirs now, and any with a result,
+-- a paper or a rating of theirs.
+-- name: StudentGradeGroups :many
+SELECT g.id, g.name FROM groups g
+WHERE g.id IN (
+    SELECT e.group_id FROM enrollments e WHERE e.student_client_id = @student
+      AND (e.begin_date IS NULL OR e.begin_date <= @today::date) AND (e.end_date IS NULL OR e.end_date >= @today::date)
+    UNION SELECT t.group_id FROM term_grades t WHERE t.student_client_id = @student
+    UNION SELECT st.group_id FROM exam_seats st WHERE st.student_client_id = @student
+    UNION SELECT r.group_id FROM lesson_ratings r WHERE r.student_client_id = @student)
+ORDER BY g.name, g.id;

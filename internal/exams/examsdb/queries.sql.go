@@ -150,23 +150,17 @@ func (q *Queries) DeleteSession(ctx context.Context, id pgtype.UUID) error {
 }
 
 const deleteTermGrade = `-- name: DeleteTermGrade :exec
-DELETE FROM term_grades WHERE student_client_id = $1 AND group_id = $2 AND academic_year = $3 AND term = $4
+DELETE FROM term_grades WHERE student_client_id = $1 AND group_id = $2 AND exam_id = $3
 `
 
 type DeleteTermGradeParams struct {
 	StudentClientID int32
 	GroupID         int32
-	AcademicYear    string
-	Term            string
+	ExamID          pgtype.UUID
 }
 
 func (q *Queries) DeleteTermGrade(ctx context.Context, arg DeleteTermGradeParams) error {
-	_, err := q.db.Exec(ctx, deleteTermGrade,
-		arg.StudentClientID,
-		arg.GroupID,
-		arg.AcademicYear,
-		arg.Term,
-	)
+	_, err := q.db.Exec(ctx, deleteTermGrade, arg.StudentClientID, arg.GroupID, arg.ExamID)
 	return err
 }
 
@@ -404,6 +398,280 @@ func (q *Queries) GetSession(ctx context.Context, id pgtype.UUID) (GetSessionRow
 	return i, err
 }
 
+const gradeExams = `-- name: GradeExams :many
+SELECT eg.group_id, e.id, e.kind, e.title, s.starts_at, (s.published_at IS NOT NULL)::bool AS published
+FROM exam_groups eg
+JOIN exams e ON e.id = eg.exam_id
+JOIN exam_sessions s ON s.exam_id = e.id AND s.subject = eg.subject AND NOT s.retake
+WHERE eg.group_id = ANY ($1::int[])
+ORDER BY s.starts_at, e.id
+`
+
+type GradeExamsRow struct {
+	GroupID   int32
+	ID        pgtype.UUID
+	Kind      string
+	Title     string
+	StartsAt  pgtype.Timestamptz
+	Published bool
+}
+
+// The exams of these groups that have a main sitting in the group's subject:
+// its day puts the exam in one of the group's courses.
+func (q *Queries) GradeExams(ctx context.Context, groupIds []int32) ([]GradeExamsRow, error) {
+	rows, err := q.db.Query(ctx, gradeExams, groupIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []GradeExamsRow
+	for rows.Next() {
+		var i GradeExamsRow
+		if err := rows.Scan(
+			&i.GroupID,
+			&i.ID,
+			&i.Kind,
+			&i.Title,
+			&i.StartsAt,
+			&i.Published,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const gradeMissed = `-- name: GradeMissed :many
+SELECT st.student_client_id, st.group_id, s.exam_id, st.status
+FROM exam_seats st JOIN exam_sessions s ON s.id = st.session_id
+WHERE st.group_id = ANY ($1::int[]) AND ($2::int = 0 OR st.student_client_id = $2::int)
+  AND s.published_at IS NOT NULL AND st.status IN ('absent', 'late', 'annulled')
+ORDER BY s.starts_at, st.id
+`
+
+type GradeMissedParams struct {
+	GroupIds []int32
+	Student  int32
+}
+
+type GradeMissedRow struct {
+	StudentClientID int32
+	GroupID         int32
+	ExamID          pgtype.UUID
+	Status          string
+}
+
+// Published papers that gave no result (absent, late, annulled), the latest
+// sitting last.
+func (q *Queries) GradeMissed(ctx context.Context, arg GradeMissedParams) ([]GradeMissedRow, error) {
+	rows, err := q.db.Query(ctx, gradeMissed, arg.GroupIds, arg.Student)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []GradeMissedRow
+	for rows.Next() {
+		var i GradeMissedRow
+		if err := rows.Scan(
+			&i.StudentClientID,
+			&i.GroupID,
+			&i.ExamID,
+			&i.Status,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const gradeRatings = `-- name: GradeRatings :many
+SELECT student_client_id, group_id, lesson_date, (homework + progress + activity + attendance + behavior)::int AS points
+FROM lesson_ratings
+WHERE group_id = ANY ($1::int[]) AND ($2::int = 0 OR student_client_id = $2::int)
+`
+
+type GradeRatingsParams struct {
+	GroupIds []int32
+	Student  int32
+}
+
+type GradeRatingsRow struct {
+	StudentClientID int32
+	GroupID         int32
+	LessonDate      pgtype.Date
+	Points          int32
+}
+
+// Ratings in these groups (spec 29): the five in halves add up to a percent.
+func (q *Queries) GradeRatings(ctx context.Context, arg GradeRatingsParams) ([]GradeRatingsRow, error) {
+	rows, err := q.db.Query(ctx, gradeRatings, arg.GroupIds, arg.Student)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []GradeRatingsRow
+	for rows.Next() {
+		var i GradeRatingsRow
+		if err := rows.Scan(
+			&i.StudentClientID,
+			&i.GroupID,
+			&i.LessonDate,
+			&i.Points,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const gradeResults = `-- name: GradeResults :many
+SELECT t.student_client_id, t.group_id, t.exam_id, t.term, t.score, t.maximum, t.awarded_on
+FROM term_grades t
+WHERE t.group_id = ANY ($1::int[]) AND ($2::int = 0 OR t.student_client_id = $2::int)
+`
+
+type GradeResultsParams struct {
+	GroupIds []int32
+	Student  int32
+}
+
+type GradeResultsRow struct {
+	StudentClientID int32
+	GroupID         int32
+	ExamID          pgtype.UUID
+	Term            string
+	Score           float64
+	Maximum         int16
+	AwardedOn       pgtype.Date
+}
+
+// The results in these groups (spec 30), of one student or (0) everyone.
+func (q *Queries) GradeResults(ctx context.Context, arg GradeResultsParams) ([]GradeResultsRow, error) {
+	rows, err := q.db.Query(ctx, gradeResults, arg.GroupIds, arg.Student)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []GradeResultsRow
+	for rows.Next() {
+		var i GradeResultsRow
+		if err := rows.Scan(
+			&i.StudentClientID,
+			&i.GroupID,
+			&i.ExamID,
+			&i.Term,
+			&i.Score,
+			&i.Maximum,
+			&i.AwardedOn,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const gradeSettings = `-- name: GradeSettings :one
+
+SELECT rating_weight, monthly_weight, midterm_weight, final_weight, drop_lowest_monthly, scale, updated_by, updated_at
+FROM grade_settings
+`
+
+type GradeSettingsRow struct {
+	RatingWeight      int16
+	MonthlyWeight     int16
+	MidtermWeight     int16
+	FinalWeight       int16
+	DropLowestMonthly bool
+	Scale             []byte
+	UpdatedBy         pgtype.Text
+	UpdatedAt         pgtype.Timestamptz
+}
+
+// Course grades (spec 40) --------------------------------------------------------
+func (q *Queries) GradeSettings(ctx context.Context) (GradeSettingsRow, error) {
+	row := q.db.QueryRow(ctx, gradeSettings)
+	var i GradeSettingsRow
+	err := row.Scan(
+		&i.RatingWeight,
+		&i.MonthlyWeight,
+		&i.MidtermWeight,
+		&i.FinalWeight,
+		&i.DropLowestMonthly,
+		&i.Scale,
+		&i.UpdatedBy,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const gradeStudents = `-- name: GradeStudents :many
+SELECT st.client_id, st.first_name, st.last_name,
+       EXISTS (SELECT 1 FROM enrollments e WHERE e.group_id = $1 AND e.student_client_id = st.client_id
+               AND (e.begin_date IS NULL OR e.begin_date <= $2::date)
+               AND (e.end_date IS NULL OR e.end_date >= $2::date))::bool AS current
+FROM students st
+WHERE st.client_id = ANY ($3::int[])
+   OR (st.deactivated_at IS NULL AND EXISTS (
+        SELECT 1 FROM enrollments e WHERE e.group_id = $1 AND e.student_client_id = st.client_id
+          AND (e.begin_date IS NULL OR e.begin_date <= $2::date) AND (e.end_date IS NULL OR e.end_date >= $2::date)))
+ORDER BY st.last_name, st.first_name, st.client_id
+`
+
+type GradeStudentsParams struct {
+	GroupID int32
+	Today   pgtype.Date
+	Others  []int32
+}
+
+type GradeStudentsRow struct {
+	ClientID  int32
+	FirstName string
+	LastName  string
+	Current   bool
+}
+
+// A group's students now, and these others (who have something in it).
+func (q *Queries) GradeStudents(ctx context.Context, arg GradeStudentsParams) ([]GradeStudentsRow, error) {
+	rows, err := q.db.Query(ctx, gradeStudents, arg.GroupID, arg.Today, arg.Others)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []GradeStudentsRow
+	for rows.Next() {
+		var i GradeStudentsRow
+		if err := rows.Scan(
+			&i.ClientID,
+			&i.FirstName,
+			&i.LastName,
+			&i.Current,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const groupOptions = `-- name: GroupOptions :many
 SELECT g.id, g.name, g.discipline, g.office_id, o.name AS office_name,
        (SELECT count(DISTINCT e.student_client_id) FROM enrollments e
@@ -459,47 +727,6 @@ func (q *Queries) GroupOptions(ctx context.Context, arg GroupOptionsParams) ([]G
 	return items, nil
 }
 
-const groupsInOtherExam = `-- name: GroupsInOtherExam :many
-SELECT g.name FROM exam_groups eg
-JOIN exams e ON e.id = eg.exam_id
-JOIN groups g ON g.id = eg.group_id
-WHERE eg.group_id = ANY ($1::int[]) AND e.academic_year = $2 AND e.kind = $3 AND e.id <> $4
-ORDER BY g.name
-`
-
-type GroupsInOtherExamParams struct {
-	GroupIds     []int32
-	AcademicYear string
-	Kind         string
-	ExamID       pgtype.UUID
-}
-
-// Groups of these that already sit another exam of the same year and kind.
-func (q *Queries) GroupsInOtherExam(ctx context.Context, arg GroupsInOtherExamParams) ([]string, error) {
-	rows, err := q.db.Query(ctx, groupsInOtherExam,
-		arg.GroupIds,
-		arg.AcademicYear,
-		arg.Kind,
-		arg.ExamID,
-	)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []string
-	for rows.Next() {
-		var name string
-		if err := rows.Scan(&name); err != nil {
-			return nil, err
-		}
-		items = append(items, name)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const groupsInScope = `-- name: GroupsInScope :many
 SELECT id, name, discipline, office_id FROM groups
 WHERE id = ANY ($1::int[]) AND removed_at IS NULL
@@ -519,6 +746,7 @@ type GroupsInScopeRow struct {
 	OfficeID   pgtype.Int4
 }
 
+// Groups of these that already sit another exam of the same year and kind.
 // The groups of these ids in the admin's branches (and not removed).
 func (q *Queries) GroupsInScope(ctx context.Context, arg GroupsInScopeParams) ([]GroupsInScopeRow, error) {
 	rows, err := q.db.Query(ctx, groupsInScope, arg.Ids, arg.AllOffices, arg.OfficeIds)
@@ -1081,6 +1309,35 @@ func (q *Queries) ResolveAppeal(ctx context.Context, arg ResolveAppealParams) er
 	return err
 }
 
+const saveGradeSettings = `-- name: SaveGradeSettings :exec
+UPDATE grade_settings SET rating_weight = $1, monthly_weight = $2, midterm_weight = $3,
+    final_weight = $4, drop_lowest_monthly = $5, scale = $6, updated_by = $7,
+    updated_at = now()
+`
+
+type SaveGradeSettingsParams struct {
+	RatingWeight      int16
+	MonthlyWeight     int16
+	MidtermWeight     int16
+	FinalWeight       int16
+	DropLowestMonthly bool
+	Scale             []byte
+	UpdatedBy         pgtype.Text
+}
+
+func (q *Queries) SaveGradeSettings(ctx context.Context, arg SaveGradeSettingsParams) error {
+	_, err := q.db.Exec(ctx, saveGradeSettings,
+		arg.RatingWeight,
+		arg.MonthlyWeight,
+		arg.MidtermWeight,
+		arg.FinalWeight,
+		arg.DropLowestMonthly,
+		arg.Scale,
+		arg.UpdatedBy,
+	)
+	return err
+}
+
 const seatWithSession = `-- name: SeatWithSession :one
 SELECT st.id, st.session_id, st.student_client_id, st.group_id, st.answers, st.correct, st.total, st.status, st.reason, st.entered_by, st.entered_at, st.checked_by, st.checked_at, st.reminded_day_at, st.reminded_hour_at, st.updated_at, se.exam_id, se.subject, se.retake, se.test_id, se.starts_at, se.minutes, se.room, se.teacher_id,
        se.published_at, e.kind, e.academic_year, e.title AS exam_title
@@ -1368,6 +1625,49 @@ type SetTestExamParams struct {
 func (q *Queries) SetTestExam(ctx context.Context, arg SetTestExamParams) error {
 	_, err := q.db.Exec(ctx, setTestExam, arg.Exam, arg.ID)
 	return err
+}
+
+const studentGradeGroups = `-- name: StudentGradeGroups :many
+SELECT g.id, g.name FROM groups g
+WHERE g.id IN (
+    SELECT e.group_id FROM enrollments e WHERE e.student_client_id = $1
+      AND (e.begin_date IS NULL OR e.begin_date <= $2::date) AND (e.end_date IS NULL OR e.end_date >= $2::date)
+    UNION SELECT t.group_id FROM term_grades t WHERE t.student_client_id = $1
+    UNION SELECT st.group_id FROM exam_seats st WHERE st.student_client_id = $1
+    UNION SELECT r.group_id FROM lesson_ratings r WHERE r.student_client_id = $1)
+ORDER BY g.name, g.id
+`
+
+type StudentGradeGroupsParams struct {
+	Student int32
+	Today   pgtype.Date
+}
+
+type StudentGradeGroupsRow struct {
+	ID   int32
+	Name string
+}
+
+// The groups a student may have a grade in: theirs now, and any with a result,
+// a paper or a rating of theirs.
+func (q *Queries) StudentGradeGroups(ctx context.Context, arg StudentGradeGroupsParams) ([]StudentGradeGroupsRow, error) {
+	rows, err := q.db.Query(ctx, studentGradeGroups, arg.Student, arg.Today)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []StudentGradeGroupsRow
+	for rows.Next() {
+		var i StudentGradeGroupsRow
+		if err := rows.Scan(&i.ID, &i.Name); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const studentSeats = `-- name: StudentSeats :many
@@ -1760,15 +2060,17 @@ func (q *Queries) UpdateSession(ctx context.Context, arg UpdateSessionParams) er
 }
 
 const upsertTermGrade = `-- name: UpsertTermGrade :exec
-INSERT INTO term_grades (student_client_id, group_id, academic_year, term, score, maximum, awarded_on, updated_by)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-ON CONFLICT (student_client_id, group_id, academic_year, term) DO UPDATE
-    SET score = EXCLUDED.score, maximum = EXCLUDED.maximum, awarded_on = EXCLUDED.awarded_on, updated_by = EXCLUDED.updated_by, updated_at = now()
+INSERT INTO term_grades (student_client_id, group_id, exam_id, academic_year, term, score, maximum, awarded_on, updated_by)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+ON CONFLICT (student_client_id, group_id, exam_id) WHERE exam_id IS NOT NULL DO UPDATE
+    SET academic_year = EXCLUDED.academic_year, term = EXCLUDED.term, score = EXCLUDED.score, maximum = EXCLUDED.maximum,
+        awarded_on = EXCLUDED.awarded_on, updated_by = EXCLUDED.updated_by, updated_at = now()
 `
 
 type UpsertTermGradeParams struct {
 	StudentClientID int32
 	GroupID         int32
+	ExamID          pgtype.UUID
 	AcademicYear    string
 	Term            string
 	Score           float64
@@ -1777,10 +2079,12 @@ type UpsertTermGradeParams struct {
 	UpdatedBy       string
 }
 
+// A result the exam gives (spec 30): one per student, group and exam.
 func (q *Queries) UpsertTermGrade(ctx context.Context, arg UpsertTermGradeParams) error {
 	_, err := q.db.Exec(ctx, upsertTermGrade,
 		arg.StudentClientID,
 		arg.GroupID,
+		arg.ExamID,
 		arg.AcademicYear,
 		arg.Term,
 		arg.Score,

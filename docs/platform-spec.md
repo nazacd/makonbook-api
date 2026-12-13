@@ -83,6 +83,7 @@ enrol).
 | D58 | **SATMAKON accounts in the admin panel** (13.2): someone HolliHop doesn't list gets an account of ours, a **username and a password**, with one role like anyone on the access list. Whoever may give that role makes the account and gets a **one-time setup link** (48 hours) to send on; the person **chooses their own password** there (10 to 128 characters, without the username), and a new link replaces a forgotten one. The sign-in page asks which: a HolliHop login or a SATMAKON account. Taking the access away deletes the account. The CEO and the IT moderator can be SATMAKON accounts too, made only on the server. | 2026-12-10, the product owner. |
 | D59 | **The examiners' workspace** (35): the exams' papers are typed, checked, published and re-checked **in the admin panel by the examiners** (whoever has the `exams` right: examiners, the CEO, the IT moderator), every paper of every sitting. Teachers no longer see sittings, papers or re-checks in the web app, and aren't told about re-checks; the teacher in the room is a name on the sitting only. The examiner's panel opens on **To do**: papers to type, re-checks to answer, sittings ready to publish, retakes to arrange, then the sittings coming up by day. A sitting's page is its **answer sheet**: the papers in a list, one typed at a time on a drawing of the printed answer sheet (bubbles, and math boxes for grid-ins), right and wrong previewed from the key, saved together; after publication a paper is corrected with a reason, and its re-check is answered on the same page. | 2026-12-10, the product owner. |
 | D60 | **Push notifications** (section 39): what the notifications table holds also goes to people's phones, through **Expo's push service**. A phone belongs to a session; a notification row is the outbox the worker sends from. Each person switches categories off one by one; the night is quiet. **Parents get a list and pushes too** (the child absent or late, a rating, a term exam's results, the office's answer). | 2026-12-07. Replaces D39's "nothing outside the app yet". |
+| D61 | **Courses and the course grade** (section 40): a group's course runs to its next final (the same group goes on from level to level, so finals end courses, never the name); each student gets a grade a course from four parts, **teacher assessment 10, monthly exams 20, mid-term 30, final 40**, which the examiners can change; a part not there yet is left out and the others scaled up; absent, late or annulled counts 0 until a retake; a percent and a letter on a scale the office sets. **Monthly exams** join the mid-term and the final, and a group sits as many exams as the examiners set, whenever they set them: the exam plan per level only reminds. Mid-terms and finals show the result only, monthly exams the test too (planned); the watermark is "SAT MAKON". | 2026-12-12, the product owner. |
 | D44 | **Competitions** (section 26): editors make them in the admin panel from bank topics or reserved questions; strict (one attempt, the server's clock, answers hidden until the end); open to free accounts; prizes only as a line of text for now. | 2026-11-14. |
 | D43 | **The question bank** (section 22.8): every answer to a bank question is kept (`question_answers`) for solved counts and analytics; practice sets as a timed rush or at one's own pace with each question checked; analytics and the bank open to every student with a phone, no paid tier. | 2026-11-13. |
 | D42 | **Vocabulary, social** (section 11.4–11.6): word games (Pairs, Unscramble, Fill the gap) whose results are kept on the server and shown to teachers; a monthly **leaderboard** of everyone (names shortened) for all students, and of their own groups for enrolled students only; **students make decks**, private or shared with everyone, moderated by teachers and by students' reports. | 2026-11-11. |
@@ -1730,16 +1731,19 @@ be opened again (an admin waives the fine).
 
 ## 30. Term grades (built; D48)
 
-The official mid-term and final results, a record entered by hand and never worked out from practice scores.
-- `term_grades`: one per student, group, academic year (`2026/2027`) and term (`midterm`, `final`): a score out
-  of a maximum (100 unless said otherwise), and the day it was awarded.
-- **Admins** enter them in the panel for a group of their branches: `GET /v1/admin/term-grades?group_id=&year=&term=`
-  (the group's students now, each with the grade if there is one), `PUT /v1/admin/term-grades` (any number of
-  students at once, one maximum and one date; a null score takes a grade away).
+The official results of the exams (monthly, mid-term and final), a record never worked out from practice scores.
+- `term_grades`: a student's result in a group: its kind (`term`: `monthly`, `midterm`, `final`), a score out of
+  a maximum (100 unless said otherwise), the day it was awarded and the academic year (`2026/2027`).
+  - **From an exam** (`exam_id`): one per student, group and exam, written when a sitting is published (section
+    35): right answers out of the sitting's questions, on its day, `updated_by` the exam's title. A group can sit
+    several exams of a kind in a year (D61), so these never replace each other.
+  - **By hand**: one per student, group, academic year and kind (`midterm`, `final`), for an exam sat outside the
+    platform. The examiners enter them in the panel (Term grades): `GET /v1/admin/term-grades?group_id=&year=&term=`
+    (the group's students now, each with the grade entered by hand if there is one), `PUT /v1/admin/term-grades`
+    (any number of students at once, one maximum and one date; a null score takes a grade away).
 - **Students** see theirs on the Rating page (`term_grades` in `GET /v1/me/rating`), **parents** in
   `GET /v1/parent/rating`. Teachers don't enter them.
-- A **published exam sitting** (section 35) writes them too: right answers out of the sitting's questions, on its
-  day, `updated_by` the exam's title.
+- Both kinds count in the course grade (40.2).
 
 ## 31. Who uses the platform (built; D48)
 
@@ -2047,7 +2051,7 @@ tools, hints opened, earlier conversations), `POST …/questions/{id}/hints {ass
 
 ## 35. Mid-term and final exams (built, paper sittings; D52)
 
-The old MakonBook's term exams: the office sets the exam, students sit it on paper, the examiners type the papers in
+The old MakonBook's term exams, and monthly exams beside them (D61): the office sets the exam, students sit it on paper, the examiners type the papers in
 the admin panel and check them (D59), and the published results become the term grades (section 30). Step 2, sitting
 it in the browser, comes later.
 
@@ -2059,8 +2063,10 @@ question shared with a practice test (`409 variant_not_new`). A variant a sittin
 A paper is a variant's questions of one subject, in order (module 1, then module 2), numbered from 1.
 
 ### 35.2 Exams and sittings (admins)
-- `exams`: kind (`midterm`, `final`), academic year, title, and `exam_groups`: the groups that sit it, **each in one
-  subject** (a group learns one; the panel guesses it from the discipline). A group sits one exam of a kind a year.
+- `exams`: kind (`monthly`, `midterm`, `final`), academic year, title, and `exam_groups`: the groups that sit it,
+  **each in one subject** (a group learns one; the panel guesses it from the discipline). A group sits as many exams
+  as the examiners set, whenever they set them (D61; before it, one of a kind a year); a final ends the group's
+  course (40.1).
   Exams need the `exams` right (13.1: examiners, the CEO and the IT moderator), who see every branch. (Before D57 a
   branch admin saw and changed the exams of their groups.)
 - `exam_sessions`: a sitting of a subject: **the main one** (one per exam and subject: every student of the exam's
@@ -2563,3 +2569,96 @@ pusher drops these (39.4); `arena` and `arena_chat` can each be switched off (39
 | "Evening Cup starts at 19:00": "Be in the Arena when it starts: a match you miss is lost." (`/arena/cups/<id>`) | the cup's players | yes | once, 10 minutes before the start |
 | "Your cup match is starting": "Evening Cup: you play Bonu A. Open the Arena now, or the match is lost." | a player whose tie waits for them | no | once a tie, while the grace runs (32.12) |
 
+
+## 40. Courses, grades and the exam plan (D61)
+
+What the office agreed on 2026-12-12 for the exams after the paper sittings (35). The course grade (40.1 to 40.3)
+is built; the exam plan, the test library and what teachers see of a test (40.4 to 40.7) are the plan, in the
+order of 40.8.
+
+### 40.1 Courses (built)
+A **course** is a group's stretch between two finals: it runs from the day after the group's previous final (or
+from the start, before its first) to its next final, on the day of that final's main sitting in the group's subject.
+The same HolliHop group goes on from level to level (renamed, though not always), so a course is never read from
+the group's name: **finals end courses**. A group whose level is put off sits another final later, which ends
+another course. A course with no final yet is the **current** one; its grade is **so far** until its final is
+published.
+- What falls in a course: the group's exams whose main sitting (in the group's subject) is on one of its days,
+  with every result of those exams (a retake belongs to its exam, whenever it is sat), the ratings of the group's
+  lessons on its days (29), and results entered by hand (30) awarded on its days.
+- An exam with no main sitting yet belongs to no course.
+
+### 40.2 The course grade (built)
+Each student of a group has a grade for each course of the group they have something in: a **percent** (one
+decimal) and, from it, a **letter and points** on a scale the office sets. Four parts, each a percent:
+- **Teacher assessment**: the mean of the student's ratings in the course (each rating's mean of the five, out
+  of 10), as a percent.
+- **Monthly exams**: the mean of the course's monthly exams. With **Drop the lowest** on and three or more of them,
+  the lowest is left out.
+- **Mid-term** and **Final**: the mean of the course's exams of that kind (normally one each).
+- An exam's result is the student's latest published, checked paper of it, right answers out of the questions; a
+  published paper marked **absent, late or annulled counts as 0** until a checked paper of the same exam (a
+  retake) replaces it. A student with no paper in an exam (they joined later and weren't seated) has no result for
+  it. A result entered by hand counts as an exam of its kind.
+- **Weights** (settings, 40.3): teacher assessment **10**, monthly exams **20**, mid-term **30**, final **40**,
+  out of 100. A part the student has nothing in yet is left out and **the others are scaled up** to make 100:
+  after a mid-term of 80 % with ratings of 90 % and monthly exams of 70 %, the grade so far is
+  (10 × 90 + 20 × 70 + 30 × 80) ÷ 60 = 78.3 %.
+- **The scale** (settings): the letter whose lowest percent the grade reaches. By default the usual US one:
+  A from 93 (4.0), A− 90 (3.7), B+ 87 (3.3), B 83 (3.0), B− 80 (2.7), C+ 77 (2.3), C 73 (2.0), C− 70 (1.7), D+ 67
+  (1.3), D 65 (1.0), F below (0).
+- Nothing is stored: every answer works the grade out from what is recorded, with the settings of the moment.
+
+### 40.3 Who sees it, and the API (built)
+- **The examiners** (the `exams` right) in the admin panel, on **Grades**: a group, its courses (the current one
+  first), then each student's ratings, each exam's result, the four parts and the grade; and the settings
+  (`grade_settings`, one row: the four weights, which add up to 100, Drop the lowest, the scale).
+  `GET /v1/admin/grades?group_id=&course=`, `GET|PUT /v1/admin/grades/settings`.
+- **Students** (enrolled) on Term exams in the web app: each of their courses, newest first, with the grade, the
+  parts with their weights, and each exam's result. `GET /v1/me/grades` (403 `enrolled_only` for free accounts).
+- Parents and teachers: later (40.6).
+
+### 40.4 The exam plan (planned)
+- **Levels** are a list the examiners keep (Foundation, Pre-SAT, Advanced to start with): each with its usual
+  length in weeks and its plan, such as monthly exams in weeks 4 and 8, the mid-term in week 6, the final in week 12.
+  Any of it can be changed.
+- **A group's level** is set by the examiners (never read from the name), from a day; the course's week counts from
+  there.
+- **The plan only reminds.** To do lists what the plan says is coming ("Pre-SAT Math mid-term: 3 groups, week of
+  12 January"), and **only an examiner schedules an exam**, when they choose: before, after, or with no plan at
+  all. A group that has to wait for its next level simply stays, and the reminders follow its course.
+
+### 40.5 The test library (planned)
+- **A Tests page only the examiners see**, in place of the exam variants of 35.1: each test with its subject, level,
+  the kinds it suits, where it came from, its state (draft, in review, ready, used, seen) and its PDFs (the booklet
+  with its answer sheet at the end, the key with solutions, the original), in a private bucket.
+- **Formats differ from test to test**: each test says its sections, modules and questions; a Foundation test need
+  not look like the SAT.
+- **Import**: an examiner uploads a PDF (scanned or digital, with or without a key; the sources vary). In the
+  background, Claude Opus 5.5 reads it into questions, redraws the figures, solves every question twice on its own
+  and compares the answers with each other and with the key, and lays the test out in LaTeX (two columns, the
+  shield, the watermark **"SAT MAKON"**, page numbers, the answer sheet). An examiner reviews it beside the
+  original, flagged questions first, and approves it; only an approved test is used.
+- **Remake**: a new test on an old one's plan (each question's section, skill, type and difficulty), with new
+  numbers, wording, choices and figures, solved again, reviewed and approved like an import.
+- **Reorder**: the same questions in another order, with the choices' letters moved, so neighbours get different
+  copies; the answer sheet knows each copy, so typing still works.
+- **The answer sheet** has corner marks and a code from the start, so a scan or a photo can fill a paper in later.
+
+### 40.6 Who sees what of a test (planned)
+- **Monthly exams**: once their results are out, students and their teachers see the test, its key and each answer.
+- **Mid-terms and finals**: the result only, as a percent, to students and to teachers alike; never the test or
+  its key.
+- Teachers see their groups' results and grades, read only.
+
+### 40.7 Not decided
+- Whether students keep seeing right, wrong or skipped for each number of a mid-term or final (35.5), or the
+  percent alone.
+
+### 40.8 Order
+1. The course grade (built).
+2. The test library, import and review, the PDFs, choosing a test in a sitting; the exam variants move in.
+3. Levels and the plan's reminders.
+4. Remake and Reorder.
+5. What teachers see (40.6).
+6. Later: reading answer sheets from scans.

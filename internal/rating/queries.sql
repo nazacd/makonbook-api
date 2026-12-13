@@ -294,27 +294,32 @@ DELETE FROM rating_hidden WHERE student_client_id = @student_client_id;
 
 -- Term grades (spec 30) --------------------------------------------------------
 
--- A group's students now, each with the grade of that year and term if entered.
+-- A group's students now, each with the grade of that year and term entered
+-- by hand, if there is one (an exam's results are its own, spec 30).
 -- name: GroupTermGrades :many
 SELECT st.client_id, st.first_name, st.last_name, t.score, t.maximum, t.awarded_on, t.updated_by, t.updated_at
 FROM (SELECT DISTINCT e.student_client_id FROM enrollments e
       WHERE e.group_id = @group_id AND (e.begin_date IS NULL OR e.begin_date <= @today::date) AND (e.end_date IS NULL OR e.end_date >= @today::date)) m
 JOIN students st ON st.client_id = m.student_client_id AND st.deactivated_at IS NULL
 LEFT JOIN term_grades t ON t.student_client_id = st.client_id AND t.group_id = @group_id AND t.academic_year = @academic_year AND t.term = @term
+    AND t.exam_id IS NULL
 ORDER BY st.last_name, st.first_name, st.client_id;
 
 -- name: UpsertTermGrade :exec
 INSERT INTO term_grades (student_client_id, group_id, academic_year, term, score, maximum, awarded_on, updated_by)
 VALUES (@student_client_id, @group_id, @academic_year, @term, @score, @maximum, @awarded_on, @updated_by)
-ON CONFLICT (student_client_id, group_id, academic_year, term) DO UPDATE
+ON CONFLICT (student_client_id, group_id, academic_year, term) WHERE exam_id IS NULL DO UPDATE
     SET score = EXCLUDED.score, maximum = EXCLUDED.maximum, awarded_on = EXCLUDED.awarded_on, updated_by = EXCLUDED.updated_by, updated_at = now();
 
 -- name: DeleteTermGrade :exec
-DELETE FROM term_grades WHERE student_client_id = @student_client_id AND group_id = @group_id AND academic_year = @academic_year AND term = @term;
+DELETE FROM term_grades WHERE student_client_id = @student_client_id AND group_id = @group_id AND academic_year = @academic_year AND term = @term
+    AND exam_id IS NULL;
 
--- A student's term grades, newest first.
+-- A student's term grades, newest first, with the exam's title (none when
+-- entered by hand).
 -- name: StudentTermGrades :many
-SELECT t.group_id, g.name AS group_name, t.academic_year, t.term, t.score, t.maximum, t.awarded_on
+SELECT t.group_id, g.name AS group_name, t.academic_year, t.term, t.score, t.maximum, t.awarded_on, e.title AS exam_title
 FROM term_grades t JOIN groups g ON g.id = t.group_id
+LEFT JOIN exams e ON e.id = t.exam_id
 WHERE t.student_client_id = @student
 ORDER BY t.awarded_on DESC, t.academic_year DESC, t.term, g.name;

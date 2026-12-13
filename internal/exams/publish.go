@@ -95,7 +95,7 @@ func (s *Service) grade(ctx context.Context, q *examsdb.Queries, row examsdb.Get
 	}
 	y, m, d := row.StartsAt.Time.In(s.location).Date()
 	return q.UpsertTermGrade(ctx, examsdb.UpsertTermGradeParams{
-		StudentClientID: student, GroupID: group, AcademicYear: row.AcademicYear, Term: row.Kind,
+		StudentClientID: student, GroupID: group, ExamID: row.ExamID, AcademicYear: row.AcademicYear, Term: row.Kind,
 		Score: float64(correct.Int16), Maximum: total.Int16, AwardedOn: pgtype.Date{Time: time.Date(y, m, d, 0, 0, 0, 0, time.UTC), Valid: true},
 		UpdatedBy: row.ExamTitle,
 	})
@@ -113,7 +113,7 @@ func (s *Service) ungrade(ctx context.Context, q *examsdb.Queries, row examsdb.G
 	if !errors.Is(err, pgx.ErrNoRows) {
 		return err
 	}
-	return q.DeleteTermGrade(ctx, examsdb.DeleteTermGradeParams{StudentClientID: student, GroupID: group, AcademicYear: row.AcademicYear, Term: row.Kind})
+	return q.DeleteTermGrade(ctx, examsdb.DeleteTermGradeParams{StudentClientID: student, GroupID: group, ExamID: row.ExamID})
 }
 
 // notify tells a student about their exam (only students hear of exams: D59).

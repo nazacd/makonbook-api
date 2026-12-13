@@ -3,7 +3,6 @@ package exams
 import (
 	"context"
 	"errors"
-	"fmt"
 	"regexp"
 	"sort"
 	"strings"
@@ -33,7 +32,7 @@ type Group struct {
 // Exam is an exam with its groups and sittings.
 type Exam struct {
 	ID           string    `json:"id"`
-	Kind         string    `json:"kind"`          // midterm | final
+	Kind         string    `json:"kind"`          // monthly | midterm | final
 	AcademicYear string    `json:"academic_year"` // "2026/2027"
 	Title        string    `json:"title"`
 	CreatedBy    string    `json:"created_by"`
@@ -217,18 +216,21 @@ type ExamInput struct {
 	} `json:"groups"`
 }
 
-// SaveExam makes an exam (id "") or changes one. Each group sits one exam a
-// term; a group with papers stays in it, in its subject; the term of an exam
-// with published results stays.
+// SaveExam makes an exam (id "") or changes one. A group sits as many exams
+// as the examiners set (spec 35.2, D61); a group with papers stays in it, in
+// its subject; the kind and year of an exam with published results stay.
 func (s *Service) SaveExam(ctx context.Context, sc scope.Offices, by, id string, in ExamInput) (Exam, error) {
 	in.Title = strings.TrimSpace(in.Title)
 	if kindWords[in.Kind] == "" {
-		return Exam{}, &InputError{"the kind is midterm or final"}
+		return Exam{}, &InputError{"the kind is monthly, midterm or final"}
 	}
 	if m := yearPattern.FindStringSubmatch(in.AcademicYear); m == nil || m[1] >= m[2] {
 		return Exam{}, &InputError{"the academic year is like 2026/2027"}
 	}
-	if in.Title == "" {
+	if in.Title == "" && in.Kind == "monthly" {
+		// A group sits one most months: the month tells them apart.
+		in.Title = kindWords[in.Kind] + ", " + s.now().In(s.location).Month().String()
+	} else if in.Title == "" {
 		in.Title = kindWords[in.Kind] + " " + in.AcademicYear
 	}
 	if len([]rune(in.Title)) > 120 {
@@ -271,7 +273,7 @@ func (s *Service) SaveExam(ctx context.Context, sc scope.Offices, by, id string,
 					return err
 				}
 				if published {
-					return &StateError{CodePublished, "Results are published: the exam's term stays."}
+					return &StateError{CodePublished, "Results are published: the exam's kind and year stay."}
 				}
 			}
 			var moved []int32 // left the exam, or changed subject
@@ -298,14 +300,6 @@ func (s *Service) SaveExam(ctx context.Context, sc scope.Offices, by, id string,
 				return err
 			}
 			u = row.ID
-		}
-		others, err := q.GroupsInOtherExam(ctx, examsdb.GroupsInOtherExamParams{GroupIds: ids, AcademicYear: in.AcademicYear, Kind: in.Kind, ExamID: u})
-		if err != nil {
-			return err
-		}
-		if len(others) > 0 {
-			return &InputError{fmt.Sprintf("%s already sit%s another %s of %s", strings.Join(others, ", "),
-				map[bool]string{true: "s", false: ""}[len(others) == 1], strings.ToLower(kindWords[in.Kind]), in.AcademicYear)}
 		}
 		if err := q.DeleteExamGroupsExcept(ctx, examsdb.DeleteExamGroupsExceptParams{ExamID: u, Keep: ids}); err != nil {
 			return err
