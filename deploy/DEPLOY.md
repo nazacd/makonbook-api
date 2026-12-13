@@ -729,16 +729,28 @@ tools in a container that only the API and the worker reach, on an internal
 network with no internet. Its image is large (TeX Live, over a gigabyte), and
 it is allowed 1 GB of memory while it lays out a booklet. Compose sets `TYPESETTER_URL` for both
 and gives the worker 768 MB, since an import holds a PDF and its page images.
-Uploads are larger than the edge's default, so `deploy/nginx-admin.conf` has
-two new locations (41 MB for a PDF, 6 MB for a picture). After copying the new
-`docker-compose.yml` and `nginx-admin.conf`:
+Copy the new `docker-compose.yml` to `/opt/makonbook-api`, then:
 
 ```bash
 docker compose pull
 docker compose run --rm api migrate up
 docker compose up -d
-sudo nginx -t && sudo systemctl reload nginx
 ```
+
+Uploads are larger than the edge allows the admin host (1 MB), so
+`deploy/nginx-admin.conf` has two new locations: `location = /v1/admin/exam-tests`
+(41 MB, a test's PDF) and the figures' `location ~ …/figures/` (6 MB). Put both
+in the edge's `admin.makonbook.uz` HTTPS block (PART 2 in
+`/opt/sat-makon/makonbook/nginx/default.conf`, step 4), just above its
+`location / {`, with an editor that saves in place (nano; see "Append, don't
+rewrite"), then:
+
+```bash
+docker exec makonbook-nginx grep -c "exam-tests" /etc/nginx/conf.d/default.conf   # expect 2
+docker exec makonbook-nginx nginx -t && docker exec makonbook-nginx nginx -s reload
+```
+
+Without them, an import fails with "413 Request Entity Too Large" from nginx.
 
 Importing is on when the API has `ANTHROPIC_API_KEY`, the uploads bucket and
 the typesetter; without any of them the Tests page says "Importing is off on
