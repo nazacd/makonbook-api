@@ -33,6 +33,7 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/me/exams", h.require(h.student(h.mine)))
 	mux.HandleFunc("GET /v1/me/exams/{id}", h.require(h.student(h.mineOne)))
 	mux.HandleFunc("POST /v1/me/exams/{id}/appeal", h.require(h.student(h.appeal)))
+	mux.HandleFunc("GET /v1/me/grades", h.require(h.student(h.myGrades)))
 }
 
 // RegisterAdmin adds the admin panel's routes: exams guards the exams' (the
@@ -57,6 +58,9 @@ func (h *Handler) RegisterAdmin(mux *http.ServeMux, exams, practice func(http.Ha
 	mux.HandleFunc("POST /v1/admin/exam-seats/{id}/correction", exams(h.adminCorrect))
 	mux.HandleFunc("GET /v1/admin/exam-appeals", exams(h.adminAppeals))
 	mux.HandleFunc("POST /v1/admin/exam-appeals/{id}/keep", exams(h.adminKeep))
+	mux.HandleFunc("GET /v1/admin/grades", exams(h.adminGrades))
+	mux.HandleFunc("GET /v1/admin/grades/settings", exams(h.adminGradeSettings))
+	mux.HandleFunc("PUT /v1/admin/grades/settings", exams(h.adminSaveGradeSettings))
 	mux.HandleFunc("GET /v1/admin/exam-variants", practice(h.adminVariants))
 	mux.HandleFunc("PUT /v1/admin/exam-variants/{code}", practice(h.adminSetVariant))
 }
@@ -146,7 +150,63 @@ func (h *Handler) appeal(w http.ResponseWriter, r *http.Request, student int32) 
 	httpx.WriteJSON(w, r, http.StatusOK, out)
 }
 
+func (h *Handler) myGrades(w http.ResponseWriter, r *http.Request, student int32) {
+	out, err := h.svc.StudentGrades(r.Context(), student)
+	if err != nil {
+		h.fail(w, r, "my grades", err)
+		return
+	}
+	httpx.WriteJSON(w, r, http.StatusOK, out)
+}
+
 // Admins -----------------------------------------------------------------------
+
+func (h *Handler) adminGrades(w http.ResponseWriter, r *http.Request) {
+	group, err := strconv.ParseInt(r.URL.Query().Get("group_id"), 10, 32)
+	if err != nil || group <= 0 {
+		h.fail(w, r, "grades", &InputError{"choose a group"})
+		return
+	}
+	course := 0
+	if v := r.URL.Query().Get("course"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 1 {
+			h.fail(w, r, "grades", &InputError{"a course is its number, from 1"})
+			return
+		}
+		course = n
+	}
+	p, _ := admin.PrincipalFrom(r.Context())
+	out, err := h.svc.GroupGrades(r.Context(), p.Scope(), int32(group), course)
+	if err != nil {
+		h.fail(w, r, "grades", err)
+		return
+	}
+	httpx.WriteJSON(w, r, http.StatusOK, out)
+}
+
+func (h *Handler) adminGradeSettings(w http.ResponseWriter, r *http.Request) {
+	out, err := h.svc.GradeSettings(r.Context())
+	if err != nil {
+		h.fail(w, r, "grade settings", err)
+		return
+	}
+	httpx.WriteJSON(w, r, http.StatusOK, out)
+}
+
+func (h *Handler) adminSaveGradeSettings(w http.ResponseWriter, r *http.Request) {
+	var in GradeSettings
+	if !httpx.DecodeJSON(w, r, &in) {
+		return
+	}
+	p, _ := admin.PrincipalFrom(r.Context())
+	out, err := h.svc.SaveGradeSettings(r.Context(), p.Name, in)
+	if err != nil {
+		h.fail(w, r, "save grade settings", err)
+		return
+	}
+	httpx.WriteJSON(w, r, http.StatusOK, out)
+}
 
 func (h *Handler) adminExams(w http.ResponseWriter, r *http.Request) {
 	p, _ := admin.PrincipalFrom(r.Context())

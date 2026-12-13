@@ -85,7 +85,8 @@ func resultText(r Result) string {
 	return fmt.Sprintf("Your score: %d of %d (%d%%), about %d on the SAT scale.", r.Correct, r.Total, r.Percent, r.SAT)
 }
 
-func seatLink(id int64) string { return "/term-exams/" + strconv.FormatInt(id, 10) }
+// seatLink is a paper's page in the web app (Grades; it was /term-exams, which still redirects).
+func seatLink(id int64) string { return "/grades/" + strconv.FormatInt(id, 10) }
 
 // grade writes a checked paper as its student's term grade for the group:
 // right answers out of the questions, on the sitting's day.
@@ -95,7 +96,7 @@ func (s *Service) grade(ctx context.Context, q *examsdb.Queries, row examsdb.Get
 	}
 	y, m, d := row.StartsAt.Time.In(s.location).Date()
 	return q.UpsertTermGrade(ctx, examsdb.UpsertTermGradeParams{
-		StudentClientID: student, GroupID: group, AcademicYear: row.AcademicYear, Term: row.Kind,
+		StudentClientID: student, GroupID: group, ExamID: row.ExamID, AcademicYear: row.AcademicYear, Term: row.Kind,
 		Score: float64(correct.Int16), Maximum: total.Int16, AwardedOn: pgtype.Date{Time: time.Date(y, m, d, 0, 0, 0, 0, time.UTC), Valid: true},
 		UpdatedBy: row.ExamTitle,
 	})
@@ -113,7 +114,7 @@ func (s *Service) ungrade(ctx context.Context, q *examsdb.Queries, row examsdb.G
 	if !errors.Is(err, pgx.ErrNoRows) {
 		return err
 	}
-	return q.DeleteTermGrade(ctx, examsdb.DeleteTermGradeParams{StudentClientID: student, GroupID: group, AcademicYear: row.AcademicYear, Term: row.Kind})
+	return q.DeleteTermGrade(ctx, examsdb.DeleteTermGradeParams{StudentClientID: student, GroupID: group, ExamID: row.ExamID})
 }
 
 // notify tells a student about their exam (only students hear of exams: D59).
@@ -209,7 +210,7 @@ func (s *Service) Remind(ctx context.Context) (int, error) {
 			body += ", " + st.Room
 		}
 		body += fmt.Sprintf(", %d minutes.", st.Minutes)
-		if err := s.notify(ctx, q, st.StudentClientID, "Exam "+when+": "+label, body, "/term-exams"); err != nil {
+		if err := s.notify(ctx, q, st.StudentClientID, "Exam "+when+": "+label, body, "/grades"); err != nil {
 			return sent, err
 		}
 		sent++

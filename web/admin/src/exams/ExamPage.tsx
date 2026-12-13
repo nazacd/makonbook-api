@@ -4,10 +4,10 @@ import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
 
 import { useAddExamSession, useDeleteExam, useExam, useExamOptions, useMe, useSaveExam, type Exam, type ExamOptions } from '../api/hooks';
 import { Empty, ErrorNotice, Loading, Notice, PageIcon } from '../components/ui';
-import { dateTime, schoolToday } from '../lib/dates';
+import { SCHOOL_TZ, dateTime, schoolToday } from '../lib/dates';
 import { can } from '../lib/nav';
 import { useNow } from '../lib/now';
-import { fromLocal, KIND, SittingChip, stageOf, SUBJECT, toLocal, years } from './common';
+import { fromLocal, KIND, SittingChip, stageOf, SUBJECT, toLocal, years, type ExamKind } from './common';
 import { Track } from './ExamsPage';
 
 // An exam (spec 35.2): its groups, each in its subject, and its sittings:
@@ -33,7 +33,7 @@ function ExamEditor({ exam, options }: { exam?: Exam; options: ExamOptions }) {
   const today = schoolToday(new Date(now));
   const save = useSaveExam(exam?.id ?? '');
   const remove = useDeleteExam(exam?.id ?? '');
-  const [kind, setKind] = useState<'midterm' | 'final'>(exam?.kind ?? 'midterm');
+  const [kind, setKind] = useState<ExamKind>(exam?.kind ?? 'midterm');
   const [year, setYear] = useState(exam?.academic_year ?? years(today)[1]!);
   const [title, setTitle] = useState(exam?.title ?? '');
   const [chosen, setChosen] = useState<Record<number, Subject | ''>>(() => Object.fromEntries((exam?.groups ?? []).map((g) => [g.id, g.subject])));
@@ -110,7 +110,7 @@ function ExamEditor({ exam, options }: { exam?: Exam; options: ExamOptions }) {
           <div className="field">
             <label>Kind</label>
             <div className="seg" role="tablist" aria-label="Kind">
-              {(['midterm', 'final'] as const).map((k) => (
+              {(['monthly', 'midterm', 'final'] as const).map((k) => (
                 <button key={k} type="button" role="tab" aria-selected={kind === k} className={kind === k ? 'on' : ''} disabled={locked} onClick={() => setKind(k)}>
                   {KIND[k]}
                 </button>
@@ -129,14 +129,14 @@ function ExamEditor({ exam, options }: { exam?: Exam; options: ExamOptions }) {
           </div>
           <div className="field">
             <label htmlFor="e-title">Title</label>
-            <input id="e-title" className="input" maxLength={120} value={title} disabled={locked} onChange={(e) => setTitle(e.target.value)} placeholder={`${KIND[kind]} exam ${year}`} />
+            <input id="e-title" className="input" maxLength={120} value={title} disabled={locked} onChange={(e) => setTitle(e.target.value)} placeholder={kind === 'monthly' ? `Monthly exam, ${new Date().toLocaleString('en-GB', { month: 'long', timeZone: SCHOOL_TZ })}` : `${KIND[kind]} exam ${year}`} />
           </div>
         </div>
 
         <h2>
           Groups <span className="muted tabular">{picked.length}</span>
         </h2>
-        <p className="small muted">Each group sits one subject: the one it learns. A group sits one {KIND[kind].toLowerCase()} exam a year.</p>
+        <p className="small muted">Each group sits one subject: the one it learns. A final ends the group’s course: its grades are made from what came before it.</p>
         <input className="input" type="search" placeholder="Find a group" value={find} onChange={(e) => setFind(e.target.value)} aria-label="Find a group" style={{ maxWidth: 320 }} />
         {groups.length === 0 ? (
           <Empty>No group matches.</Empty>

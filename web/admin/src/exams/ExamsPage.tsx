@@ -47,7 +47,7 @@ export function ExamsPage() {
             <PageIcon icon={ClipboardCheck} />
             Exams
           </h1>
-          <p className="muted">Mid-term and final exams on paper. You type the papers in once a sitting is over; publishing writes the results into the term grades and tells the students.</p>
+          <p className="muted">Monthly, mid-term and final exams on paper. You type the papers in once a sitting is over; publishing gives the students their results, which count in their course grades.</p>
         </div>
         <Link className="btn" to="/exams/new">
           New exam

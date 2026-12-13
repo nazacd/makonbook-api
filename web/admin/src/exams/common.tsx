@@ -5,7 +5,8 @@ import { SCHOOL_TZ } from '../lib/dates';
 
 // Words and small pieces the exams' pages share (spec 35).
 
-export const KIND: Record<'midterm' | 'final', string> = { midterm: 'Mid-term', final: 'Final' };
+export type ExamKind = 'monthly' | 'midterm' | 'final';
+export const KIND: Record<ExamKind, string> = { monthly: 'Monthly', midterm: 'Mid-term', final: 'Final' };
 export const SUBJECT: Record<'english' | 'math', string> = { english: 'Reading and Writing', math: 'Math' };
 
 export const STATUS: Record<ExamSeat['status'], { label: string; tone: string }> = {

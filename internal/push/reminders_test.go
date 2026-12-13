@@ -338,7 +338,7 @@ VALUES ('00000000-0000-0000-0000-0000000000c5', 'Winter Cup', 'math', 'bank', $1
 		}
 		switch x.Title {
 		case "Mid-term exam, Math on 10 December":
-			if x.Body != "10 December at 15:00, Room 4, 70 minutes." || x.Link != "/term-exams" || x.Kind != "exam" {
+			if x.Body != "10 December at 15:00, Room 4, 70 minutes." || x.Link != "/grades" || x.Kind != "exam" {
 				t.Errorf("%+v", x)
 			}
 		case "New mock test: Day 11":

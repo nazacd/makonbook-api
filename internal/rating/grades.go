@@ -14,9 +14,11 @@ import (
 	"github.com/nazacd/makonbook-api/internal/rating/ratingdb"
 )
 
-// Term grades (spec 30): the official mid-term and final results of a group,
-// entered by an admin. They are a record, never worked out from practice
-// scores; students and parents read them.
+// Term grades (spec 30): the official results of a group's exams, written
+// when a sitting is published, or entered by an examiner for an exam sat
+// outside the platform (mid-term and final only; those are the sheet here).
+// They are a record, never worked out from practice scores; students and
+// parents read them.
 
 var yearPattern = regexp.MustCompile(`^(\d{4})/(\d{4})$`)
 
@@ -25,7 +27,8 @@ type TermGrade struct {
 	GroupID      int32   `json:"group_id"`
 	GroupName    string  `json:"group_name"`
 	AcademicYear string  `json:"academic_year"` // "2026/2027"
-	Term         string  `json:"term"`          // midterm | final
+	Term         string  `json:"term"`          // monthly | midterm | final
+	Title        *string `json:"title"`         // the exam's; null when entered by hand
 	Score        float64 `json:"score"`
 	Maximum      int     `json:"maximum"`
 	Percent      int     `json:"percent"`
@@ -39,7 +42,11 @@ func (s *Service) termGrades(ctx context.Context, q *ratingdb.Queries, student i
 	}
 	out := make([]TermGrade, 0, len(rows))
 	for _, r := range rows {
-		out = append(out, TermGrade{GroupID: r.GroupID, GroupName: r.GroupName, AcademicYear: r.AcademicYear, Term: r.Term, Score: r.Score, Maximum: int(r.Maximum),
+		var title *string
+		if r.ExamTitle.Valid {
+			title = &r.ExamTitle.String
+		}
+		out = append(out, TermGrade{GroupID: r.GroupID, GroupName: r.GroupName, AcademicYear: r.AcademicYear, Term: r.Term, Title: title, Score: r.Score, Maximum: int(r.Maximum),
 			Percent: int(math.Round(r.Score * 100 / float64(r.Maximum))), AwardedOn: r.AwardedOn.Time.Format(dayLayout)})
 	}
 	return out, nil

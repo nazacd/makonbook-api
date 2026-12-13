@@ -117,8 +117,26 @@ func TestExamFlow(t *testing.T) {
 	if list, _ := svc.Exams(ctx, other); len(list) != 0 {
 		t.Fatalf("another branch sees %d exams", len(list))
 	}
-	if _, err := svc.SaveExam(ctx, all, "Super", "", in); !isInput(err) {
-		t.Fatalf("a group in two mid-terms of a year: %v", err)
+	// A group sits as many exams as the examiners set (D61): a second mid-term
+	// of the year is fine.
+	second, err := svc.SaveExam(ctx, all, "Super", "", in)
+	if err != nil {
+		t.Fatalf("a second mid-term of the year: %v", err)
+	}
+	if err := svc.DeleteExam(ctx, all, second.ID); err != nil {
+		t.Fatal(err)
+	}
+	// A monthly exam without a title is named after the month.
+	monthly := in
+	monthly.Kind = "monthly"
+	svc.SetClock(func() time.Time { return time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC) })
+	third, err := svc.SaveExam(ctx, all, "Super", "", monthly)
+	svc.SetClock(time.Now)
+	if err != nil || third.Title != "Monthly exam, December" || third.Kind != "monthly" {
+		t.Fatalf("a monthly exam: %+v %v", third, err)
+	}
+	if err := svc.DeleteExam(ctx, all, third.ID); err != nil {
+		t.Fatal(err)
 	}
 
 	// The main Math sitting, two hours ago, kept by teacher 5.

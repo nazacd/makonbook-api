@@ -994,7 +994,8 @@ func (q *Queries) MoveStudentSavedUniversities(ctx context.Context, arg MoveStud
 const moveStudentTermGrades = `-- name: MoveStudentTermGrades :exec
 UPDATE term_grades AS t SET student_client_id = $1::int
 WHERE t.student_client_id = $2::int
-  AND NOT EXISTS (SELECT 1 FROM term_grades x WHERE x.student_client_id = $1::int AND x.group_id = t.group_id AND x.academic_year = t.academic_year AND x.term = t.term)
+  AND NOT EXISTS (SELECT 1 FROM term_grades x WHERE x.student_client_id = $1::int AND x.group_id = t.group_id
+      AND x.exam_id IS NOT DISTINCT FROM t.exam_id AND (t.exam_id IS NOT NULL OR (x.academic_year = t.academic_year AND x.term = t.term)))
 `
 
 type MoveStudentTermGradesParams struct {

@@ -2873,6 +2873,23 @@ paths:
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
+  /v1/me/grades:
+    get:
+      summary: The student's course grades
+      description: |
+        Spec 40.3: each course of the student's groups they have something
+        in, the current ones first, with the grade worked out from the
+        ratings and the exams' results with the examiners' weights. 403
+        `enrolled_only` for registered students.
+      operationId: myGrades
+      tags: [exams]
+      security: [{ bearer: [] }]
+      responses:
+        "200":
+          description: The courses
+          content: { application/json: { schema: { $ref: "#/components/schemas/MyGrades" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
   /v1/me/exams/{id}/appeal:
     post:
       summary: Ask for a published result to be checked again
@@ -5299,7 +5316,10 @@ paths:
         "404": { $ref: "#/components/responses/Error" }
   /v1/admin/term-grades:
     get:
-      summary: A group's students with one term's grades
+      summary: A group's students with one term's grades entered by hand
+      description: |
+        Spec 30: for exams sat outside the platform. An exam's own results
+        aren't on this sheet; they count in the course grade (`/v1/admin/grades`).
       operationId: adminTermGrades
       tags: [admin]
       security: [{ adminCookie: [] }]
@@ -5763,6 +5783,70 @@ paths:
         "403": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
         "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /v1/admin/grades:
+    get:
+      summary: A group's course with each student's grade
+      description: |
+        Spec 40. A course runs to the group's next final; `course` is its
+        number (from 1), the current one when left out. The group's
+        students now, and anyone else with something in the course. 404 for
+        a group outside the admin's branches or a course that isn't; 422
+        `invalid_exam` without a group.
+      operationId: adminGrades
+      tags: [admin]
+      security: [{ adminCookie: [] }]
+      parameters:
+        - { name: group_id, in: query, required: true, schema: { type: integer } }
+        - { name: course, in: query, schema: { type: integer, minimum: 1 } }
+      responses:
+        "200":
+          description: The course
+          content: { application/json: { schema: { $ref: "#/components/schemas/GroupGrades" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /v1/admin/grades/settings:
+    get:
+      summary: How course grades are made
+      operationId: adminGradeSettings
+      tags: [admin]
+      security: [{ adminCookie: [] }]
+      responses:
+        "200":
+          description: The settings
+          content: { application/json: { schema: { $ref: "#/components/schemas/GradeSettings" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+    put:
+      summary: Change how course grades are made
+      description: |
+        Spec 40.2. The weights add up to 100; the scale has 1 to 15 letters,
+        each once, from different percents, the lowest from 0. Every grade
+        follows at once. 422 `invalid_exam` otherwise.
+      operationId: adminSaveGradeSettings
+      tags: [admin]
+      security: [{ adminCookie: [] }]
+      parameters:
+        - $ref: "#/components/parameters/AdminCSRF"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [weights, drop_lowest_monthly, scale]
+              properties:
+                weights: { $ref: "#/components/schemas/GradeWeights" }
+                drop_lowest_monthly: { type: boolean }
+                scale: { type: array, items: { $ref: "#/components/schemas/GradeBand" } }
+      responses:
+        "200":
+          description: The settings as saved
+          content: { application/json: { schema: { $ref: "#/components/schemas/GradeSettings" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
         "422": { $ref: "#/components/responses/Error" }
   /v1/admin/exam-variants:
     get:
@@ -8581,7 +8665,7 @@ components:
       required: [id, kind, academic_year, title]
       properties:
         id: { type: string }
-        kind: { type: string, enum: [midterm, final] }
+        kind: { type: string, enum: [monthly, midterm, final] }
         academic_year: { type: string }
         title: { type: string }
 
@@ -8651,7 +8735,7 @@ components:
       required: [id, kind, academic_year, title, created_by, created_at, groups, sessions, editable]
       properties:
         id: { type: string, format: uuid }
-        kind: { type: string, enum: [midterm, final] }
+        kind: { type: string, enum: [monthly, midterm, final] }
         academic_year: { type: string, description: "2026/2027" }
         title: { type: string }
         created_by: { type: string }
@@ -8664,7 +8748,7 @@ components:
       type: object
       required: [kind, academic_year, groups]
       properties:
-        kind: { type: string, enum: [midterm, final] }
+        kind: { type: string, enum: [monthly, midterm, final] }
         academic_year: { type: string, pattern: "^\\d{4}/\\d{4}$" }
         title: { type: string, maxLength: 120 }
         groups:
@@ -10775,17 +10859,147 @@ components:
                   ratings: { type: integer }
     TermGrade:
       type: object
-      description: An official term result of a group (spec 30)
-      required: [group_id, group_name, academic_year, term, score, maximum, percent, awarded_on]
+      description: An official result of a group's exam (spec 30), from an exam or entered by hand
+      required: [group_id, group_name, academic_year, term, title, score, maximum, percent, awarded_on]
       properties:
         group_id: { type: integer }
         group_name: { type: string }
         academic_year: { type: string, description: "Like 2026/2027" }
-        term: { type: string, enum: [midterm, final] }
+        term: { type: string, enum: [monthly, midterm, final] }
+        title: { type: [string, "null"], description: "The exam's title; null when entered by hand" }
         score: { type: number }
         maximum: { type: integer }
         percent: { type: integer }
         awarded_on: { type: string, format: date }
+    GroupRef:
+      type: object
+      required: [id, name]
+      properties:
+        id: { type: integer }
+        name: { type: string }
+    Course:
+      type: object
+      description: "A group's stretch between two finals (spec 40.1)"
+      required: [number, from, to, finals, current, so_far]
+      properties:
+        number: { type: integer, description: "The group's first is 1" }
+        from: { type: [string, "null"], format: date, description: "Its first day; null: from the start" }
+        to: { type: [string, "null"], format: date, description: "Its final's day; null: no final yet" }
+        finals: { type: array, items: { $ref: "#/components/schemas/CourseExam" }, description: "What ends it, normally one" }
+        current: { type: boolean, description: "The group's latest course" }
+        so_far: { type: boolean, description: "Its final isn't published yet: the grades are so far" }
+    CourseExam:
+      type: object
+      required: [id, kind, title, date, published]
+      properties:
+        id: { type: string, format: uuid }
+        kind: { type: string, enum: [monthly, midterm, final] }
+        title: { type: string }
+        date: { type: string, format: date, description: "Its main sitting's day" }
+        published: { type: boolean, description: "Its main sitting's results are out" }
+    CourseResult:
+      type: object
+      required: [exam_id, kind, title, date, status, score, maximum, percent, dropped]
+      properties:
+        exam_id: { type: [string, "null"], description: "Null: entered by hand" }
+        kind: { type: string, enum: [monthly, midterm, final] }
+        title: { type: string }
+        date: { type: string, format: date, description: "The exam's main sitting's day (a retake's result too), or the day entered" }
+        status:
+          type: string
+          enum: [checked, absent, late, annulled, by_hand]
+          description: "absent, late and annulled count 0 until a retake's paper replaces them"
+        score: { type: [number, "null"] }
+        maximum: { type: [integer, "null"] }
+        percent: { type: number }
+        dropped: { type: boolean, description: "The lowest monthly exam, left out" }
+    GradePart:
+      type: object
+      required: [percent, count, weight]
+      properties:
+        percent: { type: number }
+        count: { type: integer, description: "The ratings, or the results that count" }
+        weight: { type: number, description: "Its share of this grade, out of 100, with the parts not there yet left out" }
+    CourseGrade:
+      type: object
+      required: [percent, letter, points]
+      properties:
+        percent: { type: number, description: One decimal }
+        letter: { type: string }
+        points: { type: number }
+    StudentCourseGrade:
+      type: object
+      required: [grade, parts, results]
+      properties:
+        grade: { oneOf: [{ $ref: "#/components/schemas/CourseGrade" }, { type: "null" }], description: "Null while nothing counts" }
+        parts:
+          type: object
+          required: [rating, monthly, midterm, final]
+          properties:
+            rating: { oneOf: [{ $ref: "#/components/schemas/GradePart" }, { type: "null" }], description: "Teacher assessment: the ratings' mean" }
+            monthly: { oneOf: [{ $ref: "#/components/schemas/GradePart" }, { type: "null" }] }
+            midterm: { oneOf: [{ $ref: "#/components/schemas/GradePart" }, { type: "null" }] }
+            final: { oneOf: [{ $ref: "#/components/schemas/GradePart" }, { type: "null" }] }
+        results: { type: array, items: { $ref: "#/components/schemas/CourseResult" }, description: By day }
+    GroupGrades:
+      type: object
+      required: [group, courses, course, exams, students, settings]
+      properties:
+        group: { $ref: "#/components/schemas/GroupRef" }
+        courses: { type: array, items: { $ref: "#/components/schemas/Course" }, description: Oldest first }
+        course: { $ref: "#/components/schemas/Course" }
+        exams: { type: array, items: { $ref: "#/components/schemas/CourseExam" }, description: "The course's, by day" }
+        students: { type: array, items: { $ref: "#/components/schemas/GroupGradeStudent" } }
+        settings: { $ref: "#/components/schemas/GradeSettings" }
+    GroupGradeStudent:
+      description: "The group's students now, and anyone else with something in the course"
+      allOf:
+        - $ref: "#/components/schemas/StudentCourseGrade"
+        - type: object
+          required: [client_id, first_name, last_name, current]
+          properties:
+            client_id: { type: integer }
+            first_name: { type: string }
+            last_name: { type: string }
+            current: { type: boolean, description: In the group now }
+    MyGrades:
+      type: object
+      required: [courses, weights]
+      properties:
+        courses: { type: array, items: { $ref: "#/components/schemas/MyCourseGrade" }, description: "The current ones first, then the newest" }
+        weights: { $ref: "#/components/schemas/GradeWeights" }
+    MyCourseGrade:
+      allOf:
+        - $ref: "#/components/schemas/StudentCourseGrade"
+        - type: object
+          required: [group, course]
+          properties:
+            group: { $ref: "#/components/schemas/GroupRef" }
+            course: { $ref: "#/components/schemas/Course" }
+    GradeWeights:
+      type: object
+      required: [rating, monthly, midterm, final]
+      properties:
+        rating: { type: integer, minimum: 0, maximum: 100 }
+        monthly: { type: integer, minimum: 0, maximum: 100 }
+        midterm: { type: integer, minimum: 0, maximum: 100 }
+        final: { type: integer, minimum: 0, maximum: 100 }
+    GradeBand:
+      type: object
+      required: [from, letter, points]
+      properties:
+        from: { type: number, description: "The lowest percent that gets the letter" }
+        letter: { type: string, maxLength: 4 }
+        points: { type: number }
+    GradeSettings:
+      type: object
+      required: [weights, drop_lowest_monthly, scale, updated_by, updated_at]
+      properties:
+        weights: { $ref: "#/components/schemas/GradeWeights" }
+        drop_lowest_monthly: { type: boolean, description: "With three or more monthly exams, the lowest is left out" }
+        scale: { type: array, items: { $ref: "#/components/schemas/GradeBand" }, description: "From the top; the last from 0" }
+        updated_by: { type: [string, "null"] }
+        updated_at: { type: [string, "null"], format: date-time }
     TermGradeSheet:
       type: object
       required: [group, academic_year, term, students]

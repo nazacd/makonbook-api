@@ -1927,6 +1927,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/me/grades": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The student's course grades
+         * @description Spec 40.3: each course of the student's groups they have something
+         *     in, the current ones first, with the grade worked out from the
+         *     ratings and the exams' results with the examiners' weights. 403
+         *     `enrolled_only` for registered students.
+         */
+        get: operations["myGrades"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/me/exams/{id}/appeal": {
         parameters: {
             query?: never;
@@ -3871,7 +3894,11 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** A group's students with one term's grades */
+        /**
+         * A group's students with one term's grades entered by hand
+         * @description Spec 30: for exams sat outside the platform. An exam's own results
+         *     aren't on this sheet; they count in the course grade (`/v1/admin/grades`).
+         */
         get: operations["adminTermGrades"];
         /**
          * Enter a term's grades of a group
@@ -4165,6 +4192,53 @@ export interface paths {
          *     when answered already.
          */
         post: operations["adminKeepExamResult"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/grades": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * A group's course with each student's grade
+         * @description Spec 40. A course runs to the group's next final; `course` is its
+         *     number (from 1), the current one when left out. The group's
+         *     students now, and anyone else with something in the course. 404 for
+         *     a group outside the admin's branches or a course that isn't; 422
+         *     `invalid_exam` without a group.
+         */
+        get: operations["adminGrades"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/grades/settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** How course grades are made */
+        get: operations["adminGradeSettings"];
+        /**
+         * Change how course grades are made
+         * @description Spec 40.2. The weights add up to 100; the scale has 1 to 15 letters,
+         *     each once, from different percents, the lowest from 0. Every grade
+         *     follows at once. 422 `invalid_exam` otherwise.
+         */
+        put: operations["adminSaveGradeSettings"];
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -6383,7 +6457,7 @@ export interface components {
         ExamRef: {
             id: string;
             /** @enum {string} */
-            kind: "midterm" | "final";
+            kind: "monthly" | "midterm" | "final";
             academic_year: string;
             title: string;
         };
@@ -6454,7 +6528,7 @@ export interface components {
             /** Format: uuid */
             id: string;
             /** @enum {string} */
-            kind: "midterm" | "final";
+            kind: "monthly" | "midterm" | "final";
             /** @description 2026/2027 */
             academic_year: string;
             title: string;
@@ -6468,7 +6542,7 @@ export interface components {
         };
         ExamInput: {
             /** @enum {string} */
-            kind: "midterm" | "final";
+            kind: "monthly" | "midterm" | "final";
             academic_year: string;
             title?: string;
             groups: {
@@ -8479,19 +8553,157 @@ export interface components {
                 };
             }[];
         };
-        /** @description An official term result of a group (spec 30) */
+        /** @description An official result of a group's exam (spec 30), from an exam or entered by hand */
         TermGrade: {
             group_id: number;
             group_name: string;
             /** @description Like 2026/2027 */
             academic_year: string;
             /** @enum {string} */
-            term: "midterm" | "final";
+            term: "monthly" | "midterm" | "final";
+            /** @description The exam's title; null when entered by hand */
+            title: string | null;
             score: number;
             maximum: number;
             percent: number;
             /** Format: date */
             awarded_on: string;
+        };
+        GroupRef: {
+            id: number;
+            name: string;
+        };
+        /** @description A group's stretch between two finals (spec 40.1) */
+        Course: {
+            /** @description The group's first is 1 */
+            number: number;
+            /**
+             * Format: date
+             * @description Its first day; null: from the start
+             */
+            from: string | null;
+            /**
+             * Format: date
+             * @description Its final's day; null: no final yet
+             */
+            to: string | null;
+            /** @description What ends it, normally one */
+            finals: components["schemas"]["CourseExam"][];
+            /** @description The group's latest course */
+            current: boolean;
+            /** @description Its final isn't published yet: the grades are so far */
+            so_far: boolean;
+        };
+        CourseExam: {
+            /** Format: uuid */
+            id: string;
+            /** @enum {string} */
+            kind: "monthly" | "midterm" | "final";
+            title: string;
+            /**
+             * Format: date
+             * @description Its main sitting's day
+             */
+            date: string;
+            /** @description Its main sitting's results are out */
+            published: boolean;
+        };
+        CourseResult: {
+            /** @description Null: entered by hand */
+            exam_id: string | null;
+            /** @enum {string} */
+            kind: "monthly" | "midterm" | "final";
+            title: string;
+            /**
+             * Format: date
+             * @description The exam's main sitting's day (a retake's result too), or the day entered
+             */
+            date: string;
+            /**
+             * @description absent, late and annulled count 0 until a retake's paper replaces them
+             * @enum {string}
+             */
+            status: "checked" | "absent" | "late" | "annulled" | "by_hand";
+            score: number | null;
+            maximum: number | null;
+            percent: number;
+            /** @description The lowest monthly exam, left out */
+            dropped: boolean;
+        };
+        GradePart: {
+            percent: number;
+            /** @description The ratings, or the results that count */
+            count: number;
+            /** @description Its share of this grade, out of 100, with the parts not there yet left out */
+            weight: number;
+        };
+        CourseGrade: {
+            /** @description One decimal */
+            percent: number;
+            letter: string;
+            points: number;
+        };
+        StudentCourseGrade: {
+            /** @description Null while nothing counts */
+            grade: components["schemas"]["CourseGrade"] | null;
+            parts: {
+                /** @description Teacher assessment: the ratings' mean */
+                rating: components["schemas"]["GradePart"] | null;
+                monthly: components["schemas"]["GradePart"] | null;
+                midterm: components["schemas"]["GradePart"] | null;
+                final: components["schemas"]["GradePart"] | null;
+            };
+            /** @description By day */
+            results: components["schemas"]["CourseResult"][];
+        };
+        GroupGrades: {
+            group: components["schemas"]["GroupRef"];
+            /** @description Oldest first */
+            courses: components["schemas"]["Course"][];
+            course: components["schemas"]["Course"];
+            /** @description The course's, by day */
+            exams: components["schemas"]["CourseExam"][];
+            students: components["schemas"]["GroupGradeStudent"][];
+            settings: components["schemas"]["GradeSettings"];
+        };
+        /** @description The group's students now, and anyone else with something in the course */
+        GroupGradeStudent: components["schemas"]["StudentCourseGrade"] & {
+            client_id: number;
+            first_name: string;
+            last_name: string;
+            /** @description In the group now */
+            current: boolean;
+        };
+        MyGrades: {
+            /** @description The current ones first, then the newest */
+            courses: components["schemas"]["MyCourseGrade"][];
+            weights: components["schemas"]["GradeWeights"];
+        };
+        MyCourseGrade: components["schemas"]["StudentCourseGrade"] & {
+            group: components["schemas"]["GroupRef"];
+            course: components["schemas"]["Course"];
+        };
+        GradeWeights: {
+            rating: number;
+            monthly: number;
+            midterm: number;
+            final: number;
+        };
+        GradeBand: {
+            /** @description The lowest percent that gets the letter */
+            from: number;
+            letter: string;
+            points: number;
+        };
+        GradeSettings: {
+            weights: components["schemas"]["GradeWeights"];
+            /** @description With three or more monthly exams, the lowest is left out */
+            drop_lowest_monthly: boolean;
+            /** @description From the top; the last from 0 */
+            scale: components["schemas"]["GradeBand"][];
+            updated_by: string | null;
+            /** Format: date-time */
+            updated_at: string | null;
         };
         TermGradeSheet: {
             group: {
@@ -14664,6 +14876,28 @@ export interface operations {
             404: components["responses"]["Error"];
         };
     };
+    myGrades: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The courses */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MyGrades"];
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+        };
+    };
     appealExam: {
         parameters: {
             query?: never;
@@ -18714,6 +18948,89 @@ export interface operations {
             403: components["responses"]["Error"];
             404: components["responses"]["Error"];
             409: components["responses"]["Error"];
+            422: components["responses"]["Error"];
+        };
+    };
+    adminGrades: {
+        parameters: {
+            query: {
+                group_id: number;
+                course?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The course */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GroupGrades"];
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            422: components["responses"]["Error"];
+        };
+    };
+    adminGradeSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The settings */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GradeSettings"];
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+        };
+    };
+    adminSaveGradeSettings: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Any value. Proves the request comes from the admin panel's own page. */
+                "X-MakonBook-Admin": components["parameters"]["AdminCSRF"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    weights: components["schemas"]["GradeWeights"];
+                    drop_lowest_monthly: boolean;
+                    scale: components["schemas"]["GradeBand"][];
+                };
+            };
+        };
+        responses: {
+            /** @description The settings as saved */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GradeSettings"];
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
             422: components["responses"]["Error"];
         };
     };

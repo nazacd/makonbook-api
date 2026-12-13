@@ -2,13 +2,16 @@ import { GraduationCap } from 'lucide-react';
 import { useState } from 'react';
 
 import { describe } from '../api/client';
-import { useRatingGroups, useSaveTermGrades, useTermGrades, type TermGradeSheet } from '../api/hooks';
-import { Empty, ErrorNotice, Loading, Notice, OfficeSelect, PageIcon, useOfficeParam } from '../components/ui';
+import { useSaveTermGrades, useTermGrades, type TermGradeSheet } from '../api/hooks';
+import { Empty, Loading, ErrorNotice, Notice, PageIcon } from '../components/ui';
+import { GroupPicker } from '../exams/GroupPicker';
 import { dateTime, schoolToday, shortDate } from '../lib/dates';
 import { useNow } from '../lib/now';
 
-// Term grades (spec 30): the official mid-term and final results of a group,
-// entered by hand. Students and parents read them; nothing is worked out.
+// Term grades entered by hand (spec 30): the mid-term and final results of an
+// exam sat outside the platform. An exam set in the panel gives its own
+// results; both count in the course grades (spec 40). Students and parents
+// read them.
 
 type Term = 'midterm' | 'final';
 
@@ -21,13 +24,10 @@ function years(today: string): string[] {
 
 export function TermGradesPage() {
   const today = schoolToday(new Date(useNow()));
-  const [officeId, setOfficeId] = useOfficeParam();
-  const groups = useRatingGroups(officeId);
   const [groupId, setGroupId] = useState<number | undefined>(undefined);
   const [year, setYear] = useState(() => years(today)[1]!);
   const [term, setTerm] = useState<Term>('midterm');
-  const list = groups.data?.groups ?? [];
-  const chosen = list.some((g) => g.id === groupId) ? groupId : undefined;
+  const chosen = groupId;
   const sheet = useTermGrades(chosen, year, term);
 
   return (
@@ -36,20 +36,12 @@ export function TermGradesPage() {
         <div>
           <h1>
             <PageIcon icon={GraduationCap} />
-            Term grades
+            Entered by hand
           </h1>
-          <p className="muted">The official mid-term and final results. Students see theirs on their Rating page, parents in the app.</p>
+          <p className="muted">Mid-term and final results of exams sat outside the platform. An exam set here gives its own results. Both count in the grades; students see them on their Rating page, parents in the app.</p>
         </div>
         <div className="toolbar">
-          <OfficeSelect value={officeId} onChange={setOfficeId} />
-          <select className="select" value={chosen ?? ''} onChange={(e) => setGroupId(e.target.value === '' ? undefined : Number(e.target.value))} aria-label="Group">
-            <option value="">Choose a group</option>
-            {list.map((g) => (
-              <option key={g.id} value={g.id}>
-                {g.name}
-              </option>
-            ))}
-          </select>
+          <GroupPicker value={chosen} onChange={setGroupId} />
           <select className="select" value={year} onChange={(e) => setYear(e.target.value)} aria-label="Academic year">
             {years(today).map((y) => (
               <option key={y} value={y}>
@@ -67,9 +59,7 @@ export function TermGradesPage() {
         </div>
       </div>
 
-      {groups.isError ? (
-        <ErrorNotice error={groups.error} title="Couldn’t load the groups" />
-      ) : chosen === undefined ? (
+      {chosen === undefined ? (
         <Empty>Choose a group to enter its grades.</Empty>
       ) : sheet.isPending ? (
         <Loading />
@@ -156,7 +146,7 @@ function Sheet({ sheet, today }: { sheet: TermGradeSheet; today: string }) {
                     />
                   </td>
                   <td className="num">{typeof now === 'number' ? `${Math.round((now * 100) / maximum)}%` : <span className="faint">–</span>}</td>
-                  <td className="small faint">{s.updated_by ? `${s.updated_by} · ${dateTime(s.updated_at!)}${s.awarded_on ? ` · awarded ${shortDate(s.awarded_on)}` : ''}` : 'Not yet'}</td>
+                  <td className="small faint">{s.updated_by ? `${s.updated_by}, ${dateTime(s.updated_at!)}${s.awarded_on ? `, awarded ${shortDate(s.awarded_on)}` : ''}` : 'Not yet'}</td>
                 </tr>
               );
             })}

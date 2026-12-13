@@ -1667,3 +1667,47 @@ export function useSchoolStats(year: number, office: number) {
     ...untilRead,
   });
 }
+
+// ---- Course grades (spec 40) ----
+
+export type GroupGrades = Schemas["GroupGrades"];
+export type GradeStudent = Schemas["GroupGradeStudent"];
+export type GradeSettings = Schemas["GradeSettings"];
+export type GradeBand = Schemas["GradeBand"];
+export type CourseResult = Schemas["CourseResult"];
+export type Course = Schemas["Course"];
+
+/** A group's course (its number, or the current one) with each student's grade. */
+export function useGroupGrades(groupId: number | undefined, course: number | undefined) {
+  return useQuery({
+    queryKey: ["grades", groupId, course ?? 0],
+    queryFn: () =>
+      call(
+        api.GET("/v1/admin/grades", {
+          params: { query: { group_id: groupId!, course } },
+        }),
+      ),
+    enabled: groupId !== undefined,
+    placeholderData: keepPreviousData,
+  });
+}
+
+export function useGradeSettings() {
+  return useQuery({
+    queryKey: ["grades", "settings"],
+    queryFn: () => call(api.GET("/v1/admin/grades/settings")),
+  });
+}
+
+/** Changes how grades are made; every group's grades follow. */
+export function useSaveGradeSettings() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: Pick<GradeSettings, "weights" | "drop_lowest_monthly" | "scale">) =>
+      call(api.PUT("/v1/admin/grades/settings", { params: { header: CSRF }, body })),
+    onSuccess: (saved) => {
+      qc.setQueryData(["grades", "settings"], saved);
+      void qc.invalidateQueries({ queryKey: ["grades"], predicate: (q) => q.queryKey[1] !== "settings" });
+    },
+  });
+}

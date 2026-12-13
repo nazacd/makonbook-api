@@ -483,6 +483,7 @@ func (q *Queries) DeleteRating(ctx context.Context, arg DeleteRatingParams) (int
 
 const deleteTermGrade = `-- name: DeleteTermGrade :exec
 DELETE FROM term_grades WHERE student_client_id = $1 AND group_id = $2 AND academic_year = $3 AND term = $4
+    AND exam_id IS NULL
 `
 
 type DeleteTermGradeParams struct {
@@ -671,6 +672,7 @@ FROM (SELECT DISTINCT e.student_client_id FROM enrollments e
       WHERE e.group_id = $1 AND (e.begin_date IS NULL OR e.begin_date <= $2::date) AND (e.end_date IS NULL OR e.end_date >= $2::date)) m
 JOIN students st ON st.client_id = m.student_client_id AND st.deactivated_at IS NULL
 LEFT JOIN term_grades t ON t.student_client_id = st.client_id AND t.group_id = $1 AND t.academic_year = $3 AND t.term = $4
+    AND t.exam_id IS NULL
 ORDER BY st.last_name, st.first_name, st.client_id
 `
 
@@ -693,7 +695,8 @@ type GroupTermGradesRow struct {
 }
 
 // Term grades (spec 30) --------------------------------------------------------
-// A group's students now, each with the grade of that year and term if entered.
+// A group's students now, each with the grade of that year and term entered
+// by hand, if there is one (an exam's results are its own, spec 30).
 func (q *Queries) GroupTermGrades(ctx context.Context, arg GroupTermGradesParams) ([]GroupTermGradesRow, error) {
 	rows, err := q.db.Query(ctx, groupTermGrades,
 		arg.GroupID,
@@ -1446,8 +1449,9 @@ func (q *Queries) StudentMonths(ctx context.Context, student int32) ([]pgtype.Da
 }
 
 const studentTermGrades = `-- name: StudentTermGrades :many
-SELECT t.group_id, g.name AS group_name, t.academic_year, t.term, t.score, t.maximum, t.awarded_on
+SELECT t.group_id, g.name AS group_name, t.academic_year, t.term, t.score, t.maximum, t.awarded_on, e.title AS exam_title
 FROM term_grades t JOIN groups g ON g.id = t.group_id
+LEFT JOIN exams e ON e.id = t.exam_id
 WHERE t.student_client_id = $1
 ORDER BY t.awarded_on DESC, t.academic_year DESC, t.term, g.name
 `
@@ -1460,9 +1464,11 @@ type StudentTermGradesRow struct {
 	Score        float64
 	Maximum      int16
 	AwardedOn    pgtype.Date
+	ExamTitle    pgtype.Text
 }
 
-// A student's term grades, newest first.
+// A student's term grades, newest first, with the exam's title (none when
+// entered by hand).
 func (q *Queries) StudentTermGrades(ctx context.Context, student int32) ([]StudentTermGradesRow, error) {
 	rows, err := q.db.Query(ctx, studentTermGrades, student)
 	if err != nil {
@@ -1480,6 +1486,7 @@ func (q *Queries) StudentTermGrades(ctx context.Context, student int32) ([]Stude
 			&i.Score,
 			&i.Maximum,
 			&i.AwardedOn,
+			&i.ExamTitle,
 		); err != nil {
 			return nil, err
 		}
@@ -1708,7 +1715,7 @@ func (q *Queries) UpsertRating(ctx context.Context, arg UpsertRatingParams) (boo
 const upsertTermGrade = `-- name: UpsertTermGrade :exec
 INSERT INTO term_grades (student_client_id, group_id, academic_year, term, score, maximum, awarded_on, updated_by)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-ON CONFLICT (student_client_id, group_id, academic_year, term) DO UPDATE
+ON CONFLICT (student_client_id, group_id, academic_year, term) WHERE exam_id IS NULL DO UPDATE
     SET score = EXCLUDED.score, maximum = EXCLUDED.maximum, awarded_on = EXCLUDED.awarded_on, updated_by = EXCLUDED.updated_by, updated_at = now()
 `
 

@@ -327,7 +327,8 @@ WHERE o.student_client_id = @from_id::int
 -- name: MoveStudentTermGrades :exec
 UPDATE term_grades AS t SET student_client_id = @to_id::int
 WHERE t.student_client_id = @from_id::int
-  AND NOT EXISTS (SELECT 1 FROM term_grades x WHERE x.student_client_id = @to_id::int AND x.group_id = t.group_id AND x.academic_year = t.academic_year AND x.term = t.term);
+  AND NOT EXISTS (SELECT 1 FROM term_grades x WHERE x.student_client_id = @to_id::int AND x.group_id = t.group_id
+      AND x.exam_id IS NOT DISTINCT FROM t.exam_id AND (t.exam_id IS NOT NULL OR (x.academic_year = t.academic_year AND x.term = t.term)));
 
 -- The Arena (spec 32): their player (ratings, matches, settings) comes along
 -- unless the other has one; then (or when the other is a teacher) it goes,

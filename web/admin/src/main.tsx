@@ -88,6 +88,18 @@ const router = createBrowserRouter([
         }),
       },
       {
+        path: "grades",
+        lazy: async () => ({
+          Component: (await import("./exams/Grades")).GradesPage,
+        }),
+      },
+      {
+        path: "grades/rules",
+        lazy: async () => ({
+          Component: (await import("./exams/Grades")).GradeRulesPage,
+        }),
+      },
+      {
         path: "exams/to-do",
         lazy: async () => ({
           Component: (await import("./exams/ToDo")).ToDoPage,
