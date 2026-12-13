@@ -2,19 +2,23 @@ import { ChevronDown, ChevronLeft, ChevronRight, CircleCheck, History, MessageSq
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { useSearchParams } from 'react-router';
 
-import { useCheckTyped, useCorrectPaper, useKeepResult, useSavePapers, type ExamChange, type ExamKeyItem, type ExamSeatStatus, type ExamSessionDetail, type PaperInput } from '../api/hooks';
+import { useCheckTyped, useCorrectPaper, useKeepResult, useSavePapers, type ExamChange, type ExamSeatStatus, type ExamSessionDetail, type PaperInput } from '../api/hooks';
 import { ErrorNotice, Notice } from '../components/ui';
 import { clock, dateTime } from '../lib/dates';
 import { useNow } from '../lib/now';
-import { keyText, markOf, type Mark } from './grade';
+import { markOf } from './grade';
+import { Paper } from './Paper';
 import { STATUS } from './common';
 import { ago } from './ToDo';
 
 // The answer sheet (spec 35.3, D59): the examiners type a sitting's papers
-// here once it is over. A paper at a time, as they come off the pile: its
-// answers into numbered cells by module (a letter moves on by itself),
-// right and wrong shown from the key as a preview (the API grades on save),
-// then its status: checked, absent, late, or annulled with a reason.
+// here once it is over. A paper at a time, as they come off the pile, drawn
+// as the printed sheet of the variant (Paper.tsx): a bubble row per
+// question by module (a letter fills it in pen and moves on by itself), a
+// math box for a grid-in (mathAnswer.ts turns it into the plain answer the
+// API grades), right and wrong shown from the key in red pen as a preview
+// (the API grades on save), then its status: checked, absent, late, or
+// annulled with a reason, which the paper wears as a stamp.
 // Typed papers wait in this tab until saved (sessionStorage), and the
 // browser asks before the tab closes with any unsaved. Ctrl+Enter saves the
 // paper as checked and opens the next one not checked. Once published, a
@@ -27,7 +31,6 @@ type Draft = { answers: Record<string, string>; status: ExamSeatStatus; reason: 
 type Drafts = Record<number, Draft>;
 type Filter = 'all' | 'todo' | 'done';
 
-const ANSWER_MAX = 12;
 const REASON_MAX = 300;
 const RESPONSE_MAX = 1000;
 const TYPING: ExamSeatStatus[] = ['pending', 'checked', 'absent', 'late', 'annulled'];
@@ -338,9 +341,7 @@ function Editor(p: EditorProps) {
   const typing = published ? fixing != null : p.canType;
   const set = (patch: Partial<Draft>) => (published ? setFixing({ ...d, ...patch }) : p.onChange({ ...d, ...patch }));
   const marks = s.key.map((k) => markOf(k, d.answers[String(k.number)]));
-  const right = marks.filter((m) => m === 'right').length;
   const changes = s.changes.filter((c) => c.seat_id === seat.id);
-  const showGrid = answered(d.status) && s.key.length > 0;
   const missingReason = d.status === 'annulled' && !d.reason.trim();
   const fixReason = fixing ? (d.status === 'annulled' ? d.reason : fixing.reason) : '';
 
@@ -408,25 +409,31 @@ function Editor(p: EditorProps) {
         )}
       </fieldset>
 
-      {showGrid && (
-        <div>
-          <div className="sheet-score">
-            <span className="small faint">Answers</span>
-            <span>
-              <b className="tabular">{right}</b> <span className="muted">of {s.key.length} right</span>
-            </span>
-          </div>
-          <AnswerGrid keyItems={s.key} answers={d.answers} marks={marks} editable={typing} focusFirst={p.focusFirst} onAnswer={(n, v) => set({ answers: { ...d.answers, [n]: v } })} />
-          {typing && (
-            <p className="small faint sheet-hint">
-              Type a letter and it moves on; arrows and Enter move between questions, Backspace clears.{' '}
-              <span className="sheet-keys">
-                <kbd>{isMac ? '⌘' : 'Ctrl'}</kbd>+<kbd>Enter</kbd> saves the paper as checked and opens the next; <kbd>Alt</kbd>+<kbd>↑</kbd> <kbd>↓</kbd> turn the papers.{' '}
-              </span>
-              Right and wrong are a preview: the paper is graded when it’s saved.
-            </p>
-          )}
-        </div>
+      {s.key.length > 0 && (
+        <Paper
+          s={s}
+          name={fullName(seat)}
+          group={seat.group.name}
+          status={d.status}
+          reason={d.reason}
+          answers={d.answers}
+          marks={marks}
+          editable={typing}
+          focusFirst={p.focusFirst}
+          checkedBy={d.status === seat.status ? seat.checked_by : null}
+          checkedAt={d.status === seat.status ? seat.checked_at : null}
+          onAnswer={(n, v) => set({ answers: { ...d.answers, [n]: v } })}
+        />
+      )}
+      {typing && answered(d.status) && s.key.length > 0 && (
+        <p className="small faint sheet-hint">
+          Type a letter or press a bubble; a letter moves on by itself. Grid-ins write like Desmos: <b>/</b> for a fraction, <b>sqrt</b> for a root, <b>^</b> for a power. Arrows and Enter move between questions,
+          Backspace clears.{' '}
+          <span className="sheet-keys">
+            <kbd>{isMac ? '⌘' : 'Ctrl'}</kbd>+<kbd>Enter</kbd> saves the paper as checked and opens the next; <kbd>Alt</kbd>+<kbd>↑</kbd> <kbd>↓</kbd> turn the papers.{' '}
+          </span>
+          The ticks and crosses are a preview: the paper is graded when it’s saved.
+        </p>
       )}
 
       {published ? (
@@ -531,108 +538,6 @@ function AppealBox({ seat, editable }: { seat: Seat; editable: boolean }) {
           </div>
         </form>
       )}
-    </div>
-  );
-}
-
-function AnswerGrid({ keyItems, answers, marks, editable, focusFirst, onAnswer }: { keyItems: ExamKeyItem[]; answers: Record<string, string>; marks: Mark[]; editable: boolean; focusFirst: number; onAnswer: (n: string, v: string) => void }) {
-  const cells = useRef<(HTMLInputElement | null)[]>([]);
-  const go = (i: number) => {
-    const el = cells.current[Math.max(0, Math.min(keyItems.length - 1, i))];
-    el?.focus();
-    el?.select();
-  };
-  // A paper picked from the list: the cursor waits in its first empty cell.
-  useEffect(() => {
-    if (!focusFirst || !editable) return;
-    const empty = keyItems.findIndex((k) => !answers[String(k.number)]);
-    go(empty < 0 ? 0 : empty);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [focusFirst]);
-  const onKey = (e: KeyboardEvent<HTMLInputElement>, i: number, k: ExamKeyItem) => {
-    const n = String(k.number);
-    const value = answers[n] ?? '';
-    if (e.ctrlKey || e.metaKey || e.altKey) return; // the editor's shortcuts
-    if (e.key === 'ArrowRight' || (e.key === 'Enter' && !e.shiftKey)) {
-      e.preventDefault();
-      go(i + 1);
-    } else if (e.key === 'ArrowLeft' || (e.key === 'Enter' && e.shiftKey)) {
-      e.preventDefault();
-      go(i - 1);
-    } else if (k.type === 'mcq') {
-      if (/^[a-d]$/i.test(e.key)) {
-        e.preventDefault();
-        onAnswer(n, e.key.toUpperCase());
-        go(i + 1);
-      } else if (e.key === 'Backspace' || e.key === 'Delete' || e.key === ' ') {
-        e.preventDefault();
-        if (value) onAnswer(n, '');
-        else if (e.key === 'Backspace') go(i - 1);
-      } else if (e.key.length === 1) {
-        e.preventDefault(); // only A to D on a multiple-choice question
-      }
-    } else if (e.key === 'Backspace' && !value) {
-      e.preventDefault();
-      go(i - 1);
-    }
-  };
-  const modules = [...new Set(keyItems.map((k) => k.module))];
-  return (
-    <div className="cells-wrap">
-      {modules.map((m) => (
-        <div key={m} className="cells-module">
-          {modules.length > 1 && <div className="small faint cells-label">Module {m}</div>}
-          <ol className="cells">
-            {keyItems.map((k, i) => {
-              if (k.module !== m) return null;
-              const n = String(k.number);
-              const value = answers[n] ?? '';
-              const mark = marks[i];
-              return (
-                <li key={n} className={`cell ${mark ?? ''}${k.type === 'grid_in' ? ' grid-in' : ''}`}>
-                  <label htmlFor={`q-${n}`}>
-                    {n}
-                    {k.type === 'grid_in' && <span> grid-in</span>}
-                  </label>
-                  {editable ? (
-                    <input
-                      id={`q-${n}`}
-                      ref={(el) => {
-                        cells.current[i] = el;
-                      }}
-                      value={value}
-                      onKeyDown={(e) => onKey(e, i, k)}
-                      onChange={(e) => {
-                        // Phones' keyboards send no key names: take what was typed.
-                        const v = e.target.value;
-                        if (k.type === 'mcq') {
-                          const letter = v.slice(-1).toUpperCase();
-                          if (/^[A-D]$/.test(letter)) {
-                            onAnswer(n, letter);
-                            go(i + 1);
-                          } else if (!v) onAnswer(n, '');
-                        } else onAnswer(n, v.slice(0, ANSWER_MAX));
-                      }}
-                      onFocus={(e) => e.target.select()}
-                      maxLength={k.type === 'mcq' ? 2 : ANSWER_MAX}
-                      autoComplete="off"
-                      autoCorrect="off"
-                      autoCapitalize="characters"
-                      spellCheck={false}
-                      aria-label={`Question ${n}, ${mark}`}
-                    />
-                  ) : (
-                    <span className="cell-value" aria-label={`Question ${n}: ${value || 'blank'}, ${mark}`}>
-                      {value || <span className="faint">–</span>}
-                    </span>
-                  )}
-                  {mark === 'wrong' && <span className="cell-key">{keyText(k)}</span>}
-                </li>
-              );
-            })}
-          </ol>
-        </div>
-      ))}
     </div>
   );
 }
