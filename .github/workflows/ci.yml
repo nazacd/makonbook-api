@@ -80,3 +80,32 @@ jobs:
       # Its own module (see web/admin/go.mod), so the API's tests skip it.
       - run: go test .
 
+
+  # The typesetter's image as the VPS runs it (read-only, its own /tmp):
+  # it must lay out a booklet and a key with the packages it installs.
+  typesetter:
+    name: typesetter lays out a booklet
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: deploy/typesetter/Dockerfile
+          load: true
+          tags: makonbook-typesetter:ci
+          cache-from: type=gha,scope=typesetter
+      - run: |
+          docker run -d --name typesetter -p 8090:8090 --read-only --tmpfs /tmp \
+            -e HOME=/tmp -e TEXMFVAR=/tmp/texmf-var makonbook-typesetter:ci
+          for i in $(seq 30); do curl -fs http://localhost:8090/healthz && break; sleep 1; done
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - run: mkdir -p "$EXAMTESTS_OUT" && go test ./internal/examtests/ -run TestCompile -v
+        env:
+          TYPESETTER_URL: http://localhost:8090
+          EXAMTESTS_OUT: ${{ runner.temp }}/examtests
+      - if: failure()
+        run: docker logs typesetter

@@ -5416,7 +5416,7 @@ paths:
   /v1/admin/exams/options:
     get:
       summary: What an exam is made of
-      description: The admin's groups with students (with a guess of each one's subject), the teachers who may keep a room, the variants.
+      description: The admin's groups with students (with a guess of each one's subject), the teachers who may keep a room, and the library's tests a sitting can be sat on (spec 40.5).
       operationId: adminExamOptions
       tags: [admin]
       security: [{ adminCookie: [] }]
@@ -5484,9 +5484,9 @@ paths:
       description: |
         The subject's main sitting (every student of the exam's groups in the
         subject gets a seat), or a retake once the main one is there
-        (students are added by hand). The variant must be kept for exams
-        (409 `variant_not_exam`), unused by any sitting (409 `variant_used`)
-        and have the subject's questions all approved (422 `invalid_exam`).
+        (students are added by hand). It is sat on a test of the library
+        (spec 40.5, `paper_id`) of its subject (422 `invalid_exam`), approved
+        (409 `paper_not_ready`) and sat by no other sitting (409 `paper_used`).
         `minutes` defaults to 70.
       operationId: adminAddExamSession
       tags: [admin]
@@ -5525,7 +5525,7 @@ paths:
         "404": { $ref: "#/components/responses/Error" }
     put:
       summary: Change a sitting's time, room or teacher
-      description: Until it is published (409 `exam_published`). The subject, kind and variant stay.
+      description: Until it is published (409 `exam_published`). The subject, kind and test stay.
       operationId: adminUpdateExamSession
       tags: [admin]
       security: [{ adminCookie: [] }]
@@ -5848,61 +5848,345 @@ paths:
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
         "422": { $ref: "#/components/responses/Error" }
-  /v1/admin/exam-variants:
+  /v1/admin/exam-tests:
     get:
-      summary: Tests kept for exams
-      operationId: adminExamVariants
+      summary: The examiners' test library
+      description: |
+        Spec 40.5. The exams right only (examiners, the CEO, the IT
+        moderator): nobody else reads a test. Newest first.
+      operationId: adminExamTests
       tags: [admin]
       security: [{ adminCookie: [] }]
       responses:
         "200":
-          description: The variants
+          description: The tests
           content:
             application/json:
               schema:
                 type: object
-                required: [variants]
+                required: [tests, can_import]
                 properties:
-                  variants: { type: array, items: { $ref: "#/components/schemas/ExamVariant" } }
+                  tests: { type: array, items: { $ref: "#/components/schemas/ExamTestSummary" } }
+                  can_import: { type: boolean, description: "The server has Claude, the bucket and the typesetter" }
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
-  /v1/admin/exam-variants/{code}:
-    put:
-      summary: Keep a test for exams, or give it back to practice
+    post:
+      summary: Import a PDF
       description: |
-        Editors. A variant is never published and its questions leave the
-        bank, draws and the Arena for good. Only a new test can become one:
-        never published, and no question shared with a practice test (409
-        `variant_not_new`); a variant a sitting used stays one (409 `variant_used`).
-      operationId: adminSetExamVariant
+        The body is the PDF (at most 40 MB and 160 pages; 413 when larger).
+        The test is made `importing` and the worker has Claude read it: the
+        modules and their pages, each module's questions, the answer key if
+        the PDF has one, each figure cut out and redrawn (the redraw is used
+        only when Claude finds it shows the same as the cut), every question
+        solved twice on its own, then the booklet and the key laid out. It is
+        then in `review`, flagged questions first. 409 `import_off` when the
+        server has no Claude key, bucket or typesetter.
+      operationId: adminImportExamTest
       tags: [admin]
       security: [{ adminCookie: [] }]
       parameters:
         - $ref: "#/components/parameters/AdminCSRF"
-        - { name: code, in: path, required: true, schema: { type: string } }
+        - { name: subject, in: query, required: true, schema: { type: string, enum: [english, math] } }
+        - { name: title, in: query, schema: { type: string, maxLength: 120 }, description: "Default: the file's name" }
+        - { name: level, in: query, schema: { type: string, maxLength: 40 } }
+        - { name: kinds, in: query, schema: { type: string }, description: "Comma-separated: monthly, midterm, final" }
+        - { name: name, in: query, schema: { type: string }, description: The file's name }
+      requestBody:
+        required: true
+        content: { application/pdf: { schema: { type: string, format: binary } } }
+      responses:
+        "201":
+          description: The test, importing
+          content: { application/json: { schema: { $ref: "#/components/schemas/ExamTest" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "413": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /v1/admin/exam-tests/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      summary: A test with its questions
+      operationId: adminExamTest
+      tags: [admin]
+      security: [{ adminCookie: [] }]
+      responses:
+        "200":
+          description: The test
+          content: { application/json: { schema: { $ref: "#/components/schemas/ExamTest" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+    put:
+      summary: Change a test's details
+      description: |
+        Code, title, subject (only while it has no questions), level, the
+        kinds of exam it suits, its modules and a note. The PDFs are remade;
+        a ready test stays approved. 409 `test_used` once a sitting has it,
+        `test_busy` while Claude reads it.
+      operationId: adminSaveExamTest
+      tags: [admin]
+      security: [{ adminCookie: [] }]
+      parameters:
+        - $ref: "#/components/parameters/AdminCSRF"
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/ExamTestMetaInput" } } }
+      responses:
+        "200":
+          description: The test
+          content: { application/json: { schema: { $ref: "#/components/schemas/ExamTest" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+    delete:
+      summary: Delete a test no sitting has, with its files
+      operationId: adminDeleteExamTest
+      tags: [admin]
+      security: [{ adminCookie: [] }]
+      parameters:
+        - $ref: "#/components/parameters/AdminCSRF"
+      responses:
+        "204": { description: Deleted }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+  /v1/admin/exam-tests/{id}/retry:
+    post:
+      summary: Retry a failed import
+      description: From the step it stopped at.
+      operationId: adminRetryExamTest
+      tags: [admin]
+      security: [{ adminCookie: [] }]
+      parameters:
+        - $ref: "#/components/parameters/AdminCSRF"
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200":
+          description: The test
+          content: { application/json: { schema: { $ref: "#/components/schemas/ExamTest" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+  /v1/admin/exam-tests/{id}/build:
+    post:
+      summary: Make the PDFs now
+      description: The worker also remakes them 20 seconds after the last change.
+      operationId: adminBuildExamTest
+      tags: [admin]
+      security: [{ adminCookie: [] }]
+      parameters:
+        - $ref: "#/components/parameters/AdminCSRF"
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200":
+          description: The test
+          content: { application/json: { schema: { $ref: "#/components/schemas/ExamTest" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+  /v1/admin/exam-tests/{id}/approve:
+    post:
+      summary: Approve a test in review
+      description: Every question answered, every flagged one checked, and the PDFs made from the questions as they are (409 `test_incomplete`, the message says what is missing). Then sittings can use it.
+      operationId: adminApproveExamTest
+      tags: [admin]
+      security: [{ adminCookie: [] }]
+      parameters:
+        - $ref: "#/components/parameters/AdminCSRF"
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200":
+          description: The test
+          content: { application/json: { schema: { $ref: "#/components/schemas/ExamTest" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+  /v1/admin/exam-tests/{id}/reopen:
+    post:
+      summary: Take the approval back
+      description: A ready test no sitting has goes back to review.
+      operationId: adminReopenExamTest
+      tags: [admin]
+      security: [{ adminCookie: [] }]
+      parameters:
+        - $ref: "#/components/parameters/AdminCSRF"
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200":
+          description: The test
+          content: { application/json: { schema: { $ref: "#/components/schemas/ExamTest" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+  /v1/admin/exam-tests/{id}/files/{kind}:
+    get:
+      summary: One of a test's PDFs
+      description: The original upload, the booklet (with its answer sheet at the end) or the key (with the solutions). `download=1` for an attachment.
+      operationId: adminExamTestFile
+      tags: [admin]
+      security: [{ adminCookie: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: kind, in: path, required: true, schema: { type: string, enum: [original, booklet, key] } }
+        - { name: download, in: query, schema: { type: string } }
+      responses:
+        "200":
+          description: The PDF
+          content: { application/pdf: { schema: { type: string, format: binary } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+  /v1/admin/exam-tests/{id}/questions:
+    post:
+      summary: Add a question
+      description: At `number` (the ones from there move up); 0 or past the end adds it last. A ready test goes back to review.
+      operationId: adminAddExamTestQuestion
+      tags: [admin]
+      security: [{ adminCookie: [] }]
+      parameters:
+        - $ref: "#/components/parameters/AdminCSRF"
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: "#/components/schemas/ExamTestQuestionInput"
+                - type: object
+                  properties:
+                    number: { type: integer, minimum: 0 }
+      responses:
+        "201":
+          description: The test
+          content: { application/json: { schema: { $ref: "#/components/schemas/ExamTest" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /v1/admin/exam-tests/{id}/questions/{n}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      - { name: n, in: path, required: true, schema: { type: integer, minimum: 1 } }
+    put:
+      summary: Change a question
+      description: The examiner has checked it. A ready test goes back to review; the PDFs are remade.
+      operationId: adminSaveExamTestQuestion
+      tags: [admin]
+      security: [{ adminCookie: [] }]
+      parameters:
+        - $ref: "#/components/parameters/AdminCSRF"
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/ExamTestQuestionInput" } } }
+      responses:
+        "200":
+          description: The test
+          content: { application/json: { schema: { $ref: "#/components/schemas/ExamTest" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+    delete:
+      summary: Take a question out
+      description: The later ones move down. A ready test goes back to review.
+      operationId: adminDeleteExamTestQuestion
+      tags: [admin]
+      security: [{ adminCookie: [] }]
+      parameters:
+        - $ref: "#/components/parameters/AdminCSRF"
+      responses:
+        "200":
+          description: The test
+          content: { application/json: { schema: { $ref: "#/components/schemas/ExamTest" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+  /v1/admin/exam-tests/{id}/questions/{n}/checked:
+    put:
+      summary: Mark a question checked, or not
+      operationId: adminCheckExamTestQuestion
+      tags: [admin]
+      security: [{ adminCookie: [] }]
+      parameters:
+        - $ref: "#/components/parameters/AdminCSRF"
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: n, in: path, required: true, schema: { type: integer, minimum: 1 } }
       requestBody:
         required: true
         content:
           application/json:
             schema:
               type: object
-              required: [exam]
+              required: [checked]
               properties:
-                exam: { type: boolean }
+                checked: { type: boolean }
       responses:
         "200":
-          description: The variants as they are now
-          content:
-            application/json:
-              schema:
-                type: object
-                required: [variants]
-                properties:
-                  variants: { type: array, items: { $ref: "#/components/schemas/ExamVariant" } }
+          description: The test
+          content: { application/json: { schema: { $ref: "#/components/schemas/ExamTest" } } }
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
         "409": { $ref: "#/components/responses/Error" }
+  /v1/admin/exam-tests/{id}/questions/{n}/figures/{name}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      - { name: n, in: path, required: true, schema: { type: integer, minimum: 1 } }
+      - { name: name, in: path, required: true, schema: { type: string } }
+    get:
+      summary: A question's figure
+      description: As shown, or `v=cut` (cut from the original) or `v=redrawn` (Claude's SVG).
+      operationId: adminExamTestFigure
+      tags: [admin]
+      security: [{ adminCookie: [] }]
+      parameters:
+        - { name: v, in: query, schema: { type: string, enum: [cut, redrawn] } }
+      responses:
+        "200":
+          description: The picture
+          content:
+            image/png: { schema: { type: string, format: binary } }
+            image/svg+xml: { schema: { type: string, format: binary } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+    put:
+      summary: Put an examiner's picture in place of a figure
+      description: The body is a PNG, a JPEG or an SVG (cleaned of anything but drawing), at most 5 MB.
+      operationId: adminReplaceExamTestFigure
+      tags: [admin]
+      security: [{ adminCookie: [] }]
+      parameters:
+        - $ref: "#/components/parameters/AdminCSRF"
+      requestBody:
+        required: true
+        content:
+          image/png: { schema: { type: string, format: binary } }
+          image/jpeg: { schema: { type: string, format: binary } }
+          image/svg+xml: { schema: { type: string, format: binary } }
+      responses:
+        "200":
+          description: The test
+          content: { application/json: { schema: { $ref: "#/components/schemas/ExamTest" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "413": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
   /v1/admin/support/teachers:
     get:
       summary: The support teachers of the admin's branches
@@ -7020,7 +7304,7 @@ paths:
 
   /v1/admin/practice/taxonomy:
     get:
-      summary: The digital SAT's domains and skills, per subject (the practice right)
+      summary: The digital SAT's domains and skills, per subject (the practice or exams right)
       operationId: adminPracticeTaxonomy
       tags: [admin]
       security: [{ adminCookie: [] }]
@@ -8642,7 +8926,7 @@ components:
 
     PracticeTestSummary:
       type: object
-      required: [code, title, questions, approved, red, yellow, shared, open, exam, published]
+      required: [code, title, questions, approved, red, yellow, shared, open, published]
       properties:
         code: { type: string, description: "The bank's test id, e.g. DAY12" }
         title: { type: string }
@@ -8651,8 +8935,7 @@ components:
         red: { type: integer, description: Red questions not yet approved }
         yellow: { type: integer, description: Yellow questions not yet approved }
         shared: { type: integer, description: Questions other tests use too }
-        open: { type: boolean, description: "Every question approved and not an exam variant: students can take it" }
-        exam: { type: boolean, description: "Kept for exams (spec 35): never published, its questions out of the bank" }
+        open: { type: boolean, description: "Every question approved: students can take it" }
         published: { type: integer, description: "The latest published version; 0 while never published" }
 
     ExamSeatStatus:
@@ -8709,13 +8992,16 @@ components:
 
     ExamSession:
       type: object
-      required: [id, exam_id, subject, retake, test_code, starts_at, ends_at, minutes, room, teacher, publish_at, published_at, published_by, counts, ready, waiting]
+      required: [id, exam_id, subject, retake, paper_id, test_code, test_title, booklet, starts_at, ends_at, minutes, room, teacher, publish_at, published_at, published_by, counts, ready, waiting]
       properties:
         id: { type: string, format: uuid }
         exam_id: { type: string, format: uuid }
         subject: { type: string, enum: [english, math] }
         retake: { type: boolean }
-        test_code: { type: string, description: The variant }
+        paper_id: { type: string, format: uuid, description: "The library's test it is sat on (spec 40.5)" }
+        test_code: { type: string }
+        test_title: { type: string }
+        booklet: { type: boolean, description: "Its booklet PDF is made: GET /v1/admin/exam-tests/{paper_id}/files/booklet" }
         starts_at: { type: string, format: date-time }
         ends_at: { type: string, format: date-time }
         minutes: { type: integer }
@@ -8767,7 +9053,7 @@ components:
       properties:
         subject: { type: string, enum: [english, math], description: Ignored on a change }
         retake: { type: boolean, description: Ignored on a change }
-        test_code: { type: string, description: "The variant; ignored on a change" }
+        paper_id: { type: string, format: uuid, description: "A ready library test no sitting has; ignored on a change" }
         starts_at: { type: string, format: date-time }
         minutes: { type: integer, minimum: 10, maximum: 300 }
         room: { type: string, maxLength: 80 }
@@ -8867,26 +9153,195 @@ components:
             changes: { type: array, items: { $ref: "#/components/schemas/ExamChange" }, description: "The journal, newest first" }
             candidates: { type: array, items: { $ref: "#/components/schemas/ExamCandidate" }, description: "A retake: who may be added, absent and late first" }
 
-    ExamVariantSubject:
+    ExamPaper:
       type: object
-      required: [questions, approved]
+      required: [id, code, title, subject, level, kinds, questions, booklet]
+      description: A ready library test no sitting has
       properties:
-        questions: { type: integer }
-        approved: { type: integer }
-
-    ExamVariant:
-      type: object
-      required: [code, title, english, math, used_by]
-      properties:
+        id: { type: string, format: uuid }
         code: { type: string }
         title: { type: string }
-        english: { $ref: "#/components/schemas/ExamVariantSubject" }
-        math: { $ref: "#/components/schemas/ExamVariantSubject" }
-        used_by: { type: [string, "null"], description: "The exam whose sitting used it" }
+        subject: { type: string, enum: [english, math] }
+        level: { type: string }
+        kinds: { type: array, items: { type: string, enum: [monthly, midterm, final] } }
+        questions: { type: integer }
+        booklet: { type: boolean }
+
+    ExamTestModule:
+      type: object
+      required: [title, minutes, directions]
+      properties:
+        title: { type: string, maxLength: 80 }
+        minutes: { type: integer, minimum: 0, maximum: 300 }
+        directions: { type: string, maxLength: 4000 }
+
+    ExamTestFigure:
+      type: object
+      required: [name, alt, key, kind]
+      description: "A picture in a question, named in its text as ![alt](fig:name) (r2:key for an old variant's bank figure)"
+      properties:
+        name: { type: string }
+        alt: { type: string }
+        key: { type: string, description: The file shown }
+        kind: { type: string, enum: [svg, png, jpg, gif, webp] }
+        bank: { type: boolean, description: "In SAT MAKON's bucket (an old variant's)" }
+        cut: { type: string, description: The cut from the original page }
+        redrawn: { type: string, description: "Claude's SVG" }
+        match: { type: boolean, description: Whether the redraw shows the same as the cut }
+        note: { type: string, description: What the comparison found }
+        page: { type: integer, description: Its page in the original }
+
+    ExamTestSolve:
+      type: object
+      required: [answer, solution, model]
+      properties:
+        answer: { type: string }
+        solution: { type: string }
+        domain: { type: string }
+        skill: { type: string }
+        difficulty: { type: string }
+        model: { type: string }
+        error: { type: string, description: Why this solution failed }
+
+    ExamTestQuestion:
+      type: object
+      required: [number, module, type, passage, stem, choices, figures, correct, accepted, explanation, domain, skill, difficulty, source_key, solves, flags, checked_by, checked_at, page]
+      properties:
+        number: { type: integer, description: As the examiners type it (module 1 first) }
+        module: { type: integer }
+        type: { type: string, enum: [mcq, grid_in] }
+        passage: { type: [string, "null"] }
+        stem: { type: string }
+        choices: { type: [object, "null"], additionalProperties: { type: string }, description: "A to D" }
+        figures: { type: array, items: { $ref: "#/components/schemas/ExamTestFigure" } }
+        correct: { type: [string, "null"], description: "The right choice (mcq)" }
+        accepted: { type: [array, "null"], items: { type: string }, description: "The accepted written answers (grid_in)" }
+        explanation: { type: string }
+        domain: { type: string }
+        skill: { type: string }
+        difficulty: { type: [string, "null"], enum: [easy, medium, hard, null] }
+        source_key: { type: [string, "null"], description: "What the original's key says" }
+        solves: { type: array, items: { $ref: "#/components/schemas/ExamTestSolve" }, description: "An import's two solutions" }
+        flags:
+          type: array
+          items: { type: string, enum: [solvers_disagree, key_differs, not_solved, figure_cut, unclear] }
+        checked_by: { type: [string, "null"] }
+        checked_at: { type: [string, "null"], format: date-time }
+        page: { type: [integer, "null"], description: Where it starts in the original }
+
+    ExamTestJob:
+      type: object
+      required: [kind, step, done, total, open, error, created_at, finished_at]
+      properties:
+        kind: { type: string, enum: [import, build] }
+        step: { type: string, enum: [queued, outline, read, key, figures, redraw, solve, check, build, done] }
+        done: { type: integer }
+        total: { type: integer }
+        open: { type: boolean, description: Still running or waiting }
+        error: { type: [string, "null"] }
+        created_at: { type: string, format: date-time }
+        finished_at: { type: [string, "null"], format: date-time }
+
+    ExamTestSummary:
+      type: object
+      required: [id, code, title, subject, level, kinds, source, state, used_by, counts, files, job, created_by, created_at, approved_by, approved_at]
+      properties:
+        id: { type: string, format: uuid }
+        code: { type: string }
+        title: { type: string }
+        subject: { type: string, enum: [english, math] }
+        level: { type: string }
+        kinds: { type: array, items: { type: string, enum: [monthly, midterm, final] } }
+        source: { type: string, enum: [import, variant], description: "An imported PDF, or an old exam variant (35.1)" }
+        state: { type: string, enum: [importing, failed, review, ready] }
+        used_by:
+          description: The sitting it is sat in; a used test never changes
+          oneOf:
+            - type: object
+              required: [session_id, exam]
+              properties:
+                session_id: { type: string, format: uuid }
+                exam: { type: string }
+            - { type: "null" }
+        counts:
+          type: object
+          required: [questions, checked, flagged]
+          properties:
+            questions: { type: integer }
+            checked: { type: integer }
+            flagged: { type: integer, description: Flagged and not checked yet }
+        files:
+          type: object
+          required: [original, original_name, original_pages, booklet, key, stale, built_at, build_error, revision]
+          properties:
+            original: { type: boolean }
+            original_name: { type: [string, "null"] }
+            original_pages: { type: [integer, "null"] }
+            booklet: { type: boolean }
+            key: { type: boolean }
+            stale: { type: boolean, description: The PDFs are older than the questions }
+            built_at: { type: [string, "null"], format: date-time }
+            build_error: { type: [string, "null"] }
+            revision: { type: integer }
+        job:
+          description: The work under way, or the last that failed
+          oneOf: [{ $ref: "#/components/schemas/ExamTestJob" }, { type: "null" }]
+        created_by: { type: string }
+        created_at: { type: string, format: date-time }
+        approved_by: { type: [string, "null"] }
+        approved_at: { type: [string, "null"], format: date-time }
+
+    ExamTest:
+      allOf:
+        - $ref: "#/components/schemas/ExamTestSummary"
+        - type: object
+          required: [modules, note, questions]
+          properties:
+            modules: { type: array, items: { $ref: "#/components/schemas/ExamTestModule" } }
+            note: { type: string }
+            questions: { type: array, items: { $ref: "#/components/schemas/ExamTestQuestion" } }
+
+    ExamTestMetaInput:
+      type: object
+      required: [code, title, subject]
+      properties:
+        code: { type: string, pattern: "^[A-Za-z0-9][A-Za-z0-9_-]{0,23}$" }
+        title: { type: string, maxLength: 120 }
+        subject: { type: string, enum: [english, math] }
+        level: { type: string, maxLength: 40 }
+        kinds: { type: array, items: { type: string, enum: [monthly, midterm, final] } }
+        modules: { type: array, maxItems: 9, items: { $ref: "#/components/schemas/ExamTestModule" } }
+        note: { type: string, maxLength: 2000 }
+
+    ExamTestQuestionInput:
+      type: object
+      required: [module, type, stem]
+      properties:
+        module: { type: integer, minimum: 1 }
+        type: { type: string, enum: [mcq, grid_in] }
+        passage: { type: [string, "null"] }
+        stem: { type: string }
+        choices: { type: object, additionalProperties: { type: string }, description: "A to D, at least two (mcq)" }
+        correct: { type: [string, "null"] }
+        accepted: { type: array, items: { type: string, maxLength: 12 }, maxItems: 10 }
+        explanation: { type: string }
+        domain: { type: string }
+        skill: { type: string }
+        difficulty: { type: [string, "null"], enum: [easy, medium, hard, null] }
+        figures:
+          type: array
+          description: The question's figures as kept (the others stay as they are)
+          items:
+            type: object
+            required: [name]
+            properties:
+              name: { type: string }
+              alt: { type: string }
+              use: { type: string, enum: [redrawn, cut, ""] }
 
     ExamOptions:
       type: object
-      required: [groups, teachers, variants]
+      required: [groups, teachers, papers]
       properties:
         groups:
           type: array
@@ -8901,7 +9356,7 @@ components:
               students: { type: integer }
               subject: { type: [string, "null"], enum: [english, math, null], description: "From the discipline; null when it doesn't say" }
         teachers: { type: array, items: { $ref: "#/components/schemas/ExamPerson" } }
-        variants: { type: array, items: { $ref: "#/components/schemas/ExamVariant" } }
+        papers: { type: array, items: { $ref: "#/components/schemas/ExamPaper" } }
 
     ExamAppeal:
       type: object

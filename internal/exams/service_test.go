@@ -10,7 +10,15 @@ import (
 
 	"github.com/nazacd/makonbook-api/internal/platform/scope"
 	"github.com/nazacd/makonbook-api/internal/platform/testdb"
-	"github.com/nazacd/makonbook-api/internal/practice"
+)
+
+// The library tests the sittings are sat on (spec 40.5).
+const (
+	ex1 = "e0000000-0000-4000-8000-000000000001" // ready, 3 questions
+	ex2 = "e0000000-0000-4000-8000-000000000002" // ready, 1 question
+	ex3 = "e0000000-0000-4000-8000-000000000003" // in review
+	ex4 = "e0000000-0000-4000-8000-000000000004" // English
+	ex5 = "e0000000-0000-4000-8000-000000000005" // no questions
 )
 
 const fixtures = `
@@ -24,23 +32,19 @@ INSERT INTO schedule_items (id, group_id, begin_time, end_time, weekdays, classr
 INSERT INTO students (client_id, hh_student_id, first_name, last_name, phone_raw, office_ids) VALUES
   (11, 1, 'Ali', 'Valiyev', '', '{1}'), (12, 2, 'Bek', 'Aliyev', '', '{1}'), (13, 3, 'Dana', 'Usmonova', '', '{1}');
 INSERT INTO enrollments (group_id, student_client_id, weekdays) VALUES (7, 11, 5), (7, 12, 5), (7, 13, 5), (8, 11, 2);
-INSERT INTO questions (id, subject, type, content_hash, stem, choices, correct, accepted, explanation, domain, skill, status, approved_at) VALUES
-  ('00000000-0000-4000-8000-000000000001', 'math', 'mcq', 'h1', 'One?', '{"A":"1","B":"2","C":"3","D":"4"}', 'B', NULL, 'e', 'Algebra', 'Linear equations in one variable', 'approved', now()),
-  ('00000000-0000-4000-8000-000000000002', 'math', 'mcq', 'h2', 'Two?', '{"A":"1","B":"2","C":"3","D":"4"}', 'C', NULL, 'e', 'Algebra', 'Linear equations in one variable', 'approved', now()),
-  ('00000000-0000-4000-8000-000000000003', 'math', 'grid_in', 'h3', 'Three?', NULL, NULL, '{"1/2"}', 'e', 'Algebra', 'Linear equations in one variable', 'approved', now()),
-  ('00000000-0000-4000-8000-000000000004', 'math', 'mcq', 'h4', 'Four?', '{"A":"1","B":"2","C":"3","D":"4"}', 'A', NULL, 'e', 'Algebra', 'Linear equations in one variable', 'approved', now()),
-  ('00000000-0000-4000-8000-000000000005', 'math', 'mcq', 'h5', 'Five?', '{"A":"1","B":"2","C":"3","D":"4"}', 'D', NULL, 'e', 'Algebra', 'Linear equations in one variable', 'approved', now());
-INSERT INTO practice_tests (id, code, title) VALUES
-  ('10000000-0000-4000-8000-000000000001', 'EX1', 'Exam one'), ('10000000-0000-4000-8000-000000000002', 'EX2', 'Exam two'),
-  ('10000000-0000-4000-8000-000000000003', 'DAY1', 'Day one'), ('10000000-0000-4000-8000-000000000004', 'EX3', 'Shares');
-INSERT INTO practice_test_questions (test_id, subject, module, position, question_id) VALUES
-  ('10000000-0000-4000-8000-000000000001', 'math', 1, 1, '00000000-0000-4000-8000-000000000001'),
-  ('10000000-0000-4000-8000-000000000001', 'math', 1, 2, '00000000-0000-4000-8000-000000000002'),
-  ('10000000-0000-4000-8000-000000000001', 'math', 2, 1, '00000000-0000-4000-8000-000000000003'),
-  ('10000000-0000-4000-8000-000000000002', 'math', 1, 1, '00000000-0000-4000-8000-000000000004'),
-  ('10000000-0000-4000-8000-000000000003', 'math', 1, 1, '00000000-0000-4000-8000-000000000005'),
-  ('10000000-0000-4000-8000-000000000004', 'math', 1, 1, '00000000-0000-4000-8000-000000000005');
-INSERT INTO practice_test_versions (test_id, version, content_hash, package, bytes) VALUES ('10000000-0000-4000-8000-000000000003', 1, 'x', '{}', 1);
+INSERT INTO exam_tests (id, code, title, subject, source, state, created_by, approved_by, approved_at) VALUES
+  ('e0000000-0000-4000-8000-000000000001', 'EX1-M', 'Exam one, Math', 'math', 'import', 'ready', 'Nodira', 'Nodira', now()),
+  ('e0000000-0000-4000-8000-000000000002', 'EX2-M', 'Exam two, Math', 'math', 'import', 'ready', 'Nodira', 'Nodira', now()),
+  ('e0000000-0000-4000-8000-000000000003', 'EX3-M', 'Exam three, Math', 'math', 'import', 'review', 'Nodira', NULL, NULL),
+  ('e0000000-0000-4000-8000-000000000004', 'EX4-RW', 'Exam four, Reading and Writing', 'english', 'import', 'ready', 'Nodira', 'Nodira', now()),
+  ('e0000000-0000-4000-8000-000000000005', 'EX5-M', 'Empty', 'math', 'import', 'ready', 'Nodira', 'Nodira', now());
+INSERT INTO exam_test_questions (test_id, number, module, type, stem, choices, correct, accepted) VALUES
+  ('e0000000-0000-4000-8000-000000000001', 1, 1, 'mcq', 'One?', '{"A":"1","B":"2","C":"3","D":"4"}', 'B', NULL),
+  ('e0000000-0000-4000-8000-000000000001', 2, 1, 'mcq', 'Two?', '{"A":"1","B":"2","C":"3","D":"4"}', 'C', NULL),
+  ('e0000000-0000-4000-8000-000000000001', 3, 2, 'grid_in', 'Three?', NULL, NULL, '{"1/2"}'),
+  ('e0000000-0000-4000-8000-000000000002', 1, 1, 'mcq', 'Four?', '{"A":"1","B":"2","C":"3","D":"4"}', 'A', NULL),
+  ('e0000000-0000-4000-8000-000000000003', 1, 1, 'mcq', 'Five?', '{"A":"1","B":"2","C":"3","D":"4"}', 'D', NULL),
+  ('e0000000-0000-4000-8000-000000000004', 1, 1, 'mcq', 'Six?', '{"A":"1","B":"2","C":"3","D":"4"}', 'D', NULL);
 `
 
 func setup(t *testing.T) (*Service, *pgxpool.Pool) {
@@ -49,7 +53,7 @@ func setup(t *testing.T) (*Service, *pgxpool.Pool) {
 	if _, err := pool.Exec(t.Context(), fixtures); err != nil {
 		t.Fatal(err)
 	}
-	return NewService(pool, practice.NewService(pool, nil).BankQuestions, time.UTC, nil), pool
+	return NewService(pool, time.UTC, nil), pool
 }
 
 func stateCode(err error) string {
@@ -80,20 +84,6 @@ func TestExamFlow(t *testing.T) {
 	all := scope.Offices{All: true}
 	mine := scope.Offices{IDs: []int32{1}}
 	other := scope.Offices{IDs: []int32{2}}
-
-	// Variants: a published test and one sharing a practice test's question can't be one.
-	if err := svc.SetVariant(ctx, "DAY1", true); stateCode(err) != CodeVariantFresh {
-		t.Fatalf("published test: %v", err)
-	}
-	if err := svc.SetVariant(ctx, "EX3", true); stateCode(err) != CodeVariantFresh {
-		t.Fatalf("shared question: %v", err)
-	}
-	if err := svc.SetVariant(ctx, "EX1", true); err != nil {
-		t.Fatal(err)
-	}
-	if n := count(t, pool, `SELECT count(*) FROM held_questions WHERE question_id::text LIKE '00000000-0000-4000-8000-00000000000%'`); n != 3 {
-		t.Fatalf("held questions: %d", n)
-	}
 
 	// An exam for two groups of branch 1.
 	in := ExamInput{Kind: "midterm", AcademicYear: "2026/2027"}
@@ -142,14 +132,23 @@ func TestExamFlow(t *testing.T) {
 	// The main Math sitting, two hours ago, kept by teacher 5.
 	keeper := int32(5)
 	start := time.Now().Add(-2 * time.Hour)
-	if _, err := svc.AddSession(ctx, mine, "Aziza", exam.ID, SessionInput{Subject: "math", TestCode: "EX2", StartsAt: start, Minutes: 70}); stateCode(err) != CodeVariantNoExam {
-		t.Fatalf("not a variant: %v", err)
+	for _, c := range []struct {
+		paper, code string
+		input       bool
+	}{{"", "", true}, {"e0000000-0000-4000-8000-0000000000ff", "", true}, {ex4, "", true}, {ex5, "", true}, {ex3, CodePaperNotReady, false}} {
+		_, err := svc.AddSession(ctx, mine, "Aziza", exam.ID, SessionInput{Subject: "math", PaperID: c.paper, StartsAt: start, Minutes: 70})
+		if isInput(err) != c.input || stateCode(err) != c.code {
+			t.Fatalf("paper %q: %v", c.paper, err)
+		}
 	}
-	main, err := svc.AddSession(ctx, mine, "Aziza", exam.ID, SessionInput{Subject: "math", TestCode: "EX1", StartsAt: start, Minutes: 70, Room: "Room 4", TeacherID: &keeper})
+	if opts, err := svc.Options(ctx, mine); err != nil || len(opts.Papers) != 3 {
+		t.Fatalf("free papers: %v %+v", err, opts.Papers)
+	}
+	main, err := svc.AddSession(ctx, mine, "Aziza", exam.ID, SessionInput{Subject: "math", PaperID: ex1, StartsAt: start, Minutes: 70, Room: "Room 4", TeacherID: &keeper})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(main.Seats) != 3 || main.Questions != 3 || main.Ready || main.Waiting != "3 students are not checked yet." {
+	if len(main.Seats) != 3 || main.Questions != 3 || main.Ready || main.Waiting != "3 students are not checked yet." || main.TestCode != "EX1-M" || main.Booklet {
 		t.Fatalf("main sitting: %d seats, %d questions, %v %q", len(main.Seats), main.Questions, main.Ready, main.Waiting)
 	}
 	seat := map[int32]int64{}
@@ -287,17 +286,14 @@ func TestExamFlow(t *testing.T) {
 		t.Fatalf("answering twice: %v", err)
 	}
 
-	// The main sitting stays; a retake needs a new variant; Bek (absent) comes first.
+	// The main sitting stays; a retake needs another test; Bek (absent) comes first.
 	if err := svc.DeleteSession(ctx, mine, main.ID); stateCode(err) != CodeTouched {
 		t.Fatalf("delete a typed sitting: %v", err)
 	}
-	if _, err := svc.AddSession(ctx, mine, "Aziza", exam.ID, SessionInput{Subject: "math", Retake: true, TestCode: "EX1", StartsAt: time.Now().Add(10 * time.Hour)}); stateCode(err) != CodeVariantUsed {
-		t.Fatalf("a used variant: %v", err)
+	if _, err := svc.AddSession(ctx, mine, "Aziza", exam.ID, SessionInput{Subject: "math", Retake: true, PaperID: ex1, StartsAt: time.Now().Add(10 * time.Hour)}); stateCode(err) != CodePaperUsed {
+		t.Fatalf("a used test: %v", err)
 	}
-	if err := svc.SetVariant(ctx, "EX2", true); err != nil {
-		t.Fatal(err)
-	}
-	retake, err := svc.AddSession(ctx, mine, "Aziza", exam.ID, SessionInput{Subject: "math", Retake: true, TestCode: "EX2", StartsAt: time.Now().Add(10 * time.Hour)})
+	retake, err := svc.AddSession(ctx, mine, "Aziza", exam.ID, SessionInput{Subject: "math", Retake: true, PaperID: ex2, StartsAt: time.Now().Add(10 * time.Hour)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -306,9 +302,6 @@ func TestExamFlow(t *testing.T) {
 	}
 	if retake, err = svc.AddSeats(ctx, mine, retake.ID, []int32{12}); err != nil || len(retake.Seats) != 1 {
 		t.Fatalf("add Bek: %v", err)
-	}
-	if err := svc.SetVariant(ctx, "EX2", false); stateCode(err) != CodeVariantUsed {
-		t.Fatalf("give a used variant back: %v", err)
 	}
 
 	// Bek is reminded once, ten hours before.
@@ -366,9 +359,6 @@ func TestSheetBeforeTheEnd(t *testing.T) {
 	svc, _ := setup(t)
 	ctx := t.Context()
 	all := scope.Offices{All: true}
-	if err := svc.SetVariant(ctx, "EX1", true); err != nil {
-		t.Fatal(err)
-	}
 	in := ExamInput{Kind: "final", AcademicYear: "2026/2027", Title: "Final"}
 	in.Groups = append(in.Groups, struct {
 		GroupID int32  `json:"group_id"`
@@ -378,7 +368,7 @@ func TestSheetBeforeTheEnd(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s, err := svc.AddSession(ctx, all, "Super", exam.ID, SessionInput{Subject: "math", TestCode: "EX1", StartsAt: time.Now().Add(time.Hour), Minutes: 60})
+	s, err := svc.AddSession(ctx, all, "Super", exam.ID, SessionInput{Subject: "math", PaperID: ex1, StartsAt: time.Now().Add(time.Hour), Minutes: 60})
 	if err != nil {
 		t.Fatal(err)
 	}

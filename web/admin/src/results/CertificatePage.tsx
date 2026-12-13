@@ -13,7 +13,7 @@ import { SubjectTag } from './TeacherPage';
 // student HolliHop has for it, the teachers credited, and its status. A
 // person's choice stays when the results are matched again.
 
-const PdfView = lazy(() => import('./PdfView'));
+const PdfView = lazy(() => import('../components/PdfView'));
 
 const OUTCOME: Record<SatResultDetail['posts'][number]['outcome'], string> = {
   new: 'First seen here',
@@ -64,7 +64,7 @@ export function SatCertificatePage() {
             <p className="small muted sat-file-note">No file is kept for this result.</p>
           ) : r.kind === 'pdf' ? (
             <Suspense fallback={<p className="small muted sat-file-note">Opening the PDF…</p>}>
-              <PdfView key={file} url={file} label={`The certificate of ${title}`} />
+              <PdfView key={file} url={file} label={`The certificate of ${title}`} max={4} />
             </Suspense>
           ) : (
             <img className="sat-picture" src={file} alt={`The certificate of ${title}`} />

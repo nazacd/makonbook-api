@@ -40,6 +40,7 @@ import (
 	"github.com/nazacd/makonbook-api/internal/attendance"
 	"github.com/nazacd/makonbook-api/internal/auth"
 	"github.com/nazacd/makonbook-api/internal/exams"
+	"github.com/nazacd/makonbook-api/internal/examtests"
 	"github.com/nazacd/makonbook-api/internal/gamification"
 	"github.com/nazacd/makonbook-api/internal/hollihop"
 	"github.com/nazacd/makonbook-api/internal/lessons"
@@ -55,6 +56,7 @@ import (
 	"github.com/nazacd/makonbook-api/internal/platform/postgres"
 	"github.com/nazacd/makonbook-api/internal/platform/r2"
 	"github.com/nazacd/makonbook-api/internal/platform/render"
+	"github.com/nazacd/makonbook-api/internal/platform/typeset"
 	"github.com/nazacd/makonbook-api/internal/practice"
 	"github.com/nazacd/makonbook-api/internal/push"
 	"github.com/nazacd/makonbook-api/internal/rating"
@@ -310,6 +312,8 @@ func serve(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 	} else {
 		log.Warn("tutor off: ANTHROPIC_API_KEY not set, or TUTOR=off")
 	}
+	// The examiners' test library (spec 40.5): its PDFs and imports.
+	deps.ExamTests = examTests(cfg, pool, log)
 	// Accounts (spec 21): sign-up and reset by SMS code, Google sign-in.
 	deps.SMS = smsSender(cfg, log)
 	deps.SMSText = cfg.SMSText
@@ -410,7 +414,9 @@ func worker(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 		}
 	}()
 	// Exams' scheduled publications and the students' reminders (spec 35).
-	go exams.NewService(pool, practice.NewService(pool, nil).BankQuestions, cfg.Location, log).Loop(ctx, 5*time.Minute, log)
+	go exams.NewService(pool, cfg.Location, log).Loop(ctx, 5*time.Minute, log)
+	// The test library's imports and PDFs (spec 40.5).
+	go examTests(cfg, pool, log).Loop(ctx)
 	// The rating's day (spec 29.7 on): what is due today, the fines for lessons
 	// that closed, the admins' summary and the teachers' evening reminder.
 	{
@@ -468,6 +474,31 @@ func worker(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 		log.Warn("R2_UPLOADS_* not set: practice tests aren't published")
 	}
 	return newRunner(cfg, pool, log).Loop(ctx, cfg.SyncInterval, cfg.SyncFullAt)
+}
+
+// examTests is the test library with the uploads bucket for its files, SAT
+// MAKON's for the old variants' figures, the typesetter and Claude, each
+// when configured.
+func examTests(cfg config.Config, pool *pgxpool.Pool, log *slog.Logger) *examtests.Service {
+	var store examtests.Store
+	if cfg.R2UploadsBucket != "" {
+		store = &r2.Client{Endpoint: cfg.R2UploadsEndpoint, Bucket: cfg.R2UploadsBucket, Region: cfg.R2Region,
+			AccessKey: cfg.R2UploadsAccessKeyID, SecretKey: cfg.R2UploadsSecretAccessKey, HTTP: &http.Client{Timeout: 3 * time.Minute}}
+	}
+	var bank examtests.Bank
+	if cfg.R2Endpoint != "" {
+		bank = &r2.Client{Endpoint: cfg.R2Endpoint, Bucket: cfg.R2Bucket, Region: cfg.R2Region,
+			AccessKey: cfg.R2AccessKeyID, SecretKey: cfg.R2SecretAccessKey}
+	}
+	var ts *typeset.Client
+	if cfg.TypesetterURL != "" {
+		ts = &typeset.Client{URL: cfg.TypesetterURL}
+	}
+	svc := examtests.NewService(pool, store, bank, ts, log)
+	if cfg.AnthropicAPIKey != "" {
+		svc.WithReader(examtests.NewClaude(cfg.AnthropicAPIKey, cfg.ExamImportModel))
+	}
+	return svc
 }
 
 func syncOnce(ctx context.Context, cfg config.Config, log *slog.Logger, mode hhsync.Mode, allowMassChange bool, stdout io.Writer) error {

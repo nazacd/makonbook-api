@@ -112,6 +112,18 @@ const router = createBrowserRouter([
         }),
       },
       {
+        path: "exams/tests",
+        lazy: async () => ({
+          Component: (await import("./exams/Tests")).TestsPage,
+        }),
+      },
+      {
+        path: "exams/tests/:id",
+        lazy: async () => ({
+          Component: (await import("./exams/TestReview")).TestReviewPage,
+        }),
+      },
+      {
         path: "exams/sessions/:id",
         lazy: async () => ({
           Component: (await import("./exams/SessionPage")).ExamSessionPage,

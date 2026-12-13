@@ -42,8 +42,13 @@ type Object struct {
 	ContentType string
 }
 
-// Get downloads an object.
+// Get downloads an object of up to 15 MB.
 func (c *Client) Get(ctx context.Context, key string) (Object, error) {
+	return c.GetUpTo(ctx, key, maxObject)
+}
+
+// GetUpTo downloads an object of up to max bytes (a test's original PDF).
+func (c *Client) GetUpTo(ctx context.Context, key string, max int64) (Object, error) {
 	resp, err := c.do(ctx, http.MethodGet, key, nil, "")
 	if err != nil {
 		return Object{}, err
@@ -55,11 +60,11 @@ func (c *Client) Get(ctx context.Context, key string) (Object, error) {
 	case resp.StatusCode != http.StatusOK:
 		return Object{}, fmt.Errorf("r2: status %d", resp.StatusCode)
 	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, maxObject+1))
+	body, err := io.ReadAll(io.LimitReader(resp.Body, max+1))
 	if err != nil {
 		return Object{}, fmt.Errorf("r2: %w", err)
 	}
-	if len(body) > maxObject {
+	if int64(len(body)) > max {
 		return Object{}, errors.New("r2: object too large")
 	}
 	return Object{Body: body, ContentType: resp.Header.Get("Content-Type")}, nil
@@ -75,6 +80,20 @@ func (c *Client) Put(ctx context.Context, key string, body []byte, contentType s
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("r2: put: status %d", resp.StatusCode)
+	}
+	return nil
+}
+
+// Delete removes an object; one that isn't there is no error.
+func (c *Client) Delete(ctx context.Context, key string) error {
+	resp, err := c.do(ctx, http.MethodDelete, key, nil, "")
+	if err != nil {
+		return err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
+	if resp.StatusCode != http.StatusNoContent && resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusNotFound {
+		return fmt.Errorf("r2: delete: status %d", resp.StatusCode)
 	}
 	return nil
 }

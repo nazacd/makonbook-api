@@ -36,10 +36,9 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/me/grades", h.require(h.student(h.myGrades)))
 }
 
-// RegisterAdmin adds the admin panel's routes: exams guards the exams' (the
-// examiners': setting them, typing the papers, publishing, re-checks),
-// practice the variants (practice content, spec 13.1).
-func (h *Handler) RegisterAdmin(mux *http.ServeMux, exams, practice func(http.HandlerFunc) http.HandlerFunc) {
+// RegisterAdmin adds the admin panel's routes, all behind exams (the
+// examiners': setting them, typing the papers, publishing, re-checks).
+func (h *Handler) RegisterAdmin(mux *http.ServeMux, exams func(http.HandlerFunc) http.HandlerFunc) {
 	mux.HandleFunc("GET /v1/admin/exams", exams(h.adminExams))
 	mux.HandleFunc("POST /v1/admin/exams", exams(h.adminCreate))
 	mux.HandleFunc("GET /v1/admin/exams/options", exams(h.adminOptions))
@@ -61,8 +60,6 @@ func (h *Handler) RegisterAdmin(mux *http.ServeMux, exams, practice func(http.Ha
 	mux.HandleFunc("GET /v1/admin/grades", exams(h.adminGrades))
 	mux.HandleFunc("GET /v1/admin/grades/settings", exams(h.adminGradeSettings))
 	mux.HandleFunc("PUT /v1/admin/grades/settings", exams(h.adminSaveGradeSettings))
-	mux.HandleFunc("GET /v1/admin/exam-variants", practice(h.adminVariants))
-	mux.HandleFunc("PUT /v1/admin/exam-variants/{code}", practice(h.adminSetVariant))
 }
 
 func (h *Handler) fail(w http.ResponseWriter, r *http.Request, what string, err error) {
@@ -433,27 +430,4 @@ func (h *Handler) adminKeep(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
-}
-
-func (h *Handler) adminVariants(w http.ResponseWriter, r *http.Request) {
-	out, err := h.svc.Variants(r.Context())
-	if err != nil {
-		h.fail(w, r, "exam variants", err)
-		return
-	}
-	httpx.WriteJSON(w, r, http.StatusOK, map[string]any{"variants": out})
-}
-
-func (h *Handler) adminSetVariant(w http.ResponseWriter, r *http.Request) {
-	var in struct {
-		Exam bool `json:"exam"`
-	}
-	if !httpx.DecodeJSON(w, r, &in) {
-		return
-	}
-	if err := h.svc.SetVariant(r.Context(), r.PathValue("code"), in.Exam); err != nil {
-		h.fail(w, r, "set exam variant", err)
-		return
-	}
-	h.adminVariants(w, r)
 }

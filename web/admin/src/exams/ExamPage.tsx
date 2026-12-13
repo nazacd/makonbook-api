@@ -2,13 +2,13 @@ import { ClipboardCheck } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
 
-import { useAddExamSession, useDeleteExam, useExam, useExamOptions, useMe, useSaveExam, type Exam, type ExamOptions } from '../api/hooks';
+import { useAddExamSession, useDeleteExam, useExam, useExamOptions, useSaveExam, type Exam, type ExamOptions, type ExamPaper } from '../api/hooks';
 import { Empty, ErrorNotice, Loading, Notice, PageIcon } from '../components/ui';
 import { SCHOOL_TZ, dateTime, schoolToday } from '../lib/dates';
-import { can } from '../lib/nav';
 import { useNow } from '../lib/now';
 import { fromLocal, KIND, SittingChip, stageOf, SUBJECT, toLocal, years, type ExamKind } from './common';
 import { Track } from './ExamsPage';
+import { BookletPane, kindsText } from './testParts';
 
 // An exam (spec 35.2): its groups, each in its subject, and its sittings:
 // the main one of each subject, then retakes. A new exam goes on to its
@@ -291,11 +291,12 @@ function Sittings({ exam, options, now }: { exam: Exam; options: ExamOptions; no
 
 function AddSitting({ exam, options, subject, retake, onDone }: { exam: Exam; options: ExamOptions; subject: Subject; retake: boolean; onDone: () => void }) {
   const add = useAddExamSession(exam.id);
-  const me = useMe().data;
   const navigate = useNavigate();
-  const free = options.variants.filter((v) => v.used_by === null && v[subject].questions > 0);
-  const ready = (v: (typeof free)[number]) => v[subject].approved === v[subject].questions;
-  const [code, setCode] = useState(free.find(ready)?.code ?? '');
+  // Ready tests of the subject no sitting has; those that suit this kind of exam first.
+  const suits = (p: ExamPaper) => p.kinds.length === 0 || p.kinds.includes(exam.kind);
+  const free = options.papers.filter((p) => p.subject === subject).sort((a, b) => Number(suits(b)) - Number(suits(a)));
+  const [paper, setPaper] = useState(free.find(suits)?.id ?? '');
+  const chosen = free.find((p) => p.id === paper);
   const [start, setStart] = useState(() => toLocal(new Date(Date.now() + 7 * 86400e3).toISOString()).slice(0, 11) + '09:00');
   const [minutes, setMinutes] = useState(70);
   const [room, setRoom] = useState('');
@@ -303,7 +304,7 @@ function AddSitting({ exam, options, subject, retake, onDone }: { exam: Exam; op
   const submit = (e: FormEvent) => {
     e.preventDefault();
     add.mutate(
-      { subject, retake, test_code: code, starts_at: fromLocal(start), minutes, room, teacher_id: teacher === '' ? null : Number(teacher) },
+      { subject, retake, paper_id: paper, starts_at: fromLocal(start), minutes, room, teacher_id: teacher === '' ? null : Number(teacher) },
       { onSuccess: (s) => void navigate(`/exams/sessions/${s.id}`) },
     );
   };
@@ -312,21 +313,30 @@ function AddSitting({ exam, options, subject, retake, onDone }: { exam: Exam; op
       <b>{retake ? `A ${SUBJECT[subject]} retake` : `The ${SUBJECT[subject]} sitting`}</b>
       <p className="small muted" style={{ margin: 0 }}>
         {retake
-          ? 'On a new variant, so nobody can pass the answers on. You choose its students next, absent and late first.'
+          ? 'On another test, so nobody can pass the answers on. You choose its students next, absent and late first.'
           : 'Every student of the groups sitting ' + SUBJECT[subject] + ' gets a seat.'}
       </p>
+      <div className="field">
+        <label htmlFor="s-paper">Test</label>
+        <select id="s-paper" className="select" required value={paper} onChange={(e) => setPaper(e.target.value)}>
+          <option value="">Choose a test</option>
+          {free.map((p) => (
+            <option key={p.id} value={p.id}>
+              {p.code}: {p.title}, {p.questions} questions{p.level ? `, ${p.level}` : ''}
+              {suits(p) ? '' : ` (made for ${kindsText(p.kinds).toLowerCase()})`}
+            </option>
+          ))}
+        </select>
+      </div>
+      {chosen &&
+        (chosen.booklet ? (
+          <div className="sitting-paper">
+            <BookletPane paper={chosen} />
+          </div>
+        ) : (
+          <p className="small muted" style={{ margin: 0 }}>Its booklet is being made.</p>
+        ))}
       <div className="grid-3">
-        <div className="field">
-          <label htmlFor="s-variant">Variant</label>
-          <select id="s-variant" className="select" required value={code} onChange={(e) => setCode(e.target.value)}>
-            <option value="">Choose a variant</option>
-            {free.map((v) => (
-              <option key={v.code} value={v.code} disabled={!ready(v)}>
-                {v.code}: {v[subject].questions} questions{ready(v) ? '' : `, ${v[subject].questions - v[subject].approved} not approved`}
-              </option>
-            ))}
-          </select>
-        </div>
         <div className="field">
           <label htmlFor="s-start">Starts (Tashkent time)</label>
           <input id="s-start" className="input" type="datetime-local" required value={start} onChange={(e) => setStart(e.target.value)} />
@@ -351,20 +361,17 @@ function AddSitting({ exam, options, subject, retake, onDone }: { exam: Exam; op
           </select>
         </div>
       </div>
-      {free.length === 0 &&
-        (me && can(me, 'practice') ? (
-          <Notice tone="warning">
-            No variant is free for {SUBJECT[subject]}. Open a new test in <Link to="/practice">Practice tests</Link> and choose “Use as an exam variant”.
-          </Notice>
-        ) : (
-          <Notice tone="warning">No variant is free for {SUBJECT[subject]}. Ask a methodist to keep a new practice test for exams: it then shows here.</Notice>
-        ))}
+      {free.length === 0 && (
+        <Notice tone="warning">
+          No ready {SUBJECT[subject]} test is free. Import one or approve one in <Link to="/exams/tests">Tests</Link>: a test is sat in one sitting only.
+        </Notice>
+      )}
       <p className="small muted" style={{ margin: 0 }}>
         The teacher in the room is a name on the sitting for the students; teachers don’t see the papers. You type them in here once the sitting is over.
       </p>
       {add.isError && <ErrorNotice error={add.error} title="Not added" />}
       <div className="toolbar">
-        <button className="btn" type="submit" disabled={add.isPending || code === ''}>
+        <button className="btn" type="submit" disabled={add.isPending || paper === ''}>
           {add.isPending ? 'Adding…' : 'Add the sitting'}
         </button>
         <button className="btn secondary" type="button" onClick={onDone}>

@@ -3947,7 +3947,7 @@ export interface paths {
         };
         /**
          * What an exam is made of
-         * @description The admin's groups with students (with a guess of each one's subject), the teachers who may keep a room, the variants.
+         * @description The admin's groups with students (with a guess of each one's subject), the teachers who may keep a room, and the library's tests a sitting can be sat on (spec 40.5).
          */
         get: operations["adminExamOptions"];
         put?: never;
@@ -3998,9 +3998,9 @@ export interface paths {
          * Add a sitting
          * @description The subject's main sitting (every student of the exam's groups in the
          *     subject gets a seat), or a retake once the main one is there
-         *     (students are added by hand). The variant must be kept for exams
-         *     (409 `variant_not_exam`), unused by any sitting (409 `variant_used`)
-         *     and have the subject's questions all approved (422 `invalid_exam`).
+         *     (students are added by hand). It is sat on a test of the library
+         *     (spec 40.5, `paper_id`) of its subject (422 `invalid_exam`), approved
+         *     (409 `paper_not_ready`) and sat by no other sitting (409 `paper_used`).
          *     `minutes` defaults to 70.
          */
         post: operations["adminAddExamSession"];
@@ -4025,7 +4025,7 @@ export interface paths {
         get: operations["adminExamSession"];
         /**
          * Change a sitting's time, room or teacher
-         * @description Until it is published (409 `exam_published`). The subject, kind and variant stay.
+         * @description Until it is published (409 `exam_published`). The subject, kind and test stay.
          */
         put: operations["adminUpdateExamSession"];
         post?: never;
@@ -4245,15 +4245,157 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/v1/admin/exam-variants": {
+    "/v1/admin/exam-tests": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        /** Tests kept for exams */
-        get: operations["adminExamVariants"];
+        /**
+         * The examiners' test library
+         * @description Spec 40.5. The exams right only (examiners, the CEO, the IT
+         *     moderator): nobody else reads a test. Newest first.
+         */
+        get: operations["adminExamTests"];
+        put?: never;
+        /**
+         * Import a PDF
+         * @description The body is the PDF (at most 40 MB and 160 pages; 413 when larger).
+         *     The test is made `importing` and the worker has Claude read it: the
+         *     modules and their pages, each module's questions, the answer key if
+         *     the PDF has one, each figure cut out and redrawn (the redraw is used
+         *     only when Claude finds it shows the same as the cut), every question
+         *     solved twice on its own, then the booklet and the key laid out. It is
+         *     then in `review`, flagged questions first. 409 `import_off` when the
+         *     server has no Claude key, bucket or typesetter.
+         */
+        post: operations["adminImportExamTest"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/exam-tests/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        /** A test with its questions */
+        get: operations["adminExamTest"];
+        /**
+         * Change a test's details
+         * @description Code, title, subject (only while it has no questions), level, the
+         *     kinds of exam it suits, its modules and a note. The PDFs are remade;
+         *     a ready test stays approved. 409 `test_used` once a sitting has it,
+         *     `test_busy` while Claude reads it.
+         */
+        put: operations["adminSaveExamTest"];
+        post?: never;
+        /** Delete a test no sitting has, with its files */
+        delete: operations["adminDeleteExamTest"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/exam-tests/{id}/retry": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Retry a failed import
+         * @description From the step it stopped at.
+         */
+        post: operations["adminRetryExamTest"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/exam-tests/{id}/build": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Make the PDFs now
+         * @description The worker also remakes them 20 seconds after the last change.
+         */
+        post: operations["adminBuildExamTest"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/exam-tests/{id}/approve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Approve a test in review
+         * @description Every question answered, every flagged one checked, and the PDFs made from the questions as they are (409 `test_incomplete`, the message says what is missing). Then sittings can use it.
+         */
+        post: operations["adminApproveExamTest"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/exam-tests/{id}/reopen": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Take the approval back
+         * @description A ready test no sitting has goes back to review.
+         */
+        post: operations["adminReopenExamTest"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/exam-tests/{id}/files/{kind}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * One of a test's PDFs
+         * @description The original upload, the booklet (with its answer sheet at the end) or the key (with the solutions). `download=1` for an attachment.
+         */
+        get: operations["adminExamTestFile"];
         put?: never;
         post?: never;
         delete?: never;
@@ -4262,7 +4404,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/v1/admin/exam-variants/{code}": {
+    "/v1/admin/exam-tests/{id}/questions": {
         parameters: {
             query?: never;
             header?: never;
@@ -4270,14 +4412,83 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
+        put?: never;
         /**
-         * Keep a test for exams, or give it back to practice
-         * @description Editors. A variant is never published and its questions leave the
-         *     bank, draws and the Arena for good. Only a new test can become one:
-         *     never published, and no question shared with a practice test (409
-         *     `variant_not_new`); a variant a sitting used stays one (409 `variant_used`).
+         * Add a question
+         * @description At `number` (the ones from there move up); 0 or past the end adds it last. A ready test goes back to review.
          */
-        put: operations["adminSetExamVariant"];
+        post: operations["adminAddExamTestQuestion"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/exam-tests/{id}/questions/{n}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                n: number;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Change a question
+         * @description The examiner has checked it. A ready test goes back to review; the PDFs are remade.
+         */
+        put: operations["adminSaveExamTestQuestion"];
+        post?: never;
+        /**
+         * Take a question out
+         * @description The later ones move down. A ready test goes back to review.
+         */
+        delete: operations["adminDeleteExamTestQuestion"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/exam-tests/{id}/questions/{n}/checked": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Mark a question checked, or not */
+        put: operations["adminCheckExamTestQuestion"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/exam-tests/{id}/questions/{n}/figures/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                n: number;
+                name: string;
+            };
+            cookie?: never;
+        };
+        /**
+         * A question's figure
+         * @description As shown, or `v=cut` (cut from the original) or `v=redrawn` (Claude's SVG).
+         */
+        get: operations["adminExamTestFigure"];
+        /**
+         * Put an examiner's picture in place of a figure
+         * @description The body is a PNG, a JPEG or an SVG (cleaned of anything but drawing), at most 5 MB.
+         */
+        put: operations["adminReplaceExamTestFigure"];
         post?: never;
         delete?: never;
         options?: never;
@@ -5090,7 +5301,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The digital SAT's domains and skills, per subject (the practice right) */
+        /** The digital SAT's domains and skills, per subject (the practice or exams right) */
         get: operations["adminPracticeTaxonomy"];
         put?: never;
         post?: never;
@@ -6442,10 +6653,8 @@ export interface components {
             yellow: number;
             /** @description Questions other tests use too */
             shared: number;
-            /** @description Every question approved and not an exam variant: students can take it */
+            /** @description Every question approved: students can take it */
             open: boolean;
-            /** @description Kept for exams (spec 35): never published, its questions out of the bank */
-            exam: boolean;
             /** @description The latest published version; 0 while never published */
             published: number;
         };
@@ -6499,8 +6708,15 @@ export interface components {
             /** @enum {string} */
             subject: "english" | "math";
             retake: boolean;
-            /** @description The variant */
+            /**
+             * Format: uuid
+             * @description The library's test it is sat on (spec 40.5)
+             */
+            paper_id: string;
             test_code: string;
+            test_title: string;
+            /** @description Its booklet PDF is made: GET /v1/admin/exam-tests/{paper_id}/files/booklet */
+            booklet: boolean;
             /** Format: date-time */
             starts_at: string;
             /** Format: date-time */
@@ -6559,8 +6775,11 @@ export interface components {
             subject?: "english" | "math";
             /** @description Ignored on a change */
             retake?: boolean;
-            /** @description The variant; ignored on a change */
-            test_code?: string;
+            /**
+             * Format: uuid
+             * @description A ready library test no sitting has; ignored on a change
+             */
+            paper_id?: string;
             /** Format: date-time */
             starts_at: string;
             minutes?: number;
@@ -6657,17 +6876,192 @@ export interface components {
             /** @description A retake: who may be added, absent and late first */
             candidates: components["schemas"]["ExamCandidate"][];
         };
-        ExamVariantSubject: {
-            questions: number;
-            approved: number;
-        };
-        ExamVariant: {
+        /** @description A ready library test no sitting has */
+        ExamPaper: {
+            /** Format: uuid */
+            id: string;
             code: string;
             title: string;
-            english: components["schemas"]["ExamVariantSubject"];
-            math: components["schemas"]["ExamVariantSubject"];
-            /** @description The exam whose sitting used it */
-            used_by: string | null;
+            /** @enum {string} */
+            subject: "english" | "math";
+            level: string;
+            kinds: ("monthly" | "midterm" | "final")[];
+            questions: number;
+            booklet: boolean;
+        };
+        ExamTestModule: {
+            title: string;
+            minutes: number;
+            directions: string;
+        };
+        /** @description A picture in a question, named in its text as ![alt](fig:name) (r2:key for an old variant's bank figure) */
+        ExamTestFigure: {
+            name: string;
+            alt: string;
+            /** @description The file shown */
+            key: string;
+            /** @enum {string} */
+            kind: "svg" | "png" | "jpg" | "gif" | "webp";
+            /** @description In SAT MAKON's bucket (an old variant's) */
+            bank?: boolean;
+            /** @description The cut from the original page */
+            cut?: string;
+            /** @description Claude's SVG */
+            redrawn?: string;
+            /** @description Whether the redraw shows the same as the cut */
+            match?: boolean;
+            /** @description What the comparison found */
+            note?: string;
+            /** @description Its page in the original */
+            page?: number;
+        };
+        ExamTestSolve: {
+            answer: string;
+            solution: string;
+            domain?: string;
+            skill?: string;
+            difficulty?: string;
+            model: string;
+            /** @description Why this solution failed */
+            error?: string;
+        };
+        ExamTestQuestion: {
+            /** @description As the examiners type it (module 1 first) */
+            number: number;
+            module: number;
+            /** @enum {string} */
+            type: "mcq" | "grid_in";
+            passage: string | null;
+            stem: string;
+            /** @description A to D */
+            choices: {
+                [key: string]: string;
+            } | null;
+            figures: components["schemas"]["ExamTestFigure"][];
+            /** @description The right choice (mcq) */
+            correct: string | null;
+            /** @description The accepted written answers (grid_in) */
+            accepted: string[] | null;
+            explanation: string;
+            domain: string;
+            skill: string;
+            /** @enum {string|null} */
+            difficulty: "easy" | "medium" | "hard" | null;
+            /** @description What the original's key says */
+            source_key: string | null;
+            /** @description An import's two solutions */
+            solves: components["schemas"]["ExamTestSolve"][];
+            flags: ("solvers_disagree" | "key_differs" | "not_solved" | "figure_cut" | "unclear")[];
+            checked_by: string | null;
+            /** Format: date-time */
+            checked_at: string | null;
+            /** @description Where it starts in the original */
+            page: number | null;
+        };
+        ExamTestJob: {
+            /** @enum {string} */
+            kind: "import" | "build";
+            /** @enum {string} */
+            step: "queued" | "outline" | "read" | "key" | "figures" | "redraw" | "solve" | "check" | "build" | "done";
+            done: number;
+            total: number;
+            /** @description Still running or waiting */
+            open: boolean;
+            error: string | null;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            finished_at: string | null;
+        };
+        ExamTestSummary: {
+            /** Format: uuid */
+            id: string;
+            code: string;
+            title: string;
+            /** @enum {string} */
+            subject: "english" | "math";
+            level: string;
+            kinds: ("monthly" | "midterm" | "final")[];
+            /**
+             * @description An imported PDF, or an old exam variant (35.1)
+             * @enum {string}
+             */
+            source: "import" | "variant";
+            /** @enum {string} */
+            state: "importing" | "failed" | "review" | "ready";
+            /** @description The sitting it is sat in; a used test never changes */
+            used_by: {
+                /** Format: uuid */
+                session_id: string;
+                exam: string;
+            } | null;
+            counts: {
+                questions: number;
+                checked: number;
+                /** @description Flagged and not checked yet */
+                flagged: number;
+            };
+            files: {
+                original: boolean;
+                original_name: string | null;
+                original_pages: number | null;
+                booklet: boolean;
+                key: boolean;
+                /** @description The PDFs are older than the questions */
+                stale: boolean;
+                /** Format: date-time */
+                built_at: string | null;
+                build_error: string | null;
+                revision: number;
+            };
+            /** @description The work under way, or the last that failed */
+            job: components["schemas"]["ExamTestJob"] | null;
+            created_by: string;
+            /** Format: date-time */
+            created_at: string;
+            approved_by: string | null;
+            /** Format: date-time */
+            approved_at: string | null;
+        };
+        ExamTest: components["schemas"]["ExamTestSummary"] & {
+            modules: components["schemas"]["ExamTestModule"][];
+            note: string;
+            questions: components["schemas"]["ExamTestQuestion"][];
+        };
+        ExamTestMetaInput: {
+            code: string;
+            title: string;
+            /** @enum {string} */
+            subject: "english" | "math";
+            level?: string;
+            kinds?: ("monthly" | "midterm" | "final")[];
+            modules?: components["schemas"]["ExamTestModule"][];
+            note?: string;
+        };
+        ExamTestQuestionInput: {
+            module: number;
+            /** @enum {string} */
+            type: "mcq" | "grid_in";
+            passage?: string | null;
+            stem: string;
+            /** @description A to D, at least two (mcq) */
+            choices?: {
+                [key: string]: string;
+            };
+            correct?: string | null;
+            accepted?: string[];
+            explanation?: string;
+            domain?: string;
+            skill?: string;
+            /** @enum {string|null} */
+            difficulty?: "easy" | "medium" | "hard" | null;
+            /** @description The question's figures as kept (the others stay as they are) */
+            figures?: {
+                name: string;
+                alt?: string;
+                /** @enum {string} */
+                use?: "redrawn" | "cut" | "";
+            }[];
         };
         ExamOptions: {
             groups: {
@@ -6683,7 +7077,7 @@ export interface components {
                 subject: "english" | "math" | null;
             }[];
             teachers: components["schemas"]["ExamPerson"][];
-            variants: components["schemas"]["ExamVariant"][];
+            papers: components["schemas"]["ExamPaper"][];
         };
         ExamAppeal: {
             /** Format: int64 */
@@ -19034,7 +19428,7 @@ export interface operations {
             422: components["responses"]["Error"];
         };
     };
-    adminExamVariants: {
+    adminExamTests: {
         parameters: {
             query?: never;
             header?: never;
@@ -19043,14 +19437,16 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description The variants */
+            /** @description The tests */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": {
-                        variants: components["schemas"]["ExamVariant"][];
+                        tests: components["schemas"]["ExamTestSummary"][];
+                        /** @description The server has Claude, the bucket and the typesetter */
+                        can_import: boolean;
                     };
                 };
             };
@@ -19058,7 +19454,73 @@ export interface operations {
             403: components["responses"]["Error"];
         };
     };
-    adminSetExamVariant: {
+    adminImportExamTest: {
+        parameters: {
+            query: {
+                subject: "english" | "math";
+                /** @description Default: the file's name */
+                title?: string;
+                level?: string;
+                /** @description Comma-separated: monthly, midterm, final */
+                kinds?: string;
+                /** @description The file's name */
+                name?: string;
+            };
+            header: {
+                /** @description Any value. Proves the request comes from the admin panel's own page. */
+                "X-MakonBook-Admin": components["parameters"]["AdminCSRF"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/pdf": string;
+            };
+        };
+        responses: {
+            /** @description The test, importing */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExamTest"];
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+            413: components["responses"]["Error"];
+            422: components["responses"]["Error"];
+        };
+    };
+    adminExamTest: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The test */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExamTest"];
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    adminSaveExamTest: {
         parameters: {
             query?: never;
             header: {
@@ -19066,33 +19528,407 @@ export interface operations {
                 "X-MakonBook-Admin": components["parameters"]["AdminCSRF"];
             };
             path: {
-                code: string;
+                id: string;
             };
             cookie?: never;
         };
         requestBody: {
             content: {
-                "application/json": {
-                    exam: boolean;
-                };
+                "application/json": components["schemas"]["ExamTestMetaInput"];
             };
         };
         responses: {
-            /** @description The variants as they are now */
+            /** @description The test */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        variants: components["schemas"]["ExamVariant"][];
-                    };
+                    "application/json": components["schemas"]["ExamTest"];
                 };
             };
             401: components["responses"]["Error"];
             403: components["responses"]["Error"];
             404: components["responses"]["Error"];
             409: components["responses"]["Error"];
+            422: components["responses"]["Error"];
+        };
+    };
+    adminDeleteExamTest: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Any value. Proves the request comes from the admin panel's own page. */
+                "X-MakonBook-Admin": components["parameters"]["AdminCSRF"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+        };
+    };
+    adminRetryExamTest: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Any value. Proves the request comes from the admin panel's own page. */
+                "X-MakonBook-Admin": components["parameters"]["AdminCSRF"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The test */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExamTest"];
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+        };
+    };
+    adminBuildExamTest: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Any value. Proves the request comes from the admin panel's own page. */
+                "X-MakonBook-Admin": components["parameters"]["AdminCSRF"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The test */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExamTest"];
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+        };
+    };
+    adminApproveExamTest: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Any value. Proves the request comes from the admin panel's own page. */
+                "X-MakonBook-Admin": components["parameters"]["AdminCSRF"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The test */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExamTest"];
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+        };
+    };
+    adminReopenExamTest: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Any value. Proves the request comes from the admin panel's own page. */
+                "X-MakonBook-Admin": components["parameters"]["AdminCSRF"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The test */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExamTest"];
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+        };
+    };
+    adminExamTestFile: {
+        parameters: {
+            query?: {
+                download?: string;
+            };
+            header?: never;
+            path: {
+                id: string;
+                kind: "original" | "booklet" | "key";
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The PDF */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/pdf": string;
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    adminAddExamTestQuestion: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Any value. Proves the request comes from the admin panel's own page. */
+                "X-MakonBook-Admin": components["parameters"]["AdminCSRF"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ExamTestQuestionInput"] & {
+                    number?: number;
+                };
+            };
+        };
+        responses: {
+            /** @description The test */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExamTest"];
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+            422: components["responses"]["Error"];
+        };
+    };
+    adminSaveExamTestQuestion: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Any value. Proves the request comes from the admin panel's own page. */
+                "X-MakonBook-Admin": components["parameters"]["AdminCSRF"];
+            };
+            path: {
+                id: string;
+                n: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ExamTestQuestionInput"];
+            };
+        };
+        responses: {
+            /** @description The test */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExamTest"];
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+            422: components["responses"]["Error"];
+        };
+    };
+    adminDeleteExamTestQuestion: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Any value. Proves the request comes from the admin panel's own page. */
+                "X-MakonBook-Admin": components["parameters"]["AdminCSRF"];
+            };
+            path: {
+                id: string;
+                n: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The test */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExamTest"];
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+        };
+    };
+    adminCheckExamTestQuestion: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Any value. Proves the request comes from the admin panel's own page. */
+                "X-MakonBook-Admin": components["parameters"]["AdminCSRF"];
+            };
+            path: {
+                id: string;
+                n: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    checked: boolean;
+                };
+            };
+        };
+        responses: {
+            /** @description The test */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExamTest"];
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+        };
+    };
+    adminExamTestFigure: {
+        parameters: {
+            query?: {
+                v?: "cut" | "redrawn";
+            };
+            header?: never;
+            path: {
+                id: string;
+                n: number;
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The picture */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/png": string;
+                    "image/svg+xml": string;
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    adminReplaceExamTestFigure: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Any value. Proves the request comes from the admin panel's own page. */
+                "X-MakonBook-Admin": components["parameters"]["AdminCSRF"];
+            };
+            path: {
+                id: string;
+                n: number;
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "image/png": string;
+                "image/jpeg": string;
+                "image/svg+xml": string;
+            };
+        };
+        responses: {
+            /** @description The test */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExamTest"];
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+            413: components["responses"]["Error"];
+            422: components["responses"]["Error"];
         };
     };
     adminSupportTeachers: {

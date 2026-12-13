@@ -234,7 +234,7 @@ func (q *Queries) ExamGroups(ctx context.Context, examIds []pgtype.UUID) ([]Exam
 
 const examSessions = `-- name: ExamSessions :many
 
-SELECT s.id, s.exam_id, s.subject, s.retake, s.test_id, s.starts_at, s.minutes, s.room, s.teacher_id, s.publish_at, s.published_at, s.published_by, s.created_by, s.created_at, t.code AS test_code, t.title AS test_title,
+SELECT s.id, s.exam_id, s.subject, s.retake, s.test_id, s.starts_at, s.minutes, s.room, s.teacher_id, s.publish_at, s.published_at, s.published_by, s.created_by, s.created_at, s.paper_id, t.code AS test_code, t.title AS test_title, (t.booklet_file IS NOT NULL)::bool AS has_booklet,
        coalesce(tc.first_name || ' ' || tc.last_name, '')::text AS teacher_name,
        count(st.id)::int AS seats,
        count(st.id) FILTER (WHERE st.status = 'pending')::int AS pending,
@@ -245,12 +245,12 @@ SELECT s.id, s.exam_id, s.subject, s.retake, s.test_id, s.starts_at, s.minutes, 
        count(st.id) FILTER (WHERE st.status = 'annulled')::int AS annulled,
        count(a.id) FILTER (WHERE a.status = 'open')::int AS appeals
 FROM exam_sessions s
-JOIN practice_tests t ON t.id = s.test_id
+JOIN exam_tests t ON t.id = s.paper_id
 LEFT JOIN teachers tc ON tc.id = s.teacher_id
 LEFT JOIN exam_seats st ON st.session_id = s.id
 LEFT JOIN exam_appeals a ON a.seat_id = st.id
 WHERE s.exam_id = ANY ($1::uuid[])
-GROUP BY s.id, t.code, t.title, tc.first_name, tc.last_name
+GROUP BY s.id, t.code, t.title, t.booklet_file, tc.first_name, tc.last_name
 ORDER BY s.subject, s.retake, s.starts_at
 `
 
@@ -269,8 +269,10 @@ type ExamSessionsRow struct {
 	PublishedBy pgtype.Text
 	CreatedBy   string
 	CreatedAt   pgtype.Timestamptz
+	PaperID     pgtype.UUID
 	TestCode    string
 	TestTitle   string
+	HasBooklet  bool
 	TeacherName string
 	Seats       int32
 	Pending     int32
@@ -307,8 +309,10 @@ func (q *Queries) ExamSessions(ctx context.Context, examIds []pgtype.UUID) ([]Ex
 			&i.PublishedBy,
 			&i.CreatedBy,
 			&i.CreatedAt,
+			&i.PaperID,
 			&i.TestCode,
 			&i.TestTitle,
+			&i.HasBooklet,
 			&i.TeacherName,
 			&i.Seats,
 			&i.Pending,
@@ -318,6 +322,59 @@ func (q *Queries) ExamSessions(ctx context.Context, examIds []pgtype.UUID) ([]Ex
 			&i.Late,
 			&i.Annulled,
 			&i.Appeals,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const freePapers = `-- name: FreePapers :many
+
+SELECT t.id, t.code, t.title, t.subject, t.level, t.kinds, (t.booklet_file IS NOT NULL)::bool AS has_booklet,
+       (SELECT count(*) FROM exam_test_questions q WHERE q.test_id = t.id)::int AS questions
+FROM exam_tests t
+WHERE t.state = 'ready' AND NOT EXISTS (SELECT 1 FROM exam_sessions s WHERE s.paper_id = t.id)
+  AND EXISTS (SELECT 1 FROM exam_test_questions q WHERE q.test_id = t.id)
+ORDER BY t.created_at DESC
+`
+
+type FreePapersRow struct {
+	ID         pgtype.UUID
+	Code       string
+	Title      string
+	Subject    string
+	Level      string
+	Kinds      []string
+	HasBooklet bool
+	Questions  int32
+}
+
+// Papers -----------------------------------------------------------------------
+// The library's tests a sitting can be sat on (spec 40.5): ready, with
+// questions, not used by another sitting.
+func (q *Queries) FreePapers(ctx context.Context) ([]FreePapersRow, error) {
+	rows, err := q.db.Query(ctx, freePapers)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []FreePapersRow
+	for rows.Next() {
+		var i FreePapersRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Code,
+			&i.Title,
+			&i.Subject,
+			&i.Level,
+			&i.Kinds,
+			&i.HasBooklet,
+			&i.Questions,
 		); err != nil {
 			return nil, err
 		}
@@ -349,7 +406,7 @@ func (q *Queries) GetExam(ctx context.Context, id pgtype.UUID) (Exam, error) {
 }
 
 const getSession = `-- name: GetSession :one
-SELECT s.id, s.exam_id, s.subject, s.retake, s.test_id, s.starts_at, s.minutes, s.room, s.teacher_id, s.publish_at, s.published_at, s.published_by, s.created_by, s.created_at, e.kind, e.academic_year, e.title AS exam_title
+SELECT s.id, s.exam_id, s.subject, s.retake, s.test_id, s.starts_at, s.minutes, s.room, s.teacher_id, s.publish_at, s.published_at, s.published_by, s.created_by, s.created_at, s.paper_id, e.kind, e.academic_year, e.title AS exam_title
 FROM exam_sessions s JOIN exams e ON e.id = s.exam_id WHERE s.id = $1
 `
 
@@ -368,6 +425,7 @@ type GetSessionRow struct {
 	PublishedBy  pgtype.Text
 	CreatedBy    string
 	CreatedAt    pgtype.Timestamptz
+	PaperID      pgtype.UUID
 	Kind         string
 	AcademicYear string
 	ExamTitle    string
@@ -391,6 +449,7 @@ func (q *Queries) GetSession(ctx context.Context, id pgtype.UUID) (GetSessionRow
 		&i.PublishedBy,
 		&i.CreatedBy,
 		&i.CreatedAt,
+		&i.PaperID,
 		&i.Kind,
 		&i.AcademicYear,
 		&i.ExamTitle,
@@ -880,7 +939,7 @@ func (q *Queries) InsertSeat(ctx context.Context, arg InsertSeatParams) error {
 }
 
 const insertSession = `-- name: InsertSession :one
-INSERT INTO exam_sessions (exam_id, subject, retake, test_id, starts_at, minutes, room, teacher_id, created_by)
+INSERT INTO exam_sessions (exam_id, subject, retake, paper_id, starts_at, minutes, room, teacher_id, created_by)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
 RETURNING id
 `
@@ -889,7 +948,7 @@ type InsertSessionParams struct {
 	ExamID    pgtype.UUID
 	Subject   string
 	Retake    bool
-	TestID    pgtype.UUID
+	PaperID   pgtype.UUID
 	StartsAt  pgtype.Timestamptz
 	Minutes   int32
 	Room      string
@@ -902,7 +961,7 @@ func (q *Queries) InsertSession(ctx context.Context, arg InsertSessionParams) (p
 		arg.ExamID,
 		arg.Subject,
 		arg.Retake,
-		arg.TestID,
+		arg.PaperID,
 		arg.StartsAt,
 		arg.Minutes,
 		arg.Room,
@@ -1008,7 +1067,7 @@ func (q *Queries) LockSeat(ctx context.Context, id int64) (ExamSeat, error) {
 }
 
 const lockSession = `-- name: LockSession :one
-SELECT id, exam_id, subject, retake, test_id, starts_at, minutes, room, teacher_id, publish_at, published_at, published_by, created_by, created_at FROM exam_sessions WHERE id = $1 FOR UPDATE
+SELECT id, exam_id, subject, retake, test_id, starts_at, minutes, room, teacher_id, publish_at, published_at, published_by, created_by, created_at, paper_id FROM exam_sessions WHERE id = $1 FOR UPDATE
 `
 
 func (q *Queries) LockSession(ctx context.Context, id pgtype.UUID) (ExamSession, error) {
@@ -1029,12 +1088,13 @@ func (q *Queries) LockSession(ctx context.Context, id pgtype.UUID) (ExamSession,
 		&i.PublishedBy,
 		&i.CreatedBy,
 		&i.CreatedAt,
+		&i.PaperID,
 	)
 	return i, err
 }
 
 const mainSession = `-- name: MainSession :one
-SELECT id, exam_id, subject, retake, test_id, starts_at, minutes, room, teacher_id, publish_at, published_at, published_by, created_by, created_at FROM exam_sessions WHERE exam_id = $1 AND subject = $2 AND NOT retake
+SELECT id, exam_id, subject, retake, test_id, starts_at, minutes, room, teacher_id, publish_at, published_at, published_by, created_by, created_at, paper_id FROM exam_sessions WHERE exam_id = $1 AND subject = $2 AND NOT retake
 `
 
 type MainSessionParams struct {
@@ -1060,6 +1120,7 @@ func (q *Queries) MainSession(ctx context.Context, arg MainSessionParams) (ExamS
 		&i.PublishedBy,
 		&i.CreatedBy,
 		&i.CreatedAt,
+		&i.PaperID,
 	)
 	return i, err
 }
@@ -1229,6 +1290,78 @@ func (q *Queries) OtherSeats(ctx context.Context, arg OtherSeatsParams) ([]Other
 	return items, nil
 }
 
+const paperByID = `-- name: PaperByID :one
+SELECT t.id, t.code, t.title, t.subject, t.state,
+       EXISTS (SELECT 1 FROM exam_sessions s WHERE s.paper_id = t.id)::bool AS used,
+       (SELECT count(*) FROM exam_test_questions q WHERE q.test_id = t.id)::int AS questions
+FROM exam_tests t WHERE t.id = $1
+`
+
+type PaperByIDRow struct {
+	ID        pgtype.UUID
+	Code      string
+	Title     string
+	Subject   string
+	State     string
+	Used      bool
+	Questions int32
+}
+
+func (q *Queries) PaperByID(ctx context.Context, id pgtype.UUID) (PaperByIDRow, error) {
+	row := q.db.QueryRow(ctx, paperByID, id)
+	var i PaperByIDRow
+	err := row.Scan(
+		&i.ID,
+		&i.Code,
+		&i.Title,
+		&i.Subject,
+		&i.State,
+		&i.Used,
+		&i.Questions,
+	)
+	return i, err
+}
+
+const paperKey = `-- name: PaperKey :many
+SELECT number, module, type, correct, accepted FROM exam_test_questions
+WHERE test_id = $1 ORDER BY number
+`
+
+type PaperKeyRow struct {
+	Number   int16
+	Module   int16
+	Type     string
+	Correct  pgtype.Text
+	Accepted []string
+}
+
+// A paper's questions as the examiners check them, in order.
+func (q *Queries) PaperKey(ctx context.Context, paperID pgtype.UUID) ([]PaperKeyRow, error) {
+	rows, err := q.db.Query(ctx, paperKey, paperID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []PaperKeyRow
+	for rows.Next() {
+		var i PaperKeyRow
+		if err := rows.Scan(
+			&i.Number,
+			&i.Module,
+			&i.Type,
+			&i.Correct,
+			&i.Accepted,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const reminderSeats = `-- name: ReminderSeats :many
 
 SELECT st.id, st.student_client_id, st.reminded_day_at, st.reminded_hour_at,
@@ -1339,7 +1472,7 @@ func (q *Queries) SaveGradeSettings(ctx context.Context, arg SaveGradeSettingsPa
 }
 
 const seatWithSession = `-- name: SeatWithSession :one
-SELECT st.id, st.session_id, st.student_client_id, st.group_id, st.answers, st.correct, st.total, st.status, st.reason, st.entered_by, st.entered_at, st.checked_by, st.checked_at, st.reminded_day_at, st.reminded_hour_at, st.updated_at, se.exam_id, se.subject, se.retake, se.test_id, se.starts_at, se.minutes, se.room, se.teacher_id,
+SELECT st.id, st.session_id, st.student_client_id, st.group_id, st.answers, st.correct, st.total, st.status, st.reason, st.entered_by, st.entered_at, st.checked_by, st.checked_at, st.reminded_day_at, st.reminded_hour_at, st.updated_at, se.exam_id, se.subject, se.retake, se.paper_id, se.starts_at, se.minutes, se.room, se.teacher_id,
        se.published_at, e.kind, e.academic_year, e.title AS exam_title
 FROM exam_seats st
 JOIN exam_sessions se ON se.id = st.session_id
@@ -1367,7 +1500,7 @@ type SeatWithSessionRow struct {
 	ExamID          pgtype.UUID
 	Subject         string
 	Retake          bool
-	TestID          pgtype.UUID
+	PaperID         pgtype.UUID
 	StartsAt        pgtype.Timestamptz
 	Minutes         int32
 	Room            string
@@ -1401,7 +1534,7 @@ func (q *Queries) SeatWithSession(ctx context.Context, id int64) (SeatWithSessio
 		&i.ExamID,
 		&i.Subject,
 		&i.Retake,
-		&i.TestID,
+		&i.PaperID,
 		&i.StartsAt,
 		&i.Minutes,
 		&i.Room,
@@ -1613,20 +1746,6 @@ func (q *Queries) SetPublishAt(ctx context.Context, arg SetPublishAtParams) erro
 	return err
 }
 
-const setTestExam = `-- name: SetTestExam :exec
-UPDATE practice_tests SET exam = $1 WHERE id = $2
-`
-
-type SetTestExamParams struct {
-	Exam bool
-	ID   pgtype.UUID
-}
-
-func (q *Queries) SetTestExam(ctx context.Context, arg SetTestExamParams) error {
-	_, err := q.db.Exec(ctx, setTestExam, arg.Exam, arg.ID)
-	return err
-}
-
 const studentGradeGroups = `-- name: StudentGradeGroups :many
 SELECT g.id, g.name FROM groups g
 WHERE g.id IN (
@@ -1672,7 +1791,7 @@ func (q *Queries) StudentGradeGroups(ctx context.Context, arg StudentGradeGroups
 
 const studentSeats = `-- name: StudentSeats :many
 
-SELECT st.id, st.session_id, st.student_client_id, st.group_id, st.answers, st.correct, st.total, st.status, st.reason, st.entered_by, st.entered_at, st.checked_by, st.checked_at, st.reminded_day_at, st.reminded_hour_at, st.updated_at, se.exam_id, se.subject, se.retake, se.test_id, se.starts_at, se.minutes, se.room, se.published_at,
+SELECT st.id, st.session_id, st.student_client_id, st.group_id, st.answers, st.correct, st.total, st.status, st.reason, st.entered_by, st.entered_at, st.checked_by, st.checked_at, st.reminded_day_at, st.reminded_hour_at, st.updated_at, se.exam_id, se.subject, se.retake, se.paper_id, se.starts_at, se.minutes, se.room, se.published_at,
        e.kind, e.academic_year, e.title AS exam_title, g.name AS group_name,
        a.id AS appeal_id, a.reason AS appeal_reason, a.status AS appeal_status, a.response AS appeal_response,
        a.created_at AS appeal_created_at, a.resolved_at AS appeal_resolved_at
@@ -1705,7 +1824,7 @@ type StudentSeatsRow struct {
 	ExamID           pgtype.UUID
 	Subject          string
 	Retake           bool
-	TestID           pgtype.UUID
+	PaperID          pgtype.UUID
 	StartsAt         pgtype.Timestamptz
 	Minutes          int32
 	Room             string
@@ -1752,7 +1871,7 @@ func (q *Queries) StudentSeats(ctx context.Context, student int32) ([]StudentSea
 			&i.ExamID,
 			&i.Subject,
 			&i.Retake,
-			&i.TestID,
+			&i.PaperID,
 			&i.StartsAt,
 			&i.Minutes,
 			&i.Room,
@@ -1768,45 +1887,6 @@ func (q *Queries) StudentSeats(ctx context.Context, student int32) ([]StudentSea
 			&i.AppealCreatedAt,
 			&i.AppealResolvedAt,
 		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const subjectQuestions = `-- name: SubjectQuestions :many
-SELECT tq.question_id, tq.module, q.status FROM practice_test_questions tq
-JOIN questions q ON q.id = tq.question_id
-WHERE tq.test_id = $1 AND tq.subject = $2
-ORDER BY tq.module, tq.position
-`
-
-type SubjectQuestionsParams struct {
-	TestID  pgtype.UUID
-	Subject string
-}
-
-type SubjectQuestionsRow struct {
-	QuestionID pgtype.UUID
-	Module     int16
-	Status     string
-}
-
-// A variant's questions of one subject, in the paper's order.
-func (q *Queries) SubjectQuestions(ctx context.Context, arg SubjectQuestionsParams) ([]SubjectQuestionsRow, error) {
-	rows, err := q.db.Query(ctx, subjectQuestions, arg.TestID, arg.Subject)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []SubjectQuestionsRow
-	for rows.Next() {
-		var i SubjectQuestionsRow
-		if err := rows.Scan(&i.QuestionID, &i.Module, &i.Status); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -1942,42 +2022,6 @@ func (q *Queries) TeacherOptions(ctx context.Context, arg TeacherOptionsParams) 
 	return items, nil
 }
 
-const testByCode = `-- name: TestByCode :one
-SELECT t.id, t.code, t.title, t.exam,
-       EXISTS (SELECT 1 FROM practice_test_versions v WHERE v.test_id = t.id)::bool AS published,
-       (SELECT count(*) FROM practice_test_questions tq
-        WHERE tq.test_id = t.id AND EXISTS (
-            SELECT 1 FROM practice_test_questions o JOIN practice_tests ot ON ot.id = o.test_id
-            WHERE o.question_id = tq.question_id AND o.test_id <> t.id AND NOT ot.exam))::int AS shared,
-       EXISTS (SELECT 1 FROM exam_sessions s WHERE s.test_id = t.id)::bool AS used
-FROM practice_tests t WHERE t.code = $1
-`
-
-type TestByCodeRow struct {
-	ID        pgtype.UUID
-	Code      string
-	Title     string
-	Exam      bool
-	Published bool
-	Shared    int32
-	Used      bool
-}
-
-func (q *Queries) TestByCode(ctx context.Context, code string) (TestByCodeRow, error) {
-	row := q.db.QueryRow(ctx, testByCode, code)
-	var i TestByCodeRow
-	err := row.Scan(
-		&i.ID,
-		&i.Code,
-		&i.Title,
-		&i.Exam,
-		&i.Published,
-		&i.Shared,
-		&i.Used,
-	)
-	return i, err
-}
-
 const updateExam = `-- name: UpdateExam :exec
 UPDATE exams SET kind = $1, academic_year = $2, title = $3, updated_at = now() WHERE id = $4
 `
@@ -2093,67 +2137,4 @@ func (q *Queries) UpsertTermGrade(ctx context.Context, arg UpsertTermGradeParams
 		arg.UpdatedBy,
 	)
 	return err
-}
-
-const variants = `-- name: Variants :many
-
-SELECT t.id, t.code, t.title,
-       count(*) FILTER (WHERE tq.subject = 'english')::int AS english,
-       count(*) FILTER (WHERE tq.subject = 'english' AND q.status = 'approved')::int AS english_approved,
-       count(*) FILTER (WHERE tq.subject = 'math')::int AS math,
-       count(*) FILTER (WHERE tq.subject = 'math' AND q.status = 'approved')::int AS math_approved,
-       s.id AS session_id, e.title AS exam_title
-FROM practice_tests t
-JOIN practice_test_questions tq ON tq.test_id = t.id
-JOIN questions q ON q.id = tq.question_id
-LEFT JOIN exam_sessions s ON s.test_id = t.id
-LEFT JOIN exams e ON e.id = s.exam_id
-WHERE t.exam
-GROUP BY t.id, s.id, e.title
-ORDER BY length(t.code), t.code
-`
-
-type VariantsRow struct {
-	ID              pgtype.UUID
-	Code            string
-	Title           string
-	English         int32
-	EnglishApproved int32
-	Math            int32
-	MathApproved    int32
-	SessionID       pgtype.UUID
-	ExamTitle       pgtype.Text
-}
-
-// Variants ---------------------------------------------------------------------
-// Tests kept for exams, with each subject's questions and the sitting that
-// used the test, if any.
-func (q *Queries) Variants(ctx context.Context) ([]VariantsRow, error) {
-	rows, err := q.db.Query(ctx, variants)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []VariantsRow
-	for rows.Next() {
-		var i VariantsRow
-		if err := rows.Scan(
-			&i.ID,
-			&i.Code,
-			&i.Title,
-			&i.English,
-			&i.EnglishApproved,
-			&i.Math,
-			&i.MathApproved,
-			&i.SessionID,
-			&i.ExamTitle,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
 }

@@ -83,9 +83,10 @@ INSERT INTO question_ai_reviews (question_id, test_id, qid, csv_id, risk, verdic
 VALUES (@question_id, @test_id, @qid, @csv_id, @risk, @verdict, @record);
 
 -- Every test with how far its review has come. A test opens to students when
--- all its questions are approved.
+-- all its questions are approved. The old exam variants are the examiners'
+-- (spec 40.5) and aren't listed.
 -- name: TestProgress :many
-SELECT t.code, t.title, t.exam,
+SELECT t.code, t.title,
        count(*)::int AS questions,
        count(*) FILTER (WHERE q.status = 'approved')::int AS approved,
        count(*) FILTER (WHERE q.ai_risk = 'red' AND q.status <> 'approved')::int AS red,
@@ -96,6 +97,7 @@ SELECT t.code, t.title, t.exam,
 FROM practice_tests t
 JOIN practice_test_questions tq ON tq.test_id = t.id
 JOIN questions q ON q.id = tq.question_id
+WHERE NOT t.exam
 GROUP BY t.id
 ORDER BY length(t.code), t.code;
 

@@ -1047,7 +1047,7 @@ export type ExamSessionDetail = Schemas["ExamSessionDetail"];
 export type ExamSessionInput = Schemas["ExamSessionInput"];
 export type ExamOptions = Schemas["ExamOptions"];
 export type ExamSeat = Schemas["ExamSeat"];
-export type ExamVariant = Schemas["ExamVariant"];
+export type ExamPaper = Schemas["ExamPaper"];
 export type ExamKeyItem = Schemas["ExamKeyItem"];
 export type ExamChange = Schemas["ExamChange"];
 export type ExamAppeal = Schemas["ExamAppeal"];
@@ -1265,22 +1265,156 @@ export function useDeleteExamSession(id: string) {
   });
 }
 
-/** Keeps a test for exams (the practice right), or gives it back to practice. */
-export function useSetExamVariant(code: string) {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: (exam: boolean) =>
-      call(
-        api.PUT("/v1/admin/exam-variants/{code}", {
-          params: { header: CSRF, path: { code } },
-          body: { exam },
-        }),
-      ),
-    onSuccess: () => {
-      void qc.invalidateQueries({ queryKey: ["practice"] });
-      void qc.invalidateQueries({ queryKey: ["exams"] });
+// ---- The examiners' test library (spec 40.5) ----
+
+export type ExamTestSummary = Schemas["ExamTestSummary"];
+export type ExamTest = Schemas["ExamTest"];
+export type ExamTestQuestion = Schemas["ExamTestQuestion"];
+export type ExamTestFigure = Schemas["ExamTestFigure"];
+export type ExamTestModule = Schemas["ExamTestModule"];
+export type ExamTestJob = Schemas["ExamTestJob"];
+export type ExamTestMetaInput = Schemas["ExamTestMetaInput"];
+export type ExamTestQuestionInput = Schemas["ExamTestQuestionInput"];
+export type ExamTestFileKind = "original" | "booklet" | "key";
+
+/** Where one of a test's PDFs is read (download=1 for an attachment). */
+export function examTestFile(id: string, kind: ExamTestFileKind, download = false): string {
+  return `/v1/admin/exam-tests/${id}/files/${kind}${download ? "?download=1" : ""}`;
+}
+
+/** Where a question's figure is read: as shown, or its cut or redraw. */
+export function examTestFigure(id: string, n: number, name: string, v?: "cut" | "redrawn"): string {
+  return `/v1/admin/exam-tests/${id}/questions/${n}/figures/${encodeURIComponent(name)}${v ? `?v=${v}` : ""}`;
+}
+
+/** The PDFs are being made again after a change (the worker waits 20 s for the edits to stop). */
+export const rebuilding = (t: ExamTestSummary) => t.files.stale && !t.files.build_error && t.state !== "importing" && t.state !== "failed";
+
+export function useExamTests() {
+  return useQuery({
+    queryKey: ["exam-tests"],
+    queryFn: () => call(api.GET("/v1/admin/exam-tests")),
+    // Claude's imports report their steps as they go.
+    refetchInterval: (q) => (q.state.data?.tests.some((t) => t.job?.open || rebuilding(t)) ? 3000 : false),
+  });
+}
+
+export function useExamTest(id: string) {
+  return useQuery({
+    queryKey: ["exam-tests", id],
+    enabled: id !== "",
+    queryFn: () => call(api.GET("/v1/admin/exam-tests/{id}", { params: { path: { id } } })),
+    refetchInterval: (q) => {
+      const t = q.state.data;
+      return t && (t.job?.open || rebuilding(t)) ? 3000 : false;
     },
   });
+}
+
+/** Sends a file as the body, the way the library's uploads take one. */
+async function sendFile<T>(url: string, method: "POST" | "PUT", file: Blob, type: string): Promise<T> {
+  let res: Response;
+  try {
+    res = await fetch(url, { method, body: file, credentials: "same-origin", headers: { "Content-Type": type, ...CSRF } });
+  } catch {
+    throw new ApiError(0, "network", "Can’t reach SATMAKON. Check the connection and try again.");
+  }
+  if (res.ok) return (await res.json()) as T;
+  const json = (await res.json().catch(() => ({}))) as { error?: { code?: string; message?: string; request_id?: string } };
+  if (res.status === 413 && !json.error) throw new ApiError(413, "too_large", "The file is too large.");
+  throw new ApiError(res.status, json.error?.code ?? "unknown", json.error?.message ?? `Unexpected answer (${res.status}).`, json.error?.request_id);
+}
+
+/** A test as the API answered a change: written into its query; the list and the sitting form's choices refetched. */
+function useTestChange<T>(fn: (v: T) => Promise<ExamTest>) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: fn,
+    onSuccess: (t) => {
+      qc.setQueryData(["exam-tests", t.id], t);
+      void qc.invalidateQueries({ queryKey: ["exam-tests"], exact: true });
+      void qc.invalidateQueries({ queryKey: ["exams", "options"] });
+    },
+  });
+}
+
+export type ImportInput = { file: File; subject: "english" | "math"; title: string; level: string; kinds: string[] };
+
+export function useImportExamTest() {
+  return useTestChange(({ file, subject, title, level, kinds }: ImportInput) => {
+    const q = new URLSearchParams({ subject, name: file.name });
+    if (title.trim()) q.set("title", title.trim());
+    if (level.trim()) q.set("level", level.trim());
+    if (kinds.length) q.set("kinds", kinds.join(","));
+    return sendFile<ExamTest>(`/v1/admin/exam-tests?${q}`, "POST", file, "application/pdf");
+  });
+}
+
+export function useSaveExamTest(id: string) {
+  return useTestChange((body: ExamTestMetaInput) =>
+    call(api.PUT("/v1/admin/exam-tests/{id}", { params: { header: CSRF, path: { id } }, body })),
+  );
+}
+
+/** Retry an import, make the PDFs, approve, or reopen. */
+export function useExamTestAction(id: string) {
+  return useTestChange((action: "retry" | "build" | "approve" | "reopen") => {
+    const params = { params: { header: CSRF, path: { id } } };
+    switch (action) {
+      case "retry":
+        return call(api.POST("/v1/admin/exam-tests/{id}/retry", params));
+      case "build":
+        return call(api.POST("/v1/admin/exam-tests/{id}/build", params));
+      case "approve":
+        return call(api.POST("/v1/admin/exam-tests/{id}/approve", params));
+      case "reopen":
+        return call(api.POST("/v1/admin/exam-tests/{id}/reopen", params));
+    }
+  });
+}
+
+export function useDeleteExamTest(id: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () => call(api.DELETE("/v1/admin/exam-tests/{id}", { params: { header: CSRF, path: { id } } })),
+    onSuccess: () => {
+      qc.removeQueries({ queryKey: ["exam-tests", id] });
+      void qc.invalidateQueries({ queryKey: ["exam-tests"], exact: true });
+      void qc.invalidateQueries({ queryKey: ["exams", "options"] });
+    },
+  });
+}
+
+export function useSaveExamTestQuestion(id: string) {
+  return useTestChange(({ n, body }: { n: number; body: ExamTestQuestionInput }) =>
+    call(api.PUT("/v1/admin/exam-tests/{id}/questions/{n}", { params: { header: CSRF, path: { id, n } }, body })),
+  );
+}
+
+/** A new question at `number` (0: last). */
+export function useAddExamTestQuestion(id: string) {
+  return useTestChange((body: ExamTestQuestionInput & { number?: number }) =>
+    call(api.POST("/v1/admin/exam-tests/{id}/questions", { params: { header: CSRF, path: { id } }, body })),
+  );
+}
+
+export function useDeleteExamTestQuestion(id: string) {
+  return useTestChange((n: number) =>
+    call(api.DELETE("/v1/admin/exam-tests/{id}/questions/{n}", { params: { header: CSRF, path: { id, n } } })),
+  );
+}
+
+export function useCheckExamTestQuestion(id: string) {
+  return useTestChange(({ n, checked }: { n: number; checked: boolean }) =>
+    call(api.PUT("/v1/admin/exam-tests/{id}/questions/{n}/checked", { params: { header: CSRF, path: { id, n } }, body: { checked } })),
+  );
+}
+
+/** An examiner's own picture in place of a figure (PNG, JPEG or SVG). */
+export function useReplaceExamTestFigure(id: string) {
+  return useTestChange(({ n, name, file }: { n: number; name: string; file: File }) =>
+    sendFile<ExamTest>(examTestFigure(id, n, name), "PUT", file, file.type || "application/octet-stream"),
+  );
 }
 
 // ---- Support lessons (spec 36) ----

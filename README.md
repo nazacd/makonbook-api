@@ -90,6 +90,7 @@ All configuration comes from environment variables (see `.env.example`).
 
 ```
 cmd/makonbook/         entry point and subcommands
+cmd/typesetter/        the exam tests' LaTeX sidecar (deploy/typesetter), no network
 api/openapi.yaml       API contract for the mobile app and admin panel
 db/migrations/         goose SQL migrations, embedded in the binary
 internal/
@@ -100,6 +101,7 @@ internal/
   hollihop/            read-only HolliHop API client
   people/              mirror of HolliHop people and groups; login phones; data-quality issues
   sync/                sync runs: fetch → people.Apply in one transaction → cursor, guard, alerts
+  examtests/           the examiners' test library: import with Claude, review, the PDFs (spec 40.5)
   system/              health checks and public app config
     queries.sql        each feature's SQL
     systemdb/          sqlc-generated code — do not edit

@@ -105,7 +105,7 @@ func (s *Service) StudentExam(ctx context.Context, student int32, seatID int64) 
 		}
 		out := studentExamOf(r, s.now())
 		if out.State == "published" {
-			p, _, err := s.paperOf(ctx, q, r.TestID, r.Subject)
+			p, err := s.paperOf(ctx, q, r.PaperID)
 			if err != nil {
 				return out, err
 			}

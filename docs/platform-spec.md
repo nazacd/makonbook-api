@@ -2055,12 +2055,14 @@ The old MakonBook's term exams, and monthly exams beside them (D61): the office 
 the admin panel and check them (D59), and the published results become the term grades (section 30). Step 2, sitting
 it in the browser, comes later.
 
-### 35.1 Variants
-A **variant** is a practice test kept for exams (`practice_tests.exam`): never published to students (publishing skips
-it) and its questions stay out of the bank, draws, sets and the Arena for good (`held_questions`). Editors mark a test
-as one on its page in the admin panel (`PUT /v1/admin/exam-variants/{code}`), only a new test: never published, no
-question shared with a practice test (`409 variant_not_new`). A variant a sitting used stays one (`409 variant_used`).
-A paper is a variant's questions of one subject, in order (module 1, then module 2), numbered from 1.
+### 35.1 Tests
+A sitting is sat on a **test from the examiners' library** (40.5): of the sitting's subject, approved, and in no
+other sitting. A paper is the test's questions, numbered from 1 as the examiners type them.
+Before the library (migration 00075) a sitting was sat on a **variant**: a practice test kept for exams
+(`practice_tests.exam`), never published, its questions out of the bank, draws, sets and the Arena for good
+(`held_questions`). Every variant moved into the library as one test for each subject it has (`<code>-M`,
+`<code>-RW`), ready when every question had been approved, and the sittings on it point at those tests (they still
+name the variant). The old variants stay hidden from practice; editors no longer make new ones.
 
 ### 35.2 Exams and sittings (admins)
 - `exams`: kind (`monthly`, `midterm`, `final`), academic year, title, and `exam_groups`: the groups that sit it,
@@ -2071,8 +2073,8 @@ A paper is a variant's questions of one subject, in order (module 1, then module
   branch admin saw and changed the exams of their groups.)
 - `exam_sessions`: a sitting of a subject: **the main one** (one per exam and subject: every student of the exam's
   groups in that subject gets a seat, `exam_seats`; "Add new students" seats those who joined later) and **retakes**
-  (students added by hand, absent and late first). Each on a variant **no other sitting uses**, with the subject's
-  questions all approved; a start, minutes (70 by default), a room and the teacher in the room (optional, a name
+  (students added by hand, absent and late first). Each on a test of the library that an examiner approved and **no
+  other sitting has** (its booklet shows in the form as it is chosen); a start, minutes (70 by default), a room and the teacher in the room (optional, a name
   only: teachers don't see the papers).
 - A sitting nobody typed into can be deleted (`409 exam_touched`); an exam without sittings too.
 - The panel (an examiner's has no sidebar: To do, Exams, Re-checks and Term grades along the top): **To do** (papers to
@@ -2092,7 +2094,7 @@ exam_not_over`; the key is hidden until then) and closes at publication (`409 ex
 - A blank paper marked checked counts as typed, every question skipped. "Mark typed papers checked" checks the
   pending ones already typed.
 - The panel keeps typed papers in the tab until they are saved (asking before the tab closes with any unsaved),
-  draws each paper as the printed answer sheet of its variant (SAT MAKON's header, the student's name, group, test
+  draws each paper as the printed answer sheet of its test (SAT MAKON's header, the student's name, group, test
   and date, a box per module from the key's `module`: four bubbles a multiple-choice question, filled as in pen,
   a math box a grid-in, typed like Desmos and sent as the plain answer, such as `5/2`), marks it in red
   pen as it is typed, stamps it absent, late, annulled or checked, moves on by itself after a letter, and saves
@@ -2128,7 +2130,7 @@ Students: `GET /v1/me/exams`, `GET /v1/me/exams/{seat}`, `POST /v1/me/exams/{sea
 right: `/v1/admin/exams` (list, new, options, one, change, delete, `…/{id}/sessions`), `/v1/admin/exam-sessions/{id}`
 (one, the answer sheet with the key, marks, re-checks and journal; change, delete, `…/seats`, `…/publication`, `PUT
 …/papers`, `POST …/checked`), `POST /v1/admin/exam-seats/{seat}/correction`, `GET /v1/admin/exam-appeals`, `POST
-/v1/admin/exam-appeals/{id}/keep`; `/v1/admin/exam-variants` (the `practice` right). Notifications of kind `exam`, to
+/v1/admin/exam-appeals/{id}/keep`; the library, `/v1/admin/exam-tests` (40.5). Notifications of kind `exam`, to
 students only (migration 00072 cleared the teachers' old ones).
 
 ## 36. Support lessons (built, for the web; D53)
@@ -2573,8 +2575,7 @@ pusher drops these (39.4); `arena` and `arena_chat` can each be switched off (39
 ## 40. Courses, grades and the exam plan (D61)
 
 What the office agreed on 2026-12-12 for the exams after the paper sittings (35). The course grade (40.1 to 40.3)
-is built; the exam plan, the test library and what teachers see of a test (40.4 to 40.7) are the plan, in the
-order of 40.8.
+and the test library's import, review and PDFs (40.5) are built; the rest is the plan, in the order of 40.8.
 
 ### 40.1 Courses (built)
 A **course** is a group's stretch between two finals: it runs from the day after the group's previous final (or
@@ -2628,22 +2629,48 @@ decimal) and, from it, a **letter and points** on a scale the office sets. Four 
   12 January"), and **only an examiner schedules an exam**, when they choose: before, after, or with no plan at
   all. A group that has to wait for its next level simply stays, and the reminders follow its course.
 
-### 40.5 The test library (planned)
-- **A Tests page only the examiners see**, in place of the exam variants of 35.1: each test with its subject, level,
-  the kinds it suits, where it came from, its state (draft, in review, ready, used, seen) and its PDFs (the booklet
-  with its answer sheet at the end, the key with solutions, the original), in a private bucket.
-- **Formats differ from test to test**: each test says its sections, modules and questions; a Foundation test need
-  not look like the SAT.
-- **Import**: an examiner uploads a PDF (scanned or digital, with or without a key; the sources vary). In the
-  background, Claude Opus 5.5 reads it into questions, redraws the figures, solves every question twice on its own
-  and compares the answers with each other and with the key, and lays the test out in LaTeX (two columns, the
-  shield, the watermark **"SAT MAKON"**, page numbers, the answer sheet). An examiner reviews it beside the
-  original, flagged questions first, and approves it; only an approved test is used.
-- **Remake**: a new test on an old one's plan (each question's section, skill, type and difficulty), with new
-  numbers, wording, choices and figures, solved again, reviewed and approved like an import.
-- **Reorder**: the same questions in another order, with the choices' letters moved, so neighbours get different
-  copies; the answer sheet knows each copy, so typing still works.
-- **The answer sheet** has corner marks and a code from the start, so a scan or a photo can fill a paper in later.
+### 40.5 The test library (built; Remake and Reorder planned)
+- **Tests** (admin panel, Exams → Tests) are for the `exams` right only (examiners, the CEO, the IT moderator):
+  nobody else reads a test, its questions or its PDFs. A test (`exam_tests`) has a code, a title, a subject, a level
+  (in words until levels exist, 40.4), the kinds it suits (monthly, mid-term, final; none means any), its modules
+  (title, minutes, directions), a note, where it came from (an import or an old variant, 35.1) and its state:
+  **importing**, **failed** (it can be tried again), **to review** or **ready**. A ready test a sitting has is **in a
+  sitting**: nothing of it changes any more and it can't be deleted (`409 test_used`).
+- **Formats differ from test to test**: a test is its modules and its numbered questions (`exam_test_questions`, in
+  the practice bank's content format), multiple choice or written, with a passage or not; a Foundation test need not
+  look like the SAT.
+- **Its PDFs** are in MakonBook's private bucket: the **original** (an import's upload), the **booklet** and the
+  **key**. The booklet is laid out in LaTeX by the **typesetter**, a sidecar with no network (`cmd/typesetter`): a
+  cover with the shield, two columns, the watermark **"SAT MAKON"**, page numbers at the foot, and the **answer
+  sheet** at the end (the student's name, group and date, the test's code and a QR code with the content's stamp, a
+  box per module, a mark in each corner, so that a scan can fill a paper in later). The key has each answer and its
+  explanation. After a change the worker makes them again, once, a few seconds later.
+- **Import**: an examiner uploads a PDF (at most 40 MB and 160 pages; scanned or digital, with or without a key)
+  with the subject, a title, the level and the kinds. In the background (a job of the worker, which picks up where it
+  was after a restart), Claude finds the modules and the key, reads each module into questions, finds each
+  figure on its page, cuts it out and redraws it, compares the drawing with the cut (and keeps the cut when they
+  differ), then solves every question twice, each time on its own. When the two solutions agree their answer is
+  kept, else the key's, else the first solution's. What needs a look is **flagged**: the solutions disagree, the key
+  gives another answer, a solution failed, a figure couldn't be redrawn, or part of it couldn't be read. The page
+  shows the step and how far it is; each job keeps its tokens.
+- **Review**: the test beside its original (Original, Booklet and Key; each question links to its page of the
+  original), the questions to check first. An examiner changes a question (its text, choices, answer, explanation,
+  skill from the bank's list, difficulty, which picture of a figure is used, or a picture of their own), adds one or
+  takes one out, and marks each checked. **Approve** needs every question answered, none flagged and unchecked, and
+  the PDFs made from the questions as they are (`409 test_incomplete` says what is left). Changing a ready test's
+  questions sends it back to review; changing its details keeps it approved. A ready test can be reopened for changes
+  until a sitting has it.
+- **A sitting** is given a ready test of its subject that no sitting has (`paper_id`), those that suit the exam's
+  kind first; the form shows its booklet, to read and download.
+- **The API**: `/v1/admin/exam-tests` (list with `can_import`; import, the PDF as the body; one, change, delete;
+  `…/retry`, `…/build`, `…/approve`, `…/reopen`, `…/files/{original|booklet|key}`, `…/questions`,
+  `…/questions/{n}` and its `…/checked`, `…/questions/{n}/figures/{name}`). `409 test_used`, `test_busy` (being read
+  or laid out), `test_incomplete`, `test_state`, `import_off` (no Claude key, bucket or typesetter on the server);
+  `422 invalid_test`; `413` for a PDF over 40 MB or a picture over 5 MB.
+- **Remake** (planned): a new test on an old one's plan (each question's section, skill, type and difficulty), with
+  new numbers, wording, choices and figures, solved again, reviewed and approved like an import.
+- **Reorder** (planned): the same questions in another order, with the choices' letters moved, so neighbours get
+  different copies; the answer sheet knows each copy, so typing still works.
 
 ### 40.6 Who sees what of a test (planned)
 - **Monthly exams**: once their results are out, students and their teachers see the test, its key and each answer.
@@ -2657,7 +2684,7 @@ decimal) and, from it, a **letter and points** on a scale the office sets. Four 
 
 ### 40.8 Order
 1. The course grade (built).
-2. The test library, import and review, the PDFs, choosing a test in a sitting; the exam variants move in.
+2. The test library, import and review, the PDFs, choosing a test in a sitting; the exam variants move in (built).
 3. Levels and the plan's reminders.
 4. Remake and Reorder.
 5. What teachers see (40.6).
