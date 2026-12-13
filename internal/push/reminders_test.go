@@ -300,14 +300,17 @@ VALUES ('00000000-0000-0000-0000-0000000000c5', 'Winter Cup', 'math', 'bank', $1
 	}
 	for _, stmt := range []string{
 		`INSERT INTO exams (id, kind, academic_year, title, created_by) VALUES ('00000000-0000-0000-0000-0000000000f1', 'midterm', '2026/2027', 'Winter mid-term', 'Admin')`,
+		`INSERT INTO exam_tests (id, code, title, subject, source, state, created_by, approved_by, approved_at) VALUES
+		   ('00000000-0000-0000-0000-0000000000d1', 'MID1-M', 'MID1, Math', 'math', 'variant', 'ready', 'Admin', 'Admin', now()),
+		   ('00000000-0000-0000-0000-0000000000d2', 'MID2-RW', 'MID2, Reading and Writing', 'english', 'import', 'ready', 'Admin', 'Admin', now())`,
 	} {
 		if _, err := r.pool.Exec(ctx, stmt); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if _, err := r.pool.Exec(ctx, `INSERT INTO exam_sessions (id, exam_id, subject, test_id, starts_at, minutes, room, created_by) VALUES
-  ('00000000-0000-0000-0000-0000000000f2', '00000000-0000-0000-0000-0000000000f1', 'math', '00000000-0000-0000-0000-0000000000e3', $1, 70, 'Room 4', 'Admin'),
-  ('00000000-0000-0000-0000-0000000000f3', '00000000-0000-0000-0000-0000000000f1', 'english', '00000000-0000-0000-0000-0000000000e4', $2, 64, '', 'Admin')`,
+	if _, err := r.pool.Exec(ctx, `INSERT INTO exam_sessions (id, exam_id, subject, paper_id, starts_at, minutes, room, created_by) VALUES
+  ('00000000-0000-0000-0000-0000000000f2', '00000000-0000-0000-0000-0000000000f1', 'math', '00000000-0000-0000-0000-0000000000d1', $1, 70, 'Room 4', 'Admin'),
+  ('00000000-0000-0000-0000-0000000000f3', '00000000-0000-0000-0000-0000000000f1', 'english', '00000000-0000-0000-0000-0000000000d2', $2, 64, '', 'Admin')`,
 		at(15, 0).AddDate(0, 0, 3), at(9, 0).AddDate(0, 0, 1)); err != nil {
 		t.Fatal(err)
 	}

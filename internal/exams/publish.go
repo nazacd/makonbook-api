@@ -44,7 +44,7 @@ func (s *Service) publish(ctx context.Context, id pgtype.UUID, by string) error 
 				c.Pending++
 			}
 		}
-		if ready, why := readiness(sessionFrom(base, "", "", c, s.now()), s.now()); !ready {
+		if ready, why := readiness(sessionFrom(base, paperRef{}, "", c, s.now()), s.now()); !ready {
 			if why == "" {
 				why = "Already published."
 			}

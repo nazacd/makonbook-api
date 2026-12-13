@@ -823,6 +823,7 @@ code { font: 12px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
 .sat-file { position: sticky; top: 12px; display: grid; gap: 12px; }
 .sat-file-note { margin: 0; padding: 24px 0; text-align: center; }
 .sat-pdf { display: grid; gap: 12px; }
+.pdf-page-box { min-width: 0; }
 .sat-pdf-page { display: block; width: 100%; border-radius: 6px; background: #fff; box-shadow: 0 0 0 1px var(--line); }
 .sat-picture { display: block; max-width: 100%; max-height: 80vh; margin: 0 auto; border-radius: 6px; }
 @media (max-width: 1000px) { .sat-cert { grid-template-columns: minmax(0, 1fr); } .sat-file { position: static; } }
@@ -1383,3 +1384,44 @@ td.gr-part { background: color-mix(in srgb, var(--surface-2) 55%, transparent); 
   .gr-figures > div { justify-items: start; }
 }
 @media (prefers-reduced-motion: reduce) { .gr-bar > span { transition: none; } }
+
+/* ---- The examiners' test library (exams/Tests, TestReview, TestForms) ---- */
+.field .label, .field legend.label { font-size: 12.5px; color: var(--text-2); font-weight: 700; }
+.field legend.label { margin-bottom: 6px; padding: 0; }
+.pdf-pane { display: grid; gap: 10px; min-width: 0; }
+.pdf-pane-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.pdf-pane-bar .btn svg { margin-right: 4px; vertical-align: -2px; }
+.test-review { display: grid; gap: 16px; align-items: start; }
+.test-review-pdf { display: grid; gap: 10px; max-height: 70vh; overflow: auto; }
+@media (min-width: 1200px) {
+  .test-review { grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); }
+  .test-review-pdf { position: sticky; top: 16px; max-height: calc(100vh - 32px); }
+}
+.test-modules { display: flex; flex-wrap: wrap; gap: 8px; }
+.test-module { display: grid; gap: 2px; padding: 8px 12px; border-radius: var(--radius-sm); background: var(--surface); border: 1px solid var(--line); }
+.test-module-edit { display: grid; gap: 6px; padding: 10px 0; border-top: 1px solid var(--line); }
+.tq { display: grid; gap: 12px; scroll-margin-top: 16px; }
+.tq-flagged { border-left: 4px solid var(--fill-watch); }
+.tq-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
+.tq-head .btn svg { margin-right: 4px; vertical-align: -2px; }
+.tq-facts { display: flex; flex-wrap: wrap; gap: 8px 24px; margin: 0; }
+.tq-facts dt { color: var(--text-3); font-weight: 700; font-size: 11.5px; text-transform: uppercase; letter-spacing: 0.04em; }
+.tq-facts dd { margin: 2px 0 0; font-weight: 700; }
+.tq details > summary { cursor: pointer; color: var(--accent); font-weight: 600; }
+.tq details[open] > summary { margin-bottom: 8px; }
+.tq-figure { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-start; padding: 8px 0; }
+.tq-figure figure { margin: 0; display: grid; gap: 4px; }
+.tq-figure img { max-width: 260px; max-height: 220px; object-fit: contain; background: #fff; border-radius: 6px; border: 1px solid var(--line); }
+.tq-figure p { flex-basis: 100%; margin: 0; }
+.tq-figure-edit { display: grid; grid-template-columns: 160px minmax(0, 1fr); gap: 12px; align-items: start; padding: 10px 0; border-top: 1px solid var(--line); }
+.tq-figure-edit img { width: 100%; max-height: 160px; object-fit: contain; background: #fff; border-radius: 6px; border: 1px solid var(--line); }
+@media (max-width: 700px) { .tq-figure-edit { grid-template-columns: minmax(0, 1fr); } }
+.tq-solve { padding: 8px 0; border-top: 1px solid var(--line); }
+.topshell .test-review-pdf { top: 84px; max-height: calc(100vh - 100px); }
+.topshell .tq { scroll-margin-top: 90px; }
+.sitting-paper { max-height: 560px; overflow: auto; padding: 12px; border-radius: var(--radius-sm); background: var(--surface-2); border: 1px solid var(--line); }
+/* The booklet's pages side by side, small: Download or Open the test to read it whole. */
+.sitting-paper .pdf-pane-pages { grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); }
+.seg-scroll { max-width: 100%; overflow-x: auto; scrollbar-width: none; }
+.narrow-only { display: none; }
+@media (max-width: 700px) { .wide-only { display: none; } .narrow-only { display: inline; } }

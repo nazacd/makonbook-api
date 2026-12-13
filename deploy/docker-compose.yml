@@ -10,6 +10,10 @@
 # and a headless Chrome that draws question pictures:
 #   makonbook-renderer    reached only by the API, on the internal `render`
 #                         network (no internet), at ws://makonbook-renderer:9222
+# and the typesetter that lays out the examiners' tests as PDFs (spec 40.5):
+#   makonbook-typesetter  reached only by the API and the worker, on the
+#                         internal `typeset` network (no internet), at
+#                         http://makonbook-typesetter:8090
 #
 # Postgres is the shared `db` container on sat_makon_network; this stack uses
 # its own database and non-superuser role (makonbook_api). No host ports are
@@ -52,9 +56,11 @@ services:
       HTTP_ADDR: ":8080"
       TRUST_PROXY: "true"
       RENDERER_URL: ws://makonbook-renderer:9222
+      TYPESETTER_URL: http://makonbook-typesetter:8090
     networks:
       - sat_makon_network
       - render
+      - typeset
     expose:
       - "8080"
     mem_limit: 512m
@@ -65,11 +71,22 @@ services:
       retries: 3
       start_period: 10s
 
+  # HolliHop sync and the background work: notifications, and the exam
+  # tests' imports (Claude reads a PDF page by page) and PDFs, which hold a
+  # whole test's pages in memory at once.
   worker:
     <<: *common
     container_name: makonbook-api-worker
     command: ["worker"]
-    mem_limit: 256m
+    environment:
+      APP_ENV: production
+      HTTP_ADDR: ":8080"
+      TRUST_PROXY: "true"
+      TYPESETTER_URL: http://makonbook-typesetter:8090
+    networks:
+      - sat_makon_network
+      - typeset
+    mem_limit: 768m
 
   # The teachers' Telegram group review (spec 9.4): posts questions as
   # pictures, counts votes. Off until TELEGRAM_REVIEW_TOKEN is set.
@@ -115,8 +132,35 @@ services:
         max-size: "10m"
         max-file: "3"
 
+  # The exam tests' PDFs (spec 40.5): LaTeX, poppler and librsvg behind a
+  # small HTTP server (cmd/typesetter, deploy/typesetter/Dockerfile). It is
+  # handed every file of a compile and reaches nothing. Two compiles at once.
+  typesetter:
+    image: ${TYPESETTER_IMAGE:-nazacd/makonbook-typesetter:latest}
+    pull_policy: always
+    container_name: makonbook-typesetter
+    restart: always
+    environment:
+      HOME: /tmp
+      TEXMFVAR: /tmp/texmf-var
+    networks:
+      - typeset
+    mem_limit: 1g
+    read_only: true
+    tmpfs:
+      - /tmp:size=768m
+    security_opt:
+      - no-new-privileges:true
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
 networks:
   sat_makon_network:
     external: true
   render:
     internal: true # the renderer reaches nothing outside it
+  typeset:
+    internal: true # nor does the typesetter

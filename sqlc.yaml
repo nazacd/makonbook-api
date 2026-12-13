@@ -190,6 +190,14 @@ sql:
         sql_package: pgx/v5
   - engine: postgresql
     schema: db/migrations
+    queries: internal/examtests/queries.sql
+    gen:
+      go:
+        package: examtestsdb
+        out: internal/examtests/examtestsdb
+        sql_package: pgx/v5
+  - engine: postgresql
+    schema: db/migrations
     queries: internal/support/queries.sql
     gen:
       go:

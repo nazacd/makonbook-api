@@ -1,10 +1,9 @@
-import { BookOpenCheck, CheckCheck, ClipboardCheck } from "lucide-react";
+import { BookOpenCheck, CheckCheck } from "lucide-react";
 import { Link, useNavigate, useParams } from "react-router";
 
 import {
   useApproveTest,
   usePracticeTest,
-  useSetExamVariant,
   type QuestionSummary,
 } from "../api/hooks";
 import { ErrorNotice, Loading, Notice, PageIcon } from "../components/ui";
@@ -15,7 +14,6 @@ export function PracticeTestPage() {
   const { code = "" } = useParams();
   const test = usePracticeTest(code);
   const approveAll = useApproveTest(code);
-  const variant = useSetExamVariant(code);
   const navigate = useNavigate();
 
   if (test.isPending) return <Loading />;
@@ -40,16 +38,8 @@ export function PracticeTestPage() {
         "Each one gets the AI’s fix without anyone reading it, and is approved in your name. " +
         "Questions you already edited are approved as they are. " +
         "The ones the AI has no fix for, or asks a person to look at, stay in review.\n\n" +
-        (t.exam
-          ? "It stays an exam variant: students never get it."
-          : "Once every question is approved the test is published for students."),
+        "Once every question is approved the test is published for students.",
     ) && approveAll.mutate();
-  const askVariant = () =>
-    window.confirm(
-      t.exam
-        ? `Give ${t.title} back to practice?\n\nIts questions return to the bank, and once they are all approved students get it as a mock test.`
-        : `Keep ${t.title} for exams?\n\nStudents never get it as a mock test, and its questions leave the question bank, homework draws and the Arena for good. Only a test students never had, with no question in another test, can be one.`,
-    ) && variant.mutate(!t.exam);
 
   return (
     <div className="stack">
@@ -62,16 +52,9 @@ export function PracticeTestPage() {
             <PageIcon icon={BookOpenCheck} />
             {t.title}</h1>
           <p className="muted">
-            {t.exam && (
-              <span className="chip accent" style={{ marginRight: 8 }}>
-                Exam variant
-              </span>
-            )}
             {t.approved}/{t.questions} approved · {t.red} red, {t.yellow} yellow
             to go ·{" "}
-            {t.exam
-              ? "kept for mid-term and final exams, never published to students"
-              : t.published > 0
+            {t.published > 0
               ? `students have version ${t.published}${t.open ? "" : "; a new one is published once every question is approved again"}`
               : t.open
                 ? "publishing for students within a few minutes"
@@ -79,16 +62,6 @@ export function PracticeTestPage() {
           </p>
         </div>
         <div className="toolbar">
-          {(t.exam || t.published === 0) && (
-            <button
-              className="btn secondary"
-              disabled={variant.isPending}
-              onClick={askVariant}
-            >
-              <ClipboardCheck size={16} aria-hidden />
-              {t.exam ? "Back to practice" : "Use as an exam variant"}
-            </button>
-          )}
           {toGo > 0 && (
             <button
               className="btn"
@@ -103,12 +76,6 @@ export function PracticeTestPage() {
           )}
         </div>
       </div>
-      {variant.isError && (
-        <ErrorNotice
-          error={variant.error}
-          title={t.exam ? "Still an exam variant" : "Not made an exam variant"}
-        />
-      )}
       {approveAll.isError && (
         <ErrorNotice
           error={approveAll.error}

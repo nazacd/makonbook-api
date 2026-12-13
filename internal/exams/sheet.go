@@ -96,7 +96,7 @@ func (s *Service) SaveSheet(ctx context.Context, sc scope.Offices, by, id string
 		if err != nil {
 			return err
 		}
-		p, _, err := s.paperOf(ctx, q, row.TestID, row.Subject)
+		p, err := s.paperOf(ctx, q, row.PaperID)
 		if err != nil {
 			return err
 		}
@@ -292,7 +292,7 @@ func (s *Service) Correct(ctx context.Context, sc scope.Offices, by string, seat
 		if !statuses[in.Status] || in.Status == StatusPending {
 			return &InputError{"the status is checked, absent, late or annulled"}
 		}
-		p, _, err := s.paperOf(ctx, q, row.TestID, row.Subject)
+		p, err := s.paperOf(ctx, q, row.PaperID)
 		if err != nil {
 			return err
 		}

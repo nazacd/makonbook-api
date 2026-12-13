@@ -30,7 +30,8 @@ func (h *Handler) registerPractice(mux *http.ServeMux) {
 	mux.HandleFunc("PUT /v1/admin/practice/questions/{id}", edit(h.practiceUpdate))
 	mux.HandleFunc("POST /v1/admin/practice/questions/{id}/approval", edit(h.practiceApproval))
 	mux.HandleFunc("POST /v1/admin/practice/questions/{id}/picture", edit(h.practicePicture))
-	mux.HandleFunc("GET /v1/admin/practice/taxonomy", edit(h.practiceTaxonomy))
+	// The skills are no test content: the examiners tag their library's questions with them too.
+	mux.HandleFunc("GET /v1/admin/practice/taxonomy", h.Need(RightPractice, RightExams)(h.practiceTaxonomy))
 	mux.HandleFunc("GET /v1/admin/practice/figures", edit(h.practiceFigure))
 	mux.HandleFunc("POST /v1/admin/practice/images", edit(h.practiceUpload))
 	mux.HandleFunc("GET /v1/admin/practice/reports", reports(h.practiceReports))

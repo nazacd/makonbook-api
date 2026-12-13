@@ -72,28 +72,23 @@ const (
 	CodeGroupSeated   = "exam_group_seated" // a group with seats stays in the exam
 	CodeAppealClosed  = "appeal_closed"     // asked already, too late, or no result to re-check
 	CodeAppealDone    = "appeal_answered"
-	CodeVariantUsed   = "variant_used"     // a sitting uses the variant
-	CodeVariantFresh  = "variant_not_new"  // published, or sharing questions with practice tests
-	CodeVariantNoExam = "variant_not_exam" // the test isn't kept for exams
+	CodePaperUsed     = "paper_used"      // another sitting has the library test
+	CodePaperNotReady = "paper_not_ready" // the library test isn't approved
 )
-
-// Keys gives questions by id with their keys (practice.Service.BankQuestions).
-type Keys func(ctx context.Context, ids []string) (map[string]practice.PackageQuestion, error)
 
 // Service is the exams' rules.
 type Service struct {
 	pool     *pgxpool.Pool
-	keys     Keys
 	location *time.Location
 	log      *slog.Logger
 	now      func() time.Time
 }
 
-func NewService(pool *pgxpool.Pool, keys Keys, location *time.Location, log *slog.Logger) *Service {
+func NewService(pool *pgxpool.Pool, location *time.Location, log *slog.Logger) *Service {
 	if log == nil {
 		log = slog.Default()
 	}
-	return &Service{pool: pool, keys: keys, location: location, log: log, now: time.Now}
+	return &Service{pool: pool, location: location, log: log, now: time.Now}
 }
 
 // SetClock replaces the clock (tests).
@@ -130,7 +125,7 @@ type KeyItem struct {
 	Accepted []string `json:"accepted"` // every accepted form, for grid-in
 }
 
-// paper is a variant's questions of one subject, in the paper's order.
+// paper is a library test's questions, in the paper's order (spec 40.5).
 type paper []paperItem
 
 // paperItem is a question of a paper and the module it is in.
@@ -139,34 +134,18 @@ type paperItem struct {
 	module int
 }
 
-// paperOf reads the questions of test in subject, in order. ready: every one
-// is approved (a key nobody checked doesn't grade a term).
-func (s *Service) paperOf(ctx context.Context, q *examsdb.Queries, test pgtype.UUID, subject string) (paper, bool, error) {
-	rows, err := q.SubjectQuestions(ctx, examsdb.SubjectQuestionsParams{TestID: test, Subject: subject})
+// paperOf reads a library test's key.
+func (s *Service) paperOf(ctx context.Context, q *examsdb.Queries, test pgtype.UUID) (paper, error) {
+	rows, err := q.PaperKey(ctx, test)
 	if err != nil {
-		return nil, false, err
+		return nil, err
 	}
-	ids := make([]string, len(rows))
-	ready := len(rows) > 0
-	for i, r := range rows {
-		ids[i] = uuidString(r.QuestionID)
-		if r.Status != "approved" {
-			ready = false
-		}
+	out := make(paper, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, paperItem{PackageQuestion: practice.PackageQuestion{Type: r.Type, Key: textPtr(r.Correct), Accepted: r.Accepted},
+			module: int(r.Module)})
 	}
-	byID, err := s.keys(ctx, ids)
-	if err != nil {
-		return nil, false, err
-	}
-	out := make(paper, 0, len(ids))
-	for i, id := range ids {
-		pq, ok := byID[id]
-		if !ok {
-			return nil, false, fmt.Errorf("exams: question %s is gone", id)
-		}
-		out = append(out, paperItem{PackageQuestion: pq, module: int(rows[i].Module)})
-	}
-	return out, ready, nil
+	return out, nil
 }
 
 func (p paper) key() []KeyItem {

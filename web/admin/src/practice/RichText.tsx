@@ -20,7 +20,7 @@ export function figureUrl(key: string): string {
 // How a text is drawn: math as MathML (the panel) or KaTeX HTML (pictures),
 // where images come from, and whether changes are highlighted. `mark` is
 // whether a highlight is open, carried along as the text is drawn in order.
-type Opts = { html: boolean; display: boolean; figure: (key: string) => string; lazy: boolean; mark: { open: boolean } | null };
+type Opts = { html: boolean; display: boolean; figure: (key: string) => string; resolve?: (ref: string) => string | null; lazy: boolean; mark: { open: boolean } | null };
 
 function math(tex: string, display: boolean, key: number, o: Opts): ReactNode {
   if (o.display && !display) tex = `\\displaystyle ${tex}`; // full-size fractions, as in answer choices
@@ -61,9 +61,10 @@ function inline(src: string, o: Opts): ReactNode[] {
       out.push(highlighted(math(part.slice(2, -2), true, i, o), i, o));
     } else if (part.startsWith('![')) {
       const m = /^!\[([^\]]*)\]\(([^)\s]*)\)$/.exec(part)!;
-      const key = m[2]!.startsWith('r2:') ? m[2]!.slice(3) : '';
-      const img = key ? (
-        <img key={i} className="figure" src={o.figure(key)} alt={m[1]} title={m[1]} loading={o.lazy ? 'lazy' : undefined} />
+      const ref = m[2]!;
+      const src = o.resolve ? o.resolve(ref) : ref.startsWith('r2:') && ref.length > 3 ? o.figure(ref.slice(3)) : null;
+      const img = src ? (
+        <img key={i} className="figure" src={src} alt={m[1]} title={m[1]} loading={o.lazy ? 'lazy' : undefined} />
       ) : (
         <span key={i}>[{m[1]}]</span>
       );
@@ -94,6 +95,7 @@ export function RichText({
   className,
   html = false,
   figure = figureUrl,
+  resolve,
   marked = false,
   displayStyle = false,
 }: {
@@ -101,11 +103,12 @@ export function RichText({
   className?: string;
   html?: boolean; // KaTeX's HTML for math (pictures), not MathML
   figure?: (key: string) => string; // an image's address from its key
+  resolve?: (ref: string) => string | null; // or from the whole reference (r2:key, fig:name), in place of figure
   marked?: boolean; // highlight what's between diff.ts's marks
   displayStyle?: boolean; // inline math at full size (answer choices)
 }) {
   if (!src) return null;
-  const o: Opts = { html, display: displayStyle, figure, lazy: !html, mark: marked ? { open: false } : null };
+  const o: Opts = { html, display: displayStyle, figure, resolve, lazy: !html, mark: marked ? { open: false } : null };
   const inl = (t: string) => inline(t, o);
   // Paragraphs are split by a blank line; each further blank line is an
   // empty line of space (as the editor writes it).

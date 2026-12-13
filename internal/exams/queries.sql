@@ -67,50 +67,33 @@ ORDER BY t.last_name, t.first_name, t.id;
 -- name: TeacherName :one
 SELECT first_name, last_name FROM teachers WHERE id = @id;
 
--- Variants ---------------------------------------------------------------------
+-- Papers -----------------------------------------------------------------------
 
--- Tests kept for exams, with each subject's questions and the sitting that
--- used the test, if any.
--- name: Variants :many
-SELECT t.id, t.code, t.title,
-       count(*) FILTER (WHERE tq.subject = 'english')::int AS english,
-       count(*) FILTER (WHERE tq.subject = 'english' AND q.status = 'approved')::int AS english_approved,
-       count(*) FILTER (WHERE tq.subject = 'math')::int AS math,
-       count(*) FILTER (WHERE tq.subject = 'math' AND q.status = 'approved')::int AS math_approved,
-       s.id AS session_id, e.title AS exam_title
-FROM practice_tests t
-JOIN practice_test_questions tq ON tq.test_id = t.id
-JOIN questions q ON q.id = tq.question_id
-LEFT JOIN exam_sessions s ON s.test_id = t.id
-LEFT JOIN exams e ON e.id = s.exam_id
-WHERE t.exam
-GROUP BY t.id, s.id, e.title
-ORDER BY length(t.code), t.code;
+-- The library's tests a sitting can be sat on (spec 40.5): ready, with
+-- questions, not used by another sitting.
+-- name: FreePapers :many
+SELECT t.id, t.code, t.title, t.subject, t.level, t.kinds, (t.booklet_file IS NOT NULL)::bool AS has_booklet,
+       (SELECT count(*) FROM exam_test_questions q WHERE q.test_id = t.id)::int AS questions
+FROM exam_tests t
+WHERE t.state = 'ready' AND NOT EXISTS (SELECT 1 FROM exam_sessions s WHERE s.paper_id = t.id)
+  AND EXISTS (SELECT 1 FROM exam_test_questions q WHERE q.test_id = t.id)
+ORDER BY t.created_at DESC;
 
--- name: TestByCode :one
-SELECT t.id, t.code, t.title, t.exam,
-       EXISTS (SELECT 1 FROM practice_test_versions v WHERE v.test_id = t.id)::bool AS published,
-       (SELECT count(*) FROM practice_test_questions tq
-        WHERE tq.test_id = t.id AND EXISTS (
-            SELECT 1 FROM practice_test_questions o JOIN practice_tests ot ON ot.id = o.test_id
-            WHERE o.question_id = tq.question_id AND o.test_id <> t.id AND NOT ot.exam))::int AS shared,
-       EXISTS (SELECT 1 FROM exam_sessions s WHERE s.test_id = t.id)::bool AS used
-FROM practice_tests t WHERE t.code = @code;
+-- name: PaperByID :one
+SELECT t.id, t.code, t.title, t.subject, t.state,
+       EXISTS (SELECT 1 FROM exam_sessions s WHERE s.paper_id = t.id)::bool AS used,
+       (SELECT count(*) FROM exam_test_questions q WHERE q.test_id = t.id)::int AS questions
+FROM exam_tests t WHERE t.id = @id;
 
--- name: SetTestExam :exec
-UPDATE practice_tests SET exam = @exam WHERE id = @id;
-
--- A variant's questions of one subject, in the paper's order.
--- name: SubjectQuestions :many
-SELECT tq.question_id, tq.module, q.status FROM practice_test_questions tq
-JOIN questions q ON q.id = tq.question_id
-WHERE tq.test_id = @test_id AND tq.subject = @subject
-ORDER BY tq.module, tq.position;
+-- A paper's questions as the examiners check them, in order.
+-- name: PaperKey :many
+SELECT number, module, type, correct, accepted FROM exam_test_questions
+WHERE test_id = @paper_id ORDER BY number;
 
 -- Sessions ---------------------------------------------------------------------
 
 -- name: ExamSessions :many
-SELECT s.*, t.code AS test_code, t.title AS test_title,
+SELECT s.*, t.code AS test_code, t.title AS test_title, (t.booklet_file IS NOT NULL)::bool AS has_booklet,
        coalesce(tc.first_name || ' ' || tc.last_name, '')::text AS teacher_name,
        count(st.id)::int AS seats,
        count(st.id) FILTER (WHERE st.status = 'pending')::int AS pending,
@@ -121,12 +104,12 @@ SELECT s.*, t.code AS test_code, t.title AS test_title,
        count(st.id) FILTER (WHERE st.status = 'annulled')::int AS annulled,
        count(a.id) FILTER (WHERE a.status = 'open')::int AS appeals
 FROM exam_sessions s
-JOIN practice_tests t ON t.id = s.test_id
+JOIN exam_tests t ON t.id = s.paper_id
 LEFT JOIN teachers tc ON tc.id = s.teacher_id
 LEFT JOIN exam_seats st ON st.session_id = s.id
 LEFT JOIN exam_appeals a ON a.seat_id = st.id
 WHERE s.exam_id = ANY (@exam_ids::uuid[])
-GROUP BY s.id, t.code, t.title, tc.first_name, tc.last_name
+GROUP BY s.id, t.code, t.title, t.booklet_file, tc.first_name, tc.last_name
 ORDER BY s.subject, s.retake, s.starts_at;
 
 -- name: GetSession :one
@@ -140,8 +123,8 @@ SELECT * FROM exam_sessions WHERE id = @id FOR UPDATE;
 SELECT * FROM exam_sessions WHERE exam_id = @exam_id AND subject = @subject AND NOT retake;
 
 -- name: InsertSession :one
-INSERT INTO exam_sessions (exam_id, subject, retake, test_id, starts_at, minutes, room, teacher_id, created_by)
-VALUES (@exam_id, @subject, @retake, @test_id, @starts_at, @minutes, @room, sqlc.narg(teacher_id), @created_by)
+INSERT INTO exam_sessions (exam_id, subject, retake, paper_id, starts_at, minutes, room, teacher_id, created_by)
+VALUES (@exam_id, @subject, @retake, @paper_id, @starts_at, @minutes, @room, sqlc.narg(teacher_id), @created_by)
 RETURNING id;
 
 -- name: UpdateSession :exec
@@ -252,7 +235,7 @@ INSERT INTO exam_appeals (seat_id, reason) VALUES (@seat_id, @reason) RETURNING 
 -- Students -----------------------------------------------------------------------
 
 -- name: StudentSeats :many
-SELECT st.*, se.exam_id, se.subject, se.retake, se.test_id, se.starts_at, se.minutes, se.room, se.published_at,
+SELECT st.*, se.exam_id, se.subject, se.retake, se.paper_id, se.starts_at, se.minutes, se.room, se.published_at,
        e.kind, e.academic_year, e.title AS exam_title, g.name AS group_name,
        a.id AS appeal_id, a.reason AS appeal_reason, a.status AS appeal_status, a.response AS appeal_response,
        a.created_at AS appeal_created_at, a.resolved_at AS appeal_resolved_at
@@ -265,7 +248,7 @@ WHERE st.student_client_id = @student
 ORDER BY se.starts_at DESC;
 
 -- name: SeatWithSession :one
-SELECT st.*, se.exam_id, se.subject, se.retake, se.test_id, se.starts_at, se.minutes, se.room, se.teacher_id,
+SELECT st.*, se.exam_id, se.subject, se.retake, se.paper_id, se.starts_at, se.minutes, se.room, se.teacher_id,
        se.published_at, e.kind, e.academic_year, e.title AS exam_title
 FROM exam_seats st
 JOIN exam_sessions se ON se.id = st.session_id

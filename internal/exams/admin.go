@@ -68,7 +68,10 @@ type Session struct {
 	ExamID      string     `json:"exam_id"`
 	Subject     string     `json:"subject"` // english | math
 	Retake      bool       `json:"retake"`
-	TestCode    string     `json:"test_code"`
+	PaperID     string     `json:"paper_id"`  // the library test it is sat on (spec 40.5)
+	TestCode    string     `json:"test_code"` // its code
+	TestTitle   string     `json:"test_title"`
+	Booklet     bool       `json:"booklet"` // its booklet PDF is made
 	StartsAt    time.Time  `json:"starts_at"`
 	EndsAt      time.Time  `json:"ends_at"`
 	Minutes     int        `json:"minutes"`
@@ -82,9 +85,16 @@ type Session struct {
 	Waiting     string     `json:"waiting"` // why it can't yet; empty once ready or published
 }
 
-func sessionFrom(b examsdb.ExamSession, testCode, teacherName string, c Counts, now time.Time) Session {
+// paperRef is what a sitting shows of its test.
+type paperRef struct {
+	code, title string
+	booklet     bool
+}
+
+func sessionFrom(b examsdb.ExamSession, paper paperRef, teacherName string, c Counts, now time.Time) Session {
 	out := Session{
-		ID: uuidString(b.ID), ExamID: uuidString(b.ExamID), Subject: b.Subject, Retake: b.Retake, TestCode: testCode,
+		ID: uuidString(b.ID), ExamID: uuidString(b.ExamID), Subject: b.Subject, Retake: b.Retake,
+		PaperID: uuidString(b.PaperID), TestCode: paper.code, TestTitle: paper.title, Booklet: paper.booklet,
 		StartsAt: b.StartsAt.Time.UTC(), Minutes: int(b.Minutes), Room: b.Room,
 		PublishAt: timePtr(b.PublishAt), PublishedAt: timePtr(b.PublishedAt), PublishedBy: textPtr(b.PublishedBy), Counts: c,
 	}
@@ -116,7 +126,7 @@ func readiness(s Session, now time.Time) (bool, string) {
 }
 
 func baseOf(r examsdb.ExamSessionsRow) examsdb.ExamSession {
-	return examsdb.ExamSession{ID: r.ID, ExamID: r.ExamID, Subject: r.Subject, Retake: r.Retake, TestID: r.TestID, StartsAt: r.StartsAt,
+	return examsdb.ExamSession{ID: r.ID, ExamID: r.ExamID, Subject: r.Subject, Retake: r.Retake, TestID: r.TestID, PaperID: r.PaperID, StartsAt: r.StartsAt,
 		Minutes: r.Minutes, Room: r.Room, TeacherID: r.TeacherID, PublishAt: r.PublishAt, PublishedAt: r.PublishedAt, PublishedBy: r.PublishedBy}
 }
 
@@ -158,7 +168,7 @@ func (s *Service) exams(ctx context.Context, q *examsdb.Queries, sc scope.Office
 	now := s.now()
 	for _, r := range sessions {
 		e := byID[uuidString(r.ExamID)]
-		e.Sessions = append(e.Sessions, sessionFrom(baseOf(r), r.TestCode, r.TeacherName, countsOf(r), now))
+		e.Sessions = append(e.Sessions, sessionFrom(baseOf(r), paperRef{r.TestCode, r.TestTitle, r.HasBooklet}, r.TeacherName, countsOf(r), now))
 	}
 	return out, nil
 }
@@ -333,11 +343,12 @@ func (s *Service) DeleteExam(ctx context.Context, sc scope.Offices, id string) e
 }
 
 // Options are what an exam is made of: the admin's groups (with a guess of
-// each one's subject), the teachers who may keep a room, the variants.
+// each one's subject), the teachers who may keep a room, the library's tests
+// no sitting has yet.
 type Options struct {
 	Groups   []GroupOption `json:"groups"`
 	Teachers []Person      `json:"teachers"`
-	Variants []Variant     `json:"variants"`
+	Papers   []Paper       `json:"papers"`
 }
 
 type GroupOption struct {
@@ -349,18 +360,17 @@ type GroupOption struct {
 	Subject    *string `json:"subject"` // from the discipline; null when it doesn't say
 }
 
-// Variant is a test kept for exams.
-type Variant struct {
-	Code    string         `json:"code"`
-	Title   string         `json:"title"`
-	English VariantSubject `json:"english"`
-	Math    VariantSubject `json:"math"`
-	UsedBy  *string        `json:"used_by"` // the exam whose sitting used it
-}
-
-type VariantSubject struct {
-	Questions int `json:"questions"`
-	Approved  int `json:"approved"`
+// Paper is a library test a sitting can be sat on (spec 40.5): ready, and
+// no sitting has it.
+type Paper struct {
+	ID        string   `json:"id"`
+	Code      string   `json:"code"`
+	Title     string   `json:"title"`
+	Subject   string   `json:"subject"`
+	Level     string   `json:"level"`
+	Kinds     []string `json:"kinds"`
+	Questions int      `json:"questions"`
+	Booklet   bool     `json:"booklet"` // its booklet PDF is made
 }
 
 // SubjectOf guesses a group's subject from its discipline ("ADV MATH",
@@ -399,49 +409,20 @@ func (s *Service) Options(ctx context.Context, sc scope.Offices) (Options, error
 	for _, t := range teachers {
 		out.Teachers = append(out.Teachers, Person{ID: t.ID, Name: strings.TrimSpace(t.FirstName + " " + t.LastName)})
 	}
-	out.Variants, err = s.Variants(ctx)
-	return out, err
-}
-
-// Variants lists the tests kept for exams.
-func (s *Service) Variants(ctx context.Context) ([]Variant, error) {
-	rows, err := examsdb.New(s.pool).Variants(ctx)
+	papers, err := q.FreePapers(ctx)
 	if err != nil {
-		return nil, err
+		return out, err
 	}
-	out := make([]Variant, 0, len(rows))
-	for _, r := range rows {
-		out = append(out, Variant{Code: r.Code, Title: r.Title, UsedBy: textPtr(r.ExamTitle),
-			English: VariantSubject{int(r.English), int(r.EnglishApproved)}, Math: VariantSubject{int(r.Math), int(r.MathApproved)}})
+	out.Papers = make([]Paper, 0, len(papers))
+	for _, p := range papers {
+		kinds := p.Kinds
+		if kinds == nil {
+			kinds = []string{}
+		}
+		out.Papers = append(out.Papers, Paper{ID: uuidString(p.ID), Code: p.Code, Title: p.Title, Subject: p.Subject, Level: p.Level,
+			Kinds: kinds, Questions: int(p.Questions), Booklet: p.HasBooklet})
 	}
 	return out, nil
-}
-
-// SetVariant keeps a test for exams, or gives it back to practice. Only a
-// new test can become a variant: never published, and no question shared
-// with a practice test (its questions leave the bank for good); a variant a
-// sitting used stays one.
-func (s *Service) SetVariant(ctx context.Context, code string, exam bool) error {
-	q := examsdb.New(s.pool)
-	t, err := q.TestByCode(ctx, code)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return ErrNotFound
-	}
-	if err != nil {
-		return err
-	}
-	if t.Exam == exam {
-		return nil
-	}
-	switch {
-	case exam && t.Published:
-		return &StateError{CodeVariantFresh, "Students have had this test already: an exam variant must be new."}
-	case exam && t.Shared > 0:
-		return &StateError{CodeVariantFresh, plural(int(t.Shared), "of its questions is", "of its questions are") + " also in practice tests."}
-	case !exam && t.Used:
-		return &StateError{CodeVariantUsed, "An exam used this variant: it stays one."}
-	}
-	return q.SetTestExam(ctx, examsdb.SetTestExamParams{ID: t.ID, Exam: exam})
 }
 
 // Sittings -----------------------------------------------------------------------
@@ -548,24 +529,19 @@ func (s *Service) detail(ctx context.Context, q *examsdb.Queries, row examsdb.Ge
 	now := s.now()
 	for _, r := range list {
 		if r.ID == row.ID {
-			out.Session = sessionFrom(baseOf(r), r.TestCode, r.TeacherName, countsOf(r), now)
+			out.Session = sessionFrom(baseOf(r), paperRef{r.TestCode, r.TestTitle, r.HasBooklet}, r.TeacherName, countsOf(r), now)
 		}
 	}
 	over := !now.Before(out.EndsAt)
 	out.Open = over && out.PublishedAt == nil
 	// The key shows once the sitting is over.
-	var p paper
+	p, err := s.paperOf(ctx, q, row.PaperID)
+	if err != nil {
+		return out, err
+	}
+	out.Questions = len(p)
 	if over {
-		if p, _, err = s.paperOf(ctx, q, row.TestID, row.Subject); err != nil {
-			return out, err
-		}
-		out.Key, out.Questions = p.key(), len(p)
-	} else {
-		qs, err := q.SubjectQuestions(ctx, examsdb.SubjectQuestionsParams{TestID: row.TestID, Subject: row.Subject})
-		if err != nil {
-			return out, err
-		}
-		out.Questions = len(qs)
+		out.Key = p.key()
 	}
 	seats, err := q.SessionSeats(ctx, row.ID)
 	if err != nil {
@@ -583,7 +559,7 @@ func (s *Service) detail(ctx context.Context, q *examsdb.Queries, row examsdb.Ge
 	seated := map[int32]bool{}
 	for _, r := range seats {
 		st := seatFrom(r, row.Subject)
-		if p != nil {
+		if over {
 			st.Marks, _ = p.marks(st.Answers)
 		}
 		st.Appeal = bySeat[r.ID]
@@ -646,7 +622,7 @@ func (s *Service) detail(ctx context.Context, q *examsdb.Queries, row examsdb.Ge
 type SessionInput struct {
 	Subject   string    `json:"subject"`
 	Retake    bool      `json:"retake"`
-	TestCode  string    `json:"test_code"`
+	PaperID   string    `json:"paper_id"` // a ready library test no sitting has
 	StartsAt  time.Time `json:"starts_at"`
 	Minutes   int       `json:"minutes"`
 	Room      string    `json:"room"`
@@ -688,8 +664,8 @@ func teacherArg(id *int32) pgtype.Int4 {
 
 // AddSession adds a sitting: the subject's main one (every student of the
 // exam's groups in that subject gets a seat), or a retake once the main one
-// is there (students are added to it by hand). Its variant is kept for
-// exams, unused, with the subject's questions all approved.
+// is there (students are added to it by hand). It is sat on a library test
+// of the subject that is ready and that no other sitting has (spec 40.5).
 func (s *Service) AddSession(ctx context.Context, sc scope.Offices, by, examID string, in SessionInput) (SessionDetail, error) {
 	if subjectWords[in.Subject] == "" {
 		return SessionDetail{}, &InputError{"the subject is english or math"}
@@ -712,28 +688,26 @@ func (s *Service) AddSession(ctx context.Context, sc scope.Offices, by, examID s
 		if err := s.checkTiming(ctx, q, &in); err != nil {
 			return err
 		}
-		t, err := q.TestByCode(ctx, strings.TrimSpace(in.TestCode))
+		pu, ok := parseUUID(in.PaperID)
+		if !ok {
+			return &InputError{"choose the test it is sat on"}
+		}
+		t, err := q.PaperByID(ctx, pu)
 		if errors.Is(err, pgx.ErrNoRows) {
-			return &InputError{"no test " + in.TestCode}
+			return &InputError{"no such test in the library"}
 		}
 		if err != nil {
 			return err
 		}
-		if !t.Exam {
-			return &StateError{CodeVariantNoExam, t.Code + " isn't an exam variant: mark it as one on its test page first."}
-		}
-		if t.Used {
-			return &StateError{CodeVariantUsed, t.Code + " was used by another sitting: choose a new variant."}
-		}
-		p, ready, err := s.paperOf(ctx, q, t.ID, in.Subject)
-		if err != nil {
-			return err
-		}
-		if len(p) == 0 {
-			return &InputError{t.Code + " has no " + subjectWords[in.Subject] + " questions"}
-		}
-		if !ready {
-			return &InputError{t.Code + "'s " + subjectWords[in.Subject] + " questions aren't all approved yet"}
+		switch {
+		case t.Subject != in.Subject:
+			return &InputError{t.Code + " is a " + subjectWords[t.Subject] + " test"}
+		case t.State != "ready":
+			return &StateError{CodePaperNotReady, t.Code + " isn't approved yet: approve it on its page in Tests first."}
+		case t.Used:
+			return &StateError{CodePaperUsed, t.Code + " was used by another sitting: choose another test."}
+		case t.Questions == 0:
+			return &InputError{t.Code + " has no questions"}
 		}
 		_, err = q.MainSession(ctx, examsdb.MainSessionParams{ExamID: eu, Subject: in.Subject})
 		hasMain := err == nil
@@ -746,7 +720,7 @@ func (s *Service) AddSession(ctx context.Context, sc scope.Offices, by, examID s
 		if in.Retake && !hasMain {
 			return &InputError{"add the main " + subjectWords[in.Subject] + " sitting first"}
 		}
-		id, err := q.InsertSession(ctx, examsdb.InsertSessionParams{ExamID: eu, Subject: in.Subject, Retake: in.Retake, TestID: t.ID,
+		id, err := q.InsertSession(ctx, examsdb.InsertSessionParams{ExamID: eu, Subject: in.Subject, Retake: in.Retake, PaperID: t.ID,
 			StartsAt: ts(in.StartsAt), Minutes: int32(in.Minutes), Room: in.Room, TeacherID: teacherArg(in.TeacherID), CreatedBy: by}) //nolint:gosec // checked: 10 to 300
 		if err != nil {
 			return err

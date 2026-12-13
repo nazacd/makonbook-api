@@ -489,6 +489,77 @@ type ExamSession struct {
 	PublishedBy pgtype.Text
 	CreatedBy   string
 	CreatedAt   pgtype.Timestamptz
+	PaperID     pgtype.UUID
+}
+
+type ExamTest struct {
+	ID             pgtype.UUID
+	Code           string
+	Title          string
+	Subject        string
+	Level          string
+	Kinds          []string
+	Source         string
+	PracticeTestID pgtype.UUID
+	State          string
+	Modules        []byte
+	Note           string
+	OriginalFile   pgtype.Text
+	OriginalName   pgtype.Text
+	OriginalPages  pgtype.Int4
+	BookletFile    pgtype.Text
+	KeyFile        pgtype.Text
+	Revision       int32
+	BuiltRevision  pgtype.Int4
+	TriedRevision  pgtype.Int4
+	BuiltAt        pgtype.Timestamptz
+	BuildError     pgtype.Text
+	CreatedBy      string
+	CreatedAt      pgtype.Timestamptz
+	UpdatedAt      pgtype.Timestamptz
+	ApprovedBy     pgtype.Text
+	ApprovedAt     pgtype.Timestamptz
+}
+
+type ExamTestJob struct {
+	ID          int64
+	TestID      pgtype.UUID
+	Kind        string
+	Step        string
+	Done        int32
+	Total       int32
+	Data        []byte
+	Error       pgtype.Text
+	TokensIn    int64
+	TokensOut   int64
+	Attempts    int32
+	CreatedBy   string
+	CreatedAt   pgtype.Timestamptz
+	HeartbeatAt pgtype.Timestamptz
+	FinishedAt  pgtype.Timestamptz
+}
+
+type ExamTestQuestion struct {
+	TestID      pgtype.UUID
+	Number      int16
+	Module      int16
+	Type        string
+	Passage     pgtype.Text
+	Stem        string
+	Choices     []byte
+	Figures     []byte
+	Correct     pgtype.Text
+	Accepted    []string
+	Explanation string
+	Domain      string
+	Skill       string
+	Difficulty  pgtype.Text
+	SourceKey   pgtype.Text
+	Solves      []byte
+	Flags       []string
+	CheckedBy   pgtype.Text
+	CheckedAt   pgtype.Timestamptz
+	Page        pgtype.Int4
 }
 
 type FigureFile struct {

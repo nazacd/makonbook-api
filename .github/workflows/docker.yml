@@ -1,7 +1,8 @@
 name: Docker image
 
-# Builds nazacd/makonbook-api and pushes it to Docker Hub, like the other
-# MakonBook services; the VPS pulls it (deploy/DEPLOY.md).
+# Builds nazacd/makonbook-api and nazacd/makonbook-typesetter (the exam
+# tests' PDFs, deploy/typesetter/Dockerfile) and pushes them to Docker Hub,
+# like the other MakonBook services; the VPS pulls them (deploy/DEPLOY.md).
 #   push to main      → :latest and :sha-<commit>
 #   tag v1.2.3        → :1.2.3 and :sha-<commit>
 #   manual run        → :sha-<commit> (any branch; button appears once this
@@ -19,6 +20,11 @@ on:
 jobs:
   image:
     runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        include:
+          - { image: nazacd/makonbook-api, file: Dockerfile, scope: api }
+          - { image: nazacd/makonbook-typesetter, file: deploy/typesetter/Dockerfile, scope: typesetter }
     steps:
       - uses: actions/checkout@v5
 
@@ -32,7 +38,7 @@ jobs:
       - id: meta
         uses: docker/metadata-action@v5
         with:
-          images: nazacd/makonbook-api
+          images: ${{ matrix.image }}
           tags: |
             type=sha,prefix=sha-,format=short
             type=raw,value=latest,enable={{is_default_branch}}
@@ -41,8 +47,9 @@ jobs:
       - uses: docker/build-push-action@v6
         with:
           context: .
+          file: ${{ matrix.file }}
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          cache-from: type=gha,scope=${{ matrix.scope }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.scope }}

@@ -70,6 +70,10 @@ type Config struct {
 	// question pictures (the renderer container), e.g. ws://renderer:9222.
 	// Optional; without it there are no pictures.
 	RendererURL string
+	// TypesetterURL is the typesetter's address (cmd/typesetter: LaTeX, PDF
+	// pages, SVG), which makes the exam tests' PDFs (spec 40.5); empty: no
+	// PDFs, no imports.
+	TypesetterURL string
 
 	TelegramBotToken    string
 	TelegramAlertChatID string
@@ -143,6 +147,10 @@ type Config struct {
 	// ReportFixModel fixes the question reports the teachers' group finds
 	// genuine (spec 9.6), with ANTHROPIC_API_KEY; empty is claude-opus-5-5.
 	ReportFixModel string
+
+	// ExamImportModel reads, redraws and solves the exam tests the examiners
+	// import (spec 40.5), with ANTHROPIC_API_KEY; empty is examtests.DefaultModel.
+	ExamImportModel string
 
 	// Mako the tutor (spec 34), on with ANTHROPIC_API_KEY unless TUTOR=off:
 	// TutorEasyModel answers easy and medium questions (default
@@ -268,6 +276,10 @@ func Load(getenv func(string) string) (Config, error) {
 		errs = append(errs, errors.New("R2_UPLOADS_BUCKET, R2_UPLOADS_ACCESS_KEY_ID and R2_UPLOADS_SECRET_ACCESS_KEY must be set together, with R2_UPLOADS_ENDPOINT_URL or R2_ENDPOINT_URL"))
 	}
 
+	cfg.TypesetterURL = strings.TrimRight(strings.TrimSpace(getenv("TYPESETTER_URL")), "/")
+	if cfg.TypesetterURL != "" && !strings.HasPrefix(cfg.TypesetterURL, "http://") && !strings.HasPrefix(cfg.TypesetterURL, "https://") {
+		errs = append(errs, errors.New("TYPESETTER_URL: want an http:// address, e.g. http://typesetter:8090"))
+	}
 	cfg.RendererURL = strings.TrimSpace(getenv("RENDERER_URL"))
 	if cfg.RendererURL != "" && !strings.HasPrefix(cfg.RendererURL, "ws://") && !strings.HasPrefix(cfg.RendererURL, "http://") {
 		errs = append(errs, errors.New("RENDERER_URL: want ws://host:port"))
@@ -316,6 +328,10 @@ func Load(getenv func(string) string) (Config, error) {
 	cfg.ReportFixModel = strings.TrimSpace(getenv("REPORT_FIX_MODEL"))
 	if cfg.ReportFixModel != "" && !strings.HasPrefix(cfg.ReportFixModel, "claude-") {
 		errs = append(errs, errors.New("REPORT_FIX_MODEL: want a Claude model id, e.g. claude-opus-5-5"))
+	}
+	cfg.ExamImportModel = strings.TrimSpace(getenv("EXAM_IMPORT_MODEL"))
+	if cfg.ExamImportModel != "" && !strings.HasPrefix(cfg.ExamImportModel, "claude-") {
+		errs = append(errs, errors.New("EXAM_IMPORT_MODEL: want a Claude model id (claude-…)"))
 	}
 	cfg.ModerationDailyLimit = 20000
 	if v := strings.TrimSpace(getenv("MODERATION_DAILY_LIMIT")); v != "" {

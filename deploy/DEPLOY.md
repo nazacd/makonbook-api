@@ -702,6 +702,62 @@ docker compose run --rm -v /tmp:/out api practice picture DAY3 english-m2-04 ori
 `original.jsonl`, its screenshots); `fix` the AI's fixed version with the
 changes highlighted; `question` the question as it is now.
 
+## Exam tests: the examiners' library (migration 00075; spec 40.5)
+
+Exam sittings are sat on tests from the examiners' library (admin panel →
+Exams → Tests). Only the exams right reads it: examiners, the CEO and IT
+moderators. A test is either an **imported PDF** (Claude reads every question,
+redraws the figures, solves each question twice, flags what needs a look, and
+an examiner reviews and approves it) or an **old exam variant**. Each test
+has its PDFs in MakonBook's private bucket (`R2_UPLOADS_*`): the original, the
+booklet laid out by SAT MAKON's template with its answer sheet at the end, and
+the key.
+
+**What 00075 does.** Every old exam variant becomes one library test for each
+subject it has questions of: `<code>-M` (Math) and `<code>-RW` (Reading and
+Writing). It is Ready when every question was approved, else To review.
+Every sitting then points at its test, and a test is in one sitting only. In
+the first minutes after the deploy the worker makes each test's booklet and
+key. Migrating down deletes the library, and with it every sitting made after
+00075, with their seats, marks and re-checks. An image from before 00075
+can't make sittings on the new schema, so to roll back past it, run
+`migrate down` with the newer image first.
+
+**The typesetter** (`cmd/typesetter`, the `typesetter` service in
+`docker-compose.yml`, image `nazacd/makonbook-typesetter`) is LaTeX and the PDF
+tools in a container that only the API and the worker reach, on an internal
+network with no internet. Its image is large (TeX Live, over a gigabyte), and
+it is allowed 1 GB of memory while it lays out a booklet. Compose sets `TYPESETTER_URL` for both
+and gives the worker 768 MB, since an import holds a PDF and its page images.
+Uploads are larger than the edge's default, so `deploy/nginx-admin.conf` has
+two new locations (41 MB for a PDF, 6 MB for a picture). After copying the new
+`docker-compose.yml` and `nginx-admin.conf`:
+
+```bash
+docker compose pull
+docker compose run --rm api migrate up
+docker compose up -d
+sudo nginx -t && sudo systemctl reload nginx
+```
+
+Importing is on when the API has `ANTHROPIC_API_KEY`, the uploads bucket and
+the typesetter; without any of them the Tests page says "Importing is off on
+this server", and examiners can still edit and approve the tests already
+there. `EXAM_IMPORT_MODEL` in `.env` changes the model; leave it empty for the
+default in the code (`examtests.DefaultModel`).
+
+What an import costs (an estimate; the solving is the larger part, two
+solutions a question with thinking): about 30 cents a question, so about $30
+for a whole SAT of 98 questions and under $10 for a module of 27. Each job
+keeps its tokens:
+
+```bash
+docker exec db psql -U postgres -d makonbook_api -c "
+SELECT t.code, j.kind, j.tokens_in, j.tokens_out, j.finished_at
+FROM exam_test_jobs j JOIN exam_tests t ON t.id = j.test_id
+ORDER BY j.created_at DESC LIMIT 20;"
+```
+
 ## The teachers' group review bot
 
 The `bot` service (`makonbook review-bot`) posts each yellow or red question

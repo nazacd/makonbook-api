@@ -94,6 +94,7 @@ export const AREAS: Area[] = [
       { to: '/exams/to-do', label: 'To do', right: 'exams' },
       { to: '/exams', label: 'Exams', right: 'exams' },
       { to: '/exams/rechecks', label: 'Re-checks', right: 'exams' },
+      { to: '/exams/tests', label: 'Tests', right: 'exams' },
       { to: '/grades', label: 'Grades', right: 'exams' },
       { to: '/term-grades', label: 'Entered by hand', right: 'exams' },
     ],

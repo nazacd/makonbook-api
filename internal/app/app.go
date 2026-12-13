@@ -19,6 +19,7 @@ import (
 	"github.com/nazacd/makonbook-api/internal/auth"
 	"github.com/nazacd/makonbook-api/internal/competitions"
 	"github.com/nazacd/makonbook-api/internal/exams"
+	"github.com/nazacd/makonbook-api/internal/examtests"
 	"github.com/nazacd/makonbook-api/internal/gamification"
 	"github.com/nazacd/makonbook-api/internal/lessons"
 	"github.com/nazacd/makonbook-api/internal/library"
@@ -100,6 +101,8 @@ type Deps struct {
 	Apple *auth.AppleConfig
 	// Moderation checks what students write for others (spec 33); nil: off.
 	Moderation *moderation.Service
+	// ExamTests is the examiners' test library (spec 40.5); nil: none.
+	ExamTests *examtests.Service
 	// TutorBrain is Mako the tutor's models (spec 34); nil: Mako is off.
 	TutorBrain tutor.Brain
 	// TutorDailyLimit and TutorSchoolLimit: typed messages a day, per
@@ -212,9 +215,12 @@ func Handler(d Deps) http.Handler {
 	adminHandler.Register(mux)
 	ratingHandler.RegisterAdmin(mux, adminHandler.Need(admin.RightRating), adminHandler.Need(admin.RightExams))
 	// Mid-term and final exams (spec 35): their results become term grades.
-	examsHandler := exams.NewHandler(exams.NewService(d.Pool, practiceSvc.BankQuestions, d.Location, d.Log), authHandler.Require)
+	examsHandler := exams.NewHandler(exams.NewService(d.Pool, d.Location, d.Log), authHandler.Require)
 	examsHandler.Register(mux)
-	examsHandler.RegisterAdmin(mux, adminHandler.Need(admin.RightExams), adminHandler.Need(admin.RightPractice))
+	examsHandler.RegisterAdmin(mux, adminHandler.Need(admin.RightExams))
+	if d.ExamTests != nil {
+		examtests.NewHandler(d.ExamTests).Register(mux, adminHandler.Need(admin.RightExams))
+	}
 	// Support lessons (spec 36): the support teachers admins choose among
 	// HolliHop's, branch by branch.
 	supportSvc := support.NewService(d.Pool, d.Location, d.Log)
