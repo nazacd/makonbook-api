@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"image"
 	"image/color"
 	"image/png"
@@ -15,6 +16,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/nazacd/makonbook-api/internal/platform/r2"
 	"github.com/nazacd/makonbook-api/internal/platform/testdb"
@@ -112,12 +115,14 @@ func fakeTypesetter(t *testing.T, compiled *[]string, failCompile *bool) *typese
 	return &typeset.Client{URL: srv.URL}
 }
 
-// fakeReader is Claude: a test of two modules, a key, a figure, and two
-// solutions that disagree on question 2.
+// fakeReader is Claude: a test of two modules numbered on (1 and 2, then
+// 3), a key, a figure, and two solutions that disagree on question 2.
 type fakeReader struct {
 	mu     sync.Mutex
 	solves map[string]int
 	fail   string // a step that fails once
+	blank  int    // reads of module 1 that come back with question 1 empty
+	reads  []ReadInput
 }
 
 func (f *fakeReader) Model() string { return "fake" }
@@ -137,27 +142,44 @@ func (f *fakeReader) Outline(_ context.Context, pdf []byte, pages int, subject s
 		return Outline{}, Usage{}, err
 	}
 	return Outline{Modules: []OutlineModule{
-		{Title: "Module 1", Minutes: 35, Directions: "Solve each problem.", First: 2, Last: 5, Questions: 2},
-		{Title: "Module 2", Minutes: 35, First: 6, Last: 10, Questions: 1},
+		{Title: "Module 1", Minutes: 35, Directions: "Solve each problem.", First: 2, Last: 5, Questions: 2, FirstNumber: 1, LastNumber: 2},
+		{Title: "Module 2", Minutes: 35, First: 6, Last: 10, Questions: 1, FirstNumber: 3, LastNumber: 3},
 	}, KeyFirst: 11, KeyLast: 12}, Usage{In: 1000, Out: 100}, nil
 }
 
-func (f *fakeReader) ReadModule(_ context.Context, pdf []byte, in ModuleInput) ([]ReadQuestion, Usage, error) {
+func (f *fakeReader) Read(_ context.Context, pdf []byte, in ReadInput) ([]ReadQuestion, Usage, error) {
 	if err := f.failing("read"); err != nil {
 		return nil, Usage{}, err
 	}
-	if in.Module == 1 {
-		return []ReadQuestion{
-			{Number: 2, Type: "mcq", Stem: `What is \(2 + 2\)?`, Choices: []ReadChoice{{"A", "3"}, {"B", "4"}, {"C", "5"}, {"D", "6"}}, Page: 1},
-			{Number: 1, Type: "mcq", Stem: "The graph shows a line.\n\n![A line](fig:graph)\n\nWhat is its slope?",
-				Choices: []ReadChoice{{"A", "1"}, {"B", "2"}, {"C", "3"}, {"D", "4"}}, Figures: []ReadFigure{{Name: "graph", Alt: "A line", Page: 2}}, Page: 1},
-		}, Usage{In: 5000, Out: 900}, nil
+	f.mu.Lock()
+	f.reads = append(f.reads, in)
+	blank := in.Module == 1 && f.blank > 0
+	if blank {
+		f.blank--
 	}
-	return []ReadQuestion{{Number: 1, Type: "grid_in", Stem: "What is half of 1?", Page: 1, Unclear: "a smudge"}}, Usage{}, nil
+	f.mu.Unlock()
+	if blank {
+		return []ReadQuestion{{Number: 1, Type: "mcq", Page: 1, Unclear: "The pages look blank."}}, Usage{In: 5000, Out: 50}, nil
+	}
+	all := []ReadQuestion{ // each on the page it starts on
+		{Number: 1, Type: "mcq", Stem: "The graph shows a line.\n\n![A line](fig:graph)\n\nWhat is its slope?",
+			Choices: map[string]string{"A": "1", "B": "2", "C": "3", "D": "4"}, Figures: []ReadFigure{{Name: "graph", Alt: "A line", Page: 2}}, Page: 1},
+		{Number: 2, Type: "mcq", Stem: `What is \(2 + 2\)?`, Choices: map[string]string{"A": "3", "B": "4", "C": "5", "D": "6"}, Page: 2},
+	}
+	if in.Module == 2 {
+		all = []ReadQuestion{{Number: 3, Type: "grid_in", Stem: "What is half of 1?", Choices: map[string]string{"A": "", "B": "", "C": "", "D": ""}, Page: 1, Unclear: "a smudge"}}
+	}
+	out := []ReadQuestion{}
+	for _, r := range all {
+		if (len(in.Numbers) == 0 && r.Page == in.Page) || slices.Contains(in.Numbers, r.Number) {
+			out = append(out, r)
+		}
+	}
+	return out, Usage{In: 2000, Out: 300}, nil
 }
 
 func (f *fakeReader) ReadKey(_ context.Context, pdf []byte, modules []OutlineModule) ([]KeyAnswer, Usage, error) {
-	return []KeyAnswer{{Module: 1, Number: 1, Answer: "B"}, {Module: 1, Number: 2, Answer: "B"}, {Module: 2, Number: 1, Answer: "1/2"}}, Usage{}, nil
+	return []KeyAnswer{{Module: 1, Number: 1, Answer: "B"}, {Module: 1, Number: 2, Answer: "B"}, {Module: 2, Number: 3, Answer: "1/2"}}, Usage{}, nil
 }
 
 func (f *fakeReader) Locate(_ context.Context, page []byte, w, h int, figs []FigureAsk) ([]FigureBox, Usage, error) {
@@ -475,3 +497,169 @@ func TestFitDPI(t *testing.T) {
 }
 
 func ptr(s string) *string { return &s }
+
+// Questions read in part are asked for again by number, and the import
+// fails with Claude's note if they still can't be read: nothing is solved
+// or laid out.
+func TestImportUnreadQuestions(t *testing.T) {
+	svc, _, reader, _, _ := setup(t)
+	ctx := t.Context()
+
+	reader.blank = 5 // the four pages of module 1, then the ask by number
+	d, err := svc.Import(ctx, "Nodira", ImportInput{Subject: "math"}, []byte("%PDF-1.5 original"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	runAll(t, svc, "import")
+	if d, _ = svc.Test(ctx, d.ID); d.State != StateFailed || d.Job == nil || d.Job.Error == nil || len(d.Questions) != 0 {
+		t.Fatalf("unread: %+v %+v", d.State, d.Job)
+	}
+	if msg := *d.Job.Error; !strings.Contains(msg, "Module 1 (Module 1, pages 2 to 5): Claude couldn't read questions 1 and 2 whole.") ||
+		!strings.Contains(msg, "The pages look blank.") {
+		t.Fatalf("error: %s", msg)
+	}
+	var tokens int64
+	if err := svc.pool.QueryRow(ctx, `SELECT tokens_in FROM exam_test_jobs WHERE test_id = $1`, d.ID).Scan(&tokens); err != nil || tokens != 26000 {
+		t.Fatalf("tokens of the outline and the five reads kept: %d %v", tokens, err)
+	}
+	if last := reader.reads[len(reader.reads)-1]; !slices.Equal(last.Numbers, []int{1, 2}) || last.First != 1 || last.Last != 2 || last.Pages != 4 {
+		t.Fatalf("the ask by number: %+v", last)
+	}
+
+	reader.blank = 4 // the pages again; the ask by number reads both
+	reader.reads = nil
+	if _, err := svc.Retry(ctx, d.ID); err != nil {
+		t.Fatal(err)
+	}
+	runAll(t, svc, "import")
+	if d, _ = svc.Test(ctx, d.ID); d.State != StateReview || len(d.Questions) != 3 {
+		t.Fatalf("read by number: %+v, %d questions", d.State, len(d.Questions))
+	}
+	if q := d.Questions[0]; slices.Contains(q.Flags, FlagUnclear) || !strings.Contains(q.Stem, "slope") || *q.Page != 2 {
+		t.Fatalf("the whole read is kept: %+v", q)
+	}
+	pages := 0
+	for _, in := range reader.reads {
+		if in.Module == 1 && len(in.Numbers) == 0 {
+			pages++
+		}
+	}
+	if pages != 4 || len(reader.reads) != 4+1+5 {
+		t.Fatalf("reads: %+v", reader.reads)
+	}
+}
+
+// fakePages is a module of twelve questions on three pages: the questions
+// in never are never read, question 5 only in part on its own page and
+// whole with the next, and the last page also shows the next module's first
+// question.
+type fakePages struct {
+	never []int
+	asked [][]int
+}
+
+func (fakePages) Model() string { return "fake" }
+func (fakePages) Outline(context.Context, []byte, int, string) (Outline, Usage, error) {
+	return Outline{}, Usage{}, nil
+}
+func (f *fakePages) Read(_ context.Context, _ []byte, in ReadInput) ([]ReadQuestion, Usage, error) {
+	q := func(n, page int, stem string) ReadQuestion {
+		return ReadQuestion{Number: n, Type: "mcq", Stem: stem, Page: page, Choices: map[string]string{"A": "1", "B": "2", "C": "3", "D": "4"}}
+	}
+	if len(in.Numbers) > 0 {
+		f.asked = append(f.asked, in.Numbers)
+		return []ReadQuestion{}, Usage{In: 10}, nil
+	}
+	var out []ReadQuestion
+	for n := (in.Page-1)*4 + 1; n <= in.Page*4; n++ {
+		switch {
+		case slices.Contains(f.never, n):
+		case n == 5:
+			out = append(out, ReadQuestion{Number: 5, Type: "mcq", Stem: "Five", Page: 0}) // no choices
+		case n == 8:
+			out = append(out, q(5, 2, "Five, whole"), q(8, 2, "Eight"))
+		default:
+			out = append(out, q(n, in.Page, fmt.Sprint(n)))
+		}
+	}
+	if in.Page == 3 {
+		out = append(out, q(13, 3, "The next module's"))
+	}
+	return out, Usage{In: 100, Out: 10}, nil
+}
+func (fakePages) ReadKey(context.Context, []byte, []OutlineModule) ([]KeyAnswer, Usage, error) {
+	return nil, Usage{}, nil
+}
+func (fakePages) Locate(context.Context, []byte, int, int, []FigureAsk) ([]FigureBox, Usage, error) {
+	return nil, Usage{}, nil
+}
+func (fakePages) Redraw(context.Context, []byte, string) (string, Usage, error) {
+	return "", Usage{}, nil
+}
+func (fakePages) Compare(context.Context, []byte, []byte) (bool, string, Usage, error) {
+	return false, "", Usage{}, nil
+}
+func (fakePages) Solve(context.Context, SolveInput) (SolveOutput, Usage, error) {
+	return SolveOutput{}, Usage{}, nil
+}
+
+// One question in ten may stay unread: it is kept as "?" for the examiner.
+func TestReadModule(t *testing.T) {
+	r := &fakePages{never: []int{7}}
+	s := &Service{reader: r}
+	var progress []int
+	var mu sync.Mutex
+	m := OutlineModule{Title: "Part 1", First: 4, Last: 6, FirstNumber: 1, LastNumber: 12, Questions: 12}
+	read, u, err := s.readModule(t.Context(), []byte("%PDF"), "math", 0, m, func(p int) error {
+		mu.Lock()
+		progress = append(progress, p)
+		mu.Unlock()
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(read) != 12 || u.In != 310 || len(progress) != 3 || progress[2] != 3 {
+		t.Fatalf("read %d, usage %+v, progress %v", len(read), u, progress)
+	}
+	for i, x := range read {
+		if x.Number != i+1 {
+			t.Fatalf("order: %d at %d", x.Number, i)
+		}
+	}
+	if len(r.asked) != 1 || !slices.Equal(r.asked[0], []int{7}) {
+		t.Fatalf("asked again: %v", r.asked)
+	}
+	if read[4].Stem != "Five, whole" || read[6].Stem != "" || read[6].Unclear == "" || read[6].Page != 2 {
+		t.Fatalf("five %+v, seven %+v", read[4], read[6])
+	}
+	p := insertRead(pgtype.UUID{}, 7, 1, 3, read[6])
+	if p.Stem != "?" || !slices.Equal(p.Flags, []string{FlagUnclear}) || p.Page.Int32 != 5 {
+		t.Fatalf("seven as a row: %+v", p)
+	}
+
+	// Two of twelve unread fail the module.
+	r.never, r.asked = []int{7, 10}, nil
+	_, _, err = s.readModule(t.Context(), []byte("%PDF"), "math", 0, m, func(int) error { return nil })
+	var ie *ImportError
+	if !errors.As(err, &ie) || !strings.Contains(ie.Error(), "Module 1 (Part 1, pages 4 to 6): Claude couldn't read questions 7 and 10 whole.") ||
+		!slices.Equal(r.asked[0], []int{7, 10}) {
+		t.Fatalf("two of twelve: %v %v", err, r.asked)
+	}
+}
+
+func TestNumberList(t *testing.T) {
+	for ns, want := range map[string]string{
+		"7": "question 7", "3 7 12": "questions 3, 7 and 12", "16 17 18 19 20": "questions 16 to 20",
+		"1 2 5 6 7": "questions 1, 2 and 5 to 7", "1 2": "questions 1 and 2",
+	} {
+		var in []int
+		for _, f := range strings.Fields(ns) {
+			n, _ := strconv.Atoi(f)
+			in = append(in, n)
+		}
+		if got := numberList(in); got != want {
+			t.Errorf("%s: %q", ns, got)
+		}
+	}
+}

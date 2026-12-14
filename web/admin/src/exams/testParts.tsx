@@ -27,7 +27,7 @@ export function TestStateChip({ t }: { t: ExamTestSummary }) {
 export const STEP: Record<ExamTestJob['step'], string> = {
   queued: 'Waiting for the worker',
   outline: 'Finding the modules and their pages',
-  read: 'Reading the questions',
+  read: 'Reading the pages',
   key: 'Reading the answer key',
   figures: 'Cutting out the figures',
   redraw: 'Redrawing the figures',

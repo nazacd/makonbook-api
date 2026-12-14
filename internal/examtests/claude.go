@@ -49,8 +49,9 @@ const contentFormat = `Write all text in this format:
 - A blank to fill in is ______ (six underscores).
 - A figure (a graph, diagram, chart, drawing, or a table too complex for a pipe table) is ![a short description](fig:NAME), where NAME is the figure's name in "figures" (letters, digits and -, like "graph" or "fig1"), put where the figure is printed.`
 
-const reader = `You read printed SAT practice tests for SAT MAKON, a school in Tashkent, so that their examiners can lay them out again and use them for exams. You copy exactly what is printed: you never solve, correct, add, shorten or reword anything. ` +
-	`You leave out page headers and footers, question numbers, "Mark for Review" and similar screen text, and copyright lines.`
+const reader = `You transcribe tests for SAT MAKON, an SAT school in Tashkent. Its examiners upload the tests they give their students so that the school can print them again in its own layout and use them for its exams. ` +
+	`You copy every question completely and exactly as printed, every word, number and symbol, and never skip one: you don't solve, correct, add, shorten, summarize or reword anything. ` +
+	`In the text you copy, leave out page headers and footers, the question's number (it has a field of its own), "Mark for Review" and similar screen text, and copyright lines.`
 
 func (c *Claude) params(effort anthropic.BetaOutputConfigEffort, maxTokens int64, system string, blocks ...anthropic.BetaContentBlockParamUnion) anthropic.BetaMessageNewParams {
 	p := anthropic.BetaMessageNewParams{
@@ -103,7 +104,7 @@ func (c *Claude) structured(ctx context.Context, p anthropic.BetaMessageNewParam
 func apiError(err error) error {
 	var apiErr *anthropic.Error
 	if errors.As(err, &apiErr) {
-		return fmt.Errorf("claude: %d %s", apiErr.StatusCode, apiErr.RequestID)
+		return fmt.Errorf("claude: %d %s (%s)", apiErr.StatusCode, clip(strings.TrimSpace(apiErr.Message), 200), apiErr.RequestID)
 	}
 	return fmt.Errorf("claude: %w", err)
 }
@@ -152,7 +153,8 @@ var subjectWordsLong = map[string]string{"english": "Reading and Writing", "math
 var outlineSchema = object(map[string]any{
 	"modules": array(object(map[string]any{
 		"title": str, "minutes": integer, "directions": str, "first_page": integer, "last_page": integer, "questions": integer,
-	}, "title", "minutes", "directions", "first_page", "last_page", "questions")),
+		"first_number": integer, "last_number": integer,
+	}, "title", "minutes", "directions", "first_page", "last_page", "questions", "first_number", "last_number")),
 	"key_first": integer, "key_last": integer,
 }, "modules", "key_first", "key_last")
 
@@ -162,7 +164,7 @@ func (c *Claude) Outline(ctx context.Context, pdf []byte, pages int, subject str
 		return Outline{}, Usage{}, err
 	}
 	defer done()
-	ask := fmt.Sprintf(`This PDF of %d pages is an SAT %s practice test. Find its modules: the parts timed on their own ("Module 1", "Section 2"...), in order. For each: its title as printed, its time in minutes (0 if not printed), its directions as printed (not a reference sheet), the first and last page (1 to %d) holding its questions, and how many questions it has. `+
+	ask := fmt.Sprintf(`This PDF of %d pages is an SAT %s test. Find its modules: the parts timed on their own ("Module 1", "Section 2", "Part 3"...), in order. For each: its title as printed, its time in minutes (0 if not printed), its directions as printed (not a reference sheet), the first and last page (1 to %d) holding its questions, how many questions it has, and the numbers printed on its first and last question (0 and 0 if its questions aren't numbered). `+
 		`Leave out covers, blank pages, reference sheets and answer sheets. If the PDF also has an answer key, give its first and last page; else 0 and 0. If the PDF has another subject's modules too, give only the %s ones.
 
 %s`, pages, subjectWordsLong[subject], pages, subjectWordsLong[subject], contentFormat)
@@ -178,30 +180,48 @@ var readSchema = object(map[string]any{
 		"number":  integer,
 		"type":    map[string]any{"type": "string", "enum": []string{"mcq", "grid_in"}},
 		"passage": str, "stem": str,
-		"choices": array(object(map[string]any{"letter": map[string]any{"type": "string", "enum": []string{"A", "B", "C", "D"}}, "text": str}, "letter", "text")),
+		"choices": object(map[string]any{"A": str, "B": str, "C": str, "D": str}, "A", "B", "C", "D"),
 		"figures": array(object(map[string]any{"name": str, "alt": str, "page": integer}, "name", "alt", "page")),
 		"page":    integer, "unclear": str,
 	}, "number", "type", "passage", "stem", "choices", "figures", "page", "unclear")),
 }, "questions")
 
-func (c *Claude) ReadModule(ctx context.Context, pdf []byte, in ModuleInput) ([]ReadQuestion, Usage, error) {
+// Read copies questions out of a module's pages. The pages go first and are
+// cached, so the module's requests after the first pay a fraction of the
+// price for them.
+func (c *Claude) Read(ctx context.Context, pdf []byte, in ReadInput) ([]ReadQuestion, Usage, error) {
 	doc, done, err := c.document(ctx, pdf)
 	if err != nil {
 		return nil, Usage{}, err
 	}
 	defer done()
+	doc.OfDocument.CacheControl = anthropic.NewBetaCacheControlEphemeralParam()
+	size := fmt.Sprintf("about %d questions", in.Questions)
+	if in.First > 0 && in.Last >= in.First {
+		size = fmt.Sprintf("questions %d to %d", in.First, in.Last)
+	}
+	starts := "that starts"
+	if in.First > 0 {
+		starts = "whose number is printed"
+	}
+	what := fmt.Sprintf(`Copy every question %s on page %d of these pages. Copy each one whole: with its passage even if that is printed on an earlier page, and all of it if it runs on to the next page. Leave out the questions that start on other pages: they are copied on their own.`, starts, in.Page)
+	if len(in.Numbers) > 0 {
+		what = fmt.Sprintf(`Copy %s, wherever they are in these pages, each one whole.`, numberList(in.Numbers))
+	}
 	split := `Math: "passage" is empty unless several questions share a text; "stem" has the whole question.`
 	if in.Subject == "english" {
 		split = `Reading and Writing: "passage" is the text above the question (two texts as **Text 1** and **Text 2**, each with its text), "stem" is the question itself.`
 	}
-	ask := fmt.Sprintf(`These pages are module %d of an SAT %s practice test (%q, about %d questions). Copy every question on them, in order: its number as printed, its type (mcq with choices A to D; grid_in for a question the student answers by writing a number), its passage and stem, its choices, the figures it shows, the page it starts on (1 is the first of these pages), and in "unclear" what you couldn't read (empty when you could read all of it). `+
+	ask := fmt.Sprintf(`These %d pages are module %d of an SAT %s test (%q, %s). %s
+
+For each question: its number as printed; its type (mcq for one with choices A to D, grid_in for one the student answers by writing a number); its passage and its stem; its choices (each "" for a grid_in question); the figures it shows; the page it starts on (1 is the first of these pages); and in "unclear" what you couldn't read, or "" when you could read all of it. `+
 		`%s A figure's page is the page it is printed on.
 
-%s`, in.Module, subjectWordsLong[in.Subject], in.Title, in.Questions, split, contentFormat)
+%s`, in.Pages, in.Module, subjectWordsLong[in.Subject], in.Title, size, what, split, contentFormat)
 	var out struct {
 		Questions []ReadQuestion `json:"questions"`
 	}
-	u, err := c.structured(ctx, c.params(anthropic.BetaOutputConfigEffortHigh, 96000, reader, doc, anthropic.NewBetaTextBlock(ask)), readSchema, &out)
+	u, err := c.structured(ctx, c.params(anthropic.BetaOutputConfigEffortHigh, 48000, reader, doc, anthropic.NewBetaTextBlock(ask)), readSchema, &out)
 	return out.Questions, u, err
 }
 
@@ -217,11 +237,15 @@ func (c *Claude) ReadKey(ctx context.Context, pdf []byte, modules []OutlineModul
 	defer done()
 	var list strings.Builder
 	for i, m := range modules {
-		fmt.Fprintf(&list, "%d. %s (%d questions)\n", i+1, m.Title, m.Questions)
+		if m.FirstNumber > 0 && m.LastNumber >= m.FirstNumber {
+			fmt.Fprintf(&list, "%d. %s (questions %d to %d)\n", i+1, m.Title, m.FirstNumber, m.LastNumber)
+		} else {
+			fmt.Fprintf(&list, "%d. %s (%d questions)\n", i+1, m.Title, m.Questions)
+		}
 	}
 	ask := `These pages are the answer key of a test with these modules:
 ` + list.String() + `
-Copy every answer: the module's number in this list, the question's number as printed in its module, and the answer as printed (a letter, or a written answer such as 12, 3/4 or .75; when several are accepted, the first).`
+Copy every answer: the module's number in this list, the question's number as printed, and the answer as printed (a letter, or a written answer such as 12, 3/4 or .75; when several are accepted, the first).`
 	var out struct {
 		Answers []KeyAnswer `json:"answers"`
 	}
