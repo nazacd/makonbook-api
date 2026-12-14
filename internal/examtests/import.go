@@ -250,12 +250,23 @@ func (s *Service) runImport(ctx context.Context, job examtestsdb.ExamTestJob) er
 		if err != nil {
 			return err
 		}
-		read, u, err := s.reader.ReadModule(ctx, part, ModuleInput{Subject: t.Subject, Module: st.Read + 1, Title: m.Title, Questions: m.Questions})
+		in := ModuleInput{Subject: t.Subject, Module: st.Read + 1, Title: m.Title, Questions: m.Questions}
+		read, u, err := s.reader.ReadModule(ctx, part, in)
 		if err != nil {
 			return err
 		}
-		if len(read) == 0 {
-			return &ImportError{fmt.Sprintf("Claude found no questions in module %d (pages %d to %d)", st.Read+1, m.First, m.Last)}
+		if readShort(read, m.Questions) != "" {
+			// Once more: a read that comes back short is not kept.
+			var again Usage
+			read, again, err = s.reader.ReadModule(ctx, part, in)
+			u.add(again)
+			if err != nil {
+				return err
+			}
+			if short := readShort(read, m.Questions); short != "" {
+				_ = save("read", st.Read, len(o.Modules), u)
+				return &ImportError{fmt.Sprintf("Module %d (%s, pages %d to %d): %s", st.Read+1, strings.TrimSpace(m.Title), m.First, m.Last, short)}
+			}
 		}
 		err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 			tq := examtestsdb.New(tx)
@@ -453,6 +464,37 @@ func checkOutline(o *Outline, pages int) error {
 	return nil
 }
 
+// readShort says what is wrong with a module's read, or "": too few
+// questions Claude could read whole (a stem, and choices for a multiple
+// choice one) for the count the outline gave, with Claude's own notes.
+func readShort(read []ReadQuestion, expected int) string {
+	whole := 0
+	var notes []string
+	for _, r := range read {
+		choices := 0
+		for _, c := range r.Choices {
+			if strings.TrimSpace(c.Text) != "" {
+				choices++
+			}
+		}
+		if strings.TrimSpace(r.Stem) != "" && (r.Type == "grid_in" || choices >= 2) {
+			whole++
+		}
+		if note := strings.TrimSpace(r.Unclear); note != "" && !slices.Contains(notes, note) && len(notes) < 3 {
+			notes = append(notes, clip(note, 300))
+		}
+	}
+	// The outline's count can be off by one or so: a tenth is let through.
+	if whole > 0 && whole*10 >= expected*9 {
+		return ""
+	}
+	msg := fmt.Sprintf("Claude read %d whole questions where the outline counted %d.", whole, expected)
+	if len(notes) > 0 {
+		msg += " Its note: " + strings.Join(notes, " ")
+	}
+	return msg
+}
+
 // insertRead is a read question as a row, its figures' pages the PDF's.
 func insertRead(id pgtype.UUID, number, module, offset int, r ReadQuestion) examtestsdb.InsertQuestionParams {
 	in := QuestionInput{Module: module, Type: r.Type, Stem: strings.TrimSpace(r.Stem)}
@@ -477,7 +519,9 @@ func insertRead(id pgtype.UUID, number, module, offset int, r ReadQuestion) exam
 	}
 	if in.Stem == "" {
 		in.Stem = "?"
-		flags = append(flags, FlagUnclear)
+		if !slices.Contains(flags, FlagUnclear) {
+			flags = append(flags, FlagUnclear)
+		}
 	}
 	if strings.TrimSpace(r.Unclear) != "" && !slices.Contains(flags, FlagUnclear) {
 		flags = append(flags, FlagUnclear)

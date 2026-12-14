@@ -118,6 +118,7 @@ type fakeReader struct {
 	mu     sync.Mutex
 	solves map[string]int
 	fail   string // a step that fails once
+	short  int    // reads of module 1 that come back with one empty question
 }
 
 func (f *fakeReader) Model() string { return "fake" }
@@ -145,6 +146,15 @@ func (f *fakeReader) Outline(_ context.Context, pdf []byte, pages int, subject s
 func (f *fakeReader) ReadModule(_ context.Context, pdf []byte, in ModuleInput) ([]ReadQuestion, Usage, error) {
 	if err := f.failing("read"); err != nil {
 		return nil, Usage{}, err
+	}
+	f.mu.Lock()
+	short := in.Module == 1 && f.short > 0
+	if short {
+		f.short--
+	}
+	f.mu.Unlock()
+	if short {
+		return []ReadQuestion{{Number: 1, Type: "mcq", Page: 1, Unclear: "The pages look blank."}}, Usage{In: 5000, Out: 50}, nil
 	}
 	if in.Module == 1 {
 		return []ReadQuestion{
@@ -475,3 +485,40 @@ func TestFitDPI(t *testing.T) {
 }
 
 func ptr(s string) *string { return &s }
+
+// A read that comes back short is tried once more, and fails the import
+// with Claude's note if it is short again: nothing is solved or laid out.
+func TestImportShortRead(t *testing.T) {
+	svc, _, reader, _, _ := setup(t)
+	ctx := t.Context()
+
+	reader.short = 2
+	d, err := svc.Import(ctx, "Nodira", ImportInput{Subject: "math"}, []byte("%PDF-1.5 original"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	runAll(t, svc, "import")
+	if d, _ = svc.Test(ctx, d.ID); d.State != StateFailed || d.Job == nil || d.Job.Error == nil || len(d.Questions) != 0 {
+		t.Fatalf("short twice: %+v %+v", d.State, d.Job)
+	}
+	if msg := *d.Job.Error; !strings.Contains(msg, "Claude read 0 whole questions where the outline counted 2") ||
+		!strings.Contains(msg, "The pages look blank.") {
+		t.Fatalf("error: %s", msg)
+	}
+	var tokens int64
+	if err := svc.pool.QueryRow(ctx, `SELECT tokens_in FROM exam_test_jobs WHERE test_id = $1`, d.ID).Scan(&tokens); err != nil || tokens != 11000 {
+		t.Fatalf("tokens of the outline and both reads kept: %d %v", tokens, err)
+	}
+
+	reader.short = 1
+	if _, err := svc.Retry(ctx, d.ID); err != nil {
+		t.Fatal(err)
+	}
+	runAll(t, svc, "import")
+	if d, _ = svc.Test(ctx, d.ID); d.State != StateReview || len(d.Questions) != 3 {
+		t.Fatalf("short once: %+v, %d questions", d.State, len(d.Questions))
+	}
+	if q := d.Questions[0]; slices.Contains(q.Flags, FlagUnclear) {
+		t.Fatalf("the good read is kept: %+v", q.Flags)
+	}
+}

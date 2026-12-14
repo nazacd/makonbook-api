@@ -103,7 +103,7 @@ func (c *Claude) structured(ctx context.Context, p anthropic.BetaMessageNewParam
 func apiError(err error) error {
 	var apiErr *anthropic.Error
 	if errors.As(err, &apiErr) {
-		return fmt.Errorf("claude: %d %s", apiErr.StatusCode, apiErr.RequestID)
+		return fmt.Errorf("claude: %d %s (%s)", apiErr.StatusCode, clip(strings.TrimSpace(apiErr.Message), 200), apiErr.RequestID)
 	}
 	return fmt.Errorf("claude: %w", err)
 }
