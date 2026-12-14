@@ -2647,8 +2647,12 @@ decimal) and, from it, a **letter and points** on a scale the office sets. Four 
   explanation. After a change the worker makes them again, once, a few seconds later.
 - **Import**: an examiner uploads a PDF (at most 40 MB and 160 pages; scanned or digital, with or without a key)
   with the subject, a title, the level and the kinds. In the background (a job of the worker, which picks up where it
-  was after a restart), Claude finds the modules and the key, reads each module into questions, finds each
-  figure on its page, cuts it out and redraws it, compares the drawing with the cut (and keeps the cut when they
+  was after a restart), Claude finds the modules (their pages and the numbers of their first and last question)
+  and the key, then reads each module into questions **page by page**: the module's pages are one document,
+  cached, and each request copies the questions that start on one page. The numbers missing or read only in part
+  are asked for once more by number; a tenth of a module may stay unread (kept as "?", flagged, not solved, for
+  the examiner to copy from the original), more fails the import and says which questions and why. Then Claude
+  finds each figure on its page, cuts it out and redraws it, compares the drawing with the cut (and keeps the cut when they
   differ), then solves every question twice, each time on its own. When the two solutions agree their answer is
   kept, else the key's, else the first solution's. What needs a look is **flagged**: the solutions disagree, the key
   gives another answer, a solution failed, a figure couldn't be redrawn, or part of it couldn't be read. The page

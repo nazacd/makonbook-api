@@ -27,7 +27,9 @@ import (
 //  1. outline: the whole PDF, for its modules and their pages, and the
 //     pages of an answer key if it has one;
 //  2. read: each module's pages, for its questions, in the content format,
-//     with where each figure is;
+//     with where each figure is: one request a page, the module's pages
+//     cached between them, then the questions still missing asked for by
+//     number;
 //  3. key: the answer key's pages, if any;
 //  4. figures: each page with figures, drawn as a picture, for where each
 //     figure is; the figure is cut out of a sharper picture of the page;
@@ -46,7 +48,7 @@ import (
 type Reader interface {
 	Model() string
 	Outline(ctx context.Context, pdf []byte, pages int, subject string) (Outline, Usage, error)
-	ReadModule(ctx context.Context, pdf []byte, in ModuleInput) ([]ReadQuestion, Usage, error)
+	Read(ctx context.Context, pdf []byte, in ReadInput) ([]ReadQuestion, Usage, error)
 	ReadKey(ctx context.Context, pdf []byte, modules []OutlineModule) ([]KeyAnswer, Usage, error)
 	Locate(ctx context.Context, page []byte, width, height int, figures []FigureAsk) ([]FigureBox, Usage, error)
 	Redraw(ctx context.Context, cut []byte, alt string) (string, Usage, error)
@@ -66,40 +68,46 @@ type Outline struct {
 	KeyLast  int             `json:"key_last"`
 }
 
-// OutlineModule is a module and its pages (1-based, the PDF's).
+// OutlineModule is a module and its pages (1-based, the PDF's), with the
+// numbers printed on its first and last question (0 when not numbered).
 type OutlineModule struct {
-	Title      string `json:"title"`
-	Minutes    int    `json:"minutes"`
-	Directions string `json:"directions"`
-	First      int    `json:"first_page"`
-	Last       int    `json:"last_page"`
-	Questions  int    `json:"questions"`
+	Title       string `json:"title"`
+	Minutes     int    `json:"minutes"`
+	Directions  string `json:"directions"`
+	First       int    `json:"first_page"`
+	Last        int    `json:"last_page"`
+	Questions   int    `json:"questions"`
+	FirstNumber int    `json:"first_number"`
+	LastNumber  int    `json:"last_number"`
 }
 
-// ModuleInput says which module the pages are.
-type ModuleInput struct {
-	Subject   string
-	Module    int // 1-based
-	Title     string
-	Questions int // as the outline counted them
+// numbered: the module's questions carry printed numbers, First to Last.
+func (m OutlineModule) numbered() bool { return m.FirstNumber > 0 }
+
+// ReadInput says what to copy out of a module's pages: the questions that
+// start on one page, or the questions with these numbers.
+type ReadInput struct {
+	Subject     string
+	Module      int // 1-based
+	Title       string
+	Pages       int // in the PDF given
+	First, Last int // the module's printed numbers; 0 when not numbered
+	Questions   int // as the outline counted them
+	Page        int // 1-based; with no Numbers
+	Numbers     []int
 }
 
 // ReadQuestion is a question as Claude read it. Pages are the module's
 // pages, 1-based; figures are named in the text as ![alt](fig:name).
 type ReadQuestion struct {
-	Number  int          `json:"number"`
-	Type    string       `json:"type"`
-	Passage string       `json:"passage"`
-	Stem    string       `json:"stem"`
-	Choices []ReadChoice `json:"choices"`
-	Figures []ReadFigure `json:"figures"`
-	Page    int          `json:"page"`
-	Unclear string       `json:"unclear"` // what couldn't be read; "" when all of it could
-}
-
-type ReadChoice struct {
-	Letter string `json:"letter"`
-	Text   string `json:"text"`
+	Number  int               `json:"number"`
+	Type    string            `json:"type"`
+	Passage string            `json:"passage"`
+	Stem    string            `json:"stem"`
+	Choices map[string]string `json:"choices"` // A to D; "" for none
+	Figures []ReadFigure      `json:"figures"`
+	Page    int               `json:"page"`
+	Unclear string            `json:"unclear"` // what couldn't be read; "" when all of it could
 }
 
 type ReadFigure struct {
@@ -237,8 +245,15 @@ func (s *Service) runImport(ctx context.Context, job examtestsdb.ExamTestJob) er
 	o := st.Outline
 
 	// 2. Each module's questions, numbered on from the modules before.
+	allPages, pagesBefore := 0, 0
+	for i, m := range o.Modules {
+		allPages += m.Last - m.First + 1
+		if i < st.Read {
+			pagesBefore += m.Last - m.First + 1
+		}
+	}
 	for st.Read < len(o.Modules) {
-		if err := save("read", st.Read, len(o.Modules), Usage{}); err != nil {
+		if err := save("read", pagesBefore, allPages, Usage{}); err != nil {
 			return err
 		}
 		m := o.Modules[st.Read]
@@ -250,23 +265,12 @@ func (s *Service) runImport(ctx context.Context, job examtestsdb.ExamTestJob) er
 		if err != nil {
 			return err
 		}
-		in := ModuleInput{Subject: t.Subject, Module: st.Read + 1, Title: m.Title, Questions: m.Questions}
-		read, u, err := s.reader.ReadModule(ctx, part, in)
+		read, u, err := s.readModule(ctx, part, t.Subject, st.Read, m, func(pages int) error {
+			return save("read", pagesBefore+pages, allPages, Usage{})
+		})
 		if err != nil {
+			_ = save("read", pagesBefore, allPages, u) // what was spent stays counted
 			return err
-		}
-		if readShort(read, m.Questions) != "" {
-			// Once more: a read that comes back short is not kept.
-			var again Usage
-			read, again, err = s.reader.ReadModule(ctx, part, in)
-			u.add(again)
-			if err != nil {
-				return err
-			}
-			if short := readShort(read, m.Questions); short != "" {
-				_ = save("read", st.Read, len(o.Modules), u)
-				return &ImportError{fmt.Sprintf("Module %d (%s, pages %d to %d): %s", st.Read+1, strings.TrimSpace(m.Title), m.First, m.Last, short)}
-			}
 		}
 		err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 			tq := examtestsdb.New(tx)
@@ -282,7 +286,6 @@ func (s *Service) runImport(ctx context.Context, job examtestsdb.ExamTestJob) er
 					return err // a half-read module from before a restart
 				}
 			}
-			sort.SliceStable(read, func(i, j int) bool { return read[i].Number < read[j].Number })
 			for _, r := range read {
 				if err := tq.InsertQuestion(ctx, insertRead(t.ID, next, st.Read+1, m.First-1, r)); err != nil {
 					return err
@@ -290,8 +293,9 @@ func (s *Service) runImport(ctx context.Context, job examtestsdb.ExamTestJob) er
 				next++
 			}
 			st.Read++
+			pagesBefore += m.Last - m.First + 1
 			data, _ := json.Marshal(st)
-			return tq.SaveJob(ctx, examtestsdb.SaveJobParams{ID: job.ID, Step: "read", Done: int32(st.Read), Total: int32(len(o.Modules)), //nolint:gosec // small
+			return tq.SaveJob(ctx, examtestsdb.SaveJobParams{ID: job.ID, Step: "read", Done: int32(pagesBefore), Total: int32(allPages), //nolint:gosec // small
 				Data: data, TokensIn: u.In, TokensOut: u.Out})
 		})
 		if err != nil {
@@ -317,7 +321,7 @@ func (s *Service) runImport(ctx context.Context, job examtestsdb.ExamTestJob) er
 			if err != nil {
 				return err
 			}
-			if err := s.applyKey(ctx, q, t.ID, answers); err != nil {
+			if err := s.applyKey(ctx, q, t.ID, o, answers); err != nil {
 				return err
 			}
 			st.KeyRead = true
@@ -453,9 +457,16 @@ func checkOutline(o *Outline, pages int) error {
 	if len(o.Modules) > 9 {
 		return &ImportError{"Claude found more than 9 modules: is this one test?"}
 	}
-	for i, m := range o.Modules {
+	for i := range o.Modules {
+		m := &o.Modules[i]
 		if m.First < 1 || m.Last < m.First || m.Last > pages {
 			return &ImportError{fmt.Sprintf("Claude couldn't tell where module %d is", i+1)}
+		}
+		// The printed numbers are what the read is checked against.
+		if m.FirstNumber < 1 || m.LastNumber < m.FirstNumber || m.LastNumber-m.FirstNumber >= 200 {
+			m.FirstNumber, m.LastNumber = 0, 0
+		} else {
+			m.Questions = m.LastNumber - m.FirstNumber + 1
 		}
 	}
 	if o.KeyFirst < 1 || o.KeyLast < o.KeyFirst || o.KeyLast > pages {
@@ -464,31 +475,250 @@ func checkOutline(o *Outline, pages int) error {
 	return nil
 }
 
+// readModule copies a module's questions out of its pages (part). The pages
+// are one PDF, cached, and each request copies the questions that start on
+// one page, so that none is skipped in a long answer. In a module whose
+// questions are numbered, the numbers missing or read in part are asked for
+// once more. A tenth of the module may stay unread: those questions are
+// kept as "?" (flagged, not solved) for the examiner to copy from the
+// original. More than that fails the import, with Claude's notes.
+func (s *Service) readModule(ctx context.Context, part []byte, subject string, index int, m OutlineModule, progress func(pages int) error) ([]ReadQuestion, Usage, error) {
+	pages := m.Last - m.First + 1
+	base := ReadInput{Subject: subject, Module: index + 1, Title: strings.TrimSpace(m.Title), Pages: pages, First: m.FirstNumber, Last: m.LastNumber, Questions: m.Questions}
+	var total Usage
+	pass := func() ([]ReadQuestion, error) {
+		var (
+			mu      sync.Mutex
+			got     []ReadQuestion
+			done    int
+			lastErr error
+		)
+		readPage := func(page int) {
+			in := base
+			in.Page = page
+			read, u, err := s.reader.Read(ctx, part, in)
+			mu.Lock()
+			defer mu.Unlock()
+			total.add(u)
+			if err != nil {
+				lastErr = err
+				return
+			}
+			for _, r := range read {
+				if r.Page < 1 || r.Page > pages {
+					r.Page = page
+				}
+				got = append(got, r)
+			}
+			done++
+			if err := progress(done); err != nil {
+				lastErr = err
+			}
+		}
+		// The first page alone, so the others find the pages cached.
+		readPage(1)
+		if lastErr != nil {
+			return nil, lastErr
+		}
+		ch := make(chan int)
+		var wg sync.WaitGroup
+		for range solvers {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				for p := range ch {
+					readPage(p)
+				}
+			}()
+		}
+		for p := 2; p <= pages; p++ {
+			mu.Lock()
+			stop := lastErr != nil
+			mu.Unlock()
+			if stop {
+				break
+			}
+			ch <- p
+		}
+		close(ch)
+		wg.Wait()
+		return got, lastErr
+	}
+
+	got, err := pass()
+	if err != nil {
+		return nil, total, err
+	}
+	where := fmt.Sprintf("Module %d (%s, pages %d to %d)", index+1, base.Title, m.First, m.Last)
+	if !m.numbered() {
+		// No numbers to check: the count, and once more if it is short.
+		sort.SliceStable(got, func(i, j int) bool { return got[i].Page < got[j].Page })
+		if readShort(got, m.Questions) != "" {
+			again, err := pass()
+			if err != nil {
+				return nil, total, err
+			}
+			sort.SliceStable(again, func(i, j int) bool { return again[i].Page < again[j].Page })
+			if wholeCount(again) > wholeCount(got) {
+				got = again
+			}
+			if short := readShort(got, m.Questions); short != "" {
+				return nil, total, &ImportError{where + ": " + short}
+			}
+		}
+		return got, total, nil
+	}
+
+	byNumber := mergeRead(nil, got, m)
+	if missing := unread(byNumber, m); len(missing) > 0 {
+		in := base
+		in.Numbers = missing
+		again, u, err := s.reader.Read(ctx, part, in)
+		total.add(u)
+		if err != nil {
+			return nil, total, err
+		}
+		byNumber = mergeRead(byNumber, again, m)
+	}
+	missing := unread(byNumber, m)
+	if len(missing)*10 > m.Questions {
+		msg := fmt.Sprintf("%s: Claude couldn't read %s whole.", where, numberList(missing))
+		if notes := readNotes(byNumber); notes != "" {
+			msg += " Its note: " + notes
+		}
+		return nil, total, &ImportError{msg}
+	}
+	out := make([]ReadQuestion, 0, m.Questions)
+	page := 0
+	for n := m.FirstNumber; n <= m.LastNumber; n++ {
+		r, ok := byNumber[n]
+		if !ok {
+			r = ReadQuestion{Number: n, Type: "mcq", Page: page, Unclear: "Claude couldn't read this question: copy it from the original."}
+		}
+		page = r.Page
+		out = append(out, r)
+	}
+	return out, total, nil
+}
+
+// whole: a question read with its stem, and its choices if it has any.
+func whole(r ReadQuestion) bool {
+	if strings.TrimSpace(r.Stem) == "" {
+		return false
+	}
+	if r.Type == "grid_in" {
+		return true
+	}
+	choices := 0
+	for _, l := range choiceLetters {
+		if strings.TrimSpace(r.Choices[l]) != "" {
+			choices++
+		}
+	}
+	return choices >= 2
+}
+
+func wholeCount(read []ReadQuestion) int {
+	n := 0
+	for _, r := range read {
+		if whole(r) {
+			n++
+		}
+	}
+	return n
+}
+
+// mergeRead adds what was read to the module's questions by number: a
+// question read whole wins over one read in part, and the longer of two
+// whole ones wins. Numbers outside the module are another module's.
+func mergeRead(into map[int]ReadQuestion, read []ReadQuestion, m OutlineModule) map[int]ReadQuestion {
+	if into == nil {
+		into = map[int]ReadQuestion{}
+	}
+	size := func(r ReadQuestion) int { return len(r.Passage) + len(r.Stem) }
+	for _, r := range read {
+		if r.Number < m.FirstNumber || r.Number > m.LastNumber {
+			continue
+		}
+		old, ok := into[r.Number]
+		switch {
+		case !ok, whole(r) && !whole(old), whole(r) == whole(old) && size(r) > size(old):
+			into[r.Number] = r
+		}
+	}
+	return into
+}
+
+// unread is the module's numbers not read whole.
+func unread(byNumber map[int]ReadQuestion, m OutlineModule) []int {
+	var out []int
+	for n := m.FirstNumber; n <= m.LastNumber; n++ {
+		if r, ok := byNumber[n]; !ok || !whole(r) {
+			out = append(out, n)
+		}
+	}
+	return out
+}
+
+// readNotes is up to three of Claude's notes on what it couldn't read.
+func readNotes(byNumber map[int]ReadQuestion) string {
+	numbers := make([]int, 0, len(byNumber))
+	for n := range byNumber {
+		numbers = append(numbers, n)
+	}
+	sort.Ints(numbers)
+	var notes []string
+	for _, n := range numbers {
+		if note := strings.TrimSpace(byNumber[n].Unclear); note != "" && !slices.Contains(notes, clip(note, 300)) && len(notes) < 3 {
+			notes = append(notes, clip(note, 300))
+		}
+	}
+	return strings.Join(notes, " ")
+}
+
+// numberList is "question 7", "questions 3, 7 and 12" or "questions 16 to 30".
+func numberList(ns []int) string {
+	if len(ns) == 1 {
+		return fmt.Sprintf("question %d", ns[0])
+	}
+	var parts []string
+	for i := 0; i < len(ns); {
+		j := i
+		for j+1 < len(ns) && ns[j+1] == ns[j]+1 {
+			j++
+		}
+		switch {
+		case j-i >= 2:
+			parts = append(parts, fmt.Sprintf("%d to %d", ns[i], ns[j]))
+		case j > i:
+			parts = append(parts, fmt.Sprint(ns[i]), fmt.Sprint(ns[j]))
+		default:
+			parts = append(parts, fmt.Sprint(ns[i]))
+		}
+		i = j + 1
+	}
+	if len(parts) == 1 {
+		return "questions " + parts[0]
+	}
+	return "questions " + strings.Join(parts[:len(parts)-1], ", ") + " and " + parts[len(parts)-1]
+}
+
 // readShort says what is wrong with a module's read, or "": too few
 // questions Claude could read whole (a stem, and choices for a multiple
 // choice one) for the count the outline gave, with Claude's own notes.
 func readShort(read []ReadQuestion, expected int) string {
-	whole := 0
 	var notes []string
 	for _, r := range read {
-		choices := 0
-		for _, c := range r.Choices {
-			if strings.TrimSpace(c.Text) != "" {
-				choices++
-			}
-		}
-		if strings.TrimSpace(r.Stem) != "" && (r.Type == "grid_in" || choices >= 2) {
-			whole++
-		}
-		if note := strings.TrimSpace(r.Unclear); note != "" && !slices.Contains(notes, note) && len(notes) < 3 {
+		if note := strings.TrimSpace(r.Unclear); note != "" && !slices.Contains(notes, clip(note, 300)) && len(notes) < 3 {
 			notes = append(notes, clip(note, 300))
 		}
 	}
+	n := wholeCount(read)
 	// The outline's count can be off by one or so: a tenth is let through.
-	if whole > 0 && whole*10 >= expected*9 {
+	if n > 0 && n*10 >= expected*9 {
 		return ""
 	}
-	msg := fmt.Sprintf("Claude read %d whole questions where the outline counted %d.", whole, expected)
+	msg := fmt.Sprintf("Claude read %d whole questions where the outline counted %d.", n, expected)
 	if len(notes) > 0 {
 		msg += " Its note: " + strings.Join(notes, " ")
 	}
@@ -506,10 +736,9 @@ func insertRead(id pgtype.UUID, number, module, offset int, r ReadQuestion) exam
 	if r.Type != "grid_in" {
 		in.Type = "mcq"
 		in.Choices = map[string]string{}
-		for _, c := range r.Choices {
-			l := strings.ToUpper(strings.TrimSpace(c.Letter))
-			if slices.Contains(choiceLetters, l) && strings.TrimSpace(c.Text) != "" {
-				in.Choices[l] = strings.TrimSpace(c.Text)
+		for _, l := range choiceLetters {
+			if c := strings.TrimSpace(r.Choices[l]); c != "" {
+				in.Choices[l] = c
 			}
 		}
 		if len(in.Choices) < 2 {
@@ -553,29 +782,36 @@ func insertRead(id pgtype.UUID, number, module, offset int, r ReadQuestion) exam
 	return p
 }
 
-// applyKey keeps the key's answers on the questions (module and number as
-// the PDF prints them, matched to the questions in order).
-func (s *Service) applyKey(ctx context.Context, q *examtestsdb.Queries, id pgtype.UUID, answers []KeyAnswer) error {
+// applyKey keeps the key's answers on the questions. The key gives a
+// module and a number as printed: the module's own number where its
+// questions are numbered on from the module before (16 to 30), else the
+// place in the module (1 to 15).
+func (s *Service) applyKey(ctx context.Context, q *examtestsdb.Queries, id pgtype.UUID, o *Outline, answers []KeyAnswer) error {
 	qs, err := s.questions(ctx, q, id)
 	if err != nil {
 		return err
 	}
 	first := map[int]int{} // module → its first question's number
+	count := map[int]int{}
 	for _, x := range qs {
 		if _, ok := first[x.Module]; !ok {
 			first[x.Module] = x.Number
 		}
-	}
-	count := map[int]int{}
-	for _, x := range qs {
 		count[x.Module]++
 	}
 	for _, a := range answers {
 		ans := strings.TrimSpace(a.Answer)
-		if ans == "" || a.Number < 1 || a.Number > count[a.Module] || len(ans) > 12 {
+		if ans == "" || a.Module < 1 || a.Module > len(o.Modules) || len(ans) > 12 {
 			continue
 		}
-		n := first[a.Module] + a.Number - 1
+		at := a.Number - 1
+		if m := o.Modules[a.Module-1]; m.numbered() && a.Number >= m.FirstNumber && a.Number <= m.LastNumber {
+			at = a.Number - m.FirstNumber
+		}
+		if at < 0 || at >= count[a.Module] {
+			continue
+		}
+		n := first[a.Module] + at
 		if err := q.SetSourceKey(ctx, examtestsdb.SetSourceKeyParams{TestID: id, Number: int16(n), SourceKey: textArg(&ans)}); err != nil { //nolint:gosec // small
 			return err
 		}
@@ -766,14 +1002,18 @@ func (s *Service) solveAll(ctx context.Context, q *examtestsdb.Queries, t examte
 	}
 	var jobs []work
 	done := 0
+	total := 0
 	for _, x := range qs {
+		if unreadQuestion(x) {
+			continue // nothing to solve until the examiner copies it
+		}
+		total += 2
 		have := min(len(x.Solves), 2)
 		done += have
 		for range 2 - have {
 			jobs = append(jobs, work{x})
 		}
 	}
-	total := 2 * len(qs)
 	if len(jobs) == 0 {
 		return nil
 	}
@@ -822,6 +1062,11 @@ func (s *Service) solveAll(ctx context.Context, q *examtestsdb.Queries, t examte
 	close(ch)
 	wg.Wait()
 	return firstErr
+}
+
+// unreadQuestion: a question kept as "?" because Claude couldn't read it.
+func unreadQuestion(x Question) bool {
+	return x.Stem == "?" || (x.Type == "mcq" && x.Choices["A"] == "?" && x.Choices["B"] == "?")
 }
 
 // solveOne is one solution; a failed one is kept with its error (the
