@@ -9,6 +9,7 @@ import (
 	"image"
 	"image/color"
 	"image/png"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -505,7 +506,7 @@ func TestImportUnreadQuestions(t *testing.T) {
 	svc, _, reader, _, _ := setup(t)
 	ctx := t.Context()
 
-	reader.blank = 5 // the four pages of module 1, then the ask by number
+	reader.blank = 6 // the four pages of module 1, then the two asks by number
 	d, err := svc.Import(ctx, "Nodira", ImportInput{Subject: "math"}, []byte("%PDF-1.5 original"))
 	if err != nil {
 		t.Fatal(err)
@@ -514,20 +515,20 @@ func TestImportUnreadQuestions(t *testing.T) {
 	if d, _ = svc.Test(ctx, d.ID); d.State != StateFailed || d.Job == nil || d.Job.Error == nil || len(d.Questions) != 0 {
 		t.Fatalf("unread: %+v %+v", d.State, d.Job)
 	}
-	if msg := *d.Job.Error; !strings.Contains(msg, "Module 1 (Module 1, pages 2 to 5): Claude couldn't read questions 1 and 2 whole.") ||
+	if msg := *d.Job.Error; !strings.Contains(msg, "Module 1 (Module 1, pages 2 to 5): Claude couldn't read questions 1 and 2 whole "+
+		"(question 2 wasn't in its answers; question 1 came back without its text).") ||
 		!strings.Contains(msg, "The pages look blank.") {
 		t.Fatalf("error: %s", msg)
 	}
 	var tokens int64
-	if err := svc.pool.QueryRow(ctx, `SELECT tokens_in FROM exam_test_jobs WHERE test_id = $1`, d.ID).Scan(&tokens); err != nil || tokens != 26000 {
-		t.Fatalf("tokens of the outline and the five reads kept: %d %v", tokens, err)
+	if err := svc.pool.QueryRow(ctx, `SELECT tokens_in FROM exam_test_jobs WHERE test_id = $1`, d.ID).Scan(&tokens); err != nil || tokens != 31000 {
+		t.Fatalf("tokens of the outline and the six reads kept: %d %v", tokens, err)
 	}
 	if last := reader.reads[len(reader.reads)-1]; !slices.Equal(last.Numbers, []int{1, 2}) || last.First != 1 || last.Last != 2 || last.Pages != 4 {
 		t.Fatalf("the ask by number: %+v", last)
 	}
 
-	reader.blank = 4 // the pages again; the ask by number reads both
-	reader.reads = nil
+	reader.reads = nil // what was read is kept: only the ask by number again
 	if _, err := svc.Retry(ctx, d.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -538,13 +539,7 @@ func TestImportUnreadQuestions(t *testing.T) {
 	if q := d.Questions[0]; slices.Contains(q.Flags, FlagUnclear) || !strings.Contains(q.Stem, "slope") || *q.Page != 2 {
 		t.Fatalf("the whole read is kept: %+v", q)
 	}
-	pages := 0
-	for _, in := range reader.reads {
-		if in.Module == 1 && len(in.Numbers) == 0 {
-			pages++
-		}
-	}
-	if pages != 4 || len(reader.reads) != 4+1+5 {
+	if len(reader.reads) != 1+5 || !slices.Equal(reader.reads[0].Numbers, []int{1, 2}) {
 		t.Fatalf("reads: %+v", reader.reads)
 	}
 }
@@ -554,22 +549,27 @@ func TestImportUnreadQuestions(t *testing.T) {
 // whole with the next, and the last page also shows the next module's first
 // question.
 type fakePages struct {
+	mu    sync.Mutex
 	never []int
 	asked [][]int
+	pages int // pages read
 }
 
-func (fakePages) Model() string { return "fake" }
-func (fakePages) Outline(context.Context, []byte, int, string) (Outline, Usage, error) {
+func (*fakePages) Model() string { return "fake" }
+func (*fakePages) Outline(context.Context, []byte, int, string) (Outline, Usage, error) {
 	return Outline{}, Usage{}, nil
 }
 func (f *fakePages) Read(_ context.Context, _ []byte, in ReadInput) ([]ReadQuestion, Usage, error) {
 	q := func(n, page int, stem string) ReadQuestion {
 		return ReadQuestion{Number: n, Type: "mcq", Stem: stem, Page: page, Choices: map[string]string{"A": "1", "B": "2", "C": "3", "D": "4"}}
 	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	if len(in.Numbers) > 0 {
 		f.asked = append(f.asked, in.Numbers)
 		return []ReadQuestion{}, Usage{In: 10}, nil
 	}
+	f.pages++
 	var out []ReadQuestion
 	for n := (in.Page-1)*4 + 1; n <= in.Page*4; n++ {
 		switch {
@@ -587,39 +587,43 @@ func (f *fakePages) Read(_ context.Context, _ []byte, in ReadInput) ([]ReadQuest
 	}
 	return out, Usage{In: 100, Out: 10}, nil
 }
-func (fakePages) ReadKey(context.Context, []byte, []OutlineModule) ([]KeyAnswer, Usage, error) {
+func (*fakePages) ReadKey(context.Context, []byte, []OutlineModule) ([]KeyAnswer, Usage, error) {
 	return nil, Usage{}, nil
 }
-func (fakePages) Locate(context.Context, []byte, int, int, []FigureAsk) ([]FigureBox, Usage, error) {
+func (*fakePages) Locate(context.Context, []byte, int, int, []FigureAsk) ([]FigureBox, Usage, error) {
 	return nil, Usage{}, nil
 }
-func (fakePages) Redraw(context.Context, []byte, string) (string, Usage, error) {
+func (*fakePages) Redraw(context.Context, []byte, string) (string, Usage, error) {
 	return "", Usage{}, nil
 }
-func (fakePages) Compare(context.Context, []byte, []byte) (bool, string, Usage, error) {
+func (*fakePages) Compare(context.Context, []byte, []byte) (bool, string, Usage, error) {
 	return false, "", Usage{}, nil
 }
-func (fakePages) Solve(context.Context, SolveInput) (SolveOutput, Usage, error) {
+func (*fakePages) Solve(context.Context, SolveInput) (SolveOutput, Usage, error) {
 	return SolveOutput{}, Usage{}, nil
 }
 
 // One question in ten may stay unread: it is kept as "?" for the examiner.
 func TestReadModule(t *testing.T) {
 	r := &fakePages{never: []int{7}}
-	s := &Service{reader: r}
-	var progress []int
-	var mu sync.Mutex
-	m := OutlineModule{Title: "Part 1", First: 4, Last: 6, FirstNumber: 1, LastNumber: 12, Questions: 12}
-	read, u, err := s.readModule(t.Context(), []byte("%PDF"), "math", 0, m, func(p int) error {
+	s := &Service{reader: r, log: slog.New(slog.DiscardHandler)}
+	var (
+		progress []int
+		saved    []ReadQuestion
+		mu       sync.Mutex
+	)
+	keep := func(p int, sofar []ReadQuestion) error {
 		mu.Lock()
-		progress = append(progress, p)
+		progress, saved = append(progress, p), sofar
 		mu.Unlock()
 		return nil
-	})
+	}
+	m := OutlineModule{Title: "Part 1", First: 4, Last: 6, FirstNumber: 1, LastNumber: 12, Questions: 12}
+	read, u, err := s.readModule(t.Context(), []byte("%PDF"), "math", 0, m, nil, keep)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(read) != 12 || u.In != 310 || len(progress) != 3 || progress[2] != 3 {
+	if len(read) != 12 || u.In != 320 || !slices.Equal(progress[3:], []int{3, 3}) || slices.Max(progress[:3]) != 3 {
 		t.Fatalf("read %d, usage %+v, progress %v", len(read), u, progress)
 	}
 	for i, x := range read {
@@ -627,8 +631,11 @@ func TestReadModule(t *testing.T) {
 			t.Fatalf("order: %d at %d", x.Number, i)
 		}
 	}
-	if len(r.asked) != 1 || !slices.Equal(r.asked[0], []int{7}) {
+	if len(r.asked) != askAgain || !slices.Equal(r.asked[0], []int{7}) || !slices.Equal(r.asked[1], []int{7}) {
 		t.Fatalf("asked again: %v", r.asked)
+	}
+	if len(saved) != 11 || saved[4].Stem != "Five, whole" {
+		t.Fatalf("kept for the job: %d", len(saved))
 	}
 	if read[4].Stem != "Five, whole" || read[6].Stem != "" || read[6].Unclear == "" || read[6].Page != 2 {
 		t.Fatalf("five %+v, seven %+v", read[4], read[6])
@@ -638,13 +645,34 @@ func TestReadModule(t *testing.T) {
 		t.Fatalf("seven as a row: %+v", p)
 	}
 
-	// Two of twelve unread fail the module.
+	// Two of twelve unread fail the module, saying how they came back.
 	r.never, r.asked = []int{7, 10}, nil
-	_, _, err = s.readModule(t.Context(), []byte("%PDF"), "math", 0, m, func(int) error { return nil })
+	_, _, err = s.readModule(t.Context(), []byte("%PDF"), "math", 0, m, nil, keep)
 	var ie *ImportError
-	if !errors.As(err, &ie) || !strings.Contains(ie.Error(), "Module 1 (Part 1, pages 4 to 6): Claude couldn't read questions 7 and 10 whole.") ||
-		!slices.Equal(r.asked[0], []int{7, 10}) {
+	if !errors.As(err, &ie) || ie.Error() != "Module 1 (Part 1, pages 4 to 6): Claude couldn't read questions 7 and 10 whole (questions 7 and 10 weren't in its answers)." ||
+		len(r.asked) != askAgain || !slices.Equal(r.asked[0], []int{7, 10}) {
 		t.Fatalf("two of twelve: %v %v", err, r.asked)
+	}
+
+	// Many missing are asked for a few at a time.
+	r.never, r.asked = []int{1, 2, 3, 4, 9, 10}, nil
+	_, _, err = s.readModule(t.Context(), []byte("%PDF"), "math", 0, m, nil, keep)
+	slices.SortFunc(r.asked, func(a, b []int) int { return a[0] - b[0] })
+	if !errors.As(err, &ie) || len(r.asked) != 2*askAgain || !slices.Equal(r.asked[0], []int{1, 2, 3, 4}) || !slices.Equal(r.asked[3], []int{9, 10}) {
+		t.Fatalf("asked in fours: %v %v", err, r.asked)
+	}
+
+	// What an earlier run read is kept: only the rest is asked for, by number.
+	r.never, r.asked, r.pages = nil, nil, 0
+	var earlier []ReadQuestion
+	for _, x := range read {
+		if x.Number != 7 {
+			earlier = append(earlier, x)
+		}
+	}
+	again, _, err := s.readModule(t.Context(), []byte("%PDF"), "math", 0, m, earlier, keep)
+	if err != nil || len(again) != 12 || r.pages != 0 || len(r.asked) != askAgain || !slices.Equal(r.asked[0], []int{7}) {
+		t.Fatalf("from what was kept: %v, %d read, %d pages, asked %v", err, len(again), r.pages, r.asked)
 	}
 }
 

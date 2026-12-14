@@ -29,7 +29,8 @@ import (
 //  2. read: each module's pages, for its questions, in the content format,
 //     with where each figure is: one request a page, the module's pages
 //     cached between them, then the questions still missing asked for by
-//     number;
+//     number, a few at a time, twice at most; what is read is kept in the
+//     job as it comes, so a Retry asks only for what is still missing;
 //  3. key: the answer key's pages, if any;
 //  4. figures: each page with figures, drawn as a picture, for where each
 //     figure is; the figure is cut out of a sharper picture of the page;
@@ -162,17 +163,20 @@ type SolveOutput struct {
 
 // importState is what the steps found that isn't in the questions' rows.
 type importState struct {
-	Outline     *Outline `json:"outline,omitempty"`
-	Read        int      `json:"read"` // modules read
-	KeyRead     bool     `json:"key_read"`
-	PagesLocked []int    `json:"pages_done,omitempty"` // pages whose figures were looked for
-	Checked     bool     `json:"checked"`
+	Outline     *Outline       `json:"outline,omitempty"`
+	Read        int            `json:"read"` // modules read
+	KeyRead     bool           `json:"key_read"`
+	Partial     []ReadQuestion `json:"partial,omitempty"`    // what is read so far of the module being read
+	PagesLocked []int          `json:"pages_done,omitempty"` // pages whose figures were looked for
+	Checked     bool           `json:"checked"`
 }
 
 const (
 	locateDPI = 150 // the page Claude looks at: inside the model's picture limits for A4 and Letter
 	cutDPI    = 300 // the page a figure is cut from
-	solvers   = 3   // solutions running at once
+	solvers   = 3   // requests running at once
+	askAgain  = 2   // rounds of asking for a module's questions still missing, by number
+	askAtOnce = 4   // numbers in one such ask
 )
 
 func (s *Service) runImport(ctx context.Context, job examtestsdb.ExamTestJob) error {
@@ -265,7 +269,8 @@ func (s *Service) runImport(ctx context.Context, job examtestsdb.ExamTestJob) er
 		if err != nil {
 			return err
 		}
-		read, u, err := s.readModule(ctx, part, t.Subject, st.Read, m, func(pages int) error {
+		read, u, err := s.readModule(ctx, part, t.Subject, st.Read, m, st.Partial, func(pages int, sofar []ReadQuestion) error {
+			st.Partial = sofar
 			return save("read", pagesBefore+pages, allPages, Usage{})
 		})
 		if err != nil {
@@ -293,6 +298,7 @@ func (s *Service) runImport(ctx context.Context, job examtestsdb.ExamTestJob) er
 				next++
 			}
 			st.Read++
+			st.Partial = nil
 			pagesBefore += m.Last - m.First + 1
 			data, _ := json.Marshal(st)
 			return tq.SaveJob(ctx, examtestsdb.SaveJobParams{ID: job.ID, Step: "read", Done: int32(pagesBefore), Total: int32(allPages), //nolint:gosec // small
@@ -478,87 +484,65 @@ func checkOutline(o *Outline, pages int) error {
 // readModule copies a module's questions out of its pages (part). The pages
 // are one PDF, cached, and each request copies the questions that start on
 // one page, so that none is skipped in a long answer. In a module whose
-// questions are numbered, the numbers missing or read in part are asked for
-// once more. A tenth of the module may stay unread: those questions are
-// kept as "?" (flagged, not solved) for the examiner to copy from the
-// original. More than that fails the import, with Claude's notes.
-func (s *Service) readModule(ctx context.Context, part []byte, subject string, index int, m OutlineModule, progress func(pages int) error) ([]ReadQuestion, Usage, error) {
+// questions are numbered, the numbers still missing or read only in part
+// are then asked for again, askAtOnce at a time, in up to askAgain rounds.
+// A tenth of the module may stay unread: those questions are kept as "?"
+// (flagged, not solved) for the examiner to copy from the original. More
+// than that fails the import, saying how each came back.
+//
+// kept is what an earlier run read of the module, and keep is told the
+// pages read and every answer so far, for the job to save: a Retry asks
+// only for what is still missing.
+func (s *Service) readModule(ctx context.Context, part []byte, subject string, index int, m OutlineModule, kept []ReadQuestion, keep func(pages int, read []ReadQuestion) error) ([]ReadQuestion, Usage, error) {
 	pages := m.Last - m.First + 1
 	base := ReadInput{Subject: subject, Module: index + 1, Title: strings.TrimSpace(m.Title), Pages: pages, First: m.FirstNumber, Last: m.LastNumber, Questions: m.Questions}
 	var total Usage
-	pass := func() ([]ReadQuestion, error) {
-		var (
-			mu      sync.Mutex
-			got     []ReadQuestion
-			done    int
-			lastErr error
-		)
-		readPage := func(page int) {
+	// pass reads every page: the first alone, so the others find the pages
+	// cached. A question's page is the page asked for when Claude gives none.
+	pass := func(got func(read []ReadQuestion) error) error {
+		asks := make([]ReadInput, 0, pages)
+		for p := 1; p <= pages; p++ {
 			in := base
-			in.Page = page
-			read, u, err := s.reader.Read(ctx, part, in)
-			mu.Lock()
-			defer mu.Unlock()
-			total.add(u)
-			if err != nil {
-				lastErr = err
-				return
-			}
-			for _, r := range read {
-				if r.Page < 1 || r.Page > pages {
-					r.Page = page
+			in.Page = p
+			asks = append(asks, in)
+		}
+		onPage := func(in ReadInput, read []ReadQuestion) error {
+			for i := range read {
+				if read[i].Page < 1 || read[i].Page > pages {
+					read[i].Page = in.Page
 				}
-				got = append(got, r)
 			}
-			done++
-			if err := progress(done); err != nil {
-				lastErr = err
-			}
+			return got(read)
 		}
-		// The first page alone, so the others find the pages cached.
-		readPage(1)
-		if lastErr != nil {
-			return nil, lastErr
+		if err := s.ask(ctx, part, asks[:1], &total, onPage); err != nil {
+			return err
 		}
-		ch := make(chan int)
-		var wg sync.WaitGroup
-		for range solvers {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
-				for p := range ch {
-					readPage(p)
-				}
-			}()
-		}
-		for p := 2; p <= pages; p++ {
-			mu.Lock()
-			stop := lastErr != nil
-			mu.Unlock()
-			if stop {
-				break
-			}
-			ch <- p
-		}
-		close(ch)
-		wg.Wait()
-		return got, lastErr
-	}
-
-	got, err := pass()
-	if err != nil {
-		return nil, total, err
+		return s.ask(ctx, part, asks[1:], &total, onPage)
 	}
 	where := fmt.Sprintf("Module %d (%s, pages %d to %d)", index+1, base.Title, m.First, m.Last)
+
 	if !m.numbered() {
 		// No numbers to check: the count, and once more if it is short.
-		sort.SliceStable(got, func(i, j int) bool { return got[i].Page < got[j].Page })
+		read := func() ([]ReadQuestion, error) {
+			var got []ReadQuestion
+			done := 0
+			err := pass(func(read []ReadQuestion) error {
+				got = append(got, read...)
+				done++
+				return keep(done, nil)
+			})
+			sort.SliceStable(got, func(i, j int) bool { return got[i].Page < got[j].Page })
+			return got, err
+		}
+		got, err := read()
+		if err != nil {
+			return nil, total, err
+		}
 		if readShort(got, m.Questions) != "" {
-			again, err := pass()
+			again, err := read()
 			if err != nil {
 				return nil, total, err
 			}
-			sort.SliceStable(again, func(i, j int) bool { return again[i].Page < again[j].Page })
 			if wholeCount(again) > wholeCount(got) {
 				got = again
 			}
@@ -569,20 +553,49 @@ func (s *Service) readModule(ctx context.Context, part []byte, subject string, i
 		return got, total, nil
 	}
 
-	byNumber := mergeRead(nil, got, m)
-	if missing := unread(byNumber, m); len(missing) > 0 {
-		in := base
-		in.Numbers = missing
-		again, u, err := s.reader.Read(ctx, part, in)
-		total.add(u)
+	byNumber := mergeRead(nil, kept, m)
+	sofar := func() []ReadQuestion {
+		out := make([]ReadQuestion, 0, len(byNumber))
+		for n := m.FirstNumber; n <= m.LastNumber; n++ {
+			if r, ok := byNumber[n]; ok {
+				out = append(out, r)
+			}
+		}
+		return out
+	}
+	if len(byNumber) == 0 {
+		done := 0
+		err := pass(func(read []ReadQuestion) error {
+			byNumber = mergeRead(byNumber, read, m)
+			done++
+			return keep(done, sofar())
+		})
 		if err != nil {
 			return nil, total, err
 		}
-		byNumber = mergeRead(byNumber, again, m)
+	}
+	for range askAgain {
+		missing := unread(byNumber, m)
+		if len(missing) == 0 {
+			break
+		}
+		var asks []ReadInput
+		for numbers := range slices.Chunk(missing, askAtOnce) {
+			in := base
+			in.Numbers = numbers
+			asks = append(asks, in)
+		}
+		err := s.ask(ctx, part, asks, &total, func(_ ReadInput, read []ReadQuestion) error {
+			byNumber = mergeRead(byNumber, read, m)
+			return keep(pages, sofar())
+		})
+		if err != nil {
+			return nil, total, err
+		}
 	}
 	missing := unread(byNumber, m)
 	if len(missing)*10 > m.Questions {
-		msg := fmt.Sprintf("%s: Claude couldn't read %s whole.", where, numberList(missing))
+		msg := fmt.Sprintf("%s: Claude couldn't read %s whole (%s).", where, numberList(missing), whyUnread(byNumber, missing))
 		if notes := readNotes(byNumber); notes != "" {
 			msg += " Its note: " + notes
 		}
@@ -599,6 +612,70 @@ func (s *Service) readModule(ctx context.Context, part []byte, subject string, i
 		out = append(out, r)
 	}
 	return out, total, nil
+}
+
+// ask sends reads, solvers at a time, and hands each answer to got, one at
+// a time; the first error stops the reads not yet sent. Each read is logged
+// by its numbers, so a module that won't read leaves a trail.
+func (s *Service) ask(ctx context.Context, part []byte, asks []ReadInput, total *Usage, got func(ReadInput, []ReadQuestion) error) error {
+	var (
+		mu    sync.Mutex
+		first error
+		wg    sync.WaitGroup
+	)
+	ch := make(chan ReadInput)
+	for range min(solvers, len(asks)) {
+		wg.Go(func() {
+			for in := range ch {
+				read, u, err := s.reader.Read(ctx, part, in)
+				mu.Lock()
+				total.add(u)
+				s.noteRead(in, read, u, err)
+				if err == nil {
+					err = got(in, read)
+				}
+				if err != nil && first == nil {
+					first = err
+				}
+				mu.Unlock()
+			}
+		})
+	}
+	for _, in := range asks {
+		mu.Lock()
+		stop := first != nil
+		mu.Unlock()
+		if stop {
+			break
+		}
+		ch <- in
+	}
+	close(ch)
+	wg.Wait()
+	return first
+}
+
+// noteRead logs what a read gave back: the numbers read whole and those
+// read in part (no text of the test).
+func (s *Service) noteRead(in ReadInput, read []ReadQuestion, u Usage, err error) {
+	var full, inPart []int
+	for _, r := range read {
+		if whole(r) {
+			full = append(full, r.Number)
+		} else {
+			inPart = append(inPart, r.Number)
+		}
+	}
+	args := []any{"module", in.Module, "whole", full, "in_part", inPart, "tokens_out", u.Out}
+	if len(in.Numbers) > 0 {
+		args = append(args, "asked", in.Numbers)
+	} else {
+		args = append(args, "page", in.Page)
+	}
+	if err != nil {
+		args = append(args, "err", err)
+	}
+	s.log.Info("exam tests: read", args...)
 }
 
 // whole: a question read with its stem, and its choices if it has any.
@@ -674,6 +751,40 @@ func readNotes(byNumber map[int]ReadQuestion) string {
 		}
 	}
 	return strings.Join(notes, " ")
+}
+
+// whyUnread says how the numbers missing came back: not at all, without
+// the question's text, or without its choices.
+func whyUnread(byNumber map[int]ReadQuestion, missing []int) string {
+	var absent, noText, noChoices []int
+	for _, n := range missing {
+		r, ok := byNumber[n]
+		switch {
+		case !ok:
+			absent = append(absent, n)
+		case strings.TrimSpace(r.Stem) == "":
+			noText = append(noText, n)
+		default:
+			noChoices = append(noChoices, n)
+		}
+	}
+	var parts []string
+	if len(absent) == 1 {
+		parts = append(parts, numberList(absent)+" wasn't in its answers")
+	} else if len(absent) > 1 {
+		parts = append(parts, numberList(absent)+" weren't in its answers")
+	}
+	if len(noText) == 1 {
+		parts = append(parts, numberList(noText)+" came back without its text")
+	} else if len(noText) > 1 {
+		parts = append(parts, numberList(noText)+" came back without their text")
+	}
+	if len(noChoices) == 1 {
+		parts = append(parts, numberList(noChoices)+" came back without its choices")
+	} else if len(noChoices) > 1 {
+		parts = append(parts, numberList(noChoices)+" came back without their choices")
+	}
+	return strings.Join(parts, "; ")
 }
 
 // numberList is "question 7", "questions 3, 7 and 12" or "questions 16 to 30".
