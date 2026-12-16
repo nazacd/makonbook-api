@@ -20,6 +20,7 @@ import (
 	"github.com/nazacd/makonbook-api/internal/competitions"
 	"github.com/nazacd/makonbook-api/internal/exams"
 	"github.com/nazacd/makonbook-api/internal/examtests"
+	"github.com/nazacd/makonbook-api/internal/foundation"
 	"github.com/nazacd/makonbook-api/internal/gamification"
 	"github.com/nazacd/makonbook-api/internal/lessons"
 	"github.com/nazacd/makonbook-api/internal/library"
@@ -73,6 +74,8 @@ type Deps struct {
 	// HolliHopWriteEnabled: attendance is really written to HolliHop (the
 	// worker's setting), so the admin panel can say when it's a dry run.
 	HolliHopWriteEnabled bool
+	// FoundationV2 serves the Foundation course (spec 41; FOUNDATION_V2).
+	FoundationV2 bool
 	// Figures reads question images for the practice editor (SAT MAKON's
 	// R2 bucket, read only); nil when not configured.
 	Figures *r2.Client
@@ -204,6 +207,9 @@ func Handler(d Deps) http.Handler {
 	roadmapSvc := roadmap.NewService(d.Pool, practiceSvc, directory).WithXP(xpSvc.Hook()).WithStarted(tutorSvc.Prepare)
 	authSvc.WithOnboarded(roadmapSvc.Onboarded)
 	roadmap.NewHandler(roadmapSvc, d.Location, authSvc.Profile, authHandler.Require, authHandler.RequireContent).Register(mux)
+	if d.FoundationV2 {
+		foundation.NewHandler(foundation.NewService(d.Pool), authHandler.Require, authHandler.RequireContent).Register(mux)
+	}
 	assignments.NewHandler(assignments.NewService(d.Pool, roadmapSvc, practiceSvc, d.Location), d.Location,
 		authHandler.Require, authHandler.RequireContent).Register(mux)
 	panel := admin.Panel{

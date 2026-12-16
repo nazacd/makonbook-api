@@ -40,6 +40,7 @@ The project builds one binary, `makonbook`:
 | `makonbook sync full\|incremental` | Run one sync now and print a summary. Add `--allow-mass-change` to apply a run the guard blocked, after checking the change is real. |
 | `makonbook reset-password student\|teacher <id>` | Back to the default password, unlock, log out everywhere — for someone who forgot their password. `<id>` is the HolliHop client id (students) or teacher id. |
 | `makonbook curriculum import <file or folder>…` | Load SAT MAKON's curriculum for the roadmaps (never committed), then print the coverage report. `curriculum coverage` prints the report alone; `curriculum logos` lists the universities' logo file names (logos load from `logos/` beside the files, never committed). |
+| `makonbook foundation import <package> [--dry-run] [--min-status final\|review\|draft]` | Load the Foundation course (spec 41) from the course package that the private curriculum repository makes (never committed); `foundation status` lists the versions. Served to the apps while `FOUNDATION_V2=true`. |
 | `makonbook gamification backfill` | Write the XP ledger (spec 27) from everything already recorded: attempts, assessments, reviews, games, reading, attendance. Wipes it first, so running it again gives the same result; run it when the API is quiet. |
 | `makonbook results-bot` | Collect the SAT score reports teachers post in the results group (spec 37.5). Waits idle while `TELEGRAM_RESULTS_TOKEN` isn't set. |
 | `makonbook results import <folder>\|rematch` | `import`: load the results group's history once (`manifest.json` and `files/`, never committed; spec 37.6). `rematch`: match the results to check and the ones not ours against HolliHop again. |
@@ -66,6 +67,7 @@ All configuration comes from environment variables (see `.env.example`).
 | `SYNC_INTERVAL` | `15m` | Between incremental syncs |
 | `SYNC_FULL_AT` | `03:00` | Local time of the nightly full sync |
 | `TELEGRAM_BOT_TOKEN`, `TELEGRAM_ALERT_CHAT_ID` | — | Optional, set both: sync alerts, parents' reports and the parent-code guessing alarm go to this chat instead of only the log |
+| `FOUNDATION_V2` | `false` | `true` serves the Foundation course (spec 41) to the apps |
 | `DEMO_PASSWORD` | — | Optional. Secret. The demo accounts for app store reviewers (`demo.student`, `demo.teacher`; see deploy/DEPLOY.md); without it there are none |
 | `SMS_PROVIDER` | — (off) | Sign-up, proving a phone and password reset by SMS code (spec 21): `playmobile` (the old MakonBook's gateway), `eskiz`, or `log` (development: the code goes to the log). `makonbook sms test <phone>` sends one to check |
 | `PLAYMOBILE_LOGIN`, `PLAYMOBILE_PASSWORD` | — | With `SMS_PROVIDER=playmobile`: the PlayMobile (smsxabar.uz) account, as in the old app's `.env`. The password is a secret |

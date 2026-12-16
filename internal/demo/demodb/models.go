@@ -567,6 +567,51 @@ type FigureFile struct {
 	File string
 }
 
+type FoundationFigure struct {
+	Version int32
+	Path    string
+	Body    string
+}
+
+type FoundationItem struct {
+	Version  int32
+	ItemID   string
+	SetID    string
+	LessonID pgtype.Text
+	Step     pgtype.Int2
+	Student  []byte
+	Reveal   []byte
+	Note     pgtype.Text
+	Sym      []byte
+}
+
+type FoundationLesson struct {
+	Version  int32
+	LessonID string
+	Number   int16
+	Status   string
+	Meta     []byte
+	Content  []byte
+	Reveal   []byte
+	Teacher  []byte
+}
+
+type FoundationSet struct {
+	Version int32
+	SetID   string
+	Data    []byte
+}
+
+type FoundationVersion struct {
+	Version     int32
+	PackageHash string
+	GitCommit   string
+	CommitDate  pgtype.Timestamptz
+	Dirty       bool
+	Course      []byte
+	ImportedAt  pgtype.Timestamptz
+}
+
 type GoogleLink struct {
 	Sub        string
 	PersonKind string

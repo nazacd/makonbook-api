@@ -39,6 +39,12 @@ info:
     level check and homework, drawn from the bank and graded on the server
     (`/v1/me/roadmaps/*`, `/v1/me/assessments/*`).
 
+    Foundation (spec 41): the Foundation Math course, 36 lessons written as steps
+    of blocks with their exercises and figures (`/v1/me/foundation*`,
+    `/v1/teacher/foundation/*`), served while the server's `FOUNDATION_V2` is
+    on. It is SAT MAKON's own material, loaded from a private package; nothing
+    of it is in this repository.
+
     Assignments (spec 23): teachers give their groups homework, level checks
     and exams with deadlines (`/v1/teacher/assignments*`); students see and
     start theirs (`/v1/me/assignments*`), homework and level checks as
@@ -2343,6 +2349,100 @@ paths:
           content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
         "422":
           description: "`invalid_assessment`: kind isn't level_check or homework, or homework without an index"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+
+  /v1/me/foundation:
+    get:
+      summary: The Foundation course as a route
+      description: |
+        The Foundation Math course (spec 41): 12 units (a university stop each) of 3 lessons, a
+        checkpoint per unit and a month test per month. Every lesson shows; a registered (free)
+        student opens the first `free_lessons` lessons only, the rest are `locked` with
+        `lock: enrolled_only`. Served only when the server's `FOUNDATION_V2` is on (otherwise 404).
+      operationId: myFoundation
+      tags: [foundation]
+      security: [{ bearer: [] }]
+      responses:
+        "200":
+          description: The course
+          content: { application/json: { schema: { $ref: "#/components/schemas/FoundationMap" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403":
+          description: "`phone_required`"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "404":
+          description: "`no_course`: the course has not been imported yet"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+
+  /v1/me/foundation/lessons/{lessonId}:
+    get:
+      summary: A Foundation lesson, as a student reads it
+      description: |
+        The lesson's plan (steps, practice lists), the written lesson, every exercise it names as
+        printed, their sets' instructions, the figures (SVG text) and the maths macros. Only worked
+        examples carry their answer; "your turn" hints and solutions come from
+        `…/items/{itemId}/reveal`; teacher notes never come to students.
+      operationId: myFoundationLesson
+      tags: [foundation]
+      security: [{ bearer: [] }]
+      parameters:
+        - { name: lessonId, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: The lesson
+          content: { application/json: { schema: { $ref: "#/components/schemas/FoundationLessonDetail" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403":
+          description: "`enrolled_only`: past what a free account opens; `phone_required`"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "404":
+          description: "No such lesson; `no_course`"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+
+  /v1/me/foundation/lessons/{lessonId}/items/{itemId}/reveal:
+    get:
+      summary: The hint, solution and answer of a "your turn" exercise
+      description: Only for the lesson's "your turn" exercises (404 for any other).
+      operationId: myFoundationReveal
+      tags: [foundation]
+      security: [{ bearer: [] }]
+      parameters:
+        - { name: lessonId, in: path, required: true, schema: { type: string } }
+        - { name: itemId, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: The hint, the solution and the answer
+          content: { application/json: { schema: { $ref: "#/components/schemas/FoundationReveal" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403":
+          description: "`enrolled_only`; `phone_required`"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "404":
+          description: Not a "your turn" exercise of this lesson
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+
+  /v1/teacher/foundation/lessons/{lessonId}:
+    get:
+      summary: A Foundation lesson as a teacher reads it
+      description: |
+        The student's lesson plus the teacher's notes (`teacher`), the hints and solutions of the
+        "your turn" exercises (`reveal`), every exercise's answer and the notes on exercises.
+        Teachers only.
+      operationId: teacherFoundationLesson
+      tags: [foundation]
+      security: [{ bearer: [] }]
+      parameters:
+        - { name: lessonId, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: The lesson
+          content: { application/json: { schema: { $ref: "#/components/schemas/FoundationLessonDetail" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403":
+          description: "`forbidden`: not a teacher"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "404":
+          description: "No such lesson; `no_course`"
           content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
 
   /v1/me/practice/topics:
@@ -10399,6 +10499,373 @@ components:
         percent: { type: integer }
         finished_at: { type: string, format: date-time }
 
+    FoundationMap:
+      type: object
+      description: The Foundation course as a route (spec 41).
+      required: [course, version, free_lessons, countries, units, tests, macros]
+      properties:
+        course: { $ref: "#/components/schemas/FoundationCourse" }
+        version: { type: integer, description: The imported version that is live }
+        free_lessons: { type: [integer, "null"], description: "A free account's open lessons (3); null for everyone else" }
+        countries: { type: array, items: { $ref: "#/components/schemas/FoundationCountry" } }
+        units: { type: array, items: { $ref: "#/components/schemas/FoundationUnit" } }
+        tests: { type: array, items: { $ref: "#/components/schemas/FoundationTest" } }
+        macros: { $ref: "#/components/schemas/FoundationMacros" }
+    FoundationCourse:
+      type: object
+      required: [id, subject, level, title, weeks, lessons_per_week, lessons, units, books]
+      properties:
+        id: { type: string, examples: [math-foundation-v2] }
+        subject: { type: string, examples: [math] }
+        level: { type: string, examples: [foundation] }
+        title: { type: string }
+        weeks: { type: integer }
+        lessons_per_week: { type: integer }
+        lessons: { type: integer }
+        units: { type: integer }
+        books: { type: array, items: { type: string } }
+    FoundationMacros:
+      type: object
+      description: |
+        KaTeX macros the course's maths uses (`\hla`, `\hlb`: the first and the second term,
+        blue and orange), in KaTeX syntax: colours have no `#`.
+      additionalProperties: { type: string }
+    FoundationCountry:
+      type: object
+      required: [id, name, code, units]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        code: { type: [string, "null"], description: ISO 3166-1 alpha-2 in lower case, for the flag }
+        units: { type: array, items: { type: string } }
+    FoundationUnit:
+      type: object
+      required: [id, number, week, month, title, summary, stop, lessons, checkpoint]
+      properties:
+        id: { type: string }
+        number: { type: integer }
+        week: { type: integer }
+        month: { type: integer }
+        title: { type: string }
+        summary: { type: string }
+        stop: { $ref: "#/components/schemas/FoundationStop" }
+        lessons: { type: array, items: { $ref: "#/components/schemas/FoundationLessonEntry" } }
+        checkpoint: { $ref: "#/components/schemas/FoundationCheck" }
+    FoundationStop:
+      type: object
+      required: [university, city, country]
+      properties:
+        university: { type: string }
+        city: { type: string }
+        country: { type: string }
+    FoundationLessonEntry:
+      type: object
+      required: [id, number, title, minutes, state, lock]
+      properties:
+        id: { type: string }
+        number: { type: integer }
+        title: { type: string }
+        minutes: { type: integer }
+        state: { type: string, enum: [open, locked] }
+        lock: { type: [string, "null"], enum: [enrolled_only, null] }
+    FoundationCheck:
+      type: object
+      required: [questions, pass_percent]
+      properties:
+        questions: { type: integer }
+        pass_percent: { type: integer, examples: [80] }
+    FoundationTest:
+      type: object
+      required: [id, month, after_lesson, questions, pass_percent]
+      properties:
+        id: { type: string }
+        month: { type: integer }
+        after_lesson: { type: string }
+        questions: { type: integer }
+        pass_percent: { type: integer }
+    FoundationLessonDetail:
+      type: object
+      required: [version, lesson, unit, previous, next, content, items, sets, figures, macros]
+      properties:
+        version: { type: integer }
+        lesson: { $ref: "#/components/schemas/FoundationLessonPlan" }
+        unit:
+          type: object
+          required: [id, number, title, stop]
+          properties:
+            id: { type: string }
+            number: { type: integer }
+            title: { type: string }
+            stop: { $ref: "#/components/schemas/FoundationStop" }
+        previous: { type: [string, "null"] }
+        next: { type: [string, "null"] }
+        content: { $ref: "#/components/schemas/FoundationLessonContent" }
+        items:
+          type: object
+          description: Every exercise the lesson names, by id
+          additionalProperties: { $ref: "#/components/schemas/FoundationItem" }
+        sets:
+          type: object
+          description: The sets of those exercises (the book's instructions), by id
+          additionalProperties: { $ref: "#/components/schemas/FoundationSet" }
+        figures:
+          type: object
+          description: SVG text by the path that `figure` blocks and items name; show it as an image (a data URL), never as markup
+          additionalProperties: { type: string }
+        macros: { $ref: "#/components/schemas/FoundationMacros" }
+        teacher: { $ref: "#/components/schemas/FoundationTeacherNotes" }
+        reveal:
+          type: object
+          description: Teachers only. The "your turn" exercises' hints and solutions, by item id
+          additionalProperties: { $ref: "#/components/schemas/FoundationHelp" }
+    FoundationLessonPlan:
+      type: object
+      required: [id, number, unit, week, title, minutes, pace, status, sat_skills, prerequisites, objectives, steps, practice]
+      properties:
+        id: { type: string }
+        number: { type: integer }
+        unit: { type: string }
+        week: { type: integer }
+        title: { type: string }
+        minutes: { type: integer, examples: [120] }
+        pace: { type: string, enum: [short, medium, long] }
+        status: { type: string, enum: [draft, review, final] }
+        sat_skills: { type: array, items: { type: string } }
+        prerequisites: { type: array, items: { type: string }, description: Lesson ids }
+        objectives: { type: array, items: { type: string } }
+        steps:
+          type: array
+          items:
+            type: object
+            required: [title, sets, examples, try]
+            properties:
+              title: { type: string }
+              sets:
+                type: array
+                items:
+                  type: object
+                  required: [id, from, to]
+                  properties: { id: { type: string }, from: { type: integer }, to: { type: integer } }
+              examples: { type: array, items: { type: string }, description: Item ids of the worked examples }
+              try: { type: array, items: { type: string }, description: Item ids of the "your turn" exercises }
+        practice:
+          type: object
+          required: [warm_up, classwork, homework_core, homework_extra, level_check]
+          properties:
+            warm_up: { type: array, items: { type: string } }
+            classwork: { type: array, items: { type: string } }
+            homework_core: { type: array, items: { type: string } }
+            homework_extra: { type: array, items: { type: string } }
+            level_check:
+              type: object
+              required: [items, pass]
+              properties:
+                items: { type: array, items: { type: string } }
+                pass: { type: number, description: "The pass mark as a fraction (0.8)" }
+    FoundationLessonContent:
+      type: object
+      description: The written lesson (the curriculum's satmakon.lesson/1 without the teacher's part). Maths is LaTeX in `\( \)` and `\[ \]`; the only other markup is `**bold**`.
+      required: [intro, vocabulary, steps, summary]
+      properties:
+        relations: { type: string, enum: [identities, free] }
+        letters: { type: string, enum: [positive] }
+        intro:
+          type: object
+          required: [title, body]
+          properties:
+            title: { type: string }
+            body: { type: array, items: { type: string } }
+            recall:
+              type: array
+              items:
+                type: object
+                required: [lesson, text]
+                properties: { lesson: { type: string }, text: { type: string } }
+        vocabulary:
+          type: array
+          items:
+            type: object
+            required: [term, ru, meaning]
+            properties: { term: { type: string }, ru: { type: string }, meaning: { type: string } }
+        steps:
+          type: array
+          description: One per step of the plan, in order
+          items:
+            type: object
+            required: [blocks]
+            properties:
+              blocks: { type: array, items: { $ref: "#/components/schemas/FoundationBlock" } }
+        summary:
+          type: object
+          required: [rules, points]
+          properties:
+            rules:
+              type: array
+              items:
+                type: object
+                required: [title, formula]
+                properties: { title: { type: string }, formula: { type: string } }
+            points: { type: array, items: { type: string } }
+        sat:
+          type: object
+          required: [body]
+          properties: { body: { type: array, items: { type: string } } }
+    FoundationBlock:
+      description: A block of a step. Show an unknown type as nothing, so new content needs no app release.
+      oneOf:
+        - type: object
+          required: [type, body]
+          properties: { type: { const: text }, body: { type: array, items: { type: string } } }
+        - type: object
+          required: [type, style, items]
+          properties:
+            type: { const: list }
+            style: { type: string, enum: [bullets, steps] }
+            title: { type: string }
+            items: { type: array, items: { type: string } }
+        - type: object
+          required: [type, title]
+          properties:
+            type: { const: rule }
+            title: { type: string }
+            formula: { type: string }
+            body: { type: array, items: { type: string } }
+        - type: object
+          required: [type, src, alt, caption]
+          properties:
+            type: { const: figure }
+            src: { type: string, description: A key of the lesson's `figures` }
+            alt: { type: string }
+            caption: { type: string }
+        - type: object
+          required: [type, item, lines]
+          properties:
+            type: { const: example }
+            item: { type: string }
+            lines:
+              type: array
+              items:
+                type: object
+                properties:
+                  do: { type: string }
+                  math: { type: string }
+                  why: { type: string }
+                  side: { type: boolean, description: A calculation on the side }
+                  part: { type: integer, description: The part of a two-part exercise }
+                  of: { type: integer }
+                  wider: { type: boolean }
+                  when: { type: string }
+            check: { type: string }
+        - type: object
+          required: [type, items]
+          properties:
+            type: { const: try }
+            items:
+              type: array
+              items:
+                type: object
+                required: [item]
+                properties: { item: { type: string } }
+        - type: object
+          required: [type, title, wrong, right, why]
+          properties:
+            type: { const: mistake }
+            title: { type: string }
+            from: { type: string, description: The line before the wrong step }
+            wrong: { type: string }
+            right: { type: string }
+            why: { type: string }
+    FoundationItem:
+      type: object
+      description: An exercise as printed. `answer` and the fields after it come only with worked examples for students, and with every exercise for teachers.
+      required: [id, set, number, page, difficulty, check, problem]
+      properties:
+        id: { type: string, examples: [F1-12-0251] }
+        set: { type: string }
+        number: { type: integer }
+        page: { type: integer }
+        difficulty: { type: string, enum: [easy, medium, hard] }
+        check: { type: string, enum: [auto, teacher], description: "`teacher`: marked by a person" }
+        problem: { type: string }
+        text: { type: string }
+        text_ru: { type: string }
+        figure: { type: string }
+        lesson: { type: string }
+        step: { type: integer }
+        excluded: { type: string }
+        answer: { type: string }
+        answer_figure: { type: string }
+        answer_corrected: { type: string, description: The right answer where the book's is wrong }
+        verified: { type: string }
+        note: { type: string, description: Teachers only }
+    FoundationSet:
+      type: object
+      required: [id, instruction, instruction_ru]
+      properties:
+        id: { type: string }
+        book: { type: string }
+        chapter: { type: string }
+        title: { type: string }
+        title_ru: { type: string }
+        from: { type: integer }
+        to: { type: integer }
+        instruction: { type: string }
+        instruction_ru: { type: string }
+        topic: { type: [string, "null"] }
+        sat_skill: { type: [string, "null"] }
+    FoundationHelp:
+      type: object
+      required: [hint, solution]
+      properties:
+        hint: { type: [string, "null"] }
+        solution:
+          type: array
+          items:
+            type: object
+            properties: { math: { type: string }, why: { type: string } }
+    FoundationReveal:
+      allOf:
+        - $ref: "#/components/schemas/FoundationHelp"
+        - type: object
+          required: [item, answer, answer_figure_svg]
+          properties:
+            item: { type: string }
+            answer: { type: string }
+            answer_figure: { type: string }
+            answer_corrected: { type: string }
+            verified: { type: string }
+            answer_figure_svg: { type: [string, "null"] }
+    FoundationTeacherNotes:
+      type: object
+      description: Teachers only.
+      required: [timing, board, ask, stuck, fast, support, homework]
+      properties:
+        timing:
+          type: array
+          items:
+            type: object
+            required: [part, minutes]
+            properties:
+              part: { type: string, enum: [warm-up, step, classwork, level-check, summary] }
+              minutes: { type: integer }
+              step: { type: integer }
+              note: { type: string }
+        board: { type: array, items: { type: string } }
+        ask:
+          type: array
+          items:
+            type: object
+            required: [step, q, a]
+            properties: { step: { type: integer }, q: { type: string }, a: { type: string } }
+        stuck:
+          type: array
+          items:
+            type: object
+            required: [sign, help]
+            properties: { sign: { type: string }, help: { type: string } }
+        fast: { type: string }
+        support: { type: string }
+        homework: { type: string }
     RoadmapLessonDetail:
       type: object
       required: [lesson, level_check, homework]

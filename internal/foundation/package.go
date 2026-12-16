@@ -1,0 +1,414 @@
+// Package foundation is the Foundation Math course (spec 41, D62): 36
+// lessons in 12 units, each lesson written as steps of blocks with worked
+// examples, "your turn" exercises, class work, homework, a level check, a
+// stop checkpoint per unit and a month test per month. The course comes from
+// SAT MAKON's private curriculum repository as one course package
+// (satmakon.package/1) and is loaded with `makonbook foundation import`. It
+// is never committed: the repository is public and the content is not.
+package foundation
+
+import (
+	"encoding/json"
+	"fmt"
+	"slices"
+	"strings"
+)
+
+// PackageSchema is the course package's format, written by the curriculum
+// repository's tools/export_course.py (docs/package-schema.md there).
+const PackageSchema = "satmakon.package/1"
+
+// CourseID is the course's id in the API; the old Foundation roadmap is
+// "math-foundation" (spec 22) and shares lesson ids with this one.
+const CourseID = "math-foundation-v2"
+
+// Lesson statuses, from the curriculum's lesson files.
+var Statuses = []string{"draft", "review", "final"}
+
+// Package is a course package as the exporter writes it.
+type Package struct {
+	Schema    string                     `json:"schema"`
+	Built     Built                      `json:"built"`
+	Hash      string                     `json:"hash"`
+	Course    CourseInfo                 `json:"course"`
+	Countries []Country                  `json:"countries"`
+	Units     []Unit                     `json:"units"`
+	Tests     []Test                     `json:"tests"`
+	Lessons   []Lesson                   `json:"lessons"`
+	Sets      map[string]json.RawMessage `json:"sets"`
+	Items     map[string]Item            `json:"items"`
+	Figures   map[string]string          `json:"figures"`
+	Macros    map[string]string          `json:"macros"`
+}
+
+// Built says where a package comes from.
+type Built struct {
+	Commit     string `json:"commit"`
+	CommitDate string `json:"commit_date"`
+	Dirty      bool   `json:"dirty"` // made from a working tree with uncommitted changes
+	Tool       string `json:"tool"`
+}
+
+// CourseInfo is the course as a whole.
+type CourseInfo struct {
+	ID             string   `json:"id"`
+	Subject        string   `json:"subject"`
+	Level          string   `json:"level"`
+	Title          string   `json:"title"`
+	Weeks          int      `json:"weeks"`
+	LessonsPerWeek int      `json:"lessons_per_week"`
+	Books          []string `json:"books"`
+	Lessons        int      `json:"lessons"`
+	Units          int      `json:"units"`
+	Minutes        int      `json:"minutes"`
+	Exercises      int      `json:"exercises"`
+}
+
+// Country is a stretch of the route.
+type Country struct {
+	ID    string   `json:"id"`
+	Name  string   `json:"name"`
+	Units []string `json:"units"`
+}
+
+// Unit is a university stop with its lessons and its checkpoint.
+type Unit struct {
+	ID         string   `json:"id"`
+	Number     int      `json:"number"`
+	Week       int      `json:"week"`
+	Month      int      `json:"month"`
+	Book       string   `json:"book"`
+	Title      string   `json:"title"`
+	Summary    string   `json:"summary"`
+	Stop       Stop     `json:"stop"`
+	Lessons    []string `json:"lessons"`
+	Checkpoint Check    `json:"checkpoint"`
+}
+
+// Stop is the university a unit is set at.
+type Stop struct {
+	University string `json:"university"`
+	City       string `json:"city"`
+	Country    string `json:"country"`
+}
+
+// Check is a list of exercises with a pass mark (a fraction, 0.8).
+type Check struct {
+	Items []string `json:"items"`
+	Pass  float64  `json:"pass"`
+}
+
+// Test is a month test.
+type Test struct {
+	ID          string   `json:"id"`
+	Month       int      `json:"month"`
+	Book        string   `json:"book"`
+	AfterLesson string   `json:"after_lesson"`
+	Items       []string `json:"items"`
+	Pass        float64  `json:"pass"`
+}
+
+// Lesson is one lesson: the outline's plan and the written lesson.
+type Lesson struct {
+	ID            string                     `json:"id"`
+	Number        int                        `json:"number"`
+	Unit          string                     `json:"unit"`
+	Week          int                        `json:"week"`
+	Title         string                     `json:"title"`
+	Minutes       int                        `json:"minutes"`
+	Pace          string                     `json:"pace"`
+	Status        string                     `json:"status"`
+	SATSkills     []string                   `json:"sat_skills"`
+	Prerequisites []string                   `json:"prerequisites"`
+	Objectives    []string                   `json:"objectives"`
+	Steps         []Step                     `json:"steps"`
+	Practice      Practice                   `json:"practice"`
+	Content       json.RawMessage            `json:"content"`
+	Reveal        map[string]json.RawMessage `json:"reveal"`
+	Teacher       json.RawMessage            `json:"teacher"`
+}
+
+// Step is a step of a lesson in the outline: its sets, worked examples and
+// "your turn" exercises.
+type Step struct {
+	Title    string     `json:"title"`
+	Sets     []SetRange `json:"sets"`
+	Examples []string   `json:"examples"`
+	Try      []string   `json:"try"`
+}
+
+// SetRange is a set of the book, or a part of it (exercises from–to).
+type SetRange struct {
+	ID   string `json:"id"`
+	From int    `json:"from"`
+	To   int    `json:"to"`
+}
+
+// Practice is a lesson's practice: lists of item ids.
+type Practice struct {
+	WarmUp        []string `json:"warm_up"`
+	Classwork     []string `json:"classwork"`
+	HomeworkCore  []string `json:"homework_core"`
+	HomeworkExtra []string `json:"homework_extra"`
+	LevelCheck    Check    `json:"level_check"`
+}
+
+// Item is an exercise of the bank. Only the fields of ItemStudent may go to
+// a student before they answer; Answer… come with the answer; Note is for
+// teachers; Sym is the machine check and never leaves the server.
+type Item struct {
+	ItemStudent
+	Answer          string          `json:"answer"`
+	AnswerFigure    string          `json:"answer_figure,omitempty"`
+	AnswerCorrected string          `json:"answer_corrected,omitempty"`
+	Verified        string          `json:"verified,omitempty"`
+	Note            string          `json:"note,omitempty"`
+	Sym             json.RawMessage `json:"sym,omitempty"`
+}
+
+// ItemStudent is the exercise as printed: what a student may see.
+type ItemStudent struct {
+	ID         string `json:"id"`
+	Set        string `json:"set"`
+	Number     int    `json:"number"`
+	Page       int    `json:"page"`
+	Difficulty string `json:"difficulty"`
+	Check      string `json:"check"` // auto, or teacher (marked by a person)
+	Problem    string `json:"problem"`
+	Text       string `json:"text,omitempty"`
+	TextRU     string `json:"text_ru,omitempty"`
+	Figure     string `json:"figure,omitempty"`
+	Lesson     string `json:"lesson,omitempty"`
+	Step       int    `json:"step,omitempty"`
+	Excluded   string `json:"excluded,omitempty"`
+}
+
+// ItemAnswer is an item's answer: shown with the answer.
+type ItemAnswer struct {
+	Answer          string `json:"answer"`
+	AnswerFigure    string `json:"answer_figure,omitempty"`
+	AnswerCorrected string `json:"answer_corrected,omitempty"`
+	Verified        string `json:"verified,omitempty"`
+}
+
+// answer is an item's answer part.
+func (it Item) answer() ItemAnswer {
+	return ItemAnswer{Answer: it.Answer, AnswerFigure: it.AnswerFigure, AnswerCorrected: it.AnswerCorrected, Verified: it.Verified}
+}
+
+// ParsePackage reads a course package.
+func ParsePackage(data []byte) (*Package, error) {
+	p := new(Package)
+	if err := json.Unmarshal(data, p); err != nil {
+		return nil, fmt.Errorf("not a course package: %w", err)
+	}
+	return p, nil
+}
+
+// InvalidError lists everything wrong with a package.
+type InvalidError struct{ Problems []string }
+
+func (e *InvalidError) Error() string {
+	return fmt.Sprintf("the course package has %d problem(s):\n  %s", len(e.Problems), strings.Join(e.Problems, "\n  "))
+}
+
+// ImportOptions say what an import accepts.
+type ImportOptions struct {
+	MinStatus  string // the lowest lesson status taken: draft, review or final
+	AllowDirty bool   // accept a package made from uncommitted changes
+}
+
+// Validate lists the package's problems: everything named must exist, the
+// route must hold every unit once and in order, lessons must be numbered
+// 1…n, pass marks must be fractions, and each lesson's status must be at
+// least opts.MinStatus.
+func (p *Package) Validate(opts ImportOptions) []string {
+	var out []string
+	bad := func(format string, args ...any) { out = append(out, fmt.Sprintf(format, args...)) }
+	if p.Schema != PackageSchema {
+		bad("schema is %q, not %q", p.Schema, PackageSchema)
+		return out
+	}
+	if len(p.Hash) != 64 {
+		bad("hash is missing")
+	}
+	if p.Built.Commit == "" {
+		bad("built.commit is missing")
+	}
+	if p.Built.Dirty && !opts.AllowDirty {
+		bad("the package was made from uncommitted changes (allow it with --allow-dirty, for testing only)")
+	}
+	minRank := slices.Index(Statuses, opts.MinStatus)
+	if minRank < 0 {
+		bad("unknown lowest status %q", opts.MinStatus)
+	}
+	if len(p.Lessons) == 0 || len(p.Units) == 0 {
+		bad("no lessons or no units")
+		return out
+	}
+	item := func(id, where string) {
+		if _, ok := p.Items[id]; !ok {
+			bad("%s: item %s is not in the package", where, id)
+		}
+	}
+	pass := func(v float64, where string) {
+		if v <= 0 || v > 1 {
+			bad("%s: pass mark %v is not a fraction above 0", where, v)
+		}
+	}
+	lessons := map[string]*Lesson{}
+	for i := range p.Lessons {
+		l := &p.Lessons[i]
+		where := "lesson " + l.ID
+		if _, dup := lessons[l.ID]; dup || l.ID == "" {
+			bad("%s: the id is empty or used twice", where)
+		}
+		lessons[l.ID] = l
+		if l.Number != i+1 {
+			bad("%s: number %d, expected %d", where, l.Number, i+1)
+		}
+		rank := slices.Index(Statuses, l.Status)
+		switch {
+		case rank < 0:
+			bad("%s: unknown status %q", where, l.Status)
+		case minRank >= 0 && rank < minRank:
+			bad("%s: status %q is below %q (allow it with --min-status %s)", where, l.Status, opts.MinStatus, l.Status)
+		}
+		if l.Title == "" || l.Minutes <= 0 || len(l.Steps) == 0 {
+			bad("%s: no title, minutes or steps", where)
+		}
+		if !json.Valid(l.Content) || !json.Valid(l.Teacher) || len(l.Content) < 2 || len(l.Teacher) < 2 {
+			bad("%s: content or teacher notes missing", where)
+		}
+		tries := map[string]bool{}
+		for n, st := range l.Steps {
+			for _, id := range st.Examples {
+				item(id, fmt.Sprintf("%s step %d", where, n+1))
+			}
+			for _, id := range st.Try {
+				item(id, fmt.Sprintf("%s step %d", where, n+1))
+				tries[id] = true
+			}
+		}
+		for id := range l.Reveal {
+			if !tries[id] {
+				bad("%s: reveal holds %s, which is not a 'your turn' item of the lesson", where, id)
+			}
+		}
+		pr := l.Practice
+		for _, list := range [][]string{pr.WarmUp, pr.Classwork, pr.HomeworkCore, pr.HomeworkExtra, pr.LevelCheck.Items} {
+			for _, id := range list {
+				item(id, where+" practice")
+			}
+		}
+		if len(pr.LevelCheck.Items) == 0 {
+			bad("%s: no level check", where)
+		}
+		pass(pr.LevelCheck.Pass, where+" level check")
+		for _, src := range figureRefs(l.Content) {
+			if _, ok := p.Figures[src]; !ok {
+				bad("%s: figure %s is not in the package", where, src)
+			}
+		}
+	}
+	units := map[string]bool{}
+	inUnit := map[string]string{}
+	for i, u := range p.Units {
+		where := "unit " + u.ID
+		if units[u.ID] {
+			bad("%s: used twice", where)
+		}
+		units[u.ID] = true
+		if u.Number != i+1 {
+			bad("%s: number %d, expected %d", where, u.Number, i+1)
+		}
+		for _, lid := range u.Lessons {
+			l, ok := lessons[lid]
+			switch {
+			case !ok:
+				bad("%s: lesson %s is not in the package", where, lid)
+			case l.Unit != u.ID:
+				bad("%s: lesson %s says its unit is %s", where, lid, l.Unit)
+			}
+			if o, dup := inUnit[lid]; dup {
+				bad("%s: lesson %s is also in %s", where, lid, o)
+			}
+			inUnit[lid] = u.ID
+		}
+		for _, id := range u.Checkpoint.Items {
+			item(id, where+" checkpoint")
+		}
+		pass(u.Checkpoint.Pass, where+" checkpoint")
+	}
+	for id := range lessons {
+		if _, ok := inUnit[id]; !ok {
+			bad("lesson %s is in no unit", id)
+		}
+	}
+	var route []string
+	for _, c := range p.Countries {
+		route = append(route, c.Units...)
+	}
+	var order []string
+	for _, u := range p.Units {
+		order = append(order, u.ID)
+	}
+	if !slices.Equal(route, order) {
+		bad("the countries must list every unit once, in the units' order")
+	}
+	for _, t := range p.Tests {
+		where := "test " + t.ID
+		if _, ok := lessons[t.AfterLesson]; !ok {
+			bad("%s: lesson %s is not in the package", where, t.AfterLesson)
+		}
+		for _, id := range t.Items {
+			item(id, where)
+		}
+		pass(t.Pass, where)
+	}
+	for id, it := range p.Items {
+		if it.ID != id {
+			bad("item %s: its id is %q", id, it.ID)
+		}
+		if _, ok := p.Sets[it.Set]; !ok {
+			bad("item %s: set %s is not in the package", id, it.Set)
+		}
+		for _, f := range []string{it.Figure, it.AnswerFigure} {
+			if _, ok := p.Figures[f]; f != "" && !ok {
+				bad("item %s: figure %s is not in the package", id, f)
+			}
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
+// figureRefs lists the src of every figure block in a lesson's content.
+func figureRefs(content json.RawMessage) []string {
+	var doc any
+	if json.Unmarshal(content, &doc) != nil {
+		return nil
+	}
+	var out []string
+	var walk func(any)
+	walk = func(x any) {
+		switch v := x.(type) {
+		case map[string]any:
+			if v["type"] == "figure" {
+				if src, ok := v["src"].(string); ok {
+					out = append(out, src)
+				}
+			}
+			for _, c := range v {
+				walk(c)
+			}
+		case []any:
+			for _, c := range v {
+				walk(c)
+			}
+		}
+	}
+	walk(doc)
+	slices.Sort(out)
+	return slices.Compact(out)
+}

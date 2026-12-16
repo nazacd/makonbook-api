@@ -51,6 +51,11 @@ type Config struct {
 	// would otherwise leave absences unbilled (spec D17). Never false.
 	HolliHopAbsentPayable bool
 
+	// FoundationV2 serves the Foundation course (spec 41) to the apps. Off
+	// by default until the course is checked on staging; the import command
+	// works either way.
+	FoundationV2 bool
+
 	// AdminHost is the host name the admin panel is served on (e.g.
 	// admin.makonbook.uz); empty serves no panel. On that host only the
 	// panel and /v1/admin/* are reachable.
@@ -244,6 +249,9 @@ func Load(getenv func(string) string) (Config, error) {
 		errs = append(errs, err)
 	}
 	if cfg.HolliHopAbsentPayable, err = boolVar(getenv, "HOLLIHOP_ABSENT_PAYABLE"); err != nil {
+		errs = append(errs, err)
+	}
+	if cfg.FoundationV2, err = boolVar(getenv, "FOUNDATION_V2"); err != nil {
 		errs = append(errs, err)
 	}
 

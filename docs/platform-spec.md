@@ -84,6 +84,7 @@ enrol).
 | D59 | **The examiners' workspace** (35): the exams' papers are typed, checked, published and re-checked **in the admin panel by the examiners** (whoever has the `exams` right: examiners, the CEO, the IT moderator), every paper of every sitting. Teachers no longer see sittings, papers or re-checks in the web app, and aren't told about re-checks; the teacher in the room is a name on the sitting only. The examiner's panel opens on **To do**: papers to type, re-checks to answer, sittings ready to publish, retakes to arrange, then the sittings coming up by day. A sitting's page is its **answer sheet**: the papers in a list, one typed at a time on a drawing of the printed answer sheet (bubbles, and math boxes for grid-ins), right and wrong previewed from the key, saved together; after publication a paper is corrected with a reason, and its re-check is answered on the same page. | 2026-12-10, the product owner. |
 | D60 | **Push notifications** (section 39): what the notifications table holds also goes to people's phones, through **Expo's push service**. A phone belongs to a session; a notification row is the outbox the worker sends from. Each person switches categories off one by one; the night is quiet. **Parents get a list and pushes too** (the child absent or late, a rating, a term exam's results, the office's answer). | 2026-12-07. Replaces D39's "nothing outside the app yet". |
 | D61 | **Courses and the course grade** (section 40): a group's course runs to its next final (the same group goes on from level to level, so finals end courses, never the name); each student gets a grade a course from four parts, **teacher assessment 10, monthly exams 20, mid-term 30, final 40**, which the examiners can change; a part not there yet is left out and the others scaled up; absent, late or annulled counts 0 until a retake; a percent and a letter on a scale the office sets. **Monthly exams** join the mid-term and the final, and a group sits as many exams as the examiners set, whenever they set them: the exam plan per level only reminds. Mid-terms and finals show the result only, monthly exams the test too (planned); the watermark is "SAT MAKON". | 2026-12-12, the product owner. |
+| D62 | **The new Foundation course** (section 41): SAT MAKON's Foundation Math course, built from the three Foundation workbooks in the private repository `nazacd/satmakon-curriculum`, replaces the roadmaps' old `math-foundation` for everyone from one date; old progress is kept, not shown. 36 lessons in 12 units (3 months), each written as steps with worked examples and "your turn" exercises, then class work, a level check (80 %), core and extra homework; a checkpoint per unit and a month test per month (practice only: the paper monthly exams stay). A lesson is **done** when its level check is passed and its core homework finished. Group students follow their class (a lesson opens when they finished the one before **or** their group reached it; the group's lesson is counted from its lesson days and the teacher can correct it); free accounts see the whole map and open the first **3 lessons**. Class work belongs to the student alone. The teacher's view is on the web first. | 2026-12-16, the product owner. |
 | D44 | **Competitions** (section 26): editors make them in the admin panel from bank topics or reserved questions; strict (one attempt, the server's clock, answers hidden until the end); open to free accounts; prizes only as a line of text for now. | 2026-11-14. |
 | D43 | **The question bank** (section 22.8): every answer to a bank question is kept (`question_answers`) for solved counts and analytics; practice sets as a timed rush or at one's own pace with each question checked; analytics and the bank open to every student with a phone, no paid tier. | 2026-11-13. |
 | D42 | **Vocabulary, social** (section 11.4–11.6): word games (Pairs, Unscramble, Fill the gap) whose results are kept on the server and shown to teachers; a monthly **leaderboard** of everyone (names shortened) for all students, and of their own groups for enrolled students only; **students make decks**, private or shared with everyone, moderated by teachers and by students' reports. | 2026-11-11. |
@@ -2696,3 +2697,75 @@ decimal) and, from it, a **letter and points** on a scale the office sets. Four 
 4. Remake and Reorder.
 5. What teachers see (40.6).
 6. Later: reading answer sheets from scans.
+
+## 41. The Foundation course (being built; D62)
+
+SAT MAKON's new Foundation Math course: the three Foundation workbooks rebuilt as 36 lessons in 12 units, with
+every exercise of the books (7,415) checked by computer algebra. It is written in the private repository
+`nazacd/satmakon-curriculum` (its `docs/integration-plan.md` is the plan of this work) and is **never committed
+here**. Built in `internal/foundation`. Phase 1 (this section) loads and serves the content; marking, progress and
+the group's position come next (41.6).
+
+### 41.1 The course package
+- The curriculum repository's `tools/export_course.py` writes one JSON file, the **course package**
+  (`satmakon.package/1`, its `docs/package-schema.md`): the course, the countries and units of the route, the month
+  tests, the 36 lessons (the plan from the outline and the written lesson), every exercise with its set, the
+  figures (SVG text) and the maths macros, and where it was built (the git commit). Every field has a
+  **visibility**: `student`, `reveal` (with the answer, or when the student asks), `teacher`, or `server` (the
+  machine check `sym`, never sent). The exporter already moves the hints and solutions of "your turn" exercises
+  out of the lesson's content, so `content` can go to students whole.
+- `makonbook foundation import <package> [--dry-run] [--min-status final|review|draft] [--allow-dirty]` checks
+  everything first (schema, every id named, the route holding every unit once and in order, lessons 1…n, pass marks
+  as fractions, figures, each lesson's status at least `--min-status`, default `final`; a package made from
+  uncommitted changes only with `--allow-dirty`) and stores nothing unless all of it passes. A package whose hash
+  differs from the live version's becomes a **new version, live at once**; the same package changes nothing.
+  `foundation status` lists the versions. Deploy: `deploy/import-foundation.sh` (DEPLOY.md, "The Foundation course").
+
+### 41.2 Tables
+```
+foundation_versions (version PK, package_hash, git_commit, commit_date, dirty, course jsonb, imported_at)
+foundation_lessons  (version, lesson_id, number, status, meta jsonb, content jsonb, reveal jsonb, teacher jsonb)  PK (version, lesson_id)
+foundation_items    (version, item_id, set_id, lesson_id, step, student jsonb, reveal jsonb, note, sym jsonb)    PK (version, item_id)
+foundation_sets     (version, set_id, data jsonb)                                                               PK (version, set_id)
+foundation_figures  (version, path, body)                                                                     PK (version, path)
+```
+`course` holds the route as students see it (course, countries, units with checkpoints, tests, lesson titles,
+macros). Item ids (`F2-03-0113`) never change in the curriculum, so later progress, kept by course and item, keeps
+across versions. The course's id in the API is **`math-foundation-v2`**: the old roadmap `math-foundation` used the
+same lesson ids (`m-f-01-01` …), so progress must never be keyed by lesson id alone.
+
+### 41.3 The API
+- Served only while `FOUNDATION_V2=true` (otherwise 404); the import works either way.
+- `GET /v1/me/foundation` (students with a phone, teachers): the course, the countries (with flag codes), the units
+  with their stop, lessons (`state` open or locked, `lock: enrolled_only`) and checkpoint (questions, pass percent),
+  the month tests, the macros, `free_lessons` (3 for a free account, else null). `404 no_course` before an import.
+- `GET /v1/me/foundation/lessons/{id}`: the plan (steps with their sets, worked examples and "your turn"
+  exercises; the practice lists), the unit, the previous and next lesson, the written lesson, every exercise it
+  names **as printed** (only worked examples with their answer), their sets' instructions (English and Russian),
+  the figures (SVG text: shown as images, never as markup) and the macros. A free account past its 3 lessons gets
+  `403 enrolled_only`.
+- `GET /v1/me/foundation/lessons/{id}/items/{item}/reveal`: a "your turn" exercise's hint, solution and answer
+  (404 for any other exercise).
+- `GET /v1/teacher/foundation/lessons/{id}` (teachers only, else `403 forbidden`): the same lesson plus the teacher's
+  notes (timing, board, questions with answers, "stuck", fast and support students, homework), every hint and
+  solution, every exercise's answer and the notes on exercises.
+- Nothing of the content is in this repository: tests use a made-up package (`internal/foundation/fixture_test.go`).
+
+### 41.4 Who opens what (D62)
+- Free (registered) students: the whole map; the first 3 lessons open, the rest `locked` / `enrolled_only`.
+- Enrolled students and teachers: every lesson, in phase 1. With progress (41.6), a group student opens a lesson
+  when they finished the one before **or** their group has reached it in class.
+
+### 41.5 The apps
+The web shows the course with a lesson reader (one step at a time, worked examples line by line, "your turn"
+exercises, mistake boxes, the summary) and a teacher's view; the phone shows the reader to students. Maths is
+LaTeX with two macros, `\hla` and `\hlb` (blue and orange highlights, KaTeX syntax: colours without `#`).
+
+### 41.6 Next
+1. Marking typed answers: a SymPy marking service on the internal network (like the typesetter), fed by each item's
+   `sym` and its set's answer form; numbers marked in Go.
+2. Progress: warm-up, class work, homework (core and extra), level check (80 %, a wrong answer sends back to its
+   step), checkpoints and month tests as attempts kept by course and item; a lesson done when its level check is
+   passed and its core homework finished.
+3. The group's position: counted from its lesson days (29.7) and attendance, corrected by the teacher on Today.
+4. The switch from `math-foundation` to `math-foundation-v2`: the roadmaps list, onboarding, assignments, XP.
