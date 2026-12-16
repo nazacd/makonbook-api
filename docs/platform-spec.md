@@ -85,6 +85,7 @@ enrol).
 | D60 | **Push notifications** (section 39): what the notifications table holds also goes to people's phones, through **Expo's push service**. A phone belongs to a session; a notification row is the outbox the worker sends from. Each person switches categories off one by one; the night is quiet. **Parents get a list and pushes too** (the child absent or late, a rating, a term exam's results, the office's answer). | 2026-12-07. Replaces D39's "nothing outside the app yet". |
 | D61 | **Courses and the course grade** (section 40): a group's course runs to its next final (the same group goes on from level to level, so finals end courses, never the name); each student gets a grade a course from four parts, **teacher assessment 10, monthly exams 20, mid-term 30, final 40**, which the examiners can change; a part not there yet is left out and the others scaled up; absent, late or annulled counts 0 until a retake; a percent and a letter on a scale the office sets. **Monthly exams** join the mid-term and the final, and a group sits as many exams as the examiners set, whenever they set them: the exam plan per level only reminds. Mid-terms and finals show the result only, monthly exams the test too (planned); the watermark is "SAT MAKON". | 2026-12-12, the product owner. |
 | D62 | **The new Foundation course** (section 41): SAT MAKON's Foundation Math course, built from the three Foundation workbooks in the private repository `nazacd/satmakon-curriculum`, replaces the roadmaps' old `math-foundation` for everyone from one date; old progress is kept, not shown. 36 lessons in 12 units (3 months), each written as steps with worked examples and "your turn" exercises, then class work, a level check (80 %), core and extra homework; a checkpoint per unit and a month test per month (practice only: the paper monthly exams stay). A lesson is **done** when its level check is passed and its core homework finished. Group students follow their class (a lesson opens when they finished the one before **or** their group reached it; the group's lesson is counted from its lesson days and the teacher can correct it); free accounts see the whole map and open the first **3 lessons**. Class work belongs to the student alone. The teacher's view is on the web first. | 2026-12-16, the product owner. |
+| D63 | **Foundation practice, marking and progress** (sections 41.6–41.12): students type maths answers; the server marks them, in Go for plain numbers and otherwise with the **marker**, a SymPy service built on the server from the private curriculum repository (internal network, no internet; down: `503`, nothing lost). Own-pace sets (warm-up, class work, core and extra homework, extra practice) give **two tries** an exercise (a wrong form or an unreadable answer uses none); the level check, the unit checkpoints and the month tests are **tests** marked on submit (checkpoints and month tests timed, 3 minutes an exercise rounded up to 5, late submits marked and flagged); pass marks come from the package. A level check's **retake swaps** each exercise for an unseen one of the same set and difficulty. Exercises a person marks are **self-checked** and never scored. **A group's lesson** is counted from an anchor (lesson 1 on the later of the group's start and the course's first import) by its **held lessons** (attendance taken; the schedule for a group that takes none), and a teacher's **"Today: lesson N"** sets a new anchor. Teachers see their groups' progress and each student's work **read only**, and may set **due dates** (core homework, a checkpoint, a month test) that notify the group. XP: an own-pace set or a level check the first time 15 + right answers, a level check passed 20, a checkpoint 15 + right, a month test 30 + right, on time 10, the whole course 200. | 2026-12-16, the product owner's answers 2–6 (curriculum integration plan). |
 | D44 | **Competitions** (section 26): editors make them in the admin panel from bank topics or reserved questions; strict (one attempt, the server's clock, answers hidden until the end); open to free accounts; prizes only as a line of text for now. | 2026-11-14. |
 | D43 | **The question bank** (section 22.8): every answer to a bank question is kept (`question_answers`) for solved counts and analytics; practice sets as a timed rush or at one's own pace with each question checked; analytics and the bank open to every student with a phone, no paid tier. | 2026-11-13. |
 | D42 | **Vocabulary, social** (section 11.4–11.6): word games (Pairs, Unscramble, Fill the gap) whose results are kept on the server and shown to teachers; a monthly **leaderboard** of everyone (names shortened) for all students, and of their own groups for enrolled students only; **students make decks**, private or shared with everyone, moderated by teachers and by students' reports. | 2026-11-11. |
@@ -2698,13 +2699,13 @@ decimal) and, from it, a **letter and points** on a scale the office sets. Four 
 5. What teachers see (40.6).
 6. Later: reading answer sheets from scans.
 
-## 41. The Foundation course (being built; D62)
+## 41. The Foundation course (being built; D62, D63)
 
 SAT MAKON's new Foundation Math course: the three Foundation workbooks rebuilt as 36 lessons in 12 units, with
 every exercise of the books (7,415) checked by computer algebra. It is written in the private repository
 `nazacd/satmakon-curriculum` (its `docs/integration-plan.md` is the plan of this work) and is **never committed
-here**. Built in `internal/foundation`. Phase 1 (this section) loads and serves the content; marking, progress and
-the group's position come next (41.6).
+here**. Built in `internal/foundation`. Phase 1 (41.1–41.5) loads and serves the content; phase 3 (41.6–41.12, D63)
+adds practice, marking, progress, the group's position and due dates.
 
 ### 41.1 The course package
 - The curriculum repository's `tools/export_course.py` writes one JSON file, the **course package**
@@ -2743,7 +2744,8 @@ same lesson ids (`m-f-01-01` …), so progress must never be keyed by lesson id 
   exercises; the practice lists), the unit, the previous and next lesson, the written lesson, every exercise it
   names **as printed** (only worked examples with their answer), their sets' instructions (English and Russian),
   the figures (SVG text: shown as images, never as markup) and the macros. A free account past its 3 lessons gets
-  `403 enrolled_only`.
+  `403 enrolled_only`, any other locked lesson `403 lesson_locked` (41.4). For students it also holds the lesson's
+  `state`, their `progress` and `attempts` (41.9).
 - `GET /v1/me/foundation/lessons/{id}/items/{item}/reveal`: a "your turn" exercise's hint, solution and answer
   (404 for any other exercise).
 - `GET /v1/teacher/foundation/lessons/{id}` (teachers only, else `403 forbidden`): the same lesson plus the teacher's
@@ -2751,21 +2753,137 @@ same lesson ids (`m-f-01-01` …), so progress must never be keyed by lesson id 
   solution, every exercise's answer and the notes on exercises.
 - Nothing of the content is in this repository: tests use a made-up package (`internal/foundation/fixture_test.go`).
 
-### 41.4 Who opens what (D62)
-- Free (registered) students: the whole map; the first 3 lessons open, the rest `locked` / `enrolled_only`.
-- Enrolled students and teachers: every lesson, in phase 1. With progress (41.6), a group student opens a lesson
-  when they finished the one before **or** their group has reached it in class.
+### 41.4 Who opens what (D62, D63)
+- A lesson is `done`, `open` or `locked` for a student (41.9). Lesson 1 is open; another opens when the lesson
+  before is done, or, for a student of a Foundation group (a group whose discipline or level reads as
+  `math-foundation`, 22.2), when the group has reached it in class (41.10); otherwise `lock: previous_lesson`.
+- Free (registered) students: the whole map; the first 3 lessons, strictly in order; the rest `enrolled_only`.
+  Enrolled students without a Foundation group: strictly in order.
+- Teachers: every lesson, no progress. A locked lesson, its "your turn" reveal and checks, and its practice answer
+  `403 lesson_locked` (`enrolled_only` past a free account's limit); a checkpoint or month test opens with the
+  lesson it follows.
 
 ### 41.5 The apps
 The web shows the course with a lesson reader (one step at a time, worked examples line by line, "your turn"
 exercises, mistake boxes, the summary) and a teacher's view; the phone shows the reader to students. Maths is
 LaTeX with two macros, `\hla` and `\hlb` (blue and orange highlights, KaTeX syntax: colours without `#`).
 
-### 41.6 Next
-1. Marking typed answers: a SymPy marking service on the internal network (like the typesetter), fed by each item's
-   `sym` and its set's answer form; numbers marked in Go.
-2. Progress: warm-up, class work, homework (core and extra), level check (80 %, a wrong answer sends back to its
-   step), checkpoints and month tests as attempts kept by course and item; a lesson done when its level check is
-   passed and its core homework finished.
-3. The group's position: counted from its lesson days (29.7) and attendance, corrected by the teacher on Today.
-4. The switch from `math-foundation` to `math-foundation-v2`: the roadmaps list, onboarding, assignments, XP.
+### 41.6 Answer forms and fields (in the package)
+The curriculum's marking contract (its `docs/marking.md`) adds to the package: `sets[id].answer_form` and
+`items[id].form` (student: `value`, `expand`, `factor`, `reduce`, `simplify`, `solutions`, `interval`, `pairs`,
+`line`, `free`), `items[id].input` (student: `{parts: [{kind, label?, vars?}]}`, one part per machine check;
+kinds `number`, `expression`, `solutions`, `interval`, `pairs`, `values`, `line`, `points`, `sign`, `yesno`, and
+`self` for exercises a person marks) and `items[id].fast` (**server**: per part the expected value as an exact
+rational, or null). The import checks them (known names; as many parts as `sym` checks, or one without `sym`; a
+`self` part exactly for `check: teacher`; `fast` one entry per part, each a rational) and stores `fast` in
+`foundation_items.fast`, never sent. A package without them still imports; its practice answers `409 not_markable`.
+
+### 41.7 Marking
+- The API marks; the apps never do. A part of kind `number` with a `fast` value, in an exercise of form `value`,
+  typed as a plain number (an integer, a decimal with a point or a comma, a fraction) is marked in Go: equal is
+  `right`, a fraction not in lowest terms (or over 1) is `form` ("Reduce the fraction."), else `wrong`. Everything
+  else goes to the **marker** (`internal/platform/marker`): `POST /mark {item, form, sym, answer, parts}` →
+  `{result, parts: [{result, read, message}]}`, `POST /read {kind, text}` → `{read}` or `{message}`, at
+  `FOUNDATION_MARKER_URL`, 5 seconds a call. Results: `right`, `form` (equivalent, not in the asked form; says
+  what is asked), `wrong`, `unreadable` (says why). Marks are kept in memory (20,000, least recently used out),
+  by item, form, check and the parts with spaces normalised.
+- No marker, or no answer from it: `503 marker_unavailable`; nothing is used up and what was typed is kept.
+- The marker is the curriculum repository's `tools/marker` (Python, SymPy), its image built on the server from the
+  checkout and never pushed; compose runs it on the internal `mark` network with the `marker` profile
+  (DEPLOY.md, "The marker").
+
+### 41.8 Practice
+- **Kinds**: a lesson's `warm_up`, `classwork`, `homework_core`, `homework_extra`, `level_check`, `extra_practice`;
+  a unit's `checkpoint`; a `month_test`. `POST /v1/me/foundation/attempts {kind, place}` (place: the lesson, unit or
+  test id) returns the student's open attempt or starts one (students only, `403 students_only`); one open attempt
+  per student, place and kind; after a finished one a new one may start (practice again). An attempt keeps its
+  exercises and the course version they come from.
+- **Own pace** (warm-up, class work, homework, extra practice): `POST …/attempts/{id}/items/{item}/check {parts}`.
+  Two wrong answers at most; `form` and `unreadable` use no try. Right, or the second wrong answer, makes the
+  exercise final and brings its answer. The attempt finishes when every exercise is final. Exercises a person marks
+  (`self`) come with their answer; the student says `POST …/self {right}`: final, never scored. Class work is the
+  student's alone: nobody else can change it (D62).
+- **Tests** (level check, checkpoint, month test): `PUT …/answers {answers: {item: [parts]}, seconds: {item: n}}` as
+  they go, `POST …/submit` (optionally with the last answers): everything is marked at once (four marks at a time),
+  only `right` counts, unanswered is `blank`; `passed` against the pass mark from the package (`pass`, kept on the
+  attempt). Checkpoints and month tests have a time limit of 3 minutes an exercise, rounded up to 5 minutes
+  (`deadline_at`); they are practice only, so a late submit is marked and flagged `late`. A marker outage keeps the
+  answers and the test open.
+- **Retakes**: a level check after a finished one swaps each exercise for one the student has not had (in any
+  attempt) of the same set and difficulty, from the lesson's pool (the exercises of its sets) or its extra
+  homework, never its other practice, worked examples or "your turn"; when none is left it keeps the exercise.
+- **Extra practice**: after a level check with wrong answers, up to 3 exercises of each set it had wrong (10 at
+  most), from the same pool, unseen first, never the level check's own; `409 no_extra_practice` otherwise.
+- **"Your turn"**: `POST /v1/me/foundation/lessons/{id}/items/{item}/check {parts}`: any number of tries, nothing
+  counts; a student's are logged. **Preview**: `POST /v1/me/foundation/preview {kind, text}` → the marker's
+  reading, 120 a minute per person. Parts: as many as the exercise's fields, 1–200 characters (`422 invalid_answer`
+  with `fields`).
+- Answers reach a student only as above: final own-pace exercises, self-checked ones, submitted tests.
+
+### 41.9 Progress and XP
+- **A lesson is done** when its level check is passed (best ≥ pass) and every core homework exercise is final in
+  some attempt (D62). The map gives every lesson its `state`, `lock` and `progress` (level check best, passed,
+  tries, pass percent; core homework final/total; per practice kind `new`, `in_progress` or `done` with its
+  attempt; the core homework's due date), each checkpoint and month test its `progress` (open, best, passed,
+  tries, an open attempt, due date) and time limit, and `group_lesson` and `done_lessons`. The lesson gives its
+  `state`, `progress` and the student's `attempts`. All of it is keyed by `math-foundation-v2` and item ids, so it
+  holds across versions.
+- **XP** (spec 27), through gamification's hook, once per thing: an own-pace set finished the first time (per
+  lesson and kind) and a level check finished the first time, `AssessmentXP` (15) + 1 per right answer; a level
+  check passed the first time, `LevelCheckPass` (20); a checkpoint finished the first time, 15 + right; a month
+  test, `AttemptXP` (30) + right; work with a due date finished by it, `OnTimeXP` (10); every lesson done,
+  `GraduationXP` (200, key `graduation:math-foundation-v2`). Event kind `foundation`. The backfill does not
+  rebuild them yet.
+
+### 41.10 The group's position ("follow the class", D63)
+- `foundation_group_position` holds each Foundation group's **anchor**: on `since` the group was at `lesson`. The
+  group's lesson today is the anchor's lesson plus its **held** lesson days from `since` to yesterday (at most the
+  last lesson): a lesson day (29.7) is held when attendance was taken for it, in the app (a session) or in HolliHop
+  (its records); a group that has never taken attendance counts its scheduled lesson days instead. So after the
+  6th held lesson from lesson 1 the group is at lesson 7, from that lesson's day until the next is held.
+- The **default anchor** is lesson 1 on the later of the group's start (its schedule's first day) and the day the
+  course was first imported; it is written the first time the group's position is needed, so it never moves.
+- A teacher's one tap, `PUT /v1/teacher/groups/{id}/foundation/position {lesson}`, writes a new anchor: that lesson,
+  today, set by that teacher.
+
+### 41.11 Teachers
+Every current teacher of the group (`TeachesGroup`, as 23) of a Foundation group (`409 not_foundation_group`
+otherwise; `403` for anyone else):
+- `GET /v1/teacher/groups/{id}/foundation`: the position (lesson, anchor, held, counted by attendance or schedule,
+  a lesson today), the progress table (every student enrolled now × lesson: state, level check best and passed,
+  core homework final/total; checkpoints and month tests best), and the due dates with who finished by them.
+- `GET /v1/teacher/groups/{id}/foundation/students/{client_id}`: that student's attempts with every exercise's
+  state, their latest 500 answers ("your turn", checks, self-checks, tests) and the exercises with answers. Read
+  only: there is no endpoint to change a student's work (D62).
+- `GET /v1/teacher/foundation/today`: the teacher's Foundation groups with a lesson day today, each with its
+  position, for Today's "Today: lesson N" and its one-tap change (a small endpoint beside `/v1/teacher/lessons`,
+  which stays as it is).
+- **Due dates**: `POST /v1/teacher/groups/{id}/foundation/due-dates {kind, place, due_at}` for a lesson's core
+  homework, a unit's checkpoint or a month test (one per group and thing; again moves it), `DELETE
+  …/due-dates/{id}`. The group's students get a notification (kind `assignment`, "Due: …", link `/foundation`, once
+  per date and time). A student's attempt started afterwards links the due date; the student sees it in the map
+  (`homework_due_at`, `due_at`) and the attempt. The teacher sees, per student, when they first finished and
+  whether by the date. This is deliberately not an assignment of section 23 (whose model is SAT bank questions and
+  roadmap assessments): no fixed lists beyond the course's own, nothing graded apart.
+
+### 41.12 Tables (migration 00077)
+```
+foundation_items          + fast jsonb (server only)
+foundation_attempts       (id uuid, student_client_id → students, course, place, kind, version → foundation_versions,
+                           item_ids text[], state jsonb, pass, deadline_at, due_id → foundation_due_dates, started_at,
+                           updated_at, finished_at, late, correct, total, percent, passed)
+                           one open per (student, course, place, kind)
+foundation_answers        (id, student_client_id, course, attempt_id → foundation_attempts (null: "your turn"),
+                           lesson_id, item_id, kind, parts text[], result, marks jsonb, fast, created_at)
+foundation_group_position (group_id → groups, course, lesson, since, set_by_teacher → teachers (null: the
+                           schedule), updated_at)  PK (group_id, course)
+foundation_due_dates      (id uuid, group_id → groups, course, kind, place, due_at, teacher_id, created_at,
+                           updated_at)  UNIQUE (group_id, course, kind, place)
+```
+`state` holds per item id: `parts` (typed last), `tries` (wrong answers), `result`, `final`, `marks` (per part:
+result, read, message), `seconds`.
+
+### 41.13 Next
+1. The switch from `math-foundation` to `math-foundation-v2`: the roadmaps list, onboarding.
+2. The gamification backfill for the course's XP.
+3. The phone (the curriculum's integration plan, phase 4).
