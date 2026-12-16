@@ -1533,6 +1533,94 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/me/foundation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The Foundation course as a route
+         * @description The Foundation Math course (spec 41): 12 units (a university stop each) of 3 lessons, a
+         *     checkpoint per unit and a month test per month. Every lesson shows; a registered (free)
+         *     student opens the first `free_lessons` lessons only, the rest are `locked` with
+         *     `lock: enrolled_only`. Served only when the server's `FOUNDATION_V2` is on (otherwise 404).
+         */
+        get: operations["myFoundation"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/me/foundation/lessons/{lessonId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * A Foundation lesson, as a student reads it
+         * @description The lesson's plan (steps, practice lists), the written lesson, every exercise it names as
+         *     printed, their sets' instructions, the figures (SVG text) and the maths macros. Only worked
+         *     examples carry their answer; "your turn" hints and solutions come from
+         *     `…/items/{itemId}/reveal`; teacher notes never come to students.
+         */
+        get: operations["myFoundationLesson"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/me/foundation/lessons/{lessonId}/items/{itemId}/reveal": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The hint, solution and answer of a "your turn" exercise
+         * @description Only for the lesson's "your turn" exercises (404 for any other).
+         */
+        get: operations["myFoundationReveal"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/teacher/foundation/lessons/{lessonId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * A Foundation lesson as a teacher reads it
+         * @description The student's lesson plus the teacher's notes (`teacher`), the hints and solutions of the
+         *     "your turn" exercises (`reveal`), every exercise's answer and the notes on exercises.
+         *     Teachers only.
+         */
+        get: operations["teacherFoundationLesson"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/me/practice/topics": {
         parameters: {
             query?: never;
@@ -8059,6 +8147,327 @@ export interface components {
             /** Format: date-time */
             finished_at: string;
         };
+        /** @description The Foundation course as a route (spec 41). */
+        FoundationMap: {
+            course: components["schemas"]["FoundationCourse"];
+            /** @description The imported version that is live */
+            version: number;
+            /** @description A free account's open lessons (3); null for everyone else */
+            free_lessons: number | null;
+            countries: components["schemas"]["FoundationCountry"][];
+            units: components["schemas"]["FoundationUnit"][];
+            tests: components["schemas"]["FoundationTest"][];
+            macros: components["schemas"]["FoundationMacros"];
+        };
+        FoundationCourse: {
+            /** @example math-foundation-v2 */
+            id: string;
+            /** @example math */
+            subject: string;
+            /** @example foundation */
+            level: string;
+            title: string;
+            weeks: number;
+            lessons_per_week: number;
+            lessons: number;
+            units: number;
+            books: string[];
+        };
+        /**
+         * @description KaTeX macros the course's maths uses (`\hla`, `\hlb`: the first and the second term,
+         *     blue and orange), in KaTeX syntax: colours have no `#`.
+         */
+        FoundationMacros: {
+            [key: string]: string;
+        };
+        FoundationCountry: {
+            id: string;
+            name: string;
+            /** @description ISO 3166-1 alpha-2 in lower case */
+            code: string | null;
+            units: string[];
+        };
+        FoundationUnit: {
+            id: string;
+            number: number;
+            week: number;
+            month: number;
+            title: string;
+            summary: string;
+            stop: components["schemas"]["FoundationStop"];
+            lessons: components["schemas"]["FoundationLessonEntry"][];
+            checkpoint: components["schemas"]["FoundationCheck"];
+        };
+        FoundationStop: {
+            university: string;
+            city: string;
+            country: string;
+        };
+        FoundationLessonEntry: {
+            id: string;
+            number: number;
+            title: string;
+            minutes: number;
+            /** @enum {string} */
+            state: "open" | "locked";
+            /** @enum {string|null} */
+            lock: "enrolled_only" | null;
+        };
+        FoundationCheck: {
+            questions: number;
+            /** @example 80 */
+            pass_percent: number;
+        };
+        FoundationTest: {
+            id: string;
+            month: number;
+            after_lesson: string;
+            questions: number;
+            pass_percent: number;
+        };
+        FoundationLessonDetail: {
+            version: number;
+            lesson: components["schemas"]["FoundationLessonPlan"];
+            unit: {
+                id: string;
+                number: number;
+                title: string;
+                stop: components["schemas"]["FoundationStop"];
+            };
+            previous: string | null;
+            next: string | null;
+            content: components["schemas"]["FoundationLessonContent"];
+            /** @description Every exercise the lesson names, by id */
+            items: {
+                [key: string]: components["schemas"]["FoundationItem"];
+            };
+            /** @description The sets of those exercises (the book's instructions), by id */
+            sets: {
+                [key: string]: components["schemas"]["FoundationSet"];
+            };
+            /** @description SVG text by the path that `figure` blocks and items name; show it as an image (a data URL), never as markup */
+            figures: {
+                [key: string]: string;
+            };
+            macros: components["schemas"]["FoundationMacros"];
+            teacher?: components["schemas"]["FoundationTeacherNotes"];
+            /** @description Teachers only. The "your turn" exercises' hints and solutions, by item id */
+            reveal?: {
+                [key: string]: components["schemas"]["FoundationHelp"];
+            };
+        };
+        FoundationLessonPlan: {
+            id: string;
+            number: number;
+            unit: string;
+            week: number;
+            title: string;
+            /** @example 120 */
+            minutes: number;
+            /** @enum {string} */
+            pace: "short" | "medium" | "long";
+            /** @enum {string} */
+            status: "draft" | "review" | "final";
+            sat_skills: string[];
+            /** @description Lesson ids */
+            prerequisites: string[];
+            objectives: string[];
+            steps: {
+                title: string;
+                sets: {
+                    id: string;
+                    from: number;
+                    to: number;
+                }[];
+                /** @description Item ids of the worked examples */
+                examples: string[];
+                /** @description Item ids of the "your turn" exercises */
+                try: string[];
+            }[];
+            practice: {
+                warm_up: string[];
+                classwork: string[];
+                homework_core: string[];
+                homework_extra: string[];
+                level_check: {
+                    items: string[];
+                    /** @description The pass mark as a fraction (0.8) */
+                    pass: number;
+                };
+            };
+        };
+        /** @description The written lesson (the curriculum's satmakon.lesson/1 without the teacher's part). Maths is LaTeX in `\( \)` and `\[ \]`; the only other markup is `**bold**`. */
+        FoundationLessonContent: {
+            /** @enum {string} */
+            relations?: "identities" | "free";
+            /** @enum {string} */
+            letters?: "positive";
+            intro: {
+                title: string;
+                body: string[];
+                recall?: {
+                    lesson: string;
+                    text: string;
+                }[];
+            };
+            vocabulary: {
+                term: string;
+                ru: string;
+                meaning: string;
+            }[];
+            /** @description One per step of the plan, in order */
+            steps: {
+                blocks: components["schemas"]["FoundationBlock"][];
+            }[];
+            summary: {
+                rules: {
+                    title: string;
+                    formula: string;
+                }[];
+                points: string[];
+            };
+            sat?: {
+                body: string[];
+            };
+        };
+        /** @description A block of a step. Show an unknown type as nothing, so new content needs no app release. */
+        FoundationBlock: {
+            /** @constant */
+            type: "text";
+            body: string[];
+        } | {
+            /** @constant */
+            type: "list";
+            /** @enum {string} */
+            style: "bullets" | "steps";
+            title?: string;
+            items: string[];
+        } | {
+            /** @constant */
+            type: "rule";
+            title: string;
+            formula?: string;
+            body?: string[];
+        } | {
+            /** @constant */
+            type: "figure";
+            /** @description A key of the lesson's `figures` */
+            src: string;
+            alt: string;
+            caption: string;
+        } | {
+            /** @constant */
+            type: "example";
+            item: string;
+            lines: {
+                do?: string;
+                math?: string;
+                why?: string;
+                /** @description A calculation on the side */
+                side?: boolean;
+                /** @description The part of a two-part exercise */
+                part?: number;
+                of?: number;
+                wider?: boolean;
+                when?: string;
+            }[];
+            check?: string;
+        } | {
+            /** @constant */
+            type: "try";
+            items: {
+                item: string;
+            }[];
+        } | {
+            /** @constant */
+            type: "mistake";
+            title: string;
+            /** @description The line before the wrong step */
+            from?: string;
+            wrong: string;
+            right: string;
+            why: string;
+        };
+        /** @description An exercise as printed. `answer` and the fields after it come only with worked examples for students, and with every exercise for teachers. */
+        FoundationItem: {
+            /** @example F1-12-0251 */
+            id: string;
+            set: string;
+            number: number;
+            page: number;
+            /** @enum {string} */
+            difficulty: "easy" | "medium" | "hard";
+            /**
+             * @description `teacher`: marked by a person
+             * @enum {string}
+             */
+            check: "auto" | "teacher";
+            problem: string;
+            text?: string;
+            text_ru?: string;
+            figure?: string;
+            lesson?: string;
+            step?: number;
+            excluded?: string;
+            answer?: string;
+            answer_figure?: string;
+            /** @description The right answer where the book's is wrong */
+            answer_corrected?: string;
+            verified?: string;
+            /** @description Teachers only */
+            note?: string;
+        };
+        FoundationSet: {
+            id: string;
+            book?: string;
+            chapter?: string;
+            title?: string;
+            title_ru?: string;
+            from?: number;
+            to?: number;
+            instruction: string;
+            instruction_ru: string;
+            topic?: string | null;
+            sat_skill?: string | null;
+        };
+        FoundationHelp: {
+            hint: string | null;
+            solution: {
+                math?: string;
+                why?: string;
+            }[];
+        };
+        FoundationReveal: components["schemas"]["FoundationHelp"] & {
+            item: string;
+            answer: string;
+            answer_figure?: string;
+            answer_corrected?: string;
+            verified?: string;
+            answer_figure_svg: string | null;
+        };
+        /** @description Teachers only. */
+        FoundationTeacherNotes: {
+            timing: {
+                /** @enum {string} */
+                part: "warm-up" | "step" | "classwork" | "level-check" | "summary";
+                minutes: number;
+                step?: number;
+                note?: string;
+            }[];
+            board: string[];
+            ask: {
+                step: number;
+                q: string;
+                a: string;
+            }[];
+            stuck: {
+                sign: string;
+                help: string;
+            }[];
+            fast: string;
+            support: string;
+            homework: string;
+        };
         RoadmapLessonDetail: {
             lesson: {
                 id: string;
@@ -14482,6 +14891,169 @@ export interface operations {
             };
             /** @description `invalid_assessment`: kind isn't level_check or homework, or homework without an index */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    myFoundation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The course */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FoundationMap"];
+                };
+            };
+            401: components["responses"]["Error"];
+            /** @description `phone_required` */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description `no_course`: the course has not been imported yet */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    myFoundationLesson: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                lessonId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The lesson */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FoundationLessonDetail"];
+                };
+            };
+            401: components["responses"]["Error"];
+            /** @description `enrolled_only`: past what a free account opens; `phone_required` */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description No such lesson; `no_course` */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    myFoundationReveal: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                lessonId: string;
+                itemId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The hint, the solution and the answer */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FoundationReveal"];
+                };
+            };
+            401: components["responses"]["Error"];
+            /** @description `enrolled_only`; `phone_required` */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not a "your turn" exercise of this lesson */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    teacherFoundationLesson: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                lessonId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The lesson */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FoundationLessonDetail"];
+                };
+            };
+            401: components["responses"]["Error"];
+            /** @description `forbidden`: not a teacher */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description No such lesson; `no_course` */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

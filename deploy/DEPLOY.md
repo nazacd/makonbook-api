@@ -426,6 +426,36 @@ students keep the last one. It needs both `R2_*` (to read the bank's images)
 and `R2_UPLOADS_*`. To publish at once: `docker compose run --rm api practice
 publish`. `practice list` shows `OPEN v2` for a test students have.
 
+## The Foundation course
+
+The Foundation course (spec 41) comes from SAT MAKON's **private** curriculum
+repository, `nazacd/satmakon-curriculum`. Like the question bank, it is never
+committed here: the server keeps a read-only checkout, makes the course package
+from it, and the API loads the package.
+
+Once, on the server:
+
+```bash
+ssh-keygen -t ed25519 -N "" -C "makonbook curriculum" -f /root/.ssh/curriculum
+cat /root/.ssh/curriculum.pub     # add it to nazacd/satmakon-curriculum as a read-only deploy key
+GIT_SSH_COMMAND="ssh -i /root/.ssh/curriculum" git clone git@github.com:nazacd/satmakon-curriculum.git /opt/satmakon-curriculum
+chmod 700 /opt/satmakon-curriculum
+```
+
+The package is made with the server's own `python3` (the exporter needs nothing
+but Python 3 and git). Then, after `migrate up` has applied 00076:
+
+```bash
+/opt/makonbook-api/deploy/import-foundation.sh                     # lessons marked final
+MIN_STATUS=review /opt/makonbook-api/deploy/import-foundation.sh   # staging: lessons in review too
+docker compose run --rm api foundation status                       # the versions, the live one first
+```
+
+The import checks the whole package first and stores nothing unless all of it
+passes. A changed package becomes a new version, live at once; the same package
+again changes nothing. Students and teachers see the course only while the API
+runs with `FOUNDATION_V2=true` in `.env` (then `docker compose up -d`).
+
 ## Roadmaps: loading the curriculum
 
 The roadmaps (spec 22) are built on SAT MAKON's curriculum: one JSON file per

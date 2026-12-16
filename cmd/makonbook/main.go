@@ -9,6 +9,7 @@
 //	makonbook practice …                 practice tests: import, add, approve-yellow… (see practiceUsage)
 //	makonbook vocab import <path>        the word lists (see vocabUsage)
 //	makonbook curriculum import|coverage the roadmaps' curriculum (see curriculumUsage)
+//	makonbook foundation import|status   the Foundation course (see foundationUsage)
 //	makonbook universities import <dir>  the universities (see universitiesUsage)
 //	makonbook library import <dir>       the Library's books (see libraryUsage)
 //	makonbook gamification backfill      the XP ledger from history (see gamificationUsage)
@@ -80,7 +81,7 @@ commands:
   reset-password student|teacher <id>
                             back to the default password (last 4 digits of the phone),
                             unlock the account and log out everywhere
-` + adminUsage + practiceUsage + vocabUsage + curriculumUsage + universitiesUsage + libraryUsage + gamificationUsage + demoUsage + tutorUsage + smsUsage + resultsUsage + pushUsage
+` + adminUsage + practiceUsage + vocabUsage + curriculumUsage + foundationUsage + universitiesUsage + libraryUsage + gamificationUsage + demoUsage + tutorUsage + smsUsage + resultsUsage + pushUsage
 
 var errUsage = errors.New("invalid usage")
 
@@ -145,6 +146,8 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout,
 		return runGamification(ctx, cfg, args, stdout)
 	case "curriculum":
 		return runCurriculum(ctx, cfg, args, stdout)
+	case "foundation":
+		return runFoundation(ctx, cfg, args, stdout)
 	case "demo":
 		return runDemo(ctx, cfg, args, log, stdout)
 	case "practice":
@@ -200,6 +203,8 @@ func validArgs(args []string) bool {
 		return args[1] == "test"
 	case len(args) >= 2 && args[0] == "curriculum":
 		return validCurriculumArgs(args)
+	case len(args) >= 2 && args[0] == "foundation":
+		return validFoundationArgs(args)
 	case len(args) >= 1 && args[0] == "demo":
 		return validDemoArgs(args)
 	case (len(args) == 2 || len(args) == 3) && args[0] == "sync":
@@ -240,6 +245,7 @@ func serve(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 	}
 	deps := app.Deps{Ctx: ctx, Pool: pool, Log: log, Location: cfg.Location, TrustProxy: cfg.TrustProxy, SecureCookies: cfg.Env == config.EnvProduction,
 		HolliHopWriteEnabled: cfg.HolliHopWriteEnabled,
+		FoundationV2:         cfg.FoundationV2,
 		AdminHost:            cfg.AdminHost,
 		Push:                 cfg.PushProvider != "",
 	}

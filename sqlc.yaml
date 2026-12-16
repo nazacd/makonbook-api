@@ -220,3 +220,11 @@ sql:
         package: pushdb
         out: internal/push/pushdb
         sql_package: pgx/v5
+  - engine: postgresql
+    schema: db/migrations
+    queries: internal/foundation/queries.sql
+    gen:
+      go:
+        package: foundationdb
+        out: internal/foundation/foundationdb
+        sql_package: pgx/v5
