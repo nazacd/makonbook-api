@@ -116,12 +116,56 @@ func (s *Service) loadItems(ctx context.Context, q *foundationdb.Queries, versio
 	return out, nil
 }
 
-// mark marks what a student typed: in Go when it can, else by the marker.
-func (s *Service) mark(ctx context.Context, it markItem, parts []string) (marker.Mark, error) {
+// MarkerCallsPerMinute is how often one person may reach the marker with
+// previews, "your turn" checks and own-pace checks together (spec 41.7).
+// Marks the API answers itself (the fast path) or from its cache don't
+// count; a test's submit is never limited.
+const MarkerCallsPerMinute = 60
+
+// ErrTooManyMarks: the person has reached the marker too often this minute.
+var ErrTooManyMarks = errors.New("too many answers checked in a minute; wait a little and try again")
+
+// allowMarker counts a call to the marker for who; an empty key is not
+// limited.
+func (s *Service) allowMarker(key string) error {
+	if key == "" || s.limiter.Allow(key, s.now()) {
+		return nil
+	}
+	return ErrTooManyMarks
+}
+
+// limitKey is the key who's marker calls are counted under.
+func limitKey(who Who) string { return fmt.Sprintf("%s:%d", who.Kind, who.ID) }
+
+// mark marks what a student typed: in Go when it can, else from the cache,
+// else by the marker, counting the call against limit (a person's key;
+// empty: not limited).
+func (s *Service) mark(ctx context.Context, limit string, it markItem, parts []string) (marker.Mark, error) {
 	if m, ok := fastMark(it, parts); ok {
 		return m, nil
 	}
-	return s.marker.Mark(ctx, marker.Request{Item: it.ID, Form: it.Form, Sym: it.sym, Answer: it.bookAnswer(), Parts: parts})
+	req := marker.Request{Item: it.ID, Form: it.Form, Sym: it.sym, Answer: it.bookAnswer(), Parts: parts}
+	if m, ok := s.marker.Cached(req); ok {
+		return m, nil
+	}
+	if err := s.allowMarker(limit); err != nil {
+		return marker.Mark{}, err
+	}
+	return s.marker.Mark(ctx, req)
+}
+
+// badText says what is wrong with typed text: too long, or holding control
+// characters (which no field takes).
+func badText(text string) string {
+	if utf8.RuneCountInString(text) > marker.MaxPart {
+		return fmt.Sprintf("at most %d characters", marker.MaxPart)
+	}
+	for _, r := range text {
+		if r < 0x20 || r == 0x7f {
+			return "no control characters"
+		}
+	}
+	return ""
 }
 
 // checkParts checks typed parts against an item's fields; blank parts are
@@ -137,9 +181,9 @@ func checkParts(it markItem, parts []string, field string, blank bool) map[strin
 		return bad
 	}
 	for i, p := range parts {
-		switch {
-		case utf8.RuneCountInString(p) > marker.MaxPart:
-			bad[fmt.Sprintf("%s.%d", field, i)] = fmt.Sprintf("at most %d characters", marker.MaxPart)
+		switch msg := badText(p); {
+		case msg != "":
+			bad[fmt.Sprintf("%s.%d", field, i)] = msg
 		case !blank && strings.TrimSpace(p) == "":
 			bad[fmt.Sprintf("%s.%d", field, i)] = "type an answer"
 		}
@@ -268,6 +312,19 @@ func (s *Service) view(ctx context.Context, q *foundationdb.Queries, a attempt) 
 			return nil, err
 		}
 	}
+	// An exercise of one of the student's open tests keeps its answer back
+	// here until the test is submitted (the course never puts one exercise
+	// in both, but a test's answer must not come out through practice).
+	inTest := map[string]bool{}
+	if own {
+		ids, err := q.OpenTestItems(ctx, foundationdb.OpenTestItemsParams{StudentClientID: a.StudentClientID, Course: a.Course})
+		if err != nil {
+			return nil, err
+		}
+		for _, id := range ids {
+			inTest[id] = true
+		}
+	}
 	var setIDs, figures []string
 	for _, id := range a.ItemIds {
 		it, ok := items[id]
@@ -276,7 +333,7 @@ func (s *Service) view(ctx context.Context, q *foundationdb.Queries, a attempt) 
 		}
 		x := a.items[id]
 		iv := ItemView{ItemStudent: it.ItemStudent}
-		if (own && (x.Final || it.self())) || (!own && a.FinishedAt.Valid) {
+		if (own && (x.Final || it.self()) && !inTest[id]) || (!own && a.FinishedAt.Valid) {
 			ans := it.answer
 			iv.ItemAnswer = &ans
 			if ans.AnswerFigure != "" {
@@ -482,30 +539,22 @@ type candidate struct {
 	markItem
 }
 
-// lessonCandidates are the exercises of a lesson's sets (its pool) and its
-// extra homework, without excluded ones and without those of its other
-// practice, worked examples and "your turn".
+// lessonCandidates are the exercises of a lesson's sets (its pool) that
+// the course names nowhere else (lc.reserved): never another practice's,
+// a checkpoint's, a month test's, a worked example or "your turn". Only
+// such exercises may be drawn for a retake or extra practice, so their
+// answers never come out through a fixed list, nor a fixed list's through
+// them (spec 41.8).
 func (s *Service) lessonCandidates(ctx context.Context, q *foundationdb.Queries, lc *liveCourse, lessonID string) ([]candidate, error) {
-	_, m, _ := lc.lesson(lessonID)
-	used := map[string]bool{}
-	pr := m.Practice
-	for _, list := range [][]string{pr.WarmUp, pr.Classwork, pr.HomeworkCore, pr.LevelCheck.Items} {
-		for _, id := range list {
-			used[id] = true
-		}
-	}
-	for _, st := range m.Steps {
-		for _, id := range append(slices.Clone(st.Examples), st.Try...) {
-			used[id] = true
-		}
-	}
 	pool, err := q.PoolItems(ctx, foundationdb.PoolItemsParams{Version: lc.version, LessonID: pgtype.Text{String: lessonID, Valid: true}})
 	if err != nil {
 		return nil, err
 	}
-	ids := slices.Clone(pr.HomeworkExtra)
+	ids := make([]string, 0, len(pool))
 	for _, r := range pool {
-		ids = append(ids, r.ItemID)
+		if !lc.reserved[r.ItemID] {
+			ids = append(ids, r.ItemID)
+		}
 	}
 	items, err := s.loadItems(ctx, q, lc.version, ids)
 	if err != nil {
@@ -514,7 +563,7 @@ func (s *Service) lessonCandidates(ctx context.Context, q *foundationdb.Queries,
 	var out []candidate
 	for _, id := range sortedKeys(items) {
 		it := items[id]
-		if used[id] || it.Excluded != "" || !it.Markable() || it.self() {
+		if it.Excluded != "" || !it.Markable() || it.self() {
 			continue
 		}
 		out = append(out, candidate{id: id, markItem: it})
@@ -535,8 +584,9 @@ func (st *standing) seen() map[string]bool {
 }
 
 // levelCheckItems: the level check's items the first time; on a retake each
-// item is swapped for an unseen item of the same set and difficulty from
-// the lesson's pool or extra homework, when there is one.
+// item is swapped for an item the student has not had in any attempt, of
+// the same set and difficulty, from the lesson's pool (lessonCandidates),
+// when there is one.
 func (s *Service) levelCheckItems(ctx context.Context, q *foundationdb.Queries, lc *liveCourse, st *standing, lessonID string) ([]string, error) {
 	_, m, _ := lc.lesson(lessonID)
 	original := m.Practice.LevelCheck.Items
@@ -601,6 +651,16 @@ func (s *Service) extraItems(ctx context.Context, q *foundationdb.Queries, lc *l
 	if err != nil {
 		return nil, err
 	}
+	// Never an exercise of an open attempt (a retake under way above all).
+	busy := map[string]bool{}
+	for _, a := range st.attempts {
+		if !a.finished() {
+			for _, id := range a.ItemIds {
+				busy[id] = true
+			}
+		}
+	}
+	cands = slices.DeleteFunc(cands, func(c candidate) bool { return busy[c.id] })
 	seen := st.seen()
 	slices.SortStableFunc(cands, func(a, b candidate) int { // unseen first
 		switch {
@@ -784,7 +844,7 @@ func (s *Service) Check(ctx context.Context, who Who, attemptID, itemID string, 
 	if bad := checkParts(it, parts, "parts", false); len(bad) > 0 {
 		return nil, &AnswerError{Fields: bad}
 	}
-	m, err := s.mark(ctx, it, parts)
+	m, err := s.mark(ctx, limitKey(who), it, parts)
 	if err != nil {
 		return nil, err
 	}
@@ -987,7 +1047,7 @@ func (s *Service) Submit(ctx context.Context, who Who, attemptID string, in Answ
 	for range markWorkers {
 		wg.Go(func() {
 			for id := range jobs {
-				m, err := s.mark(ctx, items[id], a.items[id].Parts)
+				m, err := s.mark(ctx, "", items[id], a.items[id].Parts)
 				mu.Lock()
 				if err != nil && firstErr == nil {
 					firstErr = err
@@ -1101,7 +1161,7 @@ func (s *Service) Try(ctx context.Context, who Who, lessonID, itemID string, par
 	if bad := checkParts(it, parts, "parts", false); len(bad) > 0 {
 		return nil, &AnswerError{Fields: bad}
 	}
-	mk, err := s.mark(ctx, it, parts)
+	mk, err := s.mark(ctx, limitKey(who), it, parts)
 	if err != nil {
 		return nil, err
 	}
@@ -1117,16 +1177,22 @@ func (s *Service) Try(ctx context.Context, who Who, lessonID, itemID string, par
 
 // Preview is the live preview of what a student types: how the marker
 // reads it.
-func (s *Service) Preview(ctx context.Context, kind, text string) (marker.Reading, error) {
+func (s *Service) Preview(ctx context.Context, who Who, kind, text string) (marker.Reading, error) {
 	if !slices.Contains(InputKinds, kind) || kind == KindSelf {
 		return marker.Reading{}, &AnswerError{Fields: map[string]string{"kind": "not an answer kind"}}
 	}
-	if utf8.RuneCountInString(text) > marker.MaxPart {
-		return marker.Reading{}, &AnswerError{Fields: map[string]string{"text": fmt.Sprintf("at most %d characters", marker.MaxPart)}}
+	if msg := badText(text); msg != "" {
+		return marker.Reading{}, &AnswerError{Fields: map[string]string{"text": msg}}
 	}
 	if strings.TrimSpace(text) == "" {
 		empty := ""
 		return marker.Reading{Read: &empty}, nil
+	}
+	if r, ok := s.marker.CachedRead(kind, text); ok {
+		return r, nil
+	}
+	if err := s.allowMarker(limitKey(who)); err != nil {
+		return marker.Reading{}, err
 	}
 	return s.marker.Read(ctx, kind, text)
 }

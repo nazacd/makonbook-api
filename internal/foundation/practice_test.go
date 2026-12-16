@@ -618,6 +618,10 @@ func TestFast(t *testing.T) {
 		{"1/3", "0.333", marker.Wrong, true},
 		{"5", " 5 ", marker.Right, true},
 		{"5", "6", marker.Wrong, true},
+		{"5", "5.", "", false}, // the marker can't read it: never the fast way
+		{"5", ".5", "", false},
+		{"5", "+5", "", false},
+		{"5", "5.0", marker.Right, true},
 		{"5", "2 1/2", "", false},    // a mixed number: the marker
 		{"5", "sqrt(25)", "", false}, // a root: the marker
 		{"5", "0.(3)", "", false},

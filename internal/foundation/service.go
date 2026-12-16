@@ -17,6 +17,7 @@ import (
 	"github.com/nazacd/makonbook-api/internal/gamification"
 	"github.com/nazacd/makonbook-api/internal/people"
 	"github.com/nazacd/makonbook-api/internal/platform/marker"
+	"github.com/nazacd/makonbook-api/internal/platform/ratelimit"
 )
 
 // FreeLessons is how many lessons a registered (free) student may open; the
@@ -39,6 +40,8 @@ type Service struct {
 	marker *marker.Client
 	xp     func(context.Context, gamification.Event)
 	now    func() time.Time
+	// limiter counts each person's calls to the marker (MarkerCallsPerMinute).
+	limiter *ratelimit.Limiter
 }
 
 // NewService returns the course service: no marker (practice answers 503
@@ -49,7 +52,7 @@ func NewService(pool *pgxpool.Pool) *Service {
 	if err != nil {
 		loc = time.FixedZone("UZT", 5*60*60)
 	}
-	return &Service{pool: pool, loc: loc, now: time.Now}
+	return &Service{pool: pool, loc: loc, now: time.Now, limiter: ratelimit.New(MarkerCallsPerMinute, time.Minute)}
 }
 
 // WithMarker marks answers with the marker (FOUNDATION_MARKER_URL).
@@ -104,6 +107,38 @@ type liveCourse struct {
 	route   route
 	metas   map[string]meta // every lesson's plan, by id
 	lessons map[string]int  // lesson id → its index in route.Lessons
+	// reserved are the exercises the course names anywhere: every lesson's
+	// practice lists, worked examples and "your turn", every checkpoint and
+	// month test. Retakes and extra practice never draw them.
+	reserved map[string]bool
+}
+
+// reserve lists the exercises the course names (liveCourse.reserved).
+func (lc *liveCourse) reserve() {
+	lc.reserved = map[string]bool{}
+	add := func(ids []string) {
+		for _, id := range ids {
+			lc.reserved[id] = true
+		}
+	}
+	for _, m := range lc.metas {
+		pr := m.Practice
+		add(pr.WarmUp)
+		add(pr.Classwork)
+		add(pr.HomeworkCore)
+		add(pr.HomeworkExtra)
+		add(pr.LevelCheck.Items)
+		for _, st := range m.Steps {
+			add(st.Examples)
+			add(st.Try)
+		}
+	}
+	for _, u := range lc.route.Units {
+		add(u.Checkpoint.Items)
+	}
+	for _, t := range lc.route.Tests {
+		add(t.Items)
+	}
 }
 
 // lesson is the plan of a lesson of the live version.
@@ -329,6 +364,7 @@ func (s *Service) live(ctx context.Context) (*liveCourse, error) {
 		}
 		lc.metas[m.LessonID] = x
 	}
+	lc.reserve()
 	s.mu.Lock()
 	s.cache = lc
 	s.mu.Unlock()

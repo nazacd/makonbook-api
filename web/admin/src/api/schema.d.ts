@@ -1638,8 +1638,10 @@ export interface paths {
          * The live preview of a typed answer
          * @description How the marker reads what a student types into an answer field of the kind (LaTeX
          *     without `\( \)`, to draw under the field), or a `message` when it can't be read. No
-         *     marking, no item. At most 200 characters; empty text reads as empty. Debounce it in the
-         *     app: 120 previews a minute per person at most (`429 rate_limited`).
+         *     marking, no item. At most 200 characters, no control characters; empty text reads as
+         *     empty. Debounce it in the app: previews, "your turn" checks and own-pace checks that reach
+         *     the marker share one limit of 60 a minute per person (`429 rate_limited`, `Retry-After`);
+         *     readings from the API's cache don't count.
          */
         post: operations["myFoundationPreview"];
         delete?: never;
@@ -1661,7 +1663,10 @@ export interface paths {
          * Check a "your turn" exercise
          * @description Marks a "your turn" exercise of a lesson open to the reader: any number of tries, nothing
          *     counts; hint and solution stay with `…/reveal`. One string per answer part (the item's
-         *     `input.parts`), each 1–200 characters. A student's tries are kept for their teachers.
+         *     `input.parts`), each 1–200 characters without control characters. A student's tries are
+         *     kept for their teachers. Marks that need the marker count against the per-person limit
+         *     of 60 a minute shared with previews and own-pace checks (`429 rate_limited`); plain
+         *     numbers marked by the API itself and cached marks don't.
          */
         post: operations["myFoundationTry"];
         delete?: never;
@@ -1686,9 +1691,11 @@ export interface paths {
          *     `extra_practice`; `place` is the lesson id), `checkpoint` (`place`: the unit id) or
          *     `month_test` (`place`: the test id). One open attempt per student, place and kind; a
          *     finished one may be followed by a new one. A level check's retake swaps each exercise
-         *     for an unseen one of the same set and difficulty from the lesson's pool or extra
-         *     homework, when there is one. Extra practice takes up to 3 exercises of each set the
-         *     latest level check had wrong (10 at most), unseen first. Checkpoints and month tests
+         *     for an unseen one of the same set and difficulty from the lesson's free pool (exercises
+         *     of its sets the course names nowhere else: no practice list, worked example, "your
+         *     turn", checkpoint or month test), when there is one. Extra practice takes up to 3
+         *     exercises of each set the latest level check had wrong (10 at most) from the same pool,
+         *     unseen first, never one of the student's open attempts. Checkpoints and month tests
          *     open with the lesson they follow and have a time limit (3 minutes an exercise, rounded
          *     up to 5 minutes); a submit after it is marked and flagged `late`. Students only.
          */
@@ -1730,7 +1737,10 @@ export interface paths {
          * @description Marks one exercise of a warm-up, class work, homework or extra practice. Two wrong
          *     answers at most: `form` (equivalent, not in the asked form) and `unreadable` use no try.
          *     The exercise is final once right or after its second wrong answer; then its answer
-         *     comes with it. The attempt finishes when every exercise is final (XP then).
+         *     comes with it, unless the exercise is also in one of the student's open tests (then only
+         *     after that test is submitted). The attempt finishes when every exercise is final (XP
+         *     then). Marks that need the marker count against the per-person limit of 60 a minute
+         *     (`429 rate_limited`).
          */
         post: operations["myFoundationCheck"];
         delete?: never;
@@ -15813,7 +15823,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description `invalid_answer`: an unknown kind (or `self`), or text too long (`fields`) */
+            /** @description `invalid_answer`: an unknown kind (or `self`), text too long or with control characters (`fields`) */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -15887,8 +15897,17 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description `invalid_answer`: the wrong number of parts, an empty or too long part (`fields`: `parts`, `parts.0`) */
+            /** @description `invalid_answer`: the wrong number of parts, an empty or too long part, control characters (`fields`: `parts`, `parts.0`) */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description `rate_limited`: too many marks by the marker this minute */
+            429: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -16068,6 +16087,15 @@ export interface operations {
             };
             /** @description `invalid_answer` (`fields`: `parts`, `parts.0`) */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description `rate_limited`: nothing is used up; try again in a minute */
+            429: {
                 headers: {
                     [name: string]: unknown;
                 };

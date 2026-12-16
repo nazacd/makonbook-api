@@ -92,7 +92,12 @@ CREATE TABLE foundation_group_position (
     PRIMARY KEY (group_id, course)
 );
 
+-- A group's attendance by day: what moves its place on (HeldDays). The
+-- table's keys start with the student, so this lookup had none.
+CREATE INDEX attendance_records_group_date_idx ON attendance_records (group_id, date);
+
 -- +goose Down
+DROP INDEX attendance_records_group_date_idx;
 DROP TABLE foundation_group_position;
 DROP TABLE foundation_answers;
 DROP TABLE foundation_attempts;

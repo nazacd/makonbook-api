@@ -222,3 +222,10 @@ SELECT * FROM foundation_due_dates WHERE id = @id;
 INSERT INTO notifications (person_kind, person_id, kind, title, body, link, dedup_key)
 VALUES ('student', @person_id, 'assignment', @title, @body, @link, @dedup_key)
 ON CONFLICT (dedup_key) WHERE dedup_key IS NOT NULL DO NOTHING;
+
+-- The exercises of a student's open tests: an own-pace set never shows
+-- their answers until the test is submitted.
+-- name: OpenTestItems :many
+SELECT DISTINCT unnest(item_ids)::text AS item_id FROM foundation_attempts
+WHERE student_client_id = @student_client_id AND course = @course AND finished_at IS NULL
+  AND kind IN ('level_check', 'checkpoint', 'month_test');

@@ -21,7 +21,14 @@ const FormValue = "value"
 // reduceMessage is what a fraction not in lowest terms is told.
 const reduceMessage = "Reduce the fraction."
 
-var commaDecimal = regexp.MustCompile(`(\d),(\d)`)
+var (
+	commaDecimal = regexp.MustCompile(`(\d),(\d)`)
+	// plainNumber is what the fast path takes: an integer, a decimal with
+	// digits on both sides of its point, or a fraction of integers. Anything
+	// else ("5.", ".5", "+5", a mixed number) goes to the marker, so the
+	// fast path only ever marks what the marker reads the same way.
+	plainNumber = regexp.MustCompile(`^-?\d+(\.\d+)?$|^-?\d+/\d+$`)
+)
 
 // fastMark marks every part of an item in Go, or says it can't.
 func fastMark(it markItem, parts []string) (marker.Mark, bool) {
@@ -50,7 +57,7 @@ func fastPart(want, text string) (marker.Part, bool) {
 	}
 	s := strings.NewReplacer("−", "-", "–", "-").Replace(strings.TrimSpace(text))
 	s = commaDecimal.ReplaceAllString(s, "$1.$2")
-	if strings.ContainsAny(s, ", \t") || (strings.Contains(s, "/") && strings.Contains(s, ".")) {
+	if !plainNumber.MatchString(s) {
 		return marker.Part{}, false
 	}
 	v, ok := practice.ParseNumber(s)

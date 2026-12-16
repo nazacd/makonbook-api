@@ -2,7 +2,6 @@ package foundation
 
 import (
 	"errors"
-	"fmt"
 	"log/slog"
 	"net/http"
 	"strconv"
@@ -12,7 +11,6 @@ import (
 	"github.com/nazacd/makonbook-api/internal/people"
 	"github.com/nazacd/makonbook-api/internal/platform/httpx"
 	"github.com/nazacd/makonbook-api/internal/platform/marker"
-	"github.com/nazacd/makonbook-api/internal/platform/ratelimit"
 )
 
 // Error codes of the course (see api/openapi.yaml).
@@ -35,22 +33,17 @@ const (
 	CodeNotFoundationGroup = "not_foundation_group"
 )
 
-// Previews a person may ask for in a minute: the web asks as they type
-// (debounced), so this only stops a runaway client.
-const previewsPerMinute = 120
-
 // Handler is the apps' Foundation course API.
 type Handler struct {
 	svc *Service
 	// require lets in anyone signed in; requireContent also keeps out
 	// registered students without a phone (403 phone_required).
 	require, requireContent func(http.HandlerFunc) http.HandlerFunc
-	previews                *ratelimit.Limiter
 }
 
 // NewHandler: require is auth's Require, requireContent its RequireContent.
 func NewHandler(svc *Service, require, requireContent func(http.HandlerFunc) http.HandlerFunc) *Handler {
-	return &Handler{svc: svc, require: require, requireContent: requireContent, previews: ratelimit.New(previewsPerMinute, time.Minute)}
+	return &Handler{svc: svc, require: require, requireContent: requireContent}
 }
 
 // Register adds the routes.
@@ -144,6 +137,9 @@ func (h *Handler) fail(w http.ResponseWriter, r *http.Request, what string, err 
 		httpx.WriteError(w, r, http.StatusForbidden, code, err.Error())
 	case errors.As(err, &answer):
 		httpx.WriteFieldErrors(w, r, http.StatusUnprocessableEntity, CodeInvalidAnswer, err.Error(), answer.Fields)
+	case errors.Is(err, ErrTooManyMarks):
+		w.Header().Set("Retry-After", "60")
+		httpx.WriteError(w, r, http.StatusTooManyRequests, httpx.CodeRateLimited, err.Error())
 	case errors.Is(err, marker.ErrUnavailable):
 		slog.WarnContext(r.Context(), "foundation: "+what, "err", err)
 		httpx.WriteError(w, r, http.StatusServiceUnavailable, CodeMarkerUnavailable,
@@ -183,12 +179,6 @@ func (h *Handler) fail(w http.ResponseWriter, r *http.Request, what string, err 
 // Practice ---------------------------------------------------------------------
 
 func (h *Handler) preview(w http.ResponseWriter, r *http.Request) {
-	me := who(r)
-	if !h.previews.Allow(fmt.Sprintf("%s:%d", me.Kind, me.ID), time.Now()) {
-		w.Header().Set("Retry-After", "60")
-		httpx.WriteError(w, r, http.StatusTooManyRequests, httpx.CodeRateLimited, "too many previews; wait a minute")
-		return
-	}
 	var in struct {
 		Kind string `json:"kind"`
 		Text string `json:"text"`
@@ -197,7 +187,7 @@ func (h *Handler) preview(w http.ResponseWriter, r *http.Request) {
 	if !httpx.DecodeJSON(w, r, &in) {
 		return
 	}
-	out, err := h.svc.Preview(r.Context(), in.Kind, in.Text)
+	out, err := h.svc.Preview(r.Context(), who(r), in.Kind, in.Text)
 	if err != nil {
 		h.fail(w, r, "preview", err)
 		return

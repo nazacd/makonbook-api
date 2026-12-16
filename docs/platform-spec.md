@@ -85,7 +85,7 @@ enrol).
 | D60 | **Push notifications** (section 39): what the notifications table holds also goes to people's phones, through **Expo's push service**. A phone belongs to a session; a notification row is the outbox the worker sends from. Each person switches categories off one by one; the night is quiet. **Parents get a list and pushes too** (the child absent or late, a rating, a term exam's results, the office's answer). | 2026-12-07. Replaces D39's "nothing outside the app yet". |
 | D61 | **Courses and the course grade** (section 40): a group's course runs to its next final (the same group goes on from level to level, so finals end courses, never the name); each student gets a grade a course from four parts, **teacher assessment 10, monthly exams 20, mid-term 30, final 40**, which the examiners can change; a part not there yet is left out and the others scaled up; absent, late or annulled counts 0 until a retake; a percent and a letter on a scale the office sets. **Monthly exams** join the mid-term and the final, and a group sits as many exams as the examiners set, whenever they set them: the exam plan per level only reminds. Mid-terms and finals show the result only, monthly exams the test too (planned); the watermark is "SAT MAKON". | 2026-12-12, the product owner. |
 | D62 | **The new Foundation course** (section 41): SAT MAKON's Foundation Math course, built from the three Foundation workbooks in the private repository `nazacd/satmakon-curriculum`, replaces the roadmaps' old `math-foundation` for everyone from one date; old progress is kept, not shown. 36 lessons in 12 units (3 months), each written as steps with worked examples and "your turn" exercises, then class work, a level check (80 %), core and extra homework; a checkpoint per unit and a month test per month (practice only: the paper monthly exams stay). A lesson is **done** when its level check is passed and its core homework finished. Group students follow their class (a lesson opens when they finished the one before **or** their group reached it; the group's lesson is counted from its lesson days and the teacher can correct it); free accounts see the whole map and open the first **3 lessons**. Class work belongs to the student alone. The teacher's view is on the web first. | 2026-12-16, the product owner. |
-| D63 | **Foundation practice, marking and progress** (sections 41.6–41.12): students type maths answers; the server marks them, in Go for plain numbers and otherwise with the **marker**, a SymPy service built on the server from the private curriculum repository (internal network, no internet; down: `503`, nothing lost). Own-pace sets (warm-up, class work, core and extra homework, extra practice) give **two tries** an exercise (a wrong form or an unreadable answer uses none); the level check, the unit checkpoints and the month tests are **tests** marked on submit (checkpoints and month tests timed, 3 minutes an exercise rounded up to 5, late submits marked and flagged); pass marks come from the package. A level check's **retake swaps** each exercise for an unseen one of the same set and difficulty. Exercises a person marks are **self-checked** and never scored. **A group's lesson** is counted from an anchor (lesson 1 on the later of the group's start and the course's first import) by its **held lessons** (attendance taken; the schedule for a group that takes none), and a teacher's **"Today: lesson N"** sets a new anchor. Teachers see their groups' progress and each student's work **read only**, and may set **due dates** (core homework, a checkpoint, a month test) that notify the group. XP: an own-pace set or a level check the first time 15 + right answers, a level check passed 20, a checkpoint 15 + right, a month test 30 + right, on time 10, the whole course 200. | 2026-12-16, the product owner's answers 2–6 (curriculum integration plan). |
+| D63 | **Foundation practice, marking and progress** (sections 41.6–41.12): students type maths answers; the server marks them, in Go for plain numbers and otherwise with the **marker**, a SymPy service built on the server from the private curriculum repository (internal network, no internet; down: `503`, nothing lost; 60 marker calls a minute per person). Own-pace sets (warm-up, class work, core and extra homework, extra practice) give **two tries** an exercise (a wrong form or an unreadable answer uses none); the level check, the unit checkpoints and the month tests are **tests** marked on submit (checkpoints and month tests timed, 3 minutes an exercise rounded up to 5, late submits marked and flagged); pass marks come from the package. A level check's **retake swaps** each exercise for an unseen one of the same set and difficulty, drawn (like extra practice) only from exercises the course names nowhere else, so no answer shown in practice is ever asked in a test. Exercises a person marks are **self-checked** and never scored. **A group's lesson** is counted from an anchor (lesson 1 on the later of the group's start and the course's first import) by its **held lessons** (attendance taken; the schedule for a group that takes none), and a teacher's **"Today: lesson N"** sets a new anchor. Teachers see their groups' progress and each student's work **read only**, and may set **due dates** (core homework, a checkpoint, a month test) that notify the group. XP: an own-pace set or a level check the first time 15 + right answers, a level check passed 20, a checkpoint 15 + right, a month test 30 + right, on time 10, the whole course 200. | 2026-12-16, the product owner's answers 2–6 (curriculum integration plan). |
 | D44 | **Competitions** (section 26): editors make them in the admin panel from bank topics or reserved questions; strict (one attempt, the server's clock, answers hidden until the end); open to free accounts; prizes only as a line of text for now. | 2026-11-14. |
 | D43 | **The question bank** (section 22.8): every answer to a bank question is kept (`question_answers`) for solved counts and analytics; practice sets as a timed rush or at one's own pace with each question checked; analytics and the bank open to every student with a phone, no paid tier. | 2026-11-13. |
 | D42 | **Vocabulary, social** (section 11.4–11.6): word games (Pairs, Unscramble, Fill the gap) whose results are kept on the server and shown to teachers; a monthly **leaderboard** of everyone (names shortened) for all students, and of their own groups for enrolled students only; **students make decks**, private or shared with everyone, moderated by teachers and by students' reports. | 2026-11-11. |
@@ -2780,7 +2780,9 @@ rational, or null). The import checks them (known names; as many parts as `sym` 
 
 ### 41.7 Marking
 - The API marks; the apps never do. A part of kind `number` with a `fast` value, in an exercise of form `value`,
-  typed as a plain number (an integer, a decimal with a point or a comma, a fraction) is marked in Go: equal is
+  typed as a plain number (an integer, a decimal with digits on both sides of its point or comma, a fraction of
+  integers; anything else, "5." too, goes to the marker, so Go marks only what the marker reads the same way) is
+  marked in Go: equal is
   `right`, a fraction not in lowest terms (or over 1) is `form` ("Reduce the fraction."), else `wrong`. Everything
   else goes to the **marker** (`internal/platform/marker`): `POST /mark {item, form, sym, answer, parts}` →
   `{result, parts: [{result, read, message}]}`, `POST /read {kind, text}` → `{read}` or `{message}`, at
@@ -2788,6 +2790,10 @@ rational, or null). The import checks them (known names; as many parts as `sym` 
   what is asked), `wrong`, `unreadable` (says why). Marks are kept in memory (20,000, least recently used out),
   by item, form, check and the parts with spaces normalised.
 - No marker, or no answer from it: `503 marker_unavailable`; nothing is used up and what was typed is kept.
+- **One limit per person** for what reaches the marker from previews, "your turn" checks and own-pace checks
+  together: 60 calls a minute (`429 rate_limited`, `Retry-After: 60`). Marks the API makes itself (the fast path)
+  or finds in its cache don't count; a test's submit is never limited (it is bounded by the test). So one account
+  cannot keep the marker's few workers busy for everyone.
 - The marker is the curriculum repository's `tools/marker` (Python, SymPy), its image built on the server from the
   checkout and never pushed; compose runs it on the internal `mark` network with the `marker` profile
   (DEPLOY.md, "The marker").
@@ -2810,14 +2816,23 @@ rational, or null). The import checks them (known names; as many parts as `sym` 
   (`deadline_at`); they are practice only, so a late submit is marked and flagged `late`. A marker outage keeps the
   answers and the test open.
 - **Retakes**: a level check after a finished one swaps each exercise for one the student has not had (in any
-  attempt) of the same set and difficulty, from the lesson's pool (the exercises of its sets) or its extra
-  homework, never its other practice, worked examples or "your turn"; when none is left it keeps the exercise.
+  attempt) of the same set and difficulty from the lesson's **free pool**; when none is left it keeps the exercise.
+  The free pool is the exercises of the lesson's sets that the course names **nowhere**: not in any lesson's
+  practice lists (warm-up, class work, core and extra homework, level check), worked examples or "your turn", nor in
+  any checkpoint or month test. Own-pace sets show answers, so an exercise of a fixed list must never turn up in a
+  test, nor a test's in practice.
 - **Extra practice**: after a level check with wrong answers, up to 3 exercises of each set it had wrong (10 at
-  most), from the same pool, unseen first, never the level check's own; `409 no_extra_practice` otherwise.
+  most), from the same free pool, unseen first, never the level check's own nor any exercise of one of the
+  student's open attempts (a retake under way); `409 no_extra_practice` otherwise.
+- **Defence in depth**: an own-pace set never shows the answer of an exercise that is in one of the student's open
+  tests until that test is submitted (the item is still final).
+- **Locks and work under way** (a deliberate rule): the lock is checked when an attempt starts. An attempt already
+  started keeps working (checks, answers, submit, XP, done) even if the lesson locks again later, for example when a
+  teacher moves the class back ("Today: lesson 5"): a student's own work is theirs (D62).
 - **"Your turn"**: `POST /v1/me/foundation/lessons/{id}/items/{item}/check {parts}`: any number of tries, nothing
   counts; a student's are logged. **Preview**: `POST /v1/me/foundation/preview {kind, text}` → the marker's
-  reading, 120 a minute per person. Parts: as many as the exercise's fields, 1–200 characters (`422 invalid_answer`
-  with `fields`).
+  reading (within the limit of 41.7). Parts: as many as the exercise's fields, 1–200 characters, no control
+  characters (`422 invalid_answer` with `fields`).
 - Answers reach a student only as above: final own-pace exercises, self-checked ones, submitted tests.
 
 ### 41.9 Progress and XP
@@ -2877,6 +2892,7 @@ foundation_answers        (id, student_client_id, course, attempt_id → foundat
                            lesson_id, item_id, kind, parts text[], result, marks jsonb, fast, created_at)
 foundation_group_position (group_id → groups, course, lesson, since, set_by_teacher → teachers (null: the
                            schedule), updated_at)  PK (group_id, course)
+attendance_records        + index (group_id, date): the held lessons' lookup
 foundation_due_dates      (id uuid, group_id → groups, course, kind, place, due_at, teacher_id, created_at,
                            updated_at)  UNIQUE (group_id, course, kind, place)
 ```

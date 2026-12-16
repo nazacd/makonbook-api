@@ -76,6 +76,12 @@ func TestMark(t *testing.T) {
 	if _, err := c.Mark(ctx, Request{Item: "X-1", Form: "free", Sym: json.RawMessage(`{"task":"x"}`), Parts: []string{"ok", "form"}}); err != nil || calls.Load() != 3 {
 		t.Fatalf("another check: %v (%d calls)", err, calls.Load())
 	}
+	if m, ok := c.Cached(Request{Item: "X-1", Form: "free", Sym: json.RawMessage(`{"task":"x"}`), Parts: []string{"ok", " form"}}); !ok || m.Result != Form {
+		t.Errorf("Cached: %+v %v", m, ok)
+	}
+	if _, ok := c.Cached(Request{Item: "X-1", Form: "free", Parts: []string{"no"}}); ok {
+		t.Error("Cached found a mark never made")
+	}
 	if c.cached() != 2 {
 		t.Errorf("the cache holds %d, not its size 2", c.cached())
 	}
@@ -86,6 +92,9 @@ func TestMark(t *testing.T) {
 	}
 	if r, err := c.Read(ctx, "expression", "??"); err != nil || r.Message == nil || r.Read != nil {
 		t.Errorf("read unreadable: %+v %v", r, err)
+	}
+	if r, ok := c.CachedRead("expression", " x^2"); !ok || r.Read == nil {
+		t.Errorf("CachedRead: %+v %v", r, ok)
 	}
 	before := calls.Load()
 	if r, err := c.Read(ctx, "expression", "??"); err != nil || r.Message == nil || calls.Load() != before {

@@ -765,6 +765,39 @@ func (q *Queries) OpenAttempt(ctx context.Context, arg OpenAttemptParams) (Found
 	return i, err
 }
 
+const openTestItems = `-- name: OpenTestItems :many
+SELECT DISTINCT unnest(item_ids)::text AS item_id FROM foundation_attempts
+WHERE student_client_id = $1 AND course = $2 AND finished_at IS NULL
+  AND kind IN ('level_check', 'checkpoint', 'month_test')
+`
+
+type OpenTestItemsParams struct {
+	StudentClientID int32
+	Course          string
+}
+
+// The exercises of a student's open tests: an own-pace set never shows
+// their answers until the test is submitted.
+func (q *Queries) OpenTestItems(ctx context.Context, arg OpenTestItemsParams) ([]string, error) {
+	rows, err := q.db.Query(ctx, openTestItems, arg.StudentClientID, arg.Course)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var item_id string
+		if err := rows.Scan(&item_id); err != nil {
+			return nil, err
+		}
+		items = append(items, item_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const poolItems = `-- name: PoolItems :many
 SELECT item_id, set_id, student FROM foundation_items
 WHERE version = $1 AND lesson_id = $2 ORDER BY item_id

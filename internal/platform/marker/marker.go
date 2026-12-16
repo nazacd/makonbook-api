@@ -134,6 +134,27 @@ func (c *Client) post(ctx context.Context, path string, in, out any) error {
 	return nil
 }
 
+// Cached is the mark the cache keeps for a request, if any: callers that
+// limit how often a person may reach the marker count only what is not.
+func (c *Client) Cached(r Request) (Mark, bool) {
+	if c == nil || c.cache == nil {
+		return Mark{}, false
+	}
+	return c.cache.get(markKey(r))
+}
+
+// CachedRead is the reading the cache keeps for text of a kind, if any.
+func (c *Client) CachedRead(kind, text string) (Reading, bool) {
+	if c == nil || c.cache == nil {
+		return Reading{}, false
+	}
+	m, ok := c.cache.get(readKey(kind, text))
+	if !ok || len(m.Parts) != 1 {
+		return Reading{}, false
+	}
+	return reading(m.Parts[0]), true
+}
+
 // Mark marks an answer. The result is cached by item, form, machine check
 // and normalised parts.
 func (c *Client) Mark(ctx context.Context, r Request) (Mark, error) {
@@ -159,7 +180,7 @@ func (c *Client) Mark(ctx context.Context, r Request) (Mark, error) {
 // Read is the live preview: how the marker reads text typed into a field of
 // the kind.
 func (c *Client) Read(ctx context.Context, kind, text string) (Reading, error) {
-	key := "read\x00" + kind + "\x00" + Normalize(text)
+	key := readKey(kind, text)
 	if c != nil && c.cache != nil {
 		if m, ok := c.cache.get(key); ok && len(m.Parts) == 1 {
 			return reading(m.Parts[0]), nil
@@ -183,6 +204,8 @@ func (c *Client) Read(ctx context.Context, kind, text string) (Reading, error) {
 	}
 	return out, nil
 }
+
+func readKey(kind, text string) string { return "read\x00" + kind + "\x00" + Normalize(text) }
 
 func reading(p Part) Reading {
 	if p.Result == Unreadable {
