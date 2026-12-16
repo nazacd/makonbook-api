@@ -1543,9 +1543,13 @@ export interface paths {
         /**
          * The Foundation course as a route
          * @description The Foundation Math course (spec 41): 12 units (a university stop each) of 3 lessons, a
-         *     checkpoint per unit and a month test per month. Every lesson shows; a registered (free)
-         *     student opens the first `free_lessons` lessons only, the rest are `locked` with
-         *     `lock: enrolled_only`. Served only when the server's `FOUNDATION_V2` is on (otherwise 404).
+         *     checkpoint per unit and a month test per month. Every lesson shows, `done`, `open` or
+         *     `locked`, with the student's progress. A lesson opens when the lesson before is done, or
+         *     (a student of a Foundation group) when the group has reached it in class (`group_lesson`);
+         *     otherwise `lock: previous_lesson`. A registered (free) student opens the first
+         *     `free_lessons` lessons only, in order; the rest are `lock: enrolled_only`. Teachers open
+         *     every lesson and have no progress. Served only when the server's `FOUNDATION_V2` is on
+         *     (otherwise 404).
          */
         get: operations["myFoundation"];
         put?: never;
@@ -1616,6 +1620,328 @@ export interface paths {
         put?: never;
         post?: never;
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/me/foundation/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * The live preview of a typed answer
+         * @description How the marker reads what a student types into an answer field of the kind (LaTeX
+         *     without `\( \)`, to draw under the field), or a `message` when it can't be read. No
+         *     marking, no item. At most 200 characters, no control characters; empty text reads as
+         *     empty. Debounce it in the app: previews, "your turn" checks and own-pace checks that reach
+         *     the marker share one limit of 60 a minute per person (`429 rate_limited`, `Retry-After`);
+         *     readings from the API's cache don't count.
+         */
+        post: operations["myFoundationPreview"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/me/foundation/lessons/{lessonId}/items/{itemId}/check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Check a "your turn" exercise
+         * @description Marks a "your turn" exercise of a lesson open to the reader: any number of tries, nothing
+         *     counts; hint and solution stay with `…/reveal`. One string per answer part (the item's
+         *     `input.parts`), each 1–200 characters without control characters. A student's tries are
+         *     kept for their teachers. Marks that need the marker count against the per-person limit
+         *     of 60 a minute shared with previews and own-pace checks (`429 rate_limited`); plain
+         *     numbers marked by the API itself and cached marks don't.
+         */
+        post: operations["myFoundationTry"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/me/foundation/attempts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Start or resume a practice attempt
+         * @description The student's open attempt at a practice, or a new one. `kind` is a lesson's practice
+         *     (`warm_up`, `classwork`, `homework_core`, `homework_extra`, `level_check`,
+         *     `extra_practice`; `place` is the lesson id), `checkpoint` (`place`: the unit id) or
+         *     `month_test` (`place`: the test id). One open attempt per student, place and kind; a
+         *     finished one may be followed by a new one. A level check's retake swaps each exercise
+         *     for an unseen one of the same set and difficulty from the lesson's free pool (exercises
+         *     of its sets the course names nowhere else: no practice list, worked example, "your
+         *     turn", checkpoint or month test), when there is one. Extra practice takes up to 3
+         *     exercises of each set the latest level check had wrong (10 at most) from the same pool,
+         *     unseen first, never one of the student's open attempts. Checkpoints and month tests
+         *     open with the lesson they follow and have a time limit (3 minutes an exercise, rounded
+         *     up to 5 minutes); a submit after it is marked and flagged `late`. Students only.
+         */
+        post: operations["myFoundationStart"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/me/foundation/attempts/{attemptId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One of the student's attempts */
+        get: operations["myFoundationAttempt"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/me/foundation/attempts/{attemptId}/items/{itemId}/check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Check one exercise of an own-pace set
+         * @description Marks one exercise of a warm-up, class work, homework or extra practice. Two wrong
+         *     answers at most: `form` (equivalent, not in the asked form) and `unreadable` use no try.
+         *     The exercise is final once right or after its second wrong answer; then its answer
+         *     comes with it, unless the exercise is also in one of the student's open tests (then only
+         *     after that test is submitted). The attempt finishes when every exercise is final (XP
+         *     then). Marks that need the marker count against the per-person limit of 60 a minute
+         *     (`429 rate_limited`).
+         */
+        post: operations["myFoundationCheck"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/me/foundation/attempts/{attemptId}/items/{itemId}/self": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Say whether you got an exercise a person marks
+         * @description For an exercise with a `self` field (drawings, explanations) in an own-pace set: the
+         *     student compares with the answer (sent with the exercise from the start) and says
+         *     whether they got it. It finishes the exercise and never counts in a score.
+         */
+        post: operations["myFoundationSelfCheck"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/me/foundation/attempts/{attemptId}/answers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Save a test's answers as you go
+         * @description For a level check, checkpoint or month test: per exercise the parts typed (an empty
+         *     list clears it; blank parts are kept as blank) and the seconds spent so far (whole
+         *     seconds, 0–21600, each replacing that exercise's). Nothing is marked before submit.
+         */
+        put: operations["myFoundationSaveAnswers"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/me/foundation/attempts/{attemptId}/submit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Submit a test
+         * @description Saves the answers sent with it (optional, as `…/answers`), then marks every exercise and
+         *     finishes the test: only `right` counts; a blank exercise is `blank`; self-checked
+         *     exercises never count. `passed` against the package's pass mark. If the marker is down
+         *     the answers stay saved and the test open (`503 marker_unavailable`): submit again. A
+         *     test submitted already is returned as it is.
+         */
+        post: operations["myFoundationSubmit"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/teacher/foundation/today": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The teacher's Foundation groups with a lesson today, and their lesson
+         * @description For the teacher's Today screen ("Today: lesson 7"): each Foundation group with a lesson
+         *     day today that the teacher teaches, with its position. Teachers only.
+         */
+        get: operations["teacherFoundationToday"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/teacher/groups/{groupId}/foundation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * A Foundation group's position, progress table and due dates
+         * @description For a teacher of the group (on its schedule now or later): the group's place in the
+         *     course, every student (enrolled now) × lesson (state, level check best, core homework
+         *     final/total), checkpoints and month tests (best), and the due dates with who finished by
+         *     them.
+         */
+        get: operations["teacherFoundationGroup"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/teacher/groups/{groupId}/foundation/position": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set the group's lesson ("Today is lesson N")
+         * @description A new anchor: the group is at lesson `lesson` today; lessons held from then on move it
+         *     on. Only a teacher of the group.
+         */
+        put: operations["teacherFoundationSetPosition"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/teacher/groups/{groupId}/foundation/students/{clientId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * A student's Foundation work, read only
+         * @description A student of the group (enrolled now): every attempt with each exercise's state, the
+         *     latest 500 answers checked ("your turn", own-pace checks, self-checks, tests), and the
+         *     exercises they name with their answers. Nobody can change a student's work.
+         */
+        get: operations["teacherFoundationStudent"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/teacher/groups/{groupId}/foundation/due-dates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Set a due date for the group
+         * @description For a lesson's core homework (`homework_core`, `place`: the lesson id), a unit's
+         *     checkpoint (`checkpoint`, the unit id) or a month test (`month_test`, the test id); one
+         *     per group and thing (setting it again moves it). The group's students are notified (once
+         *     per date and time); each does it in their own attempt. `due_at` must be in the future.
+         */
+        post: operations["teacherFoundationSetDue"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/teacher/groups/{groupId}/foundation/due-dates/{dueId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Remove a due date
+         * @description The students' work stays.
+         */
+        delete: operations["teacherFoundationDeleteDue"];
         options?: never;
         head?: never;
         patch?: never;
@@ -8154,6 +8480,10 @@ export interface components {
             version: number;
             /** @description A free account's open lessons (3); null for everyone else */
             free_lessons: number | null;
+            /** @description The furthest lesson the student's Foundation group has reached in class; null without one, and for teachers */
+            group_lesson: number | null;
+            /** @description Lessons the student has done; null for teachers */
+            done_lessons: number | null;
             countries: components["schemas"]["FoundationCountry"][];
             units: components["schemas"]["FoundationUnit"][];
             tests: components["schemas"]["FoundationTest"][];
@@ -8209,14 +8539,20 @@ export interface components {
             title: string;
             minutes: number;
             /** @enum {string} */
-            state: "open" | "locked";
+            state: "open" | "locked" | "done";
             /** @enum {string|null} */
-            lock: "enrolled_only" | null;
+            lock: "enrolled_only" | "previous_lesson" | null;
+            /** @description The student's; null for teachers */
+            progress: components["schemas"]["FoundationLessonProgress"] | null;
         };
         FoundationCheck: {
             questions: number;
             /** @example 80 */
             pass_percent: number;
+            /** @description 3 minutes a question, rounded up to 5 */
+            time_limit_minutes: number;
+            /** @description The student's; null for teachers */
+            progress: components["schemas"]["FoundationCheckProgress"] | null;
         };
         FoundationTest: {
             id: string;
@@ -8255,6 +8591,14 @@ export interface components {
             reveal?: {
                 [key: string]: components["schemas"]["FoundationHelp"];
             };
+            /**
+             * @description The student's lesson state (`open` for teachers)
+             * @enum {string}
+             */
+            state: "open" | "done";
+            progress?: components["schemas"]["FoundationLessonProgress"];
+            /** @description Students only. Their attempts at the lesson's practice, oldest first */
+            attempts?: components["schemas"]["FoundationAttemptBrief"][];
         };
         FoundationLessonPlan: {
             id: string;
@@ -8388,7 +8732,7 @@ export interface components {
             right: string;
             why: string;
         };
-        /** @description An exercise as printed. `answer` and the fields after it come only with worked examples for students, and with every exercise for teachers. */
+        /** @description An exercise as printed, with its answer form and fields. `answer` and the fields after it come to students only with worked examples and, in an attempt, once the exercise is final (own pace), self-checked, or its test submitted; teachers get every exercise's. */
         FoundationItem: {
             /** @example F1-12-0251 */
             id: string;
@@ -8407,8 +8751,11 @@ export interface components {
             text_ru?: string;
             figure?: string;
             lesson?: string;
+            /** @description The step that teaches the exercise's set (a wrong level check answer links back to it) */
             step?: number;
             excluded?: string;
+            form?: components["schemas"]["FoundationForm"];
+            input?: components["schemas"]["FoundationInput"];
             answer?: string;
             answer_figure?: string;
             /** @description The right answer where the book's is wrong */
@@ -8467,6 +8814,383 @@ export interface components {
             fast: string;
             support: string;
             homework: string;
+        };
+        /**
+         * @description What an answer field takes (the curriculum's marking contract): one number, one
+         *     expression, the solutions of an equation (separated by `;`), a set of numbers, pairs, a
+         *     list of values, a line's equation, named points, a sign, yes or no; `self` takes nothing
+         *     (the student compares with the answer and says whether they got it).
+         * @enum {string}
+         */
+        FoundationInputKind: "number" | "expression" | "solutions" | "interval" | "pairs" | "values" | "line" | "points" | "sign" | "yesno" | "self";
+        /**
+         * @description What the answer must look like (`form` answers say what is asked when it doesn't)
+         * @enum {string}
+         */
+        FoundationForm: "value" | "expand" | "factor" | "reduce" | "simplify" | "solutions" | "interval" | "pairs" | "line" | "free";
+        /** @description An exercise's answer fields, one per part (1 or 2) */
+        FoundationInput: {
+            parts: {
+                kind: components["schemas"]["FoundationInputKind"];
+                /** @description Names the field when there are several */
+                label?: string;
+                /** @description The letters the keyboard offers */
+                vars?: string[];
+            }[];
+        };
+        /** @enum {string} */
+        FoundationKind: "warm_up" | "classwork" | "homework_core" | "homework_extra" | "level_check" | "extra_practice" | "checkpoint" | "month_test";
+        FoundationParts: {
+            /**
+             * @description One string per answer part
+             * @example [
+             *       "(x-3)(x+3)"
+             *     ]
+             */
+            parts: string[];
+        };
+        /** @description Either `read` (LaTeX without `\( \)`) or `message` (why it can't be read) */
+        FoundationReading: {
+            /** @example (x - 3)(x + 3) */
+            read?: string;
+            /** @example Check the brackets. */
+            message?: string;
+        };
+        FoundationMarkPart: {
+            result: components["schemas"]["FoundationResult"];
+            /** @description How the part was read (LaTeX without `\( \)`) */
+            read?: string;
+            /**
+             * @description What is asked (`form`) or why it can't be read (`unreadable`)
+             * @example Open all the brackets.
+             */
+            message?: string;
+        };
+        /**
+         * @description `right`: equivalent and in the asked form; `form`: equivalent, not in the asked form (no
+         *     try used); `wrong`: not equivalent; `unreadable`: can't be read (no try used). An
+         *     exercise is right when every part is; else unreadable if a part is; else form if a part
+         *     is; else wrong.
+         * @enum {string}
+         */
+        FoundationResult: "right" | "form" | "wrong" | "unreadable";
+        FoundationTryResult: {
+            item: string;
+            result: components["schemas"]["FoundationResult"];
+            parts: components["schemas"]["FoundationMarkPart"][];
+        };
+        FoundationAnswers: {
+            /** @description Item id → the parts typed (an empty list clears it) */
+            answers?: {
+                [key: string]: string[];
+            };
+            /** @description Item id → whole seconds spent so far (0–21600) */
+            seconds?: {
+                [key: string]: number;
+            };
+        };
+        FoundationItemState: {
+            /** @description What was typed last */
+            parts: string[];
+            /** @description Wrong answers */
+            tries: number;
+            /** @description Own pace: 2 − tries until final; an open test: 1 */
+            tries_left: number;
+            /**
+             * @description The last result; `blank` for a test's unanswered exercise; for a self-checked one, `right` or `wrong` as the student said
+             * @enum {string|null}
+             */
+            result: "right" | "form" | "wrong" | "unreadable" | "blank" | null;
+            /** @description Right, out of tries, self-checked, or the test submitted: the answer comes with it */
+            final: boolean;
+            marks: components["schemas"]["FoundationMarkPart"][];
+            seconds: number;
+        };
+        /**
+         * @description An attempt at a practice. `items` are in order, each exercise as printed (with its
+         *     `form` and `input`) and its state. The answer (`answer`, `answer_corrected`,
+         *     `answer_figure`) comes with a final exercise of an own-pace set, with a self-checked
+         *     one from the start, and with every exercise of a submitted test; its figure is then in
+         *     `figures`.
+         */
+        FoundationAttempt: {
+            /** Format: uuid */
+            id: string;
+            kind: components["schemas"]["FoundationKind"];
+            /** @description The lesson */
+            place: string;
+            /** @description The course version its exercises come from */
+            version: number;
+            /** @description Checked item by item (false: a test, submitted whole) */
+            own_pace: boolean;
+            /** @example 2 */
+            tries_per_item: number;
+            /** @description Tests: the pass mark (80) */
+            pass_percent: number | null;
+            /** Format: date-time */
+            started_at: string;
+            /** @description Checkpoints and month tests */
+            time_limit_minutes: number | null;
+            /** Format: date-time */
+            deadline_at: string | null;
+            /** Format: date-time */
+            finished_at: string | null;
+            /** @description Submitted after the time limit (marked all the same) */
+            late: boolean;
+            /**
+             * Format: date-time
+             * @description A due date the student's teacher set for it
+             */
+            due_at: string | null;
+            result: {
+                correct: number;
+                /** @description Exercises the machine marks (self-checked ones never count) */
+                total: number;
+                percent: number;
+                /** @description Tests only */
+                passed: boolean | null;
+            } | null;
+            items: {
+                item: components["schemas"]["FoundationItem"];
+                state: components["schemas"]["FoundationItemState"];
+            }[];
+            sets: {
+                [key: string]: components["schemas"]["FoundationSet"];
+            };
+            /** @description SVG text by path (show as an image) */
+            figures: {
+                [key: string]: string;
+            };
+        };
+        FoundationAttemptBrief: {
+            /** Format: uuid */
+            id: string;
+            kind: components["schemas"]["FoundationKind"];
+            place: string;
+            /** Format: date-time */
+            started_at: string;
+            /** Format: date-time */
+            finished_at: string | null;
+            /** @description Exercises final */
+            final: number;
+            items: number;
+            correct: number | null;
+            total: number | null;
+            percent: number | null;
+            passed: boolean | null;
+            late: boolean;
+        };
+        FoundationPracticeStatus: {
+            /** @enum {string} */
+            status: "new" | "in_progress" | "done";
+            /**
+             * Format: uuid
+             * @description The open attempt
+             */
+            attempt_id: string | null;
+            final: number;
+            total: number;
+            correct: number | null;
+            percent: number | null;
+        };
+        /**
+         * @description A student's standing in a lesson. The lesson is done when its level check is passed
+         *     (`best` ≥ the pass mark) and every core homework exercise is final.
+         */
+        FoundationLessonProgress: {
+            level_check: {
+                best: number | null;
+                passed: boolean;
+                tries: number;
+                /** @example 80 */
+                pass_percent: number;
+            };
+            homework_core: {
+                final: number;
+                total: number;
+            };
+            /** @description By kind (warm_up, classwork, homework_core, homework_extra, level_check, extra_practice) */
+            practice: {
+                [key: string]: components["schemas"]["FoundationPracticeStatus"];
+            };
+            /** Format: date-time */
+            homework_due_at: string | null;
+        };
+        FoundationCheckProgress: {
+            /** @description The lesson it follows is open */
+            open: boolean;
+            best: number | null;
+            passed: boolean;
+            tries: number;
+            /**
+             * Format: uuid
+             * @description An open attempt
+             */
+            attempt_id: string | null;
+            /** Format: date-time */
+            due_at: string | null;
+        };
+        FoundationGroupHead: {
+            id: number;
+            /** @example Foundation Math 1 */
+            name: string;
+        };
+        /**
+         * @description A group's place in the course: `anchor.lesson` plus the lessons held from `anchor.since`
+         *     to yesterday (`held`: lesson days with attendance taken in the app or in HolliHop; for a
+         *     group that never takes attendance, its scheduled lesson days), at most the last lesson.
+         */
+        FoundationPosition: {
+            /** @example 7 */
+            lesson: number;
+            lesson_id: string;
+            title: string;
+            anchor: {
+                lesson: number;
+                /** Format: date */
+                since: string;
+                /** @enum {string} */
+                set_by: "schedule" | "teacher";
+                teacher_id: number | null;
+                /** Format: date-time */
+                updated_at: string;
+            };
+            held: number;
+            /** @enum {string} */
+            counted: "attendance" | "schedule";
+            lesson_today: boolean;
+        };
+        FoundationCheckCell: {
+            best: number | null;
+            passed: boolean;
+            tries: number;
+        };
+        FoundationGroup: {
+            group: components["schemas"]["FoundationGroupHead"];
+            version: number;
+            position: components["schemas"]["FoundationPosition"];
+            lessons: {
+                id: string;
+                number: number;
+                title: string;
+                unit: string;
+                level_check_pass_percent: number;
+                /** @description Core homework exercises */
+                homework_core: number;
+            }[];
+            units: {
+                id: string;
+                number: number;
+                title: string;
+                lessons: string[];
+                /** @description The checkpoint's */
+                pass_percent: number;
+            }[];
+            tests: {
+                id: string;
+                month: number;
+                after_lesson: string;
+                pass_percent: number;
+            }[];
+            students: {
+                client_id: number;
+                first_name: string;
+                last_name: string;
+                done_lessons: number;
+                /** @description In the order of `lessons` */
+                lessons: {
+                    /** @enum {string} */
+                    state: "open" | "locked" | "done";
+                    /** @enum {string|null} */
+                    lock: "previous_lesson" | null;
+                    level_check_best: number | null;
+                    level_check_passed: boolean;
+                    level_check_tries: number;
+                    homework_core: {
+                        final: number;
+                        total: number;
+                    };
+                }[];
+                /** @description By unit id */
+                checkpoints: {
+                    [key: string]: components["schemas"]["FoundationCheckCell"];
+                };
+                /** @description By test id */
+                tests: {
+                    [key: string]: components["schemas"]["FoundationCheckCell"];
+                };
+            }[];
+            due_dates: components["schemas"]["FoundationDueDate"][];
+        };
+        FoundationDueDate: {
+            /** Format: uuid */
+            id: string;
+            /** @enum {string} */
+            kind: "homework_core" | "checkpoint" | "month_test";
+            place: string;
+            /** @example Lesson 1 homework: Adding */
+            title: string;
+            /** Format: date-time */
+            due_at: string;
+            teacher_id: number;
+            /** @description Students who finished it */
+            done: number;
+            /** @description Of them */
+            on_time: number;
+            students: {
+                client_id: number;
+                /**
+                 * Format: date-time
+                 * @description Their first finished attempt
+                 */
+                finished_at: string | null;
+                on_time: boolean;
+            }[];
+        };
+        FoundationStudentWork: {
+            student: {
+                client_id: number;
+                first_name: string;
+                last_name: string;
+            };
+            /** @description Oldest first */
+            attempts: (components["schemas"]["FoundationAttemptBrief"] & {
+                version: number;
+                /** Format: date-time */
+                deadline_at: string | null;
+                item_ids: string[];
+                states: {
+                    [key: string]: components["schemas"]["FoundationItemState"];
+                };
+            })[];
+            /** @description The latest 500, newest first */
+            answers: {
+                id: number;
+                /** Format: uuid */
+                attempt_id: string | null;
+                lesson_id: string | null;
+                item_id: string;
+                /** @description `try` (your turn), `self`, or the attempt's kind */
+                kind: string;
+                parts: string[];
+                /** @enum {string} */
+                result: "right" | "form" | "wrong" | "unreadable" | "blank";
+                marks: components["schemas"]["FoundationMarkPart"][];
+                /** @description Marked by the API itself (a plain number) */
+                fast: boolean;
+                /** Format: date-time */
+                at: string;
+            }[];
+            /** @description Every exercise named, with its answer and note */
+            items: {
+                [key: string]: components["schemas"]["FoundationItem"];
+            };
+            sets: {
+                [key: string]: components["schemas"]["FoundationSet"];
+            };
+            figures: {
+                [key: string]: string;
+            };
         };
         RoadmapLessonDetail: {
             lesson: {
@@ -10377,7 +11101,7 @@ export interface components {
                  * @description Stable machine-readable code.
                  * @enum {string}
                  */
-                code: "not_found" | "internal" | "unavailable" | "bad_request" | "unauthorized" | "forbidden" | "rate_limited" | "invalid_credentials" | "account_locked" | "password_change_required" | "wrong_password" | "weak_password" | "invalid_username" | "username_taken" | "attendance_disabled" | "too_early" | "lesson_over" | "session_closed" | "invalid_code" | "code_expired" | "not_in_roster" | "device_already_used" | "marked_absent" | "edit_window_closed" | "not_admin" | "set_by_admin" | "role_protected" | "own_access" | "fired" | "version_conflict" | "invalid_question" | "invalid_attempt" | "attempt_id_taken" | "invalid_reviews" | "invalid_parent_code" | "invalid_report" | "test_not_found" | "invalid_parked" | "report_id_taken" | "invalid_goals" | "sms_unavailable" | "invalid_phone" | "too_many_tries" | "invalid_ticket" | "invalid_profile" | "no_account" | "google_taken" | "invalid_email" | "email_taken" | "email_unavailable" | "telegram_unavailable" | "telegram_no_phone" | "phone_already_set" | "phone_required" | "photo_too_large" | "invalid_photo" | "google_unavailable" | "apple_unavailable" | "school_account" | "enrolled_only" | "invalid_onboarding" | "not_needed" | "lesson_locked" | "no_questions" | "finished" | "invalid_answers" | "invalid_assessment" | "invalid_assignment" | "assignment_closed" | "not_open" | "not_an_assessment" | "has_work" | "invalid_page" | "invalid_games" | "invalid_deck" | "too_many_decks" | "deck_too_small" | "own_deck" | "invalid_practice" | "practice_open" | "already_checked" | "not_mergeable" | "competition_locked" | "invalid_competition" | "time_up" | "already_attempted" | "not_live" | "not_checkable" | "in_match" | "invalid_arena" | "not_your_match" | "match_over" | "question_closed" | "already_answered" | "invalid_choice" | "match_not_over" | "blocked" | "not_friends" | "not_accepting" | "no_room" | "slow_down" | "yourself" | "no_cup" | "cup_full" | "cup_started" | "wrong_password" | "not_cup_creator" | "too_few_players" | "too_many_cups" | "muted" | "name_not_allowed" | "tutor_off" | "tutor_limit" | "tutor_busy" | "tutor_unavailable" | "not_remixable" | "remix_failed" | "remix_limit" | "invalid_tutor" | "invalid_push_token" | "invalid_push";
+                code: "not_found" | "internal" | "unavailable" | "bad_request" | "unauthorized" | "forbidden" | "rate_limited" | "invalid_credentials" | "account_locked" | "password_change_required" | "wrong_password" | "weak_password" | "invalid_username" | "username_taken" | "attendance_disabled" | "too_early" | "lesson_over" | "session_closed" | "invalid_code" | "code_expired" | "not_in_roster" | "device_already_used" | "marked_absent" | "edit_window_closed" | "not_admin" | "set_by_admin" | "role_protected" | "own_access" | "fired" | "version_conflict" | "invalid_question" | "invalid_attempt" | "attempt_id_taken" | "invalid_reviews" | "invalid_parent_code" | "invalid_report" | "test_not_found" | "invalid_parked" | "report_id_taken" | "invalid_goals" | "sms_unavailable" | "invalid_phone" | "too_many_tries" | "invalid_ticket" | "invalid_profile" | "no_account" | "google_taken" | "invalid_email" | "email_taken" | "email_unavailable" | "telegram_unavailable" | "telegram_no_phone" | "phone_already_set" | "phone_required" | "photo_too_large" | "invalid_photo" | "google_unavailable" | "apple_unavailable" | "school_account" | "enrolled_only" | "invalid_onboarding" | "not_needed" | "lesson_locked" | "no_questions" | "finished" | "invalid_answers" | "invalid_assessment" | "invalid_assignment" | "assignment_closed" | "not_open" | "not_an_assessment" | "has_work" | "invalid_page" | "invalid_games" | "invalid_deck" | "too_many_decks" | "deck_too_small" | "own_deck" | "invalid_practice" | "practice_open" | "already_checked" | "not_mergeable" | "competition_locked" | "invalid_competition" | "time_up" | "already_attempted" | "not_live" | "not_checkable" | "in_match" | "invalid_arena" | "not_your_match" | "match_over" | "question_closed" | "already_answered" | "invalid_choice" | "match_not_over" | "blocked" | "not_friends" | "not_accepting" | "no_room" | "slow_down" | "yourself" | "no_cup" | "cup_full" | "cup_started" | "wrong_password" | "not_cup_creator" | "too_few_players" | "too_many_cups" | "muted" | "name_not_allowed" | "tutor_off" | "tutor_limit" | "tutor_busy" | "tutor_unavailable" | "not_remixable" | "remix_failed" | "remix_limit" | "invalid_tutor" | "invalid_push_token" | "invalid_push" | "no_course" | "marker_unavailable" | "not_markable" | "no_items" | "no_extra_practice" | "attempt_finished" | "not_own_pace" | "not_a_test" | "item_final" | "self_item" | "not_self_item" | "invalid_answer" | "students_only" | "not_foundation_group";
                 /** @description Human-readable explanation; may change. */
                 message: string;
                 /** @description For a rejected form (`invalid_question`): what is wrong, per field (e.g. `stem`, `choices.B`). */
@@ -14960,7 +15684,7 @@ export interface operations {
                 };
             };
             401: components["responses"]["Error"];
-            /** @description `enrolled_only`: past what a free account opens; `phone_required` */
+            /** @description `enrolled_only`: past what a free account opens; `lesson_locked`: the lesson before is not done and the student's group has not reached it; `phone_required` */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -15002,7 +15726,7 @@ export interface operations {
                 };
             };
             401: components["responses"]["Error"];
-            /** @description `enrolled_only`; `phone_required` */
+            /** @description `enrolled_only`; `lesson_locked`; `phone_required` */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -15054,6 +15778,866 @@ export interface operations {
             };
             /** @description No such lesson; `no_course` */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    myFoundationPreview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    kind: components["schemas"]["FoundationInputKind"];
+                    /** @example (x+3)(x-3) */
+                    text: string;
+                };
+            };
+        };
+        responses: {
+            /** @description The reading, or why it can't be read */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FoundationReading"];
+                };
+            };
+            401: components["responses"]["Error"];
+            /** @description `phone_required` */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description `invalid_answer`: an unknown kind (or `self`), text too long or with control characters (`fields`) */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            429: components["responses"]["Error"];
+            /** @description `marker_unavailable` */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    myFoundationTry: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                lessonId: string;
+                itemId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FoundationParts"];
+            };
+        };
+        responses: {
+            /** @description The mark */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FoundationTryResult"];
+                };
+            };
+            401: components["responses"]["Error"];
+            /** @description `enrolled_only`, `lesson_locked`, `phone_required` */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not a "your turn" exercise of the lesson; `no_course` */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description `not_markable` (the course was imported before marking), `self_item` */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description `invalid_answer`: the wrong number of parts, an empty or too long part, control characters (`fields`: `parts`, `parts.0`) */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description `rate_limited`: too many marks by the marker this minute */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description `marker_unavailable`: try again later */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    myFoundationStart: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    kind: components["schemas"]["FoundationKind"];
+                    /** @example l-1 */
+                    place: string;
+                };
+            };
+        };
+        responses: {
+            /** @description The attempt */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FoundationAttempt"];
+                };
+            };
+            401: components["responses"]["Error"];
+            /** @description `enrolled_only`, `lesson_locked` (the lesson, or the lesson a checkpoint or test follows), `students_only`, `phone_required` */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description No such lesson, unit or test; `no_course` */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description `not_markable`, `no_items` (the lesson has no exercises of this kind), `no_extra_practice` (no level check with wrong answers yet, or no exercises left) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description `invalid_answer`: an unknown kind (`fields.kind`) */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    myFoundationAttempt: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                attemptId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The attempt */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FoundationAttempt"];
+                };
+            };
+            401: components["responses"]["Error"];
+            /** @description `students_only`, `phone_required` */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description No such attempt of the student's */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    myFoundationCheck: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                attemptId: string;
+                itemId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FoundationParts"];
+            };
+        };
+        responses: {
+            /** @description The attempt after the check */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FoundationAttempt"];
+                };
+            };
+            401: components["responses"]["Error"];
+            /** @description `students_only`, `phone_required` */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description No such attempt of the student's, or the exercise is not in it */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description `attempt_finished`, `not_own_pace` (a test), `item_final`, `self_item` (use `…/self`) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description `invalid_answer` (`fields`: `parts`, `parts.0`) */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description `rate_limited`: nothing is used up; try again in a minute */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description `marker_unavailable`: nothing is used up; try again */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    myFoundationSelfCheck: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                attemptId: string;
+                itemId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    right: boolean;
+                };
+            };
+        };
+        responses: {
+            /** @description The attempt after it */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FoundationAttempt"];
+                };
+            };
+            401: components["responses"]["Error"];
+            /** @description `students_only`, `phone_required` */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description No such attempt of the student's, or the exercise is not in it */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description `attempt_finished`, `not_own_pace`, `item_final`, `not_self_item` */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description `invalid_answer`: `right` missing */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    myFoundationSaveAnswers: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                attemptId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FoundationAnswers"];
+            };
+        };
+        responses: {
+            /** @description The attempt */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FoundationAttempt"];
+                };
+            };
+            401: components["responses"]["Error"];
+            /** @description `students_only`, `phone_required` */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description No such attempt of the student's */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description `attempt_finished`, `not_a_test` */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description `invalid_answer` (`fields`: `answers.<item>`, `answers.<item>.0`, `seconds.<item>`) */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    myFoundationSubmit: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                attemptId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["FoundationAnswers"];
+            };
+        };
+        responses: {
+            /** @description The marked test, with every answer */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FoundationAttempt"];
+                };
+            };
+            401: components["responses"]["Error"];
+            /** @description `students_only`, `phone_required` */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description No such attempt of the student's */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description `not_a_test` */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description `invalid_answer` */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description `marker_unavailable`: the answers are kept */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    teacherFoundationToday: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Today's Foundation groups */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** Format: date */
+                        date: string;
+                        groups: {
+                            group: components["schemas"]["FoundationGroupHead"];
+                            position: components["schemas"]["FoundationPosition"];
+                        }[];
+                    };
+                };
+            };
+            401: components["responses"]["Error"];
+            /** @description `forbidden`: not a teacher */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description `no_course` */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    teacherFoundationGroup: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                groupId: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The group */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FoundationGroup"];
+                };
+            };
+            401: components["responses"]["Error"];
+            /** @description `forbidden`: not a teacher of the group */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description No such group; `no_course` */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description `not_foundation_group`: the group studies another course */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    teacherFoundationSetPosition: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                groupId: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @example 7 */
+                    lesson: number;
+                };
+            };
+        };
+        responses: {
+            /** @description The position */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FoundationPosition"];
+                };
+            };
+            401: components["responses"]["Error"];
+            /** @description `forbidden` */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description No such group; `no_course` */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description `not_foundation_group` */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description `invalid_answer`: not a lesson number of the course (`fields.lesson`) */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    teacherFoundationStudent: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                groupId: number;
+                clientId: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The student's work */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FoundationStudentWork"];
+                };
+            };
+            401: components["responses"]["Error"];
+            /** @description `forbidden` */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description No such group, or the student is not in it; `no_course` */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description `not_foundation_group` */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    teacherFoundationSetDue: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                groupId: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @enum {string} */
+                    kind: "homework_core" | "checkpoint" | "month_test";
+                    /** @example l-1 */
+                    place: string;
+                    /** Format: date-time */
+                    due_at: string;
+                };
+            };
+        };
+        responses: {
+            /** @description The due date */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FoundationDueDate"];
+                };
+            };
+            401: components["responses"]["Error"];
+            /** @description `forbidden` */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description No such group; `no_course` */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description `not_foundation_group` */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description `invalid_answer` (`fields`: `kind`, `place`, `due_at`) */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    teacherFoundationDeleteDue: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                groupId: number;
+                dueId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Removed */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Error"];
+            /** @description `forbidden` */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description No such due date of the group */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description `not_foundation_group` */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

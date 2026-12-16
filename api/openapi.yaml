@@ -43,7 +43,11 @@ info:
     of blocks with their exercises and figures (`/v1/me/foundation*`,
     `/v1/teacher/foundation/*`), served while the server's `FOUNDATION_V2` is
     on. It is SAT MAKON's own material, loaded from a private package; nothing
-    of it is in this repository.
+    of it is in this repository. Students practise with typed maths answers,
+    marked on the server (`/v1/me/foundation/attempts*`, `…/preview`, "your
+    turn" checks); lessons open in order or as the student's group reaches
+    them; teachers see their groups' place and progress and set due dates
+    (`/v1/teacher/groups/{id}/foundation*`, `/v1/teacher/foundation/today`).
 
     Assignments (spec 23): teachers give their groups homework, level checks
     and exams with deadlines (`/v1/teacher/assignments*`); students see and
@@ -2356,9 +2360,13 @@ paths:
       summary: The Foundation course as a route
       description: |
         The Foundation Math course (spec 41): 12 units (a university stop each) of 3 lessons, a
-        checkpoint per unit and a month test per month. Every lesson shows; a registered (free)
-        student opens the first `free_lessons` lessons only, the rest are `locked` with
-        `lock: enrolled_only`. Served only when the server's `FOUNDATION_V2` is on (otherwise 404).
+        checkpoint per unit and a month test per month. Every lesson shows, `done`, `open` or
+        `locked`, with the student's progress. A lesson opens when the lesson before is done, or
+        (a student of a Foundation group) when the group has reached it in class (`group_lesson`);
+        otherwise `lock: previous_lesson`. A registered (free) student opens the first
+        `free_lessons` lessons only, in order; the rest are `lock: enrolled_only`. Teachers open
+        every lesson and have no progress. Served only when the server's `FOUNDATION_V2` is on
+        (otherwise 404).
       operationId: myFoundation
       tags: [foundation]
       security: [{ bearer: [] }]
@@ -2393,7 +2401,7 @@ paths:
           content: { application/json: { schema: { $ref: "#/components/schemas/FoundationLessonDetail" } } }
         "401": { $ref: "#/components/responses/Error" }
         "403":
-          description: "`enrolled_only`: past what a free account opens; `phone_required`"
+          description: "`enrolled_only`: past what a free account opens; `lesson_locked`: the lesson before is not done and the student's group has not reached it; `phone_required`"
           content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
         "404":
           description: "No such lesson; `no_course`"
@@ -2415,7 +2423,7 @@ paths:
           content: { application/json: { schema: { $ref: "#/components/schemas/FoundationReveal" } } }
         "401": { $ref: "#/components/responses/Error" }
         "403":
-          description: "`enrolled_only`; `phone_required`"
+          description: "`enrolled_only`; `lesson_locked`; `phone_required`"
           content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
         "404":
           description: Not a "your turn" exercise of this lesson
@@ -2443,6 +2451,501 @@ paths:
           content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
         "404":
           description: "No such lesson; `no_course`"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+
+  /v1/me/foundation/preview:
+    post:
+      summary: The live preview of a typed answer
+      description: |
+        How the marker reads what a student types into an answer field of the kind (LaTeX
+        without `\( \)`, to draw under the field), or a `message` when it can't be read. No
+        marking, no item. At most 200 characters, no control characters; empty text reads as
+        empty. Debounce it in the app: previews, "your turn" checks and own-pace checks that reach
+        the marker share one limit of 60 a minute per person (`429 rate_limited`, `Retry-After`);
+        readings from the API's cache don't count.
+      operationId: myFoundationPreview
+      tags: [foundation]
+      security: [{ bearer: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [kind, text]
+              properties:
+                kind: { $ref: "#/components/schemas/FoundationInputKind" }
+                text: { type: string, maxLength: 200, examples: ["(x+3)(x-3)"] }
+      responses:
+        "200":
+          description: The reading, or why it can't be read
+          content: { application/json: { schema: { $ref: "#/components/schemas/FoundationReading" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403":
+          description: "`phone_required`"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "422":
+          description: "`invalid_answer`: an unknown kind (or `self`), text too long or with control characters (`fields`)"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "429": { $ref: "#/components/responses/Error" }
+        "503":
+          description: "`marker_unavailable`"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+
+  /v1/me/foundation/lessons/{lessonId}/items/{itemId}/check:
+    post:
+      summary: Check a "your turn" exercise
+      description: |
+        Marks a "your turn" exercise of a lesson open to the reader: any number of tries, nothing
+        counts; hint and solution stay with `…/reveal`. One string per answer part (the item's
+        `input.parts`), each 1–200 characters without control characters. A student's tries are
+        kept for their teachers. Marks that need the marker count against the per-person limit
+        of 60 a minute shared with previews and own-pace checks (`429 rate_limited`); plain
+        numbers marked by the API itself and cached marks don't.
+      operationId: myFoundationTry
+      tags: [foundation]
+      security: [{ bearer: [] }]
+      parameters:
+        - { name: lessonId, in: path, required: true, schema: { type: string } }
+        - { name: itemId, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/FoundationParts" } } }
+      responses:
+        "200":
+          description: The mark
+          content: { application/json: { schema: { $ref: "#/components/schemas/FoundationTryResult" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403":
+          description: "`enrolled_only`, `lesson_locked`, `phone_required`"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "404":
+          description: Not a "your turn" exercise of the lesson; `no_course`
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "409":
+          description: "`not_markable` (the course was imported before marking), `self_item`"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "422":
+          description: "`invalid_answer`: the wrong number of parts, an empty or too long part, control characters (`fields`: `parts`, `parts.0`)"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "429":
+          description: "`rate_limited`: too many marks by the marker this minute"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "503":
+          description: "`marker_unavailable`: try again later"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+
+  /v1/me/foundation/attempts:
+    post:
+      summary: Start or resume a practice attempt
+      description: |
+        The student's open attempt at a practice, or a new one. `kind` is a lesson's practice
+        (`warm_up`, `classwork`, `homework_core`, `homework_extra`, `level_check`,
+        `extra_practice`; `place` is the lesson id), `checkpoint` (`place`: the unit id) or
+        `month_test` (`place`: the test id). One open attempt per student, place and kind; a
+        finished one may be followed by a new one. A level check's retake swaps each exercise
+        for an unseen one of the same set and difficulty from the lesson's free pool (exercises
+        of its sets the course names nowhere else: no practice list, worked example, "your
+        turn", checkpoint or month test), when there is one. Extra practice takes up to 3
+        exercises of each set the latest level check had wrong (10 at most) from the same pool,
+        unseen first, never one of the student's open attempts. Checkpoints and month tests
+        open with the lesson they follow and have a time limit (3 minutes an exercise, rounded
+        up to 5 minutes); a submit after it is marked and flagged `late`. Students only.
+      operationId: myFoundationStart
+      tags: [foundation]
+      security: [{ bearer: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [kind, place]
+              properties:
+                kind: { $ref: "#/components/schemas/FoundationKind" }
+                place: { type: string, examples: [l-1] }
+      responses:
+        "200":
+          description: The attempt
+          content: { application/json: { schema: { $ref: "#/components/schemas/FoundationAttempt" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403":
+          description: "`enrolled_only`, `lesson_locked` (the lesson, or the lesson a checkpoint or test follows), `students_only`, `phone_required`"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "404":
+          description: No such lesson, unit or test; `no_course`
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "409":
+          description: "`not_markable`, `no_items` (the lesson has no exercises of this kind), `no_extra_practice` (no level check with wrong answers yet, or no exercises left)"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "422":
+          description: "`invalid_answer`: an unknown kind (`fields.kind`)"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+
+  /v1/me/foundation/attempts/{attemptId}:
+    get:
+      summary: One of the student's attempts
+      operationId: myFoundationAttempt
+      tags: [foundation]
+      security: [{ bearer: [] }]
+      parameters:
+        - { name: attemptId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200":
+          description: The attempt
+          content: { application/json: { schema: { $ref: "#/components/schemas/FoundationAttempt" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403":
+          description: "`students_only`, `phone_required`"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "404":
+          description: No such attempt of the student's
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+
+  /v1/me/foundation/attempts/{attemptId}/items/{itemId}/check:
+    post:
+      summary: Check one exercise of an own-pace set
+      description: |
+        Marks one exercise of a warm-up, class work, homework or extra practice. Two wrong
+        answers at most: `form` (equivalent, not in the asked form) and `unreadable` use no try.
+        The exercise is final once right or after its second wrong answer; then its answer
+        comes with it, unless the exercise is also in one of the student's open tests (then only
+        after that test is submitted). The attempt finishes when every exercise is final (XP
+        then). Marks that need the marker count against the per-person limit of 60 a minute
+        (`429 rate_limited`).
+      operationId: myFoundationCheck
+      tags: [foundation]
+      security: [{ bearer: [] }]
+      parameters:
+        - { name: attemptId, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: itemId, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/FoundationParts" } } }
+      responses:
+        "200":
+          description: The attempt after the check
+          content: { application/json: { schema: { $ref: "#/components/schemas/FoundationAttempt" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403":
+          description: "`students_only`, `phone_required`"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "404":
+          description: No such attempt of the student's, or the exercise is not in it
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "409":
+          description: "`attempt_finished`, `not_own_pace` (a test), `item_final`, `self_item` (use `…/self`)"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "422":
+          description: "`invalid_answer` (`fields`: `parts`, `parts.0`)"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "429":
+          description: "`rate_limited`: nothing is used up; try again in a minute"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "503":
+          description: "`marker_unavailable`: nothing is used up; try again"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+
+  /v1/me/foundation/attempts/{attemptId}/items/{itemId}/self:
+    post:
+      summary: Say whether you got an exercise a person marks
+      description: |
+        For an exercise with a `self` field (drawings, explanations) in an own-pace set: the
+        student compares with the answer (sent with the exercise from the start) and says
+        whether they got it. It finishes the exercise and never counts in a score.
+      operationId: myFoundationSelfCheck
+      tags: [foundation]
+      security: [{ bearer: [] }]
+      parameters:
+        - { name: attemptId, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: itemId, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [right]
+              properties: { right: { type: boolean } }
+      responses:
+        "200":
+          description: The attempt after it
+          content: { application/json: { schema: { $ref: "#/components/schemas/FoundationAttempt" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403":
+          description: "`students_only`, `phone_required`"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "404":
+          description: No such attempt of the student's, or the exercise is not in it
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "409":
+          description: "`attempt_finished`, `not_own_pace`, `item_final`, `not_self_item`"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "422":
+          description: "`invalid_answer`: `right` missing"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+
+  /v1/me/foundation/attempts/{attemptId}/answers:
+    put:
+      summary: Save a test's answers as you go
+      description: |
+        For a level check, checkpoint or month test: per exercise the parts typed (an empty
+        list clears it; blank parts are kept as blank) and the seconds spent so far (whole
+        seconds, 0–21600, each replacing that exercise's). Nothing is marked before submit.
+      operationId: myFoundationSaveAnswers
+      tags: [foundation]
+      security: [{ bearer: [] }]
+      parameters:
+        - { name: attemptId, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/FoundationAnswers" } } }
+      responses:
+        "200":
+          description: The attempt
+          content: { application/json: { schema: { $ref: "#/components/schemas/FoundationAttempt" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403":
+          description: "`students_only`, `phone_required`"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "404":
+          description: No such attempt of the student's
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "409":
+          description: "`attempt_finished`, `not_a_test`"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "422":
+          description: "`invalid_answer` (`fields`: `answers.<item>`, `answers.<item>.0`, `seconds.<item>`)"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+
+  /v1/me/foundation/attempts/{attemptId}/submit:
+    post:
+      summary: Submit a test
+      description: |
+        Saves the answers sent with it (optional, as `…/answers`), then marks every exercise and
+        finishes the test: only `right` counts; a blank exercise is `blank`; self-checked
+        exercises never count. `passed` against the package's pass mark. If the marker is down
+        the answers stay saved and the test open (`503 marker_unavailable`): submit again. A
+        test submitted already is returned as it is.
+      operationId: myFoundationSubmit
+      tags: [foundation]
+      security: [{ bearer: [] }]
+      parameters:
+        - { name: attemptId, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        content: { application/json: { schema: { $ref: "#/components/schemas/FoundationAnswers" } } }
+      responses:
+        "200":
+          description: The marked test, with every answer
+          content: { application/json: { schema: { $ref: "#/components/schemas/FoundationAttempt" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403":
+          description: "`students_only`, `phone_required`"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "404":
+          description: No such attempt of the student's
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "409":
+          description: "`not_a_test`"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "422":
+          description: "`invalid_answer`"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "503":
+          description: "`marker_unavailable`: the answers are kept"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+
+  /v1/teacher/foundation/today:
+    get:
+      summary: The teacher's Foundation groups with a lesson today, and their lesson
+      description: |
+        For the teacher's Today screen ("Today: lesson 7"): each Foundation group with a lesson
+        day today that the teacher teaches, with its position. Teachers only.
+      operationId: teacherFoundationToday
+      tags: [foundation]
+      security: [{ bearer: [] }]
+      responses:
+        "200":
+          description: Today's Foundation groups
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [date, groups]
+                properties:
+                  date: { type: string, format: date }
+                  groups:
+                    type: array
+                    items:
+                      type: object
+                      required: [group, position]
+                      properties:
+                        group: { $ref: "#/components/schemas/FoundationGroupHead" }
+                        position: { $ref: "#/components/schemas/FoundationPosition" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403":
+          description: "`forbidden`: not a teacher"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "404":
+          description: "`no_course`"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+
+  /v1/teacher/groups/{groupId}/foundation:
+    get:
+      summary: A Foundation group's position, progress table and due dates
+      description: |
+        For a teacher of the group (on its schedule now or later): the group's place in the
+        course, every student (enrolled now) × lesson (state, level check best, core homework
+        final/total), checkpoints and month tests (best), and the due dates with who finished by
+        them.
+      operationId: teacherFoundationGroup
+      tags: [foundation]
+      security: [{ bearer: [] }]
+      parameters:
+        - { name: groupId, in: path, required: true, schema: { type: integer } }
+      responses:
+        "200":
+          description: The group
+          content: { application/json: { schema: { $ref: "#/components/schemas/FoundationGroup" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403":
+          description: "`forbidden`: not a teacher of the group"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "404":
+          description: No such group; `no_course`
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "409":
+          description: "`not_foundation_group`: the group studies another course"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+
+  /v1/teacher/groups/{groupId}/foundation/position:
+    put:
+      summary: Set the group's lesson ("Today is lesson N")
+      description: |
+        A new anchor: the group is at lesson `lesson` today; lessons held from then on move it
+        on. Only a teacher of the group.
+      operationId: teacherFoundationSetPosition
+      tags: [foundation]
+      security: [{ bearer: [] }]
+      parameters:
+        - { name: groupId, in: path, required: true, schema: { type: integer } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [lesson]
+              properties: { lesson: { type: integer, minimum: 1, examples: [7] } }
+      responses:
+        "200":
+          description: The position
+          content: { application/json: { schema: { $ref: "#/components/schemas/FoundationPosition" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403":
+          description: "`forbidden`"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "404":
+          description: No such group; `no_course`
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "409":
+          description: "`not_foundation_group`"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "422":
+          description: "`invalid_answer`: not a lesson number of the course (`fields.lesson`)"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+
+  /v1/teacher/groups/{groupId}/foundation/students/{clientId}:
+    get:
+      summary: A student's Foundation work, read only
+      description: |
+        A student of the group (enrolled now): every attempt with each exercise's state, the
+        latest 500 answers checked ("your turn", own-pace checks, self-checks, tests), and the
+        exercises they name with their answers. Nobody can change a student's work.
+      operationId: teacherFoundationStudent
+      tags: [foundation]
+      security: [{ bearer: [] }]
+      parameters:
+        - { name: groupId, in: path, required: true, schema: { type: integer } }
+        - { name: clientId, in: path, required: true, schema: { type: integer } }
+      responses:
+        "200":
+          description: The student's work
+          content: { application/json: { schema: { $ref: "#/components/schemas/FoundationStudentWork" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403":
+          description: "`forbidden`"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "404":
+          description: No such group, or the student is not in it; `no_course`
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "409":
+          description: "`not_foundation_group`"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+
+  /v1/teacher/groups/{groupId}/foundation/due-dates:
+    post:
+      summary: Set a due date for the group
+      description: |
+        For a lesson's core homework (`homework_core`, `place`: the lesson id), a unit's
+        checkpoint (`checkpoint`, the unit id) or a month test (`month_test`, the test id); one
+        per group and thing (setting it again moves it). The group's students are notified (once
+        per date and time); each does it in their own attempt. `due_at` must be in the future.
+      operationId: teacherFoundationSetDue
+      tags: [foundation]
+      security: [{ bearer: [] }]
+      parameters:
+        - { name: groupId, in: path, required: true, schema: { type: integer } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [kind, place, due_at]
+              properties:
+                kind: { type: string, enum: [homework_core, checkpoint, month_test] }
+                place: { type: string, examples: [l-1] }
+                due_at: { type: string, format: date-time }
+      responses:
+        "200":
+          description: The due date
+          content: { application/json: { schema: { $ref: "#/components/schemas/FoundationDueDate" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403":
+          description: "`forbidden`"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "404":
+          description: No such group; `no_course`
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "409":
+          description: "`not_foundation_group`"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "422":
+          description: "`invalid_answer` (`fields`: `kind`, `place`, `due_at`)"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+
+  /v1/teacher/groups/{groupId}/foundation/due-dates/{dueId}:
+    delete:
+      summary: Remove a due date
+      description: The students' work stays.
+      operationId: teacherFoundationDeleteDue
+      tags: [foundation]
+      security: [{ bearer: [] }]
+      parameters:
+        - { name: groupId, in: path, required: true, schema: { type: integer } }
+        - { name: dueId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "204": { description: Removed }
+        "401": { $ref: "#/components/responses/Error" }
+        "403":
+          description: "`forbidden`"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "404":
+          description: No such due date of the group
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "409":
+          description: "`not_foundation_group`"
           content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
 
   /v1/me/practice/topics:
@@ -10502,11 +11005,13 @@ components:
     FoundationMap:
       type: object
       description: The Foundation course as a route (spec 41).
-      required: [course, version, free_lessons, countries, units, tests, macros]
+      required: [course, version, free_lessons, group_lesson, done_lessons, countries, units, tests, macros]
       properties:
         course: { $ref: "#/components/schemas/FoundationCourse" }
         version: { type: integer, description: The imported version that is live }
         free_lessons: { type: [integer, "null"], description: "A free account's open lessons (3); null for everyone else" }
+        group_lesson: { type: [integer, "null"], description: "The furthest lesson the student's Foundation group has reached in class; null without one, and for teachers" }
+        done_lessons: { type: [integer, "null"], description: Lessons the student has done; null for teachers }
         countries: { type: array, items: { $ref: "#/components/schemas/FoundationCountry" } }
         units: { type: array, items: { $ref: "#/components/schemas/FoundationUnit" } }
         tests: { type: array, items: { $ref: "#/components/schemas/FoundationTest" } }
@@ -10560,20 +11065,27 @@ components:
         country: { type: string }
     FoundationLessonEntry:
       type: object
-      required: [id, number, title, minutes, state, lock]
+      required: [id, number, title, minutes, state, lock, progress]
       properties:
         id: { type: string }
         number: { type: integer }
         title: { type: string }
         minutes: { type: integer }
-        state: { type: string, enum: [open, locked] }
-        lock: { type: [string, "null"], enum: [enrolled_only, null] }
+        state: { type: string, enum: [open, locked, done] }
+        lock: { type: [string, "null"], enum: [enrolled_only, previous_lesson, null] }
+        progress:
+          description: The student's; null for teachers
+          oneOf: [{ $ref: "#/components/schemas/FoundationLessonProgress" }, { type: "null" }]
     FoundationCheck:
       type: object
-      required: [questions, pass_percent]
+      required: [questions, pass_percent, time_limit_minutes, progress]
       properties:
         questions: { type: integer }
         pass_percent: { type: integer, examples: [80] }
+        time_limit_minutes: { type: integer, description: "3 minutes a question, rounded up to 5" }
+        progress:
+          description: The student's; null for teachers
+          oneOf: [{ $ref: "#/components/schemas/FoundationCheckProgress" }, { type: "null" }]
     FoundationTest:
       type: object
       required: [id, month, after_lesson, questions, pass_percent]
@@ -10585,7 +11097,7 @@ components:
         pass_percent: { type: integer }
     FoundationLessonDetail:
       type: object
-      required: [version, lesson, unit, previous, next, content, items, sets, figures, macros]
+      required: [version, lesson, unit, previous, next, content, items, sets, figures, macros, state]
       properties:
         version: { type: integer }
         lesson: { $ref: "#/components/schemas/FoundationLessonPlan" }
@@ -10618,6 +11130,12 @@ components:
           type: object
           description: Teachers only. The "your turn" exercises' hints and solutions, by item id
           additionalProperties: { $ref: "#/components/schemas/FoundationHelp" }
+        state: { type: string, enum: [open, done], description: "The student's lesson state (`open` for teachers)" }
+        progress: { $ref: "#/components/schemas/FoundationLessonProgress" }
+        attempts:
+          type: array
+          description: Students only. Their attempts at the lesson's practice, oldest first
+          items: { $ref: "#/components/schemas/FoundationAttemptBrief" }
     FoundationLessonPlan:
       type: object
       required: [id, number, unit, week, title, minutes, pace, status, sat_skills, prerequisites, objectives, steps, practice]
@@ -10777,7 +11295,7 @@ components:
             why: { type: string }
     FoundationItem:
       type: object
-      description: An exercise as printed. `answer` and the fields after it come only with worked examples for students, and with every exercise for teachers.
+      description: An exercise as printed, with its answer form and fields. `answer` and the fields after it come to students only with worked examples and, in an attempt, once the exercise is final (own pace), self-checked, or its test submitted; teachers get every exercise's.
       required: [id, set, number, page, difficulty, check, problem]
       properties:
         id: { type: string, examples: [F1-12-0251] }
@@ -10791,8 +11309,10 @@ components:
         text_ru: { type: string }
         figure: { type: string }
         lesson: { type: string }
-        step: { type: integer }
+        step: { type: integer, description: The step that teaches the exercise's set (a wrong level check answer links back to it) }
         excluded: { type: string }
+        form: { $ref: "#/components/schemas/FoundationForm" }
+        input: { $ref: "#/components/schemas/FoundationInput" }
         answer: { type: string }
         answer_figure: { type: string }
         answer_corrected: { type: string, description: The right answer where the book's is wrong }
@@ -10866,6 +11386,385 @@ components:
         fast: { type: string }
         support: { type: string }
         homework: { type: string }
+    FoundationInputKind:
+      type: string
+      description: |
+        What an answer field takes (the curriculum's marking contract): one number, one
+        expression, the solutions of an equation (separated by `;`), a set of numbers, pairs, a
+        list of values, a line's equation, named points, a sign, yes or no; `self` takes nothing
+        (the student compares with the answer and says whether they got it).
+      enum: [number, expression, solutions, interval, pairs, values, line, points, sign, yesno, self]
+    FoundationForm:
+      type: string
+      description: What the answer must look like (`form` answers say what is asked when it doesn't)
+      enum: [value, expand, factor, reduce, simplify, solutions, interval, pairs, line, free]
+    FoundationInput:
+      type: object
+      description: An exercise's answer fields, one per part (1 or 2)
+      required: [parts]
+      properties:
+        parts:
+          type: array
+          items:
+            type: object
+            required: [kind]
+            properties:
+              kind: { $ref: "#/components/schemas/FoundationInputKind" }
+              label: { type: string, description: Names the field when there are several }
+              vars: { type: array, items: { type: string }, description: The letters the keyboard offers }
+    FoundationKind:
+      type: string
+      enum: [warm_up, classwork, homework_core, homework_extra, level_check, extra_practice, checkpoint, month_test]
+    FoundationParts:
+      type: object
+      required: [parts]
+      properties:
+        parts: { type: array, items: { type: string, maxLength: 200 }, description: One string per answer part, examples: [["(x-3)(x+3)"]] }
+    FoundationReading:
+      type: object
+      description: Either `read` (LaTeX without `\( \)`) or `message` (why it can't be read)
+      properties:
+        read: { type: string, examples: ["(x - 3)(x + 3)"] }
+        message: { type: string, examples: ["Check the brackets."] }
+    FoundationMarkPart:
+      type: object
+      required: [result]
+      properties:
+        result: { $ref: "#/components/schemas/FoundationResult" }
+        read: { type: string, description: How the part was read (LaTeX without `\( \)`) }
+        message: { type: string, description: "What is asked (`form`) or why it can't be read (`unreadable`)", examples: ["Open all the brackets."] }
+    FoundationResult:
+      type: string
+      description: |
+        `right`: equivalent and in the asked form; `form`: equivalent, not in the asked form (no
+        try used); `wrong`: not equivalent; `unreadable`: can't be read (no try used). An
+        exercise is right when every part is; else unreadable if a part is; else form if a part
+        is; else wrong.
+      enum: [right, form, wrong, unreadable]
+    FoundationTryResult:
+      type: object
+      required: [item, result, parts]
+      properties:
+        item: { type: string }
+        result: { $ref: "#/components/schemas/FoundationResult" }
+        parts: { type: array, items: { $ref: "#/components/schemas/FoundationMarkPart" } }
+    FoundationAnswers:
+      type: object
+      properties:
+        answers:
+          type: object
+          description: Item id → the parts typed (an empty list clears it)
+          additionalProperties: { type: array, items: { type: string, maxLength: 200 } }
+        seconds:
+          type: object
+          description: Item id → whole seconds spent so far (0–21600)
+          additionalProperties: { type: integer, minimum: 0, maximum: 21600 }
+    FoundationItemState:
+      type: object
+      required: [parts, tries, tries_left, result, final, marks, seconds]
+      properties:
+        parts: { type: array, items: { type: string }, description: What was typed last }
+        tries: { type: integer, description: Wrong answers }
+        tries_left: { type: integer, description: "Own pace: 2 − tries until final; an open test: 1" }
+        result:
+          type: [string, "null"]
+          description: "The last result; `blank` for a test's unanswered exercise; for a self-checked one, `right` or `wrong` as the student said"
+          enum: [right, form, wrong, unreadable, blank, null]
+        final: { type: boolean, description: "Right, out of tries, self-checked, or the test submitted: the answer comes with it" }
+        marks: { type: array, items: { $ref: "#/components/schemas/FoundationMarkPart" } }
+        seconds: { type: integer }
+    FoundationAttempt:
+      type: object
+      description: |
+        An attempt at a practice. `items` are in order, each exercise as printed (with its
+        `form` and `input`) and its state. The answer (`answer`, `answer_corrected`,
+        `answer_figure`) comes with a final exercise of an own-pace set, with a self-checked
+        one from the start, and with every exercise of a submitted test; its figure is then in
+        `figures`.
+      required: [id, kind, place, version, own_pace, tries_per_item, pass_percent, started_at, time_limit_minutes,
+                 deadline_at, finished_at, late, due_at, result, items, sets, figures]
+      properties:
+        id: { type: string, format: uuid }
+        kind: { $ref: "#/components/schemas/FoundationKind" }
+        place: { type: string, description: The lesson, unit or test id }
+        version: { type: integer, description: The course version its exercises come from }
+        own_pace: { type: boolean, description: "Checked item by item (false: a test, submitted whole)" }
+        tries_per_item: { type: integer, examples: [2] }
+        pass_percent: { type: [integer, "null"], description: "Tests: the pass mark (80)" }
+        started_at: { type: string, format: date-time }
+        time_limit_minutes: { type: [integer, "null"], description: Checkpoints and month tests }
+        deadline_at: { type: [string, "null"], format: date-time }
+        finished_at: { type: [string, "null"], format: date-time }
+        late: { type: boolean, description: Submitted after the time limit (marked all the same) }
+        due_at: { type: [string, "null"], format: date-time, description: A due date the student's teacher set for it }
+        result:
+          type: ["object", "null"]
+          required: [correct, total, percent, passed]
+          properties:
+            correct: { type: integer }
+            total: { type: integer, description: Exercises the machine marks (self-checked ones never count) }
+            percent: { type: integer }
+            passed: { type: [boolean, "null"], description: Tests only }
+        items:
+          type: array
+          items:
+            type: object
+            required: [item, state]
+            properties:
+              item: { $ref: "#/components/schemas/FoundationItem" }
+              state: { $ref: "#/components/schemas/FoundationItemState" }
+        sets:
+          type: object
+          additionalProperties: { $ref: "#/components/schemas/FoundationSet" }
+        figures:
+          type: object
+          description: SVG text by path (show as an image)
+          additionalProperties: { type: string }
+    FoundationAttemptBrief:
+      type: object
+      required: [id, kind, place, started_at, finished_at, final, items, correct, total, percent, passed, late]
+      properties:
+        id: { type: string, format: uuid }
+        kind: { $ref: "#/components/schemas/FoundationKind" }
+        place: { type: string }
+        started_at: { type: string, format: date-time }
+        finished_at: { type: [string, "null"], format: date-time }
+        final: { type: integer, description: Exercises final }
+        items: { type: integer }
+        correct: { type: [integer, "null"] }
+        total: { type: [integer, "null"] }
+        percent: { type: [integer, "null"] }
+        passed: { type: [boolean, "null"] }
+        late: { type: boolean }
+    FoundationPracticeStatus:
+      type: object
+      required: [status, attempt_id, final, total, correct, percent]
+      properties:
+        status: { type: string, enum: [new, in_progress, done] }
+        attempt_id: { type: [string, "null"], format: uuid, description: The open attempt, else the last finished }
+        final: { type: integer }
+        total: { type: integer }
+        correct: { type: [integer, "null"] }
+        percent: { type: [integer, "null"] }
+    FoundationLessonProgress:
+      type: object
+      description: |
+        A student's standing in a lesson. The lesson is done when its level check is passed
+        (`best` ≥ the pass mark) and every core homework exercise is final.
+      required: [level_check, homework_core, practice, homework_due_at]
+      properties:
+        level_check:
+          type: object
+          required: [best, passed, tries, pass_percent]
+          properties:
+            best: { type: [integer, "null"] }
+            passed: { type: boolean }
+            tries: { type: integer }
+            pass_percent: { type: integer, examples: [80] }
+        homework_core:
+          type: object
+          required: [final, total]
+          properties: { final: { type: integer }, total: { type: integer } }
+        practice:
+          type: object
+          description: By kind (warm_up, classwork, homework_core, homework_extra, level_check, extra_practice)
+          additionalProperties: { $ref: "#/components/schemas/FoundationPracticeStatus" }
+        homework_due_at: { type: [string, "null"], format: date-time }
+    FoundationCheckProgress:
+      type: object
+      required: [open, best, passed, tries, attempt_id, due_at]
+      properties:
+        open: { type: boolean, description: The lesson it follows is open }
+        best: { type: [integer, "null"] }
+        passed: { type: boolean }
+        tries: { type: integer }
+        attempt_id: { type: [string, "null"], format: uuid, description: An open attempt }
+        due_at: { type: [string, "null"], format: date-time }
+    FoundationGroupHead:
+      type: object
+      required: [id, name]
+      properties:
+        id: { type: integer }
+        name: { type: string, examples: ["Foundation Math 1"] }
+    FoundationPosition:
+      type: object
+      description: |
+        A group's place in the course: `anchor.lesson` plus the lessons held from `anchor.since`
+        to yesterday (`held`: lesson days with attendance taken in the app or in HolliHop; for a
+        group that never takes attendance, its scheduled lesson days), at most the last lesson.
+      required: [lesson, lesson_id, title, anchor, held, counted, lesson_today]
+      properties:
+        lesson: { type: integer, examples: [7] }
+        lesson_id: { type: string }
+        title: { type: string }
+        anchor:
+          type: object
+          required: [lesson, since, set_by, teacher_id, updated_at]
+          properties:
+            lesson: { type: integer }
+            since: { type: string, format: date }
+            set_by: { type: string, enum: [schedule, teacher] }
+            teacher_id: { type: [integer, "null"] }
+            updated_at: { type: string, format: date-time }
+        held: { type: integer }
+        counted: { type: string, enum: [attendance, schedule] }
+        lesson_today: { type: boolean }
+    FoundationCheckCell:
+      type: object
+      required: [best, passed, tries]
+      properties:
+        best: { type: [integer, "null"] }
+        passed: { type: boolean }
+        tries: { type: integer }
+    FoundationGroup:
+      type: object
+      required: [group, version, position, lessons, units, tests, students, due_dates]
+      properties:
+        group: { $ref: "#/components/schemas/FoundationGroupHead" }
+        version: { type: integer }
+        position: { $ref: "#/components/schemas/FoundationPosition" }
+        lessons:
+          type: array
+          items:
+            type: object
+            required: [id, number, title, unit, level_check_pass_percent, homework_core]
+            properties:
+              id: { type: string }
+              number: { type: integer }
+              title: { type: string }
+              unit: { type: string }
+              level_check_pass_percent: { type: integer }
+              homework_core: { type: integer, description: Core homework exercises }
+        units:
+          type: array
+          items:
+            type: object
+            required: [id, number, title, lessons, pass_percent]
+            properties:
+              id: { type: string }
+              number: { type: integer }
+              title: { type: string }
+              lessons: { type: array, items: { type: string } }
+              pass_percent: { type: integer, description: The checkpoint's }
+        tests:
+          type: array
+          items:
+            type: object
+            required: [id, month, after_lesson, pass_percent]
+            properties:
+              id: { type: string }
+              month: { type: integer }
+              after_lesson: { type: string }
+              pass_percent: { type: integer }
+        students:
+          type: array
+          items:
+            type: object
+            required: [client_id, first_name, last_name, done_lessons, lessons, checkpoints, tests]
+            properties:
+              client_id: { type: integer }
+              first_name: { type: string }
+              last_name: { type: string }
+              done_lessons: { type: integer }
+              lessons:
+                type: array
+                description: In the order of `lessons`
+                items:
+                  type: object
+                  required: [state, lock, level_check_best, level_check_passed, level_check_tries, homework_core]
+                  properties:
+                    state: { type: string, enum: [open, locked, done] }
+                    lock: { type: [string, "null"], enum: [previous_lesson, null] }
+                    level_check_best: { type: [integer, "null"] }
+                    level_check_passed: { type: boolean }
+                    level_check_tries: { type: integer }
+                    homework_core:
+                      type: object
+                      required: [final, total]
+                      properties: { final: { type: integer }, total: { type: integer } }
+              checkpoints:
+                type: object
+                description: By unit id
+                additionalProperties: { $ref: "#/components/schemas/FoundationCheckCell" }
+              tests:
+                type: object
+                description: By test id
+                additionalProperties: { $ref: "#/components/schemas/FoundationCheckCell" }
+        due_dates: { type: array, items: { $ref: "#/components/schemas/FoundationDueDate" } }
+    FoundationDueDate:
+      type: object
+      required: [id, kind, place, title, due_at, teacher_id, done, on_time, students]
+      properties:
+        id: { type: string, format: uuid }
+        kind: { type: string, enum: [homework_core, checkpoint, month_test] }
+        place: { type: string }
+        title: { type: string, examples: ["Lesson 1 homework: Adding"] }
+        due_at: { type: string, format: date-time }
+        teacher_id: { type: integer }
+        done: { type: integer, description: Students who finished it }
+        on_time: { type: integer, description: Of them, by the due date }
+        students:
+          type: array
+          items:
+            type: object
+            required: [client_id, finished_at, on_time]
+            properties:
+              client_id: { type: integer }
+              finished_at: { type: [string, "null"], format: date-time, description: Their first finished attempt }
+              on_time: { type: boolean }
+    FoundationStudentWork:
+      type: object
+      required: [student, attempts, answers, items, sets, figures]
+      properties:
+        student:
+          type: object
+          required: [client_id, first_name, last_name]
+          properties:
+            client_id: { type: integer }
+            first_name: { type: string }
+            last_name: { type: string }
+        attempts:
+          type: array
+          description: Oldest first
+          items:
+            allOf:
+              - $ref: "#/components/schemas/FoundationAttemptBrief"
+              - type: object
+                required: [version, deadline_at, item_ids, states]
+                properties:
+                  version: { type: integer }
+                  deadline_at: { type: [string, "null"], format: date-time }
+                  item_ids: { type: array, items: { type: string } }
+                  states:
+                    type: object
+                    additionalProperties: { $ref: "#/components/schemas/FoundationItemState" }
+        answers:
+          type: array
+          description: The latest 500, newest first
+          items:
+            type: object
+            required: [id, attempt_id, lesson_id, item_id, kind, parts, result, marks, fast, at]
+            properties:
+              id: { type: integer }
+              attempt_id: { type: [string, "null"], format: uuid }
+              lesson_id: { type: [string, "null"] }
+              item_id: { type: string }
+              kind: { type: string, description: "`try` (your turn), `self`, or the attempt's kind" }
+              parts: { type: array, items: { type: string } }
+              result: { type: string, enum: [right, form, wrong, unreadable, blank] }
+              marks: { type: array, items: { $ref: "#/components/schemas/FoundationMarkPart" } }
+              fast: { type: boolean, description: Marked by the API itself (a plain number) }
+              at: { type: string, format: date-time }
+        items:
+          type: object
+          description: Every exercise named, with its answer and note
+          additionalProperties: { $ref: "#/components/schemas/FoundationItem" }
+        sets:
+          type: object
+          additionalProperties: { $ref: "#/components/schemas/FoundationSet" }
+        figures:
+          type: object
+          additionalProperties: { type: string }
     RoadmapLessonDetail:
       type: object
       required: [lesson, level_check, homework]
@@ -12937,6 +13836,20 @@ components:
                 - invalid_tutor
                 - invalid_push_token
                 - invalid_push
+                - no_course
+                - marker_unavailable
+                - not_markable
+                - no_items
+                - no_extra_practice
+                - attempt_finished
+                - not_own_pace
+                - not_a_test
+                - item_final
+                - self_item
+                - not_self_item
+                - invalid_answer
+                - students_only
+                - not_foundation_group
             message:
               type: string
               description: Human-readable explanation; may change.

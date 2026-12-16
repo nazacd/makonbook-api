@@ -14,7 +14,10 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/nazacd/makonbook-api/internal/foundation/foundationdb"
+	"github.com/nazacd/makonbook-api/internal/gamification"
 	"github.com/nazacd/makonbook-api/internal/people"
+	"github.com/nazacd/makonbook-api/internal/platform/marker"
+	"github.com/nazacd/makonbook-api/internal/platform/ratelimit"
 )
 
 // FreeLessons is how many lessons a registered (free) student may open; the
@@ -30,13 +33,47 @@ var (
 
 // Service serves the live version of the course.
 type Service struct {
-	pool  *pgxpool.Pool
-	mu    sync.Mutex
-	cache *liveCourse // the live version's route, kept until a new version is imported
+	pool   *pgxpool.Pool
+	mu     sync.Mutex
+	cache  *liveCourse // the live version's route, kept until a new version is imported
+	loc    *time.Location
+	marker *marker.Client
+	xp     func(context.Context, gamification.Event)
+	now    func() time.Time
+	// limiter counts each person's calls to the marker (MarkerCallsPerMinute).
+	limiter *ratelimit.Limiter
 }
 
-// NewService returns the course service.
-func NewService(pool *pgxpool.Pool) *Service { return &Service{pool: pool} }
+// NewService returns the course service: no marker (practice answers 503
+// marker_unavailable, but for the fast path), no XP, school time in
+// Asia/Tashkent.
+func NewService(pool *pgxpool.Pool) *Service {
+	loc, err := time.LoadLocation("Asia/Tashkent")
+	if err != nil {
+		loc = time.FixedZone("UZT", 5*60*60)
+	}
+	return &Service{pool: pool, loc: loc, now: time.Now, limiter: ratelimit.New(MarkerCallsPerMinute, time.Minute)}
+}
+
+// WithMarker marks answers with the marker (FOUNDATION_MARKER_URL).
+func (s *Service) WithMarker(m *marker.Client) *Service { s.marker = m; return s }
+
+// WithXP awards XP for finished practice (spec 27).
+func (s *Service) WithXP(xp func(context.Context, gamification.Event)) *Service { s.xp = xp; return s }
+
+// WithLocation sets the school's time zone (its dates: today, lesson days).
+func (s *Service) WithLocation(loc *time.Location) *Service {
+	if loc != nil {
+		s.loc = loc
+	}
+	return s
+}
+
+// today is the school date, as midnight UTC (how dates are kept).
+func (s *Service) today() time.Time {
+	y, m, d := s.now().In(s.loc).Date()
+	return time.Date(y, m, d, 0, 0, 0, 0, time.UTC)
+}
 
 // Who is the person asking.
 type Who struct {
@@ -68,6 +105,67 @@ type lessonSummary struct {
 type liveCourse struct {
 	version int32
 	route   route
+	metas   map[string]meta // every lesson's plan, by id
+	lessons map[string]int  // lesson id → its index in route.Lessons
+	// reserved are the exercises the course names anywhere: every lesson's
+	// practice lists, worked examples and "your turn", every checkpoint and
+	// month test. Retakes and extra practice never draw them.
+	reserved map[string]bool
+}
+
+// reserve lists the exercises the course names (liveCourse.reserved).
+func (lc *liveCourse) reserve() {
+	lc.reserved = map[string]bool{}
+	add := func(ids []string) {
+		for _, id := range ids {
+			lc.reserved[id] = true
+		}
+	}
+	for _, m := range lc.metas {
+		pr := m.Practice
+		add(pr.WarmUp)
+		add(pr.Classwork)
+		add(pr.HomeworkCore)
+		add(pr.HomeworkExtra)
+		add(pr.LevelCheck.Items)
+		for _, st := range m.Steps {
+			add(st.Examples)
+			add(st.Try)
+		}
+	}
+	for _, u := range lc.route.Units {
+		add(u.Checkpoint.Items)
+	}
+	for _, t := range lc.route.Tests {
+		add(t.Items)
+	}
+}
+
+// lesson is the plan of a lesson of the live version.
+func (lc *liveCourse) lesson(id string) (lessonSummary, meta, bool) {
+	i, ok := lc.lessons[id]
+	if !ok {
+		return lessonSummary{}, meta{}, false
+	}
+	return lc.route.Lessons[i], lc.metas[id], true
+}
+
+func (lc *liveCourse) unit(id string) (Unit, bool) {
+	for _, u := range lc.route.Units {
+		if u.ID == id {
+			return u, true
+		}
+	}
+	return Unit{}, false
+}
+
+func (lc *liveCourse) test(id string) (Test, bool) {
+	for _, t := range lc.route.Tests {
+		if t.ID == id {
+			return t, true
+		}
+	}
+	return Test{}, false
 }
 
 // Imported is the result of an import.
@@ -162,6 +260,11 @@ func insertPackage(ctx context.Context, q *foundationdb.Queries, v int32, p *Pac
 			return err
 		}
 		row := foundationdb.InsertItemsParams{Version: v, ItemID: id, SetID: it.Set, Student: student, Reveal: answer, Sym: it.Sym}
+		if len(it.Fast) > 0 {
+			if row.Fast, err = json.Marshal(it.Fast); err != nil {
+				return err
+			}
+		}
 		if it.Lesson != "" {
 			row.LessonID = pgtype.Text{String: it.Lesson, Valid: true}
 			row.Step = pgtype.Int2{Int16: int16(it.Step), Valid: it.Step > 0} //nolint:gosec // a step number
@@ -243,22 +346,29 @@ func (s *Service) live(ctx context.Context) (*liveCourse, error) {
 	if err != nil {
 		return nil, err
 	}
-	lc := &liveCourse{version: row.Version}
+	lc := &liveCourse{version: row.Version, metas: map[string]meta{}, lessons: map[string]int{}}
 	if err := json.Unmarshal(row.Course, &lc.route); err != nil {
 		return nil, fmt.Errorf("foundation version %d: %w", row.Version, err)
 	}
+	for i, l := range lc.route.Lessons {
+		lc.lessons[l.ID] = i
+	}
+	metas, err := q.LessonMetas(ctx, row.Version)
+	if err != nil {
+		return nil, err
+	}
+	for _, m := range metas {
+		var x meta
+		if err := json.Unmarshal(m.Meta, &x); err != nil {
+			return nil, fmt.Errorf("foundation version %d, lesson %s: %w", row.Version, m.LessonID, err)
+		}
+		lc.metas[m.LessonID] = x
+	}
+	lc.reserve()
 	s.mu.Lock()
 	s.cache = lc
 	s.mu.Unlock()
 	return lc, nil
-}
-
-// open says whether who may open lesson number n, and why not.
-func open(who Who, n int) (bool, string) {
-	if who.Kind == people.KindStudent && who.Registered && n > FreeLessons {
-		return false, LockEnrolledOnly
-	}
-	return true, ""
 }
 
 // Lesson states on the map.
@@ -271,9 +381,14 @@ const (
 
 // Map is the course as a route for who.
 type Map struct {
-	Course      CourseView        `json:"course"`
-	Version     int32             `json:"version"`
-	FreeLessons *int              `json:"free_lessons"` // a free account's open lessons; null for everyone else
+	Course      CourseView `json:"course"`
+	Version     int32      `json:"version"`
+	FreeLessons *int       `json:"free_lessons"` // a free account's open lessons; null for everyone else
+	// GroupLesson is the furthest lesson the student's Foundation group has
+	// reached in class; null without one (and for teachers).
+	GroupLesson *int `json:"group_lesson"`
+	// DoneLessons: how many lessons the student has done; null for teachers.
+	DoneLessons *int              `json:"done_lessons"`
 	Countries   []CountryView     `json:"countries"`
 	Units       []UnitView        `json:"units"`
 	Tests       []TestView        `json:"tests"`
@@ -314,20 +429,25 @@ type UnitView struct {
 	Checkpoint CheckView     `json:"checkpoint"`
 }
 
-// LessonEntry is a lesson on the map.
+// LessonEntry is a lesson on the map: done, open or locked (enrolled_only,
+// previous_lesson), and the student's progress in it (null for teachers).
 type LessonEntry struct {
-	ID      string  `json:"id"`
-	Number  int     `json:"number"`
-	Title   string  `json:"title"`
-	Minutes int     `json:"minutes"`
-	State   string  `json:"state"`
-	Lock    *string `json:"lock"`
+	ID       string          `json:"id"`
+	Number   int             `json:"number"`
+	Title    string          `json:"title"`
+	Minutes  int             `json:"minutes"`
+	State    string          `json:"state"`
+	Lock     *string         `json:"lock"`
+	Progress *LessonProgress `json:"progress"`
 }
 
-// CheckView is a checkpoint or a test without its exercises.
+// CheckView is a checkpoint or a test without its exercises, with the
+// student's progress in it (null for teachers).
 type CheckView struct {
-	Questions   int `json:"questions"`
-	PassPercent int `json:"pass_percent"`
+	Questions        int            `json:"questions"`
+	PassPercent      int            `json:"pass_percent"`
+	TimeLimitMinutes int            `json:"time_limit_minutes"`
+	Progress         *CheckProgress `json:"progress"`
 }
 
 // TestView is a month test on the map.
@@ -346,9 +466,14 @@ var countryCodes = map[string]string{
 
 func percent(pass float64) int { return int(pass*100 + 0.5) }
 
-// Map is the course for who: every unit and lesson, open or locked.
+// Map is the course for who: every unit and lesson, done, open or locked,
+// with the student's progress.
 func (s *Service) Map(ctx context.Context, who Who) (*Map, error) {
 	lc, err := s.live(ctx)
+	if err != nil {
+		return nil, err
+	}
+	st, err := s.standing(ctx, who, lc)
 	if err != nil {
 		return nil, err
 	}
@@ -362,6 +487,14 @@ func (s *Service) Map(ctx context.Context, who Who) (*Map, error) {
 	if who.Kind == people.KindStudent && who.Registered {
 		n := FreeLessons
 		m.FreeLessons = &n
+	}
+	if !st.teacher {
+		done := st.doneCount()
+		m.DoneLessons = &done
+		if st.groupLesson > 0 {
+			g := st.groupLesson
+			m.GroupLesson = &g
+		}
 	}
 	for _, c := range r.Countries {
 		cv := CountryView{ID: c.ID, Name: c.Name, Units: c.Units}
@@ -377,12 +510,15 @@ func (s *Service) Map(ctx context.Context, who Who) (*Map, error) {
 	for _, u := range r.Units {
 		uv := UnitView{ID: u.ID, Number: u.Number, Week: u.Week, Month: u.Month, Title: u.Title, Summary: u.Summary,
 			Stop: u.Stop, Lessons: []LessonEntry{},
-			Checkpoint: CheckView{Questions: len(u.Checkpoint.Items), PassPercent: percent(u.Checkpoint.Pass)}}
+			Checkpoint: CheckView{Questions: len(u.Checkpoint.Items), PassPercent: percent(u.Checkpoint.Pass),
+				TimeLimitMinutes: int(TimeLimit(len(u.Checkpoint.Items)).Minutes()), Progress: st.checkpoints[u.ID]}}
 		for _, id := range u.Lessons {
 			l := byID[id]
-			e := LessonEntry{ID: l.ID, Number: l.Number, Title: l.Title, Minutes: l.Minutes, State: StateOpen}
-			if ok, why := open(who, l.Number); !ok {
-				e.State, e.Lock = StateLocked, &why
+			e := LessonEntry{ID: l.ID, Number: l.Number, Title: l.Title, Minutes: l.Minutes, Progress: st.lessons[l.ID]}
+			state, lock := st.state(l.ID)
+			e.State = state
+			if lock != "" {
+				e.Lock = &lock
 			}
 			uv.Lessons = append(uv.Lessons, e)
 		}
@@ -390,7 +526,8 @@ func (s *Service) Map(ctx context.Context, who Who) (*Map, error) {
 	}
 	for _, t := range r.Tests {
 		m.Tests = append(m.Tests, TestView{ID: t.ID, Month: t.Month, AfterLesson: t.AfterLesson,
-			CheckView: CheckView{Questions: len(t.Items), PassPercent: percent(t.Pass)}})
+			CheckView: CheckView{Questions: len(t.Items), PassPercent: percent(t.Pass),
+				TimeLimitMinutes: int(TimeLimit(len(t.Items)).Minutes()), Progress: st.tests[t.ID]}})
 	}
 	return m, nil
 }
@@ -412,6 +549,11 @@ type LessonDetail struct {
 	Macros   map[string]string          `json:"macros"`
 	Teacher  json.RawMessage            `json:"teacher,omitempty"`
 	Reveal   json.RawMessage            `json:"reveal,omitempty"`
+	// For students: the lesson's state (open or done), their progress in
+	// it and their attempts at its practice, oldest first.
+	State    string          `json:"state"`
+	Progress *LessonProgress `json:"progress,omitempty"`
+	Attempts []AttemptBrief  `json:"attempts,omitempty"`
 }
 
 // UnitHead names a lesson's unit and stop.
@@ -440,9 +582,13 @@ func (s *Service) Lesson(ctx context.Context, who Who, lessonID string, teacher 
 	if idx < 0 {
 		return nil, ErrNotFound
 	}
-	sum := lc.route.Lessons[idx]
-	if ok, _ := open(who, sum.Number); !ok {
-		return nil, ErrEnrolledOnly
+	st, err := s.standing(ctx, who, lc)
+	if err != nil {
+		return nil, err
+	}
+	state, _ := st.state(lessonID)
+	if state == StateLocked && !teacher {
+		return nil, lockError(st, lessonID)
 	}
 	q := foundationdb.New(s.pool)
 	row, err := q.Lesson(ctx, foundationdb.LessonParams{Version: lc.version, LessonID: lessonID})
@@ -460,6 +606,16 @@ func (s *Service) Lesson(ctx context.Context, who Who, lessonID string, teacher 
 		Items: map[string]ItemView{}, Sets: map[string]json.RawMessage{}, Figures: map[string]string{}}
 	if teacher {
 		d.Teacher, d.Reveal = row.Teacher, row.Reveal
+	}
+	d.State = state
+	if !st.teacher {
+		d.Progress = st.lessons[lessonID]
+		d.Attempts = []AttemptBrief{}
+		for _, a := range st.attempts {
+			if a.Place == lessonID && slices.Contains(LessonKinds, a.Kind) {
+				d.Attempts = append(d.Attempts, brief(a))
+			}
+		}
 	}
 	if idx > 0 {
 		d.Previous = &lc.route.Lessons[idx-1].ID
@@ -556,8 +712,12 @@ func (s *Service) Reveal(ctx context.Context, who Who, lessonID, itemID string) 
 	if idx < 0 {
 		return nil, ErrNotFound
 	}
-	if ok, _ := open(who, lc.route.Lessons[idx].Number); !ok {
-		return nil, ErrEnrolledOnly
+	st, err := s.standing(ctx, who, lc)
+	if err != nil {
+		return nil, err
+	}
+	if !st.open(lessonID) {
+		return nil, lockError(st, lessonID)
 	}
 	q := foundationdb.New(s.pool)
 	row, err := q.Lesson(ctx, foundationdb.LessonParams{Version: lc.version, LessonID: lessonID})

@@ -567,10 +567,68 @@ type FigureFile struct {
 	File string
 }
 
+type FoundationAnswer struct {
+	ID              int64
+	StudentClientID int32
+	Course          string
+	AttemptID       pgtype.UUID
+	LessonID        pgtype.Text
+	ItemID          string
+	Kind            string
+	Parts           []string
+	Result          string
+	Marks           []byte
+	Fast            bool
+	CreatedAt       pgtype.Timestamptz
+}
+
+type FoundationAttempt struct {
+	ID              pgtype.UUID
+	StudentClientID int32
+	Course          string
+	Place           string
+	Kind            string
+	Version         int32
+	ItemIds         []string
+	State           []byte
+	Pass            pgtype.Float4
+	DeadlineAt      pgtype.Timestamptz
+	DueID           pgtype.UUID
+	StartedAt       pgtype.Timestamptz
+	UpdatedAt       pgtype.Timestamptz
+	FinishedAt      pgtype.Timestamptz
+	Late            bool
+	Correct         pgtype.Int2
+	Total           pgtype.Int2
+	Percent         pgtype.Int2
+	Passed          pgtype.Bool
+}
+
+type FoundationDueDate struct {
+	ID        pgtype.UUID
+	GroupID   int32
+	Course    string
+	Kind      string
+	Place     string
+	DueAt     pgtype.Timestamptz
+	TeacherID int32
+	CreatedAt pgtype.Timestamptz
+	UpdatedAt pgtype.Timestamptz
+}
+
 type FoundationFigure struct {
 	Version int32
 	Path    string
 	Body    string
+}
+
+type FoundationGroupPosition struct {
+	GroupID      int32
+	Course       string
+	Lesson       int16
+	Since        pgtype.Date
+	SetByTeacher pgtype.Int4
+	UpdatedAt    pgtype.Timestamptz
 }
 
 type FoundationItem struct {
@@ -583,6 +641,7 @@ type FoundationItem struct {
 	Reveal   []byte
 	Note     pgtype.Text
 	Sym      []byte
+	Fast     []byte
 }
 
 type FoundationLesson struct {

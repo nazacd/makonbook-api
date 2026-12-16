@@ -456,6 +456,37 @@ passes. A changed package becomes a new version, live at once; the same package
 again changes nothing. Students and teachers see the course only while the API
 runs with `FOUNDATION_V2=true` in `.env` (then `docker compose up -d`).
 
+### The marker
+
+Students type maths answers in the course's practice (spec 41.7); the **marker**
+marks them: a small Python and SymPy service whose code lives in the private
+curriculum repository (`tools/marker`, its README). Its image is **built on the
+server** from the checkout above and never pushed to a registry. It runs on the
+internal `mark` network (no internet), reached only by the API at
+`http://satmakon-marker:8000` (compose sets `FOUNDATION_MARKER_URL`), as user
+nobody, read-only, with 300 MB of memory.
+
+Once (after `migrate up` has applied 00077):
+
+```bash
+# from the checkout's root: the marker shares files of tools/ with the curriculum's checks
+docker build -f /opt/satmakon-curriculum/tools/marker/Dockerfile -t satmakon-marker:latest /opt/satmakon-curriculum
+echo COMPOSE_PROFILES=marker >> /opt/makonbook-api/.env   # compose starts the marker from now on
+cd /opt/makonbook-api && docker compose up -d
+docker compose ps marker      # "healthy" once /health answers (asked every 30 seconds)
+```
+
+**After each pull of the curriculum** the image must be built again, since the
+marker's code and the course move together: run the import as
+`BUILD_MARKER=1 /opt/makonbook-api/deploy/import-foundation.sh`, which rebuilds
+the image and restarts the marker before it loads the package.
+
+Without the marker (not built yet, stopped, or slow) the course still works:
+plain numbers are marked by the API itself, and anything else answers
+`503 marker_unavailable`; what the student typed is kept and they can try again.
+The API keeps the last 20,000 marks in memory, so a restart of the marker is
+hardly felt.
+
 ## Roadmaps: loading the curriculum
 
 The roadmaps (spec 22) are built on SAT MAKON's curriculum: one JSON file per
