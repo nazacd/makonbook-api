@@ -136,6 +136,18 @@ func TestAwardAndState(t *testing.T) {
 		}
 	}
 
+	// HookAwarded says what an event added: a new test today, 30 + 5, and
+	// 40 for today's "one finished" quest it completes; the same event again
+	// adds nothing.
+	hook := svc.HookAwarded()
+	test := AttemptEvent(11, "7b3b5b0e-0000-4000-8000-000000000002", "Day 2", 5, 20, 0, 3, now)
+	if n := hook(ctx, test); n != 30+5+40 {
+		t.Fatalf("HookAwarded: %d", n)
+	}
+	if n := hook(ctx, test); n != 0 {
+		t.Fatalf("HookAwarded again: %d", n)
+	}
+
 	// The backfill from an empty history wipes it all.
 	if n, err := svc.Backfill(ctx, nil); err != nil || n != 0 {
 		t.Fatalf("backfill: %d %v", n, err)

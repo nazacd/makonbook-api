@@ -27,17 +27,19 @@ var kindTitles = map[string]string{
 	KindHomeworkExtra: "extra homework", KindLevelCheck: "level check", KindExtraPractice: "extra practice",
 }
 
-// award gives the XP of a finished attempt. It never fails the request: a
-// failure is logged.
-func (s *Service) award(ctx context.Context, who Who, a attempt) {
+// award gives the XP of a finished attempt and returns how much it added
+// (the attempt's response shows it as xp_awarded). It never fails the
+// request: a failure is logged.
+func (s *Service) award(ctx context.Context, who Who, a attempt) int {
 	if s.xp == nil || !a.finished() {
-		return
+		return 0
 	}
 	lc, err := s.live(ctx)
 	if err != nil {
 		slog.ErrorContext(ctx, "foundation: xp", "err", err)
-		return
+		return 0
 	}
+	var earned int32
 	correct, total, pct := int(a.Correct.Int16), int(a.Total.Int16), int(a.Percent.Int16)
 	at := a.FinishedAt.Time
 	amount, title := gamification.AssessmentXP+correct, ""
@@ -59,27 +61,28 @@ func (s *Service) award(ctx context.Context, who Who, a attempt) {
 			title = fmt.Sprintf("Foundation: lesson %d %s", l.Number, kindTitles[a.Kind])
 		}
 	}
-	s.xp(ctx, gamification.Event{Student: a.StudentClientID, Key: fmt.Sprintf("foundation:%s:%s", a.Kind, a.Place), Kind: "foundation",
+	earned += s.xp(ctx, gamification.Event{Student: a.StudentClientID, Key: fmt.Sprintf("foundation:%s:%s", a.Kind, a.Place), Kind: "foundation",
 		Title: title, Amount: int32(amount), HappenedAt: at, Right: int32(correct), Finished: true, Percent: &pct, Questions: total}) //nolint:gosec // small counts
 	if a.Kind == KindLevelCheck && a.Passed.Valid && a.Passed.Bool {
-		s.xp(ctx, gamification.Event{Student: a.StudentClientID, Key: "foundation:level_check_passed:" + a.Place, Kind: "foundation",
+		earned += s.xp(ctx, gamification.Event{Student: a.StudentClientID, Key: "foundation:level_check_passed:" + a.Place, Kind: "foundation",
 			Title: title + " passed", Amount: gamification.LevelCheckPass, HappenedAt: at})
 	}
 	if a.DueID.Valid {
 		if d, err := foundationdb.New(s.pool).GetDue(ctx, a.DueID); err == nil && !at.After(d.DueAt.Time) {
-			s.xp(ctx, gamification.Event{Student: a.StudentClientID, Key: "foundation:on_time:" + uuidString(d.ID), Kind: "foundation",
+			earned += s.xp(ctx, gamification.Event{Student: a.StudentClientID, Key: "foundation:on_time:" + uuidString(d.ID), Kind: "foundation",
 				Title: title + " on time", Amount: gamification.OnTimeXP, HappenedAt: at})
 		}
 	}
 	if a.Kind != KindLevelCheck && a.Kind != KindHomeworkCore {
-		return
+		return int(earned)
 	}
 	st, err := s.standing(ctx, who, lc)
 	if err != nil {
 		slog.ErrorContext(ctx, "foundation: xp", "err", err)
-		return
+		return int(earned)
 	}
 	if n := len(lc.route.Lessons); n > 0 && st.doneCount() == n {
-		s.xp(ctx, gamification.GraduationEvent(a.StudentClientID, CourseID, lc.route.Course.Title, at))
+		earned += s.xp(ctx, gamification.GraduationEvent(a.StudentClientID, CourseID, lc.route.Course.Title, at))
 	}
+	return int(earned)
 }

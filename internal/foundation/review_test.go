@@ -162,33 +162,40 @@ func TestReservedNotDrawn(t *testing.T) {
 	}
 }
 
-// One limit for previews, "your turn" and own-pace checks that reach the
-// marker; the fast path and the cache don't count.
+// "Your turn" and own-pace checks that reach the marker share one limit;
+// previews have their own, so typing never uses up the checks; the fast path
+// and the cache don't count.
 func TestMarkerLimit(t *testing.T) {
 	e, one := smallEnv(t, fixture())
-	e.svc.limiter = ratelimit.New(2, time.Minute)
+	e.svc.limiter, e.svc.previews = ratelimit.New(2, time.Minute), ratelimit.New(2, time.Minute)
 	post := http.MethodPost
 	preview := func(text string) reply {
 		return e.do(post, "/v1/me/foundation/preview", one, `{"kind":"expression","text":"`+text+`"}`)
 	}
-	if r := preview("x+1"); r.status != http.StatusOK {
-		t.Fatalf("preview: %d %s", r.status, r.raw)
+	for _, text := range []string{"x+1", "x+2"} {
+		if r := preview(text); r.status != http.StatusOK {
+			t.Fatalf("preview: %d %s", r.status, r.raw)
+		}
 	}
-	cw := e.start(one, KindClasswork).body["id"].(string)
-	if r := e.do(post, "/v1/me/foundation/attempts/"+cw+"/items/B1-01-0003/check", one, `{"parts":["form"]}`); r.status != http.StatusOK {
-		t.Fatalf("a check: %d %s", r.status, r.raw)
-	}
-	r := preview("x+2")
-	if r.status != http.StatusTooManyRequests || !strings.Contains(r.raw, httpx.CodeRateLimited) {
-		t.Errorf("over the limit: %d %s", r.status, r.raw)
-	}
-	if r := e.do(post, "/v1/me/foundation/attempts/"+cw+"/items/B1-01-0003/check", one, `{"parts":["7"]}`); r.status != http.StatusTooManyRequests {
-		t.Errorf("a check over the limit: %d %s", r.status, r.raw)
+	if r := preview("x+3"); r.status != http.StatusTooManyRequests || !strings.Contains(r.raw, httpx.CodeRateLimited) {
+		t.Errorf("previews over their limit: %d %s", r.status, r.raw)
 	}
 	if r := preview("x+1"); r.status != http.StatusOK {
 		t.Errorf("a cached preview: %d %s", r.status, r.raw)
 	}
-	if r := e.do(post, "/v1/me/foundation/attempts/"+cw+"/items/B1-01-0003/check", one, `{"parts":["form"]}`); r.status != http.StatusOK {
+	cw := e.start(one, KindClasswork).body["id"].(string)
+	check := func(answer string) reply {
+		return e.do(post, "/v1/me/foundation/attempts/"+cw+"/items/B1-01-0003/check", one, `{"parts":["`+answer+`"]}`)
+	}
+	for _, answer := range []string{"form", "??"} { // the previews used none of these
+		if r := check(answer); r.status != http.StatusOK {
+			t.Fatalf("a check after many previews: %d %s", r.status, r.raw)
+		}
+	}
+	if r := check("7"); r.status != http.StatusTooManyRequests || !strings.Contains(r.raw, httpx.CodeRateLimited) {
+		t.Errorf("a check over the limit: %d %s", r.status, r.raw)
+	}
+	if r := check("form"); r.status != http.StatusOK {
 		t.Errorf("a cached check: %d %s", r.status, r.raw)
 	}
 	if r := e.do(post, "/v1/me/foundation/lessons/l-1/items/B1-01-0002/check", one, `{"parts":["4"]}`); r.status != http.StatusOK {

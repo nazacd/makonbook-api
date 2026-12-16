@@ -137,7 +137,7 @@ func (h *Handler) fail(w http.ResponseWriter, r *http.Request, what string, err 
 		httpx.WriteError(w, r, http.StatusForbidden, code, err.Error())
 	case errors.As(err, &answer):
 		httpx.WriteFieldErrors(w, r, http.StatusUnprocessableEntity, CodeInvalidAnswer, err.Error(), answer.Fields)
-	case errors.Is(err, ErrTooManyMarks):
+	case errors.Is(err, ErrTooManyMarks), errors.Is(err, ErrTooManyPreviews):
 		w.Header().Set("Retry-After", "60")
 		httpx.WriteError(w, r, http.StatusTooManyRequests, httpx.CodeRateLimited, err.Error())
 	case errors.Is(err, marker.ErrUnavailable):

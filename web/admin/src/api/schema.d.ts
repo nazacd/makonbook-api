@@ -1639,9 +1639,9 @@ export interface paths {
          * @description How the marker reads what a student types into an answer field of the kind (LaTeX
          *     without `\( \)`, to draw under the field), or a `message` when it can't be read. No
          *     marking, no item. At most 200 characters, no control characters; empty text reads as
-         *     empty. Debounce it in the app: previews, "your turn" checks and own-pace checks that reach
-         *     the marker share one limit of 60 a minute per person (`429 rate_limited`, `Retry-After`);
-         *     readings from the API's cache don't count.
+         *     empty. Debounce it in the app: previews have their own limit of 120 a minute per person
+         *     (`429 rate_limited`, `Retry-After`), apart from the checks' 60, so typing never uses up
+         *     the checks; readings from the API's cache don't count.
          */
         post: operations["myFoundationPreview"];
         delete?: never;
@@ -1665,7 +1665,7 @@ export interface paths {
          *     counts; hint and solution stay with `…/reveal`. One string per answer part (the item's
          *     `input.parts`), each 1–200 characters without control characters. A student's tries are
          *     kept for their teachers. Marks that need the marker count against the per-person limit
-         *     of 60 a minute shared with previews and own-pace checks (`429 rate_limited`); plain
+         *     of 60 a minute shared with own-pace checks (`429 rate_limited`); plain
          *     numbers marked by the API itself and cached marks don't.
          */
         post: operations["myFoundationTry"];
@@ -1738,8 +1738,9 @@ export interface paths {
          *     answers at most: `form` (equivalent, not in the asked form) and `unreadable` use no try.
          *     The exercise is final once right or after its second wrong answer; then its answer
          *     comes with it, unless the exercise is also in one of the student's open tests (then only
-         *     after that test is submitted). The attempt finishes when every exercise is final (XP
-         *     then). Marks that need the marker count against the per-person limit of 60 a minute
+         *     after that test is submitted). The attempt finishes when every exercise is final; the
+         *     response that finishes it says the XP earned (`xp_awarded`). Marks that need the marker
+         *     count against the per-person limit of 60 a minute shared with "your turn" checks
          *     (`429 rate_limited`).
          */
         post: operations["myFoundationCheck"];
@@ -1805,8 +1806,8 @@ export interface paths {
         /**
          * Submit a test
          * @description Saves the answers sent with it (optional, as `…/answers`), then marks every exercise and
-         *     finishes the test: only `right` counts; a blank exercise is `blank`; self-checked
-         *     exercises never count. `passed` against the package's pass mark. If the marker is down
+         *     finishes the test (the response says the XP earned, `xp_awarded`): only `right` counts;
+         *     a blank exercise is `blank`; self-checked exercises never count. `passed` against the package's pass mark. If the marker is down
          *     the answers stay saved and the test open (`503 marker_unavailable`): submit again. A
          *     test submitted already is returned as it is.
          */
@@ -8560,6 +8561,10 @@ export interface components {
             after_lesson: string;
             questions: number;
             pass_percent: number;
+            /** @description 3 minutes a question, rounded up to 5 */
+            time_limit_minutes: number;
+            /** @description The student's; null for teachers */
+            progress: components["schemas"]["FoundationCheckProgress"] | null;
         };
         FoundationLessonDetail: {
             version: number;
@@ -8961,6 +8966,13 @@ export interface components {
             figures: {
                 [key: string]: string;
             };
+            /**
+             * @description On the response of the check, self-check or submit that finished the attempt: the XP
+             *     that request earned (the set's or test's own, a pass, on time, the whole course, and the
+             *     rewards of quests they completed), for the end summary. 0 on every other response, and
+             *     when nothing new was earned (a set finished before).
+             */
+            xp_awarded: number;
         };
         FoundationAttemptBrief: {
             /** Format: uuid */

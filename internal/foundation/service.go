@@ -38,10 +38,11 @@ type Service struct {
 	cache  *liveCourse // the live version's route, kept until a new version is imported
 	loc    *time.Location
 	marker *marker.Client
-	xp     func(context.Context, gamification.Event)
+	xp     func(context.Context, gamification.Event) int32
 	now    func() time.Time
-	// limiter counts each person's calls to the marker (MarkerCallsPerMinute).
-	limiter *ratelimit.Limiter
+	// limiter counts each person's checks that reach the marker
+	// (MarkerCallsPerMinute), previews their previews (PreviewsPerMinute).
+	limiter, previews *ratelimit.Limiter
 }
 
 // NewService returns the course service: no marker (practice answers 503
@@ -52,14 +53,19 @@ func NewService(pool *pgxpool.Pool) *Service {
 	if err != nil {
 		loc = time.FixedZone("UZT", 5*60*60)
 	}
-	return &Service{pool: pool, loc: loc, now: time.Now, limiter: ratelimit.New(MarkerCallsPerMinute, time.Minute)}
+	return &Service{pool: pool, loc: loc, now: time.Now, limiter: ratelimit.New(MarkerCallsPerMinute, time.Minute),
+		previews: ratelimit.New(PreviewsPerMinute, time.Minute)}
 }
 
 // WithMarker marks answers with the marker (FOUNDATION_MARKER_URL).
 func (s *Service) WithMarker(m *marker.Client) *Service { s.marker = m; return s }
 
-// WithXP awards XP for finished practice (spec 27).
-func (s *Service) WithXP(xp func(context.Context, gamification.Event)) *Service { s.xp = xp; return s }
+// WithXP awards XP for finished practice (spec 27): xp records an event and
+// returns the XP it added (gamification's HookAwarded).
+func (s *Service) WithXP(xp func(context.Context, gamification.Event) int32) *Service {
+	s.xp = xp
+	return s
+}
 
 // WithLocation sets the school's time zone (its dates: today, lesson days).
 func (s *Service) WithLocation(loc *time.Location) *Service {
