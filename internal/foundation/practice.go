@@ -356,7 +356,7 @@ func (s *Service) Start(ctx context.Context, who Who, kind, place string) (*Atte
 	switch kind {
 	case KindCheckpoint:
 		u, ok := lc.unit(place)
-		if !ok {
+		if !ok || len(u.Lessons) == 0 {
 			return nil, ErrNotFound
 		}
 		if !st.checkpoints[place].Open {
