@@ -14,6 +14,13 @@
 #   makonbook-typesetter  reached only by the API and the worker, on the
 #                         internal `typeset` network (no internet), at
 #                         http://makonbook-typesetter:8090
+# and the marker that marks the Foundation course's typed answers (spec 41.7):
+#   satmakon-marker       reached only by the API, on the internal `mark`
+#                         network (no internet), at http://satmakon-marker:8000.
+#                         Its image is built on the VPS from the private
+#                         curriculum checkout and never pushed anywhere; it
+#                         runs only with the `marker` profile (COMPOSE_PROFILES=marker
+#                         in .env, once the image is built: DEPLOY.md).
 #
 # Postgres is the shared `db` container on sat_makon_network; this stack uses
 # its own database and non-superuser role (makonbook_api). No host ports are
@@ -57,10 +64,12 @@ services:
       TRUST_PROXY: "true"
       RENDERER_URL: ws://makonbook-renderer:9222
       TYPESETTER_URL: http://makonbook-typesetter:8090
+      FOUNDATION_MARKER_URL: http://satmakon-marker:8000
     networks:
       - sat_makon_network
       - render
       - typeset
+      - mark
     expose:
       - "8080"
     mem_limit: 512m
@@ -157,6 +166,44 @@ services:
         max-size: "10m"
         max-file: "3"
 
+  # The marker (spec 41.7): Python and SymPy behind a small HTTP server
+  # (the curriculum repository's tools/marker). The API sends it everything
+  # an answer needs; it reads nothing but its code and reaches nothing. Built
+  # on the VPS (`docker build -t satmakon-marker:latest
+  # /opt/satmakon-curriculum/tools/marker`, DEPLOY.md), never pulled.
+  marker:
+    image: ${MARKER_IMAGE:-satmakon-marker:latest}
+    pull_policy: never
+    profiles: [marker]
+    container_name: satmakon-marker
+    restart: always
+    user: "65534:65534" # nobody
+    environment:
+      PORT: "8000"
+      PYTHONDONTWRITEBYTECODE: "1"
+    networks:
+      - mark
+    expose:
+      - "8000"
+    mem_limit: 300m
+    read_only: true
+    tmpfs:
+      - /tmp:size=32m
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
 networks:
   sat_makon_network:
     external: true
@@ -164,3 +211,5 @@ networks:
     internal: true # the renderer reaches nothing outside it
   typeset:
     internal: true # nor does the typesetter
+  mark:
+    internal: true # nor does the marker

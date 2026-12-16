@@ -68,6 +68,7 @@ All configuration comes from environment variables (see `.env.example`).
 | `SYNC_FULL_AT` | `03:00` | Local time of the nightly full sync |
 | `TELEGRAM_BOT_TOKEN`, `TELEGRAM_ALERT_CHAT_ID` | — | Optional, set both: sync alerts, parents' reports and the parent-code guessing alarm go to this chat instead of only the log |
 | `FOUNDATION_V2` | `false` | `true` serves the Foundation course (spec 41) to the apps |
+| `FOUNDATION_MARKER_URL` | — | The marker that marks the Foundation course's typed answers (spec 41.7), e.g. `http://satmakon-marker:8000` (compose sets it). Empty: practice answers `503 marker_unavailable`, except plain numbers, which the API marks itself |
 | `DEMO_PASSWORD` | — | Optional. Secret. The demo accounts for app store reviewers (`demo.student`, `demo.teacher`; see deploy/DEPLOY.md); without it there are none |
 | `SMS_PROVIDER` | — (off) | Sign-up, proving a phone and password reset by SMS code (spec 21): `playmobile` (the old MakonBook's gateway), `eskiz`, or `log` (development: the code goes to the log). `makonbook sms test <phone>` sends one to check |
 | `PLAYMOBILE_LOGIN`, `PLAYMOBILE_PASSWORD` | — | With `SMS_PROVIDER=playmobile`: the PlayMobile (smsxabar.uz) account, as in the old app's `.env`. The password is a secret |
