@@ -214,3 +214,21 @@ func TestControlCharacters(t *testing.T) {
 		t.Errorf("save with NUL: %d %s", r.status, r.raw)
 	}
 }
+
+// Every mark sends the book's answer, the corrected one for a book error
+// (the fake marker refuses a mark whose answer isn't the check's).
+func TestMarkSendsTheBookAnswer(t *testing.T) {
+	p := fixture()
+	it := p.Items["B1-01-0003"] // class work, marked by the marker; its check's answer is 6
+	it.Answer, it.AnswerCorrected, it.Verified = `\(5\)`, `\(6\)`, "book-error"
+	p.Items["B1-01-0003"] = it
+	e, one := smallEnv(t, p)
+	cw := e.start(one, KindClasswork).body["id"].(string)
+	r := e.do(http.MethodPost, "/v1/me/foundation/attempts/"+cw+"/items/B1-01-0003/check", one, `{"parts":["6"]}`)
+	if r.status != http.StatusOK || stateOf(r, "B1-01-0003")["result"] != marker.Right {
+		t.Errorf("a mark of a book error: %d %s", r.status, r.raw)
+	}
+	if bookAnswer := (markItem{answer: ItemAnswer{Answer: `\(5\)`}}).bookAnswer(); bookAnswer != `\(5\)` {
+		t.Errorf("without a correction: %q", bookAnswer)
+	}
+}

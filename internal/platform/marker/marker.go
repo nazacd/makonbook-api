@@ -45,8 +45,10 @@ const Timeout = 5 * time.Second
 var ErrUnavailable = errors.New("the marker is not available")
 
 // Request is what /mark needs: the item's id, its form, its machine check
-// (sym, as the package has it), the book's answer (for items without sym)
-// and what the student typed, one string per part.
+// (sym, as the package has it), the book's answer (always: answer_corrected
+// when there is one, else answer, LaTeX as in the package; the marker's form
+// rules read it, and items without sym are marked against it) and what the
+// student typed, one string per part.
 type Request struct {
 	Item   string          `json:"item"`
 	Form   string          `json:"form"`

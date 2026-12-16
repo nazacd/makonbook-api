@@ -11,7 +11,7 @@ MIN_STATUS=${MIN_STATUS:-final}
 
 cd /opt/makonbook-api
 GIT_SSH_COMMAND="ssh -i /root/.ssh/curriculum" git -C "$REPO" pull --ff-only --quiet
-if [ "${BUILD_MARKER:-0}" = 1 ]; then docker build -q -t satmakon-marker:latest "$REPO/tools/marker"; docker compose --profile marker up -d marker; fi
+if [ "${BUILD_MARKER:-0}" = 1 ]; then docker build -q -f "$REPO/tools/marker/Dockerfile" -t satmakon-marker:latest "$REPO"; docker compose --profile marker up -d marker; fi
 mkdir -p "$OUT" && chmod 700 "$OUT"
 python3 "$REPO/tools/export_course.py" --out "$OUT/course-package.json" --status "$MIN_STATUS"
 chown -R 65532:65532 "$OUT"

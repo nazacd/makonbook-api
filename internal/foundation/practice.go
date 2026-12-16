@@ -81,7 +81,9 @@ func (it markItem) self() bool {
 	return it.Input != nil && len(it.Input.Parts) == 1 && it.Input.Parts[0].Kind == KindSelf
 }
 
-// bookAnswer is the answer the marker marks against when an item has no sym.
+// bookAnswer is the book's answer sent with every mark: answer_corrected
+// when there is one, else answer (the marker's form rules read it; items
+// without sym are marked against it).
 func (it markItem) bookAnswer() string {
 	if it.answer.AnswerCorrected != "" {
 		return it.answer.AnswerCorrected

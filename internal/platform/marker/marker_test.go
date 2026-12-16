@@ -69,7 +69,11 @@ func TestMark(t *testing.T) {
 	if m, err := c.Mark(ctx, Request{Item: "X-1", Form: "expand", Parts: []string{" ok ", "form"}}); err != nil || m.Result != Form || calls.Load() != 1 {
 		t.Fatalf("cached mark: %+v %v (%d calls)", m, err, calls.Load())
 	}
-	// Another form or another check is another key.
+	// Another book answer, form or check is another key.
+	if _, ok := c.Cached(Request{Item: "X-1", Form: "expand", Answer: `\(1\)`, Parts: []string{"ok", "form"}}); ok {
+		t.Error("the cache ignores the book's answer")
+	}
+
 	if _, err := c.Mark(ctx, Request{Item: "X-1", Form: "free", Parts: []string{"ok", "form"}}); err != nil || calls.Load() != 2 {
 		t.Fatalf("another form: %v (%d calls)", err, calls.Load())
 	}

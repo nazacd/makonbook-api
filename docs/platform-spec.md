@@ -2784,18 +2784,20 @@ rational, or null). The import checks them (known names; as many parts as `sym` 
   integers; anything else, "5." too, goes to the marker, so Go marks only what the marker reads the same way) is
   marked in Go: equal is
   `right`, a fraction not in lowest terms (or over 1) is `form` ("Reduce the fraction."), else `wrong`. Everything
-  else goes to the **marker** (`internal/platform/marker`): `POST /mark {item, form, sym, answer, parts}` →
+  else goes to the **marker** (`internal/platform/marker`): `POST /mark {item, form, sym, answer, parts}` (`answer`
+  always: `answer_corrected` when there is one, else the book's `answer`; the form rules read it) →
   `{result, parts: [{result, read, message}]}`, `POST /read {kind, text}` → `{read}` or `{message}`, at
   `FOUNDATION_MARKER_URL`, 5 seconds a call. Results: `right`, `form` (equivalent, not in the asked form; says
   what is asked), `wrong`, `unreadable` (says why). Marks are kept in memory (20,000, least recently used out),
-  by item, form, check and the parts with spaces normalised.
+  by item, form, check and book answer, and the parts with spaces normalised.
 - No marker, or no answer from it: `503 marker_unavailable`; nothing is used up and what was typed is kept.
 - **One limit per person** for what reaches the marker from previews, "your turn" checks and own-pace checks
   together: 60 calls a minute (`429 rate_limited`, `Retry-After: 60`). Marks the API makes itself (the fast path)
   or finds in its cache don't count; a test's submit is never limited (it is bounded by the test). So one account
   cannot keep the marker's few workers busy for everyone.
 - The marker is the curriculum repository's `tools/marker` (Python, SymPy), its image built on the server from the
-  checkout and never pushed; compose runs it on the internal `mark` network with the `marker` profile
+  checkout's root (`docker build -f tools/marker/Dockerfile -t satmakon-marker:latest /opt/satmakon-curriculum`: it
+  shares files of `tools/`) and never pushed; compose runs it on the internal `mark` network with the `marker` profile
   (DEPLOY.md, "The marker").
 
 ### 41.8 Practice

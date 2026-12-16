@@ -24,7 +24,9 @@ import (
 
 // fakeMarker follows docs/marking.md: a part equal to the check's answer is
 // right, "form" is in the wrong form, "??" can't be read, anything else is
-// wrong. While down is set it answers 500.
+// wrong. While down is set it answers 500. Like the real marker it needs the
+// book's answer with every mark (its form rules read it): a request without
+// it, or whose answer isn't the check's (answer_corrected wins), is a 400.
 func fakeMarker(t *testing.T, down *atomic.Bool, calls *atomic.Int32) *httptest.Server {
 	t.Helper()
 	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -42,6 +44,10 @@ func fakeMarker(t *testing.T, down *atomic.Bool, calls *atomic.Int32) *httptest.
 			}
 			var sym struct{ Answer string }
 			_ = json.Unmarshal(req.Sym, &sym)
+			if req.Answer == "" || !strings.Contains(req.Answer, sym.Answer) {
+				http.Error(w, "the book's answer is missing or not the check's", http.StatusBadRequest)
+				return
+			}
 			var parts []marker.Part
 			for _, p := range req.Parts {
 				switch strings.TrimSpace(p) {

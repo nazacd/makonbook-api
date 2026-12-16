@@ -469,7 +469,8 @@ nobody, read-only, with 300 MB of memory.
 Once (after `migrate up` has applied 00077):
 
 ```bash
-docker build -t satmakon-marker:latest /opt/satmakon-curriculum/tools/marker
+# from the checkout's root: the marker shares files of tools/ with the curriculum's checks
+docker build -f /opt/satmakon-curriculum/tools/marker/Dockerfile -t satmakon-marker:latest /opt/satmakon-curriculum
 echo COMPOSE_PROFILES=marker >> /opt/makonbook-api/.env   # compose starts the marker from now on
 cd /opt/makonbook-api && docker compose up -d
 docker compose ps marker      # "healthy" once /health answers (asked every 30 seconds)

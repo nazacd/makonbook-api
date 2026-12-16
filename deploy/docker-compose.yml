@@ -169,8 +169,9 @@ services:
   # The marker (spec 41.7): Python and SymPy behind a small HTTP server
   # (the curriculum repository's tools/marker). The API sends it everything
   # an answer needs; it reads nothing but its code and reaches nothing. Built
-  # on the VPS (`docker build -t satmakon-marker:latest
-  # /opt/satmakon-curriculum/tools/marker`, DEPLOY.md), never pulled.
+  # on the VPS from the curriculum checkout's root, since it shares files of
+  # tools/ (`docker build -f tools/marker/Dockerfile -t satmakon-marker:latest
+  # /opt/satmakon-curriculum`, DEPLOY.md), never pulled.
   marker:
     image: ${MARKER_IMAGE:-satmakon-marker:latest}
     pull_policy: never
