@@ -173,7 +173,7 @@ func TestFoundation(t *testing.T) {
 	r = do("/v1/me/foundation", registered)
 	units, _ = r.body["units"].([]any)
 	last, _ := units[1].(map[string]any)["lessons"].([]any)
-	if r.body["free_lessons"] != 3.0 || last[0].(map[string]any)["state"] != StateOpen ||
+	if r.body["free_lessons"] != 3.0 || last[0].(map[string]any)["state"] != StateLocked || last[0].(map[string]any)["lock"] != LockPreviousLesson ||
 		last[1].(map[string]any)["state"] != StateLocked || last[1].(map[string]any)["lock"] != LockEnrolledOnly {
 		t.Errorf("a free account's map: %s", r.raw)
 	}
@@ -185,7 +185,7 @@ func TestFoundation(t *testing.T) {
 		t.Fatalf("a student's lesson: %d %s", r.status, r.raw)
 	}
 	items, _ := r.body["items"].(map[string]any)
-	if len(items) != 5 || r.body["next"] != "l-2" || r.body["previous"] != nil ||
+	if len(items) != 6 || r.body["next"] != "l-2" || r.body["previous"] != nil ||
 		r.body["unit"].(map[string]any)["id"] != "u-1" || r.body["figures"].(map[string]any)["figures/lessons/l-1-a.svg"] == nil {
 		t.Errorf("a student's lesson: %s", r.raw)
 	}
@@ -197,7 +197,7 @@ func TestFoundation(t *testing.T) {
 			t.Errorf("a student sees the answer of %s", id)
 		}
 	}
-	for _, leak := range []string{`"teacher"`, `"reveal"`, `"sym"`, `"note"`, "Count.", "Write it.", `"task"`} {
+	for _, leak := range []string{`"teacher":`, `"reveal"`, `"sym"`, `"note"`, "Count.", "Write it.", `"task"`} {
 		if strings.Contains(r.raw, leak) {
 			t.Errorf("a student's lesson holds %s", leak)
 		}
@@ -219,8 +219,11 @@ func TestFoundation(t *testing.T) {
 	if r := do("/v1/me/foundation/lessons/l-4/items/B1-01-0017/reveal", registered); r.status != http.StatusForbidden {
 		t.Errorf("a free account's reveal past the limit: %d %s", r.status, r.raw)
 	}
-	if r := do("/v1/me/foundation/lessons/l-3", registered); r.status != http.StatusOK {
-		t.Errorf("a free account's third lesson: %d", r.status)
+	if r := do("/v1/me/foundation/lessons/l-1", registered); r.status != http.StatusOK {
+		t.Errorf("a free account's first lesson: %d", r.status)
+	}
+	if r := do("/v1/me/foundation/lessons/l-3", registered); r.status != http.StatusForbidden || !strings.Contains(r.raw, CodeLessonLocked) {
+		t.Errorf("a free account's third lesson before the second is done: %d %s", r.status, r.raw)
 	}
 	if r := do("/v1/me/foundation/lessons/nope", student); r.status != http.StatusNotFound {
 		t.Errorf("an unknown lesson: %d", r.status)

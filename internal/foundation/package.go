@@ -10,6 +10,7 @@ package foundation
 import (
 	"encoding/json"
 	"fmt"
+	"math/big"
 	"slices"
 	"strings"
 )
@@ -164,6 +165,10 @@ type Item struct {
 	Verified        string          `json:"verified,omitempty"`
 	Note            string          `json:"note,omitempty"`
 	Sym             json.RawMessage `json:"sym,omitempty"`
+	// Fast is, per answer part, the expected value as an exact rational
+	// ("-3/4") or null: the API's fast path marks such a part itself.
+	// Server only, like Sym; absent in packages made before marking.
+	Fast []*string `json:"fast,omitempty"`
 }
 
 // ItemStudent is the exercise as printed: what a student may see.
@@ -181,7 +186,37 @@ type ItemStudent struct {
 	Lesson     string `json:"lesson,omitempty"`
 	Step       int    `json:"step,omitempty"`
 	Excluded   string `json:"excluded,omitempty"`
+	// Form is what the answer must look like (value, expand, factor, …:
+	// Forms); Input the answer's fields. Absent in packages made before
+	// marking: such an item cannot be practised.
+	Form  string `json:"form,omitempty"`
+	Input *Input `json:"input,omitempty"`
 }
+
+// Input is an item's answer fields: one part per machine check
+// (docs/marking.md section 2 in the curriculum repository).
+type Input struct {
+	Parts []InputPart `json:"parts"`
+}
+
+// InputPart is one answer field: its kind chooses the help and the keys;
+// label names it when there are several; vars are the letters the keyboard
+// offers.
+type InputPart struct {
+	Kind  string   `json:"kind"`
+	Label string   `json:"label,omitempty"`
+	Vars  []string `json:"vars,omitempty"`
+}
+
+// Forms are the answer forms a set or an item may ask for.
+var Forms = []string{"value", "expand", "factor", "reduce", "simplify", "solutions", "interval", "pairs", "line", "free"}
+
+// InputKinds are the kinds of answer field.
+var InputKinds = []string{"number", "expression", "solutions", "interval", "pairs", "values", "line", "points", "sign", "yesno", "self"}
+
+// KindSelf is the field of an item a person marks (check: teacher): the
+// student compares with the answer and says whether they got it.
+const KindSelf = "self"
 
 // ItemAnswer is an item's answer: shown with the answer.
 type ItemAnswer struct {
@@ -378,9 +413,91 @@ func (p *Package) Validate(opts ImportOptions) []string {
 				bad("item %s: figure %s is not in the package", id, f)
 			}
 		}
+		for _, problem := range it.answerProblems() {
+			bad("item %s: %s", id, problem)
+		}
+	}
+	for id, raw := range p.Sets {
+		var set struct {
+			AnswerForm *string `json:"answer_form"`
+		}
+		if json.Unmarshal(raw, &set) != nil {
+			bad("set %s: not an object", id)
+		} else if set.AnswerForm != nil && !slices.Contains(Forms, *set.AnswerForm) {
+			bad("set %s: unknown answer_form %q", id, *set.AnswerForm)
+		}
 	}
 	slices.Sort(out)
 	return out
+}
+
+// answerProblems checks an item's answer fields: a known form, known kinds,
+// one part per machine check, a self part exactly for items a person marks,
+// and a fast value (a rational, or null) per part. An item without input
+// (a package made before marking) has none.
+func (it Item) answerProblems() []string {
+	var out []string
+	if it.Form != "" && !slices.Contains(Forms, it.Form) {
+		out = append(out, fmt.Sprintf("unknown form %q", it.Form))
+	}
+	if it.Input == nil {
+		if len(it.Fast) > 0 {
+			out = append(out, "fast without input")
+		}
+		return out
+	}
+	parts := it.Input.Parts
+	if want := it.checks(); len(parts) != want {
+		out = append(out, fmt.Sprintf("input has %d part(s), the machine check %d", len(parts), want))
+	}
+	self := 0
+	for _, part := range parts {
+		if !slices.Contains(InputKinds, part.Kind) {
+			out = append(out, fmt.Sprintf("unknown input kind %q", part.Kind))
+		}
+		if part.Kind == KindSelf {
+			self++
+		}
+	}
+	teacher := it.Check == "teacher"
+	switch {
+	case teacher && (self != 1 || len(parts) != 1):
+		out = append(out, "an item a person marks must have one self part")
+	case !teacher && self > 0:
+		out = append(out, "a self part on an item the machine marks")
+	case !teacher && it.Form == "":
+		out = append(out, "input without a form")
+	}
+	if len(it.Fast) > 0 {
+		if len(it.Fast) != len(parts) {
+			out = append(out, fmt.Sprintf("fast has %d entries for %d part(s)", len(it.Fast), len(parts)))
+		}
+		for _, v := range it.Fast {
+			if v == nil {
+				continue
+			}
+			if _, ok := new(big.Rat).SetString(*v); !ok {
+				out = append(out, fmt.Sprintf("fast value %q is not a rational", *v))
+			}
+		}
+	}
+	return out
+}
+
+// checks is how many machine checks an item has: a list of sym checks, one
+// check, or (no sym) one.
+func (it Item) checks() int {
+	var list []json.RawMessage
+	if len(it.Sym) > 0 && json.Unmarshal(it.Sym, &list) == nil {
+		return len(list)
+	}
+	return 1
+}
+
+// Markable says whether an item can be practised: it has answer fields (a
+// package made before marking has none).
+func (it ItemStudent) Markable() bool {
+	return it.Input != nil && len(it.Input.Parts) > 0 && (it.Form != "" || it.Input.Parts[0].Kind == KindSelf)
 }
 
 // figureRefs lists the src of every figure block in a lesson's content.

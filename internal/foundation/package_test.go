@@ -45,6 +45,41 @@ func TestValidate(t *testing.T) {
 		"wrong unit of lesson": {func(p *Package) { p.Lessons[0].Unit = "u-2" }, final, "says its unit is u-2"},
 		"item without set":     {func(p *Package) { it := p.Items["B1-01-0001"]; it.Set = "Z"; p.Items["B1-01-0001"] = it }, final, "set Z"},
 		"test after nothing":   {func(p *Package) { p.Tests[0].AfterLesson = "l-9" }, final, "lesson l-9"},
+		"unknown form":         {func(p *Package) { item(p, "B1-01-0001", func(it *Item) { it.Form = "nice" }) }, final, `unknown form "nice"`},
+		"unknown set form":     {func(p *Package) { p.Sets["B1-01-S01"] = json.RawMessage(`{"answer_form":"nice"}`) }, final, `set B1-01-S01: unknown answer_form`},
+		"unknown kind": {func(p *Package) {
+			item(p, "B1-01-0001", func(it *Item) { it.Input.Parts[0].Kind = "essay" })
+		}, final, `unknown input kind "essay"`},
+		"parts and checks": {func(p *Package) {
+			item(p, "B1-01-0001", func(it *Item) { it.Sym = json.RawMessage(`[{"task":"value"},{"task":"value"}]`) })
+		}, final, "input has 1 part(s), the machine check 2"},
+		"two parts": {func(p *Package) {
+			item(p, "B1-01-0001", func(it *Item) {
+				it.Sym = json.RawMessage(`[{"task":"value"},{"task":"value"}]`)
+				it.Input = &Input{Parts: []InputPart{{Kind: "number", Label: "a"}, {Kind: "number", Label: "b"}}}
+				it.Fast = []*string{nil, nil}
+			})
+		}, final, ""},
+		"self on a machine item": {func(p *Package) {
+			item(p, "B1-01-0001", func(it *Item) { it.Input.Parts[0].Kind = KindSelf })
+		}, final, "a self part on an item the machine marks"},
+		"teacher item not self": {func(p *Package) {
+			item(p, "B1-01-0001", func(it *Item) { it.Check = "teacher" })
+		}, final, "must have one self part"},
+		"no form": {func(p *Package) { item(p, "B1-01-0001", func(it *Item) { it.Form = "" }) }, final, "input without a form"},
+		"fast count": {func(p *Package) {
+			item(p, "B1-01-0001", func(it *Item) { it.Fast = append(it.Fast, nil) })
+		}, final, "fast has 2 entries for 1 part(s)"},
+		"fast not rational": {func(p *Package) {
+			x := "sqrt(2)"
+			item(p, "B1-01-0001", func(it *Item) { it.Fast = []*string{&x} })
+		}, final, `fast value "sqrt(2)" is not a rational`},
+		"an old package": {func(p *Package) {
+			for id := range p.Items {
+				item(p, id, func(it *Item) { it.Form, it.Input, it.Fast = "", nil, nil })
+			}
+			p.Sets["B1-01-S01"] = json.RawMessage(`{"id":"B1-01-S01"}`)
+		}, final, ""},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -59,6 +94,17 @@ func TestValidate(t *testing.T) {
 			}
 		})
 	}
+}
+
+func item(p *Package, id string, change func(*Item)) {
+	it := p.Items[id]
+	if it.Input != nil {
+		in := *it.Input
+		in.Parts = append([]InputPart(nil), in.Parts...)
+		it.Input = &in
+	}
+	change(&it)
+	p.Items[id] = it
 }
 
 func TestFigureRefs(t *testing.T) {

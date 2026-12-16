@@ -11,6 +11,23 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const deleteDue = `-- name: DeleteDue :execrows
+DELETE FROM foundation_due_dates WHERE id = $1 AND group_id = $2
+`
+
+type DeleteDueParams struct {
+	ID      pgtype.UUID
+	GroupID int32
+}
+
+func (q *Queries) DeleteDue(ctx context.Context, arg DeleteDueParams) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteDue, arg.ID, arg.GroupID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const figures = `-- name: Figures :many
 SELECT path, body FROM foundation_figures WHERE version = $1 AND path = ANY ($2::text[])
 ORDER BY path
@@ -46,6 +63,327 @@ func (q *Queries) Figures(ctx context.Context, arg FiguresParams) ([]FiguresRow,
 	return items, nil
 }
 
+const finishAttempt = `-- name: FinishAttempt :exec
+UPDATE foundation_attempts
+SET state = $1, updated_at = now(), finished_at = $2, late = $3,
+    correct = $4, total = $5, percent = $6, passed = $7
+WHERE id = $8
+`
+
+type FinishAttemptParams struct {
+	State      []byte
+	FinishedAt pgtype.Timestamptz
+	Late       bool
+	Correct    pgtype.Int2
+	Total      pgtype.Int2
+	Percent    pgtype.Int2
+	Passed     pgtype.Bool
+	ID         pgtype.UUID
+}
+
+func (q *Queries) FinishAttempt(ctx context.Context, arg FinishAttemptParams) error {
+	_, err := q.db.Exec(ctx, finishAttempt,
+		arg.State,
+		arg.FinishedAt,
+		arg.Late,
+		arg.Correct,
+		arg.Total,
+		arg.Percent,
+		arg.Passed,
+		arg.ID,
+	)
+	return err
+}
+
+const firstImport = `-- name: FirstImport :one
+SELECT min(imported_at)::timestamptz AS at FROM foundation_versions
+`
+
+// The day the course was first imported (the default anchor of a group's place).
+func (q *Queries) FirstImport(ctx context.Context) (pgtype.Timestamptz, error) {
+	row := q.db.QueryRow(ctx, firstImport)
+	var at pgtype.Timestamptz
+	err := row.Scan(&at)
+	return at, err
+}
+
+const getAttempt = `-- name: GetAttempt :one
+SELECT id, student_client_id, course, place, kind, version, item_ids, state, pass, deadline_at, due_id, started_at, updated_at, finished_at, late, correct, total, percent, passed FROM foundation_attempts WHERE id = $1
+`
+
+func (q *Queries) GetAttempt(ctx context.Context, id pgtype.UUID) (FoundationAttempt, error) {
+	row := q.db.QueryRow(ctx, getAttempt, id)
+	var i FoundationAttempt
+	err := row.Scan(
+		&i.ID,
+		&i.StudentClientID,
+		&i.Course,
+		&i.Place,
+		&i.Kind,
+		&i.Version,
+		&i.ItemIds,
+		&i.State,
+		&i.Pass,
+		&i.DeadlineAt,
+		&i.DueID,
+		&i.StartedAt,
+		&i.UpdatedAt,
+		&i.FinishedAt,
+		&i.Late,
+		&i.Correct,
+		&i.Total,
+		&i.Percent,
+		&i.Passed,
+	)
+	return i, err
+}
+
+const getDue = `-- name: GetDue :one
+SELECT id, group_id, course, kind, place, due_at, teacher_id, created_at, updated_at FROM foundation_due_dates WHERE id = $1
+`
+
+func (q *Queries) GetDue(ctx context.Context, id pgtype.UUID) (FoundationDueDate, error) {
+	row := q.db.QueryRow(ctx, getDue, id)
+	var i FoundationDueDate
+	err := row.Scan(
+		&i.ID,
+		&i.GroupID,
+		&i.Course,
+		&i.Kind,
+		&i.Place,
+		&i.DueAt,
+		&i.TeacherID,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const getPosition = `-- name: GetPosition :one
+SELECT group_id, course, lesson, since, set_by_teacher, updated_at
+FROM foundation_group_position WHERE group_id = $1 AND course = $2
+`
+
+type GetPositionParams struct {
+	GroupID int32
+	Course  string
+}
+
+func (q *Queries) GetPosition(ctx context.Context, arg GetPositionParams) (FoundationGroupPosition, error) {
+	row := q.db.QueryRow(ctx, getPosition, arg.GroupID, arg.Course)
+	var i FoundationGroupPosition
+	err := row.Scan(
+		&i.GroupID,
+		&i.Course,
+		&i.Lesson,
+		&i.Since,
+		&i.SetByTeacher,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const groupDues = `-- name: GroupDues :many
+SELECT id, group_id, course, kind, place, due_at, teacher_id, created_at, updated_at FROM foundation_due_dates WHERE group_id = ANY ($1::int[]) AND course = $2
+ORDER BY due_at, id
+`
+
+type GroupDuesParams struct {
+	GroupIds []int32
+	Course   string
+}
+
+func (q *Queries) GroupDues(ctx context.Context, arg GroupDuesParams) ([]FoundationDueDate, error) {
+	rows, err := q.db.Query(ctx, groupDues, arg.GroupIds, arg.Course)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []FoundationDueDate
+	for rows.Next() {
+		var i FoundationDueDate
+		if err := rows.Scan(
+			&i.ID,
+			&i.GroupID,
+			&i.Course,
+			&i.Kind,
+			&i.Place,
+			&i.DueAt,
+			&i.TeacherID,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const groupInfo = `-- name: GroupInfo :one
+SELECT g.id, g.name, g.discipline, g.level,
+       (SELECT min(s.begin_date) FROM schedule_items s WHERE s.group_id = g.id)::date AS starts_on
+FROM groups g WHERE g.id = $1 AND g.removed_at IS NULL
+`
+
+type GroupInfoRow struct {
+	ID         int32
+	Name       string
+	Discipline string
+	Level      string
+	StartsOn   pgtype.Date
+}
+
+// A group, with the day its schedule began.
+func (q *Queries) GroupInfo(ctx context.Context, id int32) (GroupInfoRow, error) {
+	row := q.db.QueryRow(ctx, groupInfo, id)
+	var i GroupInfoRow
+	err := row.Scan(
+		&i.ID,
+		&i.Name,
+		&i.Discipline,
+		&i.Level,
+		&i.StartsOn,
+	)
+	return i, err
+}
+
+const heldDays = `-- name: HeldDays :one
+SELECT count(*) FILTER (WHERE EXISTS (SELECT 1 FROM attendance_sessions a WHERE a.group_id = d.group_id AND a.date = d.date)
+                           OR EXISTS (SELECT 1 FROM attendance_records r WHERE r.group_id = d.group_id AND r.date = d.date))::int AS held,
+       count(*)::int AS scheduled,
+       (EXISTS (SELECT 1 FROM attendance_sessions a WHERE a.group_id = $1)
+        OR EXISTS (SELECT 1 FROM attendance_records r WHERE r.group_id = $1))::bool AS takes_attendance,
+       (EXISTS (SELECT 1 FROM lesson_days t WHERE t.group_id = $1 AND t.date = $2::date))::bool AS lesson_today
+FROM lesson_days d
+WHERE d.group_id = $1 AND d.date >= $3::date AND d.date < $2::date
+`
+
+type HeldDaysParams struct {
+	GroupID int32
+	Today   pgtype.Date
+	Since   pgtype.Date
+}
+
+type HeldDaysRow struct {
+	Held            int32
+	Scheduled       int32
+	TakesAttendance bool
+	LessonToday     bool
+}
+
+// A group's lesson days from since to before today: those held (attendance
+// taken in the app or in HolliHop) and all of them; and whether the group
+// ever takes attendance.
+func (q *Queries) HeldDays(ctx context.Context, arg HeldDaysParams) (HeldDaysRow, error) {
+	row := q.db.QueryRow(ctx, heldDays, arg.GroupID, arg.Today, arg.Since)
+	var i HeldDaysRow
+	err := row.Scan(
+		&i.Held,
+		&i.Scheduled,
+		&i.TakesAttendance,
+		&i.LessonToday,
+	)
+	return i, err
+}
+
+const insertAnswer = `-- name: InsertAnswer :exec
+INSERT INTO foundation_answers (student_client_id, course, attempt_id, lesson_id, item_id, kind, parts, result, marks, fast)
+VALUES ($1, $2, $3, $4, $5, $6,
+        $7::text[], $8, $9, $10)
+`
+
+type InsertAnswerParams struct {
+	StudentClientID int32
+	Course          string
+	AttemptID       pgtype.UUID
+	LessonID        pgtype.Text
+	ItemID          string
+	Kind            string
+	Parts           []string
+	Result          string
+	Marks           []byte
+	Fast            bool
+}
+
+func (q *Queries) InsertAnswer(ctx context.Context, arg InsertAnswerParams) error {
+	_, err := q.db.Exec(ctx, insertAnswer,
+		arg.StudentClientID,
+		arg.Course,
+		arg.AttemptID,
+		arg.LessonID,
+		arg.ItemID,
+		arg.Kind,
+		arg.Parts,
+		arg.Result,
+		arg.Marks,
+		arg.Fast,
+	)
+	return err
+}
+
+const insertAttempt = `-- name: InsertAttempt :one
+INSERT INTO foundation_attempts (student_client_id, course, place, kind, version, item_ids, state, pass, deadline_at, due_id)
+VALUES ($1, $2, $3, $4, $5, $6::text[], $7, $8,
+        $9, $10)
+ON CONFLICT (student_client_id, course, place, kind) WHERE finished_at IS NULL DO NOTHING
+RETURNING id, student_client_id, course, place, kind, version, item_ids, state, pass, deadline_at, due_id, started_at, updated_at, finished_at, late, correct, total, percent, passed
+`
+
+type InsertAttemptParams struct {
+	StudentClientID int32
+	Course          string
+	Place           string
+	Kind            string
+	Version         int32
+	ItemIds         []string
+	State           []byte
+	Pass            pgtype.Float4
+	DeadlineAt      pgtype.Timestamptz
+	DueID           pgtype.UUID
+}
+
+func (q *Queries) InsertAttempt(ctx context.Context, arg InsertAttemptParams) (FoundationAttempt, error) {
+	row := q.db.QueryRow(ctx, insertAttempt,
+		arg.StudentClientID,
+		arg.Course,
+		arg.Place,
+		arg.Kind,
+		arg.Version,
+		arg.ItemIds,
+		arg.State,
+		arg.Pass,
+		arg.DeadlineAt,
+		arg.DueID,
+	)
+	var i FoundationAttempt
+	err := row.Scan(
+		&i.ID,
+		&i.StudentClientID,
+		&i.Course,
+		&i.Place,
+		&i.Kind,
+		&i.Version,
+		&i.ItemIds,
+		&i.State,
+		&i.Pass,
+		&i.DeadlineAt,
+		&i.DueID,
+		&i.StartedAt,
+		&i.UpdatedAt,
+		&i.FinishedAt,
+		&i.Late,
+		&i.Correct,
+		&i.Total,
+		&i.Percent,
+		&i.Passed,
+	)
+	return i, err
+}
+
 type InsertFiguresParams struct {
 	Version int32
 	Path    string
@@ -62,6 +400,7 @@ type InsertItemsParams struct {
 	Reveal   []byte
 	Note     pgtype.Text
 	Sym      []byte
+	Fast     []byte
 }
 
 type InsertLessonsParams struct {
@@ -73,6 +412,30 @@ type InsertLessonsParams struct {
 	Content  []byte
 	Reveal   []byte
 	Teacher  []byte
+}
+
+const insertPosition = `-- name: InsertPosition :exec
+INSERT INTO foundation_group_position (group_id, course, lesson, since, set_by_teacher)
+VALUES ($1, $2, $3, $4, NULL)
+ON CONFLICT (group_id, course) DO NOTHING
+`
+
+type InsertPositionParams struct {
+	GroupID int32
+	Course  string
+	Lesson  int16
+	Since   pgtype.Date
+}
+
+// The default anchor, written once (a teacher's change replaces it).
+func (q *Queries) InsertPosition(ctx context.Context, arg InsertPositionParams) error {
+	_, err := q.db.Exec(ctx, insertPosition,
+		arg.GroupID,
+		arg.Course,
+		arg.Lesson,
+		arg.Since,
+	)
+	return err
 }
 
 type InsertSetsParams struct {
@@ -216,6 +579,355 @@ func (q *Queries) Lesson(ctx context.Context, arg LessonParams) (LessonRow, erro
 	return i, err
 }
 
+const lessonMetas = `-- name: LessonMetas :many
+
+SELECT lesson_id, meta FROM foundation_lessons WHERE version = $1 ORDER BY number
+`
+
+type LessonMetasRow struct {
+	LessonID string
+	Meta     []byte
+}
+
+// Practice, marking and progress (spec 41.6–41.11) ---------------------------
+// Every lesson's plan of a version (the practice lists, for progress).
+func (q *Queries) LessonMetas(ctx context.Context, version int32) ([]LessonMetasRow, error) {
+	rows, err := q.db.Query(ctx, lessonMetas, version)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []LessonMetasRow
+	for rows.Next() {
+		var i LessonMetasRow
+		if err := rows.Scan(&i.LessonID, &i.Meta); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const lockAttempt = `-- name: LockAttempt :one
+SELECT id, student_client_id, course, place, kind, version, item_ids, state, pass, deadline_at, due_id, started_at, updated_at, finished_at, late, correct, total, percent, passed FROM foundation_attempts WHERE id = $1 FOR UPDATE
+`
+
+func (q *Queries) LockAttempt(ctx context.Context, id pgtype.UUID) (FoundationAttempt, error) {
+	row := q.db.QueryRow(ctx, lockAttempt, id)
+	var i FoundationAttempt
+	err := row.Scan(
+		&i.ID,
+		&i.StudentClientID,
+		&i.Course,
+		&i.Place,
+		&i.Kind,
+		&i.Version,
+		&i.ItemIds,
+		&i.State,
+		&i.Pass,
+		&i.DeadlineAt,
+		&i.DueID,
+		&i.StartedAt,
+		&i.UpdatedAt,
+		&i.FinishedAt,
+		&i.Late,
+		&i.Correct,
+		&i.Total,
+		&i.Percent,
+		&i.Passed,
+	)
+	return i, err
+}
+
+const markItems = `-- name: MarkItems :many
+SELECT item_id, set_id, lesson_id, student, reveal, note, sym, fast
+FROM foundation_items WHERE version = $1 AND item_id = ANY ($2::text[])
+ORDER BY item_id
+`
+
+type MarkItemsParams struct {
+	Version int32
+	Ids     []string
+}
+
+type MarkItemsRow struct {
+	ItemID   string
+	SetID    string
+	LessonID pgtype.Text
+	Student  []byte
+	Reveal   []byte
+	Note     pgtype.Text
+	Sym      []byte
+	Fast     []byte
+}
+
+// Items with everything marking needs (server only: sym and fast).
+func (q *Queries) MarkItems(ctx context.Context, arg MarkItemsParams) ([]MarkItemsRow, error) {
+	rows, err := q.db.Query(ctx, markItems, arg.Version, arg.Ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []MarkItemsRow
+	for rows.Next() {
+		var i MarkItemsRow
+		if err := rows.Scan(
+			&i.ItemID,
+			&i.SetID,
+			&i.LessonID,
+			&i.Student,
+			&i.Reveal,
+			&i.Note,
+			&i.Sym,
+			&i.Fast,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const notify = `-- name: Notify :exec
+INSERT INTO notifications (person_kind, person_id, kind, title, body, link, dedup_key)
+VALUES ('student', $1, 'assignment', $2, $3, $4, $5)
+ON CONFLICT (dedup_key) WHERE dedup_key IS NOT NULL DO NOTHING
+`
+
+type NotifyParams struct {
+	PersonID int32
+	Title    string
+	Body     string
+	Link     pgtype.Text
+	DedupKey pgtype.Text
+}
+
+// A student is told once per due date and time.
+func (q *Queries) Notify(ctx context.Context, arg NotifyParams) error {
+	_, err := q.db.Exec(ctx, notify,
+		arg.PersonID,
+		arg.Title,
+		arg.Body,
+		arg.Link,
+		arg.DedupKey,
+	)
+	return err
+}
+
+const openAttempt = `-- name: OpenAttempt :one
+SELECT id, student_client_id, course, place, kind, version, item_ids, state, pass, deadline_at, due_id, started_at, updated_at, finished_at, late, correct, total, percent, passed FROM foundation_attempts
+WHERE student_client_id = $1 AND course = $2 AND place = $3 AND kind = $4
+  AND finished_at IS NULL
+`
+
+type OpenAttemptParams struct {
+	StudentClientID int32
+	Course          string
+	Place           string
+	Kind            string
+}
+
+func (q *Queries) OpenAttempt(ctx context.Context, arg OpenAttemptParams) (FoundationAttempt, error) {
+	row := q.db.QueryRow(ctx, openAttempt,
+		arg.StudentClientID,
+		arg.Course,
+		arg.Place,
+		arg.Kind,
+	)
+	var i FoundationAttempt
+	err := row.Scan(
+		&i.ID,
+		&i.StudentClientID,
+		&i.Course,
+		&i.Place,
+		&i.Kind,
+		&i.Version,
+		&i.ItemIds,
+		&i.State,
+		&i.Pass,
+		&i.DeadlineAt,
+		&i.DueID,
+		&i.StartedAt,
+		&i.UpdatedAt,
+		&i.FinishedAt,
+		&i.Late,
+		&i.Correct,
+		&i.Total,
+		&i.Percent,
+		&i.Passed,
+	)
+	return i, err
+}
+
+const poolItems = `-- name: PoolItems :many
+SELECT item_id, set_id, student FROM foundation_items
+WHERE version = $1 AND lesson_id = $2 ORDER BY item_id
+`
+
+type PoolItemsParams struct {
+	Version  int32
+	LessonID pgtype.Text
+}
+
+type PoolItemsRow struct {
+	ItemID  string
+	SetID   string
+	Student []byte
+}
+
+// The exercises of a lesson's sets (its pool): retakes and extra practice.
+func (q *Queries) PoolItems(ctx context.Context, arg PoolItemsParams) ([]PoolItemsRow, error) {
+	rows, err := q.db.Query(ctx, poolItems, arg.Version, arg.LessonID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []PoolItemsRow
+	for rows.Next() {
+		var i PoolItemsRow
+		if err := rows.Scan(&i.ItemID, &i.SetID, &i.Student); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const roster = `-- name: Roster :many
+SELECT DISTINCT st.client_id,
+       coalesce(st.first_name_custom, st.first_name)::text AS first_name,
+       coalesce(st.last_name_custom, st.last_name)::text AS last_name
+FROM enrollments e JOIN students st ON st.client_id = e.student_client_id
+WHERE e.group_id = $1 AND st.deactivated_at IS NULL
+  AND (e.begin_date IS NULL OR e.begin_date <= $2::date)
+  AND (e.end_date IS NULL OR e.end_date >= $2::date)
+ORDER BY last_name, first_name, st.client_id
+`
+
+type RosterParams struct {
+	GroupID int32
+	Today   pgtype.Date
+}
+
+type RosterRow struct {
+	ClientID  int32
+	FirstName string
+	LastName  string
+}
+
+// The students enrolled in a group now, by name.
+func (q *Queries) Roster(ctx context.Context, arg RosterParams) ([]RosterRow, error) {
+	rows, err := q.db.Query(ctx, roster, arg.GroupID, arg.Today)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []RosterRow
+	for rows.Next() {
+		var i RosterRow
+		if err := rows.Scan(&i.ClientID, &i.FirstName, &i.LastName); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const saveAttempt = `-- name: SaveAttempt :exec
+UPDATE foundation_attempts SET state = $1, updated_at = now() WHERE id = $2
+`
+
+type SaveAttemptParams struct {
+	State []byte
+	ID    pgtype.UUID
+}
+
+func (q *Queries) SaveAttempt(ctx context.Context, arg SaveAttemptParams) error {
+	_, err := q.db.Exec(ctx, saveAttempt, arg.State, arg.ID)
+	return err
+}
+
+const setDue = `-- name: SetDue :one
+
+INSERT INTO foundation_due_dates (group_id, course, kind, place, due_at, teacher_id)
+VALUES ($1, $2, $3, $4, $5, $6)
+ON CONFLICT (group_id, course, kind, place) DO UPDATE
+SET due_at = excluded.due_at, teacher_id = excluded.teacher_id, updated_at = now()
+RETURNING id, group_id, course, kind, place, due_at, teacher_id, created_at, updated_at
+`
+
+type SetDueParams struct {
+	GroupID   int32
+	Course    string
+	Kind      string
+	Place     string
+	DueAt     pgtype.Timestamptz
+	TeacherID int32
+}
+
+// Due dates ------------------------------------------------------------------
+func (q *Queries) SetDue(ctx context.Context, arg SetDueParams) (FoundationDueDate, error) {
+	row := q.db.QueryRow(ctx, setDue,
+		arg.GroupID,
+		arg.Course,
+		arg.Kind,
+		arg.Place,
+		arg.DueAt,
+		arg.TeacherID,
+	)
+	var i FoundationDueDate
+	err := row.Scan(
+		&i.ID,
+		&i.GroupID,
+		&i.Course,
+		&i.Kind,
+		&i.Place,
+		&i.DueAt,
+		&i.TeacherID,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const setPosition = `-- name: SetPosition :exec
+INSERT INTO foundation_group_position (group_id, course, lesson, since, set_by_teacher)
+VALUES ($1, $2, $3, $4, $5)
+ON CONFLICT (group_id, course) DO UPDATE
+SET lesson = excluded.lesson, since = excluded.since, set_by_teacher = excluded.set_by_teacher, updated_at = now()
+`
+
+type SetPositionParams struct {
+	GroupID   int32
+	Course    string
+	Lesson    int16
+	Since     pgtype.Date
+	TeacherID pgtype.Int4
+}
+
+func (q *Queries) SetPosition(ctx context.Context, arg SetPositionParams) error {
+	_, err := q.db.Exec(ctx, setPosition,
+		arg.GroupID,
+		arg.Course,
+		arg.Lesson,
+		arg.Since,
+		arg.TeacherID,
+	)
+	return err
+}
+
 const sets = `-- name: Sets :many
 SELECT set_id, data FROM foundation_sets WHERE version = $1 AND set_id = ANY ($2::text[])
 ORDER BY set_id
@@ -249,6 +961,289 @@ func (q *Queries) Sets(ctx context.Context, arg SetsParams) ([]SetsRow, error) {
 		return nil, err
 	}
 	return items, nil
+}
+
+const studentAnswers = `-- name: StudentAnswers :many
+SELECT id, attempt_id, lesson_id, item_id, kind, parts, result, marks, fast, created_at
+FROM foundation_answers
+WHERE student_client_id = $1 AND course = $2
+ORDER BY created_at DESC, id DESC
+LIMIT $3
+`
+
+type StudentAnswersParams struct {
+	StudentClientID int32
+	Course          string
+	MaxRows         int32
+}
+
+type StudentAnswersRow struct {
+	ID        int64
+	AttemptID pgtype.UUID
+	LessonID  pgtype.Text
+	ItemID    string
+	Kind      string
+	Parts     []string
+	Result    string
+	Marks     []byte
+	Fast      bool
+	CreatedAt pgtype.Timestamptz
+}
+
+// A student's answers, newest first.
+func (q *Queries) StudentAnswers(ctx context.Context, arg StudentAnswersParams) ([]StudentAnswersRow, error) {
+	rows, err := q.db.Query(ctx, studentAnswers, arg.StudentClientID, arg.Course, arg.MaxRows)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []StudentAnswersRow
+	for rows.Next() {
+		var i StudentAnswersRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.AttemptID,
+			&i.LessonID,
+			&i.ItemID,
+			&i.Kind,
+			&i.Parts,
+			&i.Result,
+			&i.Marks,
+			&i.Fast,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const studentAttempts = `-- name: StudentAttempts :many
+SELECT id, student_client_id, course, place, kind, version, item_ids, state, pass, deadline_at, due_id, started_at, updated_at, finished_at, late, correct, total, percent, passed FROM foundation_attempts
+WHERE student_client_id = $1 AND course = $2
+ORDER BY started_at, id
+`
+
+type StudentAttemptsParams struct {
+	StudentClientID int32
+	Course          string
+}
+
+// A student's attempts in a course, oldest first.
+func (q *Queries) StudentAttempts(ctx context.Context, arg StudentAttemptsParams) ([]FoundationAttempt, error) {
+	rows, err := q.db.Query(ctx, studentAttempts, arg.StudentClientID, arg.Course)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []FoundationAttempt
+	for rows.Next() {
+		var i FoundationAttempt
+		if err := rows.Scan(
+			&i.ID,
+			&i.StudentClientID,
+			&i.Course,
+			&i.Place,
+			&i.Kind,
+			&i.Version,
+			&i.ItemIds,
+			&i.State,
+			&i.Pass,
+			&i.DeadlineAt,
+			&i.DueID,
+			&i.StartedAt,
+			&i.UpdatedAt,
+			&i.FinishedAt,
+			&i.Late,
+			&i.Correct,
+			&i.Total,
+			&i.Percent,
+			&i.Passed,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const studentGroups = `-- name: StudentGroups :many
+
+SELECT g.id, g.name, g.discipline, g.level
+FROM groups g
+WHERE g.removed_at IS NULL
+  AND EXISTS (
+      SELECT 1 FROM enrollments e
+      WHERE e.group_id = g.id AND e.student_client_id = $1
+        AND (e.begin_date IS NULL OR e.begin_date <= $2::date)
+        AND (e.end_date IS NULL OR e.end_date >= $2::date))
+ORDER BY g.id
+`
+
+type StudentGroupsParams struct {
+	ClientID int32
+	Today    pgtype.Date
+}
+
+type StudentGroupsRow struct {
+	ID         int32
+	Name       string
+	Discipline string
+	Level      string
+}
+
+// Groups and their place ----------------------------------------------------
+// The groups a student is enrolled in now.
+func (q *Queries) StudentGroups(ctx context.Context, arg StudentGroupsParams) ([]StudentGroupsRow, error) {
+	rows, err := q.db.Query(ctx, studentGroups, arg.ClientID, arg.Today)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []StudentGroupsRow
+	for rows.Next() {
+		var i StudentGroupsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Name,
+			&i.Discipline,
+			&i.Level,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const studentsAttempts = `-- name: StudentsAttempts :many
+SELECT id, student_client_id, course, place, kind, version, item_ids, state, pass, deadline_at, due_id, started_at, updated_at, finished_at, late, correct, total, percent, passed FROM foundation_attempts
+WHERE student_client_id = ANY ($1::int[]) AND course = $2
+ORDER BY started_at, id
+`
+
+type StudentsAttemptsParams struct {
+	Ids    []int32
+	Course string
+}
+
+// The attempts of several students (a group's table), oldest first.
+func (q *Queries) StudentsAttempts(ctx context.Context, arg StudentsAttemptsParams) ([]FoundationAttempt, error) {
+	rows, err := q.db.Query(ctx, studentsAttempts, arg.Ids, arg.Course)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []FoundationAttempt
+	for rows.Next() {
+		var i FoundationAttempt
+		if err := rows.Scan(
+			&i.ID,
+			&i.StudentClientID,
+			&i.Course,
+			&i.Place,
+			&i.Kind,
+			&i.Version,
+			&i.ItemIds,
+			&i.State,
+			&i.Pass,
+			&i.DeadlineAt,
+			&i.DueID,
+			&i.StartedAt,
+			&i.UpdatedAt,
+			&i.FinishedAt,
+			&i.Late,
+			&i.Correct,
+			&i.Total,
+			&i.Percent,
+			&i.Passed,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const teacherDayGroups = `-- name: TeacherDayGroups :many
+SELECT DISTINCT g.id, g.name, g.discipline, g.level
+FROM lesson_days d
+JOIN groups g ON g.id = d.group_id AND g.removed_at IS NULL
+JOIN schedule_items s ON s.group_id = d.group_id AND s.id = ANY (d.schedule_item_ids)
+WHERE d.date = $1::date AND $2::int = ANY (s.teacher_ids)
+ORDER BY g.id
+`
+
+type TeacherDayGroupsParams struct {
+	Day       pgtype.Date
+	TeacherID int32
+}
+
+type TeacherDayGroupsRow struct {
+	ID         int32
+	Name       string
+	Discipline string
+	Level      string
+}
+
+// The groups a teacher has a lesson with on a day.
+func (q *Queries) TeacherDayGroups(ctx context.Context, arg TeacherDayGroupsParams) ([]TeacherDayGroupsRow, error) {
+	rows, err := q.db.Query(ctx, teacherDayGroups, arg.Day, arg.TeacherID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []TeacherDayGroupsRow
+	for rows.Next() {
+		var i TeacherDayGroupsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Name,
+			&i.Discipline,
+			&i.Level,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const teachesGroup = `-- name: TeachesGroup :one
+SELECT EXISTS (
+    SELECT 1 FROM schedule_items s JOIN groups g ON g.id = s.group_id
+    WHERE s.group_id = $1 AND g.removed_at IS NULL AND $2::int = ANY (s.teacher_ids)
+      AND (s.end_date IS NULL OR s.end_date >= $3::date))
+`
+
+type TeachesGroupParams struct {
+	GroupID   int32
+	TeacherID int32
+	Today     pgtype.Date
+}
+
+// Whether a teacher teaches a group now or later (as assignments').
+func (q *Queries) TeachesGroup(ctx context.Context, arg TeachesGroupParams) (bool, error) {
+	row := q.db.QueryRow(ctx, teachesGroup, arg.GroupID, arg.TeacherID, arg.Today)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
 }
 
 const versions = `-- name: Versions :many

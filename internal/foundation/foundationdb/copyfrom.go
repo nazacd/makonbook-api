@@ -72,6 +72,7 @@ func (r iteratorForInsertItems) Values() ([]interface{}, error) {
 		r.rows[0].Reveal,
 		r.rows[0].Note,
 		r.rows[0].Sym,
+		r.rows[0].Fast,
 	}, nil
 }
 
@@ -80,7 +81,7 @@ func (r iteratorForInsertItems) Err() error {
 }
 
 func (q *Queries) InsertItems(ctx context.Context, arg []InsertItemsParams) (int64, error) {
-	return q.db.CopyFrom(ctx, []string{"foundation_items"}, []string{"version", "item_id", "set_id", "lesson_id", "step", "student", "reveal", "note", "sym"}, &iteratorForInsertItems{rows: arg})
+	return q.db.CopyFrom(ctx, []string{"foundation_items"}, []string{"version", "item_id", "set_id", "lesson_id", "step", "student", "reveal", "note", "sym", "fast"}, &iteratorForInsertItems{rows: arg})
 }
 
 // iteratorForInsertLessons implements pgx.CopyFromSource.

@@ -9,6 +9,10 @@ import (
 // fixture is a made-up course package (the real one is never committed):
 // two units of two lessons, each lesson one step with a worked example and
 // a "your turn" exercise, practice lists, a checkpoint per unit, one test.
+// Every exercise is "n + n" with the answer 2n, typed as a number (marked
+// by the API's fast path), except class work, typed as an expression (marked
+// by the marker). Lesson 1 also has two more exercises of its set (its pool:
+// retakes and extra practice) and one a person marks (in its extra homework).
 func fixture() *Package {
 	p := &Package{
 		Schema: PackageSchema,
@@ -27,15 +31,24 @@ func fixture() *Package {
 	item := func(lesson string, step int) string {
 		n++
 		id := fmt.Sprintf("B1-01-%04d", n)
+		fast := fmt.Sprint(2 * n)
 		p.Items[id] = Item{
 			ItemStudent: ItemStudent{ID: id, Set: "B1-01-S01", Number: n, Page: 1, Difficulty: "easy", Check: "auto",
-				Problem: fmt.Sprintf(`\(%d + %d\)`, n, n), Lesson: lesson, Step: step},
+				Problem: fmt.Sprintf(`\(%d + %d\)`, n, n), Lesson: lesson, Step: step,
+				Form: "value", Input: &Input{Parts: []InputPart{{Kind: "number"}}}},
 			Answer: fmt.Sprintf(`\(%d\)`, 2*n), Note: "note " + id,
-			Sym: json.RawMessage(fmt.Sprintf(`{"task":"value","answer":"%d"}`, 2*n)),
+			Sym:  json.RawMessage(fmt.Sprintf(`{"task":"value","answer":"%d"}`, 2*n)),
+			Fast: []*string{&fast},
 		}
 		return id
 	}
-	p.Sets["B1-01-S01"] = json.RawMessage(`{"id":"B1-01-S01","instruction":"Add.","instruction_ru":"Сложите."}`)
+	expression := func(id string) string { // marked by the marker
+		it := p.Items[id]
+		it.Form, it.Input, it.Fast = "expand", &Input{Parts: []InputPart{{Kind: "expression", Vars: []string{"x"}}}}, nil
+		p.Items[id] = it
+		return id
+	}
+	p.Sets["B1-01-S01"] = json.RawMessage(`{"id":"B1-01-S01","instruction":"Add.","instruction_ru":"Сложите.","answer_form":"value"}`)
 	for u := 1; u <= 2; u++ {
 		unit := Unit{ID: fmt.Sprintf("u-%d", u), Number: u, Week: u, Month: 1, Book: "Book One", Title: fmt.Sprintf("Unit %d", u),
 			Summary: "A unit.", Stop: Stop{University: "Example University", City: "Example", Country: "Atlantis"}}
@@ -55,7 +68,7 @@ func fixture() *Package {
 				Content: json.RawMessage(content),
 				Reveal:  map[string]json.RawMessage{try: json.RawMessage(`{"hint":"Count.","solution":[{"math":"\\(2\\)"}]}`)},
 				Teacher: json.RawMessage(`{"timing":[{"part":"warm-up","minutes":120}],"board":["Write it."]}`),
-				Practice: Practice{WarmUp: []string{}, Classwork: []string{item(id, 1)}, HomeworkCore: []string{item(id, 1)},
+				Practice: Practice{WarmUp: []string{}, Classwork: []string{expression(item(id, 1))}, HomeworkCore: []string{item(id, 1)},
 					HomeworkExtra: []string{}, LevelCheck: Check{Items: []string{item(id, 1)}, Pass: 0.8}},
 			}
 			p.Lessons = append(p.Lessons, l)
@@ -65,6 +78,15 @@ func fixture() *Package {
 		p.Units = append(p.Units, unit)
 	}
 	p.Tests = []Test{{ID: "t-1", Month: 1, Book: "Book One", AfterLesson: "l-4", Items: []string{item("", 0)}, Pass: 0.8}}
+	n = 100
+	item("l-1", 1)
+	item("l-1", 1)
+	self := item("l-1", 1)
+	it := p.Items[self]
+	it.Check, it.Form, it.Input, it.Fast, it.Sym = "teacher", "", &Input{Parts: []InputPart{{Kind: KindSelf}}}, nil, nil
+	it.Answer = "Draw it."
+	p.Items[self] = it
+	p.Lessons[0].Practice.HomeworkExtra = []string{self}
 	p.Course.Exercises = len(p.Items)
 	return p
 }

@@ -53,6 +53,7 @@ import (
 	"github.com/nazacd/makonbook-api/internal/platform/httpx"
 	"github.com/nazacd/makonbook-api/internal/platform/logging"
 	"github.com/nazacd/makonbook-api/internal/platform/mail"
+	"github.com/nazacd/makonbook-api/internal/platform/marker"
 	"github.com/nazacd/makonbook-api/internal/platform/migrate"
 	"github.com/nazacd/makonbook-api/internal/platform/postgres"
 	"github.com/nazacd/makonbook-api/internal/platform/r2"
@@ -232,6 +233,9 @@ func openDB(ctx context.Context, cfg config.Config) (*pgxpool.Pool, error) {
 	return pool, nil
 }
 
+// foundationMarkCache is how many marks of typed answers the API keeps.
+const foundationMarkCache = 20000
+
 func serve(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 	pool, err := openDB(ctx, cfg)
 	if err != nil {
@@ -246,6 +250,7 @@ func serve(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 	deps := app.Deps{Ctx: ctx, Pool: pool, Log: log, Location: cfg.Location, TrustProxy: cfg.TrustProxy, SecureCookies: cfg.Env == config.EnvProduction,
 		HolliHopWriteEnabled: cfg.HolliHopWriteEnabled,
 		FoundationV2:         cfg.FoundationV2,
+		FoundationMarker:     marker.New(cfg.FoundationMarkerURL, foundationMarkCache),
 		AdminHost:            cfg.AdminHost,
 		Push:                 cfg.PushProvider != "",
 	}

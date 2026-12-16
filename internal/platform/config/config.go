@@ -55,6 +55,12 @@ type Config struct {
 	// by default until the course is checked on staging; the import command
 	// works either way.
 	FoundationV2 bool
+	// FoundationMarkerURL is the marker's address (spec 41.7: the service
+	// that marks typed maths answers, built on the server from the private
+	// curriculum repository), e.g. http://satmakon-marker:8000. Empty: the
+	// course's practice answers 503 marker_unavailable (but plain numbers,
+	// which the API marks itself).
+	FoundationMarkerURL string
 
 	// AdminHost is the host name the admin panel is served on (e.g.
 	// admin.makonbook.uz); empty serves no panel. On that host only the
@@ -284,6 +290,10 @@ func Load(getenv func(string) string) (Config, error) {
 		errs = append(errs, errors.New("R2_UPLOADS_BUCKET, R2_UPLOADS_ACCESS_KEY_ID and R2_UPLOADS_SECRET_ACCESS_KEY must be set together, with R2_UPLOADS_ENDPOINT_URL or R2_ENDPOINT_URL"))
 	}
 
+	cfg.FoundationMarkerURL = strings.TrimRight(strings.TrimSpace(getenv("FOUNDATION_MARKER_URL")), "/")
+	if cfg.FoundationMarkerURL != "" && !strings.HasPrefix(cfg.FoundationMarkerURL, "http://") && !strings.HasPrefix(cfg.FoundationMarkerURL, "https://") {
+		errs = append(errs, errors.New("FOUNDATION_MARKER_URL: want an http:// address, e.g. http://satmakon-marker:8000"))
+	}
 	cfg.TypesetterURL = strings.TrimRight(strings.TrimSpace(getenv("TYPESETTER_URL")), "/")
 	if cfg.TypesetterURL != "" && !strings.HasPrefix(cfg.TypesetterURL, "http://") && !strings.HasPrefix(cfg.TypesetterURL, "https://") {
 		errs = append(errs, errors.New("TYPESETTER_URL: want an http:// address, e.g. http://typesetter:8090"))

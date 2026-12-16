@@ -30,6 +30,7 @@ import (
 	"github.com/nazacd/makonbook-api/internal/platform/alert"
 	"github.com/nazacd/makonbook-api/internal/platform/httpx"
 	"github.com/nazacd/makonbook-api/internal/platform/mail"
+	"github.com/nazacd/makonbook-api/internal/platform/marker"
 	"github.com/nazacd/makonbook-api/internal/platform/r2"
 	"github.com/nazacd/makonbook-api/internal/platform/render"
 	"github.com/nazacd/makonbook-api/internal/platform/sms"
@@ -76,6 +77,9 @@ type Deps struct {
 	HolliHopWriteEnabled bool
 	// FoundationV2 serves the Foundation course (spec 41; FOUNDATION_V2).
 	FoundationV2 bool
+	// FoundationMarker marks the course's typed answers (spec 41.7;
+	// FOUNDATION_MARKER_URL); nil or without a URL: no marker.
+	FoundationMarker *marker.Client
 	// Figures reads question images for the practice editor (SAT MAKON's
 	// R2 bucket, read only); nil when not configured.
 	Figures *r2.Client
@@ -208,7 +212,8 @@ func Handler(d Deps) http.Handler {
 	authSvc.WithOnboarded(roadmapSvc.Onboarded)
 	roadmap.NewHandler(roadmapSvc, d.Location, authSvc.Profile, authHandler.Require, authHandler.RequireContent).Register(mux)
 	if d.FoundationV2 {
-		foundation.NewHandler(foundation.NewService(d.Pool), authHandler.Require, authHandler.RequireContent).Register(mux)
+		foundationSvc := foundation.NewService(d.Pool).WithLocation(d.Location).WithMarker(d.FoundationMarker).WithXP(xpSvc.Hook())
+		foundation.NewHandler(foundationSvc, authHandler.Require, authHandler.RequireContent).Register(mux)
 	}
 	assignments.NewHandler(assignments.NewService(d.Pool, roadmapSvc, practiceSvc, d.Location), d.Location,
 		authHandler.Require, authHandler.RequireContent).Register(mux)
