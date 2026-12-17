@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/nazacd/makonbook-api/internal/foundation"
 	"github.com/nazacd/makonbook-api/internal/platform/config"
 	"github.com/nazacd/makonbook-api/internal/practice"
 	"github.com/nazacd/makonbook-api/internal/roadmap"
@@ -27,8 +28,9 @@ const curriculumUsage = `
                             coverage report
   curriculum coverage       how many approved questions each level check and homework set has,
                             per difficulty; SHORT marks a set the bank can't fill as asked
-  curriculum logos          every university of the roadmaps, the logo file name it takes
-                            (<slug>.svg/.png/.webp) and whether it has one
+  curriculum logos          every university of the roadmaps (and of the Foundation course's
+                            stops), the logo file name it takes (<slug>.svg/.png/.webp) and
+                            whether it has one
 `
 
 func validCurriculumArgs(args []string) bool {
@@ -66,8 +68,13 @@ func runCurriculum(ctx context.Context, cfg config.Config, args []string, stdout
 	}
 	defer pool.Close()
 	svc := roadmap.NewService(pool, practice.NewService(pool, nil), nil)
+	// The Foundation course's stops share these logos (spec 22.7, 41.3).
+	also, err := foundation.NewService(pool).Universities(ctx)
+	if err != nil {
+		return err
+	}
 	if args[1] == "logos" {
-		return printUniversities(ctx, svc, stdout)
+		return printUniversities(ctx, svc, also, stdout)
 	}
 	var ids []string
 	if args[1] == "import" {
@@ -84,7 +91,7 @@ func runCurriculum(ctx context.Context, cfg config.Config, args []string, stdout
 			}
 		}
 		fmt.Fprintln(stdout)
-		logos, err := svc.ImportLogos(ctx, logoDirs(args[2:]), courses)
+		logos, err := svc.ImportLogos(ctx, logoDirs(args[2:]), courses, also)
 		if err != nil {
 			return err
 		}
@@ -191,8 +198,8 @@ func printLogos(w io.Writer, r roadmap.LogoReport) {
 	fmt.Fprintln(w)
 }
 
-func printUniversities(ctx context.Context, svc *roadmap.Service, w io.Writer) error {
-	us, err := svc.Universities(ctx)
+func printUniversities(ctx context.Context, svc *roadmap.Service, also []string, w io.Writer) error {
+	us, err := svc.Universities(ctx, also)
 	if err != nil {
 		return err
 	}

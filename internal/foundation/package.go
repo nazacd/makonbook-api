@@ -23,6 +23,12 @@ const PackageSchema = "satmakon.package/1"
 // "math-foundation" (spec 22) and shares lesson ids with this one.
 const CourseID = "math-foundation-v2"
 
+// OldCourseID is the old Foundation roadmap's id (spec 22). This course
+// replaces it: whoever had it (their group's course or their onboarding
+// choice) has this one, and while this course is live the roadmaps hide it
+// (spec 41.5).
+const OldCourseID = "math-foundation"
+
 // Lesson statuses, from the curriculum's lesson files.
 var Statuses = []string{"draft", "review", "final"}
 

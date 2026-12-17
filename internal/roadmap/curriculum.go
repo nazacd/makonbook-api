@@ -424,7 +424,8 @@ func (s *Service) course(ctx context.Context, id string) (*Course, error) {
 	return c, nil
 }
 
-// versions is the latest version of each imported course, by roadmap id.
+// versions is the latest version of each imported course, by roadmap id,
+// but for the hidden ones (WithHidden).
 func (s *Service) versions(ctx context.Context) (map[string]int32, error) {
 	rows, err := roadmapdb.New(s.pool).LatestVersions(ctx)
 	if err != nil {
@@ -433,6 +434,15 @@ func (s *Service) versions(ctx context.Context) (map[string]int32, error) {
 	out := make(map[string]int32, len(rows))
 	for _, r := range rows {
 		out[r.Subject+"-"+r.Level] = r.Version
+	}
+	if s.hidden != nil {
+		ids, err := s.hidden(ctx)
+		if err != nil {
+			return nil, err
+		}
+		for _, id := range ids {
+			delete(out, id)
+		}
 	}
 	return out, nil
 }

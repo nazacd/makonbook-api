@@ -7,6 +7,10 @@ FROM foundation_versions ORDER BY version DESC LIMIT 1;
 -- name: LatestVersionNumber :one
 SELECT coalesce(max(version), 0)::int AS version FROM foundation_versions;
 
+-- Whether a free account chose the old Foundation roadmap in onboarding (spec 41.5: it now means this course).
+-- name: ChoseFoundation :one
+SELECT EXISTS (SELECT 1 FROM roadmap_choices WHERE student_client_id = @student AND roadmap_id = 'math-foundation');
+
 -- name: Versions :many
 SELECT v.version, v.package_hash, v.git_commit, v.commit_date, v.dirty, v.imported_at,
        (SELECT count(*) FROM foundation_lessons l WHERE l.version = v.version)::int AS lessons,

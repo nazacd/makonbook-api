@@ -84,7 +84,7 @@ enrol).
 | D59 | **The examiners' workspace** (35): the exams' papers are typed, checked, published and re-checked **in the admin panel by the examiners** (whoever has the `exams` right: examiners, the CEO, the IT moderator), every paper of every sitting. Teachers no longer see sittings, papers or re-checks in the web app, and aren't told about re-checks; the teacher in the room is a name on the sitting only. The examiner's panel opens on **To do**: papers to type, re-checks to answer, sittings ready to publish, retakes to arrange, then the sittings coming up by day. A sitting's page is its **answer sheet**: the papers in a list, one typed at a time on a drawing of the printed answer sheet (bubbles, and math boxes for grid-ins), right and wrong previewed from the key, saved together; after publication a paper is corrected with a reason, and its re-check is answered on the same page. | 2026-12-10, the product owner. |
 | D60 | **Push notifications** (section 39): what the notifications table holds also goes to people's phones, through **Expo's push service**. A phone belongs to a session; a notification row is the outbox the worker sends from. Each person switches categories off one by one; the night is quiet. **Parents get a list and pushes too** (the child absent or late, a rating, a term exam's results, the office's answer). | 2026-12-07. Replaces D39's "nothing outside the app yet". |
 | D61 | **Courses and the course grade** (section 40): a group's course runs to its next final (the same group goes on from level to level, so finals end courses, never the name); each student gets a grade a course from four parts, **teacher assessment 10, monthly exams 20, mid-term 30, final 40**, which the examiners can change; a part not there yet is left out and the others scaled up; absent, late or annulled counts 0 until a retake; a percent and a letter on a scale the office sets. **Monthly exams** join the mid-term and the final, and a group sits as many exams as the examiners set, whenever they set them: the exam plan per level only reminds. Mid-terms and finals show the result only, monthly exams the test too (planned); the watermark is "SAT MAKON". | 2026-12-12, the product owner. |
-| D62 | **The new Foundation course** (section 41): SAT MAKON's Foundation Math course, built from the three Foundation workbooks in the private repository `nazacd/satmakon-curriculum`, replaces the roadmaps' old `math-foundation` for everyone from one date; old progress is kept, not shown. 36 lessons in 12 units (3 months), each written as steps with worked examples and "your turn" exercises, then class work, a level check (80 %), core and extra homework; a checkpoint per unit and a month test per month (practice only: the paper monthly exams stay). A lesson is **done** when its level check is passed and its core homework finished. Group students follow their class (a lesson opens when they finished the one before **or** their group reached it; the group's lesson is counted from its lesson days and the teacher can correct it); free accounts see the whole map and open the first **3 lessons**. Class work belongs to the student alone. The teacher's view is on the web first. | 2026-12-16, the product owner. |
+| D62 | **The new Foundation course** (section 41): SAT MAKON's Foundation Math course, built from the three Foundation workbooks in the private repository `nazacd/satmakon-curriculum`, replaces the roadmaps' old `math-foundation` for everyone from one date; old progress is kept, not shown. 36 lessons in 12 units (3 months), each written as steps with worked examples and "your turn" exercises, then class work, a level check (80 %), core and extra homework; a checkpoint per unit and a month test per month (practice only: the paper monthly exams stay). A lesson is **done** when its level check is passed and its core homework finished. Group students follow their class (a lesson opens when they finished the one before **or** their group reached it; the group's lesson is counted from its lesson days and the teacher can correct it); free accounts see the whole map and open the first **3 lessons**. Class work belongs to the student alone. The teacher's view is on the web first. 2026-12-17: while the course is served, the old `math-foundation` disappears from every app, the phone's too, through the API (41.5); its progress stays stored. | 2026-12-16, the product owner; the hiding 2026-12-17, the product owner. |
 | D63 | **Foundation practice, marking and progress** (sections 41.6–41.12): students type maths answers; the server marks them, in Go for plain numbers and otherwise with the **marker**, a SymPy service built on the server from the private curriculum repository (internal network, no internet; down: `503`, nothing lost; 60 marker calls a minute per person). Own-pace sets (warm-up, class work, core and extra homework, extra practice) give **two tries** an exercise (a wrong form or an unreadable answer uses none); the level check, the unit checkpoints and the month tests are **tests** marked on submit (checkpoints and month tests timed, 3 minutes an exercise rounded up to 5, late submits marked and flagged); pass marks come from the package. A level check's **retake swaps** each exercise for an unseen one of the same set and difficulty, drawn (like extra practice) only from exercises the course names nowhere else, so no answer shown in practice is ever asked in a test. Exercises a person marks are **self-checked** and never scored. **A group's lesson** is counted from an anchor (lesson 1 on the later of the group's start and the course's first import) by its **held lessons** (attendance taken; the schedule for a group that takes none), and a teacher's **"Today: lesson N"** sets a new anchor. Teachers see their groups' progress and each student's work **read only**, and may set **due dates** (core homework, a checkpoint, a month test) that notify the group. XP: an own-pace set or a level check the first time 15 + right answers, a level check passed 20, a checkpoint 15 + right, a month test 30 + right, on time 10, the whole course 200. | 2026-12-16, the product owner's answers 2–6 (curriculum integration plan). |
 | D44 | **Competitions** (section 26): editors make them in the admin panel from bank topics or reserved questions; strict (one attempt, the server's clock, answers hidden until the end); open to free accounts; prizes only as a line of text for now. | 2026-11-14. |
 | D43 | **The question bank** (section 22.8): every answer to a bank question is kept (`question_answers`) for solved counts and analytics; practice sets as a timed rush or at one's own pace with each question checked; analytics and the bank open to every student with a phone, no paid tier. | 2026-11-13. |
@@ -1256,10 +1256,12 @@ university_logos    (slug PK, content_type, body bytea, sha256, updated_at)     
   curriculum files on the server, one per university, named `<slug>.svg|.png|.webp`, where the slug
   (`roadmap.Slug`) is the stop's university name in lower case, accents folded to ASCII, each run of anything
   but letters and digits a `-`, trimmed ("Queen's University" → `queen-s-university`).
-- `curriculum import` loads the logos whose slug is a university of the imported courses: the bytes decide (an
+- `curriculum import` loads the logos whose slug is a university of the imported courses or a stop of the live
+  Foundation course (41.3, which shows these logos too): the bytes decide (an
   SVG must be well-formed XML with an `<svg>` root; PNG and WebP must decode), at most 1 MB. A changed file
   replaces the stored one; the same one is left alone; anything else is skipped with its reason. It lists the
-  universities still without a logo; `curriculum logos` lists every university's slug and whether it has one.
+  universities still without a logo; `curriculum logos` lists every university's slug (the Foundation course's
+  stops after the courses') and whether it has one.
 - `GET /v1/logos/{slug}` (no sign-in): the bytes with their type, `ETag` = the sha-256, `Cache-Control: public,
   max-age=86400`; every answer (404 too) carries `X-Content-Type-Options: nosniff` and `Content-Security-Policy:
   default-src 'none'; style-src 'unsafe-inline'; img-src data:; sandbox`, so an SVG opened on its own runs
@@ -2740,6 +2742,11 @@ same lesson ids (`m-f-01-01` …), so progress must never be keyed by lesson id 
 - `GET /v1/me/foundation` (students with a phone, teachers): the course, the countries (with flag codes), the units
   with their stop, lessons (`state` open or locked, `lock: enrolled_only`) and checkpoint (questions, pass percent),
   the month tests, the macros, `free_lessons` (3 for a free account, else null). `404 no_course` before an import.
+  Each stop has its university's **`logo_url`** (`internal/foundation/logos.go`): the stop logos of 22.7 by the
+  university's slug, also with or without a leading "the" and under a short list of older names (`kaist` is also
+  `kaist-korea-advanced-institute-of-science-and-technology`), else the universities' logo (24) whose id, name or
+  short name has that slug; null when neither has one. A missing logo is added as a file in the curriculum's
+  `logos/` (22.7: `curriculum import` takes the course's stops too) or in the universities' data.
 - `GET /v1/me/foundation/lessons/{id}`: the plan (steps with their sets, worked examples and "your turn"
   exercises; the practice lists), the unit, the previous and next lesson, the written lesson, every exercise it
   names **as printed** (only worked examples with their answer), their sets' instructions (English and Russian),
@@ -2765,7 +2772,21 @@ same lesson ids (`m-f-01-01` …), so progress must never be keyed by lesson id 
 
 ### 41.5 The apps
 The web shows the course with a lesson reader (one step at a time, worked examples line by line, "your turn"
-exercises, mistake boxes, the summary) and a teacher's view; the phone shows the reader to students. Maths is
+exercises, mistake boxes, the summary) and a teacher's view; the phone shows the reader to students. While the
+course answers, the web shows it **in place of** the old `math-foundation` roadmap to the students who have that
+roadmap (their group's course or their onboarding choice): its card on Roadmaps and the dashboard, its map in the
+roadmaps' map layout (countries, walls, the stops' logos, the month tests on the path), and the old roadmap's
+pages lead to it; teachers get the course's Curriculum, the group's Foundation tab and its due dates instead of the
+old roadmap's. While it answers 404 the old roadmap shows as before.
+- **The old course hidden** (the phone too, which still knows only the roadmaps): while `FOUNDATION_V2` is on and a
+  version is imported, the roadmaps treat `math-foundation` as never imported (`roadmap.WithHidden`): `GET
+  /v1/me/roadmaps` (and onboarding's answer) leave it out; its map, lessons and level checks or homework answer
+  `404 not_found`, and so does an assessment of it that no assignment names (an assigned one still opens); groups'
+  roadmaps (`GET /v1/teacher/groups/{id}/roadmap`) and the teachers' curriculum leave it out. Its progress stays in
+  the database, untouched (D62: kept, not shown). With `FOUNDATION_V2` off everything is as before.
+- `GET /v1/me/foundation` says whose course it is: `yours` is true for a student in a Foundation group (its
+  `group_name`) or who chose Foundation Math in onboarding (the stored choice `math-foundation`, unchanged, now
+  means this course); the apps show the course's card by it. Maths is
 LaTeX with two macros, `\hla` and `\hlb` (blue and orange highlights, KaTeX syntax: colours without `#`).
 
 ### 41.6 Answer forms and fields (in the package)
@@ -2905,6 +2926,5 @@ foundation_due_dates      (id uuid, group_id → groups, course, kind, place, du
 result, read, message), `seconds`.
 
 ### 41.13 Next
-1. The switch from `math-foundation` to `math-foundation-v2`: the roadmaps list, onboarding.
-2. The gamification backfill for the course's XP.
-3. The phone (the curriculum's integration plan, phase 4).
+1. The gamification backfill for the course's XP.
+2. The phone (the curriculum's integration plan, phase 4).

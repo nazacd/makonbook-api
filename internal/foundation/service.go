@@ -39,6 +39,7 @@ type Service struct {
 	loc    *time.Location
 	marker *marker.Client
 	xp     func(context.Context, gamification.Event) int32
+	logos  []LogoSource // the stops' logos, in order (WithLogos)
 	now    func() time.Time
 	// limiter counts each person's checks that reach the marker
 	// (MarkerCallsPerMinute), previews their previews (PreviewsPerMinute).
@@ -394,11 +395,16 @@ type Map struct {
 	// reached in class; null without one (and for teachers).
 	GroupLesson *int `json:"group_lesson"`
 	// DoneLessons: how many lessons the student has done; null for teachers.
-	DoneLessons *int              `json:"done_lessons"`
-	Countries   []CountryView     `json:"countries"`
-	Units       []UnitView        `json:"units"`
-	Tests       []TestView        `json:"tests"`
-	Macros      map[string]string `json:"macros"`
+	DoneLessons *int `json:"done_lessons"`
+	// Yours: the course is the student's own, as the old roadmap was (a
+	// Foundation group, or Foundation Math chosen in onboarding; spec 41.5);
+	// false for teachers. GroupName is that Foundation group's, or null.
+	Yours     bool              `json:"yours"`
+	GroupName *string           `json:"group_name"`
+	Countries []CountryView     `json:"countries"`
+	Units     []UnitView        `json:"units"`
+	Tests     []TestView        `json:"tests"`
+	Macros    map[string]string `json:"macros"`
 }
 
 // CourseView is the course's head.
@@ -430,9 +436,16 @@ type UnitView struct {
 	Month      int           `json:"month"`
 	Title      string        `json:"title"`
 	Summary    string        `json:"summary"`
-	Stop       Stop          `json:"stop"`
+	Stop       StopView      `json:"stop"`
 	Lessons    []LessonEntry `json:"lessons"`
 	Checkpoint CheckView     `json:"checkpoint"`
+}
+
+// StopView is a unit's university with its logo: where the API serves it,
+// or null when it has none (spec 41.3, logos.go).
+type StopView struct {
+	Stop
+	LogoURL *string `json:"logo_url"`
 }
 
 // LessonEntry is a lesson on the map: done, open or locked (enrolled_only,
@@ -472,6 +485,13 @@ var countryCodes = map[string]string{
 
 func percent(pass float64) int { return int(pass*100 + 0.5) }
 
+// Live says whether a version of the course is imported (and so, with
+// FOUNDATION_V2 on, served in place of the old roadmap: spec 41.5).
+func (s *Service) Live(ctx context.Context) (bool, error) {
+	v, err := foundationdb.New(s.pool).LatestVersionNumber(ctx)
+	return v > 0, err
+}
+
 // Map is the course for who: every unit and lesson, done, open or locked,
 // with the student's progress.
 func (s *Service) Map(ctx context.Context, who Who) (*Map, error) {
@@ -480,6 +500,10 @@ func (s *Service) Map(ctx context.Context, who Who) (*Map, error) {
 		return nil, err
 	}
 	st, err := s.standing(ctx, who, lc)
+	if err != nil {
+		return nil, err
+	}
+	logos, err := s.logoIndexes(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -497,6 +521,7 @@ func (s *Service) Map(ctx context.Context, who Who) (*Map, error) {
 	if !st.teacher {
 		done := st.doneCount()
 		m.DoneLessons = &done
+		m.Yours, m.GroupName = st.yours, st.group
 		if st.groupLesson > 0 {
 			g := st.groupLesson
 			m.GroupLesson = &g
@@ -515,7 +540,7 @@ func (s *Service) Map(ctx context.Context, who Who) (*Map, error) {
 	}
 	for _, u := range r.Units {
 		uv := UnitView{ID: u.ID, Number: u.Number, Week: u.Week, Month: u.Month, Title: u.Title, Summary: u.Summary,
-			Stop: u.Stop, Lessons: []LessonEntry{},
+			Stop: StopView{Stop: u.Stop, LogoURL: findLogo(logos, u.Stop.University)}, Lessons: []LessonEntry{},
 			Checkpoint: CheckView{Questions: len(u.Checkpoint.Items), PassPercent: percent(u.Checkpoint.Pass),
 				TimeLimitMinutes: int(TimeLimit(len(u.Checkpoint.Items)).Minutes()), Progress: st.checkpoints[u.ID]}}
 		for _, id := range u.Lessons {

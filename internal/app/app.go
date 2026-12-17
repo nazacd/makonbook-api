@@ -212,7 +212,16 @@ func Handler(d Deps) http.Handler {
 	authSvc.WithOnboarded(roadmapSvc.Onboarded)
 	roadmap.NewHandler(roadmapSvc, d.Location, authSvc.Profile, authHandler.Require, authHandler.RequireContent).Register(mux)
 	if d.FoundationV2 {
-		foundationSvc := foundation.NewService(d.Pool).WithLocation(d.Location).WithMarker(d.FoundationMarker).WithXP(xpSvc.HookAwarded())
+		foundationSvc := foundation.NewService(d.Pool).WithLocation(d.Location).WithMarker(d.FoundationMarker).WithXP(xpSvc.HookAwarded()).
+			WithLogos(roadmapSvc.LogoURLs, foundation.UniversityLogos(universitiesSvc.List))
+		// The old Foundation roadmap gives way to the course while it is live (spec 41.5).
+		roadmapSvc.WithHidden(func(ctx context.Context) ([]string, error) {
+			live, err := foundationSvc.Live(ctx)
+			if !live || err != nil {
+				return nil, err
+			}
+			return []string{foundation.OldCourseID}, nil
+		})
 		foundation.NewHandler(foundationSvc, authHandler.Require, authHandler.RequireContent).Register(mux)
 	}
 	assignments.NewHandler(assignments.NewService(d.Pool, roadmapSvc, practiceSvc, d.Location), d.Location,

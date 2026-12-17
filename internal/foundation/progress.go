@@ -162,6 +162,10 @@ type standing struct {
 	teacher     bool
 	registered  bool
 	groupLesson int // the furthest lesson a Foundation group of the student has reached; 0: none
+	// yours: the course is the student's own (a Foundation group, or chosen in
+	// onboarding), as the old roadmap was; group is their Foundation group's name.
+	yours       bool
+	group       *string
 	lc          *liveCourse
 	attempts    []attempt
 	lessons     map[string]*LessonProgress
@@ -175,7 +179,7 @@ type standing struct {
 // discipline, or HolliHop's level, as the roadmaps read them).
 func isFoundationGroup(discipline, level string) bool {
 	id, ok := roadmap.GroupCourse(discipline, level)
-	return ok && id == "math-foundation"
+	return ok && id == OldCourseID
 }
 
 // standing reads who's work and group position. A teacher's standing opens
@@ -194,6 +198,7 @@ func (s *Service) standing(ctx context.Context, who Who, lc *liveCourse) (*stand
 		return nil, err
 	}
 	groupLesson, groupIDs := 0, []int32{}
+	var group *string
 	if !who.Registered {
 		groups, err := q.StudentGroups(ctx, foundationdb.StudentGroupsParams{ClientID: who.ID, Today: date(s.today())})
 		if err != nil {
@@ -213,6 +218,16 @@ func (s *Service) standing(ctx context.Context, who Who, lc *liveCourse) (*stand
 			}
 			groupLesson = max(groupLesson, pos.Lesson)
 			groupIDs = append(groupIDs, g.ID)
+			if group == nil {
+				name := g.Name
+				group = &name
+			}
+		}
+	}
+	yours := len(groupIDs) > 0
+	if who.Registered {
+		if yours, err = q.ChoseFoundation(ctx, who.ID); err != nil {
+			return nil, err
 		}
 	}
 	var dues []foundationdb.FoundationDueDate
@@ -221,7 +236,9 @@ func (s *Service) standing(ctx context.Context, who Who, lc *liveCourse) (*stand
 			return nil, err
 		}
 	}
-	return computeStanding(lc, attempts, groupLesson, who.Registered, dues), nil
+	st := computeStanding(lc, attempts, groupLesson, who.Registered, dues)
+	st.yours, st.group = yours, group
+	return st, nil
 }
 
 // computeStanding lays attempts over the course.

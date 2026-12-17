@@ -1458,7 +1458,11 @@ export interface paths {
          *     disciplines teach (`source: group`), everything open as they go.
          *     Registered students: those onboarding gave (`source: onboarding`),
          *     only the first country's units open (`free_units`). Teachers: none.
-         *     Math first, then by level.
+         *     Math first, then by level. While the new Foundation course is served
+         *     and imported (spec 41.5), `math-foundation` is left out here and
+         *     everywhere else (its map, lessons and assessments answer 404; groups'
+         *     roadmaps and the teachers' curriculum leave it out): the course's
+         *     `GET /v1/me/foundation` says whether it is the student's (`yours`).
          */
         get: operations["myRoadmaps"];
         put?: never;
@@ -8485,6 +8489,14 @@ export interface components {
             group_lesson: number | null;
             /** @description Lessons the student has done; null for teachers */
             done_lessons: number | null;
+            /**
+             * @description The course is the student's own, as the old `math-foundation` roadmap was (spec 41.5): they are in a
+             *     Foundation group, or chose Foundation Math in onboarding. False for teachers. The roadmaps list no longer
+             *     has `math-foundation` while this course is live, so apps show the course's card by this.
+             */
+            yours: boolean;
+            /** @description The student's Foundation group's name; null without one, and for teachers */
+            group_name: string | null;
             countries: components["schemas"]["FoundationCountry"][];
             units: components["schemas"]["FoundationUnit"][];
             tests: components["schemas"]["FoundationTest"][];
@@ -8525,7 +8537,7 @@ export interface components {
             month: number;
             title: string;
             summary: string;
-            stop: components["schemas"]["FoundationStop"];
+            stop: components["schemas"]["FoundationMapStop"];
             lessons: components["schemas"]["FoundationLessonEntry"][];
             checkpoint: components["schemas"]["FoundationCheck"];
         };
@@ -8533,6 +8545,15 @@ export interface components {
             university: string;
             city: string;
             country: string;
+        };
+        /** @description A unit's stop on the map, with its university's logo (spec 41.3) */
+        FoundationMapStop: components["schemas"]["FoundationStop"] & {
+            /**
+             * @description The university's logo, relative to the API: the stop logos' (`/v1/logos/{slug}?v=…`, spec 22.7) by
+             *     the university's slug (an older course's name for it too), else the universities' logo
+             *     (`/v1/universities/{id}/logo?v=…`, spec 24) by id, name or short name; null if neither has one
+             */
+            logo_url: string | null;
         };
         FoundationLessonEntry: {
             id: string;

@@ -2247,7 +2247,11 @@ paths:
         disciplines teach (`source: group`), everything open as they go.
         Registered students: those onboarding gave (`source: onboarding`),
         only the first country's units open (`free_units`). Teachers: none.
-        Math first, then by level.
+        Math first, then by level. While the new Foundation course is served
+        and imported (spec 41.5), `math-foundation` is left out here and
+        everywhere else (its map, lessons and assessments answer 404; groups'
+        roadmaps and the teachers' curriculum leave it out): the course's
+        `GET /v1/me/foundation` says whether it is the student's (`yours`).
       operationId: myRoadmaps
       tags: [roadmaps]
       security: [{ bearer: [] }]
@@ -11006,13 +11010,20 @@ components:
     FoundationMap:
       type: object
       description: The Foundation course as a route (spec 41).
-      required: [course, version, free_lessons, group_lesson, done_lessons, countries, units, tests, macros]
+      required: [course, version, free_lessons, group_lesson, done_lessons, yours, group_name, countries, units, tests, macros]
       properties:
         course: { $ref: "#/components/schemas/FoundationCourse" }
         version: { type: integer, description: The imported version that is live }
         free_lessons: { type: [integer, "null"], description: "A free account's open lessons (3); null for everyone else" }
         group_lesson: { type: [integer, "null"], description: "The furthest lesson the student's Foundation group has reached in class; null without one, and for teachers" }
         done_lessons: { type: [integer, "null"], description: Lessons the student has done; null for teachers }
+        yours:
+          type: boolean
+          description: |
+            The course is the student's own, as the old `math-foundation` roadmap was (spec 41.5): they are in a
+            Foundation group, or chose Foundation Math in onboarding. False for teachers. The roadmaps list no longer
+            has `math-foundation` while this course is live, so apps show the course's card by this.
+        group_name: { type: [string, "null"], description: "The student's Foundation group's name; null without one, and for teachers" }
         countries: { type: array, items: { $ref: "#/components/schemas/FoundationCountry" } }
         units: { type: array, items: { $ref: "#/components/schemas/FoundationUnit" } }
         tests: { type: array, items: { $ref: "#/components/schemas/FoundationTest" } }
@@ -11054,7 +11065,7 @@ components:
         month: { type: integer }
         title: { type: string }
         summary: { type: string }
-        stop: { $ref: "#/components/schemas/FoundationStop" }
+        stop: { $ref: "#/components/schemas/FoundationMapStop" }
         lessons: { type: array, items: { $ref: "#/components/schemas/FoundationLessonEntry" } }
         checkpoint: { $ref: "#/components/schemas/FoundationCheck" }
     FoundationStop:
@@ -11064,6 +11075,19 @@ components:
         university: { type: string }
         city: { type: string }
         country: { type: string }
+    FoundationMapStop:
+      description: A unit's stop on the map, with its university's logo (spec 41.3)
+      allOf:
+        - { $ref: "#/components/schemas/FoundationStop" }
+        - type: object
+          required: [logo_url]
+          properties:
+            logo_url:
+              type: [string, "null"]
+              description: |
+                The university's logo, relative to the API: the stop logos' (`/v1/logos/{slug}?v=…`, spec 22.7) by
+                the university's slug (an older course's name for it too), else the universities' logo
+                (`/v1/universities/{id}/logo?v=…`, spec 24) by id, name or short name; null if neither has one
     FoundationLessonEntry:
       type: object
       required: [id, number, title, minutes, state, lock, progress]
