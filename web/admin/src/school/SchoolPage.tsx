@@ -2,12 +2,13 @@ import { ArrowDown, ArrowUp, Search } from 'lucide-react';
 import { useMemo, useState, type ReactNode } from 'react';
 import { useSearchParams } from 'react-router';
 
-import { useSchoolStats, type SchoolBranch, type SchoolCount, type SchoolMonth, type SchoolPeriod, type SchoolStats, type SchoolTeacher } from '../api/hooks';
+import { useSchoolStats, type Place, type SchoolBranch, type SchoolCount, type SchoolMonth, type SchoolPeriod, type SchoolStats, type SchoolTeacher } from '../api/hooks';
+import { isEverywhere, PlaceFilter, placeName, readPlace, writePlace } from '../components/PlaceFilter';
 import { ErrorNotice } from '../components/ui';
 import { clock, longDate, shortDate } from '../lib/dates';
 import { ChartCard, useTip } from '../results/charts';
 import { Waiting } from '../results/common';
-import { branch, properName } from '../results/StatsPage';
+import { branch, properName } from '../lib/names';
 import art from './art/school.webp';
 import { Bar, ColumnChart, Heatmap, Legend, num, pct, type Cell, type Group, type Series } from './charts';
 
@@ -18,7 +19,8 @@ import { Bar, ColumnChart, Heatmap, Legend, num, pct, type Cell, type Group, typ
 // the courses, where new students come from and the week's timetable. The
 // header is a dark band like the SAT statistics', its picture made for it
 // with Higgsfield (the school lit at night); the rest are cards, every chart
-// with its table.
+// with its table. The place filter (spec 38.5) narrows every figure to a
+// department, a region or a branch; offices left out count nowhere.
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const MONTHS_LONG = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
@@ -33,14 +35,15 @@ const hours = (h: number) => num(h >= 100 ? Math.round(h) : h);
 export function SchoolPage() {
   const [search, setSearch] = useSearchParams();
   const year = Number(search.get('year')) || 0;
-  const office = Number(search.get('office')) || 0;
-  const q = useSchoolStats(year, office);
-  const set = (next: { year?: number; office?: number }) => {
+  const place = readPlace(search);
+  const q = useSchoolStats(year, place);
+  const set = (next: { year?: number; place?: Place }) => {
     const s = new URLSearchParams(search);
-    for (const [k, v] of Object.entries(next)) {
-      if (v) s.set(k, String(v));
-      else s.delete(k);
+    if (next.year !== undefined) {
+      if (next.year) s.set('year', String(next.year));
+      else s.delete('year');
     }
+    if (next.place) writePlace(s, next.place);
     setSearch(s, { replace: true });
   };
   const d = q.data;
@@ -57,7 +60,7 @@ export function SchoolPage() {
           <YearSoFar d={d!} />
           <MonthByMonth d={d!} />
           <WhoStays d={d!} />
-          {office === 0 && <Branches d={d!} onPick={(id) => set({ office: id })} />}
+          {d!.place.office === 0 && d!.branches.length > 1 && <Branches d={d!} onPick={(id) => set({ place: { dept: '', region: 0, office: id } })} />}
           <Teachers d={d!} />
           <div className="sat-pair">
             <Counts title="Courses" sub="Students in groups now, by course. A student in two courses counts in each." rows={d!.courses} name={course} />
@@ -157,14 +160,14 @@ function Change({ now, before, good = 'up', of }: { now: number; before: number 
 
 // ---- The header ----
 
-function Hero({ d, onChange }: { d: SchoolStats | undefined; onChange: (next: { year?: number; office?: number }) => void }) {
-  const office = d?.offices.find((o) => o.id === d.office);
+function Hero({ d, onChange }: { d: SchoolStats | undefined; onChange: (next: { year?: number; place?: Place }) => void }) {
+  const where = d ? placeName(d.place, d.places) : '';
   const n = d?.now;
   const ago = 'a year ago';
   return (
     <section className="sat-hero sch-hero" style={{ backgroundImage: `url(${art})` }}>
       <div className="sat-hero-text">
-        <p className="sat-eyebrow">SATMAKON{office ? `, ${branch(office.name)}` : ', every branch'}</p>
+        <p className="sat-eyebrow">SATMAKON{where ? `, ${where}` : ', every branch'}</p>
         <h1>The school today</h1>
         <p className="sat-hero-sub">
           {d ? (
@@ -187,19 +190,7 @@ function Hero({ d, onChange }: { d: SchoolStats | undefined; onChange: (next: { 
               ))}
             </div>
           )}
-          {d.offices.length > 1 && (
-            <label>
-              <span className="visually-hidden">Branch</span>
-              <select className="select" value={d.office || ''} onChange={(e) => onChange({ office: e.target.value === '' ? 0 : Number(e.target.value) })}>
-                <option value="">Every branch</option>
-                {d.offices.map((o) => (
-                  <option key={o.id} value={o.id}>
-                    {branch(o.name)}
-                  </option>
-                ))}
-              </select>
-            </label>
-          )}
+          <PlaceFilter place={d.place} options={d.places} onChange={(place) => onChange({ place })} />
         </div>
       )}
       {n && (
@@ -254,7 +245,7 @@ function Today({ d }: { d: SchoolStats }) {
     [num(n.paused), 'paused their studies'],
     [hours(n.last_month_hours), `hours taught in ${MONTHS_LONG[(Number(d.today.slice(5, 7)) + 10) % 12]}`],
   ];
-  if (d.office === 0) facts.splice(3, 0, [num(n.staff), 'teachers on the staff', 'not dismissed in HolliHop']);
+  if (isEverywhere(d.place)) facts.splice(3, 0, [num(n.staff), 'teachers on the staff', 'not dismissed in HolliHop']);
   return (
     <section className="sch-facts" aria-label="Today in more detail">
       {facts.map(([v, l, s]) => (
@@ -721,7 +712,8 @@ function Branches({ d, onPick }: { d: SchoolStats; onPick: (id: number) => void 
   const rows = d.branches;
   const max = Math.max(1, ...rows.map((r) => Math.max(r.studying, r.in_groups_year_ago)));
   const of = beforePhrase(d);
-  const name = (r: SchoolBranch) => (r.id === 0 ? 'No branch in HolliHop' : branch(r.name));
+  const name = (r: SchoolBranch) => (r.id === 0 ? 'No branch in HolliHop' : r.department === 'online' ? 'Online' : branch(r.name));
+  const where = (r: SchoolBranch) => (r.department === 'offline' ? r.region || 'No region yet' : '');
   const leads = d.period.trials !== null;
   return (
     <ChartCard
@@ -732,6 +724,7 @@ function Branches({ d, onPick }: { d: SchoolStats; onPick: (id: number) => void 
           <thead>
             <tr>
               <th>Branch</th>
+              <th>Region</th>
               <th>Studying</th>
               <th>In groups</th>
               <th>A year ago</th>
@@ -753,6 +746,7 @@ function Branches({ d, onPick }: { d: SchoolStats; onPick: (id: number) => void 
             {rows.map((r) => (
               <tr key={r.id}>
                 <td>{name(r)}</td>
+                <td>{where(r)}</td>
                 <td className="tabular">{num(r.studying)}</td>
                 <td className="tabular">{num(r.in_groups)}</td>
                 <td className="tabular">{num(r.in_groups_year_ago)}</td>
@@ -780,7 +774,10 @@ function Branches({ d, onPick }: { d: SchoolStats; onPick: (id: number) => void 
       <div className="sch-branches">
         {rows.map((r) => (
           <button key={r.id} type="button" className="sch-branch" disabled={r.id === 0} onClick={() => onPick(r.id)} aria-label={`${name(r)}: show the page for this branch`}>
-            <span className="sch-branch-name">{name(r)}</span>
+            <span className="sch-branch-name">
+              {name(r)}
+              {where(r) && <small className="sat-row-where">{where(r)}</small>}
+            </span>
             <span className="sch-branch-bar">
               <Bar value={r.studying} max={max} label={`${name(r)}, studying now`} after={<Change now={r.in_groups} before={r.in_groups_year_ago} of="its groups a year ago" />} />
             </span>
@@ -839,8 +836,8 @@ function Teachers({ d }: { d: SchoolStats }) {
           <h2>Teachers</h2>
           <p className="small muted">
             {num(working)} teaching now
-            {d.office === 0 ? `, ${num(d.now.staff)} on the staff` : ''}
-            {d.office === 0 && d.period.new_teachers > 0 ? `, ${num(d.period.new_teachers)} joined in ${d.year}` : ''}. Students in their groups now, the timetable’s hours a week, and the hours they
+            {isEverywhere(d.place) ? `, ${num(d.now.staff)} on the staff` : ''}
+            {isEverywhere(d.place) && d.period.new_teachers > 0 ? `, ${num(d.period.new_teachers)} joined in ${d.year}` : ''}. Students in their groups now, the timetable’s hours a week, and the hours they
             taught.
           </p>
         </div>

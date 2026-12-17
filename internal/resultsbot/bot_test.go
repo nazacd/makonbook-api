@@ -107,6 +107,7 @@ func TestHandle(t *testing.T) {
 	math := satresults.Credit{TeacherID: 1, TeacherName: "ZAFAR OLIMOV"}
 	res := &fakeResults{answer: map[string]satresults.Ingested{
 		"good": {Post: satresults.PostNew, Status: satresults.StatusCounted, Thresholds: th,
+			Points:  map[satresults.Subject]float64{satresults.Math: 2},
 			Report:  &satresults.Report{Name: "Aziza Karimova", Total: 1480, ReadingWriting: 690, Math: 790, TestDate: time.Date(2026, 10, 4, 0, 0, 0, 0, time.UTC)},
 			Counts:  map[satresults.Subject]satresults.Credit{satresults.Math: math},
 			Credits: map[satresults.Subject]satresults.Credit{satresults.Math: math, satresults.English: {TeacherID: 2, TeacherName: "Dilshod Rahimov"}}},
@@ -114,8 +115,9 @@ func TestHandle(t *testing.T) {
 			Report:  &satresults.Report{Name: "Ali Valiyev", Total: 1200, ReadingWriting: 600, Math: 600},
 			Counts:  map[satresults.Subject]satresults.Credit{},
 			Credits: map[satresults.Subject]satresults.Credit{satresults.Math: math}},
-		"junk":   {Post: satresults.PostUnreadable},
-		"late":   {Post: satresults.PostNew, Status: satresults.StatusNotOurs, Match: satresults.Later, Report: &satresults.Report{Name: "Ali <Valiyev>"}},
+		"junk": {Post: satresults.PostUnreadable},
+		"late": {Post: satresults.PostNew, Status: satresults.StatusNotOurs, Match: satresults.Later, Report: &satresults.Report{Name: "Ali <Valiyev>"}},
+
 		"edited": {Post: satresults.PostNew, Status: satresults.StatusRejected, Note: "edited: the total isn't the sum of the sections"},
 	}}
 	b := New(tg, res, group, []int64{987}, slog.New(slog.NewTextHandler(io.Discard, nil)))
@@ -160,12 +162,11 @@ func TestHandle(t *testing.T) {
 	}
 	want := []string{
 		"243/10: 🏆 <b>Counted</b>: Aziza Karimova, 1480 (R&amp;W 690, Math 790), October 2026.\n" +
-			"R&amp;W 690: Dilshod Rahimov, below 700, so not in the teachers' statistics.\nMath 790: Zafar Olimov.",
+			"R&amp;W 690: Dilshod Rahimov, below 700, so no points.\nMath 790, 2 points: Zafar Olimov.",
 		"0/11: <b>Saved</b>: Ali Valiyev, 1200 (R&amp;W 600, Math 600).\n" +
 			"R&amp;W 600: no teacher (no R&amp;W group in HolliHop before the test).\nMath 600: Zafar Olimov, below 770",
 		"0/12: This PDF isn't an SAT score report",
-		"0/13: Ali &lt;Valiyev&gt;: not counted: the student joined SAT Makon after this test. " +
-			"An online student counts once the office links this Telegram account to their teacher.",
+		"0/13: Ali &lt;Valiyev&gt;: not counted: the office marked this result as not our student's.",
 		"243/14: not counted: this file isn't College Board's original report (the total isn't the sum of the sections)",
 		"0/20: Pictures of results aren't counted",
 		"0/23: Pictures of results aren't counted",
@@ -197,22 +198,31 @@ func TestAnswer(t *testing.T) {
 	th := satresults.Thresholds{Math: 770, English: 700}
 	rep := &satresults.Report{Name: "Kamola Yusupova", Total: 1500, ReadingWriting: 710, Math: 790}
 	c := satresults.Credit{TeacherID: 5, TeacherName: "TOSHPULATOV BEKZOD"}
+	dept := satresults.Credit{OfficeName: "Online"}
+	pts := map[satresults.Subject]float64{satresults.English: 1.5, satresults.Math: 2}
 	online := satresults.Ingested{Post: satresults.PostNew, Status: satresults.StatusCounted, Match: satresults.Online, Thresholds: th, Report: rep,
-		Counts: map[satresults.Subject]satresults.Credit{satresults.English: c}, Credits: map[satresults.Subject]satresults.Credit{satresults.English: c}}
+		Points: pts, Counts: map[satresults.Subject]satresults.Credit{satresults.English: c, satresults.Math: dept},
+		Credits: map[satresults.Subject]satresults.Credit{satresults.English: c, satresults.Math: dept}}
 	if got := answer(online); got != "🏆 <b>Counted</b>: Kamola Yusupova, 1500 (R&amp;W 710, Math 790).\n"+
-		"Not in a HolliHop group before the test: an online student of the teacher who sent it.\n"+
-		"R&amp;W 710: Toshpulatov Bekzod.\nMath 790: no teacher (the teacher who sent it teaches the other subject)." {
+		"Not in a HolliHop group before the test: counted for the Online department.\n"+
+		"R&amp;W 710, 1.5 points: Toshpulatov Bekzod.\nMath 790, 2 points: the Online department, no teacher." {
 		t.Errorf("online: %q", got)
 	}
 	again := online
 	again.Post, again.Match = satresults.PostAgain, satresults.Matched
+	again.Credits = map[satresults.Subject]satresults.Credit{satresults.English: c}
 	if got := answer(again); !strings.HasPrefix(got, "🏆 <b>Already counted</b>: Kamola") ||
 		!strings.HasSuffix(got, "Math 790: no teacher (no Math group in HolliHop before the test).") {
 		t.Errorf("again: %q", got)
 	}
-	unknown := satresults.Ingested{Post: satresults.PostNew, Status: satresults.StatusNotOurs, Match: satresults.Unknown, Report: rep}
-	if got := answer(unknown); !strings.Contains(got, "links this Telegram account to their teacher") {
-		t.Errorf("unknown: %q", got)
+	one := online
+	one.Points = map[satresults.Subject]float64{satresults.English: 1}
+	if got := answer(one); !strings.Contains(got, "R&amp;W 710, 1 point: Toshpulatov") || !strings.HasSuffix(got, "Math 790: the Online department, no teacher, below 770, so no points.") {
+		t.Errorf("one point: %q", got)
+	}
+	marked := satresults.Ingested{Post: satresults.PostAgain, Status: satresults.StatusNotOurs, Match: satresults.Unknown, Report: rep}
+	if got := answer(marked); !strings.Contains(got, "the office marked this result") {
+		t.Errorf("not ours: %q", got)
 	}
 	review := satresults.Ingested{Post: satresults.PostNew, Status: satresults.StatusReview, Note: "several students with this name", Report: rep}
 	if got := answer(review); got != "<b>Saved</b>: Kamola Yusupova, 1500 (R&amp;W 710, Math 790). The office will check it: several students with this name." {

@@ -86,6 +86,7 @@ enrol).
 | D61 | **Courses and the course grade** (section 40): a group's course runs to its next final (the same group goes on from level to level, so finals end courses, never the name); each student gets a grade a course from four parts, **teacher assessment 10, monthly exams 20, mid-term 30, final 40**, which the examiners can change; a part not there yet is left out and the others scaled up; absent, late or annulled counts 0 until a retake; a percent and a letter on a scale the office sets. **Monthly exams** join the mid-term and the final, and a group sits as many exams as the examiners set, whenever they set them: the exam plan per level only reminds. Mid-terms and finals show the result only, monthly exams the test too (planned); the watermark is "SAT MAKON". | 2026-12-12, the product owner. |
 | D62 | **The new Foundation course** (section 41): SAT MAKON's Foundation Math course, built from the three Foundation workbooks in the private repository `nazacd/satmakon-curriculum`, replaces the roadmaps' old `math-foundation` for everyone from one date; old progress is kept, not shown. 36 lessons in 12 units (3 months), each written as steps with worked examples and "your turn" exercises, then class work, a level check (80 %), core and extra homework; a checkpoint per unit and a month test per month (practice only: the paper monthly exams stay). A lesson is **done** when its level check is passed and its core homework finished. Group students follow their class (a lesson opens when they finished the one before **or** their group reached it; the group's lesson is counted from its lesson days and the teacher can correct it); free accounts see the whole map and open the first **3 lessons**. Class work belongs to the student alone. The teacher's view is on the web first. 2026-12-17: while the course is served, the old `math-foundation` disappears from every app, the phone's too, through the API (41.5); its progress stays stored. | 2026-12-16, the product owner; the hiding 2026-12-17, the product owner. |
 | D63 | **Foundation practice, marking and progress** (sections 41.6–41.12): students type maths answers; the server marks them, in Go for plain numbers and otherwise with the **marker**, a SymPy service built on the server from the private curriculum repository (internal network, no internet; down: `503`, nothing lost; 60 marker calls a minute per person). Own-pace sets (warm-up, class work, core and extra homework, extra practice) give **two tries** an exercise (a wrong form or an unreadable answer uses none); the level check, the unit checkpoints and the month tests are **tests** marked on submit (checkpoints and month tests timed, 3 minutes an exercise rounded up to 5, late submits marked and flagged); pass marks come from the package. A level check's **retake swaps** each exercise for an unseen one of the same set and difficulty, drawn (like extra practice) only from exercises the course names nowhere else, so no answer shown in practice is ever asked in a test. Exercises a person marks are **self-checked** and never scored. **A group's lesson** is counted from an anchor (lesson 1 on the later of the group's start and the course's first import) by its **held lessons** (attendance taken; the schedule for a group that takes none), and a teacher's **"Today: lesson N"** sets a new anchor. Teachers see their groups' progress and each student's work **read only**, and may set **due dates** (core homework, a checkpoint, a month test) that notify the group. XP: an own-pace set or a level check the first time 15 + right answers, a level check passed 20, a checkpoint 15 + right, a month test 30 + right, on time 10, the whole course 200. | 2026-12-16, the product owner's answers 2–6 (curriculum integration plan). |
+| D64 | **Departments, regions and points** (37 and 38.5): every office is placed in the **Online department**, an **offline branch** of a region (Tashkent, Bukhara, Gulistan…) or **left out** (Drujba, AP, Texnopark, Yoshlar Markazi), on School → Branches; both statistics pages filter by department, then region, then branch, and offices left out count nowhere. A student HolliHop doesn't have in a group before the test always counts for **Online**: their teacher's subject for the first account that sent the report with a teacher, the rest **with no teacher**; so SATMakon Support's reports count for Online and move to a teacher who sends them again. **Not ours** is only ever a person's choice. Teachers are ranked by **points**, each top score earning a fixed number from a table set in Results settings (Reading and Writing 700 = 1, half a point more each 10, 800 = 6; Math 770 = 1, 780 = 1.5, 790 = 2, 800 = 2.5), overall and in Math and Reading and Writing apart; the table's first row is the threshold. | 2026-12-17, the product owner. |
 | D44 | **Competitions** (section 26): editors make them in the admin panel from bank topics or reserved questions; strict (one attempt, the server's clock, answers hidden until the end); open to free accounts; prizes only as a line of text for now. | 2026-11-14. |
 | D43 | **The question bank** (section 22.8): every answer to a bank question is kept (`question_answers`) for solved counts and analytics; practice sets as a timed rush or at one's own pace with each question checked; analytics and the bank open to every student with a phone, no paid tier. | 2026-11-13. |
 | D42 | **Vocabulary, social** (section 11.4–11.6): word games (Pairs, Unscramble, Fill the gap) whose results are kept on the server and shown to teachers; a monthly **leaderboard** of everyone (names shortened) for all students, and of their own groups for enrolled students only; **students make decks**, private or shared with everyone, moderated by teachers and by students' reports. | 2026-11-11. |
@@ -2212,15 +2213,21 @@ to the teacher who taught it. The group's history before the bot is imported onc
 
 ### 37.1 What counts
 - **Every result is kept**, whatever it scores: one row a sitting of a student (`sat_results`).
-- A subject **counts for its teacher** at **Math 770** and **Reading and Writing 700** (`sat_settings`, 200 to 800 in
-  tens; the `results_settings` right (13.1) changes them and the statistics follow at once).
+- A subject **earns points** for its teacher and its place by the **points table** (`sat_settings.points`): a score
+  earns the points of the highest row at or below it. By default Reading and Writing 700 earns 1 point and each 10
+  more half a point, to 6 at 800; Math 770 earns 1, 780 1.5, 790 2 and 800 2.5. The table's **first row is the
+  threshold**: below it a subject earns nothing and doesn't count (`math_min` and `english_min` are kept as each
+  table's first score). The `results_settings` right (13.1) changes the table and the statistics follow at once.
 - **One teacher per subject**, from HolliHop (37.4), never from who posted. A student taught both subjects by one
   teacher counts twice for them.
 - A student's **best** score in a subject counts, once (in the period asked for).
-- Only **our** students: in a HolliHop group before the test. One who joined after it, or one HolliHop doesn't have at
-  all, is `not_ours` and never counts, unless the account that sent it has a teacher (37.4: an online student, as is a
-  name HolliHop has nobody alike enough for).
-- The **branch** is the office of the group that taught the subject.
+- **HolliHop first**: a student it has in a group before the test counts for that group's teacher and branch. One it
+  doesn't have in a group before the test (nobody with the name, nobody alike enough, or only one who joined after
+  it) counts for the **Online department** (37.4), with a teacher or none. A result is `not_ours` only when a person
+  says so, and then never counts.
+- The **place** is the office of the group that taught the subject, the online office for an online result, or the
+  one a person chose (37.8). Offices are placed in departments and regions (38.5); an office **left out** counts
+  nowhere, in no figure.
 
 ### 37.2 The certificate
 College Board offers no way to check a report, so a valid one is an **unchanged College Board download whose numbers
@@ -2257,28 +2264,34 @@ subject comes from the group's discipline, else its name (MATH, ENG, READING…)
 the result in `review` ("HolliHop names no teacher"). HolliHop keeping one teacher twice is corrected in the settings
 (`sat_teacher_merges`: the first counts as the second).
 
-**Online students** are often missing from HolliHop, or join a group there only later. HolliHop comes first: only
-when **it has no such student in a group before the test** (nobody with the name, nobody alike enough to be sure, or
-only one who joined after it; never several who fit, which wait for a person) and the Telegram account that sent the
-report has a teacher (`sat_senders`,
-worked out or chosen in the settings, 37.6 and 37.8), the result is that teacher's online student (`match: online`):
-their subject is credited to them, in the online office, and the other subject to nobody. It holds for College Board's
-PDFs from the bot and for the history's pictures alike (the bot takes no pictures, 37.5). The subject is the one the
-teacher's groups teach, or, when all their groups are under a record merged into them, that record's. Choosing an
-account's teacher settles its results again at once; a result a person decided stays as they left it, but for **Not
-ours** on a name HolliHop had no sure student for (nobody, nobody sure enough, only one who joined later): that says
-what the online rule says, so once the account has a teacher (or Match again finds it has) it becomes their online
-student and the rules keep it from then on. A person's Not ours on a student HolliHop had, or on an online result,
-stays.
+**Online students** are often missing from HolliHop, or join a group there only later. HolliHop comes first: a student
+it has in a group before the test counts for that group's teacher, whoever sent the report. When **it has no such
+student in a group before the test** (nobody with the name, nobody alike enough to be sure, or only one who joined
+after it; never several who fit, which wait for a person), the result counts for the **Online department** (`match:
+online`): the first account that sent it (by the time sent) with a teacher (`sat_senders`, worked out or chosen in the
+settings, 37.6 and 37.8) has that teacher credited with their subject, in the online office; every other subject
+counts for the online office **with no teacher** (a credit with an office and no teacher: in the totals, the places,
+the bands, the years and the best results, never in a teacher's row). With no such account, both subjects count with
+no teacher. The online office is the one placed in the Online department (38.5), else HolliHop's office named Online.
+It holds for College Board's PDFs from the bot and for the history's pictures alike (the bot takes no pictures, 37.5).
+The subject is the one the teacher's groups teach, or, when all their groups are under a record merged into them, that
+record's.
+
+So a report the **SATMakon Support** account sends counts for Online with no teacher, and moves to a teacher once their
+own account sends the same sitting: a sitting **sent again** is settled again whenever no person decided it. Support's
+account is set to **Nobody** in the settings, so it is never given a teacher. Choosing an account's teacher settles its
+results again at once; a result a person decided stays as they left it. The matching never marks a result Not ours by
+itself: **Not ours is only a person's choice**, and it stays (Match again turns the old automatic ones into Online
+results).
 
 ### 37.5 The bot (`makonbook results-bot`)
 A Telegram bot in the results group (an admin, or Group Privacy off), long polling:
 - every **PDF**, from anyone, is downloaded (20 MB at most) and taken in (37.2 to 37.4);
-- it **answers every PDF**: counted (the student, the total and the sections, the sitting, then each subject with the
-  teacher it counts for, or why not: below the threshold, no group of that subject before the test), already counted or
-  saved, kept for the office to check (and why), not ours (joined after the test; no such student, with how an online
-  student comes to count), or not counted (unreadable, or not College Board's original report, and why); a counted one
-  also gets a 🏆 reaction;
+- it **answers every PDF**: counted (the student, the total and the sections, the sitting, then each subject with its
+  points and whom it counts for: the teacher, or the Online department with no teacher; or why not: below the points
+  table, no group of that subject before the test), already counted or saved, kept for the office to check (and why),
+  not ours (the office marked it so), or not counted (unreadable, or not College Board's original report, and why); a
+  counted one also gets a 🏆 reaction;
 - a **picture** gets one reply asking for the PDF (once an album, once an hour a sender);
 - a file it can't take (Telegram or the database failing) is tried again, up to six times over about five minutes, and
   the sender is then asked to send it again;
@@ -2303,38 +2316,49 @@ picture is credited to the sender's teacher (`match: sender`); from an account w
 The admin panel's SAT results → Statistics, for every admin (a branch admin sees the teachers credited in their
 branches), made for the CEO: on a phone as much as a laptop, in plain words and pictures. The period is **this calendar
 year so far** unless the address names another (`?from=&to=`, `?all` for all time): a year, all time or any days, and a
-branch. A period with both ends at most a year apart is **compared with the same days a year earlier** (`compare`; 1
+**place** (38.5): every department, **Online**, or **Offline**, then a region, then a branch when the region has more
+than one (`?dept=online|offline&region=&office=`; Online offers neither, and `?office=` alone still works). Every figure
+is the place's; offices left out count nowhere. A period with both ends at most a year apart is **compared with the same days a year earlier** (`compare`; 1
 January to today against the same days of last year), each change an arrow and a figure, green up, red down, with words
 for screen readers.
 
 - **The header** (dark in both themes, the laurel made with Higgsfield): the students with a result of ours, those at
   **1500 or more**, the **average** of their best totals and the perfect 800s, each against the comparison.
 - **The top teachers** on a podium under the stage's lights, with their portraits (37.10; a silhouette without one),
-  ranked by **top scores** (their students' subjects at the thresholds, 37.1), then everyone else as a list with the
-  portrait, Math and Reading and Writing as one bar and the change. The table has every teacher.
+  ranked by **points** (37.1), with three boards: **Overall**, **Math** and **Reading and Writing** (each subject's
+  points alone; `points`, `math_points`, `english_points`); ties go to more top scores, then the best score, then the
+  name. Points are shown large, the top scores under them, the change in points. Then everyone else as a list with the
+  portrait, the points as one bar by subject and the change. The table has every teacher.
 - **How high the students scored** (`bands`): every student with a result of ours in the period, thresholds or not, by
   their best total (1500 to 1600, 1400 to 1490 and so on by hundreds, below 1000) or their best Math or Reading and
   Writing among the subjects credited to us (800, 750 to 790 and so on by fifties, below 600); the comparison's count
   as a thin bar under each.
-- **Year by year** (`years`): each calendar year's students, those at 1500 or more, the average, the 800s and the top
-  scores (the branch chosen, any dates).
-- Top scores **by branch** (with the change) and **by SAT date**, how the top scores spread above each threshold, and
+- **Year by year** (`years`): each calendar year's students, those at 1500 or more, the average, the 800s, the top
+  scores and the points (the place chosen, any dates).
+- Points **by place** (each office with its department and region, its top scores by subject and those counted with no
+  teacher, and the change) and top scores **by SAT date**, how the top scores spread above each threshold (with what
+  each score earns), **how the rating works** (the two points tables), and
   the **best results** as an honour board (dark in both themes, gold lettering): the first place inside a laurel wreath
   between the portraits of their R&W and Math teachers (one teacher for both stands at the left, the two section scores
   facing them at the right in an arch of the same shape), then every other place on its line (places shared on equal
-  totals, silver and bronze for the second and third) with the faces and names of who taught them (`top[].taught`).
+  totals, silver and bronze for the second and third) with the faces and names of who taught them (`top[].taught`; a
+  subject counted with no teacher shows no face).
 
-Each chart has a table beside it. A teacher's page: the portrait, their figures, by sitting, score and group, and each
-student's result.
+Each chart has a table beside it. A teacher's page: the portrait, their points (and each subject's), their figures, by
+sitting, score and group, and each student's result with the points it earned.
 
 ### 37.8 Checking results
 SAT results → Certificates: every result, by status (to check, counted, not ours, set aside), newest sitting first,
 with the name, scores, file and the teachers credited. A certificate's page shows the file (a PDF drawn by pdf.js in the
 page, a picture as it is) beside what was read, the problems found, the student and the students offered (whether each
 studied before the test and with whom), the credits, the status and the messages it came in. A person can **choose the
-student** (the teachers are worked out again and the name remembered), **credit a subject** to any teacher or take the
-credit away (a credit set by hand stays), and **count**, set aside (with why), mark not ours or send back to check.
-Results settings (the `results_settings` right, 13.1): the thresholds, **Match again** (the results to check, the ones not ours and the online
+student** (the teachers are worked out again and the name remembered), **credit a subject** by hand (a credit set by
+hand stays): to a teacher (in their group's branch), to a **place** (the Online department or a branch, from `places`;
+never an office left out) with no teacher, or to both (the teacher in that place); or take the credit away, and the
+subject counts nowhere. And **count**, set aside (with why), mark not ours or send back to check.
+Results settings (the `results_settings` right, 13.1): the **points table** (each subject's rows of a score and its
+points, 200 to 800 in tens, each score once, points above 0 with two decimals at most; rows added and removed),
+**Match again** (the results to check, the ones not ours and the online
 ones, with HolliHop read afresh, the accounts' teachers as they are now; a person's choices stay; it runs on the server
 in the background, longer than a request may last, and the card shows how far it has come, then what changed),
 teachers counted as one, and
@@ -2346,12 +2370,13 @@ they follow the same way. Merging a teacher into another moves their portrait to
 ### 37.9 The API and data
 Migration 00067: `sat_settings`, `sat_files` (each file once, by its SHA-256), `sat_results`, `sat_credits` (one per
 subject), `sat_posts`, `sat_name_links`, `sat_teacher_merges`, `sat_senders`; 00068: `teachers.portrait_id`; 00069: the
-portraits moved to `teacher_portraits` (37.10), the `online` match and the bot's health in `sat_settings`. Admins:
-`GET /v1/admin/sat/stats` (with `bands`, `compare` and `years`), `/teachers/{id}`, `/teachers?q=`, `/photos/{id}` (a
+portraits moved to `teacher_portraits` (37.10), the `online` match and the bot's health in `sat_settings`; 00078: the
+points table (`sat_settings.points`) and the places (38.5). Admins:
+`GET /v1/admin/sat/stats` (with `bands`, `compare`, `years`, `points_table`, `place` and `places`; `?dept=&region=&office=`), `/teachers/{id}`, `/teachers?q=`, `/photos/{id}` (a
 portrait or an account photo), `/results` (status, q, page), `/results/{id}` and its `/file`, `PUT
-/results/{id}/student`, `/credits/{subject}`, `/status`, `GET /students?q=&date=`, `/settings` (with the bot's health,
+/results/{id}/student`, `/credits/{subject}` (`{teacher_id, office_id}`, either null), `/status`, `GET /students?q=&date=`, `/settings` (with the bot's health,
 `bot`); the `results_settings` right `PUT
-/settings/thresholds`, `PUT`/`DELETE /merges/{id}`, `PUT /senders/{id}`, `POST /rematch` (starts it, 202) and `GET
+/settings/points`, `PUT`/`DELETE /merges/{id}`, `PUT /senders/{id}`, `POST /rematch` (starts it, 202) and `GET
 /rematch` (its state, done of total, changed), `GET /portraits`, `PUT`
 (the picture as the body) and `DELETE /portraits/{id}` (all under `/v1/admin/sat`). Commands: `results-bot`, `results
 import <folder>`, `results rematch`, `results portraits <folder>`. Settings: `TELEGRAM_RESULTS_TOKEN`,
@@ -2381,7 +2406,9 @@ The portraits themselves are never committed.
 ## 38. The school's statistics (built, for the admin panel; D56)
 
 The CEO's page of the whole school, at School → Overview in the admin panel, for the `school` right (13.1: the CEO, the IT moderator and managers) only
-(`GET /v1/admin/school?year=&office=`). Everything comes from HolliHop; nothing is stored, and no money is shown.
+(`GET /v1/admin/school?year=&dept=&region=&office=`). Everything comes from HolliHop (but where its offices count,
+38.5); nothing else is stored, and no money is shown. Every figure is the place's: the whole school, a department, a
+region or a branch; offices left out count nowhere (their students, groups, lessons and leads).
 
 ### 38.1 What is read
 HolliHop is read whole about once an hour, in the background (`internal/school`): its teachers, groups and their
@@ -2427,15 +2454,36 @@ can't be (a key without the CRM), the rest is answered and `trials` is null.
 
 ### 38.4 The page
 A dark header with its picture (the school lit at night, made with Higgsfield): today's four figures (studying, teachers
-teaching, hours a week, hours this month) against the same day a year ago, the year and the branch. Then today in more
+teaching, hours a week, hours this month) against the same day a year ago, the year and the place (38.5). Then today in more
 detail; the year so far against the same days of the year before (who came, stayed, left after the trial, didn't
 come to it, left, finished, paused, the hours), from first call to student (the leads, those who came to the trial,
 the students who stayed, those still studying), who stopped, and the trial lessons (a bar a year of how the leads
 stand: came, booked or still being called, put off, didn't come; the CRM's statuses in its table); month by month (a
-choice of seven figures, the year beside the one before); what became of the students who came each month; the branches (choosing one shows the
-whole page for it); the teachers (sortable, with their students, the hours a week, this month, last month, the year and
+choice of seven figures, the year beside the one before); what became of the students who came each month; the branches
+inside the place, each with its region (choosing one shows the whole page for it); the teachers (sortable, with their students, the hours a week, this month, last month, the year and
 the year before); courses and kinds of group; where new students come from; the week's timetable as a grid of weekday
 and starting hour; and how the figures are counted. Every chart has its table.
+
+### 38.5 Departments, regions and branches
+HolliHop has offices and nothing about how the school groups them, so the panel keeps it (`office_places`, `regions`;
+migration 00078; `internal/places`): each office, by HolliHop's id, is in the **Online department** (`online`, not a
+branch: it has no region), an **offline** branch of a region, or **left out** (`excluded`: counted nowhere, on either
+page). The migration placed the offices by name: Minor and Novza in Tashkent, Buxoro in Bukhara, Guliston in Gulistan,
+Online online; Drujba, AP, Texnopark and Yoshlar Markazi left out. An office nobody placed counts as offline with no
+region until someone does.
+
+School → Branches (the `school` right): every office the school knows (HolliHop's now, those of old groups, those SAT
+results were credited in), the ones not placed yet first and flagged, each with its department and region; and the
+regions, to add, rename, and remove once no branch is in them. A change shows on both pages at once. Endpoints:
+`GET /v1/admin/places`, `PUT /v1/admin/places/offices/{id}` (`{department, region_id}`), `POST
+/v1/admin/places/regions`, `PUT`/`DELETE /v1/admin/places/regions/{id}`; each answers the whole list, and a wrong value
+422 `invalid_places`.
+
+Both statistics take the place as `dept` (`online` or `offline`), `region` and `office`, and answer it as `place` (read
+by the API: an office alone names its department and region) with `places`, what the filter offers: the online
+offices, the regions with their branches, and the offline offices with no region yet. The panel's filter
+(`components/PlaceFilter`) is the department as three buttons (All, Online, Offline); Offline adds the region, and a
+region with more than one branch adds the branch.
 
 ## 39. Push notifications (being built; D60)
 

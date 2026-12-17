@@ -1544,6 +1544,8 @@ export type SatResultDetail = Schemas["SatResultDetail"];
 export type SatCandidate = Schemas["SatCandidate"];
 export type SatSettings = Schemas["SatSettings"];
 export type SatThresholds = Schemas["SatThresholds"];
+export type SatPointsTable = Schemas["SatPointsTable"];
+export type SatPointRow = Schemas["SatPointRow"];
 export type SatSenderChange = Schemas["SatSenderChange"];
 export type SatRematch = Schemas["SatRematch"];
 export type SatStatus = SatResult["status"];
@@ -1567,13 +1569,13 @@ const changeUntilRead = {
   retryDelay: 3000,
 };
 
-/** The statistics' period and branch: empty strings and 0 mean all. */
-export type SatPeriod = { from: string; to: string; office: number };
+/** The statistics' period and place: empty strings and zeros mean all. */
+export type SatPeriod = { from: string; to: string; place: Place };
 
 const periodQuery = (p: SatPeriod) => ({
   ...(p.from ? { from: p.from } : {}),
   ...(p.to ? { to: p.to } : {}),
-  ...(p.office > 0 ? { office: p.office } : {}),
+  ...placeQuery(p.place),
 });
 
 export function useSatStats(p: SatPeriod) {
@@ -1632,9 +1634,15 @@ export function useSatSetStudent() {
   );
 }
 
+/** A subject's credit: a teacher, a place (an office id), both, or neither to take it away. */
 export function useSatSetCredit() {
-  return useSatResultChange(({ id, subject, teacher }: { id: number; subject: SatSubject; teacher: number | null }) =>
-    call(api.PUT("/v1/admin/sat/results/{id}/credits/{subject}", { params: { header: CSRF, path: { id, subject } }, body: { teacher_id: teacher } })),
+  return useSatResultChange(({ id, subject, teacher, office }: { id: number; subject: SatSubject; teacher: number | null; office: number | null }) =>
+    call(
+      api.PUT("/v1/admin/sat/results/{id}/credits/{subject}", {
+        params: { header: CSRF, path: { id, subject } },
+        body: { teacher_id: teacher, office_id: office },
+      }),
+    ),
   );
 }
 
@@ -1687,8 +1695,8 @@ function useSatSettingsChange<V, R extends SatSettings = SatSettings>(fn: (v: V)
   });
 }
 
-export function useSatSaveThresholds() {
-  return useSatSettingsChange((body: SatThresholds) => call(api.PUT("/v1/admin/sat/settings/thresholds", { params: { header: CSRF }, body })));
+export function useSatSavePoints() {
+  return useSatSettingsChange((body: SatPointsTable) => call(api.PUT("/v1/admin/sat/settings/points", { params: { header: CSRF }, body })));
 }
 
 export function useSatMerge() {
@@ -1787,19 +1795,77 @@ export type SchoolBranch = Schemas["SchoolBranch"];
 export type SchoolTeacher = Schemas["SchoolTeacher"];
 export type SchoolCount = Schemas["SchoolCount"];
 
-/** A year (0: this one) and a branch (0: the whole school). */
-export function useSchoolStats(year: number, office: number) {
+/** A year (0: this one) and a place (all zero: the whole school). */
+export function useSchoolStats(year: number, place: Place) {
   return useQuery({
-    queryKey: ["school", "stats", year, office],
+    queryKey: ["school", "stats", year, place],
     queryFn: () =>
       call(
         api.GET("/v1/admin/school", {
-          params: { query: { ...(year ? { year } : {}), ...(office > 0 ? { office } : {}) } },
+          params: { query: { ...(year ? { year } : {}), ...placeQuery(place) } },
         }),
       ),
     placeholderData: keepPreviousData,
     ...untilRead,
   });
+}
+
+// ---- Departments, regions and branches (spec 38.5, the school right) ----
+
+/** Where figures are for: a department, an offline region, or one branch. */
+export type Place = Schemas["PlaceFilter"];
+export type PlaceOptions = Schemas["PlaceOptions"];
+export type PlacesListing = Schemas["PlacesListing"];
+export type PlacedOffice = PlacesListing["offices"][number];
+export type Department = PlacedOffice["department"];
+
+export const EVERYWHERE: Place = { dept: "", region: 0, office: 0 };
+
+/** The place as query parameters, leaving out what is all. */
+export const placeQuery = (p: Place) => ({
+  ...(p.dept ? { dept: p.dept } : {}),
+  ...(p.region > 0 ? { region: p.region } : {}),
+  ...(p.office > 0 ? { office: p.office } : {}),
+});
+
+export function usePlaces() {
+  return useQuery({
+    queryKey: ["places"],
+    queryFn: () => call(api.GET("/v1/admin/places")),
+  });
+}
+
+/** A change on the Branches page: both statistics pages follow. */
+function usePlacesChange<V>(fn: (v: V) => Promise<PlacesListing>) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: fn,
+    onSuccess: (d) => {
+      qc.setQueryData(["places"], d);
+      void qc.invalidateQueries({ queryKey: ["school"] });
+      void qc.invalidateQueries({ queryKey: ["sat"] });
+    },
+  });
+}
+
+export function usePlaceOffice() {
+  return usePlacesChange(({ id, department, region }: { id: number; department: Department; region: number | null }) =>
+    call(api.PUT("/v1/admin/places/offices/{id}", { params: { header: CSRF, path: { id } }, body: { department, region_id: region } })),
+  );
+}
+
+export function useAddRegion() {
+  return usePlacesChange((name: string) => call(api.POST("/v1/admin/places/regions", { params: { header: CSRF }, body: { name } })));
+}
+
+export function useRenameRegion() {
+  return usePlacesChange(({ id, name }: { id: number; name: string }) =>
+    call(api.PUT("/v1/admin/places/regions/{id}", { params: { header: CSRF, path: { id } }, body: { name } })),
+  );
+}
+
+export function useDeleteRegion() {
+  return usePlacesChange((id: number) => call(api.DELETE("/v1/admin/places/regions/{id}", { params: { header: CSRF, path: { id } } })));
 }
 
 // ---- Course grades (spec 40) ----

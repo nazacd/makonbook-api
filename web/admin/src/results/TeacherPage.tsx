@@ -7,10 +7,12 @@ import { shortDate } from '../lib/dates';
 import { ChartCard, Columns, Legend, StackBar, SUBJECTS } from './charts';
 import placeholder from './art/placeholder.jpg';
 import { PeriodBar, periodPhrase, plural, sittingName, SUBJECT, SUBJECT_SHORT, usePeriod } from './common';
-import { branch, Kpi, Scores, sittingColumns } from './StatsPage';
+import { branch } from '../lib/names';
+import { Kpi, pts, Scores, sittingColumns } from './StatsPage';
 
-// One teacher's results (spec 37.7): what was counted for them in the
-// period, by sitting, score and group, and each student's result.
+// One teacher's results (spec 37.7): their points and what was counted for
+// them in the period, by sitting, score and group, and each student's result
+// with the points it earned.
 
 export function SatTeacherPage() {
   const id = Number(useParams().id);
@@ -39,7 +41,7 @@ export function SatTeacherPage() {
           </p>
         </div>
       </div>
-      <PeriodBar period={period} onChange={setPeriod} offices={[]} />
+      <PeriodBar period={period} onChange={setPeriod} />
       {t.total === 0 ? (
         <div className="card">
           <Empty>Nothing counted for {t.name} {periodPhrase(period)}.</Empty>
@@ -47,9 +49,15 @@ export function SatTeacherPage() {
       ) : (
         <>
           <div className="sat-kpis">
-            <Kpi hero value={t.total} label="Top scores" note={t.last ? `Latest: ${sittingName(t.last)}` : undefined} />
+            <Kpi hero value={pts(t.points)} label="Points" note={t.last ? `Latest: ${sittingName(t.last)}` : undefined} />
             {SUBJECTS.map((s) => (
-              <Kpi key={s} value={t[s]} label={`${SUBJECT[s]} ${d.thresholds[s]}+`} swatch={s} />
+              <Kpi
+                key={s}
+                value={pts(s === 'math' ? t.math_points : t.english_points)}
+                label={`${SUBJECT[s]} points`}
+                note={`${plural(t[s], 'top score')}, ${d.thresholds[s]} or more`}
+                swatch={s}
+              />
             ))}
             <Kpi value={t.best} label="Best score" />
             <Kpi value={t.average.toFixed(1)} label="Average score" />
@@ -146,6 +154,7 @@ export function SatTeacherPage() {
                     <th>Student</th>
                     <th>Subject</th>
                     <th className="num">Score</th>
+                    <th className="num">Points</th>
                     <th className="num">Total</th>
                     <th>Sitting</th>
                     <th>Group</th>
@@ -167,6 +176,7 @@ export function SatTeacherPage() {
                         <td className="num">
                           <b>{r.score}</b>
                         </td>
+                        <td className="num">{pts(r.points)}</td>
                         <td className="num">{r.total || <span className="faint">not shown</span>}</td>
                         <td className="nowrap">{sittingName(r.date)}</td>
                         <td className="small">{r.group}</td>

@@ -167,6 +167,13 @@ const router = createBrowserRouter([
           Component: (await import("./school/SchoolPage")).SchoolPage,
         }),
       },
+      // Departments, regions and branches (spec 38.5), for both statistics.
+      {
+        path: "school/branches",
+        lazy: async () => ({
+          Component: (await import("./school/BranchesPage")).BranchesPage,
+        }),
+      },
       // SAT results (spec 37): the statistics load on first visit.
       {
         path: "results",

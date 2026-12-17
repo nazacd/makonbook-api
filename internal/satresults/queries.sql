@@ -1,10 +1,11 @@
 -- Teachers' SAT results (spec 37).
 
 -- name: Settings :one
-SELECT math_min, english_min, updated_by, updated_at FROM sat_settings;
+SELECT math_min, english_min, points, updated_by, updated_at FROM sat_settings;
 
--- name: SaveSettings :exec
-UPDATE sat_settings SET math_min = @math_min, english_min = @english_min, updated_by = @updated_by, updated_at = now();
+-- name: SavePoints :exec
+-- The points table (spec 37.7); the thresholds are its first scores.
+UPDATE sat_settings SET points = @points, math_min = @math_min, english_min = @english_min, updated_by = @updated_by, updated_at = now();
 
 -- name: BotHealth :one
 SELECT bot_username, bot_started_at, bot_seen_at, bot_report_at, bot_member, bot_reads_all, bot_problem FROM sat_settings;
@@ -118,14 +119,16 @@ ORDER BY result_id, subject;
 
 -- name: Counted :many
 -- Every credit of a counted result, the teacher as the statistics count them
--- (a merged record counts for the one it was merged into).
+-- (a merged record counts for the one it was merged into; 0: no teacher, a
+-- credit to its place alone, spec 37.4).
 SELECT r.id, r.student_id, r.student_name, r.paper_name, r.test_date, r.total, r.reading_writing, r.math, r.kind, r.validity,
-       c.subject, coalesce(m.into_id, c.teacher_id)::integer AS teacher_id, c.teacher_name, c.group_id, c.group_name,
-       c.office_id, c.office_name
+       r.match_outcome, c.subject, coalesce(m.into_id, c.teacher_id, 0)::integer AS teacher_id, c.teacher_name, c.group_id,
+       c.group_name, c.office_id, c.office_name
 FROM sat_results r
 JOIN sat_credits c ON c.result_id = r.id
 LEFT JOIN sat_teacher_merges m ON m.teacher_id = c.teacher_id
-WHERE r.status = 'counted' AND c.teacher_id IS NOT NULL
+WHERE r.status = 'counted'
+  AND (c.teacher_id IS NOT NULL OR c.office_id IS NOT NULL OR (r.match_outcome = 'online' AND NOT c.manual))
   AND (@all_offices::bool OR c.office_id = ANY(@office_ids::int[]));
 
 -- name: Teachers :many
@@ -183,26 +186,33 @@ FROM sat_posts WHERE result_id = @result_id ORDER BY posted_at;
 
 -- name: ResultsForRematch :many
 -- Results a fresh look at HolliHop may settle: still to review, not ours
--- (a student added since, an account's teacher set since), or counted as
--- online (the student added to HolliHop since), none a person decided but
--- a Not ours on a name HolliHop had no sure student for, which gives way
--- to the account's teacher (spec 37.4).
+-- (a student added since: and since the Online rule, none is not ours
+-- unless a person said so), or counted as online (the student added to
+-- HolliHop since, an account's teacher set since), none a person decided.
 SELECT r.id FROM sat_results r
-WHERE ((r.status IN ('review', 'not_ours') OR r.match_outcome = 'online') AND r.reviewed_by = '')
-   OR (r.status = 'not_ours' AND r.sender_id IS NOT NULL AND r.match_outcome IN ('unknown', 'later', 'unclear'))
+WHERE (r.status IN ('review', 'not_ours') OR r.match_outcome = 'online') AND r.reviewed_by = ''
 ORDER BY r.id;
 
 -- name: SenderFollowers :many
--- The accounts' results that follow the account's teacher: pictures with
--- no name, students HolliHop doesn't have in a group before the test or
--- has nobody sure for (online, spec 37.4), and names several students fit
--- (the sender's one wins), none a person decided but a Not ours on a name
--- HolliHop had no sure student for.
+-- The results the accounts sent (first, or again) that follow the teacher
+-- of an account that sent them: pictures with no name, students HolliHop
+-- doesn't have in a group before the test or has nobody sure for (online,
+-- spec 37.4), and names several students fit (the sender's one wins), none
+-- a person decided.
 SELECT r.id FROM sat_results r
-WHERE r.sender_id = ANY(@sender_ids::bigint[])
-  AND ((r.reviewed_by = '' AND (btrim(r.paper_name) = '' OR r.match_outcome IN ('unknown', 'later', 'online', 'unclear')))
-    OR (r.status = 'not_ours' AND r.match_outcome IN ('unknown', 'later', 'unclear')))
+WHERE (r.sender_id = ANY(@sender_ids::bigint[])
+       OR EXISTS (SELECT 1 FROM sat_posts p WHERE p.result_id = r.id AND p.sender_id = ANY(@sender_ids::bigint[])))
+  AND r.reviewed_by = '' AND (btrim(r.paper_name) = '' OR r.match_outcome IN ('unknown', 'later', 'online', 'unclear'))
 ORDER BY r.id;
+
+-- name: ResultSenders :many
+-- The Telegram accounts that sent a result, first to last (spec 37.4: the
+-- first with a teacher is the online student's teacher).
+SELECT p.sender_id::bigint AS sender_id
+FROM sat_posts p
+WHERE p.result_id = @result_id AND p.sender_id IS NOT NULL
+GROUP BY p.sender_id
+ORDER BY min(p.posted_at), min(p.id);
 
 -- name: SaveNameLink :exec
 INSERT INTO sat_name_links (name_key, student_id, set_by) VALUES (@name_key, @student_id, @set_by)
@@ -320,3 +330,9 @@ WHERE p.teacher_id = @from_id::integer AND NOT EXISTS (SELECT 1 FROM teacher_por
 
 -- name: InsertPhoto :exec
 INSERT INTO photos (id, content_type, data) VALUES (@id, @content_type, @data);
+
+-- name: CreditOffices :many
+-- The offices SAT credits name, for the places to place (spec 38.5).
+SELECT DISTINCT ON (office_id) office_id::integer AS office_id, office_name
+FROM sat_credits WHERE office_id IS NOT NULL
+ORDER BY office_id, result_id DESC;

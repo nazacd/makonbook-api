@@ -15,6 +15,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/nazacd/makonbook-api/internal/places"
 	db "github.com/nazacd/makonbook-api/internal/satresults/satresultsdb"
 )
 
@@ -56,9 +57,10 @@ const (
 	// account that sent it (the group's history only).
 	BySender Outcome = "sender"
 	// Online: HolliHop has no such student in a group before the test
-	// (nobody with the name, or only one who joined after it), and the
-	// account that sent it is a teacher's: an online student of theirs
-	// (spec 37.4).
+	// (nobody with the name, nobody alike enough, or only one who joined
+	// after it): a student of the Online department, credited to the
+	// teacher of the first account that sent it with a teacher, else to
+	// the department with no teacher (spec 37.4).
 	Online Outcome = "online"
 )
 
@@ -74,16 +76,17 @@ func (e *InputError) Error() string { return e.Message }
 
 // Service keeps the results.
 type Service struct {
-	pool *pgxpool.Pool
-	lib  *library
-	now  func() time.Time
+	pool   *pgxpool.Pool
+	lib    *library
+	places *places.Service
+	now    func() time.Time
 
 	mu  sync.Mutex
 	run *RematchRun // the latest Match again since the API started
 }
 
 func NewService(pool *pgxpool.Pool, hh HolliHop) *Service {
-	s := &Service{pool: pool, now: time.Now}
+	s := &Service{pool: pool, places: places.NewService(pool), now: time.Now}
 	s.lib = &library{hh: hh, now: func() time.Time { return s.now() }}
 	return s
 }
@@ -91,6 +94,19 @@ func NewService(pool *pgxpool.Pool, hh HolliHop) *Service {
 // Warm starts reading HolliHop in the background, so the first certificate
 // or visit to the admin panel finds it read.
 func (s *Service) Warm(ctx context.Context) { s.lib.warm(ctx) }
+
+// Offices are the offices SAT credits name, for the places (spec 38.5).
+func (s *Service) Offices(ctx context.Context) (map[int32]string, error) {
+	rows, err := db.New(s.pool).CreditOffices(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[int32]string, len(rows))
+	for _, r := range rows {
+		out[r.OfficeID] = r.OfficeName
+	}
+	return out, nil
+}
 
 // Certificate is one file sent to the results: a document of a message in
 // the results group, or a file of its history.
@@ -132,12 +148,14 @@ type Ingested struct {
 	Match    Outcome // how the student was settled
 	Note     string
 	Report   *Report
-	// Counts: the subjects counted for a teacher (at or above the
-	// thresholds), with their credit.
+	// Counts: the subjects that earn points, with their credit (a teacher,
+	// or a place alone: TeacherID 0).
 	Counts map[Subject]Credit
-	// Credits: every subject's teacher of a counted result, at the
-	// thresholds or not, named as the statistics name them now.
-	Credits    map[Subject]Credit
+	// Credits: every subject's credit of a counted result, earning points or
+	// not, the teacher named as the statistics name them now.
+	Credits map[Subject]Credit
+	// Points: what each subject earns.
+	Points     map[Subject]float64
 	Thresholds Thresholds
 }
 
@@ -211,11 +229,6 @@ func (s *Service) Ingest(ctx context.Context, c Certificate) (Ingested, error) {
 				TestDate: date(f.rep.TestDate), Total: score16(f.rep.Total), ReadingWriting: score16(f.rep.ReadingWriting), Math: score16(f.rep.Math)}); err != nil {
 				return err
 			}
-			if known.by == "" {
-				if err := s.settle(ctx, q, id, c.Teacher); err != nil {
-					return err
-				}
-			}
 		default:
 			var err error
 			id, err = q.AddResult(ctx, db.AddResultParams{FileID: big(fileID), Locator: textOr(locator), Kind: f.kind,
@@ -225,13 +238,19 @@ func (s *Service) Ingest(ctx context.Context, c Certificate) (Ingested, error) {
 			if err != nil {
 				return err
 			}
-			if err := s.settle(ctx, q, id, c.Teacher); err != nil {
-				return err
-			}
 		}
 		post.ResultID, post.Outcome = big(id), outcome
-		_, err := q.AddPost(ctx, post)
-		return err
+		if _, err := q.AddPost(ctx, post); err != nil {
+			return err
+		}
+		// Settled once the post is in, so its sender is one of the result's:
+		// a sitting sent again settles again too, unless a person decided
+		// it (a teacher sending an Online student's certificate after an
+		// account with no teacher takes the credit, spec 37.4).
+		if known.id != 0 && known.by != "" {
+			return nil
+		}
+		return s.settle(ctx, q, id, c.Teacher)
 	})
 	if err != nil {
 		return Ingested{}, err
@@ -334,12 +353,16 @@ func (s *Service) ingested(ctx context.Context, q *db.Queries, id int64, post st
 		return Ingested{}, err
 	}
 	out := Ingested{ResultID: id, Post: post, Status: r.Status, Match: Outcome(r.MatchOutcome), Note: r.Note, Report: rep,
-		Counts: map[Subject]Credit{}, Credits: map[Subject]Credit{}}
+		Counts: map[Subject]Credit{}, Credits: map[Subject]Credit{}, Points: map[Subject]float64{}}
 	set, err := q.Settings(ctx)
 	if err != nil {
 		return Ingested{}, err
 	}
-	out.Thresholds = Thresholds{Math: int(set.MathMin), English: int(set.EnglishMin)}
+	table := pointsOf(set)
+	out.Thresholds = table.Thresholds()
+	for _, subj := range Subjects {
+		out.Points[subj] = table.Of(subj, int(score(subj, r.ReadingWriting, r.Math)))
+	}
 	if r.Status != StatusCounted {
 		return out, nil
 	}
@@ -372,18 +395,21 @@ func (s *Service) ingested(ctx context.Context, q *db.Queries, id int64, post st
 		return Ingested{}, err
 	}
 	for _, c := range credits {
-		if !c.TeacherID.Valid {
-			continue
+		if !c.TeacherID.Valid && !c.OfficeID.Valid && (r.MatchOutcome != string(Online) || c.Manual) {
+			continue // counts nowhere
 		}
-		subj, id := Subject(c.Subject), teacher(c.TeacherID.Int32)
-		name := c.TeacherName
-		if id != c.TeacherID.Int32 {
-			name = ""
+		subj := Subject(c.Subject)
+		cr := Credit{GroupID: c.GroupID.Int32, GroupName: c.GroupName, OfficeID: c.OfficeID.Int32, OfficeName: c.OfficeName}
+		if c.TeacherID.Valid {
+			id := teacher(c.TeacherID.Int32)
+			name := c.TeacherName
+			if id != c.TeacherID.Int32 {
+				name = ""
+			}
+			cr.TeacherID, cr.TeacherName = id, names.row(id, name).Name
 		}
-		cr := Credit{TeacherID: id, GroupID: c.GroupID.Int32, GroupName: c.GroupName,
-			OfficeID: c.OfficeID.Int32, OfficeName: c.OfficeName, TeacherName: names.row(id, name).Name}
 		out.Credits[subj] = cr
-		if score(subj, r.ReadingWriting, r.Math) >= threshold(subj, set) {
+		if out.Points[subj] > 0 {
 			out.Counts[subj] = cr
 		}
 	}
@@ -397,13 +423,6 @@ func score(s Subject, rw, math int16) int16 {
 	return rw
 }
 
-func threshold(s Subject, set db.SettingsRow) int16 {
-	if s == Math {
-		return set.MathMin
-	}
-	return set.EnglishMin
-}
-
 // settle decides a result's student, status and credits from its facts,
 // unless a person already did. byHand is the sending account's teacher
 // when the caller knows it.
@@ -412,27 +431,37 @@ func (s *Service) settle(ctx context.Context, q *db.Queries, id int64, byHand *S
 	if err != nil {
 		return err
 	}
-	// A person's Not ours on a name HolliHop had no sure student for says
-	// what the online rule says: once the account that sent it has a
-	// teacher, it's their online student (spec 37.4).
-	marked := f.ReviewedBy != "" && f.Status == StatusNotOurs && f.SenderID.Valid && unplaced(Outcome(f.MatchOutcome))
-	if f.ReviewedBy != "" && !marked {
-		return nil
+	if f.ReviewedBy != "" {
+		return nil // a person's word stands, a Not ours too
 	}
 	b, err := s.lib.get(ctx, false)
 	if err != nil {
 		return fmt.Errorf("read HolliHop: %w", err)
 	}
+	// own is the teacher of the first account that sent the result with a
+	// teacher (spec 37.4): the import's teacher, else the accounts in the
+	// order they sent it.
 	looked := byHand != nil
 	own := func() (*SenderTeacher, error) {
-		if !looked && f.SenderID.Valid {
-			looked = true
-			teachers, err := s.SenderTeachers(ctx)
-			if err != nil {
-				return nil, err
-			}
-			if t, ok := teachers[f.SenderID.Int64]; ok {
+		if looked {
+			return byHand, nil
+		}
+		looked = true
+		teachers, err := s.SenderTeachers(ctx)
+		if err != nil {
+			return nil, err
+		}
+		senders, err := q.ResultSenders(ctx, big(id))
+		if err != nil {
+			return nil, err
+		}
+		if f.SenderID.Valid {
+			senders = append(senders, f.SenderID.Int64)
+		}
+		for _, sd := range senders {
+			if t, ok := teachers[sd]; ok {
 				byHand = &t
+				break
 			}
 		}
 		return byHand, nil
@@ -468,42 +497,79 @@ func (s *Service) settle(ctx context.Context, q *db.Queries, id int64, byHand *S
 		}
 		// HolliHop first: only a student it doesn't have in a group before
 		// the test (nobody alike, nobody sure, or only one who joined after
-		// it) is the sender's online student; several who fit wait for a
-		// person.
+		// it) is the Online department's; several who fit wait for a person.
 		if d.Outcome == Unknown || d.Outcome == Later || (d.Outcome == Unclear && d.Partly) {
 			t, err := own()
 			if err != nil {
 				return err
 			}
-			if t != nil {
-				why := "no such student in HolliHop: an online student of the sender's teacher"
-				switch d.Outcome {
-				case Later:
-					why = "joined HolliHop after the test: an online student of the sender's teacher"
-				case Unclear:
-					why = "no student in HolliHop alike enough: an online student of the sender's teacher"
-				}
-				d = Decision{Outcome: Online, Why: why,
-					Credits: map[Subject]Credit{t.Subject: b.groups.Online(t.TeacherID, t.Subject, test)}}
+			office, name, err := s.onlineOffice(ctx, b)
+			if err != nil {
+				return err
 			}
+			d = online(d, t, b.groups, test, office, name)
 		}
-	}
-	if marked && d.Outcome != Online && d.Outcome != BySender {
-		return nil // the account has no teacher, or HolliHop has the student now: the person's word stands
 	}
 	set, err := q.Settings(ctx)
 	if err != nil {
 		return err
 	}
+	table := pointsOf(set)
 	status, note := statusOf(f.Source, Validity(f.Validity), f.Problems, d)
-	if status == StatusCounted {
+	if status == StatusCounted && d.Outcome != Online {
 		for _, subj := range Subjects {
-			if c, ok := d.Credits[subj]; ok && c.TeacherID == 0 && score(subj, f.ReadingWriting, f.Math) >= threshold(subj, set) {
+			if c, ok := d.Credits[subj]; ok && c.TeacherID == 0 && table.Of(subj, int(score(subj, f.ReadingWriting, f.Math))) > 0 {
 				status, note = StatusReview, fmt.Sprintf("HolliHop names no teacher for %s", c.GroupName)
 			}
 		}
 	}
 	return s.write(ctx, q, id, b, d, cands, status, note, "")
+}
+
+// online is the decision for a student HolliHop doesn't have (spec 37.4):
+// the Online department's, the subject of the sending account's teacher
+// (t, if any) theirs, and every other subject the department's with no
+// teacher.
+func online(d Decision, t *SenderTeacher, g *Groups, test time.Time, office int32, name string) Decision {
+	why := "no such student in HolliHop"
+	switch d.Outcome {
+	case Later:
+		why = "joined HolliHop after the test"
+	case Unclear:
+		why = "no student in HolliHop alike enough"
+	}
+	if t != nil {
+		why += ": an Online student of the sender's teacher"
+	} else {
+		why += ": an Online student, no teacher (no account that sent it has one)"
+	}
+	if office == 0 {
+		office, name = g.onlineID, g.onlineName
+	}
+	credits := map[Subject]Credit{}
+	for _, subj := range Subjects {
+		credits[subj] = Credit{OfficeID: office, OfficeName: name, Until: test}
+	}
+	if t != nil {
+		credits[t.Subject] = g.Online(t.TeacherID, t.Subject, test, office, name)
+	}
+	return Decision{Outcome: Online, Why: why, Credits: credits}
+}
+
+// onlineOffice is the Online department's office: the one placed there
+// (spec 38.5), else HolliHop's office named Online.
+func (s *Service) onlineOffice(ctx context.Context, b *book) (int32, string, error) {
+	pl, err := s.places.Load(ctx)
+	if err != nil {
+		return 0, "", err
+	}
+	if id, name := pl.Online(); id != 0 {
+		if name == "" {
+			name = "Online"
+		}
+		return id, name, nil
+	}
+	return b.groups.onlineID, b.groups.onlineName, nil
 }
 
 // write keeps a decision: the student, the status and the credits (a
@@ -570,10 +636,6 @@ func (s *Service) decide(ctx context.Context, q *db.Queries, b *book, name strin
 	}
 	return b.groups.Decide(cands, test, sender), cands, nil
 }
-
-// unplaced: the matching gave the name to no HolliHop student (nobody
-// sure, only one who joined later, or several who fit).
-func unplaced(o Outcome) bool { return o == Unknown || o == Later || o == Unclear }
 
 // statusOf is whether a result counts: a valid file (College Board's own
 // from the bot), a student who was ours.

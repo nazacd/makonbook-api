@@ -1,6 +1,7 @@
 import { useSearchParams } from 'react-router';
 
-import { readingHolliHop, type SatPeriod, type SatResult, type SatStatus, type SatSubject } from '../api/hooks';
+import { readingHolliHop, type Place, type PlaceOptions, type SatPeriod, type SatResult, type SatStatus, type SatSubject } from '../api/hooks';
+import { PlaceFilter, readPlace, writePlace } from '../components/PlaceFilter';
 import { Loading } from '../components/ui';
 import { isDate, schoolToday } from '../lib/dates';
 
@@ -18,7 +19,7 @@ export const SUBJECT_SHORT: Record<SatSubject, string> = { math: 'Math', english
 export const STATUS: Record<SatStatus, { label: string; tone: string; help: string }> = {
   counted: { label: 'Counted', tone: 'success', help: 'In the statistics, for the teachers it names.' },
   review: { label: 'To check', tone: 'warning', help: 'Waiting for a person: the student, the teacher or the file is unsure.' },
-  not_ours: { label: 'Not ours', tone: '', help: 'The student isn’t in HolliHop, or joined after the test.' },
+  not_ours: { label: 'Not ours', tone: '', help: 'Not counted: a person said the student isn’t ours.' },
   rejected: { label: 'Set aside', tone: 'danger', help: 'Not counted: not College Board’s report, or edited.' },
 };
 
@@ -31,7 +32,7 @@ export const MATCH: Record<SatResult['match'], string> = {
   unknown: 'No such student in HolliHop',
   person: 'Chosen by a person',
   sender: 'Credited from the sender’s results',
-  online: 'Online: the sender’s student',
+  online: 'Online: not in a HolliHop group before the test',
 };
 
 export const VALIDITY: Record<SatResult['validity'], { label: string; tone: string }> = {
@@ -60,7 +61,7 @@ export const sittingName = (date: string) => monthYearFmt.format(new Date(`${dat
 
 export const plural = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString('en-GB')} ${n === 1 ? one : many}`;
 
-// ---- The period and the branch, kept in the address ----
+// ---- The period and the place, kept in the address ----
 
 /** The calendar year of a date (school time). */
 export const yearOf = (today = schoolToday()) => Number(today.slice(0, 4));
@@ -84,18 +85,17 @@ export function presets(years: number[] = [], today = schoolToday()): Preset[] {
 export const thisYear = (today = schoolToday()) => ({ from: `${yearOf(today)}-01-01`, to: today });
 
 /**
- * The page's period and branch (?from=&to=&office=, ?all for all time; none:
- * this year so far), and a way to change them.
+ * The page's period and place (?from=&to=, ?all for all time, none: this
+ * year so far; ?dept=&region=&office=), and a way to change them.
  */
 export function usePeriod(): [SatPeriod, (next: Partial<SatPeriod>) => void, string] {
   const [params, setParams] = useSearchParams();
   const from = params.get('from');
   const to = params.get('to');
-  const office = params.get('office');
   const named = isDate(from) || isDate(to);
   const period: SatPeriod = {
     ...(named ? { from: isDate(from) ? from : '', to: isDate(to) ? to : '' } : params.has('all') ? { from: '', to: '' } : thisYear()),
-    office: office && /^\d+$/.test(office) ? Number(office) : 0,
+    place: readPlace(params),
   };
   const set = (next: Partial<SatPeriod>) =>
     setParams(
@@ -109,8 +109,7 @@ export function usePeriod(): [SatPeriod, (next: Partial<SatPeriod>) => void, str
         }
         if (!merged.from && !merged.to) p.set('all', '');
         else p.delete('all');
-        if (merged.office > 0) p.set('office', String(merged.office));
-        else p.delete('office');
+        writePlace(p, merged.place);
         return p;
       },
       { replace: true },
@@ -156,17 +155,22 @@ export function comparePhrase(c: { from: string; to: string }): string {
   return `${day(c.from)} to ${day(c.to)}`;
 }
 
-/** The filter row: a year (or any days) and a branch. `dark`: on the page's dark header. */
+/**
+ * The filter row: a year (or any days) and, given `places`, the place.
+ * `shown` is the place as the API read it. `dark`: on the page's dark header.
+ */
 export function PeriodBar({
   period,
   onChange,
-  offices,
+  places,
+  shown,
   years = [],
   dark = false,
 }: {
   period: SatPeriod;
   onChange: (next: Partial<SatPeriod>) => void;
-  offices: { id: number; name: string }[];
+  places?: PlaceOptions;
+  shown?: Place;
   years?: number[];
   dark?: boolean;
 }) {
@@ -195,19 +199,7 @@ export function PeriodBar({
           <input className="input" type="date" aria-label="To" value={period.to} min={period.from || undefined} onChange={(e) => onChange({ to: e.target.value })} />
         </span>
       )}
-      {offices.length > 1 && (
-        <label>
-          <span className="visually-hidden">Branch</span>
-          <select className="select" value={period.office || ''} onChange={(e) => onChange({ office: e.target.value === '' ? 0 : Number(e.target.value) })}>
-            <option value="">All branches</option>
-            {offices.map((o) => (
-              <option key={o.id} value={o.id}>
-                {o.name}
-              </option>
-            ))}
-          </select>
-        </label>
-      )}
+      {places && <PlaceFilter place={shown ?? period.place} options={places} onChange={(place) => onChange({ place })} />}
     </div>
   );
 }

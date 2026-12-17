@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"log/slog"
 	"path"
+	"strconv"
 	"strings"
 	"time"
 
@@ -412,11 +413,7 @@ func answer(got satresults.Ingested) string {
 		return name + "not counted: this file isn't College Board's original report (" + esc(why(got.Note)) + "). " +
 			"Send the PDF exactly as it was downloaded from College Board, not printed, edited or saved again."
 	case satresults.StatusNotOurs:
-		online := " An online student counts once the office links this Telegram account to their teacher."
-		if got.Match == satresults.Later {
-			return name + "not counted: the student joined SAT Makon after this test." + online
-		}
-		return name + "not counted: no student with this name in HolliHop. If this is our student, tell the office which one." + online
+		return name + "not counted: the office marked this result as not our student's. If that's wrong, tell the office."
 	case satresults.StatusReview:
 		return "<b>Saved</b>" + before + ": " + who + ". The office will check it: " + esc(got.Note) + "."
 	case satresults.StatusCounted:
@@ -434,7 +431,7 @@ func answer(got satresults.Ingested) string {
 	}
 	lines := []string{head + ": " + who + "."}
 	if got.Match == satresults.Online {
-		lines = append(lines, "Not in a HolliHop group before the test: an online student of the teacher who sent it.")
+		lines = append(lines, "Not in a HolliHop group before the test: counted for the Online department.")
 	}
 	for _, s := range []satresults.Subject{satresults.English, satresults.Math} {
 		lines = append(lines, creditLine(got, s))
@@ -442,7 +439,8 @@ func answer(got satresults.Ingested) string {
 	return strings.Join(lines, "\n")
 }
 
-// creditLine says who a subject is counted for, or why not.
+// creditLine says who a subject is counted for and what it earns, or why
+// it earns nothing.
 func creditLine(got satresults.Ingested, s satresults.Subject) string {
 	label, score, min := "R&amp;W", 0, got.Thresholds.English
 	if s == satresults.Math {
@@ -455,16 +453,33 @@ func creditLine(got satresults.Ingested, s satresults.Subject) string {
 		}
 	}
 	head := fmt.Sprintf("%s %d", label, score)
-	c, ok := got.Credits[s]
-	switch {
-	case (!ok || c.TeacherID == 0) && got.Match == satresults.Online:
-		return head + ": no teacher (the teacher who sent it teaches the other subject)."
-	case !ok || c.TeacherID == 0:
-		return head + ": no teacher (no " + label + " group in HolliHop before the test)."
-	case score < min:
-		return fmt.Sprintf("%s: %s, below %d, so not in the teachers' statistics.", head, esc(properName(c.TeacherName)), min)
+	pts := got.Points[s]
+	if pts > 0 {
+		head += ", " + points(pts)
 	}
-	return head + ": " + esc(properName(c.TeacherName)) + "."
+	c, ok := got.Credits[s]
+	who := ""
+	switch {
+	case ok && c.TeacherID != 0:
+		who = esc(properName(c.TeacherName))
+	case ok && got.Match == satresults.Online:
+		who = "the Online department, no teacher"
+	default:
+		return fmt.Sprintf("%s %d: no teacher (no %s group in HolliHop before the test).", label, score, label)
+	}
+	if pts == 0 {
+		return fmt.Sprintf("%s: %s, below %d, so no points.", head, who, min)
+	}
+	return head + ": " + who + "."
+}
+
+// points says a number of points.
+func points(p float64) string {
+	n := strconv.FormatFloat(p, 'f', -1, 64)
+	if p == 1 {
+		return n + " point"
+	}
+	return n + " points"
 }
 
 // properName writes a name typed in capitals (HolliHop has many) as a name.
