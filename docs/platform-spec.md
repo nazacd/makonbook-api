@@ -2791,10 +2791,10 @@ rational, or null). The import checks them (known names; as many parts as `sym` 
   what is asked), `wrong`, `unreadable` (says why). Marks are kept in memory (20,000, least recently used out),
   by item, form, check and book answer, and the parts with spaces normalised.
 - No marker, or no answer from it: `503 marker_unavailable`; nothing is used up and what was typed is kept.
-- **One limit per person** for what reaches the marker from previews, "your turn" checks and own-pace checks
-  together: 60 calls a minute (`429 rate_limited`, `Retry-After: 60`). Marks the API makes itself (the fast path)
-  or finds in its cache don't count; a test's submit is never limited (it is bounded by the test). So one account
-  cannot keep the marker's few workers busy for everyone.
+- **Limits per person** on what reaches the marker: "your turn" and own-pace checks share 60 calls a minute;
+  previews have their own 120 a minute, so typing never uses up the checks (`429 rate_limited`, `Retry-After: 60`).
+  Marks the API makes itself (the fast path) and marks and readings from its cache don't count; a test's submit is
+  never limited (it is bounded by the test). So one account cannot keep the marker's few workers busy for everyone.
 - The marker is the curriculum repository's `tools/marker` (Python, SymPy), its image built on the server from the
   checkout's root (`docker build -f tools/marker/Dockerfile -t satmakon-marker:latest /opt/satmakon-curriculum`: it
   shares files of `tools/`) and never pushed; compose runs it on the internal `mark` network with the `marker` profile
@@ -2849,7 +2849,10 @@ rational, or null). The import checks them (known names; as many parts as `sym` 
   lesson and kind) and a level check finished the first time, `AssessmentXP` (15) + 1 per right answer; a level
   check passed the first time, `LevelCheckPass` (20); a checkpoint finished the first time, 15 + right; a month
   test, `AttemptXP` (30) + right; work with a due date finished by it, `OnTimeXP` (10); every lesson done,
-  `GraduationXP` (200, key `graduation:math-foundation-v2`). Event kind `foundation`. The backfill does not
+  `GraduationXP` (200, key `graduation:math-foundation-v2`). Event kind `foundation`. The response of the check,
+  self-check or submit that finishes an attempt carries `xp_awarded`: the XP that request added (these events and
+  the rewards of the quests they completed; gamification's `HookAwarded`), for the end summary; 0 on every other
+  response, and when nothing new was earned. The backfill does not
   rebuild them yet.
 
 ### 41.10 The group's position ("follow the class", D63)

@@ -166,7 +166,7 @@ func TestPractice(t *testing.T) {
 	fake := fakeMarker(t, &down, &calls)
 	defer fake.Close()
 	svc := NewService(pool).WithLocation(tashkent).WithMarker(marker.New(fake.URL, 100)).
-		WithXP(gamification.NewService(pool, tashkent, nil).Hook())
+		WithXP(gamification.NewService(pool, tashkent, nil).HookAwarded())
 	if _, err := svc.Import(ctx, fixture(), ImportOptions{MinStatus: "final"}); err != nil {
 		t.Fatal(err)
 	}
@@ -235,6 +235,9 @@ func TestPractice(t *testing.T) {
 	}
 	if s, _ := lessonState(r, 0, 0); s != StateOpen {
 		t.Errorf("lesson 1 is not open: %s", r.raw)
+	}
+	if test := r.body["tests"].([]any)[0].(map[string]any); test["time_limit_minutes"] != 5.0 || test["progress"] == nil {
+		t.Errorf("a month test on the map: %v", test)
 	}
 	r = e.do(get, "/v1/me/foundation", registered, "")
 	if s, lock := lessonState(r, 1, 1); s != StateLocked || lock != LockEnrolledOnly {
@@ -319,10 +322,26 @@ func TestPractice(t *testing.T) {
 	}
 	down.Store(false)
 	if r := check(one, cw, "B1-01-0003", "7"); stateOf(r, "B1-01-0003")["tries"] != 1.0 || stateOf(r, "B1-01-0003")["final"] != false ||
-		strings.Contains(r.raw, `"answer"`) {
+		strings.Contains(r.raw, `"answer"`) || r.body["xp_awarded"] != 0.0 {
 		t.Errorf("one wrong answer: %s", r.raw)
 	}
+	// The XP the finishing check earned comes with it: the set's own
+	// (15 + 0 right) and the quests it finished, all of what it added.
+	xpTotal := func() float64 {
+		var n int
+		if err := pool.QueryRow(ctx, `SELECT coalesce(sum(amount), 0)::int FROM xp_events WHERE student_client_id = 1`).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return float64(n)
+	}
+	xpBefore := xpTotal()
 	r = check(one, cw, "B1-01-0003", "8")
+	if got := r.body["xp_awarded"]; got != xpTotal()-xpBefore || got.(float64) < float64(gamification.AssessmentXP) {
+		t.Errorf("xp_awarded %v, the ledger grew by %v", got, xpTotal()-xpBefore)
+	}
+	if again := e.do(get, "/v1/me/foundation/attempts/"+cw, one, ""); again.body["xp_awarded"] != 0.0 {
+		t.Errorf("xp_awarded on a later read: %v", again.body["xp_awarded"])
+	}
 	if st := stateOf(r, "B1-01-0003"); st["final"] != true || st["tries"] != 2.0 || r.body["finished_at"] == nil ||
 		itemsOf(r)["B1-01-0003"]["item"].(map[string]any)["answer"] != `\(6\)` {
 		t.Errorf("two wrong answers: %s", r.raw)
@@ -407,7 +426,9 @@ func TestPractice(t *testing.T) {
 	if itemsOf(r)["B1-01-0005"] == nil {
 		t.Errorf("a retake with nothing to swap: %s", r.raw)
 	}
-	if r := e.do(post, "/v1/me/foundation/attempts/"+lc3+"/submit", one, `{"answers":{"B1-01-0005":["10"]}}`); r.body["result"].(map[string]any)["passed"] != true {
+	xpBefore = xpTotal()
+	if r := e.do(post, "/v1/me/foundation/attempts/"+lc3+"/submit", one, `{"answers":{"B1-01-0005":["10"]}}`); r.body["result"].(map[string]any)["passed"] != true ||
+		r.body["xp_awarded"] != xpTotal()-xpBefore || r.body["xp_awarded"].(float64) < float64(gamification.LevelCheckPass) {
 		t.Errorf("a passed level check: %s", r.raw)
 	}
 	r = e.do(get, "/v1/me/foundation", one, "")

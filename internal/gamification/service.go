@@ -288,13 +288,34 @@ func period(q QuestDef, day time.Time) time.Time {
 // Award records a thing done: the event (once per key), the day for the
 // streak, the quests of that day and week, and any achievement reached.
 func (s *Service) Award(ctx context.Context, e Event) error {
+	_, err := s.award(ctx, e)
+	return err
+}
+
+// HookAwarded is Hook for features that show what was earned: it returns
+// the XP the event added (its amount when new, plus the rewards of quests it
+// finished; 0 when it was heard of before, for a day's aggregate, or on a
+// failure, which it logs).
+func (s *Service) HookAwarded() func(context.Context, Event) int32 {
+	return func(ctx context.Context, e Event) int32 {
+		n, err := s.award(ctx, e)
+		if err != nil {
+			s.log.ErrorContext(ctx, "gamification: award", "key", e.Key, "student", e.Student, "error", err)
+			return 0
+		}
+		return n
+	}
+}
+
+func (s *Service) award(ctx context.Context, e Event) (int32, error) {
 	if e.Student == 0 || e.Key == "" || e.HappenedAt.IsZero() {
-		return errors.New("gamification: incomplete event")
+		return 0, errors.New("gamification: incomplete event")
 	}
 	if e.Amount < 0 {
 		e.Amount = 0
 	}
-	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+	var awarded int32
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := gamificationdb.New(tx)
 		kind := e.Kind
 		if kind == "" {
@@ -326,23 +347,32 @@ func (s *Service) Award(ctx context.Context, e Event) error {
 			if n == 0 {
 				return nil // heard of it before
 			}
+			awarded = e.Amount
 		}
 		day := s.day(e.HappenedAt)
 		if err := q.MarkDay(ctx, gamificationdb.MarkDayParams{StudentClientID: e.Student, Day: date(day)}); err != nil {
 			return err
 		}
-		if err := s.advanceQuests(ctx, q, e, day); err != nil {
+		rewards, err := s.advanceQuests(ctx, q, e, day)
+		if err != nil {
 			return err
 		}
+		awarded += rewards
 		return s.unlock(ctx, q, e.Student, e.HappenedAt)
 	})
+	if err != nil {
+		return 0, err
+	}
+	return awarded, nil
 }
 
-func (s *Service) advanceQuests(ctx context.Context, q *gamificationdb.Queries, e Event, day time.Time) error {
+// advanceQuests moves the quests on and returns the rewards of those it finished.
+func (s *Service) advanceQuests(ctx context.Context, q *gamificationdb.Queries, e Event, day time.Time) (int32, error) {
+	var rewards int32
 	for _, def := range Quests {
 		start := period(def, day)
 		if err := q.EnsureQuest(ctx, gamificationdb.EnsureQuestParams{StudentClientID: e.Student, Code: def.Code, PeriodStart: date(start), Target: def.Target, RewardXp: def.Reward}); err != nil {
-			return err
+			return rewards, err
 		}
 		var n int32
 		absolute := false
@@ -358,7 +388,7 @@ func (s *Service) advanceQuests(ctx context.Context, q *gamificationdb.Queries, 
 		case metricDays:
 			count, err := q.DaysBetween(ctx, gamificationdb.DaysBetweenParams{StudentClientID: e.Student, Since: date(start), Until: date(start.AddDate(0, 0, 7))})
 			if err != nil {
-				return err
+				return rewards, err
 			}
 			n, absolute = int32(count), true //nolint:gosec // at most 7
 		}
@@ -370,23 +400,24 @@ func (s *Service) advanceQuests(ctx context.Context, q *gamificationdb.Queries, 
 			continue // done already
 		}
 		if err != nil {
-			return err
+			return rewards, err
 		}
 		if row.Progress < row.Target {
 			continue
 		}
 		done, err := q.FinishQuest(ctx, gamificationdb.FinishQuestParams{DoneAt: ts(e.HappenedAt), StudentClientID: e.Student, Code: def.Code, PeriodStart: date(start)})
 		if err != nil || done == 0 {
-			return err
+			return rewards, err
 		}
 		if _, err := q.InsertEvent(ctx, gamificationdb.InsertEventParams{
 			StudentClientID: e.Student, Key: fmt.Sprintf("quest:%s:%s", def.Code, start.Format("2006-01-02")), Kind: "quest",
 			Title: "Quest: " + def.Title, Amount: row.RewardXp, HappenedAt: ts(e.HappenedAt),
 		}); err != nil {
-			return err
+			return rewards, err
 		}
+		rewards += row.RewardXp
 	}
-	return nil
+	return rewards, nil
 }
 
 // figures are what achievements compare with, by key.

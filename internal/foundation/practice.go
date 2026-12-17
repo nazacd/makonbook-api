@@ -118,17 +118,23 @@ func (s *Service) loadItems(ctx context.Context, q *foundationdb.Queries, versio
 	return out, nil
 }
 
-// MarkerCallsPerMinute is how often one person may reach the marker with
-// previews, "your turn" checks and own-pace checks together (spec 41.7).
-// Marks the API answers itself (the fast path) or from its cache don't
-// count; a test's submit is never limited.
-const MarkerCallsPerMinute = 60
+// How often one person may reach the marker (spec 41.7): "your turn" and
+// own-pace checks together; previews apart, so typing never uses up the
+// checks. Marks the API answers itself (the fast path) or from its cache,
+// and readings from its cache, don't count; a test's submit is never limited.
+const (
+	MarkerCallsPerMinute = 60
+	PreviewsPerMinute    = 120
+)
 
 // ErrTooManyMarks: the person has reached the marker too often this minute.
 var ErrTooManyMarks = errors.New("too many answers checked in a minute; wait a little and try again")
 
-// allowMarker counts a call to the marker for who; an empty key is not
-// limited.
+// ErrTooManyPreviews: the person has asked for too many previews this minute.
+var ErrTooManyPreviews = errors.New("too many previews in a minute; wait a little")
+
+// allowMarker counts a check's call to the marker for who; an empty key is
+// not limited.
 func (s *Service) allowMarker(key string) error {
 	if key == "" || s.limiter.Allow(key, s.now()) {
 		return nil
@@ -212,6 +218,19 @@ type AttemptView struct {
 	Items            []AttemptItem              `json:"items"`
 	Sets             map[string]json.RawMessage `json:"sets"`
 	Figures          map[string]string          `json:"figures"`
+	// XPAwarded is the XP the request that finished the attempt earned (its
+	// own events and the quests they finished); 0 on any other response.
+	XPAwarded int `json:"xp_awarded"`
+}
+
+// viewAwarded is view with the XP the request earned.
+func (s *Service) viewAwarded(ctx context.Context, q *foundationdb.Queries, a attempt, xp int) (*AttemptView, error) {
+	v, err := s.view(ctx, q, a)
+	if err != nil {
+		return nil, err
+	}
+	v.XPAwarded = xp
+	return v, nil
 }
 
 // AttemptResult is a finished attempt's score: right items of the items
@@ -867,10 +886,11 @@ func (s *Service) Check(ctx context.Context, who Who, attemptID, itemID string, 
 	if err != nil {
 		return nil, err
 	}
+	xp := 0
 	if finished {
-		s.award(ctx, who, done)
+		xp = s.award(ctx, who, done)
 	}
-	return s.view(ctx, q, done)
+	return s.viewAwarded(ctx, q, done, xp)
 }
 
 // SelfCheck is a student's own verdict on an item a person marks (check:
@@ -913,10 +933,11 @@ func (s *Service) SelfCheck(ctx context.Context, who Who, attemptID, itemID stri
 	if err != nil {
 		return nil, err
 	}
+	xp := 0
 	if finished {
-		s.award(ctx, who, done)
+		xp = s.award(ctx, who, done)
 	}
-	return s.view(ctx, q, done)
+	return s.viewAwarded(ctx, q, done, xp)
 }
 
 func lessonOf(a *attempt) pgtype.Text {
@@ -1096,10 +1117,11 @@ func (s *Service) Submit(ctx context.Context, who Who, attemptID string, in Answ
 	if err != nil {
 		return nil, err
 	}
+	xp := 0
 	if finished {
-		s.award(ctx, who, done)
+		xp = s.award(ctx, who, done)
 	}
-	return s.view(ctx, q, done)
+	return s.viewAwarded(ctx, q, done, xp)
 }
 
 func blank(parts []string) bool {
@@ -1193,8 +1215,8 @@ func (s *Service) Preview(ctx context.Context, who Who, kind, text string) (mark
 	if r, ok := s.marker.CachedRead(kind, text); ok {
 		return r, nil
 	}
-	if err := s.allowMarker(limitKey(who)); err != nil {
-		return marker.Reading{}, err
+	if !s.previews.Allow(limitKey(who), s.now()) {
+		return marker.Reading{}, ErrTooManyPreviews
 	}
 	return s.marker.Read(ctx, kind, text)
 }
