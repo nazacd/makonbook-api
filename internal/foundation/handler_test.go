@@ -36,6 +36,9 @@ func TestFoundation(t *testing.T) {
 	if us, err := svc.Universities(ctx); err != nil || us != nil {
 		t.Fatalf("no course, no universities: %v %v", us, err)
 	}
+	if live, err := svc.Live(ctx); err != nil || live {
+		t.Fatalf("nothing imported, not live: %v %v", live, err)
+	}
 
 	// Nothing imported yet.
 	if _, err := svc.Map(ctx, Who{Kind: people.KindStudent, ID: 1}); !errors.Is(err, ErrNoCourse) {
@@ -66,6 +69,9 @@ func TestFoundation(t *testing.T) {
 	changed.Lessons[0].Title = "Lesson one, rewritten"
 	if done, err := svc.Import(ctx, changed, final); err != nil || done.Version != 2 || !done.Changed {
 		t.Fatalf("a changed package: %+v %v", done, err)
+	}
+	if live, err := svc.Live(ctx); err != nil || !live {
+		t.Errorf("imported, live: %v %v", live, err)
 	}
 	if vs, _ := svc.Versions(ctx); len(vs) != 2 || vs[0].Version != 2 || vs[0].Lessons != 4 || vs[0].Items != int32(len(changed.Items)) {
 		t.Fatalf("versions: %+v", vs)
@@ -169,6 +175,10 @@ func TestFoundation(t *testing.T) {
 	if r.status != http.StatusOK || r.body["version"] != 2.0 || len(units) != 2 || r.body["free_lessons"] != nil {
 		t.Fatalf("the map: %d %s", r.status, r.raw)
 	}
+	// The course is the student's own: their group is a Foundation group (spec 41.5).
+	if r.body["yours"] != true || r.body["group_name"] != "Foundation Math 1" {
+		t.Errorf("an enrolled student's course: %v %v", r.body["yours"], r.body["group_name"])
+	}
 	course, _ := r.body["course"].(map[string]any)
 	first, _ := units[0].(map[string]any)["lessons"].([]any)
 	if course["id"] != CourseID || first[0].(map[string]any)["title"] != "Lesson one, rewritten" ||
@@ -188,6 +198,17 @@ func TestFoundation(t *testing.T) {
 		t.Errorf("country codes: %v", countries)
 	}
 	r = do("/v1/me/foundation", registered)
+	if r.body["yours"] != false || r.body["group_name"] != nil {
+		t.Errorf("a free account that didn't choose Foundation: %v %v", r.body["yours"], r.body["group_name"])
+	}
+	// Foundation Math chosen in onboarding (the old roadmap's id) means this course.
+	if _, err := pool.Exec(ctx, `INSERT INTO roadmap_choices (student_client_id, roadmap_id) VALUES ($1, 'math-foundation')`, free); err != nil {
+		t.Fatal(err)
+	}
+	r = do("/v1/me/foundation", registered)
+	if r.body["yours"] != true || r.body["group_name"] != nil {
+		t.Errorf("a free account that chose Foundation: %v %v", r.body["yours"], r.body["group_name"])
+	}
 	units, _ = r.body["units"].([]any)
 	last, _ := units[1].(map[string]any)["lessons"].([]any)
 	if r.body["free_lessons"] != 3.0 || last[0].(map[string]any)["state"] != StateLocked || last[0].(map[string]any)["lock"] != LockPreviousLesson ||
@@ -249,6 +270,9 @@ func TestFoundation(t *testing.T) {
 	// The teacher's lesson: notes, hints and solutions, every answer; not for students.
 	if r := do("/v1/teacher/foundation/lessons/l-1", student); r.status != http.StatusForbidden {
 		t.Errorf("a student asks for the teacher's lesson: %d", r.status)
+	}
+	if r := do("/v1/me/foundation", teacher); r.status != http.StatusOK || r.body["yours"] != false || r.body["done_lessons"] != nil {
+		t.Errorf("a teacher's map: %d %v %v", r.status, r.body["yours"], r.body["done_lessons"])
 	}
 	r = do("/v1/teacher/foundation/lessons/l-1", teacher)
 	items, _ = r.body["items"].(map[string]any)

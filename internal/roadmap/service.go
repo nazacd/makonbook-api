@@ -62,6 +62,18 @@ type Service struct {
 	site   *siteCache // the question bank's site-wide averages
 	// started hears of each new set's questions (Mako prepares their guides); nil: nobody.
 	started func(ctx context.Context, questionIDs []string)
+	// hidden names the courses not shown right now (WithHidden); nil: none.
+	hidden func(ctx context.Context) ([]string, error)
+}
+
+// WithHidden hides the courses hidden names, while it names them, as if they
+// were never imported: no roadmap lists, opens or starts them, no group's
+// roadmap or teacher's curriculum shows them, and an assessment of one opens
+// only through its assignment. Their progress stays in the database. Spec
+// 41.5: the old `math-foundation` while the new Foundation course is live.
+func (s *Service) WithHidden(hidden func(ctx context.Context) ([]string, error)) *Service {
+	s.hidden = hidden
+	return s
 }
 
 // WithStarted tells fn the questions of every set as it starts.

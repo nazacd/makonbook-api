@@ -11,6 +11,18 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const choseFoundation = `-- name: ChoseFoundation :one
+SELECT EXISTS (SELECT 1 FROM roadmap_choices WHERE student_client_id = $1 AND roadmap_id = 'math-foundation')
+`
+
+// Whether a free account chose the old Foundation roadmap in onboarding (spec 41.5: it now means this course).
+func (q *Queries) ChoseFoundation(ctx context.Context, student int32) (bool, error) {
+	row := q.db.QueryRow(ctx, choseFoundation, student)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
 const deleteDue = `-- name: DeleteDue :execrows
 DELETE FROM foundation_due_dates WHERE id = $1 AND group_id = $2
 `

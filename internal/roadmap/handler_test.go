@@ -96,7 +96,13 @@ func TestRoadmaps(t *testing.T) {
 	}
 
 	practiceSvc := practice.NewService(pool, nil)
-	svc := NewService(pool, practiceSvc, people.NewDirectory(pool))
+	hide := false // WithHidden (spec 41.5): math-foundation hidden while true
+	svc := NewService(pool, practiceSvc, people.NewDirectory(pool)).WithHidden(func(context.Context) ([]string, error) {
+		if hide {
+			return []string{"math-foundation"}, nil
+		}
+		return nil, nil
+	})
 	if _, err := svc.Import(ctx, []Course{
 		fixture("math", "pre-sat", "mp-"), fixture("english", "foundation", "ef-"), fixture("math", "foundation", "mf-"),
 	}); err != nil {
@@ -287,6 +293,31 @@ func TestRoadmaps(t *testing.T) {
 	if r.status != http.StatusOK || r.body["kind"] != "level_check" || r.body["homework_index"] != nil || r.body["subject"] != "math" ||
 		r.body["result"] != nil || r.body["finished_at"] != nil || len(qs) != 4 || obj(r.body["images"]) == nil {
 		t.Fatalf("level check: %v", r)
+	}
+	// A hidden course is as if never imported: not listed, not opened, nothing started,
+	// its open assessment not shown, no group or teacher sees it; nothing is deleted.
+	hide = true
+	levelCheck, _ := r.body["id"].(string)
+	if r := do("GET", "/v1/me/roadmaps", registered, nil); r.status != http.StatusOK || len(r.list("roadmaps")) != 0 {
+		t.Errorf("hidden: the list %v", r)
+	}
+	for _, path := range []string{"/v1/me/roadmaps/math-foundation", "/v1/me/roadmaps/math-foundation/lessons/mf-1-1", "/v1/me/assessments/" + levelCheck} {
+		if r := do("GET", path, registered, nil); r.status != http.StatusNotFound {
+			t.Errorf("hidden: %s %v", path, r)
+		}
+	}
+	if r := do("POST", "/v1/me/roadmaps/math-foundation/lessons/mf-1-1/assessments", registered, map[string]any{"kind": "level_check"}); r.status != http.StatusNotFound {
+		t.Errorf("hidden: start %v", r)
+	}
+	if cs, err := svc.Courses(ctx); err != nil || len(cs) != 2 || slices.ContainsFunc(cs, func(c *Course) bool { return c.ID() == "math-foundation" }) {
+		t.Errorf("hidden: courses %v %v", cs, err)
+	}
+	if g, err := svc.GroupProgress(ctx, "FOUNDATION MATH", "", nil); err != nil || len(g.Courses) != 0 {
+		t.Errorf("hidden: a group's roadmap %+v %v", g, err)
+	}
+	hide = false
+	if r := do("GET", "/v1/me/assessments/"+levelCheck, registered, nil); r.status != http.StatusOK {
+		t.Errorf("shown again: %v", r)
 	}
 	var levels []any
 	for _, q := range qs {

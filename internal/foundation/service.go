@@ -395,11 +395,16 @@ type Map struct {
 	// reached in class; null without one (and for teachers).
 	GroupLesson *int `json:"group_lesson"`
 	// DoneLessons: how many lessons the student has done; null for teachers.
-	DoneLessons *int              `json:"done_lessons"`
-	Countries   []CountryView     `json:"countries"`
-	Units       []UnitView        `json:"units"`
-	Tests       []TestView        `json:"tests"`
-	Macros      map[string]string `json:"macros"`
+	DoneLessons *int `json:"done_lessons"`
+	// Yours: the course is the student's own, as the old roadmap was (a
+	// Foundation group, or Foundation Math chosen in onboarding; spec 41.5);
+	// false for teachers. GroupName is that Foundation group's, or null.
+	Yours     bool              `json:"yours"`
+	GroupName *string           `json:"group_name"`
+	Countries []CountryView     `json:"countries"`
+	Units     []UnitView        `json:"units"`
+	Tests     []TestView        `json:"tests"`
+	Macros    map[string]string `json:"macros"`
 }
 
 // CourseView is the course's head.
@@ -480,6 +485,13 @@ var countryCodes = map[string]string{
 
 func percent(pass float64) int { return int(pass*100 + 0.5) }
 
+// Live says whether a version of the course is imported (and so, with
+// FOUNDATION_V2 on, served in place of the old roadmap: spec 41.5).
+func (s *Service) Live(ctx context.Context) (bool, error) {
+	v, err := foundationdb.New(s.pool).LatestVersionNumber(ctx)
+	return v > 0, err
+}
+
 // Map is the course for who: every unit and lesson, done, open or locked,
 // with the student's progress.
 func (s *Service) Map(ctx context.Context, who Who) (*Map, error) {
@@ -509,6 +521,7 @@ func (s *Service) Map(ctx context.Context, who Who) (*Map, error) {
 	if !st.teacher {
 		done := st.doneCount()
 		m.DoneLessons = &done
+		m.Yours, m.GroupName = st.yours, st.group
 		if st.groupLesson > 0 {
 			g := st.groupLesson
 			m.GroupLesson = &g

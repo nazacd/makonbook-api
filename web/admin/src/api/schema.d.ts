@@ -1458,7 +1458,11 @@ export interface paths {
          *     disciplines teach (`source: group`), everything open as they go.
          *     Registered students: those onboarding gave (`source: onboarding`),
          *     only the first country's units open (`free_units`). Teachers: none.
-         *     Math first, then by level.
+         *     Math first, then by level. While the new Foundation course is served
+         *     and imported (spec 41.5), `math-foundation` is left out here and
+         *     everywhere else (its map, lessons and assessments answer 404; groups'
+         *     roadmaps and the teachers' curriculum leave it out): the course's
+         *     `GET /v1/me/foundation` says whether it is the student's (`yours`).
          */
         get: operations["myRoadmaps"];
         put?: never;
@@ -8485,6 +8489,14 @@ export interface components {
             group_lesson: number | null;
             /** @description Lessons the student has done; null for teachers */
             done_lessons: number | null;
+            /**
+             * @description The course is the student's own, as the old `math-foundation` roadmap was (spec 41.5): they are in a
+             *     Foundation group, or chose Foundation Math in onboarding. False for teachers. The roadmaps list no longer
+             *     has `math-foundation` while this course is live, so apps show the course's card by this.
+             */
+            yours: boolean;
+            /** @description The student's Foundation group's name; null without one, and for teachers */
+            group_name: string | null;
             countries: components["schemas"]["FoundationCountry"][];
             units: components["schemas"]["FoundationUnit"][];
             tests: components["schemas"]["FoundationTest"][];
