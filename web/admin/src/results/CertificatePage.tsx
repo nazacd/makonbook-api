@@ -2,16 +2,19 @@ import { ArrowLeft, Download, ExternalLink, FileCheck2 } from 'lucide-react';
 import { lazy, Suspense, useState } from 'react';
 import { Link, useParams } from 'react-router';
 
-import { useSatResult, useSatSetCredit, useSatSetStatus, useSatSetStudent, type SatResultDetail, type SatStatus } from '../api/hooks';
+import { useSatResult, useSatSetCredit, useSatSetStatus, useSatSetStudent, type PlaceOptions, type SatResultDetail, type SatStatus } from '../api/hooks';
 import { ErrorNotice, Notice, PageIcon } from '../components/ui';
 import { dateTime, longDate } from '../lib/dates';
+import { branch } from '../lib/names';
 import { MATCH, STATUS, StatusChip, VALIDITY, Waiting } from './common';
 import { CandidateRow, StudentPicker, TeacherPicker } from './pickers';
+import { pts } from './StatsPage';
 import { SubjectTag } from './TeacherPage';
 
 // One certificate (spec 37.8): the file beside what was read from it, the
-// student HolliHop has for it, the teachers credited, and its status. A
-// person's choice stays when the results are matched again.
+// student HolliHop has for it, who and where each subject is credited to,
+// and its status. A person's choice stays when the results are matched
+// again.
 
 const PdfView = lazy(() => import('../components/PdfView'));
 
@@ -176,6 +179,8 @@ function Student({ r }: { r: SatResultDetail }) {
   );
 }
 
+type Credit = SatResultDetail['credits'][number];
+
 function Credits({ r }: { r: SatResultDetail }) {
   const set = useSatSetCredit();
   const [open, setOpen] = useState<string | null>(null);
@@ -191,10 +196,9 @@ function Credits({ r }: { r: SatResultDetail }) {
             <div className="sat-credit-row">
               <div>
                 <SubjectTag subject={c.subject} /> <b className="tabular">{c.score}</b>{' '}
-                {!c.reaches && <span className="small faint">below the threshold, not counted</span>}
+                {c.reaches ? <span className="small muted">{pts(c.points)} {c.points === 1 ? 'point' : 'points'}</span> : <span className="small faint">earns no points</span>}
                 <div className="small">
-                  {c.teacher_name ? <b>{c.teacher_name}</b> : <span className="faint">No teacher found</span>}
-                  {(c.group_name || c.office_name) && <span className="muted">, {[c.group_name, c.office_name].filter(Boolean).join(', ')}</span>}
+                  <CreditWho c={c} />
                   {c.manual && <span className="chip plain sat-left">Set by a person</span>}
                 </div>
               </div>
@@ -202,24 +206,121 @@ function Credits({ r }: { r: SatResultDetail }) {
                 <button type="button" className="btn secondary small" onClick={() => setOpen(open === c.subject ? null : c.subject)}>
                   {open === c.subject ? 'Close' : 'Change'}
                 </button>
-                {c.teacher_id != null && (
-                  <button type="button" className="btn danger small" disabled={set.isPending} onClick={() => set.mutate({ id: r.id, subject: c.subject, teacher: null })}>
+                {(c.teacher_id != null || c.office_id != null) && (
+                  <button type="button" className="btn danger small" disabled={set.isPending} onClick={() => set.mutate({ id: r.id, subject: c.subject, teacher: null, office: null })}>
                     Take away
                   </button>
                 )}
               </div>
             </div>
             {open === c.subject && (
-              <TeacherPicker
+              <CreditEditor
+                key={`${c.teacher_id}-${c.office_id}`}
+                c={c}
+                places={r.places}
                 busy={set.isPending}
-                label={`Credit ${c.subject === 'math' ? 'Math' : 'Reading and Writing'} to`}
-                onPick={(teacher) => set.mutate({ id: r.id, subject: c.subject, teacher }, { onSuccess: () => setOpen(null) })}
+                onSave={(teacher, office) => set.mutate({ id: r.id, subject: c.subject, teacher, office }, { onSuccess: () => setOpen(null) })}
               />
             )}
           </div>
         ))
       )}
     </section>
+  );
+}
+
+/** "Aziz Karimov, IELTS 5, Novza", "No teacher, Online", "Counted nowhere". */
+function CreditWho({ c }: { c: Credit }) {
+  if (c.teacher_id == null && c.office_id == null) return <span className="faint">{c.manual ? 'Counted nowhere: taken away by a person' : 'No teacher found'}</span>;
+  const where = [c.group_name, c.office_name && branch(c.office_name)].filter(Boolean).join(', ');
+  return (
+    <>
+      {c.teacher_name ? <b>{c.teacher_name}</b> : <span className="muted">No teacher</span>}
+      {where && <span className="muted">, {where}</span>}
+    </>
+  );
+}
+
+/**
+ * A subject's credit by hand: a place (the Online department or a branch)
+ * and a teacher, either of them optional. A teacher with no place is
+ * credited in their group's branch.
+ */
+function CreditEditor({ c, places, busy, onSave }: { c: Credit; places: PlaceOptions; busy: boolean; onSave: (teacher: number | null, office: number | null) => void }) {
+  const [office, setOffice] = useState<number | null>(c.office_id);
+  const [teacher, setTeacher] = useState<{ id: number; name: string } | null>(c.teacher_id != null ? { id: c.teacher_id, name: c.teacher_name } : null);
+  const [finding, setFinding] = useState(false);
+  const subject = c.subject === 'math' ? 'Math' : 'Reading and Writing';
+  const id = `credit-place-${c.subject}`;
+  return (
+    <div className="sat-credit-edit">
+      <div className="field">
+        <label htmlFor={id}>Place</label>
+        <select id={id} className="select" value={office ?? ''} onChange={(e) => setOffice(e.target.value === '' ? null : Number(e.target.value))}>
+          <option value="">{teacher ? 'The teacher’s group’s branch' : 'Choose a place'}</option>
+          {places.online.length > 0 && (
+            <optgroup label="Department">
+              {places.online.map((b) => (
+                <option key={b.id} value={b.id}>
+                  {places.online.length > 1 ? `Online, ${branch(b.name)}` : 'Online'}
+                </option>
+              ))}
+            </optgroup>
+          )}
+          {places.regions
+            .filter((g) => g.branches.length > 0)
+            .map((g) => (
+              <optgroup key={g.id} label={g.name}>
+                {g.branches.map((b) => (
+                  <option key={b.id} value={b.id}>
+                    {branch(b.name)}
+                  </option>
+                ))}
+              </optgroup>
+            ))}
+          {places.unplaced.length > 0 && (
+            <optgroup label="No region yet">
+              {places.unplaced.map((b) => (
+                <option key={b.id} value={b.id}>
+                  {branch(b.name)}
+                </option>
+              ))}
+            </optgroup>
+          )}
+        </select>
+      </div>
+      <div className="field">
+        <span className="label">Teacher</span>
+        {finding ? (
+          <TeacherPicker
+            busy={busy}
+            label={`Credit ${subject} to`}
+            onPick={(tid, name) => {
+              setTeacher({ id: tid, name });
+              setFinding(false);
+            }}
+          />
+        ) : (
+          <div className="toolbar">
+            {teacher ? <b>{teacher.name}</b> : <span className="muted">No teacher: it counts for the place only</span>}
+            <button type="button" className="btn secondary small" onClick={() => setFinding(true)}>
+              {teacher ? 'Another teacher' : 'Choose a teacher'}
+            </button>
+            {teacher && (
+              <button type="button" className="btn secondary small" onClick={() => setTeacher(null)}>
+                No teacher
+              </button>
+            )}
+          </div>
+        )}
+      </div>
+      <div className="toolbar">
+        <button type="button" className="btn small" disabled={busy || (teacher === null && office === null)} onClick={() => onSave(teacher?.id ?? null, office)}>
+          Save
+        </button>
+        {teacher === null && office === null && <span className="small muted">Choose a place, a teacher, or both.</span>}
+      </div>
+    </div>
   );
 }
 

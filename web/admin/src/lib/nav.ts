@@ -46,7 +46,15 @@ export type AreaId =
 export type Area = { id: AreaId; label: string; icon: LucideIcon; tabs: Tab[] };
 
 export const AREAS: Area[] = [
-  { id: 'school', label: 'School overview', icon: School, tabs: [{ to: '/school', label: 'Overview', right: 'school' }] },
+  {
+    id: 'school',
+    label: 'School overview',
+    icon: School,
+    tabs: [
+      { to: '/school', label: 'Overview', right: 'school' },
+      { to: '/school/branches', label: 'Branches', right: 'school' },
+    ],
+  },
   {
     id: 'results',
     label: 'SAT results',

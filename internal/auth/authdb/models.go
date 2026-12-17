@@ -877,6 +877,15 @@ type Office struct {
 	UpdatedAt pgtype.Timestamptz
 }
 
+type OfficePlace struct {
+	OfficeID   int32
+	Name       string
+	Department string
+	RegionID   pgtype.Int4
+	SetBy      string
+	UpdatedAt  pgtype.Timestamptz
+}
+
 type Onboarding struct {
 	StudentClientID int32
 	Answers         []byte
@@ -1214,6 +1223,13 @@ type RatingSetting struct {
 	UpdatedAt       pgtype.Timestamptz
 }
 
+type Region struct {
+	ID        int32
+	Name      string
+	Position  int32
+	CreatedAt pgtype.Timestamptz
+}
+
 type ReviewBot struct {
 	ID              bool
 	Paused          bool
@@ -1357,6 +1373,7 @@ type SatSetting struct {
 	BotMember    string
 	BotReadsAll  bool
 	BotProblem   string
+	Points       []byte
 }
 
 type SatTeacherMerge struct {

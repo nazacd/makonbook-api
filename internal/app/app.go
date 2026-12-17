@@ -27,6 +27,7 @@ import (
 	"github.com/nazacd/makonbook-api/internal/moderation"
 	"github.com/nazacd/makonbook-api/internal/parents"
 	"github.com/nazacd/makonbook-api/internal/people"
+	"github.com/nazacd/makonbook-api/internal/places"
 	"github.com/nazacd/makonbook-api/internal/platform/alert"
 	"github.com/nazacd/makonbook-api/internal/platform/httpx"
 	"github.com/nazacd/makonbook-api/internal/platform/mail"
@@ -257,17 +258,23 @@ func Handler(d Deps) http.Handler {
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	// Where each office belongs in both statistics (spec 38.5): the Online
+	// department, an offline branch in a region, or left out.
+	placesSvc := places.NewService(d.Pool)
+	places.NewHandler(placesSvc).RegisterAdmin(mux, adminHandler.Need(admin.RightSchool))
 	if d.Results != nil {
 		results := satresults.NewService(d.Pool, d.Results)
 		results.Warm(ctx) // HolliHop takes a minute or two: read it before the panel asks
 		satresults.NewHandler(results).RegisterAdmin(mux, adminHandler.Need(admin.RightResults), adminHandler.Need(admin.RightResultsSettings))
+		placesSvc.AddSource(results.Offices)
 	}
 	// The school's statistics for its leaders (spec 38): HolliHop's
 	// students, groups, teachers and lessons, counted.
 	if d.School != nil {
-		stats := school.NewService(d.School, d.Location)
+		stats := school.NewService(d.School, d.Location, placesSvc)
 		stats.Warm(ctx)
 		school.NewHandler(stats).RegisterAdmin(mux, adminHandler.Need(admin.RightSchool))
+		placesSvc.AddSource(stats.Offices)
 	}
 	competitions.NewHandler(roadmapSvc, authHandler.Require, authHandler.RequireContent, adminHandler.Need(admin.RightPractice)).Register(mux)
 	// The Arena (spec 32): live duels, played by an engine in this process.

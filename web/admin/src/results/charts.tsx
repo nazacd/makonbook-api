@@ -234,7 +234,7 @@ export function Columns({ columns, subjects = SUBJECTS, height = 200, every = fa
 }
 
 /** A horizontal bar, stacked by subject, on a scale where `max` fills the track. */
-export function StackBar({ values, max, title }: { values: Partial<Record<SatSubject, number>>; max: number; title: string }) {
+export function StackBar({ values, max, title, shown }: { values: Partial<Record<SatSubject, number>>; max: number; title: string; shown?: string }) {
   const parts = SUBJECTS.filter((s) => (values[s] ?? 0) > 0);
   const total = parts.reduce((n, s) => n + (values[s] ?? 0), 0);
   return (
@@ -244,7 +244,7 @@ export function StackBar({ values, max, title }: { values: Partial<Record<SatSub
           <span key={s} style={{ flexGrow: values[s], background: fill(s) }} title={`${SUBJECT[s]}: ${values[s]}`} />
         ))}
       </span>
-      <b className="sat-bar-value">{total}</b>
+      <b className="sat-bar-value">{shown ?? total}</b>
     </span>
   );
 }

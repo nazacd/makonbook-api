@@ -1,15 +1,15 @@
-import { SlidersHorizontal } from 'lucide-react';
+import { Plus, SlidersHorizontal, X } from 'lucide-react';
 import { useState } from 'react';
 
-import { rematchRunning, useSatMerge, useSatRematch, useSatRematchRun, useSatSaveThresholds, useSatSetSender, useSatSettings, type SatSettings, type SatThresholds } from '../api/hooks';
+import { rematchRunning, useSatMerge, useSatRematch, useSatRematchRun, useSatSavePoints, useSatSetSender, useSatSettings, type SatPointRow, type SatPointsTable, type SatSettings, type SatSubject } from '../api/hooks';
 import { Empty, ErrorNotice, Notice, PageIcon } from '../components/ui';
 import { dateTime } from '../lib/dates';
-import { plural, Waiting } from './common';
+import { plural, SUBJECT, Waiting } from './common';
 import { Portraits } from './Portraits';
 import { TeacherPicker } from './pickers';
 
 // The results' settings (spec 37.5 to 37.10), the results_settings right: how the
-// results bot is doing, the thresholds, matching again, teachers HolliHop
+// results bot is doing, the points each score earns, matching again, teachers HolliHop
 // has twice, whose results each Telegram account posts, and the teachers'
 // portraits.
 
@@ -33,10 +33,8 @@ export function SatSettingsPage() {
       ) : (
         <>
           <Bot bot={q.data.bot} />
-          <div className="grid-2">
-            <Thresholds key={`${q.data.thresholds.math}-${q.data.thresholds.english}`} s={q.data} />
-            <Rematch />
-          </div>
+          <Points key={JSON.stringify(q.data.points_table)} s={q.data} />
+          <Rematch />
           <Merges s={q.data} />
           <Senders s={q.data} />
         </>
@@ -98,44 +96,94 @@ function Bot({ bot }: { bot: SatSettings['bot'] }) {
   );
 }
 
-function Thresholds({ s }: { s: SatSettings }) {
-  const save = useSatSaveThresholds();
-  const [v, setV] = useState<SatThresholds>(s.thresholds);
-  const valid = (n: number) => n >= 200 && n <= 800 && n % 10 === 0;
-  const changed = v.math !== s.thresholds.math || v.english !== s.thresholds.english;
+/** What is wrong with a subject's rows, in words; "" when they can be saved. */
+function problem(rows: SatPointRow[]): string {
+  if (rows.length === 0) return 'Keep one row at least.';
+  if (rows.some((r) => !(r.score >= 200 && r.score <= 800 && r.score % 10 === 0))) return 'A score is 200 to 800, in tens.';
+  const scores = rows.map((r) => r.score);
+  if (new Set(scores).size !== scores.length) return 'Each score once.';
+  if (rows.some((r) => !(r.points > 0 && r.points <= 1000) || Math.round(r.points * 100) !== r.points * 100)) return 'Points are above 0, with two decimals at most.';
+  return '';
+}
+
+/** The points table (spec 37.7): what each score earns, Reading and Writing and Math apart. */
+function Points({ s }: { s: SatSettings }) {
+  const save = useSatSavePoints();
+  const [v, setV] = useState<SatPointsTable>(s.points_table);
+  const changed = JSON.stringify(v) !== JSON.stringify(s.points_table);
+  const wrong = problem(v.english) || problem(v.math);
+  const sorted = (rows: SatPointRow[]) => [...rows].sort((a, b) => a.score - b.score);
+  const edit = (k: SatSubject, rows: SatPointRow[]) => setV({ ...v, [k]: rows });
   return (
     <section className="card stack" style={{ gap: 12 }}>
-      <h2>Thresholds</h2>
+      <h2>Points</h2>
       <p className="small muted">
-        The score a subject needs to count for its teacher. Every result is kept; changing these changes the statistics at once.
+        Each student’s best score in a subject earns the points of the highest row at or below it, for the teacher who taught it and the place where they studied; below
+        the first row it earns none. Teachers are ranked by their points. Every result is kept; changing the table changes the statistics at once.
         {s.updated_by && ` Last set by ${s.updated_by}.`}
       </p>
-      <div className="grid-3" style={{ gridTemplateColumns: 'repeat(2, minmax(0, 1fr))' }}>
-        {(['math', 'english'] as const).map((k) => (
-          <div key={k} className="field">
-            <label htmlFor={`sat-th-${k}`}>{k === 'math' ? 'Math' : 'Reading and Writing'}</label>
-            <input
-              id={`sat-th-${k}`}
-              className="input tabular"
-              type="number"
-              min={200}
-              max={800}
-              step={10}
-              value={v[k]}
-              aria-invalid={!valid(v[k])}
-              onChange={(e) => setV({ ...v, [k]: Number(e.target.value) })}
-            />
-          </div>
+      <div className="sat-pair">
+        {(['english', 'math'] as const).map((k) => (
+          <fieldset key={k} className="sat-points">
+            <legend className="label">{SUBJECT[k]}</legend>
+            <div className="sat-points-head small muted" aria-hidden>
+              <span>Score</span>
+              <span>Points</span>
+            </div>
+            {v[k].map((r, i) => (
+              <div key={i} className="sat-points-row">
+                <input
+                  className="input tabular"
+                  type="number"
+                  min={200}
+                  max={800}
+                  step={10}
+                  aria-label={`${SUBJECT[k]}, row ${i + 1}: score`}
+                  value={r.score}
+                  onChange={(e) => edit(k, v[k].map((x, j) => (j === i ? { ...x, score: Number(e.target.value) } : x)))}
+                  onBlur={() => edit(k, sorted(v[k]))}
+                />
+                <input
+                  className="input tabular"
+                  type="number"
+                  min={0}
+                  step={0.5}
+                  aria-label={`${SUBJECT[k]}, row ${i + 1}: points`}
+                  value={r.points}
+                  onChange={(e) => edit(k, v[k].map((x, j) => (j === i ? { ...x, points: Number(e.target.value) } : x)))}
+                />
+                <button
+                  type="button"
+                  className="icon-btn"
+                  aria-label={`Remove ${SUBJECT[k]} ${r.score}`}
+                  title="Remove this row"
+                  disabled={v[k].length === 1}
+                  onClick={() => edit(k, v[k].filter((_, j) => j !== i))}>
+                  <X size={14} aria-hidden />
+                </button>
+              </div>
+            ))}
+            {problem(v[k]) && <span className="field-error">{problem(v[k])}</span>}
+            <button
+              type="button"
+              className="btn secondary small sat-points-add"
+              disabled={v[k].length >= 61 || (v[k].at(-1)?.score ?? 0) >= 800}
+              onClick={() => {
+                const last = v[k].at(-1);
+                edit(k, [...v[k], { score: last ? Math.min(800, last.score + 10) : 700, points: last ? last.points + 0.5 : 1 }]);
+              }}>
+              <Plus size={14} aria-hidden /> Add a row
+            </button>
+          </fieldset>
         ))}
       </div>
-      {(!valid(v.math) || !valid(v.english)) && <span className="field-error">A threshold is 200 to 800, in tens.</span>}
       {save.isError && <ErrorNotice error={save.error} title="Not saved" />}
       <div className="toolbar">
-        <button type="button" className="btn small" disabled={!changed || !valid(v.math) || !valid(v.english) || save.isPending} onClick={() => save.mutate(v)}>
+        <button type="button" className="btn small" disabled={!changed || wrong !== '' || save.isPending} onClick={() => save.mutate({ english: sorted(v.english), math: sorted(v.math) })}>
           {save.isPending ? 'Saving…' : 'Save'}
         </button>
         {changed && (
-          <button type="button" className="btn secondary small" onClick={() => setV(s.thresholds)}>
+          <button type="button" className="btn secondary small" onClick={() => setV(s.points_table)}>
             Undo
           </button>
         )}

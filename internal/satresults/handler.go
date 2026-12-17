@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/nazacd/makonbook-api/internal/admin"
+	"github.com/nazacd/makonbook-api/internal/places"
 	"github.com/nazacd/makonbook-api/internal/platform/httpx"
 	db "github.com/nazacd/makonbook-api/internal/satresults/satresultsdb"
 )
@@ -40,7 +41,7 @@ func NewHandler(svc *Service) *Handler { return &Handler{svc: svc} }
 
 // RegisterAdmin adds the admin panel's routes: require guards the
 // statistics and the results (by the reader's branches), settings the
-// settings (thresholds, merges, the bot's senders, portraits, Match again).
+// settings (points, merges, the bot's senders, portraits, Match again).
 func (h *Handler) RegisterAdmin(mux *http.ServeMux, require, settings func(http.HandlerFunc) http.HandlerFunc) {
 	// A request waits a little for HolliHop to be read, then answers
 	// hollihop_loading and the read goes on.
@@ -63,7 +64,7 @@ func (h *Handler) RegisterAdmin(mux *http.ServeMux, require, settings func(http.
 	mux.HandleFunc("GET /v1/admin/sat/students", admin(h.findStudents))
 	mux.HandleFunc("GET /v1/admin/sat/teachers", admin(h.findTeachers))
 	mux.HandleFunc("GET /v1/admin/sat/settings", admin(h.settings))
-	mux.HandleFunc("PUT /v1/admin/sat/settings/thresholds", setting(h.saveThresholds))
+	mux.HandleFunc("PUT /v1/admin/sat/settings/points", setting(h.savePoints))
 	mux.HandleFunc("PUT /v1/admin/sat/merges/{id}", setting(h.merge))
 	mux.HandleFunc("DELETE /v1/admin/sat/merges/{id}", setting(h.unmerge))
 	mux.HandleFunc("PUT /v1/admin/sat/senders/{id}", setting(h.setSender))
@@ -102,7 +103,7 @@ func (h *Handler) reply(w http.ResponseWriter, r *http.Request, what string, v a
 	httpx.WriteJSON(w, r, http.StatusOK, v)
 }
 
-// period reads from, to (dates) and office.
+// period reads from, to (dates) and the place: dept, region and office.
 func period(w http.ResponseWriter, r *http.Request) (Period, bool) {
 	var p Period
 	q := r.URL.Query()
@@ -119,14 +120,12 @@ func period(w http.ResponseWriter, r *http.Request) (Period, bool) {
 			*f.to = d
 		}
 	}
-	if v := q.Get("office"); v != "" {
-		id, err := strconv.ParseInt(v, 10, 32)
-		if err != nil {
-			httpx.WriteError(w, r, http.StatusBadRequest, httpx.CodeBadRequest, "office is a number")
-			return p, false
-		}
-		p.Office = int32(id)
+	f, err := places.ParseFilter(q)
+	if err != nil {
+		httpx.WriteError(w, r, http.StatusBadRequest, httpx.CodeBadRequest, err.Error())
+		return p, false
 	}
+	p.Place = f
 	return p, true
 }
 
@@ -298,16 +297,24 @@ func (h *Handler) setCredit(w http.ResponseWriter, r *http.Request) {
 	}
 	var in struct {
 		TeacherID *int32 `json:"teacher_id"`
+		OfficeID  *int32 `json:"office_id"`
 	}
 	if !httpx.DecodeJSON(w, r, &in) {
 		return
 	}
-	teacher := int32(0)
+	teacher, office := int32(0), int32(0)
 	if in.TeacherID != nil {
 		teacher = *in.TeacherID
 	}
+	if in.OfficeID != nil {
+		office = *in.OfficeID
+	}
+	if teacher < 0 || office < 0 {
+		httpx.WriteError(w, r, http.StatusUnprocessableEntity, CodeInvalid, "teacher_id and office_id are ids")
+		return
+	}
 	pr, _ := admin.PrincipalFrom(r.Context())
-	out, err := h.svc.SetCredit(r.Context(), pr.Scope(), id, Subject(r.PathValue("subject")), teacher, pr.Name)
+	out, err := h.svc.SetCredit(r.Context(), pr.Scope(), id, Subject(r.PathValue("subject")), teacher, office, pr.Name)
 	h.reply(w, r, "sat set credit", out, err)
 }
 
@@ -353,14 +360,14 @@ func (h *Handler) settings(w http.ResponseWriter, r *http.Request) {
 	h.reply(w, r, "sat settings", out, err)
 }
 
-func (h *Handler) saveThresholds(w http.ResponseWriter, r *http.Request) {
-	var in Thresholds
+func (h *Handler) savePoints(w http.ResponseWriter, r *http.Request) {
+	var in PointsTable
 	if !httpx.DecodeJSON(w, r, &in) {
 		return
 	}
 	pr, _ := admin.PrincipalFrom(r.Context())
-	out, err := h.svc.SaveThresholds(r.Context(), in, pr.Name)
-	h.reply(w, r, "sat thresholds", out, err)
+	out, err := h.svc.SavePoints(r.Context(), in, pr.Name)
+	h.reply(w, r, "sat points", out, err)
 }
 
 func (h *Handler) merge(w http.ResponseWriter, r *http.Request) {

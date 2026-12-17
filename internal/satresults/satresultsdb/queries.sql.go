@@ -191,12 +191,13 @@ func (q *Queries) ClearCredits(ctx context.Context, resultID int64) error {
 
 const counted = `-- name: Counted :many
 SELECT r.id, r.student_id, r.student_name, r.paper_name, r.test_date, r.total, r.reading_writing, r.math, r.kind, r.validity,
-       c.subject, coalesce(m.into_id, c.teacher_id)::integer AS teacher_id, c.teacher_name, c.group_id, c.group_name,
-       c.office_id, c.office_name
+       r.match_outcome, c.subject, coalesce(m.into_id, c.teacher_id, 0)::integer AS teacher_id, c.teacher_name, c.group_id,
+       c.group_name, c.office_id, c.office_name
 FROM sat_results r
 JOIN sat_credits c ON c.result_id = r.id
 LEFT JOIN sat_teacher_merges m ON m.teacher_id = c.teacher_id
-WHERE r.status = 'counted' AND c.teacher_id IS NOT NULL
+WHERE r.status = 'counted'
+  AND (c.teacher_id IS NOT NULL OR c.office_id IS NOT NULL OR (r.match_outcome = 'online' AND NOT c.manual))
   AND ($1::bool OR c.office_id = ANY($2::int[]))
 `
 
@@ -216,6 +217,7 @@ type CountedRow struct {
 	Math           int16
 	Kind           string
 	Validity       string
+	MatchOutcome   string
 	Subject        string
 	TeacherID      int32
 	TeacherName    string
@@ -226,7 +228,8 @@ type CountedRow struct {
 }
 
 // Every credit of a counted result, the teacher as the statistics count them
-// (a merged record counts for the one it was merged into).
+// (a merged record counts for the one it was merged into; 0: no teacher, a
+// credit to its place alone, spec 37.4).
 func (q *Queries) Counted(ctx context.Context, arg CountedParams) ([]CountedRow, error) {
 	rows, err := q.db.Query(ctx, counted, arg.AllOffices, arg.OfficeIds)
 	if err != nil {
@@ -247,6 +250,7 @@ func (q *Queries) Counted(ctx context.Context, arg CountedParams) ([]CountedRow,
 			&i.Math,
 			&i.Kind,
 			&i.Validity,
+			&i.MatchOutcome,
 			&i.Subject,
 			&i.TeacherID,
 			&i.TeacherName,
@@ -255,6 +259,38 @@ func (q *Queries) Counted(ctx context.Context, arg CountedParams) ([]CountedRow,
 			&i.OfficeID,
 			&i.OfficeName,
 		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const creditOffices = `-- name: CreditOffices :many
+SELECT DISTINCT ON (office_id) office_id::integer AS office_id, office_name
+FROM sat_credits WHERE office_id IS NOT NULL
+ORDER BY office_id, result_id DESC
+`
+
+type CreditOfficesRow struct {
+	OfficeID   int32
+	OfficeName string
+}
+
+// The offices SAT credits name, for the places to place (spec 38.5).
+func (q *Queries) CreditOffices(ctx context.Context) ([]CreditOfficesRow, error) {
+	rows, err := q.db.Query(ctx, creditOffices)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []CreditOfficesRow
+	for rows.Next() {
+		var i CreditOfficesRow
+		if err := rows.Scan(&i.OfficeID, &i.OfficeName); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -802,6 +838,36 @@ func (q *Queries) ResultByLocator(ctx context.Context, locator pgtype.Text) (Res
 	return i, err
 }
 
+const resultSenders = `-- name: ResultSenders :many
+SELECT p.sender_id::bigint AS sender_id
+FROM sat_posts p
+WHERE p.result_id = $1 AND p.sender_id IS NOT NULL
+GROUP BY p.sender_id
+ORDER BY min(p.posted_at), min(p.id)
+`
+
+// The Telegram accounts that sent a result, first to last (spec 37.4: the
+// first with a teacher is the online student's teacher).
+func (q *Queries) ResultSenders(ctx context.Context, resultID pgtype.Int8) ([]int64, error) {
+	rows, err := q.db.Query(ctx, resultSenders, resultID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []int64
+	for rows.Next() {
+		var sender_id int64
+		if err := rows.Scan(&sender_id); err != nil {
+			return nil, err
+		}
+		items = append(items, sender_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const results = `-- name: Results :many
 SELECT r.id, r.kind, r.validity, r.problems, r.paper_name, r.test_date, r.total, r.reading_writing, r.math,
        r.student_id, r.student_name, r.match_outcome, r.match_why, r.match_score, r.status, r.note,
@@ -903,16 +969,14 @@ func (q *Queries) Results(ctx context.Context, arg ResultsParams) ([]ResultsRow,
 
 const resultsForRematch = `-- name: ResultsForRematch :many
 SELECT r.id FROM sat_results r
-WHERE ((r.status IN ('review', 'not_ours') OR r.match_outcome = 'online') AND r.reviewed_by = '')
-   OR (r.status = 'not_ours' AND r.sender_id IS NOT NULL AND r.match_outcome IN ('unknown', 'later', 'unclear'))
+WHERE (r.status IN ('review', 'not_ours') OR r.match_outcome = 'online') AND r.reviewed_by = ''
 ORDER BY r.id
 `
 
 // Results a fresh look at HolliHop may settle: still to review, not ours
-// (a student added since, an account's teacher set since), or counted as
-// online (the student added to HolliHop since), none a person decided but
-// a Not ours on a name HolliHop had no sure student for, which gives way
-// to the account's teacher (spec 37.4).
+// (a student added since: and since the Online rule, none is not ours
+// unless a person said so), or counted as online (the student added to
+// HolliHop since, an account's teacher set since), none a person decided.
 func (q *Queries) ResultsForRematch(ctx context.Context) ([]int64, error) {
 	rows, err := q.db.Query(ctx, resultsForRematch)
 	if err != nil {
@@ -1070,18 +1134,25 @@ func (q *Queries) SaveNameLink(ctx context.Context, arg SaveNameLinkParams) erro
 	return err
 }
 
-const saveSettings = `-- name: SaveSettings :exec
-UPDATE sat_settings SET math_min = $1, english_min = $2, updated_by = $3, updated_at = now()
+const savePoints = `-- name: SavePoints :exec
+UPDATE sat_settings SET points = $1, math_min = $2, english_min = $3, updated_by = $4, updated_at = now()
 `
 
-type SaveSettingsParams struct {
+type SavePointsParams struct {
+	Points     []byte
 	MathMin    int16
 	EnglishMin int16
 	UpdatedBy  string
 }
 
-func (q *Queries) SaveSettings(ctx context.Context, arg SaveSettingsParams) error {
-	_, err := q.db.Exec(ctx, saveSettings, arg.MathMin, arg.EnglishMin, arg.UpdatedBy)
+// The points table (spec 37.7); the thresholds are its first scores.
+func (q *Queries) SavePoints(ctx context.Context, arg SavePointsParams) error {
+	_, err := q.db.Exec(ctx, savePoints,
+		arg.Points,
+		arg.MathMin,
+		arg.EnglishMin,
+		arg.UpdatedBy,
+	)
 	return err
 }
 
@@ -1168,17 +1239,17 @@ func (q *Queries) SenderEvidence(ctx context.Context) ([]SenderEvidenceRow, erro
 
 const senderFollowers = `-- name: SenderFollowers :many
 SELECT r.id FROM sat_results r
-WHERE r.sender_id = ANY($1::bigint[])
-  AND ((r.reviewed_by = '' AND (btrim(r.paper_name) = '' OR r.match_outcome IN ('unknown', 'later', 'online', 'unclear')))
-    OR (r.status = 'not_ours' AND r.match_outcome IN ('unknown', 'later', 'unclear')))
+WHERE (r.sender_id = ANY($1::bigint[])
+       OR EXISTS (SELECT 1 FROM sat_posts p WHERE p.result_id = r.id AND p.sender_id = ANY($1::bigint[])))
+  AND r.reviewed_by = '' AND (btrim(r.paper_name) = '' OR r.match_outcome IN ('unknown', 'later', 'online', 'unclear'))
 ORDER BY r.id
 `
 
-// The accounts' results that follow the account's teacher: pictures with
-// no name, students HolliHop doesn't have in a group before the test or
-// has nobody sure for (online, spec 37.4), and names several students fit
-// (the sender's one wins), none a person decided but a Not ours on a name
-// HolliHop had no sure student for.
+// The results the accounts sent (first, or again) that follow the teacher
+// of an account that sent them: pictures with no name, students HolliHop
+// doesn't have in a group before the test or has nobody sure for (online,
+// spec 37.4), and names several students fit (the sender's one wins), none
+// a person decided.
 func (q *Queries) SenderFollowers(ctx context.Context, senderIds []int64) ([]int64, error) {
 	rows, err := q.db.Query(ctx, senderFollowers, senderIds)
 	if err != nil {
@@ -1388,12 +1459,13 @@ func (q *Queries) SetStatus(ctx context.Context, arg SetStatusParams) error {
 
 const settings = `-- name: Settings :one
 
-SELECT math_min, english_min, updated_by, updated_at FROM sat_settings
+SELECT math_min, english_min, points, updated_by, updated_at FROM sat_settings
 `
 
 type SettingsRow struct {
 	MathMin    int16
 	EnglishMin int16
+	Points     []byte
 	UpdatedBy  string
 	UpdatedAt  pgtype.Timestamptz
 }
@@ -1405,6 +1477,7 @@ func (q *Queries) Settings(ctx context.Context) (SettingsRow, error) {
 	err := row.Scan(
 		&i.MathMin,
 		&i.EnglishMin,
+		&i.Points,
 		&i.UpdatedBy,
 		&i.UpdatedAt,
 	)

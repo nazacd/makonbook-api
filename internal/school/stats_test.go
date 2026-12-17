@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/nazacd/makonbook-api/internal/hollihop"
+	"github.com/nazacd/makonbook-api/internal/places"
 )
 
 // tashkent is the school's time zone in the tests.
@@ -96,7 +97,7 @@ func sample() *snapshot {
 
 func TestStats(t *testing.T) {
 	s := sample()
-	out := s.stats(2026, 0)
+	out := s.stats(2026, nil, places.Filter{})
 
 	n := out.Now
 	if n.Studying != 3 || n.InGroups != 2 || n.NotInGroup != 1 || n.Paused != 1 || n.Groups != 2 || n.Teachers != 2 || n.Staff != 2 {
@@ -198,14 +199,53 @@ func TestStats(t *testing.T) {
 		t.Errorf("timetable = %+v", out.Timetable)
 	}
 
-	south := s.stats(2026, 2)
+	south := s.stats(2026, nil, places.Filter{Office: 2})
 	if south.Now.Studying != 2 || south.Now.InGroups != 1 || south.Now.Teachers != 1 || south.Now.WeekHours != 2 ||
 		len(south.Teachers) != 1 || south.Period.New != 1 || south.Period.Trials.Leads != 2 {
 		t.Errorf("SOUTH = %+v, teachers %+v, trials %+v", south.Now, south.Teachers, south.Period.Trials)
 	}
 
+	// The places (spec 38.5): SOUTH is the Online department, NORTH an
+	// offline branch in a region; each department is its branch's figures.
+	capital := int32(1)
+	pl := places.New([]places.Region{{ID: 1, Name: "Capital"}}, []places.Office{
+		{ID: 1, Name: "NORTH", Department: places.Offline, RegionID: &capital, Placed: true},
+		{ID: 2, Name: "SOUTH", Department: places.Online, Placed: true},
+	})
+	online := s.stats(2026, pl, places.Filter{Dept: places.Online})
+	if online.Now != south.Now || online.Period.New != south.Period.New || len(online.Branches) != 1 || online.Branches[0].Name != "SOUTH" ||
+		online.Branches[0].Department != places.Online {
+		t.Errorf("online = %+v, branches %+v", online.Now, online.Branches)
+	}
+	north := s.stats(2026, pl, places.Filter{Office: 1})
+	offline := s.stats(2026, pl, places.Filter{Dept: places.Offline, Region: 1})
+	if offline.Now != north.Now || len(offline.Branches) != 1 || offline.Branches[0].Region != "Capital" || offline.Now.Studying != 1 {
+		t.Errorf("offline = %+v, branches %+v", offline.Now, offline.Branches)
+	}
+	if len(online.Places.Online) != 1 || len(online.Places.Regions) != 1 || len(online.Places.Regions[0].Branches) != 1 {
+		t.Errorf("places = %+v", online.Places)
+	}
+	// NORTH left out: nowhere, the whole school included.
+	pl = places.New(nil, []places.Office{{ID: 1, Name: "NORTH", Department: places.Excluded, Placed: true}})
+	all := s.stats(2026, pl, places.Filter{})
+	if all.Now.Studying != 2 || all.Now.Groups != 1 {
+		t.Errorf("NORTH left out = %+v", all.Now)
+	}
+	for _, br := range all.Branches {
+		if br.ID == 1 {
+			t.Errorf("NORTH in the branches: %+v", br)
+		}
+	}
+	for _, tr := range all.Teachers {
+		for _, b := range tr.Branches {
+			if b == "NORTH" {
+				t.Errorf("NORTH on a teacher: %+v", tr)
+			}
+		}
+	}
+
 	s.leadsRead = false
-	if out := s.stats(2026, 0); out.Period.Trials != nil || out.LeadStatuses == nil || len(out.LeadStatuses) != 0 || out.Months[0].This.NoShow != 0 {
+	if out := s.stats(2026, nil, places.Filter{}); out.Period.Trials != nil || out.LeadStatuses == nil || len(out.LeadStatuses) != 0 || out.Months[0].This.NoShow != 0 {
 		t.Errorf("leads not read: trials %+v, statuses %+v", out.Period.Trials, out.LeadStatuses)
 	}
 }

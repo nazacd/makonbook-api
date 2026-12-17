@@ -228,3 +228,11 @@ sql:
         package: foundationdb
         out: internal/foundation/foundationdb
         sql_package: pgx/v5
+  - engine: postgresql
+    schema: db/migrations
+    queries: internal/places/queries.sql
+    gen:
+      go:
+        package: placesdb
+        out: internal/places/placesdb
+        sql_package: pgx/v5

@@ -329,13 +329,16 @@ func later(a, b time.Time) time.Time {
 }
 
 // Online is the credit of a student HolliHop doesn't have, sent by an
-// account whose teacher is known (spec 37.4): an online student of that
-// teacher, in the online branch, in the teacher's online group of the
-// subject when they have one.
-func (g *Groups) Online(teacher int32, subject Subject, test time.Time) Credit {
+// account whose teacher is known (spec 37.4): an Online student of that
+// teacher, in the Online department's office (0: HolliHop's office named
+// Online), in the teacher's group of the subject there when they have one.
+func (g *Groups) Online(teacher int32, subject Subject, test time.Time, office int32, name string) Credit {
+	if office == 0 {
+		office, name = g.onlineID, g.onlineName
+	}
 	c := g.Taught(teacher, subject, test)
-	if g.onlineID == 0 || c.OfficeID != g.onlineID {
-		c = Credit{TeacherID: teacher, OfficeID: g.onlineID, OfficeName: g.onlineName, Until: test}
+	if office == 0 || c.OfficeID != office {
+		c = Credit{TeacherID: teacher, OfficeID: office, OfficeName: name, Until: test}
 	}
 	return c
 }

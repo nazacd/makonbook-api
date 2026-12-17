@@ -102,15 +102,18 @@ func TestIngest(t *testing.T) {
 	if got := ingest(cert(4, fakePDF(other))); got.Status != StatusRejected || got.Post != PostNew {
 		t.Errorf("resaved from the bot: %+v", got)
 	}
-	// A student who joined after the test, and a name nobody has.
+	// A student who joined after the test, and a name nobody has: the
+	// Online department's, with no teacher (the account has none).
 	late := goodPaper()
 	late.name, late.locator = "Kechikkan Bola", "4100000003"
-	if got := ingest(cert(5, fakePDF(late))); got.Status != StatusNotOurs || got.Match != Later {
+	if got := ingest(cert(5, fakePDF(late))); got.Status != StatusCounted || got.Match != Online ||
+		got.Counts[Math].TeacherID != 0 || got.Counts[English].TeacherID != 0 || got.Counts[Math].OfficeName != "Online" ||
+		got.Points[Math] != 2.5 || got.Points[English] != 3.5 {
 		t.Errorf("joined later: %+v", got)
 	}
 	stranger := goodPaper()
 	stranger.name, stranger.locator = "Begona Odam", "4100000004"
-	if got := ingest(cert(6, fakePDF(stranger))); got.Status != StatusNotOurs || got.Match != Unknown {
+	if got := ingest(cert(6, fakePDF(stranger))); got.Status != StatusCounted || got.Match != Online || len(got.Counts) != 2 {
 		t.Errorf("a stranger: %+v", got)
 	}
 	// Not a report.
@@ -138,35 +141,59 @@ func TestIngest(t *testing.T) {
 		t.Errorf("edited picture: %+v", got)
 	}
 
-	// The statistics: Testbek in both subjects, the nameless picture in math.
+	// The statistics: Testbek in both subjects, the nameless picture in
+	// math, the two Online students in both with no teacher. Points: Math
+	// 800 2.5, 780 1.5; Reading and Writing 750 3.5.
 	ov, err := s.Stats(ctx, scope.Offices{All: true}, Period{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if ov.Totals.Math != 2 || ov.Totals.English != 1 || ov.Totals.Teachers != 2 || ov.Review != 1 {
+	if ov.Totals.Math != 4 || ov.Totals.English != 3 || ov.Totals.Teachers != 2 || ov.Totals.NoTeacher != 4 ||
+		ov.Totals.Points != 19.5 || ov.Review != 1 {
 		t.Errorf("stats: %+v review %d", ov.Totals, ov.Review)
 	}
-	// Higher thresholds: English 750 no longer counts at 760.
-	if _, err := s.SaveThresholds(ctx, Thresholds{Math: 770, English: 760}, "boss"); err != nil {
+	// Ranked by points: Sanjar (math 800 and 780: 4), then Laziz (750: 3.5).
+	if len(ov.Teachers) != 2 || ov.Teachers[0].ID != 10 || ov.Teachers[0].Points != 4 || ov.Teachers[0].MathPoints != 4 ||
+		ov.Teachers[1].ID != 21 || ov.Teachers[1].Points != 3.5 || ov.Teachers[1].EnglishPoints != 3.5 {
+		t.Errorf("rating: %+v", ov.Teachers)
+	}
+	if m := ov.Scores.Math; len(m) != 4 || m[0].Score != 770 || m[3].Points != 2.5 || m[3].Count != 3 {
+		t.Errorf("math scores: %+v", m)
+	}
+	// Other points: Reading and Writing from 760, a point a score: the 750s
+	// no longer count.
+	if _, err := s.SavePoints(ctx, PointsTable{English: []PointRow{{760, 1}}, Math: []PointRow{{770, 1}}}, "boss"); err != nil {
 		t.Fatal(err)
 	}
-	if ov, err := s.Stats(ctx, scope.Offices{All: true}, Period{}); err != nil || ov.Totals.English != 0 || ov.Totals.Math != 2 {
-		t.Errorf("thresholds: %+v %v", ov.Totals, err)
+	if ov, err := s.Stats(ctx, scope.Offices{All: true}, Period{}); err != nil || ov.Totals.English != 0 || ov.Totals.Math != 4 ||
+		ov.Totals.Points != 4 || ov.Thresholds != (Thresholds{Math: 770, English: 760}) {
+		t.Errorf("points: %+v %+v %v", ov.Totals, ov.Thresholds, err)
+	}
+	for _, bad := range []PointsTable{
+		{English: []PointRow{{760, 1}}},
+		{English: []PointRow{{765, 1}}, Math: []PointRow{{770, 1}}},
+		{English: []PointRow{{760, 0}}, Math: []PointRow{{770, 1}}},
+		{English: []PointRow{{760, 1.234}}, Math: []PointRow{{770, 1}}},
+		{English: []PointRow{{760, 1}, {760, 2}}, Math: []PointRow{{770, 1}}},
+	} {
+		if _, err := s.SavePoints(ctx, bad, "boss"); err == nil {
+			t.Errorf("points saved: %+v", bad)
+		}
 	}
 	// A branch admin of another branch sees none of it.
 	if ov, err := s.Stats(ctx, scope.Offices{IDs: []int32{99}}, Period{}); err != nil || ov.Totals.Math != 0 {
 		t.Errorf("another branch: %+v %v", ov.Totals, err)
 	}
-	// The bands: every student of ours by their best, thresholds or not
-	// (Testbek 1550 with Math 800 and English 750; the nameless picture
-	// 1380, credited in math at 780).
+	// The bands: every student of ours by their best, points or not
+	// (Testbek and the two Online students 1550 with Math 800 and English
+	// 750; the nameless picture 1380, credited in math at 780).
 	ov, err = s.Stats(ctx, scope.Offices{All: true}, Period{From: d("2026-01-01"), To: d("2026-12-09")})
 	if err != nil {
 		t.Fatal(err)
 	}
 	b := ov.Bands
-	if b.Students != 2 || b.Average != 1465 || b.Total[0].Count != 1 || b.Total[2].Count != 1 ||
-		b.Math[0].Count != 1 || b.Math[1].Count != 1 || b.English[0].Count != 0 || b.English[1].Count != 1 {
+	if b.Students != 4 || b.Average != 1508 || b.Total[0].Count != 3 || b.Total[2].Count != 1 ||
+		b.Math[0].Count != 3 || b.Math[1].Count != 1 || b.English[0].Count != 0 || b.English[1].Count != 3 {
 		t.Errorf("bands: %+v", b)
 	}
 	// The same days a year earlier: nothing then.
@@ -178,7 +205,7 @@ func TestIngest(t *testing.T) {
 			t.Errorf("teacher %d before: %v", tr.ID, tr.Before)
 		}
 	}
-	if len(ov.Years) != 1 || ov.Years[0] != (Year{Year: 2026, Students: 2, Math: 2, Perfect: 1, Top: 1, Average: 1465}) {
+	if len(ov.Years) != 1 || ov.Years[0] != (Year{Year: 2026, Students: 4, Math: 4, Points: 4, Perfect: 3, Top: 3, Average: 1508}) {
 		t.Errorf("years: %+v", ov.Years)
 	}
 	// All time: no comparison.
@@ -251,9 +278,10 @@ func TestSenderTeacher(t *testing.T) {
 	status(StatusReview, 0)
 }
 
-// A name HolliHop doesn't have, sent by an account whose teacher is known,
-// is an online student of that teacher (spec 37.4); HolliHop's own students
-// still go by their groups. The teachers here aren't in MakonBook's
+// A name HolliHop doesn't have is an Online student (spec 37.4): with no
+// teacher while the account that sent it has none, the account's teacher's
+// once it has one; HolliHop's own students still go by their groups, and a
+// person's Not ours stays. The teachers here aren't in MakonBook's
 // teachers (they left before it kept them): they still get portraits, and
 // a merged record hands its portrait over.
 func TestOnline(t *testing.T) {
@@ -279,9 +307,13 @@ func TestOnline(t *testing.T) {
 	stranger := send("Begona Odam", "4100000002")
 	late := send("Kechikkan Bola", "4100000005")    // in HolliHop, but joined after the test
 	partly := send("Testbek Sinoyev", "4100000006") // only partly alike to Testbek Sinovov
-	if ours.Match != Matched || stranger.Status != StatusNotOurs || stranger.Match != Unknown ||
-		late.Status != StatusNotOurs || late.Match != Later || partly.Status != StatusReview || partly.Match != Unclear {
-		t.Fatalf("before: %+v %+v %+v %+v", ours, stranger, late, partly)
+	for _, got := range []Ingested{stranger, late, partly} {
+		if got.Status != StatusCounted || got.Match != Online || got.Counts[Math].TeacherID != 0 || got.Counts[English].TeacherID != 0 {
+			t.Fatalf("before: %+v", got)
+		}
+	}
+	if ours.Match != Matched {
+		t.Fatalf("ours: %+v", ours)
 	}
 	// Before the account has a teacher, a person marks a partly alike name
 	// Not ours, and a matched one too.
@@ -297,19 +329,20 @@ func TestOnline(t *testing.T) {
 	}
 
 	// The office links the account to Sanjar (math): the stranger, the one
-	// who joined later and the partly alike names count for him, as the
-	// online branch, the one a person marked Not ours too; the person's Not
-	// ours on HolliHop's own student stays.
-	if got, err := s.SetSender(ctx, sender, 10, false); err != nil || got.Changed != 4 {
+	// who joined later and the partly alike name count for him in math, the
+	// other subject staying the department's; a person's Not ours stays.
+	if got, err := s.SetSender(ctx, sender, 10, false); err != nil || got.Changed != 3 {
 		t.Fatalf("linked: %+v %v", got.Changed, err)
 	}
-	for _, id := range []int64{late.ResultID, partly.ResultID, marked.ResultID} {
+	for _, id := range []int64{late.ResultID, partly.ResultID} {
 		if d, err := s.Result(ctx, scope.Offices{All: true}, id); err != nil || d.Status != StatusCounted || d.Match != string(Online) || d.ReviewedBy != "" {
 			t.Errorf("result %d, linked: %+v %v", id, d.Item, err)
 		}
 	}
-	if d, err := s.Result(ctx, scope.Offices{All: true}, kept.ResultID); err != nil || d.Status != StatusNotOurs || d.Match != string(Matched) || d.ReviewedBy != "office" {
-		t.Errorf("a person's Not ours on HolliHop's student: %+v %v", d.Item, err)
+	for _, id := range []int64{marked.ResultID, kept.ResultID} {
+		if d, err := s.Result(ctx, scope.Offices{All: true}, id); err != nil || d.Status != StatusNotOurs || d.ReviewedBy != "office" {
+			t.Errorf("a person's Not ours: %+v %v", d.Item, err)
+		}
 	}
 	d, err := s.Result(ctx, scope.Offices{All: true}, stranger.ResultID)
 	if err != nil {
@@ -317,17 +350,17 @@ func TestOnline(t *testing.T) {
 	}
 	credited := map[string]ItemCredit{}
 	for _, c := range d.Credits {
-		if c.TeacherID != nil {
-			credited[c.Subject] = c
-		}
+		credited[c.Subject] = c
 	}
-	if m := credited[string(Math)]; d.Status != StatusCounted || d.Match != string(Online) || len(credited) != 1 ||
-		*m.TeacherID != 10 || m.OfficeName != "Online" || m.GroupName != "" {
+	if m, e := credited[string(Math)], credited[string(English)]; d.Status != StatusCounted || d.Match != string(Online) ||
+		m.TeacherID == nil || *m.TeacherID != 10 || m.OfficeName != "Online" || m.GroupName != "" ||
+		e.TeacherID != nil || e.OfficeName != "Online" || !e.Reaches {
 		t.Fatalf("online: %+v", d.Item)
 	}
 	// A new one from the account is online at once; HolliHop's student still
 	// goes by their groups.
-	if got := send("Yana Begona", "4100000003"); got.Status != StatusCounted || got.Match != Online || got.Counts[Math].TeacherID != 10 {
+	if got := send("Yana Begona", "4100000003"); got.Status != StatusCounted || got.Match != Online || got.Counts[Math].TeacherID != 10 ||
+		got.Counts[English].TeacherID != 0 {
 		t.Errorf("new online: %+v", got)
 	}
 	if got := send("Testbek Sinovov", "4100000004"); got.Match != Matched || got.Counts[English].TeacherID != 21 {
@@ -402,7 +435,7 @@ func TestSenderMergedTeacher(t *testing.T) {
 	p.name, p.locator = "Begona Odam", "4100000006"
 	got, err := s.Ingest(ctx, Certificate{Source: SourceTelegram, ChatID: -1002603006385, MessageID: 1, SenderID: 777,
 		SenderName: "Xuzayfa", PostedAt: now, Name: "report.pdf", Mime: "application/pdf", Data: fakePDF(p)})
-	if err != nil || got.Status != StatusNotOurs {
+	if err != nil || got.Status != StatusCounted || got.Match != Online || got.Counts[Math].TeacherID != 0 {
 		t.Fatalf("before: %+v %v", got, err)
 	}
 	if ch, err := s.SetSender(ctx, 777, 99, false); err != nil || ch.Changed != 1 {

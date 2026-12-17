@@ -126,10 +126,14 @@ func TestOnlineCredit(t *testing.T) {
 	g := NewGroups(append(school().units(), hollihop.EdUnit{ID: 6, Name: "ONLINE MATH 20:00", OfficeOrCompanyID: 2, OfficeOrCompanyName: "ONLINE",
 		ScheduleItems: []hollihop.ScheduleItem{{BeginDate: "2026-01-01", EndDate: "2026-06-30", Weekdays: mon | tue | wed | thu | fri | sat, TeacherIDs: []int32{30}}}}))
 	test := d("2026-03-14")
-	if c := g.Online(30, Math, test); c.GroupID != 6 || c.OfficeID != 2 || c.OfficeName != "ONLINE" {
+	if c := g.Online(30, Math, test, 0, ""); c.GroupID != 6 || c.OfficeID != 2 || c.OfficeName != "ONLINE" {
 		t.Errorf("online group: %+v", c)
 	}
-	if c := g.Online(10, Math, test); c.TeacherID != 10 || c.GroupID != 0 || c.OfficeID != 2 || c.OfficeName != "ONLINE" {
+	if c := g.Online(10, Math, test, 0, ""); c.TeacherID != 10 || c.GroupID != 0 || c.OfficeID != 2 || c.OfficeName != "ONLINE" {
 		t.Errorf("a branch teacher's online student: %+v", c)
+	}
+	// The office placed in the Online department wins over HolliHop's name.
+	if c := g.Online(30, Math, test, 9, "Online 2"); c.GroupID != 0 || c.OfficeID != 9 || c.OfficeName != "Online 2" {
+		t.Errorf("the placed online office: %+v", c)
 	}
 }

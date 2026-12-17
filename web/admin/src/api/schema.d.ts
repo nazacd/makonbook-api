@@ -6456,10 +6456,14 @@ export interface paths {
         };
         /**
          * The teachers' SAT results, for the statistics page
-         * @description Spec 37.7. Each student's best score per subject in the period, counted
-         *     for its teacher when it reaches the threshold (Math 770 and Reading and
-         *     Writing 700 by default). A branch admin sees the teachers credited in
-         *     their branches.
+         * @description Spec 37.7. Each student's best score per subject in the period, earning
+         *     the points of the points table (`points_table`) for its teacher and its
+         *     place; teachers are ranked by their points, with Math's and Reading and
+         *     Writing's apart for the two sub-ratings. Subjects counted for the Online
+         *     department or a branch with no teacher count in the totals and the
+         *     places, never in the teachers. `dept`, `region` and `office` narrow the
+         *     figures to a place (spec 38.5); offices left out count nowhere. A
+         *     branch admin sees the teachers credited in their branches.
          */
         get: operations["adminSatStats"];
         put?: never;
@@ -6665,8 +6669,8 @@ export interface paths {
         };
         get?: never;
         /**
-         * Credit a subject to a teacher by hand
-         * @description Spec 37.8. null takes the credit away. A credit set by hand stays when the result is matched again.
+         * Credit a subject to a teacher or a place by hand
+         * @description Spec 37.8. A teacher alone is credited in their group's branch; a place (`office_id`: the Online department's office or a branch, never one left out) with no teacher counts there with no teacher; both together credit the teacher in that place; neither takes the credit away. A credit set by hand stays when the result is matched again.
          */
         put: operations["adminSatSetCredit"];
         post?: never;
@@ -6725,7 +6729,7 @@ export interface paths {
         };
         /**
          * The results' settings
-         * @description The thresholds, the teachers merged into others, and the Telegram accounts results come from with their teachers. This and the other calls that name HolliHop's students or teachers answer 503 hollihop_loading (with Retry-After) while HolliHop is still being read, a minute or two after the API starts: ask again.
+         * @description The points table, the teachers merged into others, and the Telegram accounts results come from with their teachers. This and the other calls that name HolliHop's students or teachers answer 503 hollihop_loading (with Retry-After) while HolliHop is still being read, a minute or two after the API starts: ask again.
          */
         get: operations["adminSatSettings"];
         put?: never;
@@ -6736,7 +6740,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/v1/admin/sat/settings/thresholds": {
+    "/v1/admin/sat/settings/points": {
         parameters: {
             query?: never;
             header?: never;
@@ -6745,10 +6749,10 @@ export interface paths {
         };
         get?: never;
         /**
-         * Set the thresholds (the results_settings right)
-         * @description The scores a subject needs to count for its teacher, 200 to 800 in tens. The statistics follow at once.
+         * Set the points table (the results_settings right)
+         * @description Spec 37.7. The points each score earns, per subject: a score earns the points of the highest row at or below it, and none below the first row, which is also the subject's threshold. Scores 200 to 800 in tens, each once; points above 0 with at most two decimals; one to 61 rows a subject. The statistics follow at once.
          */
-        put: operations["adminSatSaveThresholds"];
+        put: operations["adminSatSavePoints"];
         post?: never;
         delete?: never;
         options?: never;
@@ -6845,6 +6849,84 @@ export interface paths {
         put?: never;
         post?: never;
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/places": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The departments, regions and branches (the school right)
+         * @description Spec 38.5. Every office the school knows (HolliHop's now and before, and those SAT results were credited in), each with its department (online, offline, or excluded: left out of every figure) and an offline branch's region; offices nobody placed yet count as offline with no region (`placed` false) and come first.
+         */
+        get: operations["adminPlaces"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/places/offices/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Place an office
+         * @description Spec 38.5. A region only for an offline branch. Both statistics pages follow at once.
+         */
+        put: operations["adminPlaceOffice"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/places/regions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Add a region */
+        post: operations["adminAddRegion"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/places/regions/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Rename a region */
+        put: operations["adminRenameRegion"];
+        post?: never;
+        /**
+         * Remove a region
+         * @description Only a region with no branches (422 invalid_places otherwise).
+         */
+        delete: operations["adminDeleteRegion"];
         options?: never;
         head?: never;
         patch?: never;
@@ -11843,14 +11925,79 @@ export interface components {
              */
             match_id: string | null;
         };
+        /** @description The first score of each subject's points table, the lowest that counts */
         SatThresholds: {
             /** @description Math needs this to count (770 by default) */
             math: number;
             /** @description Reading and Writing needs this (700 by default) */
             english: number;
         };
+        SatPointRow: {
+            /** @description 200 to 800, in tens */
+            score: number;
+            /** @description What a score from here up to the next row earns */
+            points: number;
+        };
+        /** @description The points each score earns (spec 37.7), lowest score first. By default Reading and Writing 700 earns 1 and each 10 more half a point, to 6 at 800; Math 770 earns 1, 780 1.5, 790 2 and 800 2.5. */
+        SatPointsTable: {
+            english: components["schemas"]["SatPointRow"][];
+            math: components["schemas"]["SatPointRow"][];
+        };
+        /** @description The place the figures are for (spec 38.5); all zero and empty for every department */
+        PlaceFilter: {
+            /** @enum {string} */
+            dept: "" | "online" | "offline";
+            /** Format: int32 */
+            region: number;
+            /** Format: int32 */
+            office: number;
+        };
+        PlaceBranch: {
+            /** Format: int32 */
+            id: number;
+            name: string;
+        };
+        /** @description What the place filter offers */
+        PlaceOptions: {
+            /** @description The Online department's offices (usually one) */
+            online: components["schemas"]["PlaceBranch"][];
+            regions: {
+                /** Format: int32 */
+                id: number;
+                name: string;
+                branches: components["schemas"]["PlaceBranch"][];
+            }[];
+            /** @description Offline offices with no region yet */
+            unplaced: components["schemas"]["PlaceBranch"][];
+        };
+        PlacesListing: {
+            regions: {
+                /** Format: int32 */
+                id: number;
+                name: string;
+                /** @description Offices placed in it */
+                branches: number;
+            }[];
+            /** @description Unplaced first, then by name */
+            offices: {
+                /**
+                 * Format: int32
+                 * @description HolliHop's office id
+                 */
+                id: number;
+                name: string;
+                /** @enum {string} */
+                department: "online" | "offline" | "excluded";
+                /** Format: int32 */
+                region_id: number | null;
+                /** @description A person (or the migration) placed it */
+                placed: boolean;
+                set_by: string;
+            }[];
+        };
         SatOverview: {
             thresholds: components["schemas"]["SatThresholds"];
+            points_table: components["schemas"]["SatPointsTable"];
             totals: components["schemas"]["SatTotals"];
             teachers: components["schemas"]["SatTeacherRow"][];
             sittings: components["schemas"]["SatSitting"][];
@@ -11858,10 +12005,19 @@ export interface components {
                 /** Format: int32 */
                 id: number;
                 name: string;
+                /** @enum {string} */
+                department: "online" | "offline";
+                /** @description An offline branch's region; empty when it has none yet */
+                region: string;
                 math: number;
                 english: number;
+                points: number;
+                /** @description Subjects counted here with no teacher */
+                no_teacher: number;
                 /** @description Math and English counted in the comparison period (null without one) */
                 before: number | null;
+                /** @description The points in the comparison period */
+                before_points: number | null;
             }[];
             scores: components["schemas"]["SatScores"];
             /** @description The best results, highest total first */
@@ -11879,19 +12035,22 @@ export interface components {
                 taught: {
                     /** @enum {string} */
                     subject: "english" | "math";
-                    /** Format: int32 */
+                    /**
+                     * Format: int32
+                     * @description 0 for a subject counted with no teacher
+                     */
                     id: number;
+                    /** @description Empty with no teacher */
                     name: string;
+                    /** @description Where it was credited */
+                    office: string;
+                    points: number;
                     /** @description The office's portrait, else the teacher's own photo, on the admin panel's origin */
                     photo_url: string | null;
                 }[];
             }[];
-            /** @description The branches results came from, for the filter */
-            offices: {
-                /** Format: int32 */
-                id: number;
-                name: string;
-            }[];
+            place: components["schemas"]["PlaceFilter"];
+            places: components["schemas"]["PlaceOptions"];
             /** @description Results waiting for a person */
             review: number;
             statuses: {
@@ -11910,14 +12069,15 @@ export interface components {
                 totals: components["schemas"]["SatTotals"];
                 bands: components["schemas"]["SatBands"];
             };
-            /** @description Each calendar year's figures, oldest first (the branch chosen, any dates) */
+            /** @description Each calendar year's figures, oldest first (the place chosen, any dates) */
             years: {
                 year: number;
                 /** @description Students with a result of ours */
                 students: number;
-                /** @description Math counted (at or above the threshold) */
+                /** @description Math counted (earning points) */
                 math: number;
                 english: number;
+                points: number;
                 perfect: number;
                 /** @description Students whose best total is 1500 or more */
                 top: number;
@@ -11932,7 +12092,10 @@ export interface components {
             students: number;
             math: number;
             english: number;
+            points: number;
             teachers: number;
+            /** @description Subjects counted for a place with no teacher */
+            no_teacher: number;
             /** @description 800s in either subject */
             perfect: number;
         };
@@ -11982,6 +12145,11 @@ export interface components {
             photo_url: string | null;
             /** @description In the school's teachers now */
             employed: boolean;
+            /** @description What ranks the teachers */
+            points: number;
+            math_points: number;
+            english_points: number;
+            /** @description Top scores (scores earning points) */
             math: number;
             english: number;
             total: number;
@@ -11995,6 +12163,12 @@ export interface components {
             trend: number[];
             /** @description Total in the comparison period (the statistics page when it compares; else null) */
             before: number | null;
+            /** @description The points in the comparison period, as before */
+            before_points: null | {
+                points: number;
+                math: number;
+                english: number;
+            };
         };
         SatSitting: {
             /** Format: date */
@@ -12009,9 +12183,12 @@ export interface components {
         SatBucket: {
             score: number;
             count: number;
+            /** @description What the score earns */
+            points: number;
         };
         SatTeacherDetail: {
             thresholds: components["schemas"]["SatThresholds"];
+            points_table: components["schemas"]["SatPointsTable"];
             teacher: components["schemas"]["SatTeacherRow"];
             sittings: components["schemas"]["SatSitting"][];
             scores: components["schemas"]["SatScores"];
@@ -12022,6 +12199,7 @@ export interface components {
                 /** @enum {string} */
                 subject: "math" | "english";
                 score: number;
+                points: number;
                 total: number;
                 /** Format: date */
                 date: string;
@@ -12048,15 +12226,22 @@ export interface components {
             /** @enum {string} */
             subject: "math" | "english";
             score: number;
-            /** @description At or above the threshold */
+            /** @description What the score earns */
+            points: number;
+            /** @description Earns points */
             reaches: boolean;
             /**
              * Format: int32
-             * @description null when HolliHop names none (or there is no group)
+             * @description null when HolliHop names none, or the subject counts for a place with no teacher
              */
             teacher_id: number | null;
             teacher_name: string;
             group_name: string;
+            /**
+             * Format: int32
+             * @description The place it counts for
+             */
+            office_id: number | null;
             office_name: string;
             /** @description Set by a person */
             manual: boolean;
@@ -12084,7 +12269,7 @@ export interface components {
             status: "counted" | "review" | "not_ours" | "rejected";
             note: string;
             /**
-             * @description online is a student HolliHop doesn't have in a group before the test (no such name, nobody alike enough, or only one who joined after it), counted for the teacher of the account that sent it (spec 37.4).
+             * @description online is a student HolliHop doesn't have in a group before the test (no such name, nobody alike enough, or only one who joined after it), counted for the Online department: the teacher's subject for the first account that sent it with a teacher, everything else with no teacher (spec 37.4).
              * @enum {string}
              */
             match: "matched" | "unclear" | "later" | "unknown" | "person" | "sender" | "online";
@@ -12121,6 +12306,7 @@ export interface components {
             }[];
         };
         SatResultDetail: components["schemas"]["SatResult"] & {
+            places: components["schemas"]["PlaceOptions"];
             locator: string;
             /** @enum {string} */
             source: "telegram" | "import";
@@ -12152,6 +12338,7 @@ export interface components {
         SatSettings: {
             bot: components["schemas"]["SatBot"];
             thresholds: components["schemas"]["SatThresholds"];
+            points_table: components["schemas"]["SatPointsTable"];
             updated_by: string;
             merges: {
                 /** Format: int32 */
@@ -12215,7 +12402,7 @@ export interface components {
              */
             report_at: string | null;
         };
-        /** @description Spec 38. Hours are academic hours (`hour_minutes`). With `office`, every figure is that branch's but `branches`, which has them all. `period` is the year so far (the whole of an earlier year) and `before` the same days of the year before. */
+        /** @description Spec 38. Hours are academic hours (`hour_minutes`). Every figure is the place's (`place`, spec 38.5): a department, a region or a branch, and `branches` lists the branches inside it. Offices left out count nowhere. `period` is the year so far (the whole of an earlier year) and `before` the same days of the year before. */
         SchoolStats: {
             /**
              * Format: date-time
@@ -12227,12 +12414,8 @@ export interface components {
             year: number;
             /** @description The years HolliHop has students for */
             years: number[];
-            /**
-             * Format: int32
-             * @description The branch shown; 0 for the whole school
-             */
-            office: number;
-            offices: components["schemas"]["SchoolOffice"][];
+            place: components["schemas"]["PlaceFilter"];
+            places: components["schemas"]["PlaceOptions"];
             /** @description Minutes in an academic hour (90) */
             hour_minutes: number;
             now: components["schemas"]["SchoolNow"];
@@ -12288,11 +12471,6 @@ export interface components {
                 leads: number;
                 before: number;
             }[];
-        };
-        SchoolOffice: {
-            /** Format: int32 */
-            id: number;
-            name: string;
         };
         /** @description The school today, and the same figures on this day a year ago */
         SchoolNow: {
@@ -12389,6 +12567,13 @@ export interface components {
              */
             id: number;
             name: string;
+            /**
+             * @description Empty for row 0
+             * @enum {string}
+             */
+            department: "" | "online" | "offline";
+            /** @description An offline branch's region; empty when it has none yet */
+            region: string;
             studying: number;
             in_groups: number;
             in_groups_year_ago: number;
@@ -12516,8 +12701,12 @@ export interface components {
         SatFrom: string;
         /** @description Sittings on or before this day */
         SatTo: string;
-        /** @description One branch (HolliHop's office id) */
-        SatOffice: number;
+        /** @description A department (spec 38.5); all or none for every one */
+        PlaceDept: "all" | "online" | "offline";
+        /** @description An offline region */
+        PlaceRegion: number;
+        /** @description One branch (HolliHop's office id), or the Online department's office */
+        PlaceOffice: number;
         SatResultID: number;
     };
     requestBodies: never;
@@ -24806,8 +24995,12 @@ export interface operations {
                 from?: components["parameters"]["SatFrom"];
                 /** @description Sittings on or before this day */
                 to?: components["parameters"]["SatTo"];
-                /** @description One branch (HolliHop's office id) */
-                office?: components["parameters"]["SatOffice"];
+                /** @description A department (spec 38.5); all or none for every one */
+                dept?: components["parameters"]["PlaceDept"];
+                /** @description An offline region */
+                region?: components["parameters"]["PlaceRegion"];
+                /** @description One branch (HolliHop's office id), or the Online department's office */
+                office?: components["parameters"]["PlaceOffice"];
             };
             header?: never;
             path?: never;
@@ -24835,8 +25028,12 @@ export interface operations {
                 from?: components["parameters"]["SatFrom"];
                 /** @description Sittings on or before this day */
                 to?: components["parameters"]["SatTo"];
-                /** @description One branch (HolliHop's office id) */
-                office?: components["parameters"]["SatOffice"];
+                /** @description A department (spec 38.5); all or none for every one */
+                dept?: components["parameters"]["PlaceDept"];
+                /** @description An offline region */
+                region?: components["parameters"]["PlaceRegion"];
+                /** @description One branch (HolliHop's office id), or the Online department's office */
+                office?: components["parameters"]["PlaceOffice"];
             };
             header?: never;
             path: {
@@ -25149,7 +25346,12 @@ export interface operations {
             content: {
                 "application/json": {
                     /** Format: int32 */
-                    teacher_id: number | null;
+                    teacher_id?: number | null;
+                    /**
+                     * Format: int32
+                     * @description The place: an office id from the result's `places`
+                     */
+                    office_id?: number | null;
                 };
             };
         };
@@ -25260,7 +25462,7 @@ export interface operations {
             503: components["responses"]["Error"];
         };
     };
-    adminSatSaveThresholds: {
+    adminSatSavePoints: {
         parameters: {
             query?: never;
             header: {
@@ -25272,7 +25474,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["SatThresholds"];
+                "application/json": components["schemas"]["SatPointsTable"];
             };
         };
         responses: {
@@ -25446,8 +25648,12 @@ export interface operations {
             query?: {
                 /** @description The year (one of `years`); this one by default */
                 year?: number;
-                /** @description One branch (HolliHop's office id) */
-                office?: number;
+                /** @description A department (spec 38.5); all or none for every one */
+                dept?: components["parameters"]["PlaceDept"];
+                /** @description An offline region */
+                region?: components["parameters"]["PlaceRegion"];
+                /** @description One branch (HolliHop's office id), or the Online department's office */
+                office?: components["parameters"]["PlaceOffice"];
             };
             header?: never;
             path?: never;
@@ -25469,6 +25675,163 @@ export interface operations {
             403: components["responses"]["Error"];
             422: components["responses"]["Error"];
             503: components["responses"]["Error"];
+        };
+    };
+    adminPlaces: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The places */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlacesListing"];
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+        };
+    };
+    adminPlaceOffice: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Any value. Proves the request comes from the admin panel's own page. */
+                "X-MakonBook-Admin": components["parameters"]["AdminCSRF"];
+            };
+            path: {
+                /** @description HolliHop's office id */
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @enum {string} */
+                    department: "online" | "offline" | "excluded";
+                    /** Format: int32 */
+                    region_id?: number | null;
+                };
+            };
+        };
+        responses: {
+            /** @description The places */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlacesListing"];
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            422: components["responses"]["Error"];
+        };
+    };
+    adminAddRegion: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Any value. Proves the request comes from the admin panel's own page. */
+                "X-MakonBook-Admin": components["parameters"]["AdminCSRF"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    name: string;
+                };
+            };
+        };
+        responses: {
+            /** @description The places */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlacesListing"];
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            422: components["responses"]["Error"];
+        };
+    };
+    adminRenameRegion: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Any value. Proves the request comes from the admin panel's own page. */
+                "X-MakonBook-Admin": components["parameters"]["AdminCSRF"];
+            };
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    name: string;
+                };
+            };
+        };
+        responses: {
+            /** @description The places */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlacesListing"];
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            422: components["responses"]["Error"];
+        };
+    };
+    adminDeleteRegion: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Any value. Proves the request comes from the admin panel's own page. */
+                "X-MakonBook-Admin": components["parameters"]["AdminCSRF"];
+            };
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The places */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlacesListing"];
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            422: components["responses"]["Error"];
         };
     };
 }

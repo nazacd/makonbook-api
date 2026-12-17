@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/nazacd/makonbook-api/internal/places"
 	"github.com/nazacd/makonbook-api/internal/platform/httpx"
 )
 
@@ -34,7 +35,7 @@ func (h *Handler) RegisterAdmin(mux *http.ServeMux, super func(http.HandlerFunc)
 
 func (h *Handler) stats(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
-	year, office := 0, int32(0)
+	year := 0
 	if v := q.Get("year"); v != "" {
 		y, err := strconv.Atoi(v)
 		if err != nil {
@@ -43,15 +44,12 @@ func (h *Handler) stats(w http.ResponseWriter, r *http.Request) {
 		}
 		year = y
 	}
-	if v := q.Get("office"); v != "" {
-		id, err := strconv.ParseInt(v, 10, 32)
-		if err != nil || id < 0 {
-			httpx.WriteError(w, r, http.StatusBadRequest, httpx.CodeBadRequest, "office is a branch's id")
-			return
-		}
-		office = int32(id)
+	place, err := places.ParseFilter(q)
+	if err != nil {
+		httpx.WriteError(w, r, http.StatusBadRequest, httpx.CodeBadRequest, err.Error())
+		return
 	}
-	out, err := h.svc.Stats(WaitAtMost(r.Context(), readWait), year, office)
+	out, err := h.svc.Stats(WaitAtMost(r.Context(), readWait), year, place)
 	var bad *InputError
 	switch {
 	case err == nil:

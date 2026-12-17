@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/nazacd/makonbook-api/internal/places"
 	"github.com/nazacd/makonbook-api/internal/platform/scope"
 	db "github.com/nazacd/makonbook-api/internal/satresults/satresultsdb"
 )
@@ -41,17 +42,19 @@ type Item struct {
 	HasFile        bool         `json:"has_file"`
 }
 
-// ItemCredit is a result's teacher in a subject, and whether the score
-// reaches the subject's threshold.
+// ItemCredit is a result's teacher and place in a subject (no teacher: the
+// place alone; neither: nowhere), and what the score earns.
 type ItemCredit struct {
-	Subject     string `json:"subject"`
-	Score       int    `json:"score"`
-	Reaches     bool   `json:"reaches"`
-	TeacherID   *int32 `json:"teacher_id"`
-	TeacherName string `json:"teacher_name"`
-	GroupName   string `json:"group_name"`
-	OfficeName  string `json:"office_name"`
-	Manual      bool   `json:"manual"`
+	Subject     string  `json:"subject"`
+	Score       int     `json:"score"`
+	Points      float64 `json:"points"`
+	Reaches     bool    `json:"reaches"` // earns points
+	TeacherID   *int32  `json:"teacher_id"`
+	TeacherName string  `json:"teacher_name"`
+	GroupName   string  `json:"group_name"`
+	OfficeID    *int32  `json:"office_id"`
+	OfficeName  string  `json:"office_name"`
+	Manual      bool    `json:"manual"`
 }
 
 // Page is a page of the results list.
@@ -71,6 +74,9 @@ type Detail struct {
 	Candidates []Candidacy `json:"candidates"`
 	Posts      []PostView  `json:"posts"`
 	ReviewedAt *time.Time  `json:"reviewed_at"`
+	// Places are where a subject can be credited by hand: the Online
+	// department and the branches (spec 38.5).
+	Places places.Options `json:"places"`
 }
 
 // Candidacy is a student who may be the one, and who taught them before
@@ -139,7 +145,7 @@ func (s *Service) Results(ctx context.Context, sc scope.Offices, status, query s
 			Total: int(r.Total), ReadingWriting: int(r.ReadingWriting), Math: int(r.Math), Status: r.Status, Note: r.Note,
 			Match: r.MatchOutcome, MatchWhy: r.MatchWhy, Credits: credits[r.ID], ReviewedBy: r.ReviewedBy,
 			CreatedAt: r.CreatedAt.Time, HasFile: r.FileID.Valid}
-		fill(&it, set)
+		fill(&it, pointsOf(set))
 		out.Results = append(out.Results, it)
 	}
 	counts, err := q.StatusCounts(ctx, db.StatusCountsParams{AllOffices: sc.All, OfficeIds: sc.List()})
@@ -162,7 +168,7 @@ func (s *Service) credits(ctx context.Context, q *db.Queries, ids []int64) (map[
 	out := map[int64][]ItemCredit{}
 	for _, c := range rows {
 		out[c.ResultID] = append(out[c.ResultID], ItemCredit{Subject: c.Subject, TeacherID: ptr4(c.TeacherID),
-			TeacherName: c.TeacherName, GroupName: c.GroupName, OfficeName: c.OfficeName, Manual: c.Manual})
+			TeacherName: c.TeacherName, GroupName: c.GroupName, OfficeID: ptr4(c.OfficeID), OfficeName: c.OfficeName, Manual: c.Manual})
 	}
 	for _, id := range ids {
 		if out[id] == nil {
@@ -172,20 +178,22 @@ func (s *Service) credits(ctx context.Context, q *db.Queries, ids []int64) (map[
 	return out, nil
 }
 
-// fill sets each credit's score and whether it reaches the threshold, and
-// lists the subjects without a credit.
-func fill(it *Item, set db.SettingsRow) {
+// fill sets each credit's score and points, and lists the subjects without
+// a credit.
+func fill(it *Item, table PointsTable) {
 	have := map[string]bool{}
 	for i := range it.Credits {
 		c := &it.Credits[i]
 		have[c.Subject] = true
 		c.Score = int(score(Subject(c.Subject), int16(it.ReadingWriting), int16(it.Math))) //nolint:gosec // scores of 4 digits at most
-		c.Reaches = c.Score >= int(threshold(Subject(c.Subject), set))
+		c.Points = table.Of(Subject(c.Subject), c.Score)
+		c.Reaches = c.Points > 0
 	}
 	for _, subj := range Subjects {
 		if !have[string(subj)] {
 			sc := int(score(subj, int16(it.ReadingWriting), int16(it.Math))) //nolint:gosec // scores of 4 digits at most
-			it.Credits = append(it.Credits, ItemCredit{Subject: string(subj), Score: sc, Reaches: sc >= int(threshold(subj, set))})
+			pts := table.Of(subj, sc)
+			it.Credits = append(it.Credits, ItemCredit{Subject: string(subj), Score: sc, Points: pts, Reaches: pts > 0})
 		}
 	}
 	sort.Slice(it.Credits, func(i, j int) bool { return it.Credits[i].Subject < it.Credits[j].Subject })
@@ -216,7 +224,30 @@ func (s *Service) Result(ctx context.Context, sc scope.Offices, id int64) (Detai
 		ReadingWriting: int(r.ReadingWriting), Math: int(r.Math), Status: r.Status, Note: r.Note, Match: r.MatchOutcome,
 		MatchWhy: r.MatchWhy, Credits: credits[id], ReviewedBy: r.ReviewedBy, CreatedAt: r.CreatedAt.Time, HasFile: r.FileID.Valid},
 		Locator: r.Locator.String, Source: r.Source, Problems: nonNil(r.Problems), Candidates: []Candidacy{}, Posts: []PostView{}}
-	fill(&d.Item, set)
+	fill(&d.Item, pointsOf(set))
+	pl, err := s.places.Load(ctx)
+	if err != nil {
+		return Detail{}, err
+	}
+	known, err := s.Offices(ctx)
+	if err != nil {
+		return Detail{}, err
+	}
+	for id := range known { // the offices credits name, and those placed
+		if n := pl.Name(id); n != "" {
+			known[id] = n
+		}
+	}
+	all := pl.Options(nil)
+	for _, o := range all.Online {
+		known[o.ID] = o.Name
+	}
+	for _, r := range all.Regions {
+		for _, o := range r.Branches {
+			known[o.ID] = o.Name
+		}
+	}
+	d.Places = pl.Options(known)
 	if r.MatchScore.Valid {
 		f := round2(float64(r.MatchScore.Float32))
 		d.MatchScore = &f
@@ -368,9 +399,12 @@ func (s *Service) SetStudent(ctx context.Context, sc scope.Offices, id int64, st
 	return s.Result(ctx, scope.Offices{All: true}, id)
 }
 
-// SetCredit is a person giving a subject of a result to a teacher (0: to
-// nobody). It stays when the result is matched again.
-func (s *Service) SetCredit(ctx context.Context, sc scope.Offices, id int64, subject Subject, teacherID int32, by string) (Detail, error) {
+// SetCredit is a person giving a subject of a result to a teacher, a place
+// (the Online department or a branch), or both: a teacher alone goes to the
+// place of the group they taught it in, a place alone counts there with no
+// teacher, neither counts nowhere. It stays when the result is matched
+// again.
+func (s *Service) SetCredit(ctx context.Context, sc scope.Offices, id int64, subject Subject, teacherID, officeID int32, by string) (Detail, error) {
 	if subject != Math && subject != English {
 		return Detail{}, &InputError{"unknown subject"}
 	}
@@ -388,19 +422,53 @@ func (s *Service) SetCredit(ctx context.Context, sc scope.Offices, id int64, sub
 	if err != nil {
 		return Detail{}, fmt.Errorf("read HolliHop: %w", err)
 	}
+	office := ""
+	if officeID != 0 {
+		if office, err = s.officeName(ctx, officeID); err != nil {
+			return Detail{}, err
+		}
+	}
 	p := db.SetCreditParams{ResultID: id, Subject: string(subject)}
 	if teacherID != 0 {
 		if _, ok := b.teachers[teacherID]; !ok {
 			return Detail{}, &InputError{"no such teacher in HolliHop"}
 		}
 		cr := b.groups.Taught(teacherID, subject, f.TestDate.Time)
+		if officeID != 0 && cr.OfficeID != officeID {
+			cr = Credit{OfficeID: officeID, OfficeName: office} // the place chosen, not a group there
+		}
 		p.TeacherID, p.TeacherName = int4Or(teacherID), b.teacherName(teacherID)
 		p.GroupID, p.GroupName, p.OfficeID, p.OfficeName = int4Or(cr.GroupID), cr.GroupName, int4Or(cr.OfficeID), cr.OfficeName
+	} else if officeID != 0 {
+		p.OfficeID, p.OfficeName = int4Or(officeID), office
 	}
 	if err := q.SetCredit(ctx, p); err != nil {
 		return Detail{}, err
 	}
 	return s.Result(ctx, scope.Offices{All: true}, id)
+}
+
+// officeName is an office a credit can go to: known, and not left out of
+// the statistics.
+func (s *Service) officeName(ctx context.Context, id int32) (string, error) {
+	pl, err := s.places.Load(ctx)
+	if err != nil {
+		return "", err
+	}
+	if pl.Excluded(id) {
+		return "", &InputError{"that office is left out of the statistics: choose another"}
+	}
+	if n := pl.Name(id); n != "" {
+		return n, nil
+	}
+	seen, err := s.Offices(ctx)
+	if err != nil {
+		return "", err
+	}
+	if n, ok := seen[id]; ok {
+		return n, nil
+	}
+	return "", &InputError{"no such office"}
 }
 
 // SetStatus is a person deciding whether a result counts.
@@ -484,10 +552,12 @@ func (s *Service) FindTeachers(ctx context.Context, query string) ([]TeacherHit,
 	return out[:min(len(out), 30)], nil
 }
 
-// Settings is the thresholds, the merged teacher records, the accounts that
-// send results and the results bot's health.
+// Settings is the points table (and the thresholds it makes), the merged
+// teacher records, the accounts that send results and the results bot's
+// health.
 type Settings struct {
 	Thresholds Thresholds   `json:"thresholds"`
+	Points     PointsTable  `json:"points_table"`
 	UpdatedBy  string       `json:"updated_by"`
 	Merges     []MergeView  `json:"merges"`
 	Senders    []SenderView `json:"senders"`
@@ -517,7 +587,8 @@ func (s *Service) Settings(ctx context.Context) (Settings, error) {
 	if err != nil {
 		return Settings{}, err
 	}
-	out := Settings{Thresholds: Thresholds{Math: int(set.MathMin), English: int(set.EnglishMin)}, UpdatedBy: set.UpdatedBy,
+	table := pointsOf(set)
+	out := Settings{Thresholds: table.Thresholds(), Points: table, UpdatedBy: set.UpdatedBy,
 		Merges: []MergeView{}, Senders: []SenderView{}}
 	if out.Bot, err = s.botView(ctx, q); err != nil {
 		return Settings{}, err
@@ -546,17 +617,6 @@ func (s *Service) Settings(ctx context.Context) (Settings, error) {
 		out.Senders = append(out.Senders, v)
 	}
 	return out, nil
-}
-
-// SaveThresholds changes the scores a subject needs to count.
-func (s *Service) SaveThresholds(ctx context.Context, th Thresholds, by string) (Settings, error) {
-	if th.Math < 200 || th.Math > 800 || th.English < 200 || th.English > 800 || th.Math%10 != 0 || th.English%10 != 0 {
-		return Settings{}, &InputError{"a threshold is an SAT score: 200 to 800, in tens"}
-	}
-	if err := db.New(s.pool).SaveSettings(ctx, db.SaveSettingsParams{MathMin: int16(th.Math), EnglishMin: int16(th.English), UpdatedBy: by}); err != nil {
-		return Settings{}, err
-	}
-	return s.Settings(ctx)
 }
 
 // Merge counts teacher's results for into (two HolliHop records of one

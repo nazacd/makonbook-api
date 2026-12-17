@@ -4,6 +4,7 @@ import { useNavigate, useSearchParams } from 'react-router';
 
 import { useSatResults, type SatResult, type SatStatus } from '../api/hooks';
 import { Empty, ErrorNotice, Loading, PageIcon } from '../components/ui';
+import { branch } from '../lib/names';
 import { MATCH, sittingName, STATUS, STATUS_ORDER, StatusChip, VALIDITY } from './common';
 
 // Every certificate collected (spec 37.8), newest sitting first, to check
@@ -150,15 +151,20 @@ function Names({ r }: { r: SatResult }) {
 }
 
 function Credits({ r }: { r: SatResult }) {
-  if (r.student_id == null) return <span className="muted">{MATCH[r.match]}</span>;
+  if (r.student_id == null && r.match !== 'online') return <span className="muted">{MATCH[r.match]}</span>;
   const shown = r.credits.filter((c) => c.reaches);
-  if (shown.length === 0) return <span className="faint">Below the thresholds</span>;
+  if (shown.length === 0) return <span className="faint">No points</span>;
   return (
     <div className="sat-credits">
       {shown.map((c) => (
         <span key={c.subject} className="sat-subject">
           <i style={{ background: `var(--sat-${c.subject})` }} aria-hidden />
-          {c.teacher_name || <span className="faint">No teacher found</span>}
+          {c.teacher_name ||
+            (c.office_id != null ? (
+              <span className="muted">No teacher, {c.office_name ? branch(c.office_name) : 'a place'}</span>
+            ) : (
+              <span className="faint">No teacher found</span>
+            ))}
         </span>
       ))}
     </div>

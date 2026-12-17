@@ -5,38 +5,36 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/nazacd/makonbook-api/internal/places"
 )
 
 // Stats is the school statistics page (spec 38). Hours are academic hours
-// (HourMinutes each); a branch filter (Office) narrows every figure but the
-// branches' own table.
+// (HourMinutes each); a place (spec 38.5: the Online department, the offline
+// branches, a region's or one) narrows every figure, the branches' table to
+// the branches in it. Offices left out of the statistics count nowhere.
 type Stats struct {
-	AsOf          time.Time    `json:"as_of"` // when HolliHop was read
-	Today         string       `json:"today"`
-	Year          int          `json:"year"`
-	Years         []int        `json:"years"`
-	Office        int32        `json:"office"` // 0: the whole school
-	Offices       []Office     `json:"offices"`
-	HourMinutes   int          `json:"hour_minutes"`
-	Now           Now          `json:"now"`
-	Period        Period       `json:"period"`
-	Before        Period       `json:"before"`
-	Months        []Month      `json:"months"`
-	Cohorts       []Cohort     `json:"cohorts"`
-	Branches      []Branch     `json:"branches"`
-	Teachers      []TeacherRow `json:"teachers"`
-	Courses       []Count      `json:"courses"`
-	LearningTypes []Count      `json:"learning_types"`
-	Sources       []Source     `json:"sources"`
-	Timetable     []Slot       `json:"timetable"`
+	AsOf          time.Time      `json:"as_of"` // when HolliHop was read
+	Today         string         `json:"today"`
+	Year          int            `json:"year"`
+	Years         []int          `json:"years"`
+	Place         places.Filter  `json:"place"`  // zero: the whole school
+	Places        places.Options `json:"places"` // the places to narrow to, for the filter
+	HourMinutes   int            `json:"hour_minutes"`
+	Now           Now            `json:"now"`
+	Period        Period         `json:"period"`
+	Before        Period         `json:"before"`
+	Months        []Month        `json:"months"`
+	Cohorts       []Cohort       `json:"cohorts"`
+	Branches      []Branch       `json:"branches"`
+	Teachers      []TeacherRow   `json:"teachers"`
+	Courses       []Count        `json:"courses"`
+	LearningTypes []Count        `json:"learning_types"`
+	Sources       []Source       `json:"sources"`
+	Timetable     []Slot         `json:"timetable"`
 	// LeadStatuses is the period's leads by their status in HolliHop's CRM,
 	// in the CRM's order; empty when the leads couldn't be read.
 	LeadStatuses []LeadCount `json:"lead_statuses"`
-}
-
-type Office struct {
-	ID   int32  `json:"id"`
-	Name string `json:"name"`
 }
 
 // Now is the school today, and the same figures on this day a year ago.
@@ -141,6 +139,8 @@ type Cohort struct {
 type Branch struct {
 	ID              int32   `json:"id"` // 0: students whose branch HolliHop doesn't say
 	Name            string  `json:"name"`
+	Department      string  `json:"department"` // online or offline ("" for no branch)
+	Region          string  `json:"region"`     // an offline branch's, "" when none yet
 	Studying        int     `json:"studying"`
 	InGroups        int     `json:"in_groups"`
 	InGroupsYearAgo int     `json:"in_groups_year_ago"`
@@ -204,44 +204,30 @@ type Slot struct {
 // sourcesShown is how many sources are named; the rest are Other.
 const sourcesShown = 8
 
-// view is the snapshot narrowed to a branch.
+// view is the snapshot narrowed to a place, or to what has no branch.
 type view struct {
 	*snapshot
-	office int32
+	pl    *places.Places
+	place places.Filter
+	none  bool // only the students and groups with no branch
 }
 
-// noOffice narrows a view to the students and groups with no branch.
-const noOffice int32 = -1
-
-func (v view) student(p *student) bool {
-	switch v.office {
-	case 0:
-		return true
-	case noOffice:
-		return p.branch == 0
+// in says whether a figure of an office belongs in the view.
+func (v view) in(office int32) bool {
+	if v.none {
+		return office == 0
 	}
-	return p.branch == v.office
+	return v.pl.Match(v.place, office)
 }
 
-func (v view) lead(l lead) bool {
-	switch v.office {
-	case 0:
-		return true
-	case noOffice:
-		return l.office == 0
-	}
-	return l.office == v.office
-}
+// whole: the whole school, nothing narrowed.
+func (v view) whole() bool { return !v.none && v.place.All() }
 
-func (v view) unit(u *unit) bool {
-	switch v.office {
-	case 0:
-		return true
-	case noOffice:
-		return u.office == 0
-	}
-	return u.office == v.office
-}
+func (v view) student(p *student) bool { return v.in(p.branch) }
+
+func (v view) lead(l lead) bool { return v.in(l.office) }
+
+func (v view) unit(u *unit) bool { return v.in(u.office) }
 
 // yearCards is how many students' cards make a year worth showing: a
 // school's first cards are often a handful made before it moved in.
@@ -281,28 +267,24 @@ func (s *snapshot) bounds(year int) (from, to, bfrom, bto day) {
 	return from, to, from.yearStart(-1), to.yearAgo()
 }
 
-func (s *snapshot) stats(year int, office int32) Stats {
-	v := view{snapshot: s, office: office}
+func (s *snapshot) stats(year int, pl *places.Places, place places.Filter) Stats {
+	v := view{snapshot: s, pl: pl, place: place}
 	from, to, bfrom, bto := s.bounds(year)
 	out := Stats{
-		AsOf: s.at, Today: s.today.String(), Year: year, Years: s.years(), Office: office,
+		AsOf: s.at, Today: s.today.String(), Year: year, Years: s.years(), Place: place, Places: pl.Options(s.offices),
 		HourMinutes: AcademicMinutes,
 		Now:         v.now(),
 		Period:      v.period(from, to),
 		Before:      v.period(bfrom, bto),
 		Months:      v.months(year),
 		Cohorts:     v.cohorts(bfrom, to),
-		Branches:    s.branches(from, to, bfrom, bto),
+		Branches:    v.branches(from, to, bfrom, bto),
 		Teachers:    v.teacherRows(from, to, bfrom, bto),
 		Sources:     v.sources(from, to, bfrom, bto),
 		Timetable:   v.timetable(),
 	}
 	out.LeadStatuses = v.leadCounts(from, to, bfrom, bto)
 	out.Courses, out.LearningTypes = v.courses()
-	for id, n := range s.offices {
-		out.Offices = append(out.Offices, Office{ID: id, Name: n})
-	}
-	sort.Slice(out.Offices, func(i, j int) bool { return out.Offices[i].Name < out.Offices[j].Name })
 	return out
 }
 
@@ -395,7 +377,7 @@ func (v view) now() Now {
 		students += len(studentsOf(m, units))
 	}
 	out.PerTeacher = ratio(students, len(m.teachers))
-	if v.office == 0 {
+	if v.whole() {
 		for _, tt := range v.teachers {
 			if !tt.fired {
 				out.Staff++
@@ -505,7 +487,7 @@ func (v view) period(from, to day) Period {
 		}
 	}
 	out.LeftMonths, out.FinishedMonth = median(leftFor), median(finishedFor)
-	if v.office == 0 {
+	if v.whole() {
 		for _, t := range v.teachers {
 			if t.created >= from && t.created <= to {
 				out.NewTeachers++
@@ -689,7 +671,10 @@ func idxDay(month string) day {
 	return dayOf(t)
 }
 
-func (s *snapshot) branches(from, to, bfrom, bto day) []Branch {
+// branches are the place's branches (the whole school's: with the Online
+// department's office, and what has no branch), each on its own.
+func (v view) branches(from, to, bfrom, bto day) []Branch {
+	s := v.snapshot
 	ids := map[int32]bool{}
 	for id := range s.offices {
 		ids[id] = true
@@ -697,13 +682,17 @@ func (s *snapshot) branches(from, to, bfrom, bto day) []Branch {
 	for _, p := range s.students {
 		ids[p.branch] = true
 	}
+	regions := map[int32]string{}
+	for _, r := range v.pl.Options(nil).Regions {
+		regions[r.ID] = r.Name
+	}
 	var out []Branch
 	for id := range ids {
-		v := view{snapshot: s, office: id}
-		if id == 0 {
-			v.office = noOffice
+		if (id == 0 && !v.place.All()) || (id != 0 && !v.pl.Match(v.place, id)) {
+			continue // not in the place, or left out
 		}
-		b := Branch{ID: id, Name: s.offices[id]}
+		v := view{snapshot: s, pl: v.pl, place: places.Filter{Office: id}, none: id == 0}
+		b := Branch{ID: id, Name: s.offices[id], Department: v.pl.Dept(id), Region: regions[v.pl.Region(id)]}
 		now := v.now()
 		b.Studying, b.InGroups, b.Groups, b.Teachers = now.Studying, now.InGroups, now.Groups, now.Teachers
 		b.WeekHours, b.MonthHours, b.InGroupsYearAgo = now.WeekHours, now.MonthHours, now.YearAgo.InGroups
@@ -792,7 +781,7 @@ func (v view) teacherRows(from, to, bfrom, bto day) []TeacherRow {
 			}
 		}
 		for o := range where[id] {
-			if n := v.offices[o]; n != "" {
+			if n := v.offices[o]; n != "" && !v.pl.Excluded(o) {
 				r.Branches = append(r.Branches, n)
 			}
 		}

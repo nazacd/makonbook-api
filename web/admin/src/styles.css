@@ -535,7 +535,7 @@ code { font: 12px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
 .sat-filters.on-dark .seg { background: rgba(255, 255, 255, 0.08); border-color: rgba(255, 255, 255, 0.14); }
 .sat-filters.on-dark .seg button { color: rgba(243, 240, 250, 0.75); }
 .sat-filters.on-dark .seg button:hover:not(:disabled) { color: #fff; }
-.sat-filters.on-dark .seg button.on { background: #fff; color: #1a0b3d; }
+.sat-filters.on-dark .seg button.on, .sat-filters.on-dark .seg button.on:hover:not(:disabled) { background: #fff; color: #1a0b3d; }
 .sat-filters.on-dark .input, .sat-filters.on-dark .select { background-color: rgba(255, 255, 255, 0.08); border-color: rgba(255, 255, 255, 0.18); color: #fff; color-scheme: dark; }
 .sat-filters.on-dark .select option { color: #10131a; background: #fff; }
 .sat-days { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; }
@@ -669,7 +669,23 @@ code { font: 12px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
 
 .sat-row.with-change { grid-template-columns: minmax(90px, 0.9fr) minmax(0, 2fr) 72px; }
 .sat-row.with-change > :last-child { justify-self: end; }
-@media (max-width: 560px) { .sat-row.with-change { grid-template-columns: minmax(0, 1fr) auto; } .sat-row.with-change .sat-bar { grid-column: 1 / -1; grid-row: 2; } }
+@media (max-width: 560px) { .sat-row.with-change { grid-template-columns: minmax(0, 1fr) auto; } .sat-row.with-change .sat-bar, .sat-row.with-change .sat-place-bar { grid-column: 1 / -1; grid-row: 2; } }
+/* A place's bar: its length the points, its colours the top scores by subject. */
+.sat-place-bar { display: block; min-width: 0; }
+.sat-place-bar .sat-bar-value { white-space: nowrap; }
+.sat-row-where { display: block; font-size: 12px; font-weight: 500; color: var(--text-3); }
+
+/* The rating's boards (overall, Math, Reading and Writing) on the stage. */
+.sat-boards { justify-content: center; }
+.sat-stage-none { margin: 8px 0 12px; text-align: center; color: rgba(243, 240, 250, 0.72); }
+
+/* How the rating works: each subject's points table as a row of steps. */
+.sat-rule h3 { display: flex; align-items: center; gap: 8px; margin: 0 0 8px; font-size: 14px; }
+.sat-rule h3 i { width: 10px; height: 10px; border-radius: 3px; }
+.sat-rule-steps { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(58px, 1fr)); gap: 6px; }
+.sat-rule-steps li { display: grid; justify-items: center; gap: 2px; padding: 6px 4px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface-2); }
+.sat-rule-steps b { font-size: 14px; }
+.sat-rule-steps span { font-size: 12px; color: var(--text-2); font-weight: 600; }
 
 /* The best results: the school's honour board. Gold lettering on a dark
    board with a double gold frame, dark in both themes like the header and
@@ -834,6 +850,14 @@ code { font: 12px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
 .sat-credit:first-of-type { padding-top: 0; border-top: 0; }
 .sat-credit-row { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; flex-wrap: wrap; }
 .sat-credits { display: grid; gap: 2px; }
+.sat-credit-edit { display: grid; gap: 12px; padding: 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface-2); }
+.sat-credit-edit .select { max-width: 320px; }
+/* The points table in Results settings: a score and its points a row. */
+.sat-points { display: grid; gap: 6px; margin: 0; padding: 0; border: 0; min-width: 0; }
+.sat-points-head, .sat-points-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 34px; gap: 8px; align-items: center; }
+.sat-points-head { font-weight: 600; }
+.sat-points-add { justify-self: start; }
+.sat-points .icon-btn:disabled { opacity: 0.4; cursor: default; }
 .sat-posts { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
 .sat-posts li { display: grid; gap: 4px; padding-top: 10px; border-top: 1px solid var(--line); }
 .sat-posts li:first-child { padding-top: 0; border-top: 0; }
@@ -1425,3 +1449,18 @@ td.gr-part { background: color-mix(in srgb, var(--surface-2) 55%, transparent); 
 .seg-scroll { max-width: 100%; overflow-x: auto; scrollbar-width: none; }
 .narrow-only { display: none; }
 @media (max-width: 700px) { .wide-only { display: none; } .narrow-only { display: inline; } }
+
+/* ---- Branches (spec 38.5): each office's department and region ---- */
+.br-offices, .br-regions { list-style: none; margin: 0; padding: 0; display: grid; }
+.br-office { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr) minmax(0, 1fr); gap: 12px; align-items: center; padding: 10px 4px; border-top: 1px solid var(--line); }
+.br-office:first-child, .br-region:first-child { border-top: 0; }
+.br-office.unplaced { background: var(--surface-2); border-radius: 10px; padding-inline: 10px; }
+.br-office-name { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; min-width: 0; }
+.br-office-name small { flex-basis: 100%; }
+.br-office .select { width: 100%; }
+.br-none { display: block; padding: 0 2px; }
+.br-region { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px 12px; padding: 10px 4px; border-top: 1px solid var(--line); }
+@media (max-width: 640px) {
+  .br-office { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  .br-office-name { grid-column: 1 / -1; }
+}

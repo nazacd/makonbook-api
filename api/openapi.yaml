@@ -8842,17 +8842,23 @@ paths:
     get:
       summary: The teachers' SAT results, for the statistics page
       description: |
-        Spec 37.7. Each student's best score per subject in the period, counted
-        for its teacher when it reaches the threshold (Math 770 and Reading and
-        Writing 700 by default). A branch admin sees the teachers credited in
-        their branches.
+        Spec 37.7. Each student's best score per subject in the period, earning
+        the points of the points table (`points_table`) for its teacher and its
+        place; teachers are ranked by their points, with Math's and Reading and
+        Writing's apart for the two sub-ratings. Subjects counted for the Online
+        department or a branch with no teacher count in the totals and the
+        places, never in the teachers. `dept`, `region` and `office` narrow the
+        figures to a place (spec 38.5); offices left out count nowhere. A
+        branch admin sees the teachers credited in their branches.
       operationId: adminSatStats
       tags: [admin]
       security: [{ adminCookie: [] }]
       parameters:
         - $ref: "#/components/parameters/SatFrom"
         - $ref: "#/components/parameters/SatTo"
-        - $ref: "#/components/parameters/SatOffice"
+        - $ref: "#/components/parameters/PlaceDept"
+        - $ref: "#/components/parameters/PlaceRegion"
+        - $ref: "#/components/parameters/PlaceOffice"
       responses:
         "200":
           description: The statistics
@@ -8870,7 +8876,9 @@ paths:
         - { name: id, in: path, required: true, schema: { type: integer, format: int32 }, description: HolliHop's teacher id }
         - $ref: "#/components/parameters/SatFrom"
         - $ref: "#/components/parameters/SatTo"
-        - $ref: "#/components/parameters/SatOffice"
+        - $ref: "#/components/parameters/PlaceDept"
+        - $ref: "#/components/parameters/PlaceRegion"
+        - $ref: "#/components/parameters/PlaceOffice"
       responses:
         "200":
           description: The teacher
@@ -9064,8 +9072,11 @@ paths:
         "503": { $ref: "#/components/responses/Error" }
   /v1/admin/sat/results/{id}/credits/{subject}:
     put:
-      summary: Credit a subject to a teacher by hand
-      description: Spec 37.8. null takes the credit away. A credit set by hand stays when the result is matched again.
+      summary: Credit a subject to a teacher or a place by hand
+      description: >-
+        Spec 37.8. A teacher alone is credited in their group's branch; a place (`office_id`: the Online department's
+        office or a branch, never one left out) with no teacher counts there with no teacher; both together credit the
+        teacher in that place; neither takes the credit away. A credit set by hand stays when the result is matched again.
       operationId: adminSatSetCredit
       tags: [admin]
       security: [{ adminCookie: [] }]
@@ -9079,9 +9090,9 @@ paths:
           application/json:
             schema:
               type: object
-              required: [teacher_id]
               properties:
                 teacher_id: { type: [integer, "null"], format: int32 }
+                office_id: { type: [integer, "null"], format: int32, description: "The place: an office id from the result's `places`" }
       responses:
         "200":
           description: The result
@@ -9147,7 +9158,7 @@ paths:
     get:
       summary: The results' settings
       description: >-
-        The thresholds, the teachers merged into others, and the Telegram accounts results come from with their teachers.
+        The points table, the teachers merged into others, and the Telegram accounts results come from with their teachers.
         This and the other calls that name HolliHop's students or teachers answer 503 hollihop_loading (with Retry-After)
         while HolliHop is still being read, a minute or two after the API starts: ask again.
       operationId: adminSatSettings
@@ -9159,18 +9170,21 @@ paths:
           content: { application/json: { schema: { $ref: "#/components/schemas/SatSettings" } } }
         "401": { $ref: "#/components/responses/Error" }
         "503": { $ref: "#/components/responses/Error" }
-  /v1/admin/sat/settings/thresholds:
+  /v1/admin/sat/settings/points:
     put:
-      summary: Set the thresholds (the results_settings right)
-      description: The scores a subject needs to count for its teacher, 200 to 800 in tens. The statistics follow at once.
-      operationId: adminSatSaveThresholds
+      summary: Set the points table (the results_settings right)
+      description: >-
+        Spec 37.7. The points each score earns, per subject: a score earns the points of the highest row at or below
+        it, and none below the first row, which is also the subject's threshold. Scores 200 to 800 in tens, each once;
+        points above 0 with at most two decimals; one to 61 rows a subject. The statistics follow at once.
+      operationId: adminSatSavePoints
       tags: [admin]
       security: [{ adminCookie: [] }]
       parameters:
         - $ref: "#/components/parameters/AdminCSRF"
       requestBody:
         required: true
-        content: { application/json: { schema: { $ref: "#/components/schemas/SatThresholds" } } }
+        content: { application/json: { schema: { $ref: "#/components/schemas/SatPointsTable" } } }
       responses:
         "200":
           description: The settings
@@ -9304,7 +9318,9 @@ paths:
       security: [{ adminCookie: [] }]
       parameters:
         - { name: year, in: query, schema: { type: integer }, description: "The year (one of `years`); this one by default" }
-        - { name: office, in: query, schema: { type: integer, format: int32 }, description: One branch (HolliHop's office id) }
+        - $ref: "#/components/parameters/PlaceDept"
+        - $ref: "#/components/parameters/PlaceRegion"
+        - $ref: "#/components/parameters/PlaceOffice"
       responses:
         "200":
           description: The statistics
@@ -9314,6 +9330,117 @@ paths:
         "403": { $ref: "#/components/responses/Error" }
         "422": { $ref: "#/components/responses/Error" }
         "503": { $ref: "#/components/responses/Error" }
+  /v1/admin/places:
+    get:
+      summary: The departments, regions and branches (the school right)
+      description: >-
+        Spec 38.5. Every office the school knows (HolliHop's now and before, and those SAT results were credited in),
+        each with its department (online, offline, or excluded: left out of every figure) and an offline branch's
+        region; offices nobody placed yet count as offline with no region (`placed` false) and come first.
+      operationId: adminPlaces
+      tags: [admin]
+      security: [{ adminCookie: [] }]
+      responses:
+        "200":
+          description: The places
+          content: { application/json: { schema: { $ref: "#/components/schemas/PlacesListing" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+  /v1/admin/places/offices/{id}:
+    put:
+      summary: Place an office
+      description: Spec 38.5. A region only for an offline branch. Both statistics pages follow at once.
+      operationId: adminPlaceOffice
+      tags: [admin]
+      security: [{ adminCookie: [] }]
+      parameters:
+        - $ref: "#/components/parameters/AdminCSRF"
+        - { name: id, in: path, required: true, schema: { type: integer, format: int32 }, description: HolliHop's office id }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [department]
+              properties:
+                department: { type: string, enum: [online, offline, excluded] }
+                region_id: { type: [integer, "null"], format: int32 }
+      responses:
+        "200":
+          description: The places
+          content: { application/json: { schema: { $ref: "#/components/schemas/PlacesListing" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /v1/admin/places/regions:
+    post:
+      summary: Add a region
+      operationId: adminAddRegion
+      tags: [admin]
+      security: [{ adminCookie: [] }]
+      parameters:
+        - $ref: "#/components/parameters/AdminCSRF"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: { type: string }
+      responses:
+        "200":
+          description: The places
+          content: { application/json: { schema: { $ref: "#/components/schemas/PlacesListing" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /v1/admin/places/regions/{id}:
+    put:
+      summary: Rename a region
+      operationId: adminRenameRegion
+      tags: [admin]
+      security: [{ adminCookie: [] }]
+      parameters:
+        - $ref: "#/components/parameters/AdminCSRF"
+        - { name: id, in: path, required: true, schema: { type: integer, format: int32 } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: { type: string }
+      responses:
+        "200":
+          description: The places
+          content: { application/json: { schema: { $ref: "#/components/schemas/PlacesListing" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+    delete:
+      summary: Remove a region
+      description: Only a region with no branches (422 invalid_places otherwise).
+      operationId: adminDeleteRegion
+      tags: [admin]
+      security: [{ adminCookie: [] }]
+      parameters:
+        - $ref: "#/components/parameters/AdminCSRF"
+        - { name: id, in: path, required: true, schema: { type: integer, format: int32 } }
+      responses:
+        "200":
+          description: The places
+          content: { application/json: { schema: { $ref: "#/components/schemas/PlacesListing" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
 components:
   securitySchemes:
     bearer:
@@ -14607,15 +14734,89 @@ components:
 
     SatThresholds:
       type: object
+      description: The first score of each subject's points table, the lowest that counts
       required: [math, english]
       properties:
         math: { type: integer, description: Math needs this to count (770 by default) }
         english: { type: integer, description: Reading and Writing needs this (700 by default) }
+    SatPointRow:
+      type: object
+      required: [score, points]
+      properties:
+        score: { type: integer, description: "200 to 800, in tens" }
+        points: { type: number, description: What a score from here up to the next row earns }
+    SatPointsTable:
+      type: object
+      description: >-
+        The points each score earns (spec 37.7), lowest score first. By default Reading and Writing 700 earns 1 and
+        each 10 more half a point, to 6 at 800; Math 770 earns 1, 780 1.5, 790 2 and 800 2.5.
+      required: [english, math]
+      properties:
+        english: { type: array, items: { $ref: "#/components/schemas/SatPointRow" } }
+        math: { type: array, items: { $ref: "#/components/schemas/SatPointRow" } }
+    PlaceFilter:
+      type: object
+      description: The place the figures are for (spec 38.5); all zero and empty for every department
+      required: [dept, region, office]
+      properties:
+        dept: { type: string, enum: ["", online, offline] }
+        region: { type: integer, format: int32 }
+        office: { type: integer, format: int32 }
+    PlaceBranch:
+      type: object
+      required: [id, name]
+      properties:
+        id: { type: integer, format: int32 }
+        name: { type: string }
+    PlaceOptions:
+      type: object
+      description: What the place filter offers
+      required: [online, regions, unplaced]
+      properties:
+        online: { type: array, items: { $ref: "#/components/schemas/PlaceBranch" }, description: The Online department's offices (usually one) }
+        regions:
+          type: array
+          items:
+            type: object
+            required: [id, name, branches]
+            properties:
+              id: { type: integer, format: int32 }
+              name: { type: string }
+              branches: { type: array, items: { $ref: "#/components/schemas/PlaceBranch" } }
+        unplaced: { type: array, items: { $ref: "#/components/schemas/PlaceBranch" }, description: Offline offices with no region yet }
+    PlacesListing:
+      type: object
+      required: [regions, offices]
+      properties:
+        regions:
+          type: array
+          items:
+            type: object
+            required: [id, name, branches]
+            properties:
+              id: { type: integer, format: int32 }
+              name: { type: string }
+              branches: { type: integer, description: Offices placed in it }
+        offices:
+          type: array
+          description: Unplaced first, then by name
+          items:
+            type: object
+            required: [id, name, department, region_id, placed, set_by]
+            properties:
+              id: { type: integer, format: int32, description: HolliHop's office id }
+              name: { type: string }
+              department: { type: string, enum: [online, offline, excluded] }
+              region_id: { type: [integer, "null"], format: int32 }
+              placed: { type: boolean, description: A person (or the migration) placed it }
+              set_by: { type: string }
     SatOverview:
       type: object
-      required: [thresholds, totals, teachers, sittings, branches, scores, top, offices, review, statuses, bands, compare, years]
+      required: [thresholds, points_table, totals, teachers, sittings, branches, scores, top, place, places, review, statuses,
+        bands, compare, years]
       properties:
         thresholds: { $ref: "#/components/schemas/SatThresholds" }
+        points_table: { $ref: "#/components/schemas/SatPointsTable" }
         totals: { $ref: "#/components/schemas/SatTotals" }
         teachers: { type: array, items: { $ref: "#/components/schemas/SatTeacherRow" } }
         sittings: { type: array, items: { $ref: "#/components/schemas/SatSitting" } }
@@ -14623,13 +14824,18 @@ components:
           type: array
           items:
             type: object
-            required: [id, name, math, english, before]
+            required: [id, name, department, region, math, english, points, no_teacher, before, before_points]
             properties:
               id: { type: integer, format: int32 }
               name: { type: string }
+              department: { type: string, enum: [online, offline] }
+              region: { type: string, description: "An offline branch's region; empty when it has none yet" }
               math: { type: integer }
               english: { type: integer }
+              points: { type: number }
+              no_teacher: { type: integer, description: Subjects counted here with no teacher }
               before: { type: [integer, "null"], description: Math and English counted in the comparison period (null without one) }
+              before_points: { type: [number, "null"], description: The points in the comparison period }
         scores: { $ref: "#/components/schemas/SatScores" }
         top:
           type: array
@@ -14650,21 +14856,16 @@ components:
                 description: Each subject counted (Reading and Writing first) and its teacher, with their picture
                 items:
                   type: object
-                  required: [subject, id, name, photo_url]
+                  required: [subject, id, name, photo_url, office, points]
                   properties:
                     subject: { type: string, enum: [english, math] }
-                    id: { type: integer, format: int32 }
-                    name: { type: string }
+                    id: { type: integer, format: int32, description: 0 for a subject counted with no teacher }
+                    name: { type: string, description: Empty with no teacher }
+                    office: { type: string, description: Where it was credited }
+                    points: { type: number }
                     photo_url: { type: [string, "null"], description: "The office's portrait, else the teacher's own photo, on the admin panel's origin" }
-        offices:
-          type: array
-          description: The branches results came from, for the filter
-          items:
-            type: object
-            required: [id, name]
-            properties:
-              id: { type: integer, format: int32 }
-              name: { type: string }
+        place: { $ref: "#/components/schemas/PlaceFilter" }
+        places: { $ref: "#/components/schemas/PlaceOptions" }
         review: { type: integer, description: Results waiting for a person }
         statuses: { type: object, additionalProperties: { type: integer } }
         bands: { $ref: "#/components/schemas/SatBands" }
@@ -14683,27 +14884,30 @@ components:
                 bands: { $ref: "#/components/schemas/SatBands" }
         years:
           type: array
-          description: Each calendar year's figures, oldest first (the branch chosen, any dates)
+          description: Each calendar year's figures, oldest first (the place chosen, any dates)
           items:
             type: object
-            required: [year, students, math, english, perfect, top, average]
+            required: [year, students, math, english, points, perfect, top, average]
             properties:
               year: { type: integer }
               students: { type: integer, description: Students with a result of ours }
-              math: { type: integer, description: Math counted (at or above the threshold) }
+              math: { type: integer, description: Math counted (earning points) }
               english: { type: integer }
+              points: { type: number }
               perfect: { type: integer }
               top: { type: integer, description: Students whose best total is 1500 or more }
               average: { type: integer, description: The average of the students' best totals }
     SatTotals:
       type: object
-      required: [results, students, math, english, teachers, perfect]
+      required: [results, students, math, english, points, teachers, no_teacher, perfect]
       properties:
         results: { type: integer, description: Sittings with a subject counted }
         students: { type: integer, description: Students with a subject counted }
         math: { type: integer }
         english: { type: integer }
+        points: { type: number }
         teachers: { type: integer }
+        no_teacher: { type: integer, description: Subjects counted for a place with no teacher }
         perfect: { type: integer, description: 800s in either subject }
     SatBands:
       type: object
@@ -14742,13 +14946,17 @@ components:
         teachers: { type: array, items: { $ref: "#/components/schemas/SatPortrait" } }
     SatTeacherRow:
       type: object
-      required: [id, name, photo_url, employed, math, english, total, best, average, perfect, offices, last, trend, before]
+      required: [id, name, photo_url, employed, points, math_points, english_points, math, english, total, best, average,
+        perfect, offices, last, trend, before, before_points]
       properties:
         id: { type: integer, format: int32 }
         name: { type: string }
         photo_url: { type: [string, "null"], description: "The office's portrait (spec 37.10), else the teacher's own photo" }
         employed: { type: boolean, description: In the school's teachers now }
-        math: { type: integer }
+        points: { type: number, description: What ranks the teachers }
+        math_points: { type: number }
+        english_points: { type: number }
+        math: { type: integer, description: Top scores (scores earning points) }
         english: { type: integer }
         total: { type: integer }
         best: { type: integer }
@@ -14758,6 +14966,16 @@ components:
         last: { type: string, description: The latest sitting counted (a date) }
         trend: { type: array, items: { type: integer }, description: Counted per sitting, in the order of sittings }
         before: { type: [integer, "null"], description: Total in the comparison period (the statistics page when it compares; else null) }
+        before_points:
+          description: The points in the comparison period, as before
+          oneOf:
+            - type: "null"
+            - type: object
+              required: [points, math, english]
+              properties:
+                points: { type: number }
+                math: { type: number }
+                english: { type: number }
     SatSitting:
       type: object
       required: [date, math, english]
@@ -14773,15 +14991,17 @@ components:
         english: { type: array, items: { $ref: "#/components/schemas/SatBucket" } }
     SatBucket:
       type: object
-      required: [score, count]
+      required: [score, count, points]
       properties:
         score: { type: integer }
         count: { type: integer }
+        points: { type: number, description: What the score earns }
     SatTeacherDetail:
       type: object
-      required: [thresholds, teacher, sittings, scores, results, groups]
+      required: [thresholds, points_table, teacher, sittings, scores, results, groups]
       properties:
         thresholds: { $ref: "#/components/schemas/SatThresholds" }
+        points_table: { $ref: "#/components/schemas/SatPointsTable" }
         teacher: { $ref: "#/components/schemas/SatTeacherRow" }
         sittings: { type: array, items: { $ref: "#/components/schemas/SatSitting" } }
         scores: { $ref: "#/components/schemas/SatScores" }
@@ -14789,12 +15009,13 @@ components:
           type: array
           items:
             type: object
-            required: [result_id, student, subject, score, total, date, group, office, kind]
+            required: [result_id, student, subject, score, points, total, date, group, office, kind]
             properties:
               result_id: { type: integer, format: int64 }
               student: { type: string }
               subject: { type: string, enum: [math, english] }
               score: { type: integer }
+              points: { type: number }
               total: { type: integer }
               date: { type: string, format: date }
               group: { type: string }
@@ -14819,14 +15040,16 @@ components:
         subject: { type: string, description: Their usual subject, math or english; empty when unclear }
     SatCredit:
       type: object
-      required: [subject, score, reaches, teacher_id, teacher_name, group_name, office_name, manual]
+      required: [subject, score, points, reaches, teacher_id, teacher_name, group_name, office_id, office_name, manual]
       properties:
         subject: { type: string, enum: [math, english] }
         score: { type: integer }
-        reaches: { type: boolean, description: At or above the threshold }
-        teacher_id: { type: [integer, "null"], format: int32, description: null when HolliHop names none (or there is no group) }
+        points: { type: number, description: What the score earns }
+        reaches: { type: boolean, description: Earns points }
+        teacher_id: { type: [integer, "null"], format: int32, description: "null when HolliHop names none, or the subject counts for a place with no teacher" }
         teacher_name: { type: string }
         group_name: { type: string }
+        office_id: { type: [integer, "null"], format: int32, description: The place it counts for }
         office_name: { type: string }
         manual: { type: boolean, description: Set by a person }
     SatResult:
@@ -14849,7 +15072,10 @@ components:
         match:
           type: string
           enum: [matched, unclear, later, unknown, person, sender, online]
-          description: online is a student HolliHop doesn't have in a group before the test (no such name, nobody alike enough, or only one who joined after it), counted for the teacher of the account that sent it (spec 37.4).
+          description: >-
+            online is a student HolliHop doesn't have in a group before the test (no such name, nobody alike enough,
+            or only one who joined after it), counted for the Online department: the teacher's subject for the first
+            account that sent it with a teacher, everything else with no teacher (spec 37.4).
         match_why: { type: string }
         credits: { type: array, items: { $ref: "#/components/schemas/SatCredit" } }
         reviewed_by: { type: string }
@@ -14885,8 +15111,9 @@ components:
       allOf:
         - $ref: "#/components/schemas/SatResult"
         - type: object
-          required: [locator, source, problems, match_score, candidates, posts, reviewed_at]
+          required: [locator, source, problems, match_score, candidates, posts, reviewed_at, places]
           properties:
+            places: { $ref: "#/components/schemas/PlaceOptions" }
             locator: { type: string }
             source: { type: string, enum: [telegram, import] }
             problems: { type: array, items: { type: string } }
@@ -14917,10 +15144,11 @@ components:
 
     SatSettings:
       type: object
-      required: [thresholds, updated_by, merges, senders, bot]
+      required: [thresholds, points_table, updated_by, merges, senders, bot]
       properties:
         bot: { $ref: "#/components/schemas/SatBot" }
         thresholds: { $ref: "#/components/schemas/SatThresholds" }
+        points_table: { $ref: "#/components/schemas/SatPointsTable" }
         updated_by: { type: string }
         merges:
           type: array
@@ -14981,18 +15209,18 @@ components:
     SchoolStats:
       type: object
       description: >-
-        Spec 38. Hours are academic hours (`hour_minutes`). With `office`, every figure is that branch's but
-        `branches`, which has them all. `period` is the year so far (the whole of an earlier year) and `before` the same
-        days of the year before.
-      required: [as_of, today, year, years, office, offices, hour_minutes, now, period, before, months, cohorts, branches,
+        Spec 38. Hours are academic hours (`hour_minutes`). Every figure is the place's (`place`, spec 38.5): a
+        department, a region or a branch, and `branches` lists the branches inside it. Offices left out count nowhere.
+        `period` is the year so far (the whole of an earlier year) and `before` the same days of the year before.
+      required: [as_of, today, year, years, place, places, hour_minutes, now, period, before, months, cohorts, branches,
         teachers, courses, learning_types, sources, timetable, lead_statuses]
       properties:
         as_of: { type: string, format: date-time, description: When HolliHop was read }
         today: { type: string, format: date }
         year: { type: integer }
         years: { type: array, items: { type: integer }, description: The years HolliHop has students for, this one last }
-        office: { type: integer, format: int32, description: The branch shown; 0 for the whole school }
-        offices: { type: array, items: { $ref: "#/components/schemas/SchoolOffice" } }
+        place: { $ref: "#/components/schemas/PlaceFilter" }
+        places: { $ref: "#/components/schemas/PlaceOptions" }
         hour_minutes: { type: integer, description: Minutes in an academic hour (90) }
         now: { $ref: "#/components/schemas/SchoolNow" }
         period: { $ref: "#/components/schemas/SchoolPeriod" }
@@ -15068,12 +15296,6 @@ components:
                   lesson), unsuccessful (didn't come), pending (put off); empty for a status the CRM no longer lists
               leads: { type: integer }
               before: { type: integer }
-    SchoolOffice:
-      type: object
-      required: [id, name]
-      properties:
-        id: { type: integer, format: int32 }
-        name: { type: string }
     SchoolNow:
       type: object
       description: The school today, and the same figures on this day a year ago
@@ -15150,11 +15372,13 @@ components:
         in_groups: { type: integer, description: "On the month's last day, or today" }
     SchoolBranch:
       type: object
-      required: [id, name, studying, in_groups, in_groups_year_ago, groups, teachers, week_hours, month_hours, new,
-        new_before, stayed, trial_left, came, no_show, left, left_before, hours, hours_before]
+      required: [id, name, department, region, studying, in_groups, in_groups_year_ago, groups, teachers, week_hours,
+        month_hours, new, new_before, stayed, trial_left, came, no_show, left, left_before, hours, hours_before]
       properties:
         id: { type: integer, format: int32, description: 0 for students whose branch HolliHop doesn't say }
         name: { type: string }
+        department: { type: string, enum: ["", online, offline], description: Empty for row 0 }
+        region: { type: string, description: "An offline branch's region; empty when it has none yet" }
         studying: { type: integer }
         in_groups: { type: integer }
         in_groups_year_ago: { type: integer }
@@ -15217,7 +15441,9 @@ components:
 
     SatFrom: { name: from, in: query, schema: { type: string, format: date }, description: Sittings on or after this day }
     SatTo: { name: to, in: query, schema: { type: string, format: date }, description: Sittings on or before this day }
-    SatOffice: { name: office, in: query, schema: { type: integer, format: int32 }, description: One branch (HolliHop's office id) }
+    PlaceDept: { name: dept, in: query, schema: { type: string, enum: [all, online, offline] }, description: "A department (spec 38.5); all or none for every one" }
+    PlaceRegion: { name: region, in: query, schema: { type: integer, format: int32 }, description: An offline region }
+    PlaceOffice: { name: office, in: query, schema: { type: integer, format: int32 }, description: "One branch (HolliHop's office id), or the Online department's office" }
     SatResultID: { name: id, in: path, required: true, schema: { type: integer, format: int64 } }
   responses:
     PracticeQuestion:
