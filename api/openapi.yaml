@@ -11054,7 +11054,7 @@ components:
         month: { type: integer }
         title: { type: string }
         summary: { type: string }
-        stop: { $ref: "#/components/schemas/FoundationStop" }
+        stop: { $ref: "#/components/schemas/FoundationMapStop" }
         lessons: { type: array, items: { $ref: "#/components/schemas/FoundationLessonEntry" } }
         checkpoint: { $ref: "#/components/schemas/FoundationCheck" }
     FoundationStop:
@@ -11064,6 +11064,19 @@ components:
         university: { type: string }
         city: { type: string }
         country: { type: string }
+    FoundationMapStop:
+      description: A unit's stop on the map, with its university's logo (spec 41.3)
+      allOf:
+        - { $ref: "#/components/schemas/FoundationStop" }
+        - type: object
+          required: [logo_url]
+          properties:
+            logo_url:
+              type: [string, "null"]
+              description: |
+                The university's logo, relative to the API: the stop logos' (`/v1/logos/{slug}?v=…`, spec 22.7) by
+                the university's slug (an older course's name for it too), else the universities' logo
+                (`/v1/universities/{id}/logo?v=…`, spec 24) by id, name or short name; null if neither has one
     FoundationLessonEntry:
       type: object
       required: [id, number, title, minutes, state, lock, progress]

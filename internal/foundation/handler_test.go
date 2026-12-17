@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -25,8 +26,16 @@ func TestFoundation(t *testing.T) {
 	now := time.Now().In(tashkent)
 	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
 
-	svc := NewService(pool)
+	// Stop logos: the stop logos' index first, then the universities'.
+	static := func(m map[string]string) LogoSource {
+		return func(context.Context) (map[string]string, error) { return m, nil }
+	}
+	svc := NewService(pool).WithLogos(static(map[string]string{"example-university": "/v1/logos/example-university?v=1"}),
+		static(map[string]string{"example-university": "/elsewhere", "harbour-institute": "/v1/universities/harbour-institute/logo?v=2"}))
 	final := ImportOptions{MinStatus: "final"}
+	if us, err := svc.Universities(ctx); err != nil || us != nil {
+		t.Fatalf("no course, no universities: %v %v", us, err)
+	}
 
 	// Nothing imported yet.
 	if _, err := svc.Map(ctx, Who{Kind: people.KindStudent, ID: 1}); !errors.Is(err, ErrNoCourse) {
@@ -165,6 +174,14 @@ func TestFoundation(t *testing.T) {
 	if course["id"] != CourseID || first[0].(map[string]any)["title"] != "Lesson one, rewritten" ||
 		first[0].(map[string]any)["state"] != StateOpen || units[0].(map[string]any)["checkpoint"].(map[string]any)["pass_percent"] != 80.0 {
 		t.Errorf("the map's content: %s", r.raw)
+	}
+	stop0, _ := units[0].(map[string]any)["stop"].(map[string]any)
+	stop1, _ := units[1].(map[string]any)["stop"].(map[string]any)
+	if stop0["logo_url"] != "/v1/logos/example-university?v=1" || stop0["city"] != "Example" || stop1["logo_url"] != "/v1/universities/harbour-institute/logo?v=2" {
+		t.Errorf("the stops' logos: %v %v", stop0, stop1)
+	}
+	if us, err := svc.Universities(ctx); err != nil || !slices.Equal(us, []string{"Example University", "The Harbour Institute"}) {
+		t.Errorf("the course's universities: %v %v", us, err)
 	}
 	countries, _ := r.body["countries"].([]any)
 	if countries[0].(map[string]any)["code"] != "uz" || countries[1].(map[string]any)["code"] != nil {

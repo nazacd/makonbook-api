@@ -8525,7 +8525,7 @@ export interface components {
             month: number;
             title: string;
             summary: string;
-            stop: components["schemas"]["FoundationStop"];
+            stop: components["schemas"]["FoundationMapStop"];
             lessons: components["schemas"]["FoundationLessonEntry"][];
             checkpoint: components["schemas"]["FoundationCheck"];
         };
@@ -8533,6 +8533,15 @@ export interface components {
             university: string;
             city: string;
             country: string;
+        };
+        /** @description A unit's stop on the map, with its university's logo (spec 41.3) */
+        FoundationMapStop: components["schemas"]["FoundationStop"] & {
+            /**
+             * @description The university's logo, relative to the API: the stop logos' (`/v1/logos/{slug}?v=…`, spec 22.7) by
+             *     the university's slug (an older course's name for it too), else the universities' logo
+             *     (`/v1/universities/{id}/logo?v=…`, spec 24) by id, name or short name; null if neither has one
+             */
+            logo_url: string | null;
         };
         FoundationLessonEntry: {
             id: string;

@@ -128,7 +128,7 @@ func TestLogos(t *testing.T) {
 		slices.Sort(out)
 		return out
 	}
-	r, err := svc.ImportLogos(ctx, []string{dir, filepath.Join(t.TempDir(), "none")}, []Course{c})
+	r, err := svc.ImportLogos(ctx, []string{dir, filepath.Join(t.TempDir(), "none")}, []Course{c}, nil)
 	if err != nil || !slices.Equal(r.Loaded, []string{"bogazici-university", "example-university"}) || len(r.Unchanged) != 0 ||
 		!slices.Equal(skipped(r), []string{"example-university.webp", "kaist.png", "nowhere-college.svg", "readme.txt"}) ||
 		!slices.Equal(r.Missing, []string{"Nowhere College"}) {
@@ -136,17 +136,32 @@ func TestLogos(t *testing.T) {
 	}
 
 	// Again: unchanged. A new file: replaced.
-	if r, err := svc.ImportLogos(ctx, []string{dir}, []Course{c}); err != nil || len(r.Loaded) != 0 || len(r.Unchanged) != 2 {
+	if r, err := svc.ImportLogos(ctx, []string{dir}, []Course{c}, nil); err != nil || len(r.Loaded) != 0 || len(r.Unchanged) != 2 {
 		t.Errorf("again: %+v %v", r, err)
 	}
 	newSVG := strings.Replace(svgLogo, `r="4"`, `r="3"`, 1)
 	write("example-university.svg", []byte(newSVG))
-	if r, err := svc.ImportLogos(ctx, []string{dir}, []Course{c}); err != nil || !slices.Equal(r.Loaded, []string{"example-university"}) || len(r.Unchanged) != 1 {
+	if r, err := svc.ImportLogos(ctx, []string{dir}, []Course{c}, nil); err != nil || !slices.Equal(r.Loaded, []string{"example-university"}) || len(r.Unchanged) != 1 {
 		t.Errorf("changed: %+v %v", r, err)
 	}
-	us, err := svc.Universities(ctx)
+	us, err := svc.Universities(ctx, nil)
 	if err != nil || len(us) != 3 || us[0] != (University{Name: "Example University", Slug: "example-university", HasLogo: true}) || us[2].HasLogo {
 		t.Errorf("universities: %+v %v", us, err)
+	}
+
+	// Another course's stops (the Foundation course's, spec 41.3) are wanted too.
+	write("coastline-institute.svg", []byte(svgLogo))
+	also := []string{"Example University", "Coastline Institute"}
+	if r, err := svc.ImportLogos(ctx, []string{dir}, []Course{c}, also); err != nil || !slices.Equal(r.Loaded, []string{"coastline-institute"}) ||
+		!slices.Equal(r.Missing, []string{"Nowhere College"}) {
+		t.Errorf("also: %+v %v", r, err)
+	}
+	if us, err := svc.Universities(ctx, also); err != nil || len(us) != 4 || us[3] != (University{Name: "Coastline Institute", Slug: "coastline-institute", HasLogo: true}) {
+		t.Errorf("universities with also: %+v %v", us, err)
+	}
+	urls, err := svc.LogoURLs(ctx)
+	if err != nil || len(urls) != 3 || !strings.HasPrefix(urls["coastline-institute"], "/v1/logos/coastline-institute?v=") || urls["nowhere-college"] != "" {
+		t.Errorf("logo urls: %v %v", urls, err)
 	}
 
 	// Served with its type, a long cache and a policy that runs nothing.

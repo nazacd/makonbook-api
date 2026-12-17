@@ -52,6 +52,9 @@ func fixture() *Package {
 	for u := 1; u <= 2; u++ {
 		unit := Unit{ID: fmt.Sprintf("u-%d", u), Number: u, Week: u, Month: 1, Book: "Book One", Title: fmt.Sprintf("Unit %d", u),
 			Summary: "A unit.", Stop: Stop{University: "Example University", City: "Example", Country: "Atlantis"}}
+		if u == 2 {
+			unit.Stop.University = "The Harbour Institute"
+		}
 		for k := 1; k <= 2; k++ {
 			num := (u-1)*2 + k
 			id := fmt.Sprintf("l-%d", num)

@@ -39,6 +39,7 @@ type Service struct {
 	loc    *time.Location
 	marker *marker.Client
 	xp     func(context.Context, gamification.Event) int32
+	logos  []LogoSource // the stops' logos, in order (WithLogos)
 	now    func() time.Time
 	// limiter counts each person's checks that reach the marker
 	// (MarkerCallsPerMinute), previews their previews (PreviewsPerMinute).
@@ -430,9 +431,16 @@ type UnitView struct {
 	Month      int           `json:"month"`
 	Title      string        `json:"title"`
 	Summary    string        `json:"summary"`
-	Stop       Stop          `json:"stop"`
+	Stop       StopView      `json:"stop"`
 	Lessons    []LessonEntry `json:"lessons"`
 	Checkpoint CheckView     `json:"checkpoint"`
+}
+
+// StopView is a unit's university with its logo: where the API serves it,
+// or null when it has none (spec 41.3, logos.go).
+type StopView struct {
+	Stop
+	LogoURL *string `json:"logo_url"`
 }
 
 // LessonEntry is a lesson on the map: done, open or locked (enrolled_only,
@@ -483,6 +491,10 @@ func (s *Service) Map(ctx context.Context, who Who) (*Map, error) {
 	if err != nil {
 		return nil, err
 	}
+	logos, err := s.logoIndexes(ctx)
+	if err != nil {
+		return nil, err
+	}
 	r := lc.route
 	m := &Map{
 		Course: CourseView{ID: CourseID, Subject: r.Course.Subject, Level: r.Course.Level, Title: r.Course.Title,
@@ -515,7 +527,7 @@ func (s *Service) Map(ctx context.Context, who Who) (*Map, error) {
 	}
 	for _, u := range r.Units {
 		uv := UnitView{ID: u.ID, Number: u.Number, Week: u.Week, Month: u.Month, Title: u.Title, Summary: u.Summary,
-			Stop: u.Stop, Lessons: []LessonEntry{},
+			Stop: StopView{Stop: u.Stop, LogoURL: findLogo(logos, u.Stop.University)}, Lessons: []LessonEntry{},
 			Checkpoint: CheckView{Questions: len(u.Checkpoint.Items), PassPercent: percent(u.Checkpoint.Pass),
 				TimeLimitMinutes: int(TimeLimit(len(u.Checkpoint.Items)).Minutes()), Progress: st.checkpoints[u.ID]}}
 		for _, id := range u.Lessons {

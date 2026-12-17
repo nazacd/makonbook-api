@@ -145,17 +145,29 @@ func universities(courses []*Course) []string {
 	return out
 }
 
+// withOthers adds the universities in also (the Foundation course's stops,
+// spec 41.3) that names doesn't have yet.
+func withOthers(names, also []string) []string {
+	for _, n := range also {
+		if n != "" && !slices.Contains(names, n) {
+			names = append(names, n)
+		}
+	}
+	return names
+}
+
 // ImportLogos loads the logos in dirs (curriculum folders' logos/) whose
-// name is the Slug of a university in courses: new and changed ones are
+// name is the Slug of a university in courses or in also (the Foundation
+// course's stops, which share these logos): new and changed ones are
 // stored, the same ones left alone, anything else skipped with its reason.
 // A dir that doesn't exist loads nothing.
-func (s *Service) ImportLogos(ctx context.Context, dirs []string, courses []Course) (LogoReport, error) {
+func (s *Service) ImportLogos(ctx context.Context, dirs []string, courses []Course, also []string) (LogoReport, error) {
 	var rep LogoReport
 	ptrs := make([]*Course, len(courses))
 	for i := range courses {
 		ptrs[i] = &courses[i]
 	}
-	names := universities(ptrs)
+	names := withOthers(universities(ptrs), also)
 	wanted := map[string]bool{}
 	for _, n := range names {
 		wanted[Slug(n)] = true
@@ -256,8 +268,9 @@ type University struct {
 	HasLogo bool
 }
 
-// Universities lists the universities of every live course.
-func (s *Service) Universities(ctx context.Context) ([]University, error) {
+// Universities lists the universities of every live course, then those in
+// also (the Foundation course's stops) not among them.
+func (s *Service) Universities(ctx context.Context, also []string) ([]University, error) {
 	versions, err := s.versions(ctx)
 	if err != nil {
 		return nil, err
@@ -280,7 +293,7 @@ func (s *Service) Universities(ctx context.Context) ([]University, error) {
 		return nil, err
 	}
 	var out []University
-	for _, n := range universities(courses) {
+	for _, n := range withOthers(universities(courses), also) {
 		_, ok := have[Slug(n)]
 		out = append(out, University{Name: n, Slug: Slug(n), HasLogo: ok})
 	}
@@ -308,8 +321,24 @@ func logoURL(hashes map[string]string, university string) *string {
 	if !ok {
 		return nil
 	}
-	u := logoPath + slug + "?v=" + sha[:8]
+	u := servedAt(slug, sha)
 	return &u
+}
+
+func servedAt(slug, sha string) string { return logoPath + slug + "?v=" + sha[:8] }
+
+// LogoURLs is where every stored logo is served, by slug (the Foundation
+// course's map looks its stops up here, spec 41.3).
+func (s *Service) LogoURLs(ctx context.Context) (map[string]string, error) {
+	hashes, err := s.logoHashes(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]string, len(hashes))
+	for slug, sha := range hashes {
+		out[slug] = servedAt(slug, sha)
+	}
+	return out, nil
 }
 
 // Logo is a stored logo.

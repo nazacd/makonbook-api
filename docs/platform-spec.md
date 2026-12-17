@@ -1256,10 +1256,12 @@ university_logos    (slug PK, content_type, body bytea, sha256, updated_at)     
   curriculum files on the server, one per university, named `<slug>.svg|.png|.webp`, where the slug
   (`roadmap.Slug`) is the stop's university name in lower case, accents folded to ASCII, each run of anything
   but letters and digits a `-`, trimmed ("Queen's University" → `queen-s-university`).
-- `curriculum import` loads the logos whose slug is a university of the imported courses: the bytes decide (an
+- `curriculum import` loads the logos whose slug is a university of the imported courses or a stop of the live
+  Foundation course (41.3, which shows these logos too): the bytes decide (an
   SVG must be well-formed XML with an `<svg>` root; PNG and WebP must decode), at most 1 MB. A changed file
   replaces the stored one; the same one is left alone; anything else is skipped with its reason. It lists the
-  universities still without a logo; `curriculum logos` lists every university's slug and whether it has one.
+  universities still without a logo; `curriculum logos` lists every university's slug (the Foundation course's
+  stops after the courses') and whether it has one.
 - `GET /v1/logos/{slug}` (no sign-in): the bytes with their type, `ETag` = the sha-256, `Cache-Control: public,
   max-age=86400`; every answer (404 too) carries `X-Content-Type-Options: nosniff` and `Content-Security-Policy:
   default-src 'none'; style-src 'unsafe-inline'; img-src data:; sandbox`, so an SVG opened on its own runs
@@ -2740,6 +2742,11 @@ same lesson ids (`m-f-01-01` …), so progress must never be keyed by lesson id 
 - `GET /v1/me/foundation` (students with a phone, teachers): the course, the countries (with flag codes), the units
   with their stop, lessons (`state` open or locked, `lock: enrolled_only`) and checkpoint (questions, pass percent),
   the month tests, the macros, `free_lessons` (3 for a free account, else null). `404 no_course` before an import.
+  Each stop has its university's **`logo_url`** (`internal/foundation/logos.go`): the stop logos of 22.7 by the
+  university's slug, also with or without a leading "the" and under a short list of older names (`kaist` is also
+  `kaist-korea-advanced-institute-of-science-and-technology`), else the universities' logo (24) whose id, name or
+  short name has that slug; null when neither has one. A missing logo is added as a file in the curriculum's
+  `logos/` (22.7: `curriculum import` takes the course's stops too) or in the universities' data.
 - `GET /v1/me/foundation/lessons/{id}`: the plan (steps with their sets, worked examples and "your turn"
   exercises; the practice lists), the unit, the previous and next lesson, the written lesson, every exercise it
   names **as printed** (only worked examples with their answer), their sets' instructions (English and Russian),
@@ -2765,7 +2772,12 @@ same lesson ids (`m-f-01-01` …), so progress must never be keyed by lesson id 
 
 ### 41.5 The apps
 The web shows the course with a lesson reader (one step at a time, worked examples line by line, "your turn"
-exercises, mistake boxes, the summary) and a teacher's view; the phone shows the reader to students. Maths is
+exercises, mistake boxes, the summary) and a teacher's view; the phone shows the reader to students. While the
+course answers, the web shows it **in place of** the old `math-foundation` roadmap to the students who have that
+roadmap (their group's course or their onboarding choice): its card on Roadmaps and the dashboard, its map in the
+roadmaps' map layout (countries, walls, the stops' logos, the month tests on the path), and the old roadmap's
+pages lead to it; teachers get the course's Curriculum, the group's Foundation tab and its due dates instead of the
+old roadmap's. While it answers 404 the old roadmap shows as before. Maths is
 LaTeX with two macros, `\hla` and `\hlb` (blue and orange highlights, KaTeX syntax: colours without `#`).
 
 ### 41.6 Answer forms and fields (in the package)
@@ -2905,6 +2917,5 @@ foundation_due_dates      (id uuid, group_id → groups, course, kind, place, du
 result, read, message), `seconds`.
 
 ### 41.13 Next
-1. The switch from `math-foundation` to `math-foundation-v2`: the roadmaps list, onboarding.
-2. The gamification backfill for the course's XP.
-3. The phone (the curriculum's integration plan, phase 4).
+1. The gamification backfill for the course's XP.
+2. The phone (the curriculum's integration plan, phase 4).

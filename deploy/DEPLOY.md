@@ -544,6 +544,13 @@ unknown name, not a valid SVG/PNG/WebP, over 1 MB, a second file for one
 university) and the universities still without one. A changed file replaces
 the stored logo; students' browsers fetch the new one at once (its URL changes).
 
+The Foundation course's map (spec 41.3) uses these logos too: `curriculum logos`
+lists its stops after the roadmaps' (once the course is imported), and the
+import takes their files. A stop whose name differs from an older course's
+("The University of Tokyo", "KAIST") finds that course's file; a stop with no
+file here shows the universities' logo of the same university (below), if it
+has one.
+
 ## Universities (onboarding's dream university)
 
 The universities the onboarding's globe shows (spec 24) live in the private
