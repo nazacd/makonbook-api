@@ -719,7 +719,7 @@ function Best({ rows }: { rows: SatOverview['top'] }) {
  * teacher at each side (R&W on the left, Math on the right; one teacher of
  * both stands at the right). */
 function Champion({ r }: { r: Top }) {
-  const teachers = byTeacher(r);
+  const teachers = byTeacher(r, true);
   // One teacher stands at the left, and the section scores face them at the
   // right in an arch of the same shape, so the wreath keeps both sides.
   const one = teachers.length <= 1;
@@ -729,7 +729,10 @@ function Champion({ r }: { r: Top }) {
       <span className={`sat-champion-teacher ${at}`}>
         <img src={t.photo_url ?? placeholder} alt="" loading="lazy" decoding="async" />
         <b>{properName(t.name)}</b>
-        <small>Taught {t.subjects}</small>
+        <small>
+          Taught {t.subjects}
+          {t.with.length > 0 && ` with ${t.with.map(properName).join(' and ')}`}
+        </small>
       </span>
     );
   return (
@@ -877,16 +880,32 @@ function Sections({ r }: { r: Top }) {
   );
 }
 
-type Teacher = { id: number; name: string; photo_url: string | null; subjects: string };
+type Teacher = { id: number; name: string; photo_url: string | null; subjects: string; with: string[] };
 
-/** A result's teachers, each once with the subjects they taught. */
-function byTeacher(r: Top): Teacher[] {
-  const out: { id: number; name: string; photo_url: string | null; subjects: SatSubject[] }[] = [];
+/**
+ * A result's teachers, each once with the subjects they taught. A subject
+ * split between teachers (spec 37.8) has them all, or with lead only the
+ * one with the biggest share, the others named as `with`: the champion's
+ * wreath has a side for each subject.
+ */
+function byTeacher(r: Top, lead = false): Teacher[] {
+  const out: { id: number; name: string; photo_url: string | null; subjects: SatSubject[]; with: string[] }[] = [];
+  const first = new Map<SatSubject, Top['taught'][number]>();
+  if (lead)
+    for (const t of r.taught) {
+      const had = first.get(t.subject);
+      if (t.id !== 0 && (!had || t.points > had.points)) first.set(t.subject, t);
+    }
   for (const t of r.taught) {
     if (t.id === 0) continue; // counted for its place with no teacher
+    const top = first.get(t.subject);
+    if (lead && top && top.id !== t.id) continue;
+    const others = lead ? r.taught.filter((o) => o.subject === t.subject && o.id !== 0 && o.id !== t.id).map((o) => o.name) : [];
     const had = out.find((x) => x.id === t.id);
-    if (had) had.subjects.push(t.subject);
-    else out.push({ id: t.id, name: t.name, photo_url: t.photo_url, subjects: [t.subject] });
+    if (had) {
+      had.subjects.push(t.subject);
+      had.with.push(...others.filter((n) => !had.with.includes(n)));
+    } else out.push({ id: t.id, name: t.name, photo_url: t.photo_url, subjects: [t.subject], with: others });
   }
   return out.map((t) => ({ ...t, subjects: t.subjects.length === 2 ? 'R&W and Math' : SUBJECT_SHORT[t.subjects[0] ?? 'math'] }));
 }

@@ -117,19 +117,47 @@ SELECT result_id, subject, teacher_id, teacher_name, group_id, group_name, offic
 FROM sat_credits WHERE result_id = ANY(@result_ids::bigint[])
 ORDER BY result_id, subject;
 
+-- name: CreditShares :many
+-- The shares of the subjects a person split between teachers (spec 37.8).
+SELECT result_id, subject, teacher_id, teacher_name, group_id, group_name, office_id, office_name, points::float8 AS points
+FROM sat_credit_shares WHERE result_id = ANY(@result_ids::bigint[])
+ORDER BY result_id, subject, position, teacher_id;
+
+-- name: ClearShares :exec
+DELETE FROM sat_credit_shares WHERE result_id = @result_id AND subject = @subject;
+
+-- name: AddShare :exec
+INSERT INTO sat_credit_shares (result_id, subject, teacher_id, teacher_name, group_id, group_name, office_id, office_name, points, position)
+VALUES (@result_id, @subject, @teacher_id, @teacher_name, sqlc.narg(group_id), @group_name, sqlc.narg(office_id), @office_name,
+        @points::float8, @position);
+
 -- name: Counted :many
 -- Every credit of a counted result, the teacher as the statistics count them
 -- (a merged record counts for the one it was merged into; 0: no teacher, a
--- credit to its place alone, spec 37.4).
+-- credit to its place alone, spec 37.4). A subject split between teachers
+-- (spec 37.8) comes as its shares instead, a row each: share is the
+-- share's points as typed and shares all of the subject's together (0 and
+-- 0 for a credit that isn't split).
 SELECT r.id, r.student_id, r.student_name, r.paper_name, r.test_date, r.total, r.reading_writing, r.math, r.kind, r.validity,
        r.match_outcome, c.subject, coalesce(m.into_id, c.teacher_id, 0)::integer AS teacher_id, c.teacher_name, c.group_id,
-       c.group_name, c.office_id, c.office_name
+       c.group_name, c.office_id, c.office_name, 0::float8 AS share, 0::float8 AS shares
 FROM sat_results r
 JOIN sat_credits c ON c.result_id = r.id
 LEFT JOIN sat_teacher_merges m ON m.teacher_id = c.teacher_id
 WHERE r.status = 'counted'
   AND (c.teacher_id IS NOT NULL OR c.office_id IS NOT NULL OR (r.match_outcome = 'online' AND NOT c.manual))
-  AND (@all_offices::bool OR c.office_id = ANY(@office_ids::int[]));
+  AND NOT EXISTS (SELECT 1 FROM sat_credit_shares x WHERE x.result_id = c.result_id AND x.subject = c.subject)
+  AND (@all_offices::bool OR c.office_id = ANY(@office_ids::int[]))
+UNION ALL
+SELECT r.id, r.student_id, r.student_name, r.paper_name, r.test_date, r.total, r.reading_writing, r.math, r.kind, r.validity,
+       r.match_outcome, s.subject, coalesce(m.into_id, s.teacher_id)::integer AS teacher_id, s.teacher_name, s.group_id,
+       s.group_name, s.office_id, s.office_name, s.points::float8 AS share,
+       (SELECT sum(x.points) FROM sat_credit_shares x WHERE x.result_id = s.result_id AND x.subject = s.subject)::float8 AS shares
+FROM sat_results r
+JOIN sat_credit_shares s ON s.result_id = r.id
+LEFT JOIN sat_teacher_merges m ON m.teacher_id = s.teacher_id
+WHERE r.status = 'counted'
+  AND (@all_offices::bool OR s.office_id = ANY(@office_ids::int[]));
 
 -- name: Teachers :many
 -- Teachers' names and pictures as MakonBook has them now: the office's
@@ -157,7 +185,9 @@ FROM sat_results r
 WHERE (@status::text = '' OR r.status = @status)
   AND (@query::text = '' OR r.paper_name ILIKE '%' || @query || '%' OR r.student_name ILIKE '%' || @query || '%')
   AND (@all_offices::bool OR EXISTS (
-        SELECT 1 FROM sat_credits c WHERE c.result_id = r.id AND c.office_id = ANY(@office_ids::int[])))
+        SELECT 1 FROM sat_credits c WHERE c.result_id = r.id AND c.office_id = ANY(@office_ids::int[])
+        UNION ALL
+        SELECT 1 FROM sat_credit_shares s WHERE s.result_id = r.id AND s.office_id = ANY(@office_ids::int[])))
 ORDER BY r.test_date DESC, r.id DESC
 LIMIT @lim OFFSET @off;
 
@@ -165,7 +195,9 @@ LIMIT @lim OFFSET @off;
 SELECT r.status, count(*)::integer AS n
 FROM sat_results r
 WHERE @all_offices::bool OR EXISTS (
-        SELECT 1 FROM sat_credits c WHERE c.result_id = r.id AND c.office_id = ANY(@office_ids::int[]))
+        SELECT 1 FROM sat_credits c WHERE c.result_id = r.id AND c.office_id = ANY(@office_ids::int[])
+        UNION ALL
+        SELECT 1 FROM sat_credit_shares s WHERE s.result_id = r.id AND s.office_id = ANY(@office_ids::int[]))
 GROUP BY r.status;
 
 -- name: Result :one
@@ -177,7 +209,9 @@ WHERE r.id = @id;
 
 -- name: InScope :one
 SELECT @all_offices::bool OR EXISTS (
-    SELECT 1 FROM sat_credits c WHERE c.result_id = @id AND c.office_id = ANY(@office_ids::int[]))
+    SELECT 1 FROM sat_credits c WHERE c.result_id = @id AND c.office_id = ANY(@office_ids::int[])
+    UNION ALL
+    SELECT 1 FROM sat_credit_shares s WHERE s.result_id = @id AND s.office_id = ANY(@office_ids::int[]))
 AS ok;
 
 -- name: Posts :many
@@ -287,6 +321,12 @@ WITH credited AS (
     JOIN sat_results r ON r.id = c.result_id
     LEFT JOIN sat_teacher_merges m ON m.teacher_id = c.teacher_id
     WHERE r.status = 'counted' AND c.teacher_id IS NOT NULL
+    UNION
+    SELECT DISTINCT coalesce(m.into_id, s.teacher_id) AS id
+    FROM sat_credit_shares s
+    JOIN sat_results r ON r.id = s.result_id
+    LEFT JOIN sat_teacher_merges m ON m.teacher_id = s.teacher_id
+    WHERE r.status = 'counted'
 ), people AS (
     SELECT t.id FROM teachers t WHERE NOT t.fired
     UNION
@@ -295,6 +335,7 @@ WITH credited AS (
 SELECT x.id::integer AS id,
        coalesce(coalesce(t.first_name_custom, t.first_name) || ' ' || coalesce(t.last_name_custom, t.last_name),
                 (SELECT c.teacher_name FROM sat_credits c WHERE c.teacher_id = x.id ORDER BY c.result_id DESC LIMIT 1),
+                (SELECT s.teacher_name FROM sat_credit_shares s WHERE s.teacher_id = x.id ORDER BY s.result_id DESC LIMIT 1),
                 '')::text AS name,
        coalesce(t.last_name_custom, t.last_name, '')::text AS last_name,
        coalesce(t.fired, true)::bool AS fired,
@@ -313,7 +354,8 @@ ORDER BY 3, 2, 1;
 SELECT x.id::integer AS id
 FROM (SELECT coalesce((SELECT m.into_id FROM sat_teacher_merges m WHERE m.teacher_id = @id), @id)::integer AS id) x
 WHERE x.id > 0 AND (EXISTS (SELECT 1 FROM teachers t WHERE t.id = x.id)
-                    OR EXISTS (SELECT 1 FROM sat_credits c WHERE c.teacher_id = x.id));
+                    OR EXISTS (SELECT 1 FROM sat_credits c WHERE c.teacher_id = x.id)
+                    OR EXISTS (SELECT 1 FROM sat_credit_shares s WHERE s.teacher_id = x.id));
 
 -- name: DropPortrait :exec
 -- The teacher's portrait goes, its photo with it.
@@ -332,7 +374,10 @@ WHERE p.teacher_id = @from_id::integer AND NOT EXISTS (SELECT 1 FROM teacher_por
 INSERT INTO photos (id, content_type, data) VALUES (@id, @content_type, @data);
 
 -- name: CreditOffices :many
--- The offices SAT credits name, for the places to place (spec 38.5).
+-- The offices SAT credits and their shares name, for the places to place
+-- (spec 38.5).
 SELECT DISTINCT ON (office_id) office_id::integer AS office_id, office_name
-FROM sat_credits WHERE office_id IS NOT NULL
+FROM (SELECT office_id, office_name, result_id FROM sat_credits WHERE office_id IS NOT NULL
+      UNION ALL
+      SELECT office_id, office_name, result_id FROM sat_credit_shares WHERE office_id IS NOT NULL) a
 ORDER BY office_id, result_id DESC;

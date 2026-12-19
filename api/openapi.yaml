@@ -9072,11 +9072,16 @@ paths:
         "503": { $ref: "#/components/responses/Error" }
   /v1/admin/sat/results/{id}/credits/{subject}:
     put:
-      summary: Credit a subject to a teacher or a place by hand
+      summary: Credit a subject to a teacher or a place by hand, or split it between teachers
       description: >-
         Spec 37.8. A teacher alone is credited in their group's branch; a place (`office_id`: the Online department's
         office or a branch, never one left out) with no teacher counts there with no teacher; both together credit the
-        teacher in that place; neither takes the credit away. A credit set by hand stays when the result is matched again.
+        teacher in that place; neither takes the credit away. `shares` splits the subject's points between 2 to 5
+        teachers who taught the student one after the other (then `teacher_id` and `office_id` are not read): each
+        teacher once, HolliHop's, each share above 0 with two decimals at most, all of them adding up to what the score
+        earns; each share counts for its teacher's place (`office_id`, else their group's branch), and each teacher
+        counts the top score. A credit set by hand, split or not, stays when the result is matched again; crediting
+        one teacher or a place ends a split.
       operationId: adminSatSetCredit
       tags: [admin]
       security: [{ adminCookie: [] }]
@@ -9093,6 +9098,16 @@ paths:
               properties:
                 teacher_id: { type: [integer, "null"], format: int32 }
                 office_id: { type: [integer, "null"], format: int32, description: "The place: an office id from the result's `places`" }
+                shares:
+                  type: array
+                  maxItems: 5
+                  items:
+                    type: object
+                    required: [teacher_id, points]
+                    properties:
+                      teacher_id: { type: integer, format: int32 }
+                      office_id: { type: [integer, "null"], format: int32, description: "The share's place; null: the teacher's group's branch" }
+                      points: { type: number }
       responses:
         "200":
           description: The result
@@ -14853,7 +14868,7 @@ components:
               teachers: { type: array, items: { type: string } }
               taught:
                 type: array
-                description: Each subject counted (Reading and Writing first) and its teacher, with their picture
+                description: Each subject counted (Reading and Writing first) and its teacher, with their picture; a subject split between teachers (spec 37.8) has a row each, with their points
                 items:
                   type: object
                   required: [subject, id, name, photo_url, office, points]
@@ -15009,13 +15024,15 @@ components:
           type: array
           items:
             type: object
-            required: [result_id, student, subject, score, points, total, date, group, office, kind]
+            required: [result_id, student, subject, score, points, of, shared_with, total, date, group, office, kind]
             properties:
               result_id: { type: integer, format: int64 }
               student: { type: string }
               subject: { type: string, enum: [math, english] }
               score: { type: integer }
-              points: { type: number }
+              points: { type: number, description: "The teacher's: their share of a subject split between teachers" }
+              of: { type: number, description: What the score earns in all }
+              shared_with: { type: array, items: { type: string }, description: "The other teachers of a split subject (spec 37.8)" }
               total: { type: integer }
               date: { type: string, format: date }
               group: { type: string }
@@ -15040,7 +15057,7 @@ components:
         subject: { type: string, description: Their usual subject, math or english; empty when unclear }
     SatCredit:
       type: object
-      required: [subject, score, points, reaches, teacher_id, teacher_name, group_name, office_id, office_name, manual]
+      required: [subject, score, points, reaches, teacher_id, teacher_name, group_name, office_id, office_name, manual, shares]
       properties:
         subject: { type: string, enum: [math, english] }
         score: { type: integer }
@@ -15052,6 +15069,26 @@ components:
         office_id: { type: [integer, "null"], format: int32, description: The place it counts for }
         office_name: { type: string }
         manual: { type: boolean, description: Set by a person }
+        shares:
+          type: array
+          description: >-
+            The subject split between teachers by a person (spec 37.8), each with its part of `points` (the teacher and
+            place above are the biggest share's); empty when it isn't split.
+          items: { $ref: "#/components/schemas/SatCreditShare" }
+    SatCreditShare:
+      type: object
+      required: [teacher_id, teacher_name, group_name, office_id, office_name, points]
+      properties:
+        teacher_id: { type: integer, format: int32 }
+        teacher_name: { type: string }
+        group_name: { type: string }
+        office_id: { type: [integer, "null"], format: int32, description: The place this share counts for }
+        office_name: { type: string }
+        points:
+          type: number
+          description: >-
+            The share's points: as typed while the points table is the same, its part of what the score earns now when
+            the table changed
     SatResult:
       type: object
       required: [id, kind, validity, paper_name, student_id, student_name, test_date, total, reading_writing, math, status, note,

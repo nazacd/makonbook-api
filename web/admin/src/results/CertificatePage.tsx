@@ -1,8 +1,8 @@
-import { ArrowLeft, Download, ExternalLink, FileCheck2 } from 'lucide-react';
+import { ArrowLeft, Download, ExternalLink, FileCheck2, X } from 'lucide-react';
 import { lazy, Suspense, useState } from 'react';
 import { Link, useParams } from 'react-router';
 
-import { useSatResult, useSatSetCredit, useSatSetStatus, useSatSetStudent, type PlaceOptions, type SatResultDetail, type SatStatus } from '../api/hooks';
+import { useSatResult, useSatSetCredit, useSatSetStatus, useSatSetStudent, type PlaceOptions, type SatResultDetail, type SatShareIn, type SatStatus } from '../api/hooks';
 import { ErrorNotice, Notice, PageIcon } from '../components/ui';
 import { dateTime, longDate } from '../lib/dates';
 import { branch } from '../lib/names';
@@ -183,7 +183,9 @@ type Credit = SatResultDetail['credits'][number];
 
 function Credits({ r }: { r: SatResultDetail }) {
   const set = useSatSetCredit();
+  // Which editor is open: a subject's one teacher or place, or its split.
   const [open, setOpen] = useState<string | null>(null);
+  const toggle = (key: string) => setOpen(open === key ? null : key);
   return (
     <section className="card stack" style={{ gap: 12 }}>
       <h2>Credited to</h2>
@@ -199,13 +201,18 @@ function Credits({ r }: { r: SatResultDetail }) {
                 {c.reaches ? <span className="small muted">{pts(c.points)} {c.points === 1 ? 'point' : 'points'}</span> : <span className="small faint">earns no points</span>}
                 <div className="small">
                   <CreditWho c={c} />
-                  {c.manual && <span className="chip plain sat-left">Set by a person</span>}
+                  {c.manual && c.shares.length === 0 && <span className="chip plain sat-left">Set by a person</span>}
                 </div>
               </div>
               <div className="toolbar">
-                <button type="button" className="btn secondary small" onClick={() => setOpen(open === c.subject ? null : c.subject)}>
-                  {open === c.subject ? 'Close' : 'Change'}
+                <button type="button" className="btn secondary small" onClick={() => toggle(`${c.subject}:one`)}>
+                  {open === `${c.subject}:one` ? 'Close' : c.shares.length > 0 ? 'One teacher' : 'Change'}
                 </button>
+                {c.reaches && (
+                  <button type="button" className="btn secondary small" onClick={() => toggle(`${c.subject}:split`)}>
+                    {open === `${c.subject}:split` ? 'Close' : c.shares.length > 0 ? 'Change the split' : 'Split between teachers'}
+                  </button>
+                )}
                 {(c.teacher_id != null || c.office_id != null) && (
                   <button type="button" className="btn danger small" disabled={set.isPending} onClick={() => set.mutate({ id: r.id, subject: c.subject, teacher: null, office: null })}>
                     Take away
@@ -213,7 +220,16 @@ function Credits({ r }: { r: SatResultDetail }) {
                 )}
               </div>
             </div>
-            {open === c.subject && (
+            {open === `${c.subject}:split` && (
+              <SplitEditor
+                key={c.shares.map((s) => `${s.teacher_id}-${s.points}`).join(',')}
+                c={c}
+                places={r.places}
+                busy={set.isPending}
+                onSave={(shares) => set.mutate({ id: r.id, subject: c.subject, teacher: null, office: null, shares }, { onSuccess: () => setOpen(null) })}
+              />
+            )}
+            {open === `${c.subject}:one` && (
               <CreditEditor
                 key={`${c.teacher_id}-${c.office_id}`}
                 c={c}
@@ -229,8 +245,29 @@ function Credits({ r }: { r: SatResultDetail }) {
   );
 }
 
-/** "Aziz Karimov, IELTS 5, Novza", "No teacher, Online", "Counted nowhere". */
+/** "Aziz Karimov, IELTS 5, Novza", "No teacher, Online", "Counted nowhere",
+ * or a split subject's teachers each with their points. */
 function CreditWho({ c }: { c: Credit }) {
+  if (c.shares.length > 0)
+    return (
+      <>
+        <span className="chip plain sat-left-0">Split between teachers</span>
+        <ul className="sat-shares">
+          {c.shares.map((s) => {
+            const where = [s.group_name, s.office_name && branch(s.office_name)].filter(Boolean).join(', ');
+            return (
+              <li key={s.teacher_id}>
+                <span>
+                  <b>{s.teacher_name}</b>
+                  {where && <span className="muted">, {where}</span>}
+                </span>
+                <span className="sat-share-points tabular">{pointsWord(s.points)}</span>
+              </li>
+            );
+          })}
+        </ul>
+      </>
+    );
   if (c.teacher_id == null && c.office_id == null) return <span className="faint">{c.manual ? 'Counted nowhere: taken away by a person' : 'No teacher found'}</span>;
   const where = [c.group_name, c.office_name && branch(c.office_name)].filter(Boolean).join(', ');
   return (
@@ -254,40 +291,10 @@ function CreditEditor({ c, places, busy, onSave }: { c: Credit; places: PlaceOpt
   const id = `credit-place-${c.subject}`;
   return (
     <div className="sat-credit-edit">
+      {c.shares.length > 0 && <p className="small muted">Saving one teacher or a place ends the split.</p>}
       <div className="field">
         <label htmlFor={id}>Place</label>
-        <select id={id} className="select" value={office ?? ''} onChange={(e) => setOffice(e.target.value === '' ? null : Number(e.target.value))}>
-          <option value="">{teacher ? 'The teacher’s group’s branch' : 'Choose a place'}</option>
-          {places.online.length > 0 && (
-            <optgroup label="Department">
-              {places.online.map((b) => (
-                <option key={b.id} value={b.id}>
-                  {places.online.length > 1 ? `Online, ${branch(b.name)}` : 'Online'}
-                </option>
-              ))}
-            </optgroup>
-          )}
-          {places.regions
-            .filter((g) => g.branches.length > 0)
-            .map((g) => (
-              <optgroup key={g.id} label={g.name}>
-                {g.branches.map((b) => (
-                  <option key={b.id} value={b.id}>
-                    {branch(b.name)}
-                  </option>
-                ))}
-              </optgroup>
-            ))}
-          {places.unplaced.length > 0 && (
-            <optgroup label="No region yet">
-              {places.unplaced.map((b) => (
-                <option key={b.id} value={b.id}>
-                  {branch(b.name)}
-                </option>
-              ))}
-            </optgroup>
-          )}
-        </select>
+        <PlaceSelect id={id} places={places} value={office} onChange={setOffice} empty={teacher ? 'The teacher’s group’s branch' : 'Choose a place'} />
       </div>
       <div className="field">
         <span className="label">Teacher</span>
@@ -319,6 +326,171 @@ function CreditEditor({ c, places, busy, onSave }: { c: Credit; places: PlaceOpt
           Save
         </button>
         {teacher === null && office === null && <span className="small muted">Choose a place, a teacher, or both.</span>}
+      </div>
+    </div>
+  );
+}
+
+/** The places a credit can go to: the Online department, each region's
+ * branches, the offices not placed yet. */
+function PlaceSelect({ id, places, value, onChange, empty }: { id: string; places: PlaceOptions; value: number | null; onChange: (office: number | null) => void; empty: string }) {
+  return (
+    <select id={id} className="select" value={value ?? ''} onChange={(e) => onChange(e.target.value === '' ? null : Number(e.target.value))}>
+      <option value="">{empty}</option>
+      {places.online.length > 0 && (
+        <optgroup label="Department">
+          {places.online.map((b) => (
+            <option key={b.id} value={b.id}>
+              {places.online.length > 1 ? `Online, ${branch(b.name)}` : 'Online'}
+            </option>
+          ))}
+        </optgroup>
+      )}
+      {places.regions
+        .filter((g) => g.branches.length > 0)
+        .map((g) => (
+          <optgroup key={g.id} label={g.name}>
+            {g.branches.map((b) => (
+              <option key={b.id} value={b.id}>
+                {branch(b.name)}
+              </option>
+            ))}
+          </optgroup>
+        ))}
+      {places.unplaced.length > 0 && (
+        <optgroup label="No region yet">
+          {places.unplaced.map((b) => (
+            <option key={b.id} value={b.id}>
+              {branch(b.name)}
+            </option>
+          ))}
+        </optgroup>
+      )}
+    </select>
+  );
+}
+
+/** "1 point", "2.5 points". */
+function pointsWord(p: number) {
+  return `${pts(p)} ${p === 1 ? 'point' : 'points'}`;
+}
+
+type ShareRow = { teacher: { id: number; name: string } | null; office: number | null; points: string };
+
+/** Points typed as people write them, "1.5" or "1,5": a number above 0
+ * with two decimals at most, else null. */
+function readPoints(s: string): number | null {
+  const t = s.trim().replace(',', '.');
+  if (!/^\d+(\.\d{1,2})?$/.test(t)) return null;
+  const n = Number(t);
+  return n > 0 ? n : null;
+}
+
+const MAX_SHARES = 5;
+
+/**
+ * A subject split between teachers who taught the student one after the
+ * other (spec 37.8): a teacher, a place and points a row; the last row
+ * takes what is left of what the score earns, so with two teachers typing
+ * one share fills in the other. Each teacher counts the top score; each
+ * share counts for its teacher's place.
+ */
+function SplitEditor({ c, places, busy, onSave }: { c: Credit; places: PlaceOptions; busy: boolean; onSave: (shares: SatShareIn[]) => void }) {
+  const [rows, setRows] = useState<ShareRow[]>(() =>
+    c.shares.length > 0
+      ? c.shares.map((s) => ({ teacher: { id: s.teacher_id, name: s.teacher_name }, office: s.office_id, points: String(s.points) }))
+      : [
+          { teacher: c.teacher_id != null ? { id: c.teacher_id, name: c.teacher_name } : null, office: c.teacher_id != null ? c.office_id : null, points: '' },
+          { teacher: null, office: null, points: '' },
+        ],
+  );
+  const [finding, setFinding] = useState<number | null>(null);
+  const subject = c.subject === 'math' ? 'Math' : 'Reading and Writing';
+  const last = rows.length - 1;
+  const typed = rows.slice(0, last).map((r) => readPoints(r.points));
+  const rest = Math.round((c.points - typed.reduce<number>((s, p) => s + (p ?? 0), 0)) * 100) / 100;
+  const set = (i: number, change: Partial<ShareRow>) => setRows(rows.map((r, j) => (j === i ? { ...r, ...change } : r)));
+  const ids = rows.map((r) => r.teacher?.id).filter((x): x is number => x != null);
+  const problem = rows.some((r) => r.teacher == null)
+    ? 'Choose a teacher for each share.'
+    : new Set(ids).size < ids.length
+      ? 'Each teacher can have one share.'
+      : typed.some((p) => p == null)
+        ? 'Points are a number above 0, with two decimals at most.'
+        : rest <= 0
+          ? `The shares above leave nothing for the last teacher: together they must be less than ${pts(c.points)}.`
+          : null;
+  const save = () => onSave(rows.map((r, i) => ({ teacher_id: r.teacher?.id ?? 0, office_id: r.office, points: i === last ? rest : (typed[i] ?? 0) })));
+  return (
+    <div className="sat-credit-edit">
+      <p className="small muted">
+        {subject} {c.score} earns {pointsWord(c.points)}. Share them between the teachers who taught the student one after the other: each of them counts it as a top
+        score, with their share of the points, in their own place. The last teacher gets what is left.
+      </p>
+      <ol className="sat-split">
+        {rows.map((r, i) => (
+          <li key={i} className="sat-split-row">
+            <div className="field">
+              <span className="label">Teacher {i + 1}</span>
+              {finding === i ? (
+                <TeacherPicker
+                  busy={busy}
+                  label={`Teacher ${i + 1} of ${subject}`}
+                  onPick={(tid, name) => {
+                    set(i, { teacher: { id: tid, name } });
+                    setFinding(null);
+                  }}
+                />
+              ) : (
+                <div className="toolbar">
+                  {r.teacher ? <b>{r.teacher.name}</b> : <span className="muted">Nobody yet</span>}
+                  <button type="button" className="btn secondary small" onClick={() => setFinding(i)}>
+                    {r.teacher ? 'Another teacher' : 'Choose a teacher'}
+                  </button>
+                </div>
+              )}
+            </div>
+            <div className="field">
+              <label htmlFor={`split-place-${c.subject}-${i}`}>Place</label>
+              <PlaceSelect id={`split-place-${c.subject}-${i}`} places={places} value={r.office} onChange={(office) => set(i, { office })} empty="The teacher’s group’s branch" />
+            </div>
+            <div className="field sat-split-points">
+              <label htmlFor={`split-points-${c.subject}-${i}`}>Points</label>
+              {i === last ? (
+                <output id={`split-points-${c.subject}-${i}`} className={`sat-split-rest tabular${rest <= 0 ? ' bad' : ''}`} aria-live="polite">
+                  <b>{rest > 0 ? pts(rest) : '0'}</b> <span className="small muted">of {pts(c.points)}, what is left</span>
+                </output>
+              ) : (
+                <input
+                  id={`split-points-${c.subject}-${i}`}
+                  className="input tabular"
+                  inputMode="decimal"
+                  autoComplete="off"
+                  placeholder="1.5"
+                  value={r.points}
+                  aria-invalid={r.points !== '' && typed[i] == null}
+                  onChange={(e) => set(i, { points: e.target.value })}
+                />
+              )}
+            </div>
+            {rows.length > 2 && (
+              <button type="button" className="icon-btn sat-split-remove" aria-label={`Remove teacher ${i + 1}`} onClick={() => setRows(rows.filter((_, j) => j !== i))}>
+                <X size={16} aria-hidden />
+              </button>
+            )}
+          </li>
+        ))}
+      </ol>
+      <div className="toolbar">
+        {rows.length < MAX_SHARES && (
+          <button type="button" className="btn secondary small" onClick={() => setRows([...rows, { teacher: null, office: null, points: '' }])}>
+            Add a teacher
+          </button>
+        )}
+        <button type="button" className="btn small" disabled={busy || problem !== null} onClick={save}>
+          Save the split
+        </button>
+        {problem && <span className="small muted">{problem}</span>}
       </div>
     </div>
   );

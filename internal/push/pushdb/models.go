@@ -1291,6 +1291,19 @@ type SatCredit struct {
 	Manual      bool
 }
 
+type SatCreditShare struct {
+	ResultID    int64
+	Subject     string
+	TeacherID   int32
+	TeacherName string
+	GroupID     pgtype.Int4
+	GroupName   string
+	OfficeID    pgtype.Int4
+	OfficeName  string
+	Points      pgtype.Numeric
+	Position    int16
+}
+
 type SatFile struct {
 	ID        int64
 	Sha256    []byte

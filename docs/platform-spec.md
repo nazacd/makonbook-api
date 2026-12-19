@@ -87,6 +87,7 @@ enrol).
 | D62 | **The new Foundation course** (section 41): SAT MAKON's Foundation Math course, built from the three Foundation workbooks in the private repository `nazacd/satmakon-curriculum`, replaces the roadmaps' old `math-foundation` for everyone from one date; old progress is kept, not shown. 36 lessons in 12 units (3 months), each written as steps with worked examples and "your turn" exercises, then class work, a level check (80 %), core and extra homework; a checkpoint per unit and a month test per month (practice only: the paper monthly exams stay). A lesson is **done** when its level check is passed and its core homework finished. Group students follow their class (a lesson opens when they finished the one before **or** their group reached it; the group's lesson is counted from its lesson days and the teacher can correct it); free accounts see the whole map and open the first **3 lessons**. Class work belongs to the student alone. The teacher's view is on the web first. 2026-12-17: while the course is served, the old `math-foundation` disappears from every app, the phone's too, through the API (41.5); its progress stays stored. | 2026-12-16, the product owner; the hiding 2026-12-17, the product owner. |
 | D63 | **Foundation practice, marking and progress** (sections 41.6–41.12): students type maths answers; the server marks them, in Go for plain numbers and otherwise with the **marker**, a SymPy service built on the server from the private curriculum repository (internal network, no internet; down: `503`, nothing lost; 60 marker calls a minute per person). Own-pace sets (warm-up, class work, core and extra homework, extra practice) give **two tries** an exercise (a wrong form or an unreadable answer uses none); the level check, the unit checkpoints and the month tests are **tests** marked on submit (checkpoints and month tests timed, 3 minutes an exercise rounded up to 5, late submits marked and flagged); pass marks come from the package. A level check's **retake swaps** each exercise for an unseen one of the same set and difficulty, drawn (like extra practice) only from exercises the course names nowhere else, so no answer shown in practice is ever asked in a test. Exercises a person marks are **self-checked** and never scored. **A group's lesson** is counted from an anchor (lesson 1 on the later of the group's start and the course's first import) by its **held lessons** (attendance taken; the schedule for a group that takes none), and a teacher's **"Today: lesson N"** sets a new anchor. Teachers see their groups' progress and each student's work **read only**, and may set **due dates** (core homework, a checkpoint, a month test) that notify the group. XP: an own-pace set or a level check the first time 15 + right answers, a level check passed 20, a checkpoint 15 + right, a month test 30 + right, on time 10, the whole course 200. | 2026-12-16, the product owner's answers 2–6 (curriculum integration plan). |
 | D64 | **Departments, regions and points** (37 and 38.5): every office is placed in the **Online department**, an **offline branch** of a region (Tashkent, Bukhara, Gulistan…) or **left out** (Drujba, AP, Texnopark, Yoshlar Markazi), on School → Branches; both statistics pages filter by department, then region, then branch, and offices left out count nowhere. A student HolliHop doesn't have in a group before the test always counts for **Online**: their teacher's subject for the first account that sent the report with a teacher, the rest **with no teacher**; so SATMakon Support's reports count for Online and move to a teacher who sends them again. **Not ours** is only ever a person's choice. Teachers are ranked by **points**, each top score earning a fixed number from a table set in Results settings (Reading and Writing 700 = 1, half a point more each 10, 800 = 6; Math 770 = 1, 780 = 1.5, 790 = 2, 800 = 2.5), overall and in Math and Reading and Writing apart; the table's first row is the threshold. | 2026-12-17, the product owner. |
+| D65 | **A subject split between teachers** (37.8): when two teachers taught one student the same subject one after the other, a person splits the subject's points between them by hand on the certificate's page, nothing worked out by itself (it is rare); 2 to 5 teachers, the last one's points what is left, all of them adding up to what the score earns. **Each teacher counts the top score** (and the student), with their share of the points; **each share counts for its teacher's place**, the school counting the subject once; a change of the points table keeps the split's proportions. | 2026-12-19, the product owner. |
 | D44 | **Competitions** (section 26): editors make them in the admin panel from bank topics or reserved questions; strict (one attempt, the server's clock, answers hidden until the end); open to free accounts; prizes only as a line of text for now. | 2026-11-14. |
 | D43 | **The question bank** (section 22.8): every answer to a bank question is kept (`question_answers`) for solved counts and analytics; practice sets as a timed rush or at one's own pace with each question checked; analytics and the bank open to every student with a phone, no paid tier. | 2026-11-13. |
 | D42 | **Vocabulary, social** (section 11.4–11.6): word games (Pairs, Unscramble, Fill the gap) whose results are kept on the server and shown to teachers; a monthly **leaderboard** of everyone (names shortened) for all students, and of their own groups for enrolled students only; **students make decks**, private or shared with everyone, moderated by teachers and by students' reports. | 2026-11-11. |
@@ -2219,7 +2220,9 @@ to the teacher who taught it. The group's history before the bot is imported onc
   threshold**: below it a subject earns nothing and doesn't count (`math_min` and `english_min` are kept as each
   table's first score). The `results_settings` right (13.1) changes the table and the statistics follow at once.
 - **One teacher per subject**, from HolliHop (37.4), never from who posted. A student taught both subjects by one
-  teacher counts twice for them.
+  teacher counts twice for them. When two teachers taught the subject one after the other, a person **splits** it
+  between them (37.8): each of them counts it as a top score with their share of the points, each share counts for
+  that teacher's place, and the school counts it once.
 - A student's **best** score in a subject counts, once (in the period asked for).
 - **HolliHop first**: a student it has in a group before the test counts for that group's teacher and branch. One it
   doesn't have in a group before the test (nobody with the name, nobody alike enough, or only one who joined after
@@ -2342,10 +2345,12 @@ for screen readers.
   between the portraits of their R&W and Math teachers (one teacher for both stands at the left, the two section scores
   facing them at the right in an arch of the same shape), then every other place on its line (places shared on equal
   totals, silver and bronze for the second and third) with the faces and names of who taught them (`top[].taught`; a
-  subject counted with no teacher shows no face).
+  subject counted with no teacher shows no face; a split subject has each of its teachers, with their points, and the
+  first place's side shows the one with the biggest share, the others named under them).
 
 Each chart has a table beside it. A teacher's page: the portrait, their points (and each subject's), their figures, by
-sitting, score and group, and each student's result with the points it earned.
+sitting, score and group, and each student's result with the points it earned (a split subject's as "1.5 of 4", with
+whom it is shared: `of`, `shared_with`).
 
 ### 37.8 Checking results
 SAT results → Certificates: every result, by status (to check, counted, not ours, set aside), newest sitting first,
@@ -2355,7 +2360,15 @@ studied before the test and with whom), the credits, the status and the messages
 student** (the teachers are worked out again and the name remembered), **credit a subject** by hand (a credit set by
 hand stays): to a teacher (in their group's branch), to a **place** (the Online department or a branch, from `places`;
 never an office left out) with no teacher, or to both (the teacher in that place); or take the credit away, and the
-subject counts nowhere. And **count**, set aside (with why), mark not ours or send back to check.
+subject counts nowhere. A subject two teachers taught one after the other is **split between teachers** (D65): 2 to 5
+rows of a teacher (HolliHop's, each once), a place (their group's branch unless another is chosen, never one left
+out) and points (above 0, two decimals at most); the last row's points are what is left of what the score earns, so
+with two teachers typing one share fills in the other, and the shares must add up to it (a score earning nothing has
+nothing to split). The credit keeps the biggest share's teacher and place, a teacher who had the credit keeps the
+student's group, and the split stays when the result is matched again; crediting one teacher or a place, or taking
+the credit away, ends it. Each share keeps its part when the points table changes (`sat_credit_shares` holds the
+points as typed; the statistics count each share's part of what the score earns now). And **count**, set aside (with
+why), mark not ours or send back to check.
 Results settings (the `results_settings` right, 13.1): the **points table** (each subject's rows of a score and its
 points, 200 to 800 in tens, each score once, points above 0 with two decimals at most; rows added and removed),
 **Match again** (the results to check, the ones not ours and the online
@@ -2371,10 +2384,12 @@ they follow the same way. Merging a teacher into another moves their portrait to
 Migration 00067: `sat_settings`, `sat_files` (each file once, by its SHA-256), `sat_results`, `sat_credits` (one per
 subject), `sat_posts`, `sat_name_links`, `sat_teacher_merges`, `sat_senders`; 00068: `teachers.portrait_id`; 00069: the
 portraits moved to `teacher_portraits` (37.10), the `online` match and the bot's health in `sat_settings`; 00078: the
-points table (`sat_settings.points`) and the places (38.5). Admins:
+points table (`sat_settings.points`) and the places (38.5); 00079: `sat_credit_shares` (a split subject's shares).
+Admins:
 `GET /v1/admin/sat/stats` (with `bands`, `compare`, `years`, `points_table`, `place` and `places`; `?dept=&region=&office=`), `/teachers/{id}`, `/teachers?q=`, `/photos/{id}` (a
 portrait or an account photo), `/results` (status, q, page), `/results/{id}` and its `/file`, `PUT
-/results/{id}/student`, `/credits/{subject}` (`{teacher_id, office_id}`, either null), `/status`, `GET /students?q=&date=`, `/settings` (with the bot's health,
+/results/{id}/student`, `/credits/{subject}` (`{teacher_id, office_id}`, either null, or `{shares: [{teacher_id, office_id, points}]}` to
+split it; each credit answers its `shares`), `/status`, `GET /students?q=&date=`, `/settings` (with the bot's health,
 `bot`); the `results_settings` right `PUT
 /settings/points`, `PUT`/`DELETE /merges/{id}`, `PUT /senders/{id}`, `POST /rematch` (starts it, 202) and `GET
 /rematch` (its state, done of total, changed), `GET /portraits`, `PUT`

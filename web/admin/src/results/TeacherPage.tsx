@@ -7,7 +7,7 @@ import { shortDate } from '../lib/dates';
 import { ChartCard, Columns, Legend, StackBar, SUBJECTS } from './charts';
 import placeholder from './art/placeholder.jpg';
 import { PeriodBar, periodPhrase, plural, sittingName, SUBJECT, SUBJECT_SHORT, usePeriod } from './common';
-import { branch } from '../lib/names';
+import { branch, properName } from '../lib/names';
 import { Kpi, pts, Scores, sittingColumns } from './StatsPage';
 
 // One teacher's results (spec 37.7): their points and what was counted for
@@ -176,7 +176,16 @@ export function SatTeacherPage() {
                         <td className="num">
                           <b>{r.score}</b>
                         </td>
-                        <td className="num">{pts(r.points)}</td>
+                        <td className="num">
+                          {r.shared_with.length > 0 ? (
+                            <span title={`Shared with ${r.shared_with.join(' and ')}`}>
+                              {pts(r.points)} <span className="small muted">of {pts(r.of)}</span>
+                              <span className="small muted sat-shared">with {r.shared_with.map(properName).join(' and ')}</span>
+                            </span>
+                          ) : (
+                            pts(r.points)
+                          )}
+                        </td>
                         <td className="num">{r.total || <span className="faint">not shown</span>}</td>
                         <td className="nowrap">{sittingName(r.date)}</td>
                         <td className="small">{r.group}</td>

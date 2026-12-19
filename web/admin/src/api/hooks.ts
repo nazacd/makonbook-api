@@ -1635,14 +1635,20 @@ export function useSatSetStudent() {
 }
 
 /** A subject's credit: a teacher, a place (an office id), both, or neither to take it away. */
+/** One teacher's share of a subject split by hand (spec 37.8). */
+export type SatShareIn = { teacher_id: number; office_id: number | null; points: number };
+
+/** A subject's credit by hand: a teacher, a place, both or neither, or
+ * `shares` to split its points between teachers. */
 export function useSatSetCredit() {
-  return useSatResultChange(({ id, subject, teacher, office }: { id: number; subject: SatSubject; teacher: number | null; office: number | null }) =>
-    call(
-      api.PUT("/v1/admin/sat/results/{id}/credits/{subject}", {
-        params: { header: CSRF, path: { id, subject } },
-        body: { teacher_id: teacher, office_id: office },
-      }),
-    ),
+  return useSatResultChange(
+    ({ id, subject, teacher, office, shares }: { id: number; subject: SatSubject; teacher: number | null; office: number | null; shares?: SatShareIn[] }) =>
+      call(
+        api.PUT("/v1/admin/sat/results/{id}/credits/{subject}", {
+          params: { header: CSRF, path: { id, subject } },
+          body: shares ? { shares } : { teacher_id: teacher, office_id: office },
+        }),
+      ),
   );
 }
 

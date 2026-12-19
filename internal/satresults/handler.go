@@ -296,8 +296,9 @@ func (h *Handler) setCredit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var in struct {
-		TeacherID *int32 `json:"teacher_id"`
-		OfficeID  *int32 `json:"office_id"`
+		TeacherID *int32    `json:"teacher_id"`
+		OfficeID  *int32    `json:"office_id"`
+		Shares    []ShareIn `json:"shares"`
 	}
 	if !httpx.DecodeJSON(w, r, &in) {
 		return
@@ -309,12 +310,16 @@ func (h *Handler) setCredit(w http.ResponseWriter, r *http.Request) {
 	if in.OfficeID != nil {
 		office = *in.OfficeID
 	}
-	if teacher < 0 || office < 0 {
-		httpx.WriteError(w, r, http.StatusUnprocessableEntity, CodeInvalid, "teacher_id and office_id are ids")
+	bad := teacher < 0 || office < 0 || len(in.Shares) > maxShares
+	for _, sh := range in.Shares {
+		bad = bad || sh.TeacherID < 0 || sh.OfficeID < 0
+	}
+	if bad {
+		httpx.WriteError(w, r, http.StatusUnprocessableEntity, CodeInvalid, "teacher_id and office_id are ids, and a subject is split between 5 teachers at most")
 		return
 	}
 	pr, _ := admin.PrincipalFrom(r.Context())
-	out, err := h.svc.SetCredit(r.Context(), pr.Scope(), id, Subject(r.PathValue("subject")), teacher, office, pr.Name)
+	out, err := h.svc.SetCredit(r.Context(), pr.Scope(), id, Subject(r.PathValue("subject")), teacher, office, in.Shares, pr.Name)
 	h.reply(w, r, "sat set credit", out, err)
 }
 

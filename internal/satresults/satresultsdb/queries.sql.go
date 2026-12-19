@@ -141,6 +141,41 @@ func (q *Queries) AddResult(ctx context.Context, arg AddResultParams) (int64, er
 	return id, err
 }
 
+const addShare = `-- name: AddShare :exec
+INSERT INTO sat_credit_shares (result_id, subject, teacher_id, teacher_name, group_id, group_name, office_id, office_name, points, position)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8,
+        $9::float8, $10)
+`
+
+type AddShareParams struct {
+	ResultID    int64
+	Subject     string
+	TeacherID   int32
+	TeacherName string
+	GroupID     pgtype.Int4
+	GroupName   string
+	OfficeID    pgtype.Int4
+	OfficeName  string
+	Points      float64
+	Position    int16
+}
+
+func (q *Queries) AddShare(ctx context.Context, arg AddShareParams) error {
+	_, err := q.db.Exec(ctx, addShare,
+		arg.ResultID,
+		arg.Subject,
+		arg.TeacherID,
+		arg.TeacherName,
+		arg.GroupID,
+		arg.GroupName,
+		arg.OfficeID,
+		arg.OfficeName,
+		arg.Points,
+		arg.Position,
+	)
+	return err
+}
+
 const botHealth = `-- name: BotHealth :one
 SELECT bot_username, bot_started_at, bot_seen_at, bot_report_at, bot_member, bot_reads_all, bot_problem FROM sat_settings
 `
@@ -189,16 +224,41 @@ func (q *Queries) ClearCredits(ctx context.Context, resultID int64) error {
 	return err
 }
 
+const clearShares = `-- name: ClearShares :exec
+DELETE FROM sat_credit_shares WHERE result_id = $1 AND subject = $2
+`
+
+type ClearSharesParams struct {
+	ResultID int64
+	Subject  string
+}
+
+func (q *Queries) ClearShares(ctx context.Context, arg ClearSharesParams) error {
+	_, err := q.db.Exec(ctx, clearShares, arg.ResultID, arg.Subject)
+	return err
+}
+
 const counted = `-- name: Counted :many
 SELECT r.id, r.student_id, r.student_name, r.paper_name, r.test_date, r.total, r.reading_writing, r.math, r.kind, r.validity,
        r.match_outcome, c.subject, coalesce(m.into_id, c.teacher_id, 0)::integer AS teacher_id, c.teacher_name, c.group_id,
-       c.group_name, c.office_id, c.office_name
+       c.group_name, c.office_id, c.office_name, 0::float8 AS share, 0::float8 AS shares
 FROM sat_results r
 JOIN sat_credits c ON c.result_id = r.id
 LEFT JOIN sat_teacher_merges m ON m.teacher_id = c.teacher_id
 WHERE r.status = 'counted'
   AND (c.teacher_id IS NOT NULL OR c.office_id IS NOT NULL OR (r.match_outcome = 'online' AND NOT c.manual))
+  AND NOT EXISTS (SELECT 1 FROM sat_credit_shares x WHERE x.result_id = c.result_id AND x.subject = c.subject)
   AND ($1::bool OR c.office_id = ANY($2::int[]))
+UNION ALL
+SELECT r.id, r.student_id, r.student_name, r.paper_name, r.test_date, r.total, r.reading_writing, r.math, r.kind, r.validity,
+       r.match_outcome, s.subject, coalesce(m.into_id, s.teacher_id)::integer AS teacher_id, s.teacher_name, s.group_id,
+       s.group_name, s.office_id, s.office_name, s.points::float8 AS share,
+       (SELECT sum(x.points) FROM sat_credit_shares x WHERE x.result_id = s.result_id AND x.subject = s.subject)::float8 AS shares
+FROM sat_results r
+JOIN sat_credit_shares s ON s.result_id = r.id
+LEFT JOIN sat_teacher_merges m ON m.teacher_id = s.teacher_id
+WHERE r.status = 'counted'
+  AND ($1::bool OR s.office_id = ANY($2::int[]))
 `
 
 type CountedParams struct {
@@ -225,11 +285,16 @@ type CountedRow struct {
 	GroupName      string
 	OfficeID       pgtype.Int4
 	OfficeName     string
+	Share          float64
+	Shares         float64
 }
 
 // Every credit of a counted result, the teacher as the statistics count them
 // (a merged record counts for the one it was merged into; 0: no teacher, a
-// credit to its place alone, spec 37.4).
+// credit to its place alone, spec 37.4). A subject split between teachers
+// (spec 37.8) comes as its shares instead, a row each: share is the
+// share's points as typed and shares all of the subject's together (0 and
+// 0 for a credit that isn't split).
 func (q *Queries) Counted(ctx context.Context, arg CountedParams) ([]CountedRow, error) {
 	rows, err := q.db.Query(ctx, counted, arg.AllOffices, arg.OfficeIds)
 	if err != nil {
@@ -258,6 +323,8 @@ func (q *Queries) Counted(ctx context.Context, arg CountedParams) ([]CountedRow,
 			&i.GroupName,
 			&i.OfficeID,
 			&i.OfficeName,
+			&i.Share,
+			&i.Shares,
 		); err != nil {
 			return nil, err
 		}
@@ -271,7 +338,9 @@ func (q *Queries) Counted(ctx context.Context, arg CountedParams) ([]CountedRow,
 
 const creditOffices = `-- name: CreditOffices :many
 SELECT DISTINCT ON (office_id) office_id::integer AS office_id, office_name
-FROM sat_credits WHERE office_id IS NOT NULL
+FROM (SELECT office_id, office_name, result_id FROM sat_credits WHERE office_id IS NOT NULL
+      UNION ALL
+      SELECT office_id, office_name, result_id FROM sat_credit_shares WHERE office_id IS NOT NULL) a
 ORDER BY office_id, result_id DESC
 `
 
@@ -280,7 +349,8 @@ type CreditOfficesRow struct {
 	OfficeName string
 }
 
-// The offices SAT credits name, for the places to place (spec 38.5).
+// The offices SAT credits and their shares name, for the places to place
+// (spec 38.5).
 func (q *Queries) CreditOffices(ctx context.Context) ([]CreditOfficesRow, error) {
 	rows, err := q.db.Query(ctx, creditOffices)
 	if err != nil {
@@ -291,6 +361,55 @@ func (q *Queries) CreditOffices(ctx context.Context) ([]CreditOfficesRow, error)
 	for rows.Next() {
 		var i CreditOfficesRow
 		if err := rows.Scan(&i.OfficeID, &i.OfficeName); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const creditShares = `-- name: CreditShares :many
+SELECT result_id, subject, teacher_id, teacher_name, group_id, group_name, office_id, office_name, points::float8 AS points
+FROM sat_credit_shares WHERE result_id = ANY($1::bigint[])
+ORDER BY result_id, subject, position, teacher_id
+`
+
+type CreditSharesRow struct {
+	ResultID    int64
+	Subject     string
+	TeacherID   int32
+	TeacherName string
+	GroupID     pgtype.Int4
+	GroupName   string
+	OfficeID    pgtype.Int4
+	OfficeName  string
+	Points      float64
+}
+
+// The shares of the subjects a person split between teachers (spec 37.8).
+func (q *Queries) CreditShares(ctx context.Context, resultIds []int64) ([]CreditSharesRow, error) {
+	rows, err := q.db.Query(ctx, creditShares, resultIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []CreditSharesRow
+	for rows.Next() {
+		var i CreditSharesRow
+		if err := rows.Scan(
+			&i.ResultID,
+			&i.Subject,
+			&i.TeacherID,
+			&i.TeacherName,
+			&i.GroupID,
+			&i.GroupName,
+			&i.OfficeID,
+			&i.OfficeName,
+			&i.Points,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -422,7 +541,9 @@ func (q *Queries) File(ctx context.Context, id int64) (FileRow, error) {
 
 const inScope = `-- name: InScope :one
 SELECT $1::bool OR EXISTS (
-    SELECT 1 FROM sat_credits c WHERE c.result_id = $2 AND c.office_id = ANY($3::int[]))
+    SELECT 1 FROM sat_credits c WHERE c.result_id = $2 AND c.office_id = ANY($3::int[])
+    UNION ALL
+    SELECT 1 FROM sat_credit_shares s WHERE s.result_id = $2 AND s.office_id = ANY($3::int[]))
 AS ok
 `
 
@@ -537,7 +658,8 @@ const portraitOwner = `-- name: PortraitOwner :one
 SELECT x.id::integer AS id
 FROM (SELECT coalesce((SELECT m.into_id FROM sat_teacher_merges m WHERE m.teacher_id = $1), $1)::integer AS id) x
 WHERE x.id > 0 AND (EXISTS (SELECT 1 FROM teachers t WHERE t.id = x.id)
-                    OR EXISTS (SELECT 1 FROM sat_credits c WHERE c.teacher_id = x.id))
+                    OR EXISTS (SELECT 1 FROM sat_credits c WHERE c.teacher_id = x.id)
+                    OR EXISTS (SELECT 1 FROM sat_credit_shares s WHERE s.teacher_id = x.id))
 `
 
 // Whose portrait a teacher's is: one merged into another (spec 37.8) has it
@@ -556,6 +678,12 @@ WITH credited AS (
     JOIN sat_results r ON r.id = c.result_id
     LEFT JOIN sat_teacher_merges m ON m.teacher_id = c.teacher_id
     WHERE r.status = 'counted' AND c.teacher_id IS NOT NULL
+    UNION
+    SELECT DISTINCT coalesce(m.into_id, s.teacher_id) AS id
+    FROM sat_credit_shares s
+    JOIN sat_results r ON r.id = s.result_id
+    LEFT JOIN sat_teacher_merges m ON m.teacher_id = s.teacher_id
+    WHERE r.status = 'counted'
 ), people AS (
     SELECT t.id FROM teachers t WHERE NOT t.fired
     UNION
@@ -564,6 +692,7 @@ WITH credited AS (
 SELECT x.id::integer AS id,
        coalesce(coalesce(t.first_name_custom, t.first_name) || ' ' || coalesce(t.last_name_custom, t.last_name),
                 (SELECT c.teacher_name FROM sat_credits c WHERE c.teacher_id = x.id ORDER BY c.result_id DESC LIMIT 1),
+                (SELECT s.teacher_name FROM sat_credit_shares s WHERE s.teacher_id = x.id ORDER BY s.result_id DESC LIMIT 1),
                 '')::text AS name,
        coalesce(t.last_name_custom, t.last_name, '')::text AS last_name,
        coalesce(t.fired, true)::bool AS fired,
@@ -877,7 +1006,9 @@ FROM sat_results r
 WHERE ($1::text = '' OR r.status = $1)
   AND ($2::text = '' OR r.paper_name ILIKE '%' || $2 || '%' OR r.student_name ILIKE '%' || $2 || '%')
   AND ($3::bool OR EXISTS (
-        SELECT 1 FROM sat_credits c WHERE c.result_id = r.id AND c.office_id = ANY($4::int[])))
+        SELECT 1 FROM sat_credits c WHERE c.result_id = r.id AND c.office_id = ANY($4::int[])
+        UNION ALL
+        SELECT 1 FROM sat_credit_shares s WHERE s.result_id = r.id AND s.office_id = ANY($4::int[])))
 ORDER BY r.test_date DESC, r.id DESC
 LIMIT $6 OFFSET $5
 `
@@ -1488,7 +1619,9 @@ const statusCounts = `-- name: StatusCounts :many
 SELECT r.status, count(*)::integer AS n
 FROM sat_results r
 WHERE $1::bool OR EXISTS (
-        SELECT 1 FROM sat_credits c WHERE c.result_id = r.id AND c.office_id = ANY($2::int[]))
+        SELECT 1 FROM sat_credits c WHERE c.result_id = r.id AND c.office_id = ANY($2::int[])
+        UNION ALL
+        SELECT 1 FROM sat_credit_shares s WHERE s.result_id = r.id AND s.office_id = ANY($2::int[]))
 GROUP BY r.status
 `
 

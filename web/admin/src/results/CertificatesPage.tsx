@@ -6,6 +6,7 @@ import { useSatResults, type SatResult, type SatStatus } from '../api/hooks';
 import { Empty, ErrorNotice, Loading, PageIcon } from '../components/ui';
 import { branch } from '../lib/names';
 import { MATCH, sittingName, STATUS, STATUS_ORDER, StatusChip, VALIDITY } from './common';
+import { pts } from './StatsPage';
 
 // Every certificate collected (spec 37.8), newest sitting first, to check
 // the ones waiting for a person and to correct any other.
@@ -159,12 +160,23 @@ function Credits({ r }: { r: SatResult }) {
       {shown.map((c) => (
         <span key={c.subject} className="sat-subject">
           <i style={{ background: `var(--sat-${c.subject})` }} aria-hidden />
-          {c.teacher_name ||
+          {c.shares.length > 0 ? (
+            <span>
+              {c.shares.map((s, i) => (
+                <span key={s.teacher_id}>
+                  {i > 0 && ', '}
+                  {s.teacher_name} <span className="small muted tabular">{pts(s.points)}</span>
+                </span>
+              ))}
+            </span>
+          ) : (
+            c.teacher_name ||
             (c.office_id != null ? (
               <span className="muted">No teacher, {c.office_name ? branch(c.office_name) : 'a place'}</span>
             ) : (
               <span className="faint">No teacher found</span>
-            ))}
+            ))
+          )}
         </span>
       ))}
     </div>

@@ -21,7 +21,10 @@ import (
 // applies when the statistics are read, so changing it changes the past too.
 // A subject credited to a place with no teacher (an Online student nobody's
 // account sent, spec 37.4) counts for the place and the school, never for a
-// teacher. Offices left out of the statistics (spec 38.5) count nowhere.
+// teacher. A subject a person split between teachers (spec 37.8) is a top
+// score for each of them and for each of their places, with their share of
+// the points, and once for the school. Offices left out of the statistics
+// (spec 38.5) count nowhere.
 
 // Period narrows the statistics to sittings between From and To (both
 // included; zero: open), and to a place (zero: the whole school, as far as
@@ -216,12 +219,16 @@ type TeacherResult struct {
 	Student  string  `json:"student"`
 	Subject  string  `json:"subject"`
 	Score    int     `json:"score"`
-	Points   float64 `json:"points"`
-	Total    int     `json:"total"`
-	Date     string  `json:"date"`
-	Group    string  `json:"group"`
-	Office   string  `json:"office"`
-	Kind     string  `json:"kind"` // pdf or picture
+	Points   float64 `json:"points"` // the teacher's: their share of a split subject
+	// Of is what the score earns in all, and SharedWith the other teachers
+	// of a split subject (spec 37.8).
+	Of         float64  `json:"of"`
+	SharedWith []string `json:"shared_with"`
+	Total      int      `json:"total"`
+	Date       string   `json:"date"`
+	Group      string   `json:"group"`
+	Office     string   `json:"office"`
+	Kind       string   `json:"kind"` // pdf or picture
 }
 
 type GroupRow struct {
@@ -230,24 +237,48 @@ type GroupRow struct {
 	English int    `json:"english"`
 }
 
+// part is who a counted subject counts for: its one credit (a teacher, a
+// place or both), or one teacher's share of a subject a person split
+// (spec 37.8).
+type part struct {
+	teacherID   int32 // 0: no teacher, the place alone
+	teacherName string
+	groupName   string
+	officeID    int32 // 0: none
+	officeName  string
+	share       float64 // as typed; 0 and 0 for a credit that isn't split
+	shares      float64
+	points      float64 // in a counting: the part's points
+}
+
+// subject is a counted result's subject with its parts.
+type subject struct {
+	row   db.CountedRow // the result (and the first part's credit)
+	parts []part
+}
+
 // counted is a subject of a counted result that earns points: the
-// student's best in the period.
+// student's best in the period. parts are those in the place looked at,
+// each with its points, and points their sum; every is all its parts.
 type counted struct {
 	row    db.CountedRow
 	subj   Subject
 	score  int
+	full   float64 // what the score earns
 	points float64
+	parts  []part
+	every  []part
 }
 
 // ledger is every counted credit the admin may see, read once for a page,
 // with the points table and the places.
 type ledger struct {
-	set     db.SettingsRow
-	table   PointsTable
-	th      Thresholds
-	rows    []db.CountedRow
-	pl      *places.Places
-	offices map[int32]string // the offices credits name, but those left out
+	set      db.SettingsRow
+	table    PointsTable
+	th       Thresholds
+	subjects []subject
+	pl       *places.Places
+	offices  map[int32]string // the offices credits name, but those left out
 }
 
 func (s *Service) ledger(ctx context.Context, sc scope.Offices) (ledger, error) {
@@ -265,11 +296,24 @@ func (s *Service) ledger(ctx context.Context, sc scope.Offices) (ledger, error) 
 	if err != nil {
 		return ledger{}, err
 	}
+	type key struct {
+		id   int64
+		subj string
+	}
+	at := map[key]int{}
 	for _, r := range rows {
 		if b.pl.Excluded(r.OfficeID.Int32) {
 			continue // left out of every figure (spec 38.5)
 		}
-		b.rows = append(b.rows, r)
+		k := key{r.ID, r.Subject}
+		i, ok := at[k]
+		if !ok {
+			i = len(b.subjects)
+			at[k] = i
+			b.subjects = append(b.subjects, subject{row: r})
+		}
+		b.subjects[i].parts = append(b.subjects[i].parts, part{teacherID: r.TeacherID, teacherName: r.TeacherName,
+			groupName: r.GroupName, officeID: r.OfficeID.Int32, officeName: r.OfficeName, share: r.Share, shares: r.Shares})
 		if r.OfficeID.Valid {
 			b.offices[r.OfficeID.Int32] = r.OfficeName
 		}
@@ -277,13 +321,25 @@ func (s *Service) ledger(ctx context.Context, sc scope.Offices) (ledger, error) 
 	return b, nil
 }
 
-// in says whether a credit is in the period and the place.
-func (b ledger) in(p Period, r db.CountedRow) bool {
+// when says whether a result is in the period.
+func (p Period) when(r db.CountedRow) bool {
 	d := r.TestDate.Time
-	if (!p.From.IsZero() && d.Before(p.From)) || (!p.To.IsZero() && d.After(p.To)) {
-		return false
+	return (p.From.IsZero() || !d.Before(p.From)) && (p.To.IsZero() || !d.After(p.To))
+}
+
+// in is a subject's parts in the period and the place: none when it is
+// outside them.
+func (b ledger) in(p Period, sj subject) []part {
+	if !p.when(sj.row) {
+		return nil
 	}
-	return b.pl.Match(p.Place, r.OfficeID.Int32)
+	var out []part
+	for _, pt := range sj.parts {
+		if b.pl.Match(p.Place, pt.officeID) {
+			out = append(out, pt)
+		}
+	}
+	return out
 }
 
 // place checks a period's place against the places, and fills it in.
@@ -319,13 +375,20 @@ func (b ledger) counting(p Period) []counted {
 		subj    Subject
 	}
 	best := map[key]counted{}
-	for _, r := range b.rows {
-		if !b.in(p, r) {
+	for _, sj := range b.subjects {
+		kept := b.in(p, sj)
+		if len(kept) == 0 {
 			continue
 		}
+		r := sj.row
 		subj := Subject(r.Subject)
-		c := counted{row: r, subj: subj, score: int(score(subj, r.ReadingWriting, r.Math))}
-		c.points = b.table.Of(subj, c.score)
+		c := counted{row: r, subj: subj, score: int(score(subj, r.ReadingWriting, r.Math)), every: sj.parts}
+		c.full = b.table.Of(subj, c.score)
+		for _, pt := range kept {
+			pt.points = shareOf(pt.share, pt.shares, c.full)
+			c.points += pt.points
+			c.parts = append(c.parts, pt)
+		}
 		k := key{studentKey(r), subj}
 		if prev, ok := best[k]; ok && (prev.score > c.score || (prev.score == c.score && !prev.row.TestDate.Time.After(r.TestDate.Time))) {
 			continue
@@ -334,7 +397,7 @@ func (b ledger) counting(p Period) []counted {
 	}
 	out := make([]counted, 0, len(best))
 	for _, c := range best {
-		if c.points > 0 {
+		if c.full > 0 {
 			out = append(out, c)
 		}
 	}
@@ -376,37 +439,36 @@ func (s *Service) Stats(ctx context.Context, sc scope.Offices, p Period) (Overvi
 	sums := map[int32]int{}
 	offs := map[int32]map[string]bool{}
 	for _, c := range all {
-		if c.row.OfficeID.Valid {
-			br := branches[c.row.OfficeID.Int32]
+		for _, pt := range c.byPlace() {
+			br := branches[pt.officeID]
 			if br == nil {
-				br = b.branch(c.row.OfficeID.Int32, c.row.OfficeName)
-				branches[c.row.OfficeID.Int32] = br
+				br = b.branch(pt.officeID, pt.officeName)
+				branches[pt.officeID] = br
 			}
 			if c.subj == Math {
 				br.Math++
 			} else {
 				br.English++
 			}
-			br.Points += c.points
-			if c.row.TeacherID == 0 {
+			br.Points += pt.points
+			if pt.teacherID == 0 {
 				br.NoTeacher++
 			}
 		}
-		if c.row.TeacherID == 0 {
-			continue // counts for its place alone
-		}
-		t := teachers[c.row.TeacherID]
-		if t == nil {
-			t = names.row(c.row.TeacherID, c.row.TeacherName)
-			t.Trend = make([]int, len(out.Sittings))
-			teachers[c.row.TeacherID] = t
-			offs[c.row.TeacherID] = map[string]bool{}
-		}
-		add(t, c)
-		sums[c.row.TeacherID] += c.score
-		t.Trend[at[c.row.TestDate.Time.Format(time.DateOnly)]]++
-		if c.row.OfficeName != "" {
-			offs[c.row.TeacherID][c.row.OfficeName] = true
+		for _, pt := range c.byTeacher() { // a part with no teacher counts for its place alone
+			t := teachers[pt.teacherID]
+			if t == nil {
+				t = names.row(pt.teacherID, pt.teacherName)
+				t.Trend = make([]int, len(out.Sittings))
+				teachers[pt.teacherID] = t
+				offs[pt.teacherID] = map[string]bool{}
+			}
+			add(t, c, pt.points)
+			sums[pt.teacherID] += c.score
+			t.Trend[at[c.row.TestDate.Time.Format(time.DateOnly)]]++
+			if pt.officeName != "" {
+				offs[pt.teacherID][pt.officeName] = true
+			}
 		}
 	}
 	out.Totals = totals(all)
@@ -445,18 +507,18 @@ func (s *Service) Stats(ctx context.Context, sc scope.Offices, p Period) (Overvi
 		byTeacher, byBranch := map[int32]int{}, map[int32]int{}
 		teacherPoints, branchPoints := map[int32]*Split{}, map[int32]float64{}
 		for _, c := range prev {
-			if c.row.TeacherID != 0 {
-				byTeacher[c.row.TeacherID]++
-				sp := teacherPoints[c.row.TeacherID]
+			for _, pt := range c.byTeacher() {
+				byTeacher[pt.teacherID]++
+				sp := teacherPoints[pt.teacherID]
 				if sp == nil {
 					sp = &Split{}
-					teacherPoints[c.row.TeacherID] = sp
+					teacherPoints[pt.teacherID] = sp
 				}
-				sp.add(c)
+				sp.add(c.subj, pt.points)
 			}
-			if c.row.OfficeID.Valid {
-				byBranch[c.row.OfficeID.Int32]++
-				branchPoints[c.row.OfficeID.Int32] += c.points
+			for _, pt := range c.byPlace() {
+				byBranch[pt.officeID]++
+				branchPoints[pt.officeID] += pt.points
 			}
 		}
 		for i := range out.Teachers {
@@ -502,13 +564,62 @@ func (b ledger) branch(id int32, name string) *BranchRow {
 	return br
 }
 
-func (sp *Split) add(c counted) {
-	sp.Points += c.points
-	if c.subj == Math {
-		sp.Math += c.points
+func (sp *Split) add(subj Subject, points float64) {
+	sp.Points += points
+	if subj == Math {
+		sp.Math += points
 	} else {
-		sp.English += c.points
+		sp.English += points
 	}
+}
+
+// byTeacher is a counted subject's teachers, each once with their points
+// (two records merged into one teacher join theirs); no part with no
+// teacher.
+func (c counted) byTeacher() []part {
+	var out []part
+	for _, pt := range c.parts {
+		if pt.teacherID == 0 {
+			continue
+		}
+		joined := false
+		for i := range out {
+			if out[i].teacherID == pt.teacherID {
+				out[i].points += pt.points
+				joined = true
+			}
+		}
+		if !joined {
+			out = append(out, pt)
+		}
+	}
+	return out
+}
+
+// byPlace is a counted subject's places, each once with its points and
+// with no teacher (teacherID 0) when any of its parts there has none; no
+// part with no place.
+func (c counted) byPlace() []part {
+	var out []part
+	for _, pt := range c.parts {
+		if pt.officeID == 0 {
+			continue
+		}
+		joined := false
+		for i := range out {
+			if out[i].officeID == pt.officeID {
+				out[i].points += pt.points
+				if pt.teacherID == 0 {
+					out[i].teacherID = 0
+				}
+				joined = true
+			}
+		}
+		if !joined {
+			out = append(out, pt)
+		}
+	}
+	return out
 }
 
 // roundRow keeps a row's points to two decimals, as the table has them.
@@ -549,9 +660,15 @@ func totals(all []counted) Totals {
 	for _, c := range all {
 		results[c.row.ID] = true
 		students[studentKey(c.row)] = true
-		if c.row.TeacherID != 0 {
-			teachers[c.row.TeacherID] = true
-		} else {
+		none := false
+		for _, pt := range c.parts {
+			if pt.teacherID != 0 {
+				teachers[pt.teacherID] = true
+			} else {
+				none = true
+			}
+		}
+		if none {
 			t.NoTeacher++
 		}
 		if c.subj == Math {
@@ -580,10 +697,11 @@ var (
 func (b ledger) bands(p Period) Bands {
 	total := map[int64]int{}
 	section := map[Subject]map[int64]int{Math: {}, English: {}}
-	for _, r := range b.rows {
-		if !b.in(p, r) {
+	for _, sj := range b.subjects {
+		if len(b.in(p, sj)) == 0 {
 			continue
 		}
+		r := sj.row
 		k := studentKey(r)
 		if r.Total >= 400 {
 			total[k] = max(total[k], int(r.Total))
@@ -623,9 +741,9 @@ func (b ledger) bands(p Period) Bands {
 // years are each calendar year's figures in a place, oldest first.
 func (b ledger) years(place places.Filter) []Year {
 	seen := map[int]bool{}
-	for _, r := range b.rows {
-		if r.TestDate.Valid {
-			seen[r.TestDate.Time.Year()] = true
+	for _, sj := range b.subjects {
+		if sj.row.TestDate.Valid {
+			seen[sj.row.TestDate.Time.Year()] = true
 		}
 	}
 	list := make([]int, 0, len(seen))
@@ -653,10 +771,15 @@ func (s *Service) Teacher(ctx context.Context, sc scope.Offices, id int32, p Per
 		return TeacherDetail{}, err
 	}
 	th := b.th
+	// The teacher's subjects, each with their own part alone (their share
+	// of a split one).
 	var mine []counted
 	for _, c := range all {
-		if c.row.TeacherID == id {
-			mine = append(mine, c)
+		for _, pt := range c.byTeacher() {
+			if pt.teacherID == id {
+				c.points, c.parts = pt.points, []part{pt}
+				mine = append(mine, c)
+			}
 		}
 	}
 	names, err := s.teacherNames(ctx, mine)
@@ -684,28 +807,37 @@ func (s *Service) Teacher(ctx context.Context, sc scope.Offices, id int32, p Per
 	offices := map[string]bool{}
 	sum := 0
 	for _, c := range mine {
+		pt := c.parts[0]
 		if t.Name == "" {
-			t.Name = c.row.TeacherName
+			t.Name = pt.teacherName
 		}
-		add(t, c)
+		add(t, c, pt.points)
 		sum += c.score
 		t.Trend[at[c.row.TestDate.Time.Format(time.DateOnly)]]++
-		if c.row.OfficeName != "" {
-			offices[c.row.OfficeName] = true
+		if pt.officeName != "" {
+			offices[pt.officeName] = true
 		}
-		g := groups[c.row.GroupName]
+		g := groups[pt.groupName]
 		if g == nil {
-			g = &GroupRow{Name: c.row.GroupName}
-			groups[c.row.GroupName] = g
+			g = &GroupRow{Name: pt.groupName}
+			groups[pt.groupName] = g
 		}
 		if c.subj == Math {
 			g.Math++
 		} else {
 			g.English++
 		}
+		shared := []string{}
+		for _, o := range c.every {
+			if o.teacherID != 0 && o.teacherID != id {
+				if n := names.row(o.teacherID, o.teacherName).Name; n != "" && !contains(shared, n) {
+					shared = append(shared, n)
+				}
+			}
+		}
 		out.Results = append(out.Results, TeacherResult{ResultID: c.row.ID, Student: student(c.row), Subject: string(c.subj),
-			Score: c.score, Points: c.points, Total: int(c.row.Total), Date: c.row.TestDate.Time.Format(time.DateOnly), Group: c.row.GroupName,
-			Office: c.row.OfficeName, Kind: c.row.Kind})
+			Score: c.score, Points: roundPoints(pt.points), Of: c.full, SharedWith: shared, Total: int(c.row.Total),
+			Date: c.row.TestDate.Time.Format(time.DateOnly), Group: pt.groupName, Office: pt.officeName, Kind: c.row.Kind})
 	}
 	if t.Total > 0 {
 		t.Average = float64(int(float64(sum)/float64(t.Total)*10+0.5)) / 10
@@ -733,15 +865,17 @@ func (s *Service) Teacher(ctx context.Context, sc scope.Offices, id int32, p Per
 	return out, nil
 }
 
-func add(t *TeacherRow, c counted) {
+// add counts a subject for a teacher, with their points: a top score each
+// teacher of a split subject has, the points shared (spec 37.8).
+func add(t *TeacherRow, c counted, points float64) {
 	if c.subj == Math {
 		t.Math++
-		t.MathPoints += c.points
+		t.MathPoints += points
 	} else {
 		t.English++
-		t.EnglishPoints += c.points
+		t.EnglishPoints += points
 	}
-	t.Points += c.points
+	t.Points += points
 	t.Total++
 	t.Best = max(t.Best, c.score)
 	if c.score == 800 {
@@ -825,15 +959,17 @@ func top(all []counted, names teacherNames, n int) []TopResult {
 			by[c.row.ID] = t
 			order = append(order, t)
 		}
-		tt := TopTeacher{Subject: c.subj, Office: c.row.OfficeName, Points: c.points}
-		if c.row.TeacherID != 0 {
-			who := names.row(c.row.TeacherID, c.row.TeacherName)
-			if who.Name != "" && !contains(t.Teachers, who.Name) {
-				t.Teachers = append(t.Teachers, who.Name)
+		for _, pt := range c.parts { // a split subject's teachers each, with their points
+			tt := TopTeacher{Subject: c.subj, Office: pt.officeName, Points: roundPoints(pt.points)}
+			if pt.teacherID != 0 {
+				who := names.row(pt.teacherID, pt.teacherName)
+				if who.Name != "" && !contains(t.Teachers, who.Name) {
+					t.Teachers = append(t.Teachers, who.Name)
+				}
+				tt.ID, tt.Name, tt.PhotoURL = who.ID, who.Name, who.PhotoURL
 			}
-			tt.ID, tt.Name, tt.PhotoURL = who.ID, who.Name, who.PhotoURL
+			t.Taught = append(t.Taught, tt)
 		}
-		t.Taught = append(t.Taught, tt)
 	}
 	for _, t := range order { // Reading and Writing first, as reports have it
 		sort.SliceStable(t.Taught, func(i, j int) bool { return t.Taught[i].Subject == English && t.Taught[j].Subject != English })
@@ -870,9 +1006,11 @@ func (s *Service) teacherNames(ctx context.Context, all []counted) (teacherNames
 	ids := []int32{}
 	seen := map[int32]bool{}
 	for _, c := range all {
-		if c.row.TeacherID != 0 && !seen[c.row.TeacherID] {
-			seen[c.row.TeacherID] = true
-			ids = append(ids, c.row.TeacherID)
+		for _, pt := range c.every { // a split subject's other teachers too, for their names
+			if pt.teacherID != 0 && !seen[pt.teacherID] {
+				seen[pt.teacherID] = true
+				ids = append(ids, pt.teacherID)
+			}
 		}
 	}
 	return s.teacherNamesOf(ctx, ids)
