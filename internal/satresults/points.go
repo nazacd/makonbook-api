@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math"
 	"sort"
+	"strconv"
 
 	db "github.com/nazacd/makonbook-api/internal/satresults/satresultsdb"
 )
@@ -100,6 +101,21 @@ func pointsOf(set db.SettingsRow) PointsTable {
 
 // roundPoints keeps two decimals, as the table has them.
 func roundPoints(p float64) float64 { return math.Round(p*100) / 100 }
+
+// shareOf is a share's part of what a subject earns now (spec 37.8): the
+// points typed, of all the subject's shares typed, of full. With the table
+// as it was when the subject was split, that is what was typed; a change
+// of the table keeps the proportions. A credit that isn't split (sum 0)
+// has it all.
+func shareOf(share, sum, full float64) float64 {
+	if sum <= 0 {
+		return full
+	}
+	return full * share / sum
+}
+
+// fmtPoints writes points as people read them: 2.5, 4, 1.25.
+func fmtPoints(p float64) string { return strconv.FormatFloat(roundPoints(p), 'f', -1, 64) }
 
 // SavePoints replaces the points table (and with it the thresholds).
 func (s *Service) SavePoints(ctx context.Context, t PointsTable, by string) (Settings, error) {

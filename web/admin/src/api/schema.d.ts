@@ -6669,8 +6669,8 @@ export interface paths {
         };
         get?: never;
         /**
-         * Credit a subject to a teacher or a place by hand
-         * @description Spec 37.8. A teacher alone is credited in their group's branch; a place (`office_id`: the Online department's office or a branch, never one left out) with no teacher counts there with no teacher; both together credit the teacher in that place; neither takes the credit away. A credit set by hand stays when the result is matched again.
+         * Credit a subject to a teacher or a place by hand, or split it between teachers
+         * @description Spec 37.8. A teacher alone is credited in their group's branch; a place (`office_id`: the Online department's office or a branch, never one left out) with no teacher counts there with no teacher; both together credit the teacher in that place; neither takes the credit away. `shares` splits the subject's points between 2 to 5 teachers who taught the student one after the other (then `teacher_id` and `office_id` are not read): each teacher once, HolliHop's, each share above 0 with two decimals at most, all of them adding up to what the score earns; each share counts for its teacher's place (`office_id`, else their group's branch), and each teacher counts the top score. A credit set by hand, split or not, stays when the result is matched again; crediting one teacher or a place ends a split.
          */
         put: operations["adminSatSetCredit"];
         post?: never;
@@ -12031,7 +12031,7 @@ export interface components {
                 reading_writing: number;
                 math: number;
                 teachers: string[];
-                /** @description Each subject counted (Reading and Writing first) and its teacher, with their picture */
+                /** @description Each subject counted (Reading and Writing first) and its teacher, with their picture; a subject split between teachers (spec 37.8) has a row each, with their points */
                 taught: {
                     /** @enum {string} */
                     subject: "english" | "math";
@@ -12199,7 +12199,12 @@ export interface components {
                 /** @enum {string} */
                 subject: "math" | "english";
                 score: number;
+                /** @description The teacher's: their share of a subject split between teachers */
                 points: number;
+                /** @description What the score earns in all */
+                of: number;
+                /** @description The other teachers of a split subject (spec 37.8) */
+                shared_with: string[];
                 total: number;
                 /** Format: date */
                 date: string;
@@ -12245,6 +12250,22 @@ export interface components {
             office_name: string;
             /** @description Set by a person */
             manual: boolean;
+            /** @description The subject split between teachers by a person (spec 37.8), each with its part of `points` (the teacher and place above are the biggest share's); empty when it isn't split. */
+            shares: components["schemas"]["SatCreditShare"][];
+        };
+        SatCreditShare: {
+            /** Format: int32 */
+            teacher_id: number;
+            teacher_name: string;
+            group_name: string;
+            /**
+             * Format: int32
+             * @description The place this share counts for
+             */
+            office_id: number | null;
+            office_name: string;
+            /** @description The share's points: as typed while the points table is the same, its part of what the score earns now when the table changed */
+            points: number;
         };
         SatResult: {
             /** Format: int64 */
@@ -25352,6 +25373,16 @@ export interface operations {
                      * @description The place: an office id from the result's `places`
                      */
                     office_id?: number | null;
+                    shares?: {
+                        /** Format: int32 */
+                        teacher_id: number;
+                        /**
+                         * Format: int32
+                         * @description The share's place; null: the teacher's group's branch
+                         */
+                        office_id?: number | null;
+                        points: number;
+                    }[];
                 };
             };
         };

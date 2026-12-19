@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"sort"
 	"strings"
 	"time"
@@ -55,6 +56,19 @@ type ItemCredit struct {
 	OfficeID    *int32  `json:"office_id"`
 	OfficeName  string  `json:"office_name"`
 	Manual      bool    `json:"manual"`
+	// Shares: the subject split between teachers by a person (spec 37.8),
+	// each with its part of Points; empty when it isn't split.
+	Shares []CreditShare `json:"shares"`
+}
+
+// CreditShare is one teacher's share of a split subject.
+type CreditShare struct {
+	TeacherID   int32   `json:"teacher_id"`
+	TeacherName string  `json:"teacher_name"`
+	GroupName   string  `json:"group_name"`
+	OfficeID    *int32  `json:"office_id"`
+	OfficeName  string  `json:"office_name"`
+	Points      float64 `json:"points"`
 }
 
 // Page is a page of the results list.
@@ -165,10 +179,29 @@ func (s *Service) credits(ctx context.Context, q *db.Queries, ids []int64) (map[
 	if err != nil {
 		return nil, err
 	}
+	shares, err := q.CreditShares(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+	type key struct {
+		id   int64
+		subj string
+	}
+	split := map[key][]CreditShare{}
+	for _, sh := range shares {
+		k := key{sh.ResultID, sh.Subject}
+		split[k] = append(split[k], CreditShare{TeacherID: sh.TeacherID, TeacherName: sh.TeacherName, GroupName: sh.GroupName,
+			OfficeID: ptr4(sh.OfficeID), OfficeName: sh.OfficeName, Points: sh.Points})
+	}
 	out := map[int64][]ItemCredit{}
 	for _, c := range rows {
+		sh := split[key{c.ResultID, c.Subject}]
+		if sh == nil {
+			sh = []CreditShare{}
+		}
 		out[c.ResultID] = append(out[c.ResultID], ItemCredit{Subject: c.Subject, TeacherID: ptr4(c.TeacherID),
-			TeacherName: c.TeacherName, GroupName: c.GroupName, OfficeID: ptr4(c.OfficeID), OfficeName: c.OfficeName, Manual: c.Manual})
+			TeacherName: c.TeacherName, GroupName: c.GroupName, OfficeID: ptr4(c.OfficeID), OfficeName: c.OfficeName, Manual: c.Manual,
+			Shares: sh})
 	}
 	for _, id := range ids {
 		if out[id] == nil {
@@ -178,8 +211,8 @@ func (s *Service) credits(ctx context.Context, q *db.Queries, ids []int64) (map[
 	return out, nil
 }
 
-// fill sets each credit's score and points, and lists the subjects without
-// a credit.
+// fill sets each credit's score and points (a split subject's shares their
+// part of them, spec 37.1), and lists the subjects without a credit.
 func fill(it *Item, table PointsTable) {
 	have := map[string]bool{}
 	for i := range it.Credits {
@@ -188,12 +221,19 @@ func fill(it *Item, table PointsTable) {
 		c.Score = int(score(Subject(c.Subject), int16(it.ReadingWriting), int16(it.Math))) //nolint:gosec // scores of 4 digits at most
 		c.Points = table.Of(Subject(c.Subject), c.Score)
 		c.Reaches = c.Points > 0
+		sum := 0.0
+		for _, sh := range c.Shares {
+			sum += sh.Points
+		}
+		for j := range c.Shares {
+			c.Shares[j].Points = roundPoints(shareOf(c.Shares[j].Points, sum, c.Points))
+		}
 	}
 	for _, subj := range Subjects {
 		if !have[string(subj)] {
 			sc := int(score(subj, int16(it.ReadingWriting), int16(it.Math))) //nolint:gosec // scores of 4 digits at most
 			pts := table.Of(subj, sc)
-			it.Credits = append(it.Credits, ItemCredit{Subject: string(subj), Score: sc, Points: pts, Reaches: pts > 0})
+			it.Credits = append(it.Credits, ItemCredit{Subject: string(subj), Score: sc, Points: pts, Reaches: pts > 0, Shares: []CreditShare{}})
 		}
 	}
 	sort.Slice(it.Credits, func(i, j int) bool { return it.Credits[i].Subject < it.Credits[j].Subject })
@@ -404,7 +444,7 @@ func (s *Service) SetStudent(ctx context.Context, sc scope.Offices, id int64, st
 // place of the group they taught it in, a place alone counts there with no
 // teacher, neither counts nowhere. It stays when the result is matched
 // again.
-func (s *Service) SetCredit(ctx context.Context, sc scope.Offices, id int64, subject Subject, teacherID, officeID int32, by string) (Detail, error) {
+func (s *Service) SetCredit(ctx context.Context, sc scope.Offices, id int64, subject Subject, teacherID, officeID int32, shares []ShareIn, by string) (Detail, error) {
 	if subject != Math && subject != English {
 		return Detail{}, &InputError{"unknown subject"}
 	}
@@ -421,6 +461,9 @@ func (s *Service) SetCredit(ctx context.Context, sc scope.Offices, id int64, sub
 	b, err := s.lib.get(ctx, false)
 	if err != nil {
 		return Detail{}, fmt.Errorf("read HolliHop: %w", err)
+	}
+	if len(shares) > 0 {
+		return s.split(ctx, q, f, subject, b, shares)
 	}
 	office := ""
 	if officeID != 0 {
@@ -442,10 +485,130 @@ func (s *Service) SetCredit(ctx context.Context, sc scope.Offices, id int64, sub
 	} else if officeID != 0 {
 		p.OfficeID, p.OfficeName = int4Or(officeID), office
 	}
-	if err := q.SetCredit(ctx, p); err != nil {
+	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		qt := q.WithTx(tx)
+		if err := qt.SetCredit(ctx, p); err != nil {
+			return err
+		}
+		return qt.ClearShares(ctx, db.ClearSharesParams{ResultID: id, Subject: string(subject)})
+	})
+	if err != nil {
 		return Detail{}, err
 	}
 	return s.Result(ctx, scope.Offices{All: true}, id)
+}
+
+// ShareIn is one teacher's share of a subject split by hand (spec 37.8):
+// the teacher, the place (0: their group's branch) and the points.
+type ShareIn struct {
+	TeacherID int32   `json:"teacher_id"`
+	OfficeID  int32   `json:"office_id"`
+	Points    float64 `json:"points"`
+}
+
+// maxShares is how many teachers one subject can be split between.
+const maxShares = 5
+
+// split is a subject's points split between teachers by a person: two to
+// five teachers HolliHop has, each once, whose points (above 0, two
+// decimals at most) add up to what the score earns. Each share counts for
+// its teacher's place: the one chosen, else their group's branch. The
+// credit itself takes the biggest share's teacher and place.
+func (s *Service) split(ctx context.Context, q *db.Queries, f db.FactsRow, subject Subject, b *book, in []ShareIn) (Detail, error) {
+	if len(in) < 2 || len(in) > maxShares {
+		return Detail{}, &InputError{fmt.Sprintf("a subject is split between 2 to %d teachers", maxShares)}
+	}
+	set, err := q.Settings(ctx)
+	if err != nil {
+		return Detail{}, err
+	}
+	full := pointsOf(set).Of(subject, int(score(subject, f.ReadingWriting, f.Math)))
+	if full <= 0 {
+		return Detail{}, &InputError{"this score earns no points, so there is nothing to split"}
+	}
+	// A teacher who has the credit or a share already keeps its group: the
+	// student's own group, which the teacher's other groups may not be.
+	had := map[int32]Credit{}
+	credits, err := q.Credits(ctx, []int64{f.ID})
+	if err != nil {
+		return Detail{}, err
+	}
+	for _, c := range credits {
+		if c.Subject == string(subject) && c.TeacherID.Valid {
+			had[c.TeacherID.Int32] = Credit{GroupID: c.GroupID.Int32, GroupName: c.GroupName, OfficeID: c.OfficeID.Int32, OfficeName: c.OfficeName}
+		}
+	}
+	before, err := q.CreditShares(ctx, []int64{f.ID})
+	if err != nil {
+		return Detail{}, err
+	}
+	for _, c := range before {
+		if c.Subject == string(subject) {
+			had[c.TeacherID] = Credit{GroupID: c.GroupID.Int32, GroupName: c.GroupName, OfficeID: c.OfficeID.Int32, OfficeName: c.OfficeName}
+		}
+	}
+	seen := map[int32]bool{}
+	sum, biggest := 0.0, 0
+	add := make([]db.AddShareParams, 0, len(in))
+	for i, sh := range in {
+		if _, ok := b.teachers[sh.TeacherID]; !ok || sh.TeacherID <= 0 {
+			return Detail{}, &InputError{"no such teacher in HolliHop"}
+		}
+		if seen[sh.TeacherID] {
+			return Detail{}, &InputError{b.teacherName(sh.TeacherID) + " has two shares: give each teacher one"}
+		}
+		seen[sh.TeacherID] = true
+		if !(sh.Points > 0) || sh.Points > 1000 || math.Abs(sh.Points*100-math.Round(sh.Points*100)) > 1e-9 {
+			return Detail{}, &InputError{"each share's points are above 0, with two decimals at most"}
+		}
+		sum += sh.Points
+		if sh.Points > in[biggest].Points {
+			biggest = i
+		}
+		cr, ok := had[sh.TeacherID]
+		if !ok || cr.GroupID == 0 || (sh.OfficeID != 0 && cr.OfficeID != sh.OfficeID) {
+			cr = b.groups.Taught(sh.TeacherID, subject, f.TestDate.Time)
+		}
+		if sh.OfficeID != 0 && cr.OfficeID != sh.OfficeID {
+			name, err := s.officeName(ctx, sh.OfficeID)
+			if err != nil {
+				return Detail{}, err
+			}
+			cr = Credit{OfficeID: sh.OfficeID, OfficeName: name} // the place chosen, not a group there
+		} else if cr.OfficeID != 0 {
+			if _, err := s.officeName(ctx, cr.OfficeID); err != nil {
+				return Detail{}, &InputError{b.teacherName(sh.TeacherID) + "'s group is in an office left out of the statistics: choose a place"}
+			}
+		}
+		add = append(add, db.AddShareParams{ResultID: f.ID, Subject: string(subject), TeacherID: sh.TeacherID,
+			TeacherName: b.teacherName(sh.TeacherID), GroupID: int4Or(cr.GroupID), GroupName: cr.GroupName,
+			OfficeID: int4Or(cr.OfficeID), OfficeName: cr.OfficeName, Points: roundPoints(sh.Points), Position: int16(i)}) //nolint:gosec // 5 at most
+	}
+	if math.Abs(sum-full) > 0.005 {
+		return Detail{}, &InputError{fmt.Sprintf("the shares add up to %s, but the score earns %s points", fmtPoints(sum), fmtPoints(full))}
+	}
+	big := add[biggest]
+	credit := db.SetCreditParams{ResultID: f.ID, Subject: string(subject), TeacherID: int4Or(big.TeacherID), TeacherName: big.TeacherName,
+		GroupID: big.GroupID, GroupName: big.GroupName, OfficeID: big.OfficeID, OfficeName: big.OfficeName}
+	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		qt := q.WithTx(tx)
+		if err := qt.SetCredit(ctx, credit); err != nil {
+			return err
+		}
+		if err := qt.ClearShares(ctx, db.ClearSharesParams{ResultID: f.ID, Subject: string(subject)}); err != nil {
+			return err
+		}
+		for _, a := range add {
+			if err := qt.AddShare(ctx, a); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return Detail{}, err
+	}
+	return s.Result(ctx, scope.Offices{All: true}, f.ID)
 }
 
 // officeName is an office a credit can go to: known, and not left out of

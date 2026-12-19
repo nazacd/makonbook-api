@@ -852,6 +852,27 @@ code { font: 12px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
 .sat-credits { display: grid; gap: 2px; }
 .sat-credit-edit { display: grid; gap: 12px; padding: 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface-2); }
 .sat-credit-edit .select { max-width: 320px; }
+/* A subject split between teachers (spec 37.8): each share a line, and
+   the editor a row a teacher, the last one's points what is left. */
+.sat-left-0 { height: 20px; font-size: 11px; vertical-align: 1px; }
+.sat-shares { list-style: none; margin: 6px 0 0; padding: 0; display: grid; gap: 4px; }
+.sat-shares li { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: baseline; gap: 0 12px; }
+.sat-share-points { font-weight: 600; white-space: nowrap; }
+.sat-split { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.sat-split-row { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr) 128px 32px; gap: 12px; align-items: start;
+  padding: 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
+.sat-split-row .select { max-width: none; width: 100%; }
+.sat-split-points .input { width: 100%; }
+.sat-split-rest { display: flex; align-items: baseline; gap: 6px; min-height: 38px; padding-top: 8px; flex-wrap: wrap; }
+.sat-split-rest b { font-size: 18px; }
+.sat-split-rest.bad b { color: var(--danger); }
+.sat-split-remove { margin-top: 24px; }
+.sat-shared { display: block; white-space: normal; }
+@media (max-width: 760px) {
+  .sat-split-row { grid-template-columns: minmax(0, 1fr) 32px; }
+  .sat-split-row > .field { grid-column: 1; }
+  .sat-split-remove { grid-column: 2; grid-row: 1; margin-top: 0; }
+}
 /* The points table in Results settings: a score and its points a row. */
 .sat-points { display: grid; gap: 6px; margin: 0; padding: 0; border: 0; min-width: 0; }
 .sat-points-head, .sat-points-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 34px; gap: 8px; align-items: center; }
