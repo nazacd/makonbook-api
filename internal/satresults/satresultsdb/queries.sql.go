@@ -12,23 +12,29 @@ import (
 )
 
 const addCredit = `-- name: AddCredit :exec
-INSERT INTO sat_credits (result_id, subject, teacher_id, teacher_name, group_id, group_name, office_id, office_name, manual)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+INSERT INTO sat_credits (result_id, subject, teacher_id, teacher_name, group_id, group_name, office_id, office_name, manual,
+                         studied_until, taught_days)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9,
+        $10, $11)
 ON CONFLICT (result_id, subject) DO NOTHING
 `
 
 type AddCreditParams struct {
-	ResultID    int64
-	Subject     string
-	TeacherID   pgtype.Int4
-	TeacherName string
-	GroupID     pgtype.Int4
-	GroupName   string
-	OfficeID    pgtype.Int4
-	OfficeName  string
-	Manual      bool
+	ResultID     int64
+	Subject      string
+	TeacherID    pgtype.Int4
+	TeacherName  string
+	GroupID      pgtype.Int4
+	GroupName    string
+	OfficeID     pgtype.Int4
+	OfficeName   string
+	Manual       bool
+	StudiedUntil pgtype.Date
+	TaughtDays   pgtype.Int4
 }
 
+// studied_until and taught_days: what HolliHop says (spec 37.4), NULL when
+// it says nothing.
 func (q *Queries) AddCredit(ctx context.Context, arg AddCreditParams) error {
 	_, err := q.db.Exec(ctx, addCredit,
 		arg.ResultID,
@@ -40,6 +46,8 @@ func (q *Queries) AddCredit(ctx context.Context, arg AddCreditParams) error {
 		arg.OfficeID,
 		arg.OfficeName,
 		arg.Manual,
+		arg.StudiedUntil,
+		arg.TaughtDays,
 	)
 	return err
 }
@@ -142,9 +150,10 @@ func (q *Queries) AddResult(ctx context.Context, arg AddResultParams) (int64, er
 }
 
 const addShare = `-- name: AddShare :exec
-INSERT INTO sat_credit_shares (result_id, subject, teacher_id, teacher_name, group_id, group_name, office_id, office_name, points, position)
+INSERT INTO sat_credit_shares (result_id, subject, teacher_id, teacher_name, group_id, group_name, office_id, office_name, points, position,
+                               taught_days, last_day, bonus)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8,
-        $9::float8, $10)
+        $9::float8, $10, $11, $12, $13)
 `
 
 type AddShareParams struct {
@@ -158,6 +167,9 @@ type AddShareParams struct {
 	OfficeName  string
 	Points      float64
 	Position    int16
+	TaughtDays  pgtype.Int4
+	LastDay     pgtype.Date
+	Bonus       bool
 }
 
 func (q *Queries) AddShare(ctx context.Context, arg AddShareParams) error {
@@ -172,6 +184,9 @@ func (q *Queries) AddShare(ctx context.Context, arg AddShareParams) error {
 		arg.OfficeName,
 		arg.Points,
 		arg.Position,
+		arg.TaughtDays,
+		arg.LastDay,
+		arg.Bonus,
 	)
 	return err
 }
@@ -241,7 +256,8 @@ func (q *Queries) ClearShares(ctx context.Context, arg ClearSharesParams) error 
 const counted = `-- name: Counted :many
 SELECT r.id, r.student_id, r.student_name, r.paper_name, r.test_date, r.total, r.reading_writing, r.math, r.kind, r.validity,
        r.match_outcome, c.subject, coalesce(m.into_id, c.teacher_id, 0)::integer AS teacher_id, c.teacher_name, c.group_id,
-       c.group_name, c.office_id, c.office_name, 0::float8 AS share, 0::float8 AS shares
+       c.group_name, c.office_id, c.office_name, 0::float8 AS share, 0::float8 AS shares,
+       c.studied_until, c.taught_days, true AS bonus
 FROM sat_results r
 JOIN sat_credits c ON c.result_id = r.id
 LEFT JOIN sat_teacher_merges m ON m.teacher_id = c.teacher_id
@@ -253,9 +269,11 @@ UNION ALL
 SELECT r.id, r.student_id, r.student_name, r.paper_name, r.test_date, r.total, r.reading_writing, r.math, r.kind, r.validity,
        r.match_outcome, s.subject, coalesce(m.into_id, s.teacher_id)::integer AS teacher_id, s.teacher_name, s.group_id,
        s.group_name, s.office_id, s.office_name, s.points::float8 AS share,
-       (SELECT sum(x.points) FROM sat_credit_shares x WHERE x.result_id = s.result_id AND x.subject = s.subject)::float8 AS shares
+       (SELECT sum(x.points) FROM sat_credit_shares x WHERE x.result_id = s.result_id AND x.subject = s.subject)::float8 AS shares,
+       c.studied_until, NULL::integer AS taught_days, s.bonus
 FROM sat_results r
 JOIN sat_credit_shares s ON s.result_id = r.id
+JOIN sat_credits c ON c.result_id = s.result_id AND c.subject = s.subject
 LEFT JOIN sat_teacher_merges m ON m.teacher_id = s.teacher_id
 WHERE r.status = 'counted'
   AND ($1::bool OR s.office_id = ANY($2::int[]))
@@ -287,6 +305,9 @@ type CountedRow struct {
 	OfficeName     string
 	Share          float64
 	Shares         float64
+	StudiedUntil   pgtype.Date
+	TaughtDays     pgtype.Int4
+	Bonus          bool
 }
 
 // Every credit of a counted result, the teacher as the statistics count them
@@ -294,7 +315,10 @@ type CountedRow struct {
 // credit to its place alone, spec 37.4). A subject split between teachers
 // (spec 37.8) comes as its shares instead, a row each: share is the
 // share's points as typed and shares all of the subject's together (0 and
-// 0 for a credit that isn't split).
+// 0 for a credit that isn't split). studied_until and taught_days say
+// whether it earns (spec 37.4): a share takes the subject's studied_until
+// (only the three months apply to a split), and bonus marks the share that
+// gets the subject's bonus (true for a credit that isn't split).
 func (q *Queries) Counted(ctx context.Context, arg CountedParams) ([]CountedRow, error) {
 	rows, err := q.db.Query(ctx, counted, arg.AllOffices, arg.OfficeIds)
 	if err != nil {
@@ -325,6 +349,9 @@ func (q *Queries) Counted(ctx context.Context, arg CountedParams) ([]CountedRow,
 			&i.OfficeName,
 			&i.Share,
 			&i.Shares,
+			&i.StudiedUntil,
+			&i.TaughtDays,
+			&i.Bonus,
 		); err != nil {
 			return nil, err
 		}
@@ -372,7 +399,8 @@ func (q *Queries) CreditOffices(ctx context.Context) ([]CreditOfficesRow, error)
 }
 
 const creditShares = `-- name: CreditShares :many
-SELECT result_id, subject, teacher_id, teacher_name, group_id, group_name, office_id, office_name, points::float8 AS points
+SELECT result_id, subject, teacher_id, teacher_name, group_id, group_name, office_id, office_name, points::float8 AS points,
+       taught_days, last_day, bonus
 FROM sat_credit_shares WHERE result_id = ANY($1::bigint[])
 ORDER BY result_id, subject, position, teacher_id
 `
@@ -387,6 +415,9 @@ type CreditSharesRow struct {
 	OfficeID    pgtype.Int4
 	OfficeName  string
 	Points      float64
+	TaughtDays  pgtype.Int4
+	LastDay     pgtype.Date
+	Bonus       bool
 }
 
 // The shares of the subjects a person split between teachers (spec 37.8).
@@ -409,6 +440,9 @@ func (q *Queries) CreditShares(ctx context.Context, resultIds []int64) ([]Credit
 			&i.OfficeID,
 			&i.OfficeName,
 			&i.Points,
+			&i.TaughtDays,
+			&i.LastDay,
+			&i.Bonus,
 		); err != nil {
 			return nil, err
 		}
@@ -421,7 +455,8 @@ func (q *Queries) CreditShares(ctx context.Context, resultIds []int64) ([]Credit
 }
 
 const credits = `-- name: Credits :many
-SELECT result_id, subject, teacher_id, teacher_name, group_id, group_name, office_id, office_name, manual
+SELECT result_id, subject, teacher_id, teacher_name, group_id, group_name, office_id, office_name, manual,
+       studied_until, taught_days
 FROM sat_credits WHERE result_id = ANY($1::bigint[])
 ORDER BY result_id, subject
 `
@@ -445,6 +480,8 @@ func (q *Queries) Credits(ctx context.Context, resultIds []int64) ([]SatCredit, 
 			&i.OfficeID,
 			&i.OfficeName,
 			&i.Manual,
+			&i.StudiedUntil,
+			&i.TaughtDays,
 		); err != nil {
 			return nil, err
 		}
@@ -619,6 +656,43 @@ type MovePortraitParams struct {
 func (q *Queries) MovePortrait(ctx context.Context, arg MovePortraitParams) error {
 	_, err := q.db.Exec(ctx, movePortrait, arg.IntoID, arg.FromID)
 	return err
+}
+
+const nameChecks = `-- name: NameChecks :many
+SELECT student_id, same, reason FROM sat_name_checks
+WHERE name_key = $1 AND student_id = ANY($2::int[])
+`
+
+type NameChecksParams struct {
+	NameKey    string
+	StudentIds []int32
+}
+
+type NameChecksRow struct {
+	StudentID int32
+	Same      bool
+	Reason    string
+}
+
+// What Claude said before about a name and these students (spec 37.3).
+func (q *Queries) NameChecks(ctx context.Context, arg NameChecksParams) ([]NameChecksRow, error) {
+	rows, err := q.db.Query(ctx, nameChecks, arg.NameKey, arg.StudentIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []NameChecksRow
+	for rows.Next() {
+		var i NameChecksRow
+		if err := rows.Scan(&i.StudentID, &i.Same, &i.Reason); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const nameLink = `-- name: NameLink :one
@@ -1100,14 +1174,14 @@ func (q *Queries) Results(ctx context.Context, arg ResultsParams) ([]ResultsRow,
 
 const resultsForRematch = `-- name: ResultsForRematch :many
 SELECT r.id FROM sat_results r
-WHERE (r.status IN ('review', 'not_ours') OR r.match_outcome = 'online') AND r.reviewed_by = ''
+WHERE r.reviewed_by = ''
 ORDER BY r.id
 `
 
-// Results a fresh look at HolliHop may settle: still to review, not ours
-// (a student added since: and since the Online rule, none is not ours
-// unless a person said so), or counted as online (the student added to
-// HolliHop since, an account's teacher set since), none a person decided.
+// Results a fresh look at HolliHop may settle: every one a person hasn't
+// decided, matched again by the rules as they are now (a student added
+// since, an account's teacher set since, the teacher who taught last for
+// more than a month, Claude's check of names under 95%: spec 37.4).
 func (q *Queries) ResultsForRematch(ctx context.Context) ([]int64, error) {
 	rows, err := q.db.Query(ctx, resultsForRematch)
 	if err != nil {
@@ -1178,6 +1252,50 @@ func (q *Queries) ResultsLike(ctx context.Context, arg ResultsLikeParams) ([]Res
 	return items, nil
 }
 
+const resultsToRecredit = `-- name: ResultsToRecredit :many
+SELECT r.id FROM sat_results r
+WHERE r.reviewed_by <> '' AND r.student_id IS NOT NULL AND r.match_outcome IN ('matched', 'person')
+ORDER BY r.id
+`
+
+// Results a person decided with a student, found by name or chosen: their
+// student stays, their credits follow the rules as they are now (spec
+// 37.4), and the ones a person gave keep their teachers.
+func (q *Queries) ResultsToRecredit(ctx context.Context) ([]int64, error) {
+	rows, err := q.db.Query(ctx, resultsToRecredit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const saveBonuses = `-- name: SaveBonuses :exec
+UPDATE sat_settings SET bonuses = $1, updated_by = $2, updated_at = now()
+`
+
+type SaveBonusesParams struct {
+	Bonuses   []byte
+	UpdatedBy string
+}
+
+// The bonuses table (spec 37.11).
+func (q *Queries) SaveBonuses(ctx context.Context, arg SaveBonusesParams) error {
+	_, err := q.db.Exec(ctx, saveBonuses, arg.Bonuses, arg.UpdatedBy)
+	return err
+}
+
 const saveBotHealth = `-- name: SaveBotHealth :exec
 UPDATE sat_settings SET bot_username = $1, bot_member = $2, bot_reads_all = $3,
     bot_problem = $4, bot_seen_at = now(),
@@ -1246,6 +1364,32 @@ type SaveMergeParams struct {
 
 func (q *Queries) SaveMerge(ctx context.Context, arg SaveMergeParams) error {
 	_, err := q.db.Exec(ctx, saveMerge, arg.TeacherID, arg.IntoID, arg.SetBy)
+	return err
+}
+
+const saveNameCheck = `-- name: SaveNameCheck :exec
+INSERT INTO sat_name_checks (name_key, student_id, same, reason, model)
+VALUES ($1, $2, $3, $4, $5)
+ON CONFLICT (name_key, student_id) DO UPDATE
+SET same = excluded.same, reason = excluded.reason, model = excluded.model, checked_at = now()
+`
+
+type SaveNameCheckParams struct {
+	NameKey   string
+	StudentID int32
+	Same      bool
+	Reason    string
+	Model     string
+}
+
+func (q *Queries) SaveNameCheck(ctx context.Context, arg SaveNameCheckParams) error {
+	_, err := q.db.Exec(ctx, saveNameCheck,
+		arg.NameKey,
+		arg.StudentID,
+		arg.Same,
+		arg.Reason,
+		arg.Model,
+	)
 	return err
 }
 
@@ -1478,22 +1622,27 @@ func (q *Queries) Senders(ctx context.Context) ([]SendersRow, error) {
 }
 
 const setCredit = `-- name: SetCredit :exec
-INSERT INTO sat_credits (result_id, subject, teacher_id, teacher_name, group_id, group_name, office_id, office_name, manual)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, true)
+INSERT INTO sat_credits (result_id, subject, teacher_id, teacher_name, group_id, group_name, office_id, office_name, manual,
+                         studied_until, taught_days)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, true,
+        $9, $10)
 ON CONFLICT (result_id, subject) DO UPDATE
 SET teacher_id = excluded.teacher_id, teacher_name = excluded.teacher_name, group_id = excluded.group_id,
-    group_name = excluded.group_name, office_id = excluded.office_id, office_name = excluded.office_name, manual = true
+    group_name = excluded.group_name, office_id = excluded.office_id, office_name = excluded.office_name, manual = true,
+    studied_until = excluded.studied_until, taught_days = excluded.taught_days
 `
 
 type SetCreditParams struct {
-	ResultID    int64
-	Subject     string
-	TeacherID   pgtype.Int4
-	TeacherName string
-	GroupID     pgtype.Int4
-	GroupName   string
-	OfficeID    pgtype.Int4
-	OfficeName  string
+	ResultID     int64
+	Subject      string
+	TeacherID    pgtype.Int4
+	TeacherName  string
+	GroupID      pgtype.Int4
+	GroupName    string
+	OfficeID     pgtype.Int4
+	OfficeName   string
+	StudiedUntil pgtype.Date
+	TaughtDays   pgtype.Int4
 }
 
 func (q *Queries) SetCredit(ctx context.Context, arg SetCreditParams) error {
@@ -1506,6 +1655,32 @@ func (q *Queries) SetCredit(ctx context.Context, arg SetCreditParams) error {
 		arg.GroupName,
 		arg.OfficeID,
 		arg.OfficeName,
+		arg.StudiedUntil,
+		arg.TaughtDays,
+	)
+	return err
+}
+
+const setCreditFacts = `-- name: SetCreditFacts :exec
+UPDATE sat_credits SET studied_until = $1, taught_days = $2
+WHERE result_id = $3 AND subject = $4
+`
+
+type SetCreditFactsParams struct {
+	StudiedUntil pgtype.Date
+	TaughtDays   pgtype.Int4
+	ResultID     int64
+	Subject      string
+}
+
+// A credit's facts refreshed from HolliHop, its teacher kept (a credit a
+// person gave, on Match again).
+func (q *Queries) SetCreditFacts(ctx context.Context, arg SetCreditFactsParams) error {
+	_, err := q.db.Exec(ctx, setCreditFacts,
+		arg.StudiedUntil,
+		arg.TaughtDays,
+		arg.ResultID,
+		arg.Subject,
 	)
 	return err
 }
@@ -1564,6 +1739,32 @@ func (q *Queries) SetSender(ctx context.Context, arg SetSenderParams) error {
 	return err
 }
 
+const setShareFacts = `-- name: SetShareFacts :exec
+UPDATE sat_credit_shares SET taught_days = $1, last_day = $2
+WHERE result_id = $3 AND subject = $4 AND teacher_id = $5
+`
+
+type SetShareFactsParams struct {
+	TaughtDays pgtype.Int4
+	LastDay    pgtype.Date
+	ResultID   int64
+	Subject    string
+	TeacherID  int32
+}
+
+// What HolliHop says of a share's teacher, read again on Match again; the
+// share itself, and who gets the bonus, stay as a person set them.
+func (q *Queries) SetShareFacts(ctx context.Context, arg SetShareFactsParams) error {
+	_, err := q.db.Exec(ctx, setShareFacts,
+		arg.TaughtDays,
+		arg.LastDay,
+		arg.ResultID,
+		arg.Subject,
+		arg.TeacherID,
+	)
+	return err
+}
+
 const setStatus = `-- name: SetStatus :exec
 UPDATE sat_results
 SET status = $1, note = $2, reviewed_by = $3,
@@ -1590,13 +1791,14 @@ func (q *Queries) SetStatus(ctx context.Context, arg SetStatusParams) error {
 
 const settings = `-- name: Settings :one
 
-SELECT math_min, english_min, points, updated_by, updated_at FROM sat_settings
+SELECT math_min, english_min, points, bonuses, updated_by, updated_at FROM sat_settings
 `
 
 type SettingsRow struct {
 	MathMin    int16
 	EnglishMin int16
 	Points     []byte
+	Bonuses    []byte
 	UpdatedBy  string
 	UpdatedAt  pgtype.Timestamptz
 }
@@ -1609,6 +1811,7 @@ func (q *Queries) Settings(ctx context.Context) (SettingsRow, error) {
 		&i.MathMin,
 		&i.EnglishMin,
 		&i.Points,
+		&i.Bonuses,
 		&i.UpdatedBy,
 		&i.UpdatedAt,
 	)
@@ -1708,6 +1911,38 @@ func (q *Queries) Teachers(ctx context.Context, ids []int32) ([]TeachersRow, err
 	return items, nil
 }
 
+const testDates = `-- name: TestDates :many
+SELECT test_date, count(*)::integer AS results FROM sat_results WHERE status = 'counted'
+GROUP BY test_date ORDER BY test_date DESC
+`
+
+type TestDatesRow struct {
+	TestDate pgtype.Date
+	Results  int32
+}
+
+// The SAT dates of counted results, newest first, for the bonuses (spec
+// 37.11), each with how many results it has.
+func (q *Queries) TestDates(ctx context.Context) ([]TestDatesRow, error) {
+	rows, err := q.db.Query(ctx, testDates)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []TestDatesRow
+	for rows.Next() {
+		var i TestDatesRow
+		if err := rows.Scan(&i.TestDate, &i.Results); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const updateOffset = `-- name: UpdateOffset :one
 SELECT update_offset FROM sat_settings
 `
@@ -1717,4 +1952,16 @@ func (q *Queries) UpdateOffset(ctx context.Context) (int64, error) {
 	var update_offset int64
 	err := row.Scan(&update_offset)
 	return update_offset, err
+}
+
+const waitingOn = `-- name: WaitingOn :one
+SELECT count(*)::integer FROM sat_results WHERE status = 'review' AND test_date = $1
+`
+
+// How many certificates of a date wait for a person (spec 37.11).
+func (q *Queries) WaitingOn(ctx context.Context, testDate pgtype.Date) (int32, error) {
+	row := q.db.QueryRow(ctx, waitingOn, testDate)
+	var column_1 int32
+	err := row.Scan(&column_1)
+	return column_1, err
 }

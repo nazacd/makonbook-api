@@ -63,6 +63,7 @@ import (
 	"github.com/nazacd/makonbook-api/internal/push"
 	"github.com/nazacd/makonbook-api/internal/rating"
 	"github.com/nazacd/makonbook-api/internal/roadmap"
+	"github.com/nazacd/makonbook-api/internal/satresults"
 	hhsync "github.com/nazacd/makonbook-api/internal/sync"
 	"github.com/nazacd/makonbook-api/internal/tutor"
 )
@@ -281,6 +282,10 @@ func serve(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 		deps.Notifier = alert.NewTelegram(cfg.TelegramBotToken, cfg.TelegramAlertChatID)
 	} else {
 		log.Warn("TELEGRAM_BOT_TOKEN not set: parents' reports are only in the admin panel and the log")
+	}
+	// Claude checks the names of SAT certificates (spec 37.3).
+	if cfg.AnthropicAPIKey != "" && deps.Results != nil {
+		deps.ResultNames = satresults.NewClaudeNames(cfg.AnthropicAPIKey, cfg.SATNameModel)
 	}
 	// The automatic check of what students write (spec 33).
 	if cfg.AnthropicAPIKey != "" {

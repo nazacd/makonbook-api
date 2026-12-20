@@ -88,6 +88,9 @@ enrol).
 | D63 | **Foundation practice, marking and progress** (sections 41.6–41.12): students type maths answers; the server marks them, in Go for plain numbers and otherwise with the **marker**, a SymPy service built on the server from the private curriculum repository (internal network, no internet; down: `503`, nothing lost; 60 marker calls a minute per person). Own-pace sets (warm-up, class work, core and extra homework, extra practice) give **two tries** an exercise (a wrong form or an unreadable answer uses none); the level check, the unit checkpoints and the month tests are **tests** marked on submit (checkpoints and month tests timed, 3 minutes an exercise rounded up to 5, late submits marked and flagged); pass marks come from the package. A level check's **retake swaps** each exercise for an unseen one of the same set and difficulty, drawn (like extra practice) only from exercises the course names nowhere else, so no answer shown in practice is ever asked in a test. Exercises a person marks are **self-checked** and never scored. **A group's lesson** is counted from an anchor (lesson 1 on the later of the group's start and the course's first import) by its **held lessons** (attendance taken; the schedule for a group that takes none), and a teacher's **"Today: lesson N"** sets a new anchor. Teachers see their groups' progress and each student's work **read only**, and may set **due dates** (core homework, a checkpoint, a month test) that notify the group. XP: an own-pace set or a level check the first time 15 + right answers, a level check passed 20, a checkpoint 15 + right, a month test 30 + right, on time 10, the whole course 200. | 2026-12-16, the product owner's answers 2–6 (curriculum integration plan). |
 | D64 | **Departments, regions and points** (37 and 38.5): every office is placed in the **Online department**, an **offline branch** of a region (Tashkent, Bukhara, Gulistan…) or **left out** (Drujba, AP, Texnopark, Yoshlar Markazi), on School → Branches; both statistics pages filter by department, then region, then branch, and offices left out count nowhere. A student HolliHop doesn't have in a group before the test always counts for **Online**: their teacher's subject for the first account that sent the report with a teacher, the rest **with no teacher**; so SATMakon Support's reports count for Online and move to a teacher who sends them again. **Not ours** is only ever a person's choice. Teachers are ranked by **points**, each top score earning a fixed number from a table set in Results settings (Reading and Writing 700 = 1, half a point more each 10, 800 = 6; Math 770 = 1, 780 = 1.5, 790 = 2, 800 = 2.5), overall and in Math and Reading and Writing apart; the table's first row is the threshold. | 2026-12-17, the product owner. |
 | D65 | **A subject split between teachers** (37.8): when two teachers taught one student the same subject one after the other, a person splits the subject's points between them by hand on the certificate's page, nothing worked out by itself (it is rare); 2 to 5 teachers, the last one's points what is left, all of them adding up to what the score earns. **Each teacher counts the top score** (and the student), with their share of the points; **each share counts for its teacher's place**, the school counting the subject once; a change of the points table keeps the split's proportions. | 2026-12-19, the product owner. |
+| D66 | **Teachers' bonuses** (37.11): each student's top score pays one teacher a bonus in so'm from a table set in Results settings (Reading and Writing 700 = 100 000, 100 000 more each 10, 790 = 1 000 000, 800 = 10 000 000; Math 770 = 100 000, 780 = 200 000, 790 = 300 000, 800 = 400 000). **Never split**: one teacher a subject, in a split subject one share's teacher. **Each sitting pays in full.** The page shows **one SAT date at a time**, the latest by default, switched by the certificates' dates (not by month or year), for the people who see SAT results. | 2026-12-20, the product owner. |
+| D67 | **The teacher who taught last, if for more than a month** (37.4): a subject is credited to the teacher who taught the student it last, if for more than a month, else the one before; when nobody taught them more than a month, the last teacher, with no points and no bonus. A student who left **that subject's group more than 3 months before the test** still counts in the statistics, for the teacher who taught them last, with **no points and no bonus**. How long ago they left mattered nothing before. | 2026-12-20, the product owner. Replaces "most in the latest group's last 60 days". |
+| D68 | **Claude checks names under 95 %** (37.3): a name less than 0.95 alike to a HolliHop student is put to Claude Haiku, which **decides**: its yes counts the result, its no sends it to a person with its reason. The student of a result stays editable on the certificate's page (Find another), for the mismatches it misses. | 2026-12-20, the product owner. |
 | D44 | **Competitions** (section 26): editors make them in the admin panel from bank topics or reserved questions; strict (one attempt, the server's clock, answers hidden until the end); open to free accounts; prizes only as a line of text for now. | 2026-11-14. |
 | D43 | **The question bank** (section 22.8): every answer to a bank question is kept (`question_answers`) for solved counts and analytics; practice sets as a timed rush or at one's own pace with each question checked; analytics and the bank open to every student with a phone, no paid tier. | 2026-11-13. |
 | D42 | **Vocabulary, social** (section 11.4–11.6): word games (Pairs, Unscramble, Fill the gap) whose results are kept on the server and shown to teachers; a monthly **leaderboard** of everyone (names shortened) for all students, and of their own groups for enrolled students only; **students make decks**, private or shared with everyone, moderated by teachers and by students' reports. | 2026-11-11. |
@@ -2224,6 +2227,9 @@ to the teacher who taught it. The group's history before the bot is imported onc
   between them (37.8): each of them counts it as a top score with their share of the points, each share counts for
   that teacher's place, and the school counts it once.
 - A student's **best** score in a subject counts, once (in the period asked for).
+- A subject credited to a teacher who taught the student it a month or less, or of a student who had left that
+  subject's group more than 3 months before the test, **counts but earns nothing** (37.4): no points, no bonus.
+- Each top score of a SAT date also pays one teacher a **bonus** (37.11).
 - **HolliHop first**: a student it has in a group before the test counts for that group's teacher and branch. One it
   doesn't have in a group before the test (nobody with the name, nobody alike enough, or only one who joined after
   it) counts for the **Online department** (37.4), with a teacher or none. A result is `not_ours` only when a person
@@ -2259,13 +2265,40 @@ Otherwise it waits for a person (`review`) with up to six students offered (0.8 
 alike, or the one alike joined after the test). A student a person chooses is **remembered for the name**
 (`sat_name_links`): the same name later goes to them.
 
+**Claude checks names under 0.95** (D68). When no student who studied before the test is 0.95 alike, Claude Haiku
+(`claude-haiku-5-5`, another with `SAT_NAME_MODEL`; off without `ANTHROPIC_API_KEY`) is asked about each of the three
+closest of them at 0.8 alike or more: the certificate's name, HolliHop's name and the student's latest groups, and
+whether they are one person (Cyrillic or Latin, spellings, a patronymic, words in any order; when unsure, no). Its
+answer decides: **one yes** is matched (`Claude: the same person (why)`); **several** go through the rules for
+namesakes above (the sender's own student, the one studying); **all no** waits for a person (`Claude: not the same
+person (why)`). Each answer is kept (`sat_name_checks`, by the name folded and the student), so a name is asked about
+once, Match again included. When Claude is off or fails, the rule above (0.9) stands. A name a person linked never asks.
+
 ### 37.4 Who taught it
 A group has one teacher at a time; the teacher can change, and another teacher sometimes covers a lesson. HolliHop
-keeps this as schedule items with dates and a teacher. The teacher of a subject is the one who taught the student's
-**latest group of that subject most in its last 60 days** before the test (or before the student left the group). The
-subject comes from the group's discipline, else its name (MATH, ENG, READING…). A group whose items name no teacher puts
+keeps this as schedule items with dates and a teacher. The teacher of a subject is **the one who taught the student it
+last, if for more than a month** (D67). The student's groups of the subject that began on or before the test are read
+with their schedule items, each item kept to the student's time in the group and to the test: from its first lesson to
+its last, by its weekdays. That gives each teacher their **days with the student** (the items' spans added up, a span
+that follows another within a day joined to it) and their **last lesson**; a day or two of cover never comes near a
+month. Among the teachers with **more than 30 days**, the one whose last lesson is latest is credited (ties: more days,
+then the lower id), in the group of that last lesson; so when the last teacher taught 30 days or fewer, the one before
+is. When nobody taught the student the subject more than 30 days, the last teacher is credited all the same, and the
+subject earns **no points and no bonus**. The subject comes from the group's discipline, else its name (MATH, ENG,
+READING…). A group whose items name no teacher puts
 the result in `review` ("HolliHop names no teacher"). HolliHop keeping one teacher twice is corrected in the settings
 (`sat_teacher_merges`: the first counts as the second).
+
+**Three months.** How long ago the student left doesn't decide whether a result counts, or for whom: but when they left
+**that subject's group** (the last day in any of their groups of the subject) **more than 3 months before the test**,
+the subject counts in every figure for the teacher who taught them last and earns **no points and no bonus** (D67;
+three calendar months to the day still earn). Each credit keeps what HolliHop says (`studied_until`: the last day in
+the subject's groups, or the test while still in one; `taught_days`: the credited teacher's days), worked out whenever
+the result is settled, its student chosen, a credit given by hand or Match again run; NULL when HolliHop says nothing
+(an Online credit, a teacher with no lessons with the student), which earns. A subject earns when `taught_days` is
+NULL or above 30 and the test is on or before `studied_until` plus three months; in a split subject only the three
+months count (its shares are a person's). The certificate says why one doesn't ("No points or bonus: left the group 4
+months before the test", "taught them 3 weeks only").
 
 **Online students** are often missing from HolliHop, or join a group there only later. HolliHop comes first: a student
 it has in a group before the test counts for that group's teacher, whoever sent the report. When **it has no such
@@ -2350,7 +2383,8 @@ for screen readers.
 
 Each chart has a table beside it. A teacher's page: the portrait, their points (and each subject's), their figures, by
 sitting, score and group, and each student's result with the points it earned (a split subject's as "1.5 of 4", with
-whom it is shared: `of`, `shared_with`).
+whom it is shared: `of`, `shared_with`; one that earns nothing as "0 of 2.5" with why, `no_points`). A subject that
+earns nothing (37.4) counts in every figure with 0 points: as a top score, in the totals, places, bands and years.
 
 ### 37.8 Checking results
 SAT results → Certificates: every result, by status (to check, counted, not ours, set aside), newest sitting first,
@@ -2367,13 +2401,19 @@ with two teachers typing one share fills in the other, and the shares must add u
 nothing to split). The credit keeps the biggest share's teacher and place, a teacher who had the credit keeps the
 student's group, and the split stays when the result is matched again; crediting one teacher or a place, or taking
 the credit away, ends it. Each share keeps its part when the points table changes (`sat_credit_shares` holds the
-points as typed; the statistics count each share's part of what the score earns now). And **count**, set aside (with
+points as typed; the statistics count each share's part of what the score earns now). The bonus is never split (D66):
+**Bonus goes to** chooses one share's teacher (`bonus_teacher_id`), else it goes to the share's teacher who taught the
+student last for more than a month, else to the biggest share (`bonus`); each share shows what HolliHop says of its
+teacher ("Taught them 5 months, until 3 June 2025", `taught_days`, `last_day`). Each credit shows its points and its
+bonus, or "No points or bonus" with why (`earns`, `why_not`, `bonus`). And **count**, set aside (with
 why), mark not ours or send back to check.
 Results settings (the `results_settings` right, 13.1): the **points table** (each subject's rows of a score and its
 points, 200 to 800 in tens, each score once, points above 0 with two decimals at most; rows added and removed),
-**Match again** (the results to check, the ones not ours and the online
-ones, with HolliHop read afresh, the accounts' teachers as they are now; a person's choices stay; it runs on the server
-in the background, longer than a request may last, and the card shows how far it has come, then what changed),
+the **bonus table** (37.11), **Match again** (every result a person hasn't decided, matched again with HolliHop read
+afresh and the rules as they are now: the accounts' teachers, the teacher who taught last for more than a month, the
+three months, Claude's check of names; the results a person decided are credited again with their student kept, and a
+credit a person gave keeps its teacher with what HolliHop says of them read again; it runs on the server in the
+background, longer than a request may last, and the card shows how far it has come, then what changed),
 teachers counted as one, and
 each account's teacher: choosing one (or Nobody, or Forget the choice, which works it out from the account's results
 again) settles the account's pictures with no name again at once, except those a person decided, and says how many
@@ -2384,18 +2424,23 @@ they follow the same way. Merging a teacher into another moves their portrait to
 Migration 00067: `sat_settings`, `sat_files` (each file once, by its SHA-256), `sat_results`, `sat_credits` (one per
 subject), `sat_posts`, `sat_name_links`, `sat_teacher_merges`, `sat_senders`; 00068: `teachers.portrait_id`; 00069: the
 portraits moved to `teacher_portraits` (37.10), the `online` match and the bot's health in `sat_settings`; 00078: the
-points table (`sat_settings.points`) and the places (38.5); 00079: `sat_credit_shares` (a split subject's shares).
+points table (`sat_settings.points`) and the places (38.5); 00079: `sat_credit_shares` (a split subject's shares);
+00080: the bonus table (`sat_settings.bonuses`), each credit's `studied_until` and `taught_days`, each share's
+`taught_days`, `last_day` and `bonus` (one a split subject; the biggest share of each split made before), and
+`sat_name_checks` (Claude's answers, 37.3).
 Admins:
-`GET /v1/admin/sat/stats` (with `bands`, `compare`, `years`, `points_table`, `place` and `places`; `?dept=&region=&office=`), `/teachers/{id}`, `/teachers?q=`, `/photos/{id}` (a
+`GET /v1/admin/sat/stats` (with `bands`, `compare`, `years`, `points_table`, `place` and `places`; `?dept=&region=&office=`), `/bonuses`
+(`?date=&dept=&region=&office=`, 37.11), `/teachers/{id}`, `/teachers?q=`, `/photos/{id}` (a
 portrait or an account photo), `/results` (status, q, page), `/results/{id}` and its `/file`, `PUT
-/results/{id}/student`, `/credits/{subject}` (`{teacher_id, office_id}`, either null, or `{shares: [{teacher_id, office_id, points}]}` to
-split it; each credit answers its `shares`), `/status`, `GET /students?q=&date=`, `/settings` (with the bot's health,
+/results/{id}/student`, `/credits/{subject}` (`{teacher_id, office_id}`, either null, or `{shares: [{teacher_id, office_id, points}], bonus_teacher_id}` to
+split it; each credit answers its `shares`, `earns`, `why_not` and `bonus`), `/status`, `GET /students?q=&date=`, `/settings` (with the bot's health,
 `bot`); the `results_settings` right `PUT
-/settings/points`, `PUT`/`DELETE /merges/{id}`, `PUT /senders/{id}`, `POST /rematch` (starts it, 202) and `GET
+/settings/points`, `PUT /settings/bonuses`, `PUT`/`DELETE /merges/{id}`, `PUT /senders/{id}`, `POST /rematch` (starts it, 202) and `GET
 /rematch` (its state, done of total, changed), `GET /portraits`, `PUT`
 (the picture as the body) and `DELETE /portraits/{id}` (all under `/v1/admin/sat`). Commands: `results-bot`, `results
 import <folder>`, `results rematch`, `results portraits <folder>`. Settings: `TELEGRAM_RESULTS_TOKEN`,
-`TELEGRAM_RESULTS_CHAT_ID`, `TELEGRAM_RESULTS_SKIP_TOPICS` (deploy/DEPLOY.md).
+`TELEGRAM_RESULTS_CHAT_ID`, `TELEGRAM_RESULTS_SKIP_TOPICS` (deploy/DEPLOY.md), `ANTHROPIC_API_KEY` and `SAT_NAME_MODEL`
+for Claude's check of names (37.3).
 
 HolliHop is read whole for the matching: every student, group, teacher and enrollment, past ones included, which
 takes a minute or two. The API and the bot read it when they start and keep it six hours; after that the old copy is
@@ -2417,6 +2462,31 @@ one gets a new id and the old one is deleted. It is not the teacher's account ph
 statistics show the portrait first, then the account photo. A teacher merged into another (37.8) is shown as that one,
 portrait included: setting a portrait for a merged teacher sets the other's.
 The portraits themselves are never committed.
+
+### 37.11 Bonuses
+SAT results → Bonuses (D66), for whoever sees SAT results (the `results` right): what each teacher earns for their
+students' top scores of **one SAT date**, the newest with counted results unless another is chosen (`?date=`, from
+the certificates' dates, each with its count), in a place (38.5, `?dept=&region=&office=`). Each student's top score
+in a subject pays the amount of the **bonus table** (`sat_settings.bonuses`, so'm; a score pays the highest row at or
+below it, nothing below the first): by default Reading and Writing 700 pays 100 000 and each 10 more 100 000 more, to
+1 000 000 at 790, and 800 pays 10 000 000; Math 770 pays 100 000, 780 200 000, 790 300 000, 800 400 000. Results
+settings changes it (`results_settings`; scores 200 to 800 in tens, rising, amounts whole so'm above 0 and at most
+100 000 000, none for a subject with no bonus) and the page follows at once.
+
+- **One teacher a subject, never split**: the subject's credited teacher (37.4, merges followed), or in a split
+  subject the share marked `bonus` (37.8). A student with two subjects can pay two teachers, or one teacher twice.
+- **Each sitting pays in full**: a student's second sitting pays again, on its own date.
+- A subject that **earns no points** (37.4) pays nothing: listed under **Top scores without a bonus**, with the teacher
+  it counts for and why. One with **no teacher** (an Online result, a branch with no teacher) is listed under **No
+  teacher to pay**, to be given its teacher on the certificate.
+- The page: the date and the place, the total in so'm with the number of top scores and teachers, how many have no
+  teacher and how many no bonus, a note when certificates of the date still **wait for a person** (their bonuses come
+  once they are counted), then a card a teacher (portrait, name, branches, total, each top score with the student,
+  subject, score and amount), richest first; every row opens its certificate, where the student (Find another) and the
+  teacher are corrected; the table folded at the bottom.
+
+`GET /v1/admin/sat/bonuses` answers `dates`, `date`, `place`, `places`, `total`, `teachers` (each with `items`),
+`no_teacher`, `unpaid`, `waiting` and `table`.
 
 ## 38. The school's statistics (built, for the admin panel; D56)
 

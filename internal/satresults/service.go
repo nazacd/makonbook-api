@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"strings"
 	"sync"
 	"time"
@@ -15,6 +16,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/nazacd/makonbook-api/internal/hollihop"
 	"github.com/nazacd/makonbook-api/internal/places"
 	db "github.com/nazacd/makonbook-api/internal/satresults/satresultsdb"
 )
@@ -83,6 +85,8 @@ type Service struct {
 
 	mu  sync.Mutex
 	run *RematchRun // the latest Match again since the API started
+
+	names NameChecker // Claude, checking names under sureName (nil: off)
 }
 
 func NewService(pool *pgxpool.Pool, hh HolliHop) *Service {
@@ -599,21 +603,112 @@ func (s *Service) write(ctx context.Context, q *db.Queries, id int64, b *book, d
 	if err := q.SetMatch(ctx, p); err != nil {
 		return err
 	}
+	var enr []hollihop.EdUnitStudent
+	if d.Student != nil {
+		enr = d.Student.Enrollments
+	}
+	return s.writeCredits(ctx, q, id, b, d.Credits, enr, d.Student != nil)
+}
+
+// writeCredits puts a result's credits as they are worked out now. A credit
+// a person gave keeps its teacher, and a split its shares and who gets the
+// bonus; with a student (known), what HolliHop says of them is read again
+// (spec 37.4).
+func (s *Service) writeCredits(ctx context.Context, q *db.Queries, id int64, b *book, credits map[Subject]Credit,
+	enr []hollihop.EdUnitStudent, known bool) error {
 	if err := q.ClearCredits(ctx, id); err != nil {
 		return err
 	}
 	for _, subj := range Subjects {
-		c, ok := d.Credits[subj]
+		c, ok := credits[subj]
 		if !ok {
 			continue
 		}
 		if err := q.AddCredit(ctx, db.AddCreditParams{ResultID: id, Subject: string(subj), TeacherID: int4Or(c.TeacherID),
 			TeacherName: b.teacherName(c.TeacherID), GroupID: int4Or(c.GroupID), GroupName: c.GroupName,
-			OfficeID: int4Or(c.OfficeID), OfficeName: c.OfficeName}); err != nil {
+			OfficeID: int4Or(c.OfficeID), OfficeName: c.OfficeName, StudiedUntil: date(c.Facts.StudiedUntil),
+			TaughtDays: days4(c.Facts.TaughtDays)}); err != nil {
+			return err
+		}
+	}
+	if !known {
+		return nil
+	}
+	kept, err := q.Credits(ctx, []int64{id})
+	if err != nil {
+		return err
+	}
+	manual := false
+	for _, c := range kept {
+		manual = manual || c.Manual
+	}
+	if !manual {
+		return nil
+	}
+	f, err := q.Facts(ctx, id)
+	if err != nil {
+		return err
+	}
+	test := f.TestDate.Time
+	shares, err := q.CreditShares(ctx, []int64{id})
+	if err != nil {
+		return err
+	}
+	split := map[string]bool{}
+	for _, sh := range shares {
+		split[sh.Subject] = true
+	}
+	for _, c := range kept {
+		if !c.Manual {
+			continue
+		}
+		// A split's own row: only how long ago the student left counts
+		// (its shares are a person's), so the subject's facts, no days.
+		teacher := c.TeacherID.Int32
+		if split[c.Subject] {
+			teacher = 0
+		}
+		fs := b.groups.Facts(enr, teacher, Subject(c.Subject), test)
+		days := days4(fs.TaughtDays)
+		if split[c.Subject] {
+			days = pgtype.Int4{}
+		}
+		if err := q.SetCreditFacts(ctx, db.SetCreditFactsParams{ResultID: id, Subject: c.Subject,
+			StudiedUntil: date(fs.StudiedUntil), TaughtDays: days}); err != nil {
+			return err
+		}
+	}
+	for _, sh := range shares {
+		fs := b.groups.Facts(enr, sh.TeacherID, Subject(sh.Subject), test)
+		if err := q.SetShareFacts(ctx, db.SetShareFactsParams{ResultID: id, Subject: sh.Subject, TeacherID: sh.TeacherID,
+			TaughtDays: days4(fs.TaughtDays), LastDay: date(fs.LastDay)}); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// recredit credits a result a person decided again by the rules as they
+// are now: its student and status stay, and credits a person gave keep
+// their teachers. A student HolliHop no longer lists keeps the credits as
+// they were.
+func (s *Service) recredit(ctx context.Context, q *db.Queries, id int64) error {
+	f, err := q.Facts(ctx, id)
+	if err != nil {
+		return err
+	}
+	if !f.StudentID.Valid {
+		return nil
+	}
+	b, err := s.lib.get(ctx, false)
+	if err != nil {
+		return fmt.Errorf("read HolliHop: %w", err)
+	}
+	enr, ok := b.enrollments[f.StudentID.Int32]
+	if !ok {
+		return nil
+	}
+	return s.writeCredits(ctx, q, id, b, b.groups.Attribute(enr, f.TestDate.Time), enr, true)
 }
 
 // decide matches a name: a name a person linked before goes to their
@@ -634,7 +729,66 @@ func (s *Service) decide(ctx context.Context, q *db.Queries, b *book, name strin
 				Credits: b.groups.Attribute(c.Enrollments, test)}, cands, nil
 		}
 	}
-	return b.groups.Decide(cands, test, sender), cands, nil
+	verdicts, err := s.checkNames(ctx, q, b, name, cands, test)
+	if err != nil {
+		return Decision{}, nil, err
+	}
+	return b.groups.Decide(cands, test, sender, verdicts), cands, nil
+}
+
+// checkNames asks Claude about the students who studied here before the
+// test and are alike to the name, but under sureName (spec 37.3): what it
+// said before first, the rest asked once and kept. nil when nothing needs
+// asking, there is no checker, or it fails (the names are then matched as
+// before).
+func (s *Service) checkNames(ctx context.Context, q *db.Queries, b *book, name string, cands []Candidate, test time.Time) (map[int32]NameVerdict, error) {
+	key := NameKey(name)
+	if s.names == nil || key == "" {
+		return nil, nil
+	}
+	var ask []Candidate
+	for _, c := range cands {
+		if !Studied(c.Enrollments, test) {
+			continue
+		}
+		if c.Score >= sureName {
+			return nil, nil // sure enough without asking
+		}
+		if c.Score >= maybe && len(ask) < checkMost {
+			ask = append(ask, c)
+		}
+	}
+	if len(ask) == 0 {
+		return nil, nil
+	}
+	ids := make([]int32, len(ask))
+	for i, c := range ask {
+		ids[i] = c.ID
+	}
+	before, err := q.NameChecks(ctx, db.NameChecksParams{NameKey: key, StudentIds: ids})
+	if err != nil {
+		return nil, err
+	}
+	out := map[int32]NameVerdict{}
+	for _, v := range before {
+		out[v.StudentID] = NameVerdict{Same: v.Same, Reason: v.Reason}
+	}
+	for _, c := range ask {
+		if _, ok := out[c.ID]; ok {
+			continue
+		}
+		v, err := s.names.Same(ctx, name, c.Name, b.groupNames(c.Enrollments))
+		if err != nil {
+			slog.WarnContext(ctx, "SAT results: Claude didn't check a name", "error", err)
+			return nil, nil
+		}
+		out[c.ID] = v
+		if err := q.SaveNameCheck(ctx, db.SaveNameCheckParams{NameKey: key, StudentID: c.ID, Same: v.Same, Reason: v.Reason,
+			Model: s.names.Model()}); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
 }
 
 // statusOf is whether a result counts: a valid file (College Board's own
@@ -893,8 +1047,9 @@ func problemOf(err error) string {
 	return "Something went wrong part of the way. Press Match again to carry on: the results already done stay."
 }
 
-// Rematch looks at the results still to review, and the ones not ours, with
-// HolliHop read afresh: students added or renamed since may settle them.
+// Rematch matches again every result a person hasn't decided, with
+// HolliHop read afresh and the rules as they are now, and credits again the
+// ones a person decided (their student kept).
 func (s *Service) Rematch(ctx context.Context) (int, error) {
 	return s.rematch(ctx, nil)
 }
@@ -903,28 +1058,46 @@ func (s *Service) rematch(ctx context.Context, progress func(done, total, change
 	if _, err := s.lib.get(ctx, true); err != nil {
 		return 0, fmt.Errorf("read HolliHop: %w", err)
 	}
-	ids, err := db.New(s.pool).ResultsForRematch(ctx)
+	q := db.New(s.pool)
+	ids, err := q.ResultsForRematch(ctx)
 	if err != nil {
 		return 0, err
 	}
-	return s.resettle(ctx, ids, progress)
+	decided, err := q.ResultsToRecredit(ctx)
+	if err != nil {
+		return 0, err
+	}
+	return s.resettleAll(ctx, ids, decided, progress)
 }
 
 // resettle settles results again as they would be now, and says how many
-// changed: their status, student or credited teachers. progress, if any,
-// hears after each one.
+// changed: their status, student or credited teachers.
 func (s *Service) resettle(ctx context.Context, ids []int64, progress func(done, total, changed int)) (int, error) {
+	return s.resettleAll(ctx, ids, nil, progress)
+}
+
+// resettleAll settles ids again and credits decided again (results a person
+// decided: recredit), and says how many changed. progress, if any, hears
+// after each one.
+func (s *Service) resettleAll(ctx context.Context, ids, decided []int64, progress func(done, total, changed int)) (int, error) {
 	q := db.New(s.pool)
 	changed := 0
+	total := len(ids) + len(decided)
 	if progress != nil {
-		progress(0, len(ids), 0)
+		progress(0, total, 0)
 	}
-	for i, id := range ids {
+	for i, id := range append(append([]int64(nil), ids...), decided...) {
 		before, err := s.outcome(ctx, q, id)
 		if err != nil {
 			return changed, err
 		}
-		err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error { return s.settle(ctx, db.New(tx), id, nil) })
+		again := s.settle
+		if i >= len(ids) {
+			again = func(ctx context.Context, q *db.Queries, id int64, _ *SenderTeacher) error {
+				return s.recredit(ctx, q, id)
+			}
+		}
+		err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error { return again(ctx, db.New(tx), id, nil) })
 		if err != nil {
 			return changed, err
 		}
@@ -936,7 +1109,7 @@ func (s *Service) resettle(ctx context.Context, ids []int64, progress func(done,
 			changed++
 		}
 		if progress != nil {
-			progress(i+1, len(ids), changed)
+			progress(i+1, total, changed)
 		}
 	}
 	return changed, nil
@@ -972,6 +1145,14 @@ func text(s string) pgtype.Text { return pgtype.Text{String: s, Valid: true} }
 func textOr(s string) pgtype.Text { return pgtype.Text{String: s, Valid: s != ""} }
 
 func ts(t time.Time) pgtype.Timestamptz { return pgtype.Timestamptz{Time: t, Valid: !t.IsZero()} }
+
+// days4 is a number of days for the database, NULL for 0 (unknown).
+func days4(n int) pgtype.Int4 {
+	if n <= 0 || n > math.MaxInt32 {
+		return pgtype.Int4{}
+	}
+	return pgtype.Int4{Int32: int32(n), Valid: true}
+}
 
 func date(t time.Time) pgtype.Date { return pgtype.Date{Time: t, Valid: !t.IsZero()} }
 

@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/nazacd/makonbook-api/internal/hollihop"
 	"github.com/nazacd/makonbook-api/internal/places"
 	"github.com/nazacd/makonbook-api/internal/platform/scope"
 	db "github.com/nazacd/makonbook-api/internal/satresults/satresultsdb"
@@ -59,6 +60,15 @@ type ItemCredit struct {
 	// Shares: the subject split between teachers by a person (spec 37.8),
 	// each with its part of Points; empty when it isn't split.
 	Shares []CreditShare `json:"shares"`
+	// Earns: whether the credit earns points and a bonus (spec 37.4), and
+	// WhyNot why not; Bonus what the score pays (spec 37.11), to the
+	// teacher or, in a split, the share marked for it.
+	Earns  bool   `json:"earns"`
+	WhyNot string `json:"why_not"`
+	Bonus  int64  `json:"bonus"`
+
+	studiedUntil time.Time
+	taughtDays   int
 }
 
 // CreditShare is one teacher's share of a split subject.
@@ -69,6 +79,12 @@ type CreditShare struct {
 	OfficeID    *int32  `json:"office_id"`
 	OfficeName  string  `json:"office_name"`
 	Points      float64 `json:"points"`
+	// Bonus: this share gets the subject's whole bonus (spec 37.8).
+	// TaughtDays and LastDay: the teacher's lessons with the student as
+	// HolliHop has them (0 and null: none).
+	Bonus      bool    `json:"bonus"`
+	TaughtDays int     `json:"taught_days"`
+	LastDay    *string `json:"last_day"`
 }
 
 // Page is a page of the results list.
@@ -159,7 +175,7 @@ func (s *Service) Results(ctx context.Context, sc scope.Offices, status, query s
 			Total: int(r.Total), ReadingWriting: int(r.ReadingWriting), Math: int(r.Math), Status: r.Status, Note: r.Note,
 			Match: r.MatchOutcome, MatchWhy: r.MatchWhy, Credits: credits[r.ID], ReviewedBy: r.ReviewedBy,
 			CreatedAt: r.CreatedAt.Time, HasFile: r.FileID.Valid}
-		fill(&it, pointsOf(set))
+		fill(&it, pointsOf(set), bonusesOf(set))
 		out.Results = append(out.Results, it)
 	}
 	counts, err := q.StatusCounts(ctx, db.StatusCountsParams{AllOffices: sc.All, OfficeIds: sc.List()})
@@ -190,8 +206,13 @@ func (s *Service) credits(ctx context.Context, q *db.Queries, ids []int64) (map[
 	split := map[key][]CreditShare{}
 	for _, sh := range shares {
 		k := key{sh.ResultID, sh.Subject}
-		split[k] = append(split[k], CreditShare{TeacherID: sh.TeacherID, TeacherName: sh.TeacherName, GroupName: sh.GroupName,
-			OfficeID: ptr4(sh.OfficeID), OfficeName: sh.OfficeName, Points: sh.Points})
+		cs := CreditShare{TeacherID: sh.TeacherID, TeacherName: sh.TeacherName, GroupName: sh.GroupName,
+			OfficeID: ptr4(sh.OfficeID), OfficeName: sh.OfficeName, Points: sh.Points, Bonus: sh.Bonus, TaughtDays: int(sh.TaughtDays.Int32)}
+		if sh.LastDay.Valid {
+			d := sh.LastDay.Time.Format(time.DateOnly)
+			cs.LastDay = &d
+		}
+		split[k] = append(split[k], cs)
 	}
 	out := map[int64][]ItemCredit{}
 	for _, c := range rows {
@@ -201,7 +222,7 @@ func (s *Service) credits(ctx context.Context, q *db.Queries, ids []int64) (map[
 		}
 		out[c.ResultID] = append(out[c.ResultID], ItemCredit{Subject: c.Subject, TeacherID: ptr4(c.TeacherID),
 			TeacherName: c.TeacherName, GroupName: c.GroupName, OfficeID: ptr4(c.OfficeID), OfficeName: c.OfficeName, Manual: c.Manual,
-			Shares: sh})
+			Shares: sh, studiedUntil: c.StudiedUntil.Time, taughtDays: int(c.TaughtDays.Int32)})
 	}
 	for _, id := range ids {
 		if out[id] == nil {
@@ -212,15 +233,23 @@ func (s *Service) credits(ctx context.Context, q *db.Queries, ids []int64) (map[
 }
 
 // fill sets each credit's score and points (a split subject's shares their
-// part of them, spec 37.1), and lists the subjects without a credit.
-func fill(it *Item, table PointsTable) {
+// part of them, spec 37.1), whether it earns them and its bonus, and lists
+// the subjects without a credit.
+func fill(it *Item, table PointsTable, bonuses BonusTable) {
 	have := map[string]bool{}
+	test, _ := time.Parse(time.DateOnly, it.TestDate)
 	for i := range it.Credits {
 		c := &it.Credits[i]
 		have[c.Subject] = true
 		c.Score = int(score(Subject(c.Subject), int16(it.ReadingWriting), int16(it.Math))) //nolint:gosec // scores of 4 digits at most
 		c.Points = table.Of(Subject(c.Subject), c.Score)
 		c.Reaches = c.Points > 0
+		days := c.taughtDays
+		if len(c.Shares) > 0 {
+			days = 0 // a split: only the three months apply (spec 37.8)
+		}
+		c.Earns, c.WhyNot = earns(test, c.studiedUntil, days)
+		c.Bonus = bonuses.Of(Subject(c.Subject), c.Score)
 		sum := 0.0
 		for _, sh := range c.Shares {
 			sum += sh.Points
@@ -233,7 +262,8 @@ func fill(it *Item, table PointsTable) {
 		if !have[string(subj)] {
 			sc := int(score(subj, int16(it.ReadingWriting), int16(it.Math))) //nolint:gosec // scores of 4 digits at most
 			pts := table.Of(subj, sc)
-			it.Credits = append(it.Credits, ItemCredit{Subject: string(subj), Score: sc, Points: pts, Reaches: pts > 0, Shares: []CreditShare{}})
+			it.Credits = append(it.Credits, ItemCredit{Subject: string(subj), Score: sc, Points: pts, Reaches: pts > 0, Shares: []CreditShare{},
+				Earns: true, Bonus: bonuses.Of(subj, sc)})
 		}
 	}
 	sort.Slice(it.Credits, func(i, j int) bool { return it.Credits[i].Subject < it.Credits[j].Subject })
@@ -264,7 +294,7 @@ func (s *Service) Result(ctx context.Context, sc scope.Offices, id int64) (Detai
 		ReadingWriting: int(r.ReadingWriting), Math: int(r.Math), Status: r.Status, Note: r.Note, Match: r.MatchOutcome,
 		MatchWhy: r.MatchWhy, Credits: credits[id], ReviewedBy: r.ReviewedBy, CreatedAt: r.CreatedAt.Time, HasFile: r.FileID.Valid},
 		Locator: r.Locator.String, Source: r.Source, Problems: nonNil(r.Problems), Candidates: []Candidacy{}, Posts: []PostView{}}
-	fill(&d.Item, pointsOf(set))
+	fill(&d.Item, pointsOf(set), bonusesOf(set))
 	pl, err := s.places.Load(ctx)
 	if err != nil {
 		return Detail{}, err
@@ -444,7 +474,7 @@ func (s *Service) SetStudent(ctx context.Context, sc scope.Offices, id int64, st
 // place of the group they taught it in, a place alone counts there with no
 // teacher, neither counts nowhere. It stays when the result is matched
 // again.
-func (s *Service) SetCredit(ctx context.Context, sc scope.Offices, id int64, subject Subject, teacherID, officeID int32, shares []ShareIn, by string) (Detail, error) {
+func (s *Service) SetCredit(ctx context.Context, sc scope.Offices, id int64, subject Subject, teacherID, officeID int32, shares []ShareIn, bonusTeacher int32, by string) (Detail, error) {
 	if subject != Math && subject != English {
 		return Detail{}, &InputError{"unknown subject"}
 	}
@@ -462,8 +492,12 @@ func (s *Service) SetCredit(ctx context.Context, sc scope.Offices, id int64, sub
 	if err != nil {
 		return Detail{}, fmt.Errorf("read HolliHop: %w", err)
 	}
+	var enrollments []hollihop.EdUnitStudent
+	if f.StudentID.Valid {
+		enrollments = b.enrollments[f.StudentID.Int32]
+	}
 	if len(shares) > 0 {
-		return s.split(ctx, q, f, subject, b, shares)
+		return s.split(ctx, q, f, subject, b, enrollments, shares, bonusTeacher)
 	}
 	office := ""
 	if officeID != 0 {
@@ -485,6 +519,8 @@ func (s *Service) SetCredit(ctx context.Context, sc scope.Offices, id int64, sub
 	} else if officeID != 0 {
 		p.OfficeID, p.OfficeName = int4Or(officeID), office
 	}
+	fs := b.groups.Facts(enrollments, teacherID, subject, f.TestDate.Time)
+	p.StudiedUntil, p.TaughtDays = date(fs.StudiedUntil), days4(fs.TaughtDays)
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		qt := q.WithTx(tx)
 		if err := qt.SetCredit(ctx, p); err != nil {
@@ -513,8 +549,11 @@ const maxShares = 5
 // five teachers HolliHop has, each once, whose points (above 0, two
 // decimals at most) add up to what the score earns. Each share counts for
 // its teacher's place: the one chosen, else their group's branch. The
-// credit itself takes the biggest share's teacher and place.
-func (s *Service) split(ctx context.Context, q *db.Queries, f db.FactsRow, subject Subject, b *book, in []ShareIn) (Detail, error) {
+// credit itself takes the biggest share's teacher and place. The bonus is
+// never split (spec 37.8): it goes to bonusTeacher when that is one of the
+// shares, else to the share teacher who taught the student last among those
+// who taught them more than a month, else to the biggest share.
+func (s *Service) split(ctx context.Context, q *db.Queries, f db.FactsRow, subject Subject, b *book, enrollments []hollihop.EdUnitStudent, in []ShareIn, bonusTeacher int32) (Detail, error) {
 	if len(in) < 2 || len(in) > maxShares {
 		return Detail{}, &InputError{fmt.Sprintf("a subject is split between 2 to %d teachers", maxShares)}
 	}
@@ -580,16 +619,23 @@ func (s *Service) split(ctx context.Context, q *db.Queries, f db.FactsRow, subje
 				return Detail{}, &InputError{b.teacherName(sh.TeacherID) + "'s group is in an office left out of the statistics: choose a place"}
 			}
 		}
+		fs := b.groups.Facts(enrollments, sh.TeacherID, subject, f.TestDate.Time)
 		add = append(add, db.AddShareParams{ResultID: f.ID, Subject: string(subject), TeacherID: sh.TeacherID,
 			TeacherName: b.teacherName(sh.TeacherID), GroupID: int4Or(cr.GroupID), GroupName: cr.GroupName,
-			OfficeID: int4Or(cr.OfficeID), OfficeName: cr.OfficeName, Points: roundPoints(sh.Points), Position: int16(i)}) //nolint:gosec // 5 at most
+			OfficeID: int4Or(cr.OfficeID), OfficeName: cr.OfficeName, Points: roundPoints(sh.Points), Position: int16(i), //nolint:gosec // 5 at most
+			TaughtDays: days4(fs.TaughtDays), LastDay: date(fs.LastDay)})
 	}
 	if math.Abs(sum-full) > 0.005 {
 		return Detail{}, &InputError{fmt.Sprintf("the shares add up to %s, but the score earns %s points", fmtPoints(sum), fmtPoints(full))}
 	}
+	if bonusTeacher != 0 && !seen[bonusTeacher] {
+		return Detail{}, &InputError{"the bonus goes to one of the shares' teachers"}
+	}
+	add[bonusShare(add, biggest, bonusTeacher)].Bonus = true
 	big := add[biggest]
 	credit := db.SetCreditParams{ResultID: f.ID, Subject: string(subject), TeacherID: int4Or(big.TeacherID), TeacherName: big.TeacherName,
-		GroupID: big.GroupID, GroupName: big.GroupName, OfficeID: big.OfficeID, OfficeName: big.OfficeName}
+		GroupID: big.GroupID, GroupName: big.GroupName, OfficeID: big.OfficeID, OfficeName: big.OfficeName,
+		StudiedUntil: date(b.groups.Facts(enrollments, 0, subject, f.TestDate.Time).StudiedUntil)}
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		qt := q.WithTx(tx)
 		if err := qt.SetCredit(ctx, credit); err != nil {
@@ -609,6 +655,31 @@ func (s *Service) split(ctx context.Context, q *db.Queries, f db.FactsRow, subje
 		return Detail{}, err
 	}
 	return s.Result(ctx, scope.Offices{All: true}, f.ID)
+}
+
+// bonusShare is which share of a split gets the bonus: the teacher chosen,
+// else the one who taught the student last among those over a month (D67),
+// else the biggest share.
+func bonusShare(add []db.AddShareParams, biggest int, chosen int32) int {
+	best := -1
+	for i, a := range add {
+		if chosen != 0 {
+			if a.TeacherID == chosen {
+				return i
+			}
+			continue
+		}
+		if !a.TaughtDays.Valid || a.TaughtDays.Int32 <= monthDays || !a.LastDay.Valid {
+			continue
+		}
+		if best < 0 || a.LastDay.Time.After(add[best].LastDay.Time) {
+			best = i
+		}
+	}
+	if best < 0 {
+		return biggest
+	}
+	return best
 }
 
 // officeName is an office a credit can go to: known, and not left out of
@@ -721,6 +792,7 @@ func (s *Service) FindTeachers(ctx context.Context, query string) ([]TeacherHit,
 type Settings struct {
 	Thresholds Thresholds   `json:"thresholds"`
 	Points     PointsTable  `json:"points_table"`
+	Bonuses    BonusTable   `json:"bonuses_table"`
 	UpdatedBy  string       `json:"updated_by"`
 	Merges     []MergeView  `json:"merges"`
 	Senders    []SenderView `json:"senders"`
@@ -751,7 +823,7 @@ func (s *Service) Settings(ctx context.Context) (Settings, error) {
 		return Settings{}, err
 	}
 	table := pointsOf(set)
-	out := Settings{Thresholds: table.Thresholds(), Points: table, UpdatedBy: set.UpdatedBy,
+	out := Settings{Thresholds: table.Thresholds(), Points: table, Bonuses: bonusesOf(set), UpdatedBy: set.UpdatedBy,
 		Merges: []MergeView{}, Senders: []SenderView{}}
 	if out.Bot, err = s.botView(ctx, q); err != nil {
 		return Settings{}, err

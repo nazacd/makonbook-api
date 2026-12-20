@@ -27,8 +27,8 @@ const resultsUsage = `
                             files it names, made from the group's export. Every file is checked
                             first; importing the same folder again changes nothing. Needs
                             HOLLIHOP_BASE_URL and HOLLIHOP_AUTHKEY to find the students
-  results rematch           look again at the results to review and the ones not ours, with
-                            HolliHop read afresh
+  results rematch           match every result again with HolliHop read afresh and the rules
+                            as they are now; a person's choices stay
   results portraits <folder>
                             set the teachers' portraits (spec 37.10) from the folder's pictures,
                             each named by its teacher's HolliHop id: 117.jpg or 117-any-name.jpg
@@ -55,7 +55,11 @@ func resultsService(cfg config.Config, pool *pgxpool.Pool) (*satresults.Service,
 	if cfg.HolliHopBaseURL == "" || cfg.HolliHopAuthKey == "" {
 		return nil, errors.New("HOLLIHOP_BASE_URL and HOLLIHOP_AUTHKEY are needed to find the students")
 	}
-	return satresults.NewService(pool, hollihop.New(cfg.HolliHopBaseURL, cfg.HolliHopAuthKey)), nil
+	svc := satresults.NewService(pool, hollihop.New(cfg.HolliHopBaseURL, cfg.HolliHopAuthKey))
+	if cfg.AnthropicAPIKey != "" {
+		svc.SetNameChecker(satresults.NewClaudeNames(cfg.AnthropicAPIKey, cfg.SATNameModel)) // spec 37.3
+	}
+	return svc, nil
 }
 
 func runResults(ctx context.Context, cfg config.Config, args []string, stdout io.Writer) error {

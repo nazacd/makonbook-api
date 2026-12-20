@@ -61,6 +61,9 @@ export const sittingName = (date: string) => monthYearFmt.format(new Date(`${dat
 
 export const plural = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString('en-GB')} ${n === 1 ? one : many}`;
 
+/** An amount in so'm, a space every three digits: "10 000 000 so'm". */
+export const som = (n: number) => `${Math.round(n).toString().replace(/\B(?=(\d{3})+(?!\d))/g, '\u00a0')}\u00a0so\u2019m`;
+
 // ---- The period and the place, kept in the address ----
 
 /** The calendar year of a date (school time). */

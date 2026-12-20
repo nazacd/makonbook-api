@@ -155,6 +155,11 @@ type Config struct {
 	ModerationModel      string
 	ModerationDailyLimit int
 
+	// SATNameModel checks a certificate's name against a HolliHop student's
+	// when they are less than 95% alike (spec 37.3), with ANTHROPIC_API_KEY;
+	// empty is claude-haiku-5-5.
+	SATNameModel string
+
 	// ReportFixModel fixes the question reports the teachers' group finds
 	// genuine (spec 9.6), with ANTHROPIC_API_KEY; empty is claude-opus-5-5.
 	ReportFixModel string
@@ -342,6 +347,10 @@ func Load(getenv func(string) string) (Config, error) {
 	cfg.ModerationModel = strings.TrimSpace(getenv("MODERATION_MODEL"))
 	if cfg.ModerationModel != "" && !strings.HasPrefix(cfg.ModerationModel, "claude-") {
 		errs = append(errs, errors.New("MODERATION_MODEL: want a Claude model id, e.g. claude-haiku-5-5"))
+	}
+	cfg.SATNameModel = strings.TrimSpace(getenv("SAT_NAME_MODEL"))
+	if cfg.SATNameModel != "" && !strings.HasPrefix(cfg.SATNameModel, "claude-") {
+		errs = append(errs, errors.New("SAT_NAME_MODEL: want a Claude model id, e.g. claude-haiku-5-5"))
 	}
 	cfg.ReportFixModel = strings.TrimSpace(getenv("REPORT_FIX_MODEL"))
 	if cfg.ReportFixModel != "" && !strings.HasPrefix(cfg.ReportFixModel, "claude-") {

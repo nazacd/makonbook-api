@@ -224,11 +224,14 @@ type TeacherResult struct {
 	// of a split subject (spec 37.8).
 	Of         float64  `json:"of"`
 	SharedWith []string `json:"shared_with"`
-	Total      int      `json:"total"`
-	Date       string   `json:"date"`
-	Group      string   `json:"group"`
-	Office     string   `json:"office"`
-	Kind       string   `json:"kind"` // pdf or picture
+	// NoPoints says why the result earns the teacher no points (spec 37.4):
+	// "" when it earns.
+	NoPoints string `json:"no_points"`
+	Total    int    `json:"total"`
+	Date     string `json:"date"`
+	Group    string `json:"group"`
+	Office   string `json:"office"`
+	Kind     string `json:"kind"` // pdf or picture
 }
 
 type GroupRow struct {
@@ -249,6 +252,11 @@ type part struct {
 	share       float64 // as typed; 0 and 0 for a credit that isn't split
 	shares      float64
 	points      float64 // in a counting: the part's points
+	// noPoints says why the part earns no points and no bonus (spec 37.4):
+	// the student left the subject's groups over three months before the
+	// test, or the teacher taught them a month or less. "" when it earns.
+	noPoints string
+	bonus    bool // the part that gets the subject's bonus (spec 37.11)
 }
 
 // subject is a counted result's subject with its parts.
@@ -312,8 +320,12 @@ func (s *Service) ledger(ctx context.Context, sc scope.Offices) (ledger, error) 
 			at[k] = i
 			b.subjects = append(b.subjects, subject{row: r})
 		}
-		b.subjects[i].parts = append(b.subjects[i].parts, part{teacherID: r.TeacherID, teacherName: r.TeacherName,
-			groupName: r.GroupName, officeID: r.OfficeID.Int32, officeName: r.OfficeName, share: r.Share, shares: r.Shares})
+		pt := part{teacherID: r.TeacherID, teacherName: r.TeacherName, groupName: r.GroupName, officeID: r.OfficeID.Int32,
+			officeName: r.OfficeName, share: r.Share, shares: r.Shares, bonus: r.Bonus}
+		if ok, why := earns(r.TestDate.Time, r.StudiedUntil.Time, int(r.TaughtDays.Int32)); !ok {
+			pt.noPoints = why
+		}
+		b.subjects[i].parts = append(b.subjects[i].parts, pt)
 		if r.OfficeID.Valid {
 			b.offices[r.OfficeID.Int32] = r.OfficeName
 		}
@@ -385,7 +397,9 @@ func (b ledger) counting(p Period) []counted {
 		c := counted{row: r, subj: subj, score: int(score(subj, r.ReadingWriting, r.Math)), every: sj.parts}
 		c.full = b.table.Of(subj, c.score)
 		for _, pt := range kept {
-			pt.points = shareOf(pt.share, pt.shares, c.full)
+			if pt.noPoints == "" {
+				pt.points = shareOf(pt.share, pt.shares, c.full)
+			}
 			c.points += pt.points
 			c.parts = append(c.parts, pt)
 		}
@@ -836,7 +850,7 @@ func (s *Service) Teacher(ctx context.Context, sc scope.Offices, id int32, p Per
 			}
 		}
 		out.Results = append(out.Results, TeacherResult{ResultID: c.row.ID, Student: student(c.row), Subject: string(c.subj),
-			Score: c.score, Points: roundPoints(pt.points), Of: c.full, SharedWith: shared, Total: int(c.row.Total),
+			Score: c.score, Points: roundPoints(pt.points), Of: c.full, SharedWith: shared, NoPoints: pt.noPoints, Total: int(c.row.Total),
 			Date: c.row.TestDate.Time.Format(time.DateOnly), Group: pt.groupName, Office: pt.officeName, Kind: c.row.Kind})
 	}
 	if t.Total > 0 {

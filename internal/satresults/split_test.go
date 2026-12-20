@@ -44,7 +44,7 @@ func TestSplit(t *testing.T) {
 	ours := testbek(t, s)
 	all := scope.Offices{All: true}
 	split := func(shares ...ShareIn) (Detail, error) {
-		return s.SetCredit(ctx, all, ours, English, 0, 0, shares, "boss")
+		return s.SetCredit(ctx, all, ours, English, 0, 0, shares, 0, "boss")
 	}
 
 	for name, shares := range map[string][]ShareIn{
@@ -154,7 +154,7 @@ func TestSplit(t *testing.T) {
 	if d, err := s.Result(ctx, all, ours); err != nil || len(creditOf(d, English).Shares) != 2 {
 		t.Errorf("after Match again: %+v %v", creditOf(d, English), err)
 	}
-	d, err = s.SetCredit(ctx, all, ours, English, 10, 3, nil, "boss")
+	d, err = s.SetCredit(ctx, all, ours, English, 10, 3, nil, 0, "boss")
 	if err != nil {
 		t.Fatal(err)
 	}

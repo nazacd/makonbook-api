@@ -113,7 +113,7 @@ func TestDecide(t *testing.T) {
 		{"namesakes, one studying", []Candidate{cand(1, 1, math1), cand(2, 1, in(2, "2024-01-01", "2024-06-01"))}, 0, Matched, 1},
 		{"namesakes", []Candidate{cand(1, 1, math1), cand(2, 1, eng2)}, 0, Unclear, 0},
 	} {
-		got := g.Decide(c.cands, test, c.sender)
+		got := g.Decide(c.cands, test, c.sender, nil)
 		if got.Outcome != c.want || (c.who != 0 && (got.Student == nil || got.Student.ID != c.who)) {
 			t.Errorf("%s: %+v", c.name, got)
 		}

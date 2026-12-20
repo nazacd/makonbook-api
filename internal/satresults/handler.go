@@ -54,6 +54,7 @@ func (h *Handler) RegisterAdmin(mux *http.ServeMux, require, settings func(http.
 	setting := func(next http.HandlerFunc) http.HandlerFunc { return settings(wait(next)) }
 	mux.HandleFunc("GET /v1/admin/sat/stats", admin(h.stats))
 	mux.HandleFunc("GET /v1/admin/sat/teachers/{id}", admin(h.teacher))
+	mux.HandleFunc("GET /v1/admin/sat/bonuses", admin(h.bonuses))
 	mux.HandleFunc("GET /v1/admin/sat/photos/{id}", admin(h.photo))
 	mux.HandleFunc("GET /v1/admin/sat/results", admin(h.results))
 	mux.HandleFunc("GET /v1/admin/sat/results/{id}", admin(h.result))
@@ -65,6 +66,7 @@ func (h *Handler) RegisterAdmin(mux *http.ServeMux, require, settings func(http.
 	mux.HandleFunc("GET /v1/admin/sat/teachers", admin(h.findTeachers))
 	mux.HandleFunc("GET /v1/admin/sat/settings", admin(h.settings))
 	mux.HandleFunc("PUT /v1/admin/sat/settings/points", setting(h.savePoints))
+	mux.HandleFunc("PUT /v1/admin/sat/settings/bonuses", setting(h.saveBonuses))
 	mux.HandleFunc("PUT /v1/admin/sat/merges/{id}", setting(h.merge))
 	mux.HandleFunc("DELETE /v1/admin/sat/merges/{id}", setting(h.unmerge))
 	mux.HandleFunc("PUT /v1/admin/sat/senders/{id}", setting(h.setSender))
@@ -146,6 +148,29 @@ func (h *Handler) stats(w http.ResponseWriter, r *http.Request) {
 	pr, _ := admin.PrincipalFrom(r.Context())
 	out, err := h.svc.Stats(r.Context(), pr.Scope(), p)
 	h.reply(w, r, "sat stats", out, err)
+}
+
+// bonuses is one SAT date's bonuses (spec 37.11): date (the newest when
+// left out) and the place.
+func (h *Handler) bonuses(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	var day time.Time
+	if v := q.Get("date"); v != "" {
+		d, err := time.Parse(time.DateOnly, v)
+		if err != nil {
+			httpx.WriteError(w, r, http.StatusBadRequest, httpx.CodeBadRequest, "date is a date (2006-01-02)")
+			return
+		}
+		day = d
+	}
+	f, err := places.ParseFilter(q)
+	if err != nil {
+		httpx.WriteError(w, r, http.StatusBadRequest, httpx.CodeBadRequest, err.Error())
+		return
+	}
+	pr, _ := admin.PrincipalFrom(r.Context())
+	out, err := h.svc.Bonuses(r.Context(), pr.Scope(), day, f)
+	h.reply(w, r, "sat bonuses", out, err)
 }
 
 func (h *Handler) teacher(w http.ResponseWriter, r *http.Request) {
@@ -296,9 +321,10 @@ func (h *Handler) setCredit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var in struct {
-		TeacherID *int32    `json:"teacher_id"`
-		OfficeID  *int32    `json:"office_id"`
-		Shares    []ShareIn `json:"shares"`
+		TeacherID      *int32    `json:"teacher_id"`
+		OfficeID       *int32    `json:"office_id"`
+		Shares         []ShareIn `json:"shares"`
+		BonusTeacherID int32     `json:"bonus_teacher_id"`
 	}
 	if !httpx.DecodeJSON(w, r, &in) {
 		return
@@ -310,7 +336,7 @@ func (h *Handler) setCredit(w http.ResponseWriter, r *http.Request) {
 	if in.OfficeID != nil {
 		office = *in.OfficeID
 	}
-	bad := teacher < 0 || office < 0 || len(in.Shares) > maxShares
+	bad := teacher < 0 || office < 0 || len(in.Shares) > maxShares || in.BonusTeacherID < 0
 	for _, sh := range in.Shares {
 		bad = bad || sh.TeacherID < 0 || sh.OfficeID < 0
 	}
@@ -319,7 +345,7 @@ func (h *Handler) setCredit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	pr, _ := admin.PrincipalFrom(r.Context())
-	out, err := h.svc.SetCredit(r.Context(), pr.Scope(), id, Subject(r.PathValue("subject")), teacher, office, in.Shares, pr.Name)
+	out, err := h.svc.SetCredit(r.Context(), pr.Scope(), id, Subject(r.PathValue("subject")), teacher, office, in.Shares, in.BonusTeacherID, pr.Name)
 	h.reply(w, r, "sat set credit", out, err)
 }
 
@@ -373,6 +399,16 @@ func (h *Handler) savePoints(w http.ResponseWriter, r *http.Request) {
 	pr, _ := admin.PrincipalFrom(r.Context())
 	out, err := h.svc.SavePoints(r.Context(), in, pr.Name)
 	h.reply(w, r, "sat points", out, err)
+}
+
+func (h *Handler) saveBonuses(w http.ResponseWriter, r *http.Request) {
+	var in BonusTable
+	if !httpx.DecodeJSON(w, r, &in) {
+		return
+	}
+	pr, _ := admin.PrincipalFrom(r.Context())
+	out, err := h.svc.SaveBonuses(r.Context(), in, pr.Name)
+	h.reply(w, r, "sat bonuses table", out, err)
 }
 
 func (h *Handler) merge(w http.ResponseWriter, r *http.Request) {
