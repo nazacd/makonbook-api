@@ -165,7 +165,7 @@ VALUES (@result_id, @subject, @teacher_id, @teacher_name, sqlc.narg(group_id), @
 -- share's points as typed and shares all of the subject's together (0 and
 -- 0 for a credit that isn't split). studied_until and taught_days say
 -- whether it earns (spec 37.4): a share takes the subject's studied_until
--- (only the three months apply to a split), and bonus marks the share that
+-- (only the two months apply to a split), and bonus marks the share that
 -- gets the subject's bonus (true for a credit that isn't split).
 SELECT r.id, r.student_id, r.student_name, r.paper_name, r.test_date, r.total, r.reading_writing, r.math, r.kind, r.validity,
        r.match_outcome, c.subject, coalesce(m.into_id, c.teacher_id, 0)::integer AS teacher_id, c.teacher_name, c.group_id,
@@ -423,21 +423,38 @@ FROM (SELECT office_id, office_name, result_id FROM sat_credits WHERE office_id 
 ORDER BY office_id, result_id DESC;
 
 -- name: NameChecks :many
--- What Claude said before about a name and these students (spec 37.3).
+-- What Claude said before about a name and these students (spec 37.3),
+-- given this edition of its instructions.
 SELECT student_id, same, reason FROM sat_name_checks
-WHERE name_key = @name_key AND student_id = ANY(@student_ids::int[]);
+WHERE name_key = @name_key AND student_id = ANY(@student_ids::int[]) AND prompt = @prompt;
 
 -- name: SaveNameCheck :exec
-INSERT INTO sat_name_checks (name_key, student_id, same, reason, model)
-VALUES (@name_key, @student_id, @same, @reason, @model)
+INSERT INTO sat_name_checks (name_key, student_id, same, reason, model, prompt)
+VALUES (@name_key, @student_id, @same, @reason, @model, @prompt)
 ON CONFLICT (name_key, student_id) DO UPDATE
-SET same = excluded.same, reason = excluded.reason, model = excluded.model, checked_at = now();
+SET same = excluded.same, reason = excluded.reason, model = excluded.model, prompt = excluded.prompt, checked_at = now();
 
--- name: TestDates :many
--- The SAT dates of counted results, newest first, for the bonuses (spec
--- 37.11), each with how many results it has.
-SELECT test_date, count(*)::integer AS results FROM sat_results WHERE status = 'counted'
-GROUP BY test_date ORDER BY test_date DESC;
+-- name: Sittings :many
+-- Each counted subject of the counted results of students HolliHop knows,
+-- every branch's (spec 37.7's latest score: a later sitting cancels the
+-- points of the ones before), oldest first: the score, the student's last
+-- day in the subject's groups and the office. student_id 0: every student.
+SELECT r.id, r.student_id::integer AS student_id, r.test_date, r.reading_writing, r.math, c.subject, c.studied_until,
+       c.office_id
+FROM sat_results r
+JOIN sat_credits c ON c.result_id = r.id
+WHERE r.status = 'counted' AND r.student_id IS NOT NULL
+  AND (@student_id::integer = 0 OR r.student_id = @student_id)
+  AND (c.teacher_id IS NOT NULL OR c.office_id IS NOT NULL OR (r.match_outcome = 'online' AND NOT c.manual)
+       OR EXISTS (SELECT 1 FROM sat_credit_shares x WHERE x.result_id = c.result_id AND x.subject = c.subject))
+ORDER BY r.student_id, r.test_date, r.id;
+
+-- name: StudentResults :many
+-- A student's counted results, oldest first: their scores over time
+-- (spec 37.8's score history).
+SELECT id, test_date, total, reading_writing, math FROM sat_results
+WHERE student_id = @student_id AND status = 'counted'
+ORDER BY test_date, id;
 
 -- name: WaitingOn :one
 -- How many certificates of a date wait for a person (spec 37.11).

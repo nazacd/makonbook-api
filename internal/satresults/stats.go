@@ -16,8 +16,8 @@ import (
 )
 
 // The statistics (spec 37.7): each teacher's students whose scores earn
-// points, a student counted once per subject with their best score (in the
-// period looked at), the teachers ranked by their points. The points table
+// points, a student counted once per subject with their latest score (in
+// the period looked at; latest.go), the teachers ranked by their points. The points table
 // applies when the statistics are read, so changing it changes the past too.
 // A subject credited to a place with no teacher (an Online student nobody's
 // account sent, spec 37.4) counts for the place and the school, never for a
@@ -253,10 +253,21 @@ type part struct {
 	shares      float64
 	points      float64 // in a counting: the part's points
 	// noPoints says why the part earns no points and no bonus (spec 37.4):
-	// the student left the subject's groups over three months before the
+	// the student left the subject's groups over two months before the
 	// test, or the teacher taught them a month or less. "" when it earns.
 	noPoints string
+	// replaced: a later sitting of the student's has the subject's points
+	// (latest.go); the bonus stays.
+	replaced string
 	bonus    bool // the part that gets the subject's bonus (spec 37.11)
+}
+
+// why says why the part earns no points, "" when it does.
+func (pt part) why() string {
+	if pt.noPoints != "" {
+		return pt.noPoints
+	}
+	return pt.replaced
 }
 
 // subject is a counted result's subject with its parts.
@@ -266,7 +277,7 @@ type subject struct {
 }
 
 // counted is a subject of a counted result that earns points: the
-// student's best in the period. parts are those in the place looked at,
+// student's sitting with the points in the period, else their latest. parts are those in the place looked at,
 // each with its points, and points their sum; every is all its parts.
 type counted struct {
 	row    db.CountedRow
@@ -304,6 +315,11 @@ func (s *Service) ledger(ctx context.Context, sc scope.Offices) (ledger, error) 
 	if err != nil {
 		return ledger{}, err
 	}
+	// Every branch's sittings, so a later score elsewhere cancels the points.
+	latest, err := s.latest(ctx, q, b.pl, 0)
+	if err != nil {
+		return ledger{}, err
+	}
 	type key struct {
 		id   int64
 		subj string
@@ -324,6 +340,11 @@ func (s *Service) ledger(ctx context.Context, sc scope.Offices) (ledger, error) 
 			officeName: r.OfficeName, share: r.Share, shares: r.Shares, bonus: r.Bonus}
 		if ok, why := earns(r.TestDate.Time, r.StudiedUntil.Time, int(r.TaughtDays.Int32)); !ok {
 			pt.noPoints = why
+		}
+		if r.StudentID.Valid {
+			if by, ok := latest.replacedBy(r.StudentID.Int32, Subject(r.Subject), r.ID, r.TestDate.Time); ok {
+				pt.replaced = replacedWords(by)
+			}
 		}
 		b.subjects[i].parts = append(b.subjects[i].parts, pt)
 		if r.OfficeID.Valid {
@@ -368,8 +389,8 @@ func (b ledger) place(p Period) (Period, error) {
 	return p, nil
 }
 
-// counting reads the counted credits and keeps each student's best per
-// subject in the period, where it earns points.
+// counting reads the counted credits and keeps one sitting of each student
+// per subject in the period (keep), where its score is in the points table.
 func (s *Service) counting(ctx context.Context, sc scope.Offices, p Period) ([]counted, ledger, error) {
 	b, err := s.ledger(ctx, sc)
 	if err != nil {
@@ -397,14 +418,14 @@ func (b ledger) counting(p Period) []counted {
 		c := counted{row: r, subj: subj, score: int(score(subj, r.ReadingWriting, r.Math)), every: sj.parts}
 		c.full = b.table.Of(subj, c.score)
 		for _, pt := range kept {
-			if pt.noPoints == "" {
+			if pt.why() == "" {
 				pt.points = shareOf(pt.share, pt.shares, c.full)
 			}
 			c.points += pt.points
 			c.parts = append(c.parts, pt)
 		}
 		k := key{studentKey(r), subj}
-		if prev, ok := best[k]; ok && (prev.score > c.score || (prev.score == c.score && !prev.row.TestDate.Time.After(r.TestDate.Time))) {
+		if prev, ok := best[k]; ok && !keep(c, prev) {
 			continue
 		}
 		best[k] = c
@@ -425,6 +446,16 @@ func (b ledger) counting(p Period) []counted {
 		return out[i].row.ID < out[j].row.ID
 	})
 	return out
+}
+
+// keep says whether a student's sitting in a subject stands for them in a
+// period rather than another (latest.go): the one with the points, else the
+// latest.
+func keep(c, prev counted) bool {
+	if a, b := c.every[0].why() == "", prev.every[0].why() == ""; a != b {
+		return a
+	}
+	return attempt{c.row.ID, c.row.TestDate.Time}.after(attempt{prev.row.ID, prev.row.TestDate.Time})
 }
 
 // Stats is the statistics page.
@@ -850,7 +881,7 @@ func (s *Service) Teacher(ctx context.Context, sc scope.Offices, id int32, p Per
 			}
 		}
 		out.Results = append(out.Results, TeacherResult{ResultID: c.row.ID, Student: student(c.row), Subject: string(c.subj),
-			Score: c.score, Points: roundPoints(pt.points), Of: c.full, SharedWith: shared, NoPoints: pt.noPoints, Total: int(c.row.Total),
+			Score: c.score, Points: roundPoints(pt.points), Of: c.full, SharedWith: shared, NoPoints: pt.why(), Total: int(c.row.Total),
 			Date: c.row.TestDate.Time.Format(time.DateOnly), Group: pt.groupName, Office: pt.officeName, Kind: c.row.Kind})
 	}
 	if t.Total > 0 {

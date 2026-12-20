@@ -765,7 +765,7 @@ func (s *Service) checkNames(ctx context.Context, q *db.Queries, b *book, name s
 	for i, c := range ask {
 		ids[i] = c.ID
 	}
-	before, err := q.NameChecks(ctx, db.NameChecksParams{NameKey: key, StudentIds: ids})
+	before, err := q.NameChecks(ctx, db.NameChecksParams{NameKey: key, StudentIds: ids, Prompt: namePromptVersion})
 	if err != nil {
 		return nil, err
 	}
@@ -784,7 +784,7 @@ func (s *Service) checkNames(ctx context.Context, q *db.Queries, b *book, name s
 		}
 		out[c.ID] = v
 		if err := q.SaveNameCheck(ctx, db.SaveNameCheckParams{NameKey: key, StudentID: c.ID, Same: v.Same, Reason: v.Reason,
-			Model: s.names.Model()}); err != nil {
+			Model: s.names.Model(), Prompt: namePromptVersion}); err != nil {
 			return nil, err
 		}
 	}

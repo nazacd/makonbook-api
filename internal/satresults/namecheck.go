@@ -24,6 +24,10 @@ const sureName = 0.95
 // checkMost is how many students alike are asked about for one name.
 const checkMost = 3
 
+// namePromptVersion is namePrompt's edition: answers kept from an older one
+// are asked again. Raise it whenever namePrompt changes.
+const namePromptVersion = 2
+
 // NameVerdict is what a checker said about a certificate's name and a
 // HolliHop student.
 type NameVerdict struct {
@@ -137,16 +141,18 @@ func (c *ClaudeNames) Same(ctx context.Context, certName, studentName string, gr
 
 const namePrompt = `You help an SAT preparation school in Tashkent, Uzbekistan, credit its teachers with their students' SAT scores. A student's SAT certificate from College Board shows the name the student typed when registering, in Latin letters. The school's records (HolliHop) show its students' names as the office typed them: in Uzbek Latin or Cyrillic, sometimes in Russian spelling, sometimes with a patronymic (father's name, often ending in -ovich, -evich, -ovna, -evna, o'g'li, qizi), first and last names in either order, sometimes with only part of a name.
 
+Most of the school's administrators do not type students' names correctly. Expect mistakes in the school's name, often several in one name: letters missed, doubled, swapped or replaced by one that sounds alike (o and a, i and y, e and i, x and kh and h, sh and ch, u and o'), names written the way they sound, names joined or split, the first and last names swapped, a first name shortened or written in its familiar form. Judge by whether both are the same name said aloud or a likely mistyping of it, not by exact spelling. The certificate's name is usually spelled with more care.
+
 Decide whether the certificate's name and the school's name are the same person's name.
 
 Count as the same:
 - transliterations of one name: Rakhmatov, Rahmatov, Raxmatov, Рахматов; Shakhzoda, Shahzoda, Шахзода; Yusupov, Iusupov, Юсупов; Abdullaev, Abdullayev; Ozodova, Azodova; Khurshida, Xurshida;
 - the same names in another order, with or without a patronymic or a middle name, or with one name shortened the way people shorten it (Muhammadaziz, Muhammad Aziz; Abdulloh, Abdullah);
-- small typing mistakes in an otherwise identical name.
+- an administrator's typing mistakes, even several, in what is still recognisably the same name: Shahriyor, Shaxriyor, Shakhriyar, Sharhiyor; Muhammadali, Mukhamadali, Muhamadali; Dilnoza, Dilnaza, Dilnozaa; Nodirbek, Nodribek; Tursunov, Tusrunov, Tursunof.
 
 Count as different:
 - a different first name, even if the last name is the same (brothers and sisters often study at the same school);
 - a different last name, beyond spelling (Karimov and Kamilov are different);
 - a name that shares only one common part (Aziz Karimov and Aziz Rakhimov).
 
-When you are unsure, answer that they are not the same: a person will then look at it. The groups, when given, are the school groups the student was in; they are context, not proof. Give a short reason a school administrator can read, in English.`
+Mistyping is not a different name: a first name that only looks different because of an administrator's mistakes is the same first name. When you are still unsure, answer that they are not the same: a person will then look at it. The groups, when given, are the school groups the student was in; they are context, not proof. Give a short reason a school administrator can read, in English.`

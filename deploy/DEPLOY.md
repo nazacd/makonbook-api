@@ -984,7 +984,7 @@ chose stays.
 SAT results → Bonuses shows each teacher's bonuses for one SAT date (spec
 37.11), from the bonus table in Results settings. A subject goes to the
 teacher who taught the student last for more than a month, and earns no
-points and no bonus when the student left the subject's group more than 3
+points and no bonus when the student left the subject's group more than 2
 months before the test (spec 37.4). Names less than 95 % alike are checked by
 Claude with the key moderation already uses (`ANTHROPIC_API_KEY`; optional
 `SAT_NAME_MODEL`, empty is claude-haiku-5-5): its yes counts the result, its
@@ -997,6 +997,20 @@ After deploying it, once: `docker compose run --rm api migrate up`, then
 the new rules. Some subjects move to another teacher, some stop earning
 points, and a few names go back to To check; Certificates shows why on each.
 Check the bonus table in Results settings while there.
+
+### Two months, no Online bonuses, the latest score (migration 00081)
+
+The cut-off is two months; the Online department has no bonuses; a student's
+latest score has the points of each subject and cancels the points of their
+scores before it (spec 37.7, D69), which keep their bonus; each certificate
+shows the student's score history. These are worked out whenever a page is
+read: nothing to run for them. Claude is now told that the office mistypes
+names, and its answers to the old instructions are asked again (migration
+00081 keeps each answer's edition).
+
+After deploying it, once: `docker compose run --rm api migrate up`, then
+`docker compose up -d`, then press **Match again** in Results settings, so
+the names still waiting or counted without a person are asked about again.
 
 ### The teachers' portraits
 
