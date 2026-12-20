@@ -230,8 +230,8 @@ function Bonuses({ s }: { s: SatSettings }) {
       <h2>Bonuses</h2>
       <p className="small muted">
         Each student’s top score of a SAT date pays one teacher the amount of the highest row at or below it, never split: the teacher who taught the student last for
-        more than a month. A score pays nothing when the student had left the subject’s group more than 3 months before the test. Every sitting pays in full. The
-        Bonuses page follows the table at once.
+        more than a month. A score pays nothing when the student had left the subject’s group more than 2 months before the test. Every sitting pays in full, even
+        when a later score takes its points. The Online department has no bonuses. The Bonuses page follows the table at once.
       </p>
       <div className="sat-pair">
         {(['english', 'math'] as const).map((k) => (

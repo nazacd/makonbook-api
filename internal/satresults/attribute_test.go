@@ -67,13 +67,16 @@ func TestLastTeacherOverAMonth(t *testing.T) {
 	}
 }
 
-func TestEarnsThreeMonths(t *testing.T) {
+func TestEarnsTwoMonths(t *testing.T) {
 	left := d("2025-12-10")
-	if ok, _ := earns(d("2026-03-10"), left, 120); !ok {
-		t.Error("three months to the day earns")
+	if ok, _ := earns(d("2026-02-10"), left, 120); !ok {
+		t.Error("two months to the day earns")
 	}
-	if ok, why := earns(d("2026-03-11"), left, 120); ok || why != "left the group 3 months before the test" {
+	if ok, why := earns(d("2026-02-11"), left, 120); ok || why != "left the group 2 months before the test" {
 		t.Errorf("a day more doesn't: %v %q", ok, why)
+	}
+	if ok, _ := earns(d("2026-03-10"), left, 120); ok {
+		t.Error("three months after doesn't earn any more")
 	}
 	if ok, _ := earns(d("2026-09-01"), time.Time{}, 0); !ok {
 		t.Error("what HolliHop doesn't say earns")

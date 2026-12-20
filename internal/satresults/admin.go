@@ -66,6 +66,9 @@ type ItemCredit struct {
 	Earns  bool   `json:"earns"`
 	WhyNot string `json:"why_not"`
 	Bonus  int64  `json:"bonus"`
+	// ReplacedBy: a later sitting of the student's has the subject's points
+	// instead (spec 37.7's latest score); the bonus stays. Nil when none.
+	ReplacedBy *Replacement `json:"replaced_by"`
 
 	studiedUntil time.Time
 	taughtDays   int
@@ -107,6 +110,27 @@ type Detail struct {
 	// Places are where a subject can be credited by hand: the Online
 	// department and the branches (spec 38.5).
 	Places places.Options `json:"places"`
+	// History: the student's counted results and this one, oldest first,
+	// with the subjects each has the points of (spec 37.8's score
+	// history); empty without a student.
+	History []HistorySitting `json:"history"`
+}
+
+// Replacement is the later result that has a subject's points.
+type Replacement struct {
+	ResultID int64  `json:"result_id"`
+	TestDate string `json:"test_date"`
+}
+
+// HistorySitting is one of a student's results in their score history.
+type HistorySitting struct {
+	ID             int64    `json:"id"`
+	TestDate       string   `json:"test_date"`
+	Total          int      `json:"total"`
+	ReadingWriting int      `json:"reading_writing"`
+	Math           int      `json:"math"`
+	Counted        bool     `json:"counted"`
+	Points         []string `json:"points"` // the subjects whose points it has
 }
 
 // Candidacy is a student who may be the one, and who taught them before
@@ -246,7 +270,7 @@ func fill(it *Item, table PointsTable, bonuses BonusTable) {
 		c.Reaches = c.Points > 0
 		days := c.taughtDays
 		if len(c.Shares) > 0 {
-			days = 0 // a split: only the three months apply (spec 37.8)
+			days = 0 // a split: only the two months apply (spec 37.8)
 		}
 		c.Earns, c.WhyNot = earns(test, c.studiedUntil, days)
 		c.Bonus = bonuses.Of(Subject(c.Subject), c.Score)
@@ -267,6 +291,50 @@ func fill(it *Item, table PointsTable, bonuses BonusTable) {
 		}
 	}
 	sort.Slice(it.Credits, func(i, j int) bool { return it.Credits[i].Subject < it.Credits[j].Subject })
+}
+
+// history is a result's student's score history, and marks the result's
+// credits whose points a later sitting has (spec 37.7).
+func (s *Service) history(ctx context.Context, q *db.Queries, pl *places.Places, r db.ResultRow, it *Item) ([]HistorySitting, error) {
+	out := []HistorySitting{}
+	if !r.StudentID.Valid {
+		return out, nil
+	}
+	latest, err := s.latest(ctx, q, pl, r.StudentID.Int32)
+	if err != nil {
+		return nil, err
+	}
+	if r.Status == StatusCounted {
+		for i := range it.Credits {
+			c := &it.Credits[i]
+			if by, ok := latest.replacedBy(r.StudentID.Int32, Subject(c.Subject), r.ID, r.TestDate.Time); ok {
+				c.ReplacedBy = &Replacement{ResultID: by.id, TestDate: by.test.Format(time.DateOnly)}
+			}
+		}
+	}
+	rows, err := q.StudentResults(ctx, r.StudentID)
+	if err != nil {
+		return nil, err
+	}
+	seen := false
+	for _, h := range rows {
+		seen = seen || h.ID == r.ID
+		out = append(out, HistorySitting{ID: h.ID, TestDate: h.TestDate.Time.Format(time.DateOnly), Total: int(h.Total),
+			ReadingWriting: int(h.ReadingWriting), Math: int(h.Math), Counted: true, Points: []string{}})
+	}
+	if !seen {
+		out = append(out, HistorySitting{ID: r.ID, TestDate: r.TestDate.Time.Format(time.DateOnly), Total: int(r.Total),
+			ReadingWriting: int(r.ReadingWriting), Math: int(r.Math), Points: []string{}})
+		sort.SliceStable(out, func(i, j int) bool { return out[i].TestDate < out[j].TestDate })
+	}
+	for i := range out {
+		for _, subj := range Subjects {
+			if at, ok := latest[sitKey{r.StudentID.Int32, subj}]; ok && at.id == out[i].ID {
+				out[i].Points = append(out[i].Points, string(subj))
+			}
+		}
+	}
+	return out, nil
 }
 
 // Result is one result in full.
@@ -297,6 +365,9 @@ func (s *Service) Result(ctx context.Context, sc scope.Offices, id int64) (Detai
 	fill(&d.Item, pointsOf(set), bonusesOf(set))
 	pl, err := s.places.Load(ctx)
 	if err != nil {
+		return Detail{}, err
+	}
+	if d.History, err = s.history(ctx, q, pl, r, &d.Item); err != nil {
 		return Detail{}, err
 	}
 	known, err := s.Offices(ctx)

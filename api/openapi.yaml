@@ -8871,10 +8871,13 @@ paths:
       description: >-
         Spec 37.11. Each student's top score of the date in each subject pays its teacher the amount of the bonus table
         (`table`), one teacher a subject and never split: the subject's credited teacher, or in a split the share
-        marked `bonus`. Each sitting pays in full. A score that earns no points (spec 37.4: the student left the
-        subject's group more than 3 months before the test, or the teacher taught them a month or less) pays nothing
-        and is listed in `unpaid` with why; one with no teacher is in `no_teacher`. Without `date`, the newest date
-        with counted results; `dates` lists them all. `dept`, `region` and `office` narrow it to a place (spec 38.5).
+        marked `bonus`. Each sitting pays in full: a later score of the student's takes the points (spec 37.7), not
+        the bonus. A score that earns no points by spec 37.4 (the student left the subject's group more than 2 months
+        before the test, or the teacher taught them a month or less) pays nothing and is listed in `unpaid` with why;
+        one with no teacher is in `no_teacher`. The Online department has no bonuses: neither its offices' students
+        nor students HolliHop doesn't have (match `online`) are on the page, `places.online` is empty, and
+        `dept=online` reads as the whole school. Without `date`, the newest date with counted results outside Online;
+        `dates` lists them all. `dept`, `region` and `office` narrow it to a place (spec 38.5).
       operationId: adminSatBonuses
       tags: [admin]
       security: [{ adminCookie: [] }]
@@ -14869,7 +14872,7 @@ components:
       properties:
         dates:
           type: array
-          description: The SAT dates with counted results, newest first
+          description: The SAT dates with counted results outside Online, newest first
           items:
             type: object
             required: [date, results]
@@ -14878,7 +14881,7 @@ components:
               results: { type: integer }
         date: { type: string, description: "The date shown; empty when nothing is counted yet" }
         place: { $ref: "#/components/schemas/PlaceFilter" }
-        places: { $ref: "#/components/schemas/PlaceOptions" }
+        places: { $ref: "#/components/schemas/PlaceOptions", description: "The places to narrow to; never the Online department" }
         total: { type: integer, format: int64, description: "In so'm" }
         teachers: { type: array, items: { $ref: "#/components/schemas/SatBonusTeacher" } }
         no_teacher: { type: array, description: Bonuses with no teacher to pay, to fix on the certificate, items: { $ref: "#/components/schemas/SatBonusItem" } }
@@ -15157,8 +15160,9 @@ components:
               no_points:
                 type: string
                 description: >-
-                  Why it earns no points (spec 37.4), such as "left the group 4 months before the test" or "taught
-                  them 3 weeks only"; empty when it earns
+                  Why it earns no points, such as "left the group 4 months before the test" or "taught them 3 weeks
+                  only" (spec 37.4), or "the score of 2 May 2026 has the points" (spec 37.7: a later score of the
+                  student's has them); empty when it earns
         groups:
           type: array
           items:
@@ -15178,8 +15182,8 @@ components:
         subject: { type: string, description: Their usual subject, math or english; empty when unclear }
     SatCredit:
       type: object
-      required: [subject, score, points, reaches, earns, why_not, bonus, teacher_id, teacher_name, group_name, office_id, office_name,
-        manual, shares]
+      required: [subject, score, points, reaches, earns, why_not, bonus, replaced_by, teacher_id, teacher_name, group_name, office_id,
+        office_name, manual, shares]
       properties:
         subject: { type: string, enum: [math, english] }
         score: { type: integer }
@@ -15189,9 +15193,19 @@ components:
           type: boolean
           description: >-
             The credit earns its points and bonus (spec 37.4): false when the student left the subject's group more
-            than 3 months before the test, or the credited teacher taught them a month or less
+            than 2 months before the test, or the credited teacher taught them a month or less
         why_not: { type: string, description: "Why it doesn't earn; empty when it does" }
         bonus: { type: integer, format: int64, description: "The bonus the score pays (spec 37.11), in so'm" }
+        replaced_by:
+          type: [object, "null"]
+          description: >-
+            A later result of the student's that has the subject's points instead (spec 37.7's latest score); this
+            one still counts, and its bonus stays. Only on a certificate's own page (null in the list), and only for a
+            counted result.
+          required: [result_id, test_date]
+          properties:
+            result_id: { type: integer, format: int64 }
+            test_date: { type: string, format: date }
         teacher_id: { type: [integer, "null"], format: int32, description: "null when HolliHop names none, or the subject counts for a place with no teacher" }
         teacher_name: { type: string }
         group_name: { type: string }
@@ -15280,9 +15294,26 @@ components:
       allOf:
         - $ref: "#/components/schemas/SatResult"
         - type: object
-          required: [locator, source, problems, match_score, candidates, posts, reviewed_at, places]
+          required: [locator, source, problems, match_score, candidates, posts, reviewed_at, places, history]
           properties:
             places: { $ref: "#/components/schemas/PlaceOptions" }
+            history:
+              type: array
+              description: >-
+                The student's score history (spec 37.8): their counted results and this one, oldest first, each with
+                the subjects whose points it has (spec 37.7: the latest score taken while the student was ours); empty
+                without a student.
+              items:
+                type: object
+                required: [id, test_date, total, reading_writing, math, counted, points]
+                properties:
+                  id: { type: integer, format: int64 }
+                  test_date: { type: string, format: date }
+                  total: { type: integer }
+                  reading_writing: { type: integer }
+                  math: { type: integer }
+                  counted: { type: boolean, description: "false for this result while it isn't counted" }
+                  points: { type: array, items: { type: string, enum: [math, english] } }
             locator: { type: string }
             source: { type: string, enum: [telegram, import] }
             problems: { type: array, items: { type: string } }

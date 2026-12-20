@@ -6483,7 +6483,7 @@ export interface paths {
         };
         /**
          * The teachers' bonuses for one SAT date
-         * @description Spec 37.11. Each student's top score of the date in each subject pays its teacher the amount of the bonus table (`table`), one teacher a subject and never split: the subject's credited teacher, or in a split the share marked `bonus`. Each sitting pays in full. A score that earns no points (spec 37.4: the student left the subject's group more than 3 months before the test, or the teacher taught them a month or less) pays nothing and is listed in `unpaid` with why; one with no teacher is in `no_teacher`. Without `date`, the newest date with counted results; `dates` lists them all. `dept`, `region` and `office` narrow it to a place (spec 38.5).
+         * @description Spec 37.11. Each student's top score of the date in each subject pays its teacher the amount of the bonus table (`table`), one teacher a subject and never split: the subject's credited teacher, or in a split the share marked `bonus`. Each sitting pays in full: a later score of the student's takes the points (spec 37.7), not the bonus. A score that earns no points by spec 37.4 (the student left the subject's group more than 2 months before the test, or the teacher taught them a month or less) pays nothing and is listed in `unpaid` with why; one with no teacher is in `no_teacher`. The Online department has no bonuses: neither its offices' students nor students HolliHop doesn't have (match `online`) are on the page, `places.online` is empty, and `dept=online` reads as the whole school. Without `date`, the newest date with counted results outside Online; `dates` lists them all. `dept`, `region` and `office` narrow it to a place (spec 38.5).
          */
         get: operations["adminSatBonuses"];
         put?: never;
@@ -12032,7 +12032,7 @@ export interface components {
             items: components["schemas"]["SatBonusItem"][];
         };
         SatBonuses: {
-            /** @description The SAT dates with counted results, newest first */
+            /** @description The SAT dates with counted results outside Online, newest first */
             dates: {
                 /** Format: date */
                 date: string;
@@ -12041,6 +12041,7 @@ export interface components {
             /** @description The date shown; empty when nothing is counted yet */
             date: string;
             place: components["schemas"]["PlaceFilter"];
+            /** @description The places to narrow to; never the Online department */
             places: components["schemas"]["PlaceOptions"];
             /**
              * Format: int64
@@ -12325,7 +12326,7 @@ export interface components {
                 office: string;
                 /** @enum {string} */
                 kind: "pdf" | "picture";
-                /** @description Why it earns no points (spec 37.4), such as "left the group 4 months before the test" or "taught them 3 weeks only"; empty when it earns */
+                /** @description Why it earns no points, such as "left the group 4 months before the test" or "taught them 3 weeks only" (spec 37.4), or "the score of 2 May 2026 has the points" (spec 37.7: a later score of the student's has them); empty when it earns */
                 no_points: string;
             }[];
             groups: {
@@ -12350,7 +12351,7 @@ export interface components {
             points: number;
             /** @description Earns points */
             reaches: boolean;
-            /** @description The credit earns its points and bonus (spec 37.4): false when the student left the subject's group more than 3 months before the test, or the credited teacher taught them a month or less */
+            /** @description The credit earns its points and bonus (spec 37.4): false when the student left the subject's group more than 2 months before the test, or the credited teacher taught them a month or less */
             earns: boolean;
             /** @description Why it doesn't earn; empty when it does */
             why_not: string;
@@ -12359,6 +12360,13 @@ export interface components {
              * @description The bonus the score pays (spec 37.11), in so'm
              */
             bonus: number;
+            /** @description A later result of the student's that has the subject's points instead (spec 37.7's latest score); this one still counts, and its bonus stays. Only on a certificate's own page (null in the list), and only for a counted result. */
+            replaced_by: {
+                /** Format: int64 */
+                result_id: number;
+                /** Format: date */
+                test_date: string;
+            } | null;
             /**
              * Format: int32
              * @description null when HolliHop names none, or the subject counts for a place with no teacher
@@ -12461,6 +12469,19 @@ export interface components {
         };
         SatResultDetail: components["schemas"]["SatResult"] & {
             places: components["schemas"]["PlaceOptions"];
+            /** @description The student's score history (spec 37.8): their counted results and this one, oldest first, each with the subjects whose points it has (spec 37.7: the latest score taken while the student was ours); empty without a student. */
+            history: {
+                /** Format: int64 */
+                id: number;
+                /** Format: date */
+                test_date: string;
+                total: number;
+                reading_writing: number;
+                math: number;
+                /** @description false for this result while it isn't counted */
+                counted: boolean;
+                points: ("math" | "english")[];
+            }[];
             locator: string;
             /** @enum {string} */
             source: "telegram" | "import";

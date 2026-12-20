@@ -317,7 +317,7 @@ type CountedRow struct {
 // share's points as typed and shares all of the subject's together (0 and
 // 0 for a credit that isn't split). studied_until and taught_days say
 // whether it earns (spec 37.4): a share takes the subject's studied_until
-// (only the three months apply to a split), and bonus marks the share that
+// (only the two months apply to a split), and bonus marks the share that
 // gets the subject's bonus (true for a credit that isn't split).
 func (q *Queries) Counted(ctx context.Context, arg CountedParams) ([]CountedRow, error) {
 	rows, err := q.db.Query(ctx, counted, arg.AllOffices, arg.OfficeIds)
@@ -660,12 +660,13 @@ func (q *Queries) MovePortrait(ctx context.Context, arg MovePortraitParams) erro
 
 const nameChecks = `-- name: NameChecks :many
 SELECT student_id, same, reason FROM sat_name_checks
-WHERE name_key = $1 AND student_id = ANY($2::int[])
+WHERE name_key = $1 AND student_id = ANY($2::int[]) AND prompt = $3
 `
 
 type NameChecksParams struct {
 	NameKey    string
 	StudentIds []int32
+	Prompt     int16
 }
 
 type NameChecksRow struct {
@@ -674,9 +675,10 @@ type NameChecksRow struct {
 	Reason    string
 }
 
-// What Claude said before about a name and these students (spec 37.3).
+// What Claude said before about a name and these students (spec 37.3),
+// given this edition of its instructions.
 func (q *Queries) NameChecks(ctx context.Context, arg NameChecksParams) ([]NameChecksRow, error) {
-	rows, err := q.db.Query(ctx, nameChecks, arg.NameKey, arg.StudentIds)
+	rows, err := q.db.Query(ctx, nameChecks, arg.NameKey, arg.StudentIds, arg.Prompt)
 	if err != nil {
 		return nil, err
 	}
@@ -1368,10 +1370,10 @@ func (q *Queries) SaveMerge(ctx context.Context, arg SaveMergeParams) error {
 }
 
 const saveNameCheck = `-- name: SaveNameCheck :exec
-INSERT INTO sat_name_checks (name_key, student_id, same, reason, model)
-VALUES ($1, $2, $3, $4, $5)
+INSERT INTO sat_name_checks (name_key, student_id, same, reason, model, prompt)
+VALUES ($1, $2, $3, $4, $5, $6)
 ON CONFLICT (name_key, student_id) DO UPDATE
-SET same = excluded.same, reason = excluded.reason, model = excluded.model, checked_at = now()
+SET same = excluded.same, reason = excluded.reason, model = excluded.model, prompt = excluded.prompt, checked_at = now()
 `
 
 type SaveNameCheckParams struct {
@@ -1380,6 +1382,7 @@ type SaveNameCheckParams struct {
 	Same      bool
 	Reason    string
 	Model     string
+	Prompt    int16
 }
 
 func (q *Queries) SaveNameCheck(ctx context.Context, arg SaveNameCheckParams) error {
@@ -1389,6 +1392,7 @@ func (q *Queries) SaveNameCheck(ctx context.Context, arg SaveNameCheckParams) er
 		arg.Same,
 		arg.Reason,
 		arg.Model,
+		arg.Prompt,
 	)
 	return err
 }
@@ -1818,6 +1822,62 @@ func (q *Queries) Settings(ctx context.Context) (SettingsRow, error) {
 	return i, err
 }
 
+const sittings = `-- name: Sittings :many
+SELECT r.id, r.student_id::integer AS student_id, r.test_date, r.reading_writing, r.math, c.subject, c.studied_until,
+       c.office_id
+FROM sat_results r
+JOIN sat_credits c ON c.result_id = r.id
+WHERE r.status = 'counted' AND r.student_id IS NOT NULL
+  AND ($1::integer = 0 OR r.student_id = $1)
+  AND (c.teacher_id IS NOT NULL OR c.office_id IS NOT NULL OR (r.match_outcome = 'online' AND NOT c.manual)
+       OR EXISTS (SELECT 1 FROM sat_credit_shares x WHERE x.result_id = c.result_id AND x.subject = c.subject))
+ORDER BY r.student_id, r.test_date, r.id
+`
+
+type SittingsRow struct {
+	ID             int64
+	StudentID      int32
+	TestDate       pgtype.Date
+	ReadingWriting int16
+	Math           int16
+	Subject        string
+	StudiedUntil   pgtype.Date
+	OfficeID       pgtype.Int4
+}
+
+// Each counted subject of the counted results of students HolliHop knows,
+// every branch's (spec 37.7's latest score: a later sitting cancels the
+// points of the ones before), oldest first: the score, the student's last
+// day in the subject's groups and the office. student_id 0: every student.
+func (q *Queries) Sittings(ctx context.Context, studentID int32) ([]SittingsRow, error) {
+	rows, err := q.db.Query(ctx, sittings, studentID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []SittingsRow
+	for rows.Next() {
+		var i SittingsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.StudentID,
+			&i.TestDate,
+			&i.ReadingWriting,
+			&i.Math,
+			&i.Subject,
+			&i.StudiedUntil,
+			&i.OfficeID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const statusCounts = `-- name: StatusCounts :many
 SELECT r.status, count(*)::integer AS n
 FROM sat_results r
@@ -1848,6 +1908,48 @@ func (q *Queries) StatusCounts(ctx context.Context, arg StatusCountsParams) ([]S
 	for rows.Next() {
 		var i StatusCountsRow
 		if err := rows.Scan(&i.Status, &i.N); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const studentResults = `-- name: StudentResults :many
+SELECT id, test_date, total, reading_writing, math FROM sat_results
+WHERE student_id = $1 AND status = 'counted'
+ORDER BY test_date, id
+`
+
+type StudentResultsRow struct {
+	ID             int64
+	TestDate       pgtype.Date
+	Total          int16
+	ReadingWriting int16
+	Math           int16
+}
+
+// A student's counted results, oldest first: their scores over time
+// (spec 37.8's score history).
+func (q *Queries) StudentResults(ctx context.Context, studentID pgtype.Int4) ([]StudentResultsRow, error) {
+	rows, err := q.db.Query(ctx, studentResults, studentID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []StudentResultsRow
+	for rows.Next() {
+		var i StudentResultsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.TestDate,
+			&i.Total,
+			&i.ReadingWriting,
+			&i.Math,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -1901,38 +2003,6 @@ func (q *Queries) Teachers(ctx context.Context, ids []int32) ([]TeachersRow, err
 			&i.PortraitID,
 			&i.PhotoID,
 		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const testDates = `-- name: TestDates :many
-SELECT test_date, count(*)::integer AS results FROM sat_results WHERE status = 'counted'
-GROUP BY test_date ORDER BY test_date DESC
-`
-
-type TestDatesRow struct {
-	TestDate pgtype.Date
-	Results  int32
-}
-
-// The SAT dates of counted results, newest first, for the bonuses (spec
-// 37.11), each with how many results it has.
-func (q *Queries) TestDates(ctx context.Context) ([]TestDatesRow, error) {
-	rows, err := q.db.Query(ctx, testDates)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []TestDatesRow
-	for rows.Next() {
-		var i TestDatesRow
-		if err := rows.Scan(&i.TestDate, &i.Results); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

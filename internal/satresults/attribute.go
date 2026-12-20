@@ -18,7 +18,7 @@ import (
 // each with its dates and teacher (a cover is an item of a day or two). The
 // teacher of a subject is the one who taught the student it last, among
 // those who taught it more than a month (D67), so covers never win. A test
-// more than three months after the student left the subject's groups still
+// more than two months after the student left the subject's groups still
 // counts, for that teacher, but earns no points and no bonus.
 
 // Subject is English (Reading and Writing) or Math.
@@ -278,13 +278,20 @@ const monthDays = 30
 // leftMonths: a test more than this many months after the student left the
 // subject's groups earns its teacher no points and no bonus, and still
 // counts (D67).
-const leftMonths = 3
+const leftMonths = 2
+
+// stillOurs says whether the student was still in the subject's groups, or
+// had left them leftMonths or less before the test (D67); a zero
+// studiedUntil (HolliHop says nothing) is.
+func stillOurs(test, studiedUntil time.Time) bool {
+	return studiedUntil.IsZero() || !test.After(studiedUntil.AddDate(0, leftMonths, 0))
+}
 
 // earns reports whether a credit earns points and a bonus (spec 37.4), and
 // if not, why in words: the student left the subject's groups more than
-// three months before the test, or the teacher taught them a month or less.
+// two months before the test, or the teacher taught them a month or less.
 func earns(test, studiedUntil time.Time, taughtDays int) (bool, string) {
-	if !studiedUntil.IsZero() && test.After(studiedUntil.AddDate(0, leftMonths, 0)) {
+	if !stillOurs(test, studiedUntil) {
 		return false, "left the group " + spanWords(int(test.Sub(studiedUntil).Hours()/24)) + " before the test"
 	}
 	if taughtDays > 0 && taughtDays <= monthDays {

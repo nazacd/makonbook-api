@@ -20,9 +20,11 @@ import (
 // Bonuses (spec 37.11, D66): a top score pays its teacher a bonus in so'm,
 // per subject, set in the Results settings: the amount of the highest row
 // at or below the score. A bonus is never split: a split subject's goes to
-// the share marked for it. Every sitting pays in full, and the page shows
-// one SAT date at a time. A credit that earns no points (spec 37.4) pays no
-// bonus either.
+// the share marked for it. Every sitting pays in full (a later score of the
+// student's takes the points, not the bonus), and the page shows one SAT
+// date at a time. A credit that earns no points (spec 37.4) pays no bonus
+// either. The Online department has no bonuses: neither its students nor
+// the results of students HolliHop doesn't have (match outcome online).
 
 // BonusRow is a score and what it pays.
 type BonusRow struct {
@@ -145,7 +147,7 @@ func (s *Service) SaveBonuses(ctx context.Context, t BonusTable, by string) (Set
 	return s.Settings(ctx)
 }
 
-// BonusDate is a SAT date with counted results.
+// BonusDate is a SAT date with counted results outside Online.
 type BonusDate struct {
 	Date    string `json:"date"`
 	Results int    `json:"results"`
@@ -194,8 +196,14 @@ type BonusPage struct {
 	Table   BonusTable `json:"table"`
 }
 
+// online says whether a part is Online's, which has no bonuses: an office
+// of the Online department, or a student HolliHop doesn't have.
+func (b ledger) online(r db.CountedRow, pt part) bool {
+	return r.MatchOutcome == string(Online) || b.pl.Dept(pt.officeID) == places.Online
+}
+
 // Bonuses is the bonuses of one SAT date, the newest when day is zero, in a
-// place (spec 38.5's filter).
+// place (spec 38.5's filter; the Online department is never one).
 func (s *Service) Bonuses(ctx context.Context, sc scope.Offices, day time.Time, place places.Filter) (BonusPage, error) {
 	q := db.New(s.pool)
 	b, err := s.ledger(ctx, sc)
@@ -206,21 +214,40 @@ func (s *Service) Bonuses(ctx context.Context, sc scope.Offices, day time.Time, 
 	if err != nil {
 		return BonusPage{}, err
 	}
-	table := bonusesOf(b.set)
-	out := BonusPage{Dates: []BonusDate{}, Place: p.Place, Places: b.pl.Options(b.offices), Teachers: []BonusTeacher{},
-		NoTeacher: []BonusItem{}, Unpaid: []BonusItem{}, Table: table}
-	dates, err := q.TestDates(ctx)
-	if err != nil {
-		return BonusPage{}, err
+	if p.Place.Dept == places.Online {
+		p.Place = places.Filter{} // an old link: Online has no bonuses
 	}
-	for _, d := range dates {
-		out.Dates = append(out.Dates, BonusDate{Date: d.TestDate.Time.Format(time.DateOnly), Results: int(d.Results)})
+	table := bonusesOf(b.set)
+	opts := b.pl.Options(b.offices)
+	opts.Online = []places.Branch{}
+	out := BonusPage{Dates: []BonusDate{}, Place: p.Place, Places: opts, Teachers: []BonusTeacher{},
+		NoTeacher: []BonusItem{}, Unpaid: []BonusItem{}, Table: table}
+	// The dates: those with a result outside Online, newest first.
+	perDate := map[time.Time]map[int64]bool{}
+	for _, sj := range b.subjects {
+		for _, pt := range sj.parts {
+			if !b.online(sj.row, pt) {
+				d := sj.row.TestDate.Time
+				if perDate[d] == nil {
+					perDate[d] = map[int64]bool{}
+				}
+				perDate[d][sj.row.ID] = true
+			}
+		}
+	}
+	days := make([]time.Time, 0, len(perDate))
+	for d := range perDate {
+		days = append(days, d)
+	}
+	sort.Slice(days, func(i, j int) bool { return days[i].After(days[j]) })
+	for _, d := range days {
+		out.Dates = append(out.Dates, BonusDate{Date: d.Format(time.DateOnly), Results: len(perDate[d])})
 	}
 	if day.IsZero() {
-		if len(dates) == 0 {
+		if len(days) == 0 {
 			return out, nil
 		}
-		day = dates[0].TestDate.Time
+		day = days[0]
 	}
 	out.Date = day.Format(time.DateOnly)
 	if n, err := q.WaitingOn(ctx, date(day)); err == nil {
@@ -244,7 +271,8 @@ func (s *Service) Bonuses(ctx context.Context, sc scope.Offices, day time.Time, 
 		if amount <= 0 {
 			continue
 		}
-		// The part that gets the bonus, when it is in the place looked at.
+		// The part that gets the bonus, when it is in the place looked at
+		// and not Online's.
 		var pt *part
 		for i := range kept {
 			if kept[i].bonus {
@@ -252,7 +280,7 @@ func (s *Service) Bonuses(ctx context.Context, sc scope.Offices, day time.Time, 
 				break
 			}
 		}
-		if pt == nil {
+		if pt == nil || b.online(r, *pt) {
 			continue
 		}
 		it := BonusItem{ResultID: r.ID, Student: student(r), Subject: string(subj), Score: sc, Amount: amount,

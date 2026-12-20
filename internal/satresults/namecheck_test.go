@@ -97,10 +97,20 @@ func TestCheckNames(t *testing.T) {
 	if v, err := s.checkNames(ctx, q, b, "Testbek  SINOVV", cands, test); err != nil || !v[1].Same || len(f.asked) != 1 {
 		t.Errorf("kept: %v %v %v", v, f.asked, err)
 	}
+	// An answer to older instructions is asked again.
+	if _, err := pool.Exec(ctx, `UPDATE sat_name_checks SET prompt = $1`, namePromptVersion-1); err != nil {
+		t.Fatal(err)
+	}
+	if v, err := s.checkNames(ctx, q, b, "Testbek  SINOVV", cands, test); err != nil || !v[1].Same || len(f.asked) != 2 {
+		t.Errorf("asked again: %v %v %v", v, f.asked, err)
+	}
+	if v, err := s.checkNames(ctx, q, b, "Testbek  SINOVV", cands, test); err != nil || !v[1].Same || len(f.asked) != 2 {
+		t.Errorf("kept with the new instructions: %v %v %v", v, f.asked, err)
+	}
 	// 0.95 and above needs no asking.
 	sure := []Candidate{cands[0]}
 	sure[0].Score = 0.96
-	if v, err := s.checkNames(ctx, q, b, "Someone Else", sure, test); err != nil || v != nil || len(f.asked) != 1 {
+	if v, err := s.checkNames(ctx, q, b, "Someone Else", sure, test); err != nil || v != nil || len(f.asked) != 2 {
 		t.Errorf("sure: %v %v", v, err)
 	}
 	// It fails: the names are matched as before.
@@ -146,6 +156,11 @@ func TestClaudeNames(t *testing.T) {
 		if !strings.Contains(msgs.String(), want) {
 			t.Errorf("the prompt lacks %q: %s", want, msgs.String())
 		}
+	}
+	// The instructions warn that the office mistypes names.
+	sys, _ := json.Marshal(got["system"])
+	if !strings.Contains(string(sys), "administrators do not type students' names correctly") {
+		t.Errorf("the instructions don't warn of the office's typing: %s", sys)
 	}
 }
 

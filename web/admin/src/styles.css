@@ -860,6 +860,8 @@ code { font: 12px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
 .sat-share-points { font-weight: 600; white-space: nowrap; }
 .sat-share-facts { display: block; }
 .sat-nopoints { margin-top: 4px; padding: 6px 10px; border-radius: 8px; background: var(--warning-soft); }
+.sat-history td.num, .sat-history th.num, .sat-history td:first-child { white-space: nowrap; }
+.sat-history-here td { background: var(--accent-soft); }
 .sat-split-bonus { max-width: 520px; }
 .sat-split { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
 .sat-split-row { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr) 128px 32px; gap: 12px; align-items: start;

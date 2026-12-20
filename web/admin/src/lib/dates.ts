@@ -4,6 +4,7 @@ export const SCHOOL_TZ = 'Asia/Tashkent';
 const dateFmt = new Intl.DateTimeFormat('en-GB', { timeZone: SCHOOL_TZ, weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' });
 const shortDateFmt = new Intl.DateTimeFormat('en-GB', { timeZone: 'UTC', day: 'numeric', month: 'short' });
 const longDayFmt = new Intl.DateTimeFormat('en-GB', { timeZone: 'UTC', weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+const plainDayFmt = new Intl.DateTimeFormat('en-GB', { timeZone: 'UTC', day: 'numeric', month: 'long', year: 'numeric' });
 const timeFmt = new Intl.DateTimeFormat('en-GB', { timeZone: SCHOOL_TZ, hour: '2-digit', minute: '2-digit', hour12: false });
 const dayFmt = new Intl.DateTimeFormat('en-CA', { timeZone: SCHOOL_TZ, year: 'numeric', month: '2-digit', day: '2-digit' });
 
@@ -22,6 +23,11 @@ export function addDays(date: string, n: number): string {
 /** "Monday, 12 October 2026" for a calendar date. */
 export function longDate(date: string): string {
   return longDayFmt.format(new Date(`${date}T00:00:00Z`));
+}
+
+/** "12 October 2026" for a calendar date, inside a sentence. */
+export function plainDate(date: string): string {
+  return plainDayFmt.format(new Date(`${date}T00:00:00Z`));
 }
 
 /** "12 Oct" for a calendar date. */

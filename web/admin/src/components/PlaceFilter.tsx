@@ -5,6 +5,8 @@ import { branch } from '../lib/names';
 // Online, or Offline; then, for Offline, a region; then, when the region
 // has more than one, a branch. Online has neither: it is one department.
 // Offices left out (Drujba, AP…) are never offered; they count nowhere.
+// Where Online isn't offered (the bonuses, which it has none of), All and
+// Offline are the same, so the regions and branches come at once.
 
 const DEPT: Record<Place['dept'], string> = { '': 'All', online: 'Online', offline: 'Offline' };
 
@@ -54,25 +56,30 @@ export function PlaceFilter({ place, options, onChange }: { place: Place; option
   const regions = options.regions.filter((r) => r.branches.length > 0);
   const depts = (['', 'online', 'offline'] as const).filter((d) => d !== 'online' || options.online.length > 0).filter((d) => d !== 'offline' || regions.length > 0 || options.unplaced.length > 0);
   if (depts.length < 2 && !place.dept) return null;
+  // No Online: every department is Offline, and no department is chosen.
+  const offlineOnly = options.online.length === 0;
+  const offline = place.dept === 'offline' || offlineOnly;
   const unplaced = options.unplaced.find((b) => b.id === place.office);
   // With one region and nothing unplaced, the region is the whole of Offline:
   // its branches are offered at once.
   const only = regions.length === 1 && options.unplaced.length === 0 ? regions[0] : undefined;
-  const region = regions.find((r) => r.id === place.region) ?? (place.dept === 'offline' && !unplaced ? only : undefined);
+  const region = regions.find((r) => r.id === place.region) ?? (offline && !unplaced ? only : undefined);
   const regionChoices = regions.length + options.unplaced.length;
   return (
     <>
-      <div className="seg" role="group" aria-label="Department">
-        {depts.map((d) => {
-          const on = place.dept === d;
-          return (
-            <button key={d || 'all'} type="button" className={on ? 'on' : ''} aria-pressed={on} onClick={() => !on && onChange(d ? { ...EVERYWHERE, dept: d } : EVERYWHERE)}>
-              {DEPT[d]}
-            </button>
-          );
-        })}
-      </div>
-      {place.dept === 'offline' && regionChoices > 1 && !only && (
+      {!offlineOnly && (
+        <div className="seg" role="group" aria-label="Department">
+          {depts.map((d) => {
+            const on = place.dept === d;
+            return (
+              <button key={d || 'all'} type="button" className={on ? 'on' : ''} aria-pressed={on} onClick={() => !on && onChange(d ? { ...EVERYWHERE, dept: d } : EVERYWHERE)}>
+                {DEPT[d]}
+              </button>
+            );
+          })}
+        </div>
+      )}
+      {offline && regionChoices > 1 && !only && (
         <label>
           <span className="visually-hidden">Region</span>
           <select
@@ -81,6 +88,7 @@ export function PlaceFilter({ place, options, onChange }: { place: Place; option
             onChange={(e) => {
               const v = e.target.value;
               if (v.startsWith('o')) onChange({ dept: 'offline', region: 0, office: Number(v.slice(1)) });
+              else if (!v && offlineOnly) onChange(EVERYWHERE);
               else onChange({ dept: 'offline', region: v ? Number(v.slice(1)) : 0, office: 0 });
             }}>
             <option value="">Every region</option>
@@ -110,7 +118,8 @@ export function PlaceFilter({ place, options, onChange }: { place: Place; option
             onChange={(e) => {
               const office = Number(e.target.value) || 0;
               // Every branch of the only region is all of Offline.
-              onChange({ dept: 'offline', region: office || region !== only ? region.id : 0, office });
+              if (!office && region === only && offlineOnly) onChange(EVERYWHERE);
+              else onChange({ dept: 'offline', region: office || region !== only ? region.id : 0, office });
             }}>
             <option value="">Every branch{regions.length > 1 ? ` in ${region.name}` : ''}</option>
             {region.branches.map((b) => (

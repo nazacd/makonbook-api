@@ -82,7 +82,7 @@ func TestBonuses(t *testing.T) {
 
 	// A split's bonus isn't split: Laziz taught the student last, over a
 	// month; Sanjar has no English lessons with them.
-	d, err = s.SetCredit(ctx, all, ours, English, 0, 0, []ShareIn{{TeacherID: 10, OfficeID: 3, Points: 1.5}, {TeacherID: 21, OfficeID: 7, Points: 2}}, 0, "boss")
+	d, err = s.SetCredit(ctx, all, ours, English, 0, 0, []ShareIn{{TeacherID: 10, OfficeID: 3, Points: 1.5}, {TeacherID: 21, OfficeID: 3, Points: 2}}, 0, "boss")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -95,21 +95,41 @@ func TestBonuses(t *testing.T) {
 		t.Errorf("Laziz keeps the whole bonus: %+v", got)
 	}
 	// Someone chooses Sanjar instead; someone outside the split can't be.
-	if _, err := s.SetCredit(ctx, all, ours, English, 0, 0, []ShareIn{{TeacherID: 10, OfficeID: 3, Points: 1.5}, {TeacherID: 21, OfficeID: 7, Points: 2}}, 99, "boss"); err == nil {
+	if _, err := s.SetCredit(ctx, all, ours, English, 0, 0, []ShareIn{{TeacherID: 10, OfficeID: 3, Points: 1.5}, {TeacherID: 21, OfficeID: 3, Points: 2}}, 99, "boss"); err == nil {
 		t.Error("the bonus to someone without a share")
 	}
-	if _, err := s.SetCredit(ctx, all, ours, English, 0, 0, []ShareIn{{TeacherID: 10, OfficeID: 3, Points: 1.5}, {TeacherID: 21, OfficeID: 7, Points: 2}}, 10, "boss"); err != nil {
+	if _, err := s.SetCredit(ctx, all, ours, English, 0, 0, []ShareIn{{TeacherID: 10, OfficeID: 3, Points: 1.5}, {TeacherID: 21, OfficeID: 3, Points: 2}}, 10, "boss"); err != nil {
 		t.Fatal(err)
 	}
 	if got := amounts(page("", places.Filter{})); got[10] != 1_000_000 || got[21] != 0 {
 		t.Errorf("Sanjar's, chosen: %+v", got)
 	}
-	// The place filter goes by the share that gets the bonus.
-	if p := page("", places.Filter{Dept: places.Online}); len(p.Teachers) != 0 {
-		t.Errorf("nothing paid in the Online department: %+v", p.Teachers)
-	}
 	if got := amounts(page("", places.Filter{Office: 3})); got[10] != 1_000_000 {
 		t.Errorf("Novza: %+v", got)
+	}
+
+	// Online has no bonuses: the filter doesn't offer it (an old link reads
+	// as the whole school), and a bonus that would go there is paid nowhere.
+	if p := page("", places.Filter{Dept: places.Online}); len(p.Places.Online) != 0 || !p.Place.All() || p.Total != 1_000_000 {
+		t.Errorf("no Online on the page: %+v %+v", p.Place, p.Places)
+	}
+	if _, err := s.SetCredit(ctx, all, ours, English, 0, 0, []ShareIn{{TeacherID: 10, OfficeID: 7, Points: 1.5}, {TeacherID: 21, OfficeID: 3, Points: 2}}, 10, "boss"); err != nil {
+		t.Fatal(err)
+	}
+	if p := page("", places.Filter{}); amounts(p)[10] != 400_000 || len(p.NoTeacher) != 0 || len(p.Unpaid) != 0 {
+		t.Errorf("an Online share's bonus is paid nowhere: %+v %+v %+v", p.Teachers, p.NoTeacher, p.Unpaid)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE sat_results SET match_outcome = 'online' WHERE id = $1`, ours); err != nil {
+		t.Fatal(err)
+	}
+	if p := page("", places.Filter{}); len(p.Dates) != 0 || len(p.Teachers) != 0 {
+		t.Errorf("a student HolliHop doesn't have is Online's: %+v %+v", p.Dates, p.Teachers)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE sat_results SET match_outcome = 'matched' WHERE id = $1`, ours); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.SetCredit(ctx, all, ours, English, 0, 0, []ShareIn{{TeacherID: 10, OfficeID: 3, Points: 1.5}, {TeacherID: 21, OfficeID: 3, Points: 2}}, 10, "boss"); err != nil {
+		t.Fatal(err)
 	}
 
 	// The table is the settings'.

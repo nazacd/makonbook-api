@@ -1325,6 +1325,7 @@ type SatNameCheck struct {
 	Reason    string
 	Model     string
 	CheckedAt pgtype.Timestamptz
+	Prompt    int16
 }
 
 type SatNameLink struct {

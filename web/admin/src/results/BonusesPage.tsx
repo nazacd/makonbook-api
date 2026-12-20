@@ -120,7 +120,7 @@ function Page({ d }: { d: NonNullable<ReturnType<typeof useSatBonuses>['data']> 
         <section className="card stack" style={{ gap: 10 }}>
           <h2>Top scores without a bonus</h2>
           <p className="small muted">
-            They count in the statistics for the teacher who taught the student last, with no points and no bonus: the student had left the subject’s group more than 3
+            They count in the statistics for the teacher who taught the student last, with no points and no bonus: the student had left the subject’s group more than 2
             months before the test, or nobody taught them the subject for more than a month.
           </p>
           <Items items={d.unpaid} unpaid />
@@ -183,8 +183,9 @@ function Table({ table }: { table: SatBonusTable }) {
       <div className="stack" style={{ gap: 10, marginTop: 10 }}>
         <p className="small muted">
           Each student’s top score of the date in a subject pays one teacher, never split: the teacher who taught them last, if for more than a month (else the one
-          before). In a subject split between teachers, the bonus goes to the share chosen on the certificate. Every sitting pays in full. The table is set in Results
-          settings.
+          before). In a subject split between teachers, the bonus goes to the share chosen on the certificate. A score pays nothing when the student had left the
+          subject’s group more than 2 months before the test. Every sitting pays in full, even when a later score takes its points. The Online department has no
+          bonuses: neither its students nor those HolliHop doesn’t have. The table is set in Results settings.
         </p>
         <div className="sat-pair">
           {(['english', 'math'] as const).map((k) => (
