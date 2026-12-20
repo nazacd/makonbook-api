@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -200,6 +201,20 @@ func (b *book) teacherName(id int32) string {
 
 // candidates are the students whose names look like name, with their
 // enrollments.
+// groupNames is the groups a student was in, the latest first, five at
+// most: what Claude sees besides the names (spec 37.3).
+func (b *book) groupNames(enrollments []hollihop.EdUnitStudent) []string {
+	sorted := append([]hollihop.EdUnitStudent(nil), enrollments...)
+	sort.SliceStable(sorted, func(i, j int) bool { return sorted[i].BeginDate > sorted[j].BeginDate })
+	var out []string
+	for _, e := range sorted {
+		if u, ok := b.groups.Group(e.EdUnitID); ok && len(out) < 5 {
+			out = append(out, strings.TrimSpace(u.Name))
+		}
+	}
+	return out
+}
+
 func (b *book) candidates(name string) []Candidate {
 	found := b.dir.Find(name, 8, floor)
 	out := make([]Candidate, len(found))

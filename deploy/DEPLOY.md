@@ -975,8 +975,28 @@ admin panel: the results there wait for a person to choose the student (or the
 teacher).
 
 When students are added to HolliHop later, SAT results → Results settings →
-Match again (or `docker compose run --rm api results rematch`) looks at the results
-to review and the ones not ours once more.
+Match again (or `docker compose run --rm api results rematch`) matches every
+result again by the rules as they are now; a student or a teacher a person
+chose stays.
+
+### Bonuses, the last teacher and Claude's check of names (migration 00080)
+
+SAT results → Bonuses shows each teacher's bonuses for one SAT date (spec
+37.11), from the bonus table in Results settings. A subject goes to the
+teacher who taught the student last for more than a month, and earns no
+points and no bonus when the student left the subject's group more than 3
+months before the test (spec 37.4). Names less than 95 % alike are checked by
+Claude with the key moderation already uses (`ANTHROPIC_API_KEY`; optional
+`SAT_NAME_MODEL`, empty is claude-haiku-5-5): its yes counts the result, its
+no sends it to Certificates → To check with its reason. Without the key the
+old rule stands. Each name is asked about once, a few hundredths of a cent.
+
+After deploying it, once: `docker compose run --rm api migrate up`, then
+`docker compose up -d`, then press **Match again** in Results settings (or
+`docker compose run --rm api results rematch`), so the past results follow
+the new rules. Some subjects move to another teacher, some stop earning
+points, and a few names go back to To check; Certificates shows why on each.
+Check the bonus table in Results settings while there.
 
 ### The teachers' portraits
 

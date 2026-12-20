@@ -1280,15 +1280,17 @@ type RoomLayout struct {
 }
 
 type SatCredit struct {
-	ResultID    int64
-	Subject     string
-	TeacherID   pgtype.Int4
-	TeacherName string
-	GroupID     pgtype.Int4
-	GroupName   string
-	OfficeID    pgtype.Int4
-	OfficeName  string
-	Manual      bool
+	ResultID     int64
+	Subject      string
+	TeacherID    pgtype.Int4
+	TeacherName  string
+	GroupID      pgtype.Int4
+	GroupName    string
+	OfficeID     pgtype.Int4
+	OfficeName   string
+	Manual       bool
+	StudiedUntil pgtype.Date
+	TaughtDays   pgtype.Int4
 }
 
 type SatCreditShare struct {
@@ -1302,6 +1304,9 @@ type SatCreditShare struct {
 	OfficeName  string
 	Points      pgtype.Numeric
 	Position    int16
+	TaughtDays  pgtype.Int4
+	LastDay     pgtype.Date
+	Bonus       bool
 }
 
 type SatFile struct {
@@ -1311,6 +1316,15 @@ type SatFile struct {
 	Mime      string
 	Data      []byte
 	CreatedAt pgtype.Timestamptz
+}
+
+type SatNameCheck struct {
+	NameKey   string
+	StudentID int32
+	Same      bool
+	Reason    string
+	Model     string
+	CheckedAt pgtype.Timestamptz
 }
 
 type SatNameLink struct {
@@ -1387,6 +1401,7 @@ type SatSetting struct {
 	BotReadsAll  bool
 	BotProblem   string
 	Points       []byte
+	Bonuses      []byte
 }
 
 type SatTeacherMerge struct {

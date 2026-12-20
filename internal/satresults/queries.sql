@@ -1,11 +1,15 @@
 -- Teachers' SAT results (spec 37).
 
 -- name: Settings :one
-SELECT math_min, english_min, points, updated_by, updated_at FROM sat_settings;
+SELECT math_min, english_min, points, bonuses, updated_by, updated_at FROM sat_settings;
 
 -- name: SavePoints :exec
 -- The points table (spec 37.7); the thresholds are its first scores.
 UPDATE sat_settings SET points = @points, math_min = @math_min, english_min = @english_min, updated_by = @updated_by, updated_at = now();
+
+-- name: SaveBonuses :exec
+-- The bonuses table (spec 37.11).
+UPDATE sat_settings SET bonuses = @bonuses, updated_by = @updated_by, updated_at = now();
 
 -- name: BotHealth :one
 SELECT bot_username, bot_started_at, bot_seen_at, bot_report_at, bot_member, bot_reads_all, bot_problem FROM sat_settings;
@@ -101,25 +105,46 @@ DELETE FROM sat_credits WHERE result_id = @result_id AND NOT manual;
 DELETE FROM sat_credits WHERE result_id = @result_id;
 
 -- name: AddCredit :exec
-INSERT INTO sat_credits (result_id, subject, teacher_id, teacher_name, group_id, group_name, office_id, office_name, manual)
-VALUES (@result_id, @subject, sqlc.narg(teacher_id), @teacher_name, sqlc.narg(group_id), @group_name, sqlc.narg(office_id), @office_name, @manual)
+-- studied_until and taught_days: what HolliHop says (spec 37.4), NULL when
+-- it says nothing.
+INSERT INTO sat_credits (result_id, subject, teacher_id, teacher_name, group_id, group_name, office_id, office_name, manual,
+                         studied_until, taught_days)
+VALUES (@result_id, @subject, sqlc.narg(teacher_id), @teacher_name, sqlc.narg(group_id), @group_name, sqlc.narg(office_id), @office_name, @manual,
+        sqlc.narg(studied_until), sqlc.narg(taught_days))
 ON CONFLICT (result_id, subject) DO NOTHING;
 
 -- name: SetCredit :exec
-INSERT INTO sat_credits (result_id, subject, teacher_id, teacher_name, group_id, group_name, office_id, office_name, manual)
-VALUES (@result_id, @subject, sqlc.narg(teacher_id), @teacher_name, sqlc.narg(group_id), @group_name, sqlc.narg(office_id), @office_name, true)
+INSERT INTO sat_credits (result_id, subject, teacher_id, teacher_name, group_id, group_name, office_id, office_name, manual,
+                         studied_until, taught_days)
+VALUES (@result_id, @subject, sqlc.narg(teacher_id), @teacher_name, sqlc.narg(group_id), @group_name, sqlc.narg(office_id), @office_name, true,
+        sqlc.narg(studied_until), sqlc.narg(taught_days))
 ON CONFLICT (result_id, subject) DO UPDATE
 SET teacher_id = excluded.teacher_id, teacher_name = excluded.teacher_name, group_id = excluded.group_id,
-    group_name = excluded.group_name, office_id = excluded.office_id, office_name = excluded.office_name, manual = true;
+    group_name = excluded.group_name, office_id = excluded.office_id, office_name = excluded.office_name, manual = true,
+    studied_until = excluded.studied_until, taught_days = excluded.taught_days;
+
+-- name: SetCreditFacts :exec
+-- A credit's facts refreshed from HolliHop, its teacher kept (a credit a
+-- person gave, on Match again).
+UPDATE sat_credits SET studied_until = sqlc.narg(studied_until), taught_days = sqlc.narg(taught_days)
+WHERE result_id = @result_id AND subject = @subject;
+
+-- name: SetShareFacts :exec
+-- What HolliHop says of a share's teacher, read again on Match again; the
+-- share itself, and who gets the bonus, stay as a person set them.
+UPDATE sat_credit_shares SET taught_days = sqlc.narg(taught_days), last_day = sqlc.narg(last_day)
+WHERE result_id = @result_id AND subject = @subject AND teacher_id = @teacher_id;
 
 -- name: Credits :many
-SELECT result_id, subject, teacher_id, teacher_name, group_id, group_name, office_id, office_name, manual
+SELECT result_id, subject, teacher_id, teacher_name, group_id, group_name, office_id, office_name, manual,
+       studied_until, taught_days
 FROM sat_credits WHERE result_id = ANY(@result_ids::bigint[])
 ORDER BY result_id, subject;
 
 -- name: CreditShares :many
 -- The shares of the subjects a person split between teachers (spec 37.8).
-SELECT result_id, subject, teacher_id, teacher_name, group_id, group_name, office_id, office_name, points::float8 AS points
+SELECT result_id, subject, teacher_id, teacher_name, group_id, group_name, office_id, office_name, points::float8 AS points,
+       taught_days, last_day, bonus
 FROM sat_credit_shares WHERE result_id = ANY(@result_ids::bigint[])
 ORDER BY result_id, subject, position, teacher_id;
 
@@ -127,9 +152,10 @@ ORDER BY result_id, subject, position, teacher_id;
 DELETE FROM sat_credit_shares WHERE result_id = @result_id AND subject = @subject;
 
 -- name: AddShare :exec
-INSERT INTO sat_credit_shares (result_id, subject, teacher_id, teacher_name, group_id, group_name, office_id, office_name, points, position)
+INSERT INTO sat_credit_shares (result_id, subject, teacher_id, teacher_name, group_id, group_name, office_id, office_name, points, position,
+                               taught_days, last_day, bonus)
 VALUES (@result_id, @subject, @teacher_id, @teacher_name, sqlc.narg(group_id), @group_name, sqlc.narg(office_id), @office_name,
-        @points::float8, @position);
+        @points::float8, @position, sqlc.narg(taught_days), sqlc.narg(last_day), @bonus);
 
 -- name: Counted :many
 -- Every credit of a counted result, the teacher as the statistics count them
@@ -137,10 +163,14 @@ VALUES (@result_id, @subject, @teacher_id, @teacher_name, sqlc.narg(group_id), @
 -- credit to its place alone, spec 37.4). A subject split between teachers
 -- (spec 37.8) comes as its shares instead, a row each: share is the
 -- share's points as typed and shares all of the subject's together (0 and
--- 0 for a credit that isn't split).
+-- 0 for a credit that isn't split). studied_until and taught_days say
+-- whether it earns (spec 37.4): a share takes the subject's studied_until
+-- (only the three months apply to a split), and bonus marks the share that
+-- gets the subject's bonus (true for a credit that isn't split).
 SELECT r.id, r.student_id, r.student_name, r.paper_name, r.test_date, r.total, r.reading_writing, r.math, r.kind, r.validity,
        r.match_outcome, c.subject, coalesce(m.into_id, c.teacher_id, 0)::integer AS teacher_id, c.teacher_name, c.group_id,
-       c.group_name, c.office_id, c.office_name, 0::float8 AS share, 0::float8 AS shares
+       c.group_name, c.office_id, c.office_name, 0::float8 AS share, 0::float8 AS shares,
+       c.studied_until, c.taught_days, true AS bonus
 FROM sat_results r
 JOIN sat_credits c ON c.result_id = r.id
 LEFT JOIN sat_teacher_merges m ON m.teacher_id = c.teacher_id
@@ -152,9 +182,11 @@ UNION ALL
 SELECT r.id, r.student_id, r.student_name, r.paper_name, r.test_date, r.total, r.reading_writing, r.math, r.kind, r.validity,
        r.match_outcome, s.subject, coalesce(m.into_id, s.teacher_id)::integer AS teacher_id, s.teacher_name, s.group_id,
        s.group_name, s.office_id, s.office_name, s.points::float8 AS share,
-       (SELECT sum(x.points) FROM sat_credit_shares x WHERE x.result_id = s.result_id AND x.subject = s.subject)::float8 AS shares
+       (SELECT sum(x.points) FROM sat_credit_shares x WHERE x.result_id = s.result_id AND x.subject = s.subject)::float8 AS shares,
+       c.studied_until, NULL::integer AS taught_days, s.bonus
 FROM sat_results r
 JOIN sat_credit_shares s ON s.result_id = r.id
+JOIN sat_credits c ON c.result_id = s.result_id AND c.subject = s.subject
 LEFT JOIN sat_teacher_merges m ON m.teacher_id = s.teacher_id
 WHERE r.status = 'counted'
   AND (@all_offices::bool OR s.office_id = ANY(@office_ids::int[]));
@@ -219,12 +251,20 @@ SELECT id, source, chat_id, message_id, topic, sender_id, sender_name, caption, 
 FROM sat_posts WHERE result_id = @result_id ORDER BY posted_at;
 
 -- name: ResultsForRematch :many
--- Results a fresh look at HolliHop may settle: still to review, not ours
--- (a student added since: and since the Online rule, none is not ours
--- unless a person said so), or counted as online (the student added to
--- HolliHop since, an account's teacher set since), none a person decided.
+-- Results a fresh look at HolliHop may settle: every one a person hasn't
+-- decided, matched again by the rules as they are now (a student added
+-- since, an account's teacher set since, the teacher who taught last for
+-- more than a month, Claude's check of names under 95%: spec 37.4).
 SELECT r.id FROM sat_results r
-WHERE (r.status IN ('review', 'not_ours') OR r.match_outcome = 'online') AND r.reviewed_by = ''
+WHERE r.reviewed_by = ''
+ORDER BY r.id;
+
+-- name: ResultsToRecredit :many
+-- Results a person decided with a student, found by name or chosen: their
+-- student stays, their credits follow the rules as they are now (spec
+-- 37.4), and the ones a person gave keep their teachers.
+SELECT r.id FROM sat_results r
+WHERE r.reviewed_by <> '' AND r.student_id IS NOT NULL AND r.match_outcome IN ('matched', 'person')
 ORDER BY r.id;
 
 -- name: SenderFollowers :many
@@ -381,3 +421,24 @@ FROM (SELECT office_id, office_name, result_id FROM sat_credits WHERE office_id 
       UNION ALL
       SELECT office_id, office_name, result_id FROM sat_credit_shares WHERE office_id IS NOT NULL) a
 ORDER BY office_id, result_id DESC;
+
+-- name: NameChecks :many
+-- What Claude said before about a name and these students (spec 37.3).
+SELECT student_id, same, reason FROM sat_name_checks
+WHERE name_key = @name_key AND student_id = ANY(@student_ids::int[]);
+
+-- name: SaveNameCheck :exec
+INSERT INTO sat_name_checks (name_key, student_id, same, reason, model)
+VALUES (@name_key, @student_id, @same, @reason, @model)
+ON CONFLICT (name_key, student_id) DO UPDATE
+SET same = excluded.same, reason = excluded.reason, model = excluded.model, checked_at = now();
+
+-- name: TestDates :many
+-- The SAT dates of counted results, newest first, for the bonuses (spec
+-- 37.11), each with how many results it has.
+SELECT test_date, count(*)::integer AS results FROM sat_results WHERE status = 'counted'
+GROUP BY test_date ORDER BY test_date DESC;
+
+-- name: WaitingOn :one
+-- How many certificates of a date wait for a person (spec 37.11).
+SELECT count(*)::integer FROM sat_results WHERE status = 'review' AND test_date = @test_date;

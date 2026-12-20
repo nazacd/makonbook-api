@@ -57,8 +57,10 @@ type Decision struct {
 // Decide matches a name to one of the candidates (most alike first, as
 // Find returns them) for a test on test day. sender is the HolliHop teacher
 // known to post from the account the report came from, or 0: among rivals,
-// the one they teach is the one.
-func (g *Groups) Decide(cands []Candidate, test time.Time, sender int32) Decision {
+// the one they teach is the one. verdicts is what Claude said about the
+// candidates under sureName (spec 37.3): when it was asked, its yes
+// matches and its no waits for a person; nil matches as before.
+func (g *Groups) Decide(cands []Candidate, test time.Time, sender int32, verdicts map[int32]NameVerdict) Decision {
 	var eligible []Candidate
 	for _, c := range cands {
 		if Studied(c.Enrollments, test) {
@@ -72,7 +74,40 @@ func (g *Groups) Decide(cands []Candidate, test time.Time, sender int32) Decisio
 		return Decision{Outcome: Unknown, Why: "no student with this name"}
 	}
 	top := eligible[0]
-	if top.Score < sure || top.Weakest < sureWord {
+	var rivals []Candidate
+	if asked(eligible, verdicts) && top.Score < sureName {
+		// Someone much more alike who joined later is more likely the one.
+		if best := cands[0]; best.Score >= sure && best.Score > top.Score+rivalGap {
+			return Decision{Outcome: Later, Why: "the closest name joined after the test"}
+		}
+		var no []string
+		for _, c := range eligible {
+			v, ok := verdicts[c.ID]
+			switch {
+			case !ok:
+			case v.Same:
+				rivals = append(rivals, c)
+			case v.Reason != "":
+				no = append(no, v.Reason)
+			}
+		}
+		switch len(rivals) {
+		case 0:
+			why := "Claude: not the same person"
+			if len(no) > 0 {
+				why += " (" + no[0] + ")"
+			}
+			return Decision{Outcome: Unclear, Why: why}
+		case 1:
+			c := rivals[0]
+			why := "Claude: the same person"
+			if r := verdicts[c.ID].Reason; r != "" {
+				why += " (" + r + ")"
+			}
+			return Decision{Outcome: Matched, Student: &c, Why: why, Credits: g.Attribute(c.Enrollments, test)}
+		}
+		top = rivals[0]
+	} else if top.Score < sure || top.Weakest < sureWord {
 		// Someone much more alike who joined later is more likely the one
 		// (when the one before is alike too, it's the same student's older
 		// record more often than not).
@@ -84,10 +119,12 @@ func (g *Groups) Decide(cands []Candidate, test time.Time, sender int32) Decisio
 		}
 		return Decision{Outcome: Unclear, Why: "the name is only partly alike", Partly: true}
 	}
-	rivals := []Candidate{top}
-	for _, c := range eligible[1:] {
-		if c.Score >= top.Score-rivalGap {
-			rivals = append(rivals, c)
+	if rivals == nil {
+		rivals = []Candidate{top}
+		for _, c := range eligible[1:] {
+			if c.Score >= top.Score-rivalGap {
+				rivals = append(rivals, c)
+			}
 		}
 	}
 	credits := g.Attribute(top.Enrollments, test)
@@ -132,6 +169,16 @@ func (g *Groups) Decide(cands []Candidate, test time.Time, sender int32) Decisio
 		return Decision{Outcome: Matched, Student: &s, Why: "the one studying at the time", Credits: g.Attribute(s.Enrollments, test)}
 	}
 	return Decision{Outcome: Unclear, Why: "several students with this name"}
+}
+
+// asked reports whether Claude said anything about any of the candidates.
+func asked(cands []Candidate, verdicts map[int32]NameVerdict) bool {
+	for _, c := range cands {
+		if _, ok := verdicts[c.ID]; ok {
+			return true
+		}
+	}
+	return false
 }
 
 // active: in a group in the two months before the test.

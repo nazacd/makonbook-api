@@ -2,11 +2,21 @@ import { ArrowLeft, Download, ExternalLink, FileCheck2, X } from 'lucide-react';
 import { lazy, Suspense, useState } from 'react';
 import { Link, useParams } from 'react-router';
 
-import { useSatResult, useSatSetCredit, useSatSetStatus, useSatSetStudent, type PlaceOptions, type SatResultDetail, type SatShareIn, type SatStatus } from '../api/hooks';
+import {
+  useSatResult,
+  useSatSetCredit,
+  useSatSetStatus,
+  useSatSetStudent,
+  type PlaceOptions,
+  type SatCreditShare,
+  type SatResultDetail,
+  type SatShareIn,
+  type SatStatus,
+} from '../api/hooks';
 import { ErrorNotice, Notice, PageIcon } from '../components/ui';
 import { dateTime, longDate } from '../lib/dates';
 import { branch } from '../lib/names';
-import { MATCH, STATUS, StatusChip, VALIDITY, Waiting } from './common';
+import { MATCH, som, STATUS, StatusChip, VALIDITY, Waiting } from './common';
 import { CandidateRow, StudentPicker, TeacherPicker } from './pickers';
 import { pts } from './StatsPage';
 import { SubjectTag } from './TeacherPage';
@@ -198,7 +208,23 @@ function Credits({ r }: { r: SatResultDetail }) {
             <div className="sat-credit-row">
               <div>
                 <SubjectTag subject={c.subject} /> <b className="tabular">{c.score}</b>{' '}
-                {c.reaches ? <span className="small muted">{pts(c.points)} {c.points === 1 ? 'point' : 'points'}</span> : <span className="small faint">earns no points</span>}
+                {!c.reaches ? (
+                  <span className="small faint">earns no points</span>
+                ) : c.earns ? (
+                  <span className="small muted">
+                    {pointsWord(c.points)}
+                    {c.bonus > 0 && `, a bonus of ${som(c.bonus)}${c.teacher_id == null && c.shares.length === 0 ? ' with no teacher to pay' : ''}`}
+                  </span>
+                ) : (
+                  <span className="small muted">
+                    <s>{pointsWord(c.points)}</s>
+                  </span>
+                )}
+                {c.reaches && !c.earns && (
+                  <div className="small sat-nopoints" role="note">
+                    No points or bonus: {c.why_not}. It still counts in the statistics.
+                  </div>
+                )}
                 <div className="small">
                   <CreditWho c={c} />
                   {c.manual && c.shares.length === 0 && <span className="chip plain sat-left">Set by a person</span>}
@@ -226,7 +252,7 @@ function Credits({ r }: { r: SatResultDetail }) {
                 c={c}
                 places={r.places}
                 busy={set.isPending}
-                onSave={(shares) => set.mutate({ id: r.id, subject: c.subject, teacher: null, office: null, shares }, { onSuccess: () => setOpen(null) })}
+                onSave={(shares, bonusTeacher) => set.mutate({ id: r.id, subject: c.subject, teacher: null, office: null, shares, bonusTeacher }, { onSuccess: () => setOpen(null) })}
               />
             )}
             {open === `${c.subject}:one` && (
@@ -260,6 +286,8 @@ function CreditWho({ c }: { c: Credit }) {
                 <span>
                   <b>{s.teacher_name}</b>
                   {where && <span className="muted">, {where}</span>}
+                  {s.bonus && c.bonus > 0 && <span className="chip success sat-left">Bonus {som(c.bonus)}</span>}
+                  <span className="small muted sat-share-facts">{taughtWords(s)}</span>
                 </span>
                 <span className="sat-share-points tabular">{pointsWord(s.points)}</span>
               </li>
@@ -375,6 +403,18 @@ function pointsWord(p: number) {
   return `${pts(p)} ${p === 1 ? 'point' : 'points'}`;
 }
 
+/** Days as the API words them: "5 days", "3 weeks", "5 months". */
+function spanWords(days: number) {
+  const [n, unit] = days >= 60 ? [Math.floor(days / 30), 'month'] : days >= 14 ? [Math.floor(days / 7), 'week'] : [days, 'day'];
+  return `${n} ${n === 1 ? unit : `${unit}s`}`;
+}
+
+/** What HolliHop's lessons say of a share's teacher: "Taught them 5 months, until 3 June 2025". */
+function taughtWords(s: SatCreditShare) {
+  if (s.taught_days <= 0) return 'HolliHop has no lessons of theirs with the student';
+  return `Taught them ${spanWords(s.taught_days)}${s.last_day ? `, until ${longDate(s.last_day)}` : ''}`;
+}
+
 type ShareRow = { teacher: { id: number; name: string } | null; office: number | null; points: string };
 
 /** Points typed as people write them, "1.5" or "1,5": a number above 0
@@ -395,7 +435,7 @@ const MAX_SHARES = 5;
  * one share fills in the other. Each teacher counts the top score; each
  * share counts for its teacher's place.
  */
-function SplitEditor({ c, places, busy, onSave }: { c: Credit; places: PlaceOptions; busy: boolean; onSave: (shares: SatShareIn[]) => void }) {
+function SplitEditor({ c, places, busy, onSave }: { c: Credit; places: PlaceOptions; busy: boolean; onSave: (shares: SatShareIn[], bonusTeacher: number) => void }) {
   const [rows, setRows] = useState<ShareRow[]>(() =>
     c.shares.length > 0
       ? c.shares.map((s) => ({ teacher: { id: s.teacher_id, name: s.teacher_name }, office: s.office_id, points: String(s.points) }))
@@ -405,6 +445,8 @@ function SplitEditor({ c, places, busy, onSave }: { c: Credit; places: PlaceOpti
         ],
   );
   const [finding, setFinding] = useState<number | null>(null);
+  // Who gets the bonus: 0 is as the lessons say.
+  const [bonusTo, setBonusTo] = useState<number>(() => c.shares.find((s) => s.bonus)?.teacher_id ?? 0);
   const subject = c.subject === 'math' ? 'Math' : 'Reading and Writing';
   const last = rows.length - 1;
   const typed = rows.slice(0, last).map((r) => readPoints(r.points));
@@ -420,7 +462,13 @@ function SplitEditor({ c, places, busy, onSave }: { c: Credit; places: PlaceOpti
         : rest <= 0
           ? `The shares above leave nothing for the last teacher: together they must be less than ${pts(c.points)}.`
           : null;
-  const save = () => onSave(rows.map((r, i) => ({ teacher_id: r.teacher?.id ?? 0, office_id: r.office, points: i === last ? rest : (typed[i] ?? 0) })));
+  const chosen = rows.flatMap((r) => (r.teacher ? [r.teacher] : []));
+  const bonusTeacher = chosen.some((t) => t.id === bonusTo) ? bonusTo : 0;
+  const save = () =>
+    onSave(
+      rows.map((r, i) => ({ teacher_id: r.teacher?.id ?? 0, office_id: r.office, points: i === last ? rest : (typed[i] ?? 0) })),
+      bonusTeacher,
+    );
   return (
     <div className="sat-credit-edit">
       <p className="small muted">
@@ -481,6 +529,20 @@ function SplitEditor({ c, places, busy, onSave }: { c: Credit; places: PlaceOpti
           </li>
         ))}
       </ol>
+      {c.bonus > 0 && (
+        <div className="field sat-split-bonus">
+          <label htmlFor={`split-bonus-${c.subject}`}>Bonus of {som(c.bonus)} goes to</label>
+          <select id={`split-bonus-${c.subject}`} className="select" value={bonusTeacher} onChange={(e) => setBonusTo(Number(e.target.value))}>
+            <option value={0}>As the lessons say: who taught them last, for more than a month</option>
+            {chosen.map((t) => (
+              <option key={t.id} value={t.id}>
+                {t.name}
+              </option>
+            ))}
+          </select>
+          <span className="small muted">A bonus is never split: it goes to one of the teachers.</span>
+        </div>
+      )}
       <div className="toolbar">
         {rows.length < MAX_SHARES && (
           <button type="button" className="btn secondary small" onClick={() => setRows([...rows, { teacher: null, office: null, points: '' }])}>

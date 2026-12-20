@@ -64,6 +64,9 @@ type Deps struct {
 	// Results reads HolliHop's students, groups and their history for the
 	// teachers' SAT results (spec 37); nil: no results in the admin panel.
 	Results satresults.HolliHop
+	// ResultNames checks certificates' names less than 95% alike to a
+	// student's (spec 37.3); nil: off.
+	ResultNames satresults.NameChecker
 	// School reads HolliHop for the school's statistics (spec 38); nil: no
 	// statistics page.
 	School school.HolliHop
@@ -264,6 +267,7 @@ func Handler(d Deps) http.Handler {
 	places.NewHandler(placesSvc).RegisterAdmin(mux, adminHandler.Need(admin.RightSchool))
 	if d.Results != nil {
 		results := satresults.NewService(d.Pool, d.Results)
+		results.SetNameChecker(d.ResultNames)
 		results.Warm(ctx) // HolliHop takes a minute or two: read it before the panel asks
 		satresults.NewHandler(results).RegisterAdmin(mux, adminHandler.Need(admin.RightResults), adminHandler.Need(admin.RightResultsSettings))
 		placesSvc.AddSource(results.Offices)

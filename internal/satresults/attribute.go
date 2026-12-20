@@ -4,6 +4,7 @@ import (
 	"regexp"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -15,10 +16,10 @@ import (
 // A group has one teacher at a time; the teacher can change, and another
 // teacher sometimes covers a lesson. HolliHop keeps this as schedule items,
 // each with its dates and teacher (a cover is an item of a day or two). The
-// teacher of a subject is the one who taught the student's latest group of
-// that subject most in its last two months before the test (or before the
-// student left it), so covers never win. How long ago the student left
-// doesn't matter (the owner's choice).
+// teacher of a subject is the one who taught the student it last, among
+// those who taught it more than a month (D67), so covers never win. A test
+// more than three months after the student left the subject's groups still
+// counts, for that teacher, but earns no points and no bonus.
 
 // Subject is English (Reading and Writing) or Math.
 type Subject string
@@ -41,6 +42,8 @@ type Credit struct {
 	OfficeID    int32     `json:"office_id"`
 	OfficeName  string    `json:"office_name"`
 	Until       time.Time `json:"until"` // the last day of the group counted: the test, or when the student left
+	// Facts: whether the credit earns points and a bonus (spec 37.4).
+	Facts Facts `json:"-"`
 }
 
 var (
@@ -220,15 +223,163 @@ func Studied(enrollments []hollihop.EdUnitStudent, test time.Time) bool {
 }
 
 // Attribute finds each subject's teacher for a sitting on day test from the
-// student's enrollments. A subject the student had no group in before the
-// test has no credit; a credit with TeacherID 0 means HolliHop names no
-// teacher for that group.
+// student's enrollments (spec 37.4): the teacher who taught the student
+// the subject last, among those who taught it more than a month (D67); when
+// the last one taught a month or less, the one before. Nobody over a month:
+// the last teacher, whose credit earns nothing. A subject the student had
+// no group in before the test has no credit; a credit with TeacherID 0
+// means HolliHop names no teacher for that group.
 func (g *Groups) Attribute(enrollments []hollihop.EdUnitStudent, test time.Time) map[Subject]Credit {
-	type cand struct {
-		credit Credit
-		begin  time.Time
+	all := g.stints(enrollments, test)
+	out := make(map[Subject]Credit, len(all))
+	for s, st := range all {
+		u := st.latest
+		c := Credit{GroupID: u.ID, GroupName: strings.TrimSpace(u.Name), OfficeID: u.OfficeOrCompanyID,
+			OfficeName: u.OfficeOrCompanyName, Until: st.latestUntil, Facts: Facts{StudiedUntil: st.until}}
+		if t := st.credited(); t != nil {
+			c.TeacherID, c.GroupID, c.GroupName = t.teacher, t.group.ID, strings.TrimSpace(t.group.Name)
+			c.OfficeID, c.OfficeName, c.Until = t.group.OfficeOrCompanyID, t.group.OfficeOrCompanyName, t.groupUntil
+			c.Facts.TaughtDays, c.Facts.LastDay = t.days(), t.last
+		}
+		out[s] = c
 	}
-	best := map[Subject]cand{}
+	return out
+}
+
+// Facts is what HolliHop says about a credit (spec 37.4), for whether it
+// earns points and a bonus: the student's last day in the subject's groups
+// (the test day while still in one) and the credited teacher's days with
+// them and last lesson. Zero values: HolliHop says nothing, and the credit
+// earns.
+type Facts struct {
+	StudiedUntil time.Time
+	TaughtDays   int
+	LastDay      time.Time
+}
+
+// Facts is what HolliHop says about any teacher's credit of a subject: a
+// credit a person gave, a share of a split, the sender's teacher.
+func (g *Groups) Facts(enrollments []hollihop.EdUnitStudent, teacher int32, subject Subject, test time.Time) Facts {
+	st, ok := g.stints(enrollments, test)[subject]
+	if !ok {
+		return Facts{}
+	}
+	f := Facts{StudiedUntil: st.until}
+	if t := st.teachers[teacher]; t != nil && teacher != 0 {
+		f.TaughtDays, f.LastDay = t.days(), t.last
+	}
+	return f
+}
+
+// monthDays: a teacher who taught a student more than this many days taught
+// them more than a month (D67).
+const monthDays = 30
+
+// leftMonths: a test more than this many months after the student left the
+// subject's groups earns its teacher no points and no bonus, and still
+// counts (D67).
+const leftMonths = 3
+
+// earns reports whether a credit earns points and a bonus (spec 37.4), and
+// if not, why in words: the student left the subject's groups more than
+// three months before the test, or the teacher taught them a month or less.
+func earns(test, studiedUntil time.Time, taughtDays int) (bool, string) {
+	if !studiedUntil.IsZero() && test.After(studiedUntil.AddDate(0, leftMonths, 0)) {
+		return false, "left the group " + spanWords(int(test.Sub(studiedUntil).Hours()/24)) + " before the test"
+	}
+	if taughtDays > 0 && taughtDays <= monthDays {
+		return false, "taught them " + spanWords(taughtDays) + " only"
+	}
+	return true, ""
+}
+
+// spanWords is a number of days as people say it: 5 days, 3 weeks, 4 months.
+func spanWords(days int) string {
+	n, unit := days, "day"
+	switch {
+	case days >= 60:
+		n, unit = days/30, "month"
+	case days >= 14:
+		n, unit = days/7, "week"
+	}
+	if n == 1 {
+		return "1 " + unit
+	}
+	return strconv.Itoa(n) + " " + unit + "s"
+}
+
+// stint is what one teacher taught one student of a subject: the spans of
+// their lessons (from the first to the last of each schedule item while
+// the student was in the group), the last lesson, and the group of it.
+type stint struct {
+	teacher    int32
+	spans      [][2]time.Time
+	last       time.Time
+	group      hollihop.EdUnit
+	groupUntil time.Time // the student's last day in that group (or the test)
+}
+
+// days is how many days the teacher taught the student: their spans
+// joined, gaps left out, so a cover of a day stays a day.
+func (t *stint) days() int {
+	sp := append([][2]time.Time(nil), t.spans...)
+	sort.Slice(sp, func(i, j int) bool { return sp[i][0].Before(sp[j][0]) })
+	n := 0
+	var cur [2]time.Time
+	for i, s := range sp {
+		switch {
+		case i == 0:
+			cur = s
+		case !s[0].After(cur[1].AddDate(0, 0, 1)):
+			cur[1] = later(cur[1], s[1])
+		default:
+			n += int(cur[1].Sub(cur[0]).Hours()/24) + 1
+			cur = s
+		}
+	}
+	if len(sp) > 0 {
+		n += int(cur[1].Sub(cur[0]).Hours()/24) + 1
+	}
+	return n
+}
+
+// subjectStints is every teacher who taught a student a subject before a
+// test, the student's last day in the subject's groups, and their latest
+// group of it (for a credit when HolliHop names no teacher).
+type subjectStints struct {
+	teachers    map[int32]*stint
+	until       time.Time
+	latest      hollihop.EdUnit
+	latestUntil time.Time
+	latestBegin time.Time
+}
+
+// credited is the teacher the subject is credited to: the last among those
+// over a month, else the last of all; nil when HolliHop names none.
+func (st *subjectStints) credited() *stint {
+	pick := func(over bool) *stint {
+		var best *stint
+		for _, t := range st.teachers {
+			d := t.days()
+			if over && d <= monthDays {
+				continue
+			}
+			if best == nil || t.last.After(best.last) ||
+				(t.last.Equal(best.last) && (d > best.days() || (d == best.days() && t.teacher < best.teacher))) {
+				best = t
+			}
+		}
+		return best
+	}
+	if t := pick(true); t != nil {
+		return t
+	}
+	return pick(false)
+}
+
+// stints gathers, per subject, who taught the student before the test.
+func (g *Groups) stints(enrollments []hollihop.EdUnitStudent, test time.Time) map[Subject]*subjectStints {
+	out := map[Subject]*subjectStints{}
 	sorted := append([]hollihop.EdUnitStudent(nil), enrollments...)
 	sort.SliceStable(sorted, func(i, j int) bool { return sorted[i].EdUnitID < sorted[j].EdUnitID })
 	for _, e := range sorted {
@@ -244,29 +395,80 @@ func (g *Groups) Attribute(enrollments []hollihop.EdUnitStudent, test time.Time)
 		if end := day(e.EndDate); !end.IsZero() && end.Before(test) {
 			until = end
 		}
+		if until.Before(begin) {
+			continue
+		}
 		s := g.subject(u, begin, until)
 		if s == "" {
 			continue
 		}
-		if c, ok := best[s]; ok && (c.credit.Until.After(until) || (c.credit.Until.Equal(until) && !begin.Before(c.begin))) {
-			continue // a later group of the subject wins; on the same last day, the longer one
+		st := out[s]
+		if st == nil {
+			st = &subjectStints{teachers: map[int32]*stint{}}
+			out[s] = st
 		}
-		from := until.Add(-window)
-		if from.Before(begin) {
-			from = begin
+		st.until = later(st.until, until)
+		// The latest group (on the same last day, the longer one).
+		if st.latest.ID == 0 || until.After(st.latestUntil) || (until.Equal(st.latestUntil) && begin.Before(st.latestBegin)) {
+			st.latest, st.latestUntil, st.latestBegin = u, until, begin
 		}
-		t := mainTeacher(u, from, until)
-		if t == 0 {
-			t = mainTeacher(u, begin, until)
+		for _, it := range u.ScheduleItems {
+			if len(it.TeacherIDs) == 0 {
+				continue
+			}
+			first, last, ok := lessonSpan(it, begin, until)
+			if !ok {
+				continue
+			}
+			for _, t := range it.TeacherIDs {
+				if t == 0 {
+					continue
+				}
+				ts := st.teachers[t]
+				if ts == nil {
+					ts = &stint{teacher: t}
+					st.teachers[t] = ts
+				}
+				ts.spans = append(ts.spans, [2]time.Time{first, last})
+				if ts.group.ID == 0 || last.After(ts.last) || (last.Equal(ts.last) && until.After(ts.groupUntil)) {
+					ts.group, ts.groupUntil = u, until
+				}
+				ts.last = later(ts.last, last)
+			}
 		}
-		best[s] = cand{Credit{TeacherID: t, GroupID: u.ID, GroupName: strings.TrimSpace(u.Name), OfficeID: u.OfficeOrCompanyID,
-			OfficeName: u.OfficeOrCompanyName, Until: until}, begin}
-	}
-	out := make(map[Subject]Credit, len(best))
-	for s, c := range best {
-		out[s] = c.credit
 	}
 	return out
+}
+
+// lessonSpan is an item's first and last lesson between from and to, both
+// included; ok is false when it has none there.
+func lessonSpan(it hollihop.ScheduleItem, from, to time.Time) (first, last time.Time, ok bool) {
+	if b := day(it.BeginDate); !b.IsZero() && b.After(from) {
+		from = b
+	}
+	if e := day(it.EndDate); !e.IsZero() && e.Before(to) {
+		to = e
+	}
+	if to.Before(from) {
+		return time.Time{}, time.Time{}, false
+	}
+	on := func(d time.Time) bool { return it.Weekdays&(1<<((int(d.Weekday())+6)%7)) != 0 }
+	for d := from; !d.After(to); d = d.AddDate(0, 0, 1) {
+		if on(d) {
+			first, ok = d, true
+			break
+		}
+	}
+	if !ok {
+		return time.Time{}, time.Time{}, false
+	}
+	for d := to; !d.Before(first); d = d.AddDate(0, 0, -1) {
+		if on(d) {
+			last = d
+			break
+		}
+	}
+	return first, last, true
 }
 
 // Taught is the group a teacher taught a subject in most before test (in

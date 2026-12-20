@@ -61,6 +61,7 @@ export const AREAS: Area[] = [
     icon: BarChart3,
     tabs: [
       { to: '/results', label: 'Statistics', right: 'results' },
+      { to: '/results/bonuses', label: 'Bonuses', right: 'results' },
       { to: '/results/certificates', label: 'Certificates', right: 'results' },
       { to: '/results/settings', label: 'Settings', right: 'results_settings' },
     ],

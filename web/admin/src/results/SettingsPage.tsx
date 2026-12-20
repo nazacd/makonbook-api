@@ -1,17 +1,32 @@
 import { Plus, SlidersHorizontal, X } from 'lucide-react';
 import { useState } from 'react';
 
-import { rematchRunning, useSatMerge, useSatRematch, useSatRematchRun, useSatSavePoints, useSatSetSender, useSatSettings, type SatPointRow, type SatPointsTable, type SatSettings, type SatSubject } from '../api/hooks';
+import {
+  rematchRunning,
+  useSatMerge,
+  useSatRematch,
+  useSatRematchRun,
+  useSatSaveBonuses,
+  useSatSavePoints,
+  useSatSetSender,
+  useSatSettings,
+  type SatBonusRow,
+  type SatBonusTable,
+  type SatPointRow,
+  type SatPointsTable,
+  type SatSettings,
+  type SatSubject,
+} from '../api/hooks';
 import { Empty, ErrorNotice, Notice, PageIcon } from '../components/ui';
 import { dateTime } from '../lib/dates';
-import { plural, SUBJECT, Waiting } from './common';
+import { plural, som, SUBJECT, Waiting } from './common';
 import { Portraits } from './Portraits';
 import { TeacherPicker } from './pickers';
 
-// The results' settings (spec 37.5 to 37.10), the results_settings right: how the
-// results bot is doing, the points each score earns, matching again, teachers HolliHop
-// has twice, whose results each Telegram account posts, and the teachers'
-// portraits.
+// The results' settings (spec 37.5 to 37.11), the results_settings right: how the
+// results bot is doing, the points each score earns, the bonus it pays, matching
+// again, teachers HolliHop has twice, whose results each Telegram account posts,
+// and the teachers' portraits.
 
 export function SatSettingsPage() {
   const q = useSatSettings();
@@ -34,6 +49,7 @@ export function SatSettingsPage() {
         <>
           <Bot bot={q.data.bot} />
           <Points key={JSON.stringify(q.data.points_table)} s={q.data} />
+          <Bonuses key={JSON.stringify(q.data.bonuses_table)} s={q.data} />
           <Rematch />
           <Merges s={q.data} />
           <Senders s={q.data} />
@@ -192,6 +208,100 @@ function Points({ s }: { s: SatSettings }) {
   );
 }
 
+/** What is wrong with a subject's bonus rows, in words; "" when they can be saved. */
+function bonusProblem(rows: SatBonusRow[]): string {
+  if (rows.some((r) => !(r.score >= 200 && r.score <= 800 && r.score % 10 === 0))) return 'A score is 200 to 800, in tens.';
+  const scores = rows.map((r) => r.score);
+  if (new Set(scores).size !== scores.length) return 'Each score once.';
+  if (rows.some((r) => !(Number.isInteger(r.amount) && r.amount > 0 && r.amount <= 100_000_000))) return 'An amount is whole so’m, above 0 and at most 100 000 000.';
+  return '';
+}
+
+/** The bonus table (spec 37.11): what each top score pays its teacher, in so'm. */
+function Bonuses({ s }: { s: SatSettings }) {
+  const save = useSatSaveBonuses();
+  const [v, setV] = useState<SatBonusTable>(s.bonuses_table);
+  const changed = JSON.stringify(v) !== JSON.stringify(s.bonuses_table);
+  const wrong = bonusProblem(v.english) || bonusProblem(v.math);
+  const sorted = (rows: SatBonusRow[]) => [...rows].sort((a, b) => a.score - b.score);
+  const edit = (k: SatSubject, rows: SatBonusRow[]) => setV({ ...v, [k]: rows });
+  return (
+    <section className="card stack" style={{ gap: 12 }}>
+      <h2>Bonuses</h2>
+      <p className="small muted">
+        Each student’s top score of a SAT date pays one teacher the amount of the highest row at or below it, never split: the teacher who taught the student last for
+        more than a month. A score pays nothing when the student had left the subject’s group more than 3 months before the test. Every sitting pays in full. The
+        Bonuses page follows the table at once.
+      </p>
+      <div className="sat-pair">
+        {(['english', 'math'] as const).map((k) => (
+          <fieldset key={k} className="sat-points">
+            <legend className="label">{SUBJECT[k]}</legend>
+            {v[k].length > 0 ? (
+              <div className="sat-points-head small muted" aria-hidden>
+                <span>Score</span>
+                <span>So’m</span>
+              </div>
+            ) : (
+              <p className="small muted">No bonus for {SUBJECT[k]}.</p>
+            )}
+            {v[k].map((r, i) => (
+              <div key={i} className="sat-points-row">
+                <input
+                  className="input tabular"
+                  type="number"
+                  min={200}
+                  max={800}
+                  step={10}
+                  aria-label={`${SUBJECT[k]} bonus, row ${i + 1}: score`}
+                  value={r.score}
+                  onChange={(e) => edit(k, v[k].map((x, j) => (j === i ? { ...x, score: Number(e.target.value) } : x)))}
+                  onBlur={() => edit(k, sorted(v[k]))}
+                />
+                <input
+                  className="input tabular"
+                  type="number"
+                  min={0}
+                  step={100000}
+                  aria-label={`${SUBJECT[k]} bonus, row ${i + 1}: so’m`}
+                  title={som(r.amount)}
+                  value={r.amount}
+                  onChange={(e) => edit(k, v[k].map((x, j) => (j === i ? { ...x, amount: Number(e.target.value) } : x)))}
+                />
+                <button type="button" className="icon-btn" aria-label={`Remove ${SUBJECT[k]} ${r.score}`} title="Remove this row" onClick={() => edit(k, v[k].filter((_, j) => j !== i))}>
+                  <X size={14} aria-hidden />
+                </button>
+              </div>
+            ))}
+            {bonusProblem(v[k]) && <span className="field-error">{bonusProblem(v[k])}</span>}
+            <button
+              type="button"
+              className="btn secondary small sat-points-add"
+              disabled={v[k].length >= 61 || (v[k].at(-1)?.score ?? 0) >= 800}
+              onClick={() => {
+                const last = v[k].at(-1);
+                edit(k, [...v[k], { score: last ? Math.min(800, last.score + 10) : 700, amount: last ? last.amount + 100_000 : 100_000 }]);
+              }}>
+              <Plus size={14} aria-hidden /> Add a row
+            </button>
+          </fieldset>
+        ))}
+      </div>
+      {save.isError && <ErrorNotice error={save.error} title="Not saved" />}
+      <div className="toolbar">
+        <button type="button" className="btn small" disabled={!changed || wrong !== '' || save.isPending} onClick={() => save.mutate({ english: sorted(v.english), math: sorted(v.math) })}>
+          {save.isPending ? 'Saving…' : 'Save'}
+        </button>
+        {changed && (
+          <button type="button" className="btn secondary small" onClick={() => setV(s.bonuses_table)}>
+            Undo
+          </button>
+        )}
+      </div>
+    </section>
+  );
+}
+
 /** Match again runs on the server: the card follows it while it goes, and
  * shows how the last one ended. */
 function Rematch() {
@@ -204,8 +314,9 @@ function Rematch() {
     <section className="card stack" style={{ gap: 12 }}>
       <h2>Match again</h2>
       <p className="small muted">
-        Reads HolliHop afresh for the certificates waiting for a person, the ones not ours and the online ones: a student added to HolliHop since, a group
-        corrected or an account linked to a teacher is found now. Whatever a person chose stays. It runs on the server, so this page can be left.
+        Reads HolliHop afresh and matches every certificate again by the rules as they are now: a student added to HolliHop since, a group corrected, an account
+        linked to a teacher or a teacher who took a group over is found now. A student or a teacher a person chose stays, with what HolliHop says of them read again.
+        It runs on the server, so this page can be left.
       </p>
       {start.isError && <ErrorNotice error={start.error} title="Didn’t start" />}
       {run?.state === 'reading' && <p className="small">Reading HolliHop: a minute or two.</p>}

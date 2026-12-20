@@ -1546,6 +1546,12 @@ export type SatSettings = Schemas["SatSettings"];
 export type SatThresholds = Schemas["SatThresholds"];
 export type SatPointsTable = Schemas["SatPointsTable"];
 export type SatPointRow = Schemas["SatPointRow"];
+export type SatBonusTable = Schemas["SatBonusTable"];
+export type SatBonusRow = Schemas["SatBonusRow"];
+export type SatBonuses = Schemas["SatBonuses"];
+export type SatBonusTeacher = Schemas["SatBonusTeacher"];
+export type SatBonusItem = Schemas["SatBonusItem"];
+export type SatCreditShare = Schemas["SatCreditShare"];
 export type SatSenderChange = Schemas["SatSenderChange"];
 export type SatRematch = Schemas["SatRematch"];
 export type SatStatus = SatResult["status"];
@@ -1594,6 +1600,18 @@ export function useSatTeacher(id: number, p: SatPeriod) {
   });
 }
 
+/** The teachers' bonuses for one SAT date (spec 37.11): the newest when
+ * `date` is empty. */
+export function useSatBonuses(date: string, place: Place) {
+  return useQuery({
+    queryKey: ["sat", "bonuses", date, place],
+    queryFn: () =>
+      call(api.GET("/v1/admin/sat/bonuses", { params: { query: { ...(date ? { date } : {}), ...placeQuery(place) } } })),
+    placeholderData: keepPreviousData,
+    ...untilRead,
+  });
+}
+
 export function useSatResults(status: SatStatus | "", q: string, page: number) {
   return useQuery({
     queryKey: ["sat", "results", status, q, page],
@@ -1639,14 +1657,29 @@ export function useSatSetStudent() {
 export type SatShareIn = { teacher_id: number; office_id: number | null; points: number };
 
 /** A subject's credit by hand: a teacher, a place, both or neither, or
- * `shares` to split its points between teachers. */
+ * `shares` to split its points between teachers, with `bonusTeacher` the
+ * share's teacher who gets the bonus (0: as the lessons say). */
 export function useSatSetCredit() {
   return useSatResultChange(
-    ({ id, subject, teacher, office, shares }: { id: number; subject: SatSubject; teacher: number | null; office: number | null; shares?: SatShareIn[] }) =>
+    ({
+      id,
+      subject,
+      teacher,
+      office,
+      shares,
+      bonusTeacher,
+    }: {
+      id: number;
+      subject: SatSubject;
+      teacher: number | null;
+      office: number | null;
+      shares?: SatShareIn[];
+      bonusTeacher?: number;
+    }) =>
       call(
         api.PUT("/v1/admin/sat/results/{id}/credits/{subject}", {
           params: { header: CSRF, path: { id, subject } },
-          body: shares ? { shares } : { teacher_id: teacher, office_id: office },
+          body: shares ? { shares, bonus_teacher_id: bonusTeacher ?? 0 } : { teacher_id: teacher, office_id: office },
         }),
       ),
   );
@@ -1703,6 +1736,10 @@ function useSatSettingsChange<V, R extends SatSettings = SatSettings>(fn: (v: V)
 
 export function useSatSavePoints() {
   return useSatSettingsChange((body: SatPointsTable) => call(api.PUT("/v1/admin/sat/settings/points", { params: { header: CSRF }, body })));
+}
+
+export function useSatSaveBonuses() {
+  return useSatSettingsChange((body: SatBonusTable) => call(api.PUT("/v1/admin/sat/settings/bonuses", { params: { header: CSRF }, body })));
 }
 
 export function useSatMerge() {

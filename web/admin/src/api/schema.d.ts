@@ -6474,6 +6474,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/admin/sat/bonuses": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The teachers' bonuses for one SAT date
+         * @description Spec 37.11. Each student's top score of the date in each subject pays its teacher the amount of the bonus table (`table`), one teacher a subject and never split: the subject's credited teacher, or in a split the share marked `bonus`. Each sitting pays in full. A score that earns no points (spec 37.4: the student left the subject's group more than 3 months before the test, or the teacher taught them a month or less) pays nothing and is listed in `unpaid` with why; one with no teacher is in `no_teacher`. Without `date`, the newest date with counted results; `dates` lists them all. `dept`, `region` and `office` narrow it to a place (spec 38.5).
+         */
+        get: operations["adminSatBonuses"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/admin/sat/teachers/{id}": {
         parameters: {
             query?: never;
@@ -6670,7 +6690,7 @@ export interface paths {
         get?: never;
         /**
          * Credit a subject to a teacher or a place by hand, or split it between teachers
-         * @description Spec 37.8. A teacher alone is credited in their group's branch; a place (`office_id`: the Online department's office or a branch, never one left out) with no teacher counts there with no teacher; both together credit the teacher in that place; neither takes the credit away. `shares` splits the subject's points between 2 to 5 teachers who taught the student one after the other (then `teacher_id` and `office_id` are not read): each teacher once, HolliHop's, each share above 0 with two decimals at most, all of them adding up to what the score earns; each share counts for its teacher's place (`office_id`, else their group's branch), and each teacher counts the top score. A credit set by hand, split or not, stays when the result is matched again; crediting one teacher or a place ends a split.
+         * @description Spec 37.8. A teacher alone is credited in their group's branch; a place (`office_id`: the Online department's office or a branch, never one left out) with no teacher counts there with no teacher; both together credit the teacher in that place; neither takes the credit away. `shares` splits the subject's points between 2 to 5 teachers who taught the student one after the other (then `teacher_id` and `office_id` are not read): each teacher once, HolliHop's, each share above 0 with two decimals at most, all of them adding up to what the score earns; each share counts for its teacher's place (`office_id`, else their group's branch), and each teacher counts the top score. The bonus (spec 37.11) goes to one share's teacher: `bonus_teacher_id`, else the one who taught the student last for more than a month, else the biggest share. A credit set by hand, split or not, stays when the result is matched again; crediting one teacher or a place ends a split.
          */
         put: operations["adminSatSetCredit"];
         post?: never;
@@ -6753,6 +6773,26 @@ export interface paths {
          * @description Spec 37.7. The points each score earns, per subject: a score earns the points of the highest row at or below it, and none below the first row, which is also the subject's threshold. Scores 200 to 800 in tens, each once; points above 0 with at most two decimals; one to 61 rows a subject. The statistics follow at once.
          */
         put: operations["adminSatSavePoints"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/sat/settings/bonuses": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set the bonus table (the results_settings right)
+         * @description Spec 37.11. The bonus each score pays its teacher, per subject, in so'm: a score pays the amount of the highest row at or below it, and nothing below the first row. Scores 200 to 800 in tens, rising; amounts whole so'm above 0 and at most 100 000 000; at most 61 rows a subject, and none for a subject with no bonus.
+         */
+        put: operations["adminSatSaveBonuses"];
         post?: never;
         delete?: never;
         options?: never;
@@ -11943,6 +11983,79 @@ export interface components {
             english: components["schemas"]["SatPointRow"][];
             math: components["schemas"]["SatPointRow"][];
         };
+        SatBonusRow: {
+            /** @description 200 to 800, in tens */
+            score: number;
+            /**
+             * Format: int64
+             * @description What a score from here up to the next row pays, in so'm
+             */
+            amount: number;
+        };
+        /** @description The bonus each score pays its teacher (spec 37.11), in so'm, lowest score first. By default Reading and Writing 700 pays 100 000 and each 10 more 100 000 more, to 1 000 000 at 790, and 800 pays 10 000 000; Math 770 pays 100 000, 780 200 000, 790 300 000 and 800 400 000. */
+        SatBonusTable: {
+            english: components["schemas"]["SatBonusRow"][];
+            math: components["schemas"]["SatBonusRow"][];
+        };
+        /** @description A student's top score of the date in a subject */
+        SatBonusItem: {
+            /** Format: int64 */
+            result_id: number;
+            student: string;
+            /** @enum {string} */
+            subject: "math" | "english";
+            score: number;
+            /**
+             * Format: int64
+             * @description The bonus, in so'm; 0 in `unpaid`
+             */
+            amount: number;
+            group: string;
+            office: string;
+            /** @description In `unpaid`: why it pays nothing */
+            why?: string;
+            /** @description In `unpaid`: the teacher it counts for */
+            teacher?: string;
+        };
+        SatBonusTeacher: {
+            /** Format: int32 */
+            id: number;
+            name: string;
+            /** @description The office's portrait */
+            photo_url: string | null;
+            offices: string[];
+            /**
+             * Format: int64
+             * @description In so'm
+             */
+            total: number;
+            items: components["schemas"]["SatBonusItem"][];
+        };
+        SatBonuses: {
+            /** @description The SAT dates with counted results, newest first */
+            dates: {
+                /** Format: date */
+                date: string;
+                results: number;
+            }[];
+            /** @description The date shown; empty when nothing is counted yet */
+            date: string;
+            place: components["schemas"]["PlaceFilter"];
+            places: components["schemas"]["PlaceOptions"];
+            /**
+             * Format: int64
+             * @description In so'm
+             */
+            total: number;
+            teachers: components["schemas"]["SatBonusTeacher"][];
+            /** @description Bonuses with no teacher to pay */
+            no_teacher: components["schemas"]["SatBonusItem"][];
+            /** @description Top scores that pay nothing (spec 37.4) */
+            unpaid: components["schemas"]["SatBonusItem"][];
+            /** @description The date's certificates still waiting for a person */
+            waiting: number;
+            table: components["schemas"]["SatBonusTable"];
+        };
         /** @description The place the figures are for (spec 38.5); all zero and empty for every department */
         PlaceFilter: {
             /** @enum {string} */
@@ -12212,6 +12325,8 @@ export interface components {
                 office: string;
                 /** @enum {string} */
                 kind: "pdf" | "picture";
+                /** @description Why it earns no points (spec 37.4), such as "left the group 4 months before the test" or "taught them 3 weeks only"; empty when it earns */
+                no_points: string;
             }[];
             groups: {
                 name: string;
@@ -12235,6 +12350,15 @@ export interface components {
             points: number;
             /** @description Earns points */
             reaches: boolean;
+            /** @description The credit earns its points and bonus (spec 37.4): false when the student left the subject's group more than 3 months before the test, or the credited teacher taught them a month or less */
+            earns: boolean;
+            /** @description Why it doesn't earn; empty when it does */
+            why_not: string;
+            /**
+             * Format: int64
+             * @description The bonus the score pays (spec 37.11), in so'm
+             */
+            bonus: number;
             /**
              * Format: int32
              * @description null when HolliHop names none, or the subject counts for a place with no teacher
@@ -12254,6 +12378,15 @@ export interface components {
             shares: components["schemas"]["SatCreditShare"][];
         };
         SatCreditShare: {
+            /** @description This share's teacher gets the subject's bonus (spec 37.11) */
+            bonus: boolean;
+            /** @description Days HolliHop's lessons say the teacher taught the student the subject; 0 when unknown */
+            taught_days: number;
+            /**
+             * Format: date
+             * @description Their last lesson with the student before the test
+             */
+            last_day: string | null;
             /** Format: int32 */
             teacher_id: number;
             teacher_name: string;
@@ -12360,6 +12493,7 @@ export interface components {
             bot: components["schemas"]["SatBot"];
             thresholds: components["schemas"]["SatThresholds"];
             points_table: components["schemas"]["SatPointsTable"];
+            bonuses_table: components["schemas"]["SatBonusTable"];
             updated_by: string;
             merges: {
                 /** Format: int32 */
@@ -25042,6 +25176,39 @@ export interface operations {
             401: components["responses"]["Error"];
         };
     };
+    adminSatBonuses: {
+        parameters: {
+            query?: {
+                /** @description The SAT date; the newest when left out */
+                date?: string;
+                /** @description A department (spec 38.5); all or none for every one */
+                dept?: components["parameters"]["PlaceDept"];
+                /** @description An offline region */
+                region?: components["parameters"]["PlaceRegion"];
+                /** @description One branch (HolliHop's office id), or the Online department's office */
+                office?: components["parameters"]["PlaceOffice"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The bonuses */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SatBonuses"];
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            503: components["responses"]["Error"];
+        };
+    };
     adminSatTeacher: {
         parameters: {
             query?: {
@@ -25383,6 +25550,11 @@ export interface operations {
                         office_id?: number | null;
                         points: number;
                     }[];
+                    /**
+                     * Format: int32
+                     * @description With `shares`: the share's teacher who gets the bonus; 0 or left out: as the lessons say
+                     */
+                    bonus_teacher_id?: number;
                 };
             };
         };
@@ -25506,6 +25678,37 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["SatPointsTable"];
+            };
+        };
+        responses: {
+            /** @description The settings */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SatSettings"];
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            422: components["responses"]["Error"];
+            503: components["responses"]["Error"];
+        };
+    };
+    adminSatSaveBonuses: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Any value. Proves the request comes from the admin panel's own page. */
+                "X-MakonBook-Admin": components["parameters"]["AdminCSRF"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SatBonusTable"];
             };
         };
         responses: {

@@ -188,6 +188,12 @@ const router = createBrowserRouter([
         }),
       },
       {
+        path: "results/bonuses",
+        lazy: async () => ({
+          Component: (await import("./results/BonusesPage")).SatBonusesPage,
+        }),
+      },
+      {
         path: "results/certificates",
         lazy: async () => ({
           Component: (await import("./results/CertificatesPage"))

@@ -124,13 +124,13 @@ func TestPlaces(t *testing.T) {
 	// By hand.
 	credit := func(teacherID, office int32) Detail {
 		t.Helper()
-		d, err := s.SetCredit(ctx, scope.Offices{All: true}, ours, English, teacherID, office, nil, "boss")
+		d, err := s.SetCredit(ctx, scope.Offices{All: true}, ours, English, teacherID, office, nil, 0, "boss")
 		if err != nil {
 			t.Fatal(err)
 		}
 		return d
 	}
-	if _, err := s.SetCredit(ctx, scope.Offices{All: true}, ours, English, 0, 1, nil, "boss"); err == nil {
+	if _, err := s.SetCredit(ctx, scope.Offices{All: true}, ours, English, 0, 1, nil, 0, "boss"); err == nil {
 		t.Error("credited to a left-out office")
 	}
 	// To Novza alone: the branch's, no teacher.

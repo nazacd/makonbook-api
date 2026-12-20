@@ -177,7 +177,12 @@ export function SatTeacherPage() {
                           <b>{r.score}</b>
                         </td>
                         <td className="num">
-                          {r.shared_with.length > 0 ? (
+                          {r.no_points ? (
+                            <span title={`No points: ${r.no_points}`}>
+                              0 <span className="small muted">of {pts(r.of)}</span>
+                              <span className="small muted sat-shared">{r.no_points.charAt(0).toUpperCase() + r.no_points.slice(1)}</span>
+                            </span>
+                          ) : r.shared_with.length > 0 ? (
                             <span title={`Shared with ${r.shared_with.join(' and ')}`}>
                               {pts(r.points)} <span className="small muted">of {pts(r.of)}</span>
                               <span className="small muted sat-shared">with {r.shared_with.map(properName).join(' and ')}</span>
