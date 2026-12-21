@@ -1,5 +1,6 @@
 import { useRouteError } from 'react-router';
 
+import { t } from '../i18n';
 import { Notice } from './ui';
 
 // A deploy renames the page bundles, so a tab opened before it asks for files
@@ -31,10 +32,10 @@ export function RouteError() {
   if (stale && reloadForNewVersion()) return null;
   return (
     <div style={{ padding: 24, maxWidth: 640 }}>
-      <Notice tone="error" title={stale ? 'The admin panel was updated' : 'Something went wrong'}>
-        <p>{stale ? 'Reload the page to get the new version.' : error instanceof Error ? error.message : String(error)}</p>
+      <Notice tone="error" title={stale ? t('The admin panel was updated') : t('Something went wrong')}>
+        <p>{stale ? t('Reload the page to get the new version.') : error instanceof Error ? error.message : String(error)}</p>
         <button className="btn" onClick={() => window.location.reload()}>
-          Reload
+          {t('Reload')}
         </button>
       </Notice>
     </div>

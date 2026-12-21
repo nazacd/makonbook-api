@@ -1,5 +1,7 @@
 import type { ReactNode } from 'react';
 
+import { lang, num as fmt, t } from '../i18n';
+import { cap, weekdayName } from '../lib/dates';
 import { topRounded, useTip, useWidth } from '../results/charts';
 
 // The school statistics' charts (spec 38), drawn by hand like the SAT
@@ -22,7 +24,8 @@ export type Group = {
   values: Record<string, number | null>;
 };
 
-export const num = (n: number) => n.toLocaleString('en-GB', { maximumFractionDigits: 1 });
+/** A figure as the panel's language writes it, to one decimal at most. */
+export const num = (n: number) => fmt(n, { maximumFractionDigits: 1 });
 export const pct = (part: number, whole: number) => (whole > 0 ? Math.round((part / whole) * 100) : 0);
 
 /** Round axis steps for any size: 0, 5, 10… or 0, 200, 400… */
@@ -37,7 +40,17 @@ export function niceTicks(max: number): number[] {
   return out;
 }
 
-const short = (n: number) => (n >= 10000 ? `${Math.round(n / 1000)}k` : n >= 1000 ? `${(n / 1000).toFixed(1).replace(/\.0$/, '')}k` : String(n));
+/** An axis figure: 950, 1.5k, 12k (the axis has room for four or five characters). */
+const short = (n: number) => (n >= 10000 ? t('{n}k', { n: fmt(Math.round(n / 1000)) }) : n >= 1000 ? t('{n}k', { n: fmt(Math.round(n / 100) / 10) }) : num(n));
+
+/**
+ * A weekday on its own, Monday = 0 (HolliHop's and the support hours'
+ * count), with a capital: the timetable's rows and the hours' days.
+ */
+export const weekday = (i: number, style: 'long' | 'short' = 'long') => cap(weekdayName(i + 1, style));
+
+/** Words quoted as the language quotes them: “…” in English, «…» in Russian and Uzbek. */
+export const quoted = (s: string) => (lang() === 'en' ? `“${s}”` : `«${s}»`);
 
 export function Legend({ series }: { series: Series[] }) {
   return (
@@ -63,7 +76,8 @@ export function ColumnChart({
   share = false,
   height = 220,
   label,
-  unit = '',
+  total,
+  format = num,
 }: {
   groups: Group[];
   series: Series[];
@@ -71,8 +85,10 @@ export function ColumnChart({
   share?: boolean;
   height?: number;
   label: string;
-  /** Words after a value in the tooltip ("hours"). */
-  unit?: string;
+  /** A stacked column's total in the tooltip: what it counts ("came"); "in all" without. */
+  total?: string;
+  /** A value in the tooltip, with its unit when it has one ("12 hours"). */
+  format?: (v: number) => string;
 }) {
   const [wrap, width] = useWidth();
   const tip = useTip();
@@ -106,10 +122,9 @@ export function ColumnChart({
       .map((s) => {
         const v = g.values[s.key] ?? 0;
         const extra = stacked ? ` (${pct(v, totals[i] ?? 0)} %)` : '';
-        return { key: s.key, value: `${num(v)}${extra}`, label: s.label, color: s.color };
+        return { key: s.key, value: `${format(v)}${extra}`, label: s.label, color: s.color };
       });
-    if (stacked) lines.unshift({ key: 'total', value: num(totals[i] ?? 0), label: unit || 'in all', color: '' });
-    else if (unit) lines.forEach((l) => (l.label = `${l.label} ${unit}`));
+    if (stacked) lines.unshift({ key: 'total', value: format(totals[i] ?? 0), label: total || t('in all'), color: '' });
     tip.at(mark, cx, cy, g.title, lines.map((l) => (l.color ? l : { key: l.key, value: l.value, label: l.label })));
   };
 
@@ -118,11 +133,11 @@ export function ColumnChart({
       <div ref={wrap}>
         {width > 0 && (
           <svg width={width} height={height} role="img" aria-label={label} onPointerLeave={tip.hide}>
-            {ticks.map((t) => (
-              <g key={t}>
-                <line x1={left} x2={width - right} y1={y(t)} y2={y(t)} className={t === 0 ? 'sat-axis' : 'sat-grid'} />
-                <text x={left - 8} y={y(t)} dy="0.32em" textAnchor="end" className="sat-tick">
-                  {share ? `${t}%` : short(t)}
+            {ticks.map((v) => (
+              <g key={v}>
+                <line x1={left} x2={width - right} y1={y(v)} y2={y(v)} className={v === 0 ? 'sat-axis' : 'sat-grid'} />
+                <text x={left - 8} y={y(v)} dy="0.32em" textAnchor="end" className="sat-tick">
+                  {share ? `${v}%` : short(v)}
                 </text>
               </g>
             ))}
@@ -183,7 +198,7 @@ export function ColumnChart({
                     width={band}
                     height={height - bottom}
                     tabIndex={0}
-                    aria-label={`${g.title}: ${series.map((s) => `${s.label} ${g.values[s.key] ?? 'none'}`).join(', ')}`}
+                    aria-label={`${g.title}: ${series.map((s) => `${s.label} ${typeof g.values[s.key] === 'number' ? format(g.values[s.key]!) : t('none')}`).join(', ')}`}
                     onPointerMove={(e) => show(e.currentTarget, i, e.clientX, e.clientY)}
                     onFocus={(e) => {
                       const r = e.currentTarget.getBoundingClientRect();
@@ -266,11 +281,11 @@ export function Heatmap({ rows, cols, cells, label }: { rows: string[]; cols: st
         ))}
       </div>
       <div className="sch-heat-key" aria-hidden>
-        <span>Fewer</span>
+        <span>{t('Fewer')}</span>
         {[1, 2, 3, 4, 5].map((s) => (
           <i key={s} className={`sch-cell s${s}`} />
         ))}
-        <span>More</span>
+        <span>{t('More|scale')}</span>
       </div>
       {tip.view}
     </div>

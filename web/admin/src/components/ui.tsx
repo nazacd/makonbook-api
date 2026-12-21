@@ -4,6 +4,7 @@ import { useSearchParams } from 'react-router';
 
 import { describe } from '../api/client';
 import { useMe, type MarkState, type WriteStatus } from '../api/hooks';
+import { msg, t } from '../i18n';
 
 export function Notice({ tone = 'info', title, children }: { tone?: 'info' | 'success' | 'warning' | 'error'; title?: string; children?: ReactNode }) {
   return (
@@ -14,18 +15,18 @@ export function Notice({ tone = 'info', title, children }: { tone?: 'info' | 'su
   );
 }
 
-export function ErrorNotice({ error, title = 'Couldn’t load this' }: { error: unknown; title?: string }) {
+export function ErrorNotice({ error, title }: { error: unknown; title?: string }) {
   return (
-    <Notice tone="error" title={title}>
+    <Notice tone="error" title={title ?? t('Couldn’t load this')}>
       {describe(error)}
     </Notice>
   );
 }
 
-export function Loading({ label = 'Loading…' }: { label?: string }) {
+export function Loading({ label }: { label?: string }) {
   return (
     <div className="empty" aria-live="polite">
-      <span className="spinner" aria-hidden /> <span className="muted">{label}</span>
+      <span className="spinner" aria-hidden /> <span className="muted">{label ?? t('Loading…')}</span>
     </div>
   );
 }
@@ -35,32 +36,32 @@ export function Empty({ children }: { children: ReactNode }) {
 }
 
 const MARK: Record<MarkState, { label: string; tone: string }> = {
-  present: { label: 'Present', tone: 'success' },
-  late: { label: 'Late', tone: 'warning' },
-  absent: { label: 'Absent', tone: 'danger' },
-  pending: { label: 'Not scanned yet', tone: '' },
+  present: { label: msg('Present'), tone: 'success' },
+  late: { label: msg('Late'), tone: 'warning' },
+  absent: { label: msg('Absent'), tone: 'danger' },
+  pending: { label: msg('Not scanned yet'), tone: '' },
 };
 
 export function MarkChip({ state }: { state: string }) {
   const m = MARK[state as MarkState] ?? { label: state, tone: '' };
-  return <span className={`chip ${m.tone}`}>{m.label}</span>;
+  return <span className={`chip ${m.tone}`}>{t(m.label)}</span>;
 }
 
 export const WRITE_STATUS: Record<WriteStatus, { label: string; tone: string; help: string }> = {
-  pending: { label: 'Waiting', tone: 'accent', help: 'Queued; the worker sends it within a minute.' },
-  sent: { label: 'Sent', tone: 'success', help: 'HolliHop has it.' },
-  unchanged: { label: 'Already there', tone: 'success', help: 'HolliHop already had this mark.' },
-  set_manually: { label: 'Set by hand', tone: 'warning', help: 'Someone had set this day by hand in HolliHop, so theirs stands. Check it there.' },
-  dry_run: { label: 'Dry run', tone: '', help: 'Writing to HolliHop is switched off; nothing was sent.' },
-  superseded: { label: 'Replaced', tone: '', help: 'A later correction of this mark replaced it.' },
-  failed: { label: 'Failed', tone: 'danger', help: 'HolliHop kept refusing it. Retry, or set it in HolliHop.' },
+  pending: { label: msg('Waiting|write'), tone: 'accent', help: msg('Queued; the worker sends it within a minute.') },
+  sent: { label: msg('Sent'), tone: 'success', help: msg('HolliHop has it.') },
+  unchanged: { label: msg('Already there'), tone: 'success', help: msg('HolliHop already had this mark.') },
+  set_manually: { label: msg('Set by hand'), tone: 'warning', help: msg('Someone had set this day by hand in HolliHop, so theirs stands. Check it there.') },
+  dry_run: { label: msg('Dry run'), tone: '', help: msg('Writing to HolliHop is switched off; nothing was sent.') },
+  superseded: { label: msg('Replaced'), tone: '', help: msg('A later correction of this mark replaced it.') },
+  failed: { label: msg('Failed'), tone: 'danger', help: msg('HolliHop kept refusing it. Retry, or set it in HolliHop.') },
 };
 
 export function WriteChip({ status }: { status: WriteStatus }) {
   const w = WRITE_STATUS[status];
   return (
-    <span className={`chip ${w.tone}`} title={w.help}>
-      {w.label}
+    <span className={`chip ${w.tone}`} title={t(w.help)}>
+      {t(w.label)}
     </span>
   );
 }
@@ -88,12 +89,12 @@ export function OfficeSelect({ value, onChange }: { value: number | undefined; o
   if (!me || me.offices.length < 2) return null;
   return (
     <label>
-      <span className="visually-hidden">Branch</span>
+      <span className="visually-hidden">{t('Branch')}</span>
       <select
         className="select"
         value={value ?? ''}
         onChange={(e) => onChange(e.target.value === '' ? undefined : Number(e.target.value))}>
-        <option value="">{me.all_branches ? 'All branches' : 'All my branches'}</option>
+        <option value="">{me.all_branches ? t('All branches') : t('All my branches')}</option>
         {me.offices.map((o) => (
           <option key={o.id} value={o.id}>
             {o.name}

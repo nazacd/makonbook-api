@@ -10,6 +10,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperti
 import { createPortal } from 'react-dom';
 
 import { ApiError, describe } from '../api/client';
+import { t, tx } from '../i18n';
 import { parse, serialize, type Node } from './format';
 import { figureUrl } from './RichText';
 
@@ -31,10 +32,10 @@ export async function uploadImage(file: File): Promise<string> {
   try {
     res = await fetch('/v1/admin/practice/images', { method: 'POST', body, credentials: 'same-origin', headers: { 'X-MakonBook-Admin': '1' } });
   } catch {
-    throw new ApiError(0, 'network', 'Can’t reach SATMAKON. Check the connection and try again.');
+    throw new ApiError(0, 'network', t('Can’t reach SATMAKON. Check the connection and try again.'));
   }
   const json = (await res.json().catch(() => ({}))) as { key?: string; error?: { code?: string; message?: string } };
-  if (!res.ok || !json.key) throw new ApiError(res.status, json.error?.code ?? 'unknown', json.error?.message ?? 'Couldn’t upload the image.');
+  if (!res.ok || !json.key) throw new ApiError(res.status, json.error?.code ?? 'unknown', json.error?.message ?? t('Couldn’t upload the image.'));
   return json.key;
 }
 
@@ -82,9 +83,9 @@ function MathPopover({
     });
     host.current?.appendChild(mf);
     field.current = mf;
-    const t = window.setTimeout(() => mf.focus(), 0);
+    const timer = window.setTimeout(() => mf.focus(), 0);
     return () => {
-      window.clearTimeout(t);
+      window.clearTimeout(timer);
       window.mathVirtualKeyboard?.hide();
       mf.remove();
     };
@@ -102,15 +103,20 @@ function MathPopover({
   }, [anchorRef]);
   const { left, top } = pos;
   return createPortal(
-    <div ref={pop} className="math-pop" style={{ left, top }} role="dialog" aria-label="Edit math" onMouseDown={(e) => e.stopPropagation()}>
+    <div ref={pop} className="math-pop" style={{ left, top }} role="dialog" aria-label={t('Edit math')} onMouseDown={(e) => e.stopPropagation()}>
       <div ref={host} className="math-pop-field" />
       <div className="small faint">
-        Type <b>/</b> for a fraction, <b>^</b> for a power, <b>sqrt</b> for a root, <b>pi</b> for π. Enter to finish.
+        {tx('Type {slash} for a fraction, {caret} for a power, {sqrt} for a root, {pi} for π. Enter to finish.', {
+          slash: <b>/</b>,
+          caret: <b>^</b>,
+          sqrt: <b>sqrt</b>, // i18n-ignore
+          pi: <b>pi</b>, // i18n-ignore
+        })}
       </div>
       <div className="toolbar" style={{ justifyContent: 'space-between' }}>
         <span className="toolbar">
           <label className="check small">
-            <input type="checkbox" checked={own} onChange={(e) => setOwn(e.target.checked)} /> On its own line
+            <input type="checkbox" checked={own} onChange={(e) => setOwn(e.target.checked)} /> {t('On its own line')}
           </label>
           <button type="button" className="btn secondary small" onClick={() => {
               const kb = window.mathVirtualKeyboard;
@@ -118,15 +124,15 @@ function MathPopover({
               if (kb.visible) kb.hide();
               else kb.show({ animate: true });
             }}>
-            Keyboard
+            {t('Keyboard')}
           </button>
         </span>
         <span className="toolbar">
           <button type="button" className="btn secondary small" onClick={onCancel}>
-            Cancel
+            {t('Cancel')}
           </button>
           <button type="button" className="btn small" onClick={() => onDone(field.current?.value ?? latex, own)}>
-            Done
+            {t('Done')}
           </button>
         </span>
       </div>
@@ -148,7 +154,7 @@ function MathView({ node, updateAttributes, deleteNode, editor, selected, getPos
     <NodeViewWrapper as="span" className={`math-node${display ? ' display' : ''}${selected ? ' selected' : ''}`}>
       <span
         ref={ref}
-        title="Click to edit"
+        title={t('Click to edit')}
         onClick={() => {
           if (!editor.isEditable) return;
           // Put the cursor after the math, so nothing typed or clicked meanwhile replaces it.
@@ -211,13 +217,13 @@ function FigureView({ node, updateAttributes, deleteNode, selected }: NodeViewPr
         <input
           className="input"
           value={alt}
-          placeholder="Describe the image (what it shows), for students who can’t see it"
-          aria-label="Image description"
+          placeholder={t('Describe the image (what it shows), for students who can’t see it')}
+          aria-label={t('Image description')}
           aria-invalid={!alt.trim()}
           onChange={(e) => updateAttributes({ alt: e.target.value })}
         />
         <button type="button" className="btn danger small" onClick={deleteNode}>
-          Remove
+          {t('Remove')}
         </button>
       </div>
     </NodeViewWrapper>
@@ -294,72 +300,75 @@ function Toolbar({
   });
   const c = () => editor.chain().focus();
   return (
-    <div className="tbar" role="toolbar" aria-label="Formatting">
+    <div className="tbar" role="toolbar" aria-label={t('Formatting')}>
       {!source && (
         <>
-          <Btn title="Bold (Ctrl+B)" on={s.bold} onClick={() => c().toggleBold().run()}>
+          {/* The letters are the keys' (Ctrl+B, I, U), the same in every language. */}
+          <Btn title={t('Bold (Ctrl+B)')} on={s.bold} onClick={() => c().toggleBold().run()}>
             <b>B</b>
           </Btn>
-          <Btn title="Italic (Ctrl+I)" on={s.italic} onClick={() => c().toggleItalic().run()}>
+          <Btn title={t('Italic (Ctrl+I)')} on={s.italic} onClick={() => c().toggleItalic().run()}>
+            {/* i18n-ignore */}
             <i>I</i>
           </Btn>
-          <Btn title="Underline (Ctrl+U)" on={s.underline} onClick={() => c().toggleUnderline().run()}>
+          <Btn title={t('Underline (Ctrl+U)')} on={s.underline} onClick={() => c().toggleUnderline().run()}>
+            {/* i18n-ignore */}
             <u>U</u>
           </Btn>
           <span className="tsep" />
-          <Btn title="Math: fractions, powers, roots… (Ctrl+M)" onClick={() => c().insertContent({ type: 'math', attrs: { latex: '' } }).run()}>
+          <Btn title={t('Math: fractions, powers, roots… (Ctrl+M)')} onClick={() => c().insertContent({ type: 'math', attrs: { latex: '' } }).run()}>
             <span className="fx">√x</span>
           </Btn>
-          <Btn title="Blank to fill: ______" onClick={() => c().insertContent('______').run()}>
+          <Btn title={t('Blank to fill: ______')} onClick={() => c().insertContent('______').run()}>
             ___
           </Btn>
           {images && (
-            <Btn title="Image (you can also paste a screenshot)" onClick={onImage}>
+            <Btn title={t('Image (you can also paste a screenshot)')} onClick={onImage}>
               🖼
             </Btn>
           )}
           {rich && (
             <>
-              <Btn title="Bulleted list" on={s.list} onClick={() => c().toggleBulletList().run()}>
+              <Btn title={t('Bulleted list')} on={s.list} onClick={() => c().toggleBulletList().run()}>
                 ••
               </Btn>
-              <Btn title="Table" on={s.table} onClick={() => c().insertTable({ rows: 3, cols: 2, withHeaderRow: true }).run()}>
+              <Btn title={t('Table')} on={s.table} onClick={() => c().insertTable({ rows: 3, cols: 2, withHeaderRow: true }).run()}>
                 ▦
               </Btn>
             </>
           )}
           {s.table && (
             <span className="tgroup">
-              <Btn title="Add a row below" onClick={() => c().addRowAfter().run()}>
-                +row
+              <Btn title={t('Add a row below')} onClick={() => c().addRowAfter().run()}>
+                {t('+row')}
               </Btn>
-              <Btn title="Add a column to the right" onClick={() => c().addColumnAfter().run()}>
-                +col
+              <Btn title={t('Add a column to the right')} onClick={() => c().addColumnAfter().run()}>
+                {t('+col')}
               </Btn>
-              <Btn title="Delete this row" onClick={() => c().deleteRow().run()}>
-                −row
+              <Btn title={t('Delete this row')} onClick={() => c().deleteRow().run()}>
+                {t('−row')}
               </Btn>
-              <Btn title="Delete this column" onClick={() => c().deleteColumn().run()}>
-                −col
+              <Btn title={t('Delete this column')} onClick={() => c().deleteColumn().run()}>
+                {t('−col')}
               </Btn>
-              <Btn title="Delete the table" onClick={() => c().deleteTable().run()}>
+              <Btn title={t('Delete the table')} onClick={() => c().deleteTable().run()}>
                 ✕▦
               </Btn>
             </span>
           )}
           <span className="tsep" />
-          <Btn title="Undo (Ctrl+Z)" disabled={!s.undo} onClick={() => c().undo().run()}>
+          <Btn title={t('Undo (Ctrl+Z)')} disabled={!s.undo} onClick={() => c().undo().run()}>
             ↶
           </Btn>
-          <Btn title="Redo (Ctrl+Shift+Z)" disabled={!s.redo} onClick={() => c().redo().run()}>
+          <Btn title={t('Redo (Ctrl+Shift+Z)')} disabled={!s.redo} onClick={() => c().redo().run()}>
             ↷
           </Btn>
         </>
       )}
-      {source && <span className="small faint tbar-hint">Text code: the stored format, edit with care</span>}
+      {source && <span className="small faint tbar-hint">{t('Text code: the stored format, edit with care')}</span>}
       <span style={{ marginLeft: 'auto' }} />
       <Btn
-        title={locked ? 'The visual editor can’t show this text' : source ? 'Back to the visual editor' : 'Show the text code (for experts)'}
+        title={locked ? t('The visual editor can’t show this text') : source ? t('Back to the visual editor') : t('Show the text code (for experts)')}
         on={source}
         disabled={locked}
         onClick={onSource}>
@@ -386,10 +395,10 @@ function Grip({ label, start, onResize }: { label: string; start: () => number; 
       className="rte-grip"
       role="separator"
       aria-orientation="horizontal"
-      aria-label={`Resize ${label}`}
+      aria-label={t('Resize {label}', { label })}
       aria-valuenow={now ?? undefined}
       tabIndex={0}
-      title="Drag to resize; double-click to fit the text"
+      title={t('Drag to resize; double-click to fit the text')}
       onPointerDown={(e) => {
         e.preventDefault();
         e.currentTarget.setPointerCapture(e.pointerId);
@@ -553,10 +562,10 @@ export function RichEditor({
           onSource={() => setSource((s) => !s)}
         />
       )}
-      {!fits && <div className="small muted rte-note">This text has something the visual editor can’t show, so it opens as text code.</div>}
+      {!fits && <div className="small muted rte-note">{t('This text has something the visual editor can’t show, so it opens as text code.')}</div>}
       <div ref={area} className="rte-area" style={minHeight == null ? undefined : ({ '--rte-min': `${minHeight}px` } as CSSProperties)}>
         {code ? (
-          <textarea className="textarea rte-source" rows={compact ? 2 : 6} value={value} aria-label={`${label} (text code)`} onChange={(e) => onChange(e.target.value)} />
+          <textarea className="textarea rte-source" rows={compact ? 2 : 6} value={value} aria-label={t('{label} (text code)', { label })} onChange={(e) => onChange(e.target.value)} />
         ) : (
           <EditorContent editor={editor} />
         )}
@@ -566,7 +575,7 @@ export function RichEditor({
         start={() => area.current?.getBoundingClientRect().height ?? 0}
         onResize={setMinHeight}
       />
-      {uploading && <div className="small muted">Uploading the image…</div>}
+      {uploading && <div className="small muted">{t('Uploading the image…')}</div>}
       {uploadError && <div className="field-error">{uploadError}</div>}
       {images && (
         <input

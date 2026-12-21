@@ -1,30 +1,33 @@
 import { useMemo } from 'react';
 
 import { useExamAppeals, useExams, type Exam, type ExamAppeal, type ExamSeat, type ExamSession } from '../api/hooks';
+import { msg, t, tn } from '../i18n';
 import { SCHOOL_TZ } from '../lib/dates';
 
 // Words and small pieces the exams' pages share (spec 35).
 
 export type ExamKind = 'monthly' | 'midterm' | 'final';
-export const KIND: Record<ExamKind, string> = { monthly: 'Monthly', midterm: 'Mid-term', final: 'Final' };
-export const SUBJECT: Record<'english' | 'math', string> = { english: 'Reading and Writing', math: 'Math' };
+export const KIND: Record<ExamKind, string> = { monthly: msg('Monthly'), midterm: msg('Mid-term'), final: msg('Final') };
+export const SUBJECT: Record<'english' | 'math', string> = { english: msg('Reading and Writing'), math: msg('Math') };
+/** "Mid-term exam": an exam's kind as a name. */
+export const EXAM_NAME: Record<ExamKind, string> = { monthly: msg('Monthly exam'), midterm: msg('Mid-term exam'), final: msg('Final exam') };
 
 export const STATUS: Record<ExamSeat['status'], { label: string; tone: string }> = {
-  pending: { label: 'Not checked', tone: 'warning' },
-  checked: { label: 'Checked', tone: 'success' },
-  absent: { label: 'Absent', tone: 'plain' },
-  late: { label: 'Late', tone: 'plain' },
-  annulled: { label: 'Annulled', tone: 'danger' },
+  pending: { label: msg('Not checked'), tone: 'warning' },
+  checked: { label: msg('Checked'), tone: 'success' },
+  absent: { label: msg('Absent'), tone: 'plain' },
+  late: { label: msg('Late'), tone: 'plain' },
+  annulled: { label: msg('Annulled'), tone: 'danger' },
 };
 
 export function SeatChip({ status, entered }: { status: ExamSeat['status']; entered?: boolean }) {
   const s = STATUS[status];
-  return <span className={`chip ${s.tone}`}>{status === 'pending' && entered ? 'Typed, not checked' : s.label}</span>;
+  return <span className={`chip ${s.tone}`}>{status === 'pending' && entered ? t('Typed, not checked') : t(s.label)}</span>;
 }
 
 /** "Math", "Math retake". */
 export function sittingName(s: Pick<ExamSession, 'subject' | 'retake'>): string {
-  return SUBJECT[s.subject] + (s.retake ? ' retake' : '');
+  return s.retake ? t('{subject} retake', { subject: t(SUBJECT[s.subject]) }) : t(SUBJECT[s.subject]);
 }
 
 /** Where a sitting stands. */
@@ -39,20 +42,20 @@ export function stageOf(s: ExamSession, now: number): Stage {
 
 /** The papers still to type or check, in words. */
 export function toCheckText(n: number): string {
-  return n === 1 ? '1 paper to check' : `${n} papers to check`;
+  return tn(n, '{n} paper to check', '{n} papers to check');
 }
 
 /** Where a sitting stands, as a chip. */
 export function SittingChip({ s, now }: { s: ExamSession; now: number }) {
   switch (stageOf(s, now)) {
     case 'published':
-      return <span className="chip success">Published</span>;
+      return <span className="chip success">{t('Published')}</span>;
     case 'coming':
-      return <span className="chip plain">Coming</span>;
+      return <span className="chip plain">{t('Coming')}</span>;
     case 'sitting':
-      return <span className="chip accent">Being sat</span>;
+      return <span className="chip accent">{t('Being sat')}</span>;
     case 'ready':
-      return <span className="chip accent">{s.publish_at ? 'Publishes on time' : 'Ready to publish'}</span>;
+      return <span className="chip accent">{s.publish_at ? t('Publishes on time') : t('Ready to publish')}</span>;
     default:
       return <span className="chip warning">{toCheckText(s.counts.pending)}</span>;
   }

@@ -19,7 +19,8 @@ import {
 import { Empty, ErrorNotice, Loading, Notice, PageIcon } from '../components/ui';
 import { dateTime } from '../lib/dates';
 import { useNow } from '../lib/now';
-import { andList, ROLE_ABOUT, ROLE_NAME } from '../lib/nav';
+import { andList, t, tx } from '../i18n';
+import { ROLE_ABOUT, ROLE_NAME } from '../lib/nav';
 
 // Who can use the panel, and as what (spec 13.1). The CEO and the IT
 // moderator give every role but theirs (made on the server); a manager gives
@@ -40,27 +41,32 @@ const memberOf = (a: { member_type: string; member_id: number; name: string }): 
   name: a.name,
 });
 
+/** "HolliHop teacher 12": someone HolliHop lists, by their id there. */
+function holliHopId(type: string, id: number): string {
+  return type === 'Teacher' ? t('HolliHop teacher {id}', { id }) : t('HolliHop employee {id}', { id });
+}
+
 /** Where the person comes from, under their name. */
 function origin(a: Access): string {
-  if (a.member_type === 'Account') return `SATMAKON account, ${a.username ?? ''}`;
-  return `HolliHop ${a.member_type.toLowerCase()} ${a.member_id}`;
+  if (a.member_type === 'Account') return t('SATMAKON account, {username}', { username: a.username ?? '' });
+  return holliHopId(a.member_type, a.member_id);
 }
 
 function grantError(error: unknown): string {
   if (error instanceof ApiError) {
     switch (error.code) {
       case 'role_protected':
-        return 'Your role can’t give this role, or change someone who has it.';
+        return t('Your role can’t give this role, or change someone who has it.');
       case 'own_access':
-        return 'You can’t change or remove your own access.';
+        return t('You can’t change or remove your own access.');
       case 'fired':
-        return 'HolliHop lists this person as fired.';
+        return t('HolliHop lists this person as fired.');
       case 'not_found':
-        return 'HolliHop (or, for a teacher, SATMAKON) has no one with this id.';
+        return t('HolliHop (or, for a teacher, SATMAKON) has no one with this id.');
       case 'username_taken':
-        return 'Someone already has this username. Choose another.';
+        return t('Someone already has this username. Choose another.');
       case 'invalid_username':
-        return 'A username is 3 to 30 characters: latin letters, digits, “_” or “.”, starting with a letter.';
+        return t('A username is 3 to 30 characters: latin letters, digits, “_” or “.”, starting with a letter.');
     }
   }
   return describe(error);
@@ -77,22 +83,29 @@ export function AccessPage() {
   const [link, setLink] = useState<SetupLink | null>(null);
 
   if (!me || !allowed) {
-    return <Notice tone="warning" title="Not in your panel">Ask a manager, the CEO or the IT moderator to change who can use the panel.</Notice>;
+    return (
+      <Notice tone="warning" title={t('Not in your panel')}>
+        {t('Ask a manager, the CEO or the IT moderator to change who can use the panel.')}
+      </Notice>
+    );
   }
 
   const grantable = access.data?.grantable ?? [];
   const current = editing && editing !== 'new' ? access.data?.access.find((a) => memberOf(a).type === editing.type && a.member_id === editing.id) : undefined;
 
   function remove(a: Access) {
-    const account = a.member_type === 'Account' ? ' Their SATMAKON account is deleted with it.' : '';
-    if (window.confirm(`Take away ${a.name || 'this person'}’s access? They’re signed out at once.${account}`)) {
+    const ask = a.name
+      ? t('Take away {name}’s access? They’re signed out at once.', { name: a.name })
+      : t('Take away this person’s access? They’re signed out at once.');
+    const account = a.member_type === 'Account' ? ` ${t('Their SATMAKON account is deleted with it.')}` : '';
+    if (window.confirm(`${ask}${account}`)) {
       revoke.mutate(memberOf(a));
     }
   }
 
   function relink(a: Access) {
-    const set = a.password_set ? ' Their password works until they use the new link.' : '';
-    if (window.confirm(`Make a new setup link for ${a.name}? Any earlier link stops working.${set}`)) {
+    const set = a.password_set ? ` ${t('Their password works until they use the new link.')}` : '';
+    if (window.confirm(`${t('Make a new setup link for {name}? Any earlier link stops working.', { name: a.name })}${set}`)) {
       newLink.mutate(a.member_id, { onSuccess: setLink });
     }
   }
@@ -103,17 +116,17 @@ export function AccessPage() {
         <div>
           <h1>
             <PageIcon icon={ShieldCheck} />
-            Admins
+            {t('Admins')}
           </h1>
-          <p className="muted">Who can use the panel, and as what. Everyone signs in with their own HolliHop login, or a SATMAKON account if HolliHop doesn’t list them.</p>
+          <p className="muted">{t('Who can use the panel, and as what. Everyone signs in with their own HolliHop login, or a SATMAKON account if HolliHop doesn’t list them.')}</p>
         </div>
         <div className="toolbar">
-          <div className="seg" role="group" aria-label="Show">
+          <div className="seg" role="group" aria-label={t('Show')}>
             <button type="button" className={view === 'people' ? 'on' : undefined} aria-pressed={view === 'people'} onClick={() => setView('people')}>
-              People
+              {t('People')}
             </button>
             <button type="button" className={view === 'history' ? 'on' : undefined} aria-pressed={view === 'history'} onClick={() => setView('history')}>
-              History
+              {t('History')}
             </button>
           </div>
           {editing === null && grantable.length > 0 && (
@@ -123,7 +136,7 @@ export function AccessPage() {
                 setEditing('new');
                 setLink(null);
               }}>
-              Give access
+              {t('Give access')}
             </button>
           )}
         </div>
@@ -147,13 +160,13 @@ export function AccessPage() {
       {link && <LinkCard link={link} onDone={() => setLink(null)} />}
 
       {newLink.isError && (
-        <Notice tone="error" title="Couldn’t make a new link">
+        <Notice tone="error" title={t('Couldn’t make a new link')}>
           {grantError(newLink.error)}
         </Notice>
       )}
 
       {revoke.isError && (
-        <Notice tone="error" title="Couldn’t take the access away">
+        <Notice tone="error" title={t('Couldn’t take the access away')}>
           {grantError(revoke.error)}
         </Notice>
       )}
@@ -169,9 +182,9 @@ export function AccessPage() {
           <table className="acc-table">
             <thead>
               <tr>
-                <th>Name</th>
-                <th>Branches</th>
-                <th>Last sign-in</th>
+                <th>{t('Name')}</th>
+                <th>{t('Branches')}</th>
+                <th>{t('Last sign-in')}</th>
                 <th />
               </tr>
             </thead>
@@ -183,8 +196,8 @@ export function AccessPage() {
                   <Fragment key={role}>
                     <tr className="group-row">
                       <td colSpan={4}>
-                        {ROLE_NAME[role]} <span className="acc-count">{people.length}</span>
-                        <span className="acc-about">{ROLE_ABOUT[role]}</span>
+                        {t(ROLE_NAME[role])} <span className="acc-count">{people.length}</span>
+                        <span className="acc-about">{t(ROLE_ABOUT[role])}</span>
                       </td>
                     </tr>
                     {people.map((a) => {
@@ -192,8 +205,8 @@ export function AccessPage() {
                       return (
                         <tr key={`${a.member_type}-${a.member_id}`}>
                           <td>
-                            {a.name || <span className="faint">Not signed in yet</span>}
-                            {self && <span className="small faint"> (you)</span>}
+                            {a.name || <span className="faint">{t('Not signed in yet')}</span>}
+                            {self && <span className="small faint"> {t('(you)')}</span>}
                             <div className="small faint">{origin(a)}</div>
                             {a.member_type === 'Account' && !a.password_set && <SetupState a={a} />}
                           </td>
@@ -207,32 +220,32 @@ export function AccessPage() {
                                 ))}
                               </span>
                             ) : (
-                              <span className="small muted">All<span className="acc-label"> branches</span></span>
+                              <span className="small muted">{t('All branches')}</span>
                             )}
                           </td>
                           <td className="small muted">
-                            <span className="acc-label">Last sign-in </span>
-                            {a.last_login_at ? dateTime(a.last_login_at) : 'Never'}
+                            <span className="acc-label">{t('Last sign-in')} </span>
+                            {a.last_login_at ? dateTime(a.last_login_at) : t('Never')}
                           </td>
                           <td className="nowrap" style={{ textAlign: 'right' }}>
                             {a.can_change ? (
                               <span className="toolbar" style={{ justifyContent: 'flex-end' }}>
                                 <button className="btn secondary small" onClick={() => setEditing(memberOf(a))}>
-                                  Change
+                                  {t('Change')}
                                 </button>
                                 {a.member_type === 'Account' && (
                                   <button className="btn secondary small" disabled={newLink.isPending} onClick={() => relink(a)}>
-                                    New link
+                                    {t('New link')}
                                   </button>
                                 )}
                                 <button className="btn danger small" disabled={revoke.isPending} onClick={() => remove(a)}>
-                                  Remove
+                                  {t('Remove')}
                                 </button>
                               </span>
                             ) : role === 'ceo' || role === 'it' ? (
-                              <span className="small faint">Set on the server</span>
+                              <span className="small faint">{t('Set on the server')}</span>
                             ) : self ? null : (
-                              <span className="small faint">The CEO or the IT moderator changes this</span>
+                              <span className="small faint">{t('The CEO or the IT moderator changes this')}</span>
                             )}
                           </td>
                         </tr>
@@ -244,7 +257,7 @@ export function AccessPage() {
               {access.data.access.length === 0 && (
                 <tr>
                   <td colSpan={4}>
-                    <Empty>Nobody yet.</Empty>
+                    <Empty>{t('Nobody yet.')}</Empty>
                   </td>
                 </tr>
               )}
@@ -309,19 +322,19 @@ function AccessForm({
         else if (picked) grant.mutate({ member: picked, role, officeIds: ids }, { onSuccess: onDone });
       }}>
       <div className="card-head" style={{ margin: 0 }}>
-        <h2>{member ? `Change ${member.name || 'their access'}` : 'Give someone access'}</h2>
+        <h2>{member ? (member.name ? t('Change {name}', { name: member.name }) : t('Change their access')) : t('Give someone access')}</h2>
         <button type="button" className="btn link" onClick={onDone}>
-          Cancel
+          {t('Cancel')}
         </button>
       </div>
 
       {!member && (
-        <div className="seg acc-source" role="group" aria-label="Who">
+        <div className="seg acc-source" role="group" aria-label={t('Who')}>
           <button type="button" className={source === 'hollihop' ? 'on' : undefined} aria-pressed={source === 'hollihop'} onClick={() => setSource('hollihop')}>
-            In HolliHop
+            {t('In HolliHop')}
           </button>
           <button type="button" className={source === 'account' ? 'on' : undefined} aria-pressed={source === 'account'} onClick={() => setSource('account')}>
-            New SATMAKON account
+            {t('New SATMAKON account')}
           </button>
         </div>
       )}
@@ -331,11 +344,11 @@ function AccessForm({
       {isNew && (
         <div className="acc-new">
           <div className="field">
-            <label htmlFor="acc-name">Name</label>
+            <label htmlFor="acc-name">{t('Name')}</label>
             <input
               id="acc-name"
               className="input"
-              placeholder="First name and surname"
+              placeholder={t('First name and surname')}
               maxLength={100}
               value={name}
               onChange={(e) => {
@@ -345,10 +358,11 @@ function AccessForm({
             />
           </div>
           <div className="field">
-            <label htmlFor="acc-username">Username</label>
+            <label htmlFor="acc-username">{t('Username')}</label>
             <input
               id="acc-username"
               className="input"
+              // i18n-ignore: an example of a username
               placeholder="madina.k"
               autoCapitalize="none"
               spellCheck={false}
@@ -359,22 +373,22 @@ function AccessForm({
                 setTyped(true);
               }}
             />
-            <span className="small faint">Latin letters, digits, “_” or “.”, starting with a letter. They sign in with it.</span>
+            <span className="small faint">{t('Latin letters, digits, “_” or “.”, starting with a letter. They sign in with it.')}</span>
           </div>
           <p className="small muted acc-new-note">
-            After saving you get a link to send them. It works once, for 48 hours: they choose their own password there.
+            {t('After saving you get a link to send them. It works once, for 48 hours: they choose their own password there.')}
           </p>
         </div>
       )}
 
       <div className="field">
-        <label id="role-label">Role</label>
+        <label id="role-label">{t('Role')}</label>
         <div className="acc-roles" role="radiogroup" aria-labelledby="role-label">
           {grantable.map((r) => (
             <label key={r} className={`acc-role ${role === r ? 'on' : ''}`}>
               <input type="radio" name="role" checked={role === r} onChange={() => setRole(r)} />
-              <b>{ROLE_NAME[r]}</b>
-              <span>{ROLE_ABOUT[r]}</span>
+              <b>{t(ROLE_NAME[r])}</b>
+              <span>{t(ROLE_ABOUT[r])}</span>
             </label>
           ))}
         </div>
@@ -382,7 +396,7 @@ function AccessForm({
 
       {needsBranches && (
         <div className="field">
-          <label>Branches</label>
+          <label>{t('Branches')}</label>
           <div className="checks">
             {offices.map((o) => (
               <label key={o.id} className="check">
@@ -390,7 +404,7 @@ function AccessForm({
               </label>
             ))}
           </div>
-          <span className="small faint">An admin sees only these branches. Every other role sees all of them.</span>
+          <span className="small faint">{t('An admin sees only these branches. Every other role sees all of them.')}</span>
         </div>
       )}
 
@@ -402,10 +416,10 @@ function AccessForm({
 
       <div className="toolbar">
         <button className="btn" type="submit" disabled={!valid || busy}>
-          {busy ? 'Saving…' : isNew ? 'Make the account' : 'Save'}
+          {busy ? t('Saving…') : isNew ? t('Make the account') : t('Save')}
         </button>
-        {who && role === null && <span className="small faint">Choose a role.</span>}
-        {needsBranches && officeIds.length === 0 && <span className="small faint">Choose at least one branch.</span>}
+        {who && role === null && <span className="small faint">{t('Choose a role.')}</span>}
+        {needsBranches && officeIds.length === 0 && <span className="small faint">{t('Choose at least one branch.')}</span>}
       </div>
     </form>
   );
@@ -419,17 +433,17 @@ function PersonPicker({ picked, onPick }: { picked: Member | null; onPick: (m: M
 
   return (
     <div className="field">
-      <label htmlFor="person">Person</label>
-      <input id="person" className="input" placeholder="A teacher or HolliHop staff, by name" value={q} onChange={(e) => setQ(e.target.value)} autoComplete="off" />
+      <label htmlFor="person">{t('Person')}</label>
+      <input id="person" className="input" placeholder={t('A teacher or HolliHop staff, by name')} value={q} onChange={(e) => setQ(e.target.value)} autoComplete="off" />
       {term.length >= 2 &&
         (staff.isPending ? (
-          <span className="small muted">Searching…</span>
+          <span className="small muted">{t('Searching…')}</span>
         ) : staff.isError ? (
           <span className="field-error">{describe(staff.error)}</span>
         ) : staff.data.staff.length === 0 ? (
-          <span className="small muted">No one found.</span>
+          <span className="small muted">{t('No one found.')}</span>
         ) : (
-          <div className="results" role="listbox" aria-label="People">
+          <div className="results" role="listbox" aria-label={t('People')}>
             {staff.data.staff.map((s) => {
               const m: Member = { type: s.member_type === 'Teacher' ? 'teacher' : 'employee', id: s.id, name: s.name };
               const selected = picked?.type === m.type && picked.id === m.id;
@@ -446,7 +460,7 @@ function PersonPicker({ picked, onPick }: { picked: Member | null; onPick: (m: M
                     {s.name}
                     <div className="small faint">{[s.position, andList(s.offices)].filter(Boolean).join(', ')}</div>
                   </span>
-                  {s.fired ? <span className="chip plain">Fired</span> : selected && <span className="chip accent">Chosen</span>}
+                  {s.fired ? <span className="chip plain">{t('Fired')}</span> : selected && <span className="chip accent">{t('Chosen')}</span>}
                 </button>
               );
             })}
@@ -457,38 +471,48 @@ function PersonPicker({ picked, onPick }: { picked: Member | null; onPick: (m: M
 }
 
 function changeText(c: AccessChange): string {
-  const branches = (os: { name: string }[]) => (os.length > 0 ? ` (${andList(os.map((o) => o.name))})` : '');
-  if (!c.role_before && c.role_after) return `Given ${ROLE_NAME[c.role_after]}${branches(c.offices_after)}`;
-  if (c.role_before && !c.role_after) return `Access taken away (was ${ROLE_NAME[c.role_before]}${branches(c.offices_before)})`;
-  if (c.role_before && c.role_after && c.role_before !== c.role_after) {
-    return `${ROLE_NAME[c.role_before]} to ${ROLE_NAME[c.role_after]}${branches(c.offices_after)}`;
+  const names = (os: { name: string }[]) => andList(os.map((o) => o.name));
+  if (!c.role_before && c.role_after) {
+    const role = t(ROLE_NAME[c.role_after]);
+    return c.offices_after.length > 0 ? t('Given {role} ({branches})', { role, branches: names(c.offices_after) }) : t('Given {role}', { role });
   }
-  return `Branches changed to ${andList(c.offices_after.map((o) => o.name))}`;
+  if (c.role_before && !c.role_after) {
+    const role = t(ROLE_NAME[c.role_before]);
+    return c.offices_before.length > 0
+      ? t('Access taken away (was {role}, {branches})', { role, branches: names(c.offices_before) })
+      : t('Access taken away (was {role})', { role });
+  }
+  if (c.role_before && c.role_after && c.role_before !== c.role_after) {
+    const from = t(ROLE_NAME[c.role_before]);
+    const to = t(ROLE_NAME[c.role_after]);
+    return c.offices_after.length > 0 ? t('{from} to {to} ({branches})', { from, to, branches: names(c.offices_after) }) : t('{from} to {to}|role', { from, to });
+  }
+  return t('Branches changed to {branches}', { branches: names(c.offices_after) });
 }
 
 function History() {
   const history = useAccessHistory(true);
   if (history.isPending) return <Loading />;
   if (history.isError) return <ErrorNotice error={history.error} />;
-  if (history.data.changes.length === 0) return <Empty>No changes yet.</Empty>;
+  if (history.data.changes.length === 0) return <Empty>{t('No changes yet.')}</Empty>;
   return (
     <div className="table-wrap">
       <table>
         <thead>
           <tr>
-            <th>When</th>
-            <th>Who</th>
-            <th>What changed</th>
-            <th>By</th>
+            <th>{t('When')}</th>
+            <th>{t('Who')}</th>
+            <th>{t('What changed')}</th>
+            <th>{t('By')}</th>
           </tr>
         </thead>
         <tbody>
           {history.data.changes.map((c, i) => (
             <tr key={i}>
               <td className="small muted nowrap">{dateTime(c.at)}</td>
-              <td>{c.name || (c.member_type === 'Account' ? 'A SATMAKON account' : `HolliHop ${c.member_type.toLowerCase()} ${c.member_id}`)}</td>
+              <td>{c.name || (c.member_type === 'Account' ? t('A SATMAKON account') : holliHopId(c.member_type, c.member_id))}</td>
               <td>{changeText(c)}</td>
-              <td className="small">{c.by || <span className="faint">On the server</span>}</td>
+              <td className="small">{c.by || <span className="faint">{t('On the server')}</span>}</td>
             </tr>
           ))}
         </tbody>
@@ -504,9 +528,9 @@ function SetupState({ a }: { a: Access }) {
   const live = !!until && new Date(until).getTime() > now;
   return (
     <div className="acc-setup">
-      <span className={`chip ${live ? 'plain' : 'warning'}`}>{live ? 'Waiting for a password' : 'Link expired'}</span>
-      {live && until && <span className="small faint">link works until {dateTime(until)}</span>}
-      {!live && <span className="small faint">make a new link</span>}
+      <span className={`chip ${live ? 'plain' : 'warning'}`}>{live ? t('Waiting for a password') : t('Link expired')}</span>
+      {live && until && <span className="small faint">{t('link works until {when}', { when: dateTime(until) })}</span>}
+      {!live && <span className="small faint">{t('make a new link')}</span>}
     </div>
   );
 }
@@ -526,20 +550,22 @@ function LinkCard({ link, onDone }: { link: SetupLink; onDone: () => void }) {
   return (
     <div className="panel acc-link" role="status">
       <div className="card-head" style={{ margin: 0 }}>
-        <h2>Send this link to {link.name}</h2>
+        <h2>{t('Send this link to {name}', { name: link.name })}</h2>
         <button type="button" className="btn link" onClick={onDone}>
-          Done
+          {t('Done')}
         </button>
       </div>
       <p className="muted" style={{ margin: 0 }}>
-        It works once, until {dateTime(link.expires_at)}. Whoever opens it sets the password, so send it to {link.name} alone, in a private
-        message. Then they sign in with “SATMAKON account”, username <b>{link.username}</b>. This page won’t show the link again.
+        {tx(
+          'It works once, until {when}. Whoever opens it sets the password, so send it to {name} alone, in a private message. Then they sign in with “SATMAKON account”, username {username}. This page won’t show the link again.',
+          { when: dateTime(link.expires_at), name: link.name, username: <b>{link.username}</b> },
+        )}
       </p>
       <div className="acc-link-row">
-        <input className="input" readOnly value={url} onFocus={(e) => e.currentTarget.select()} aria-label="Setup link" />
+        <input className="input" readOnly value={url} onFocus={(e) => e.currentTarget.select()} aria-label={t('Setup link')} />
         <button type="button" className="btn secondary" onClick={() => void copy()}>
           <Copy size={16} aria-hidden />
-          {copied ? 'Copied' : 'Copy'}
+          {copied ? t('Copied') : t('Copy')}
         </button>
       </div>
     </div>

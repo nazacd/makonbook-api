@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 
 import type { Profile, Right, Role } from '../api/hooks';
+import { andList, msg, t } from '../i18n';
 
 // The panel's layout (spec 13.1). The API decides what each role may see and
 // do (`rights` in the profile) and refuses the rest; this file only lays the
@@ -48,90 +49,90 @@ export type Area = { id: AreaId; label: string; icon: LucideIcon; tabs: Tab[] };
 export const AREAS: Area[] = [
   {
     id: 'school',
-    label: 'School overview',
+    label: msg('School overview'),
     icon: School,
     tabs: [
-      { to: '/school', label: 'Overview', right: 'school' },
-      { to: '/school/branches', label: 'Branches', right: 'school' },
+      { to: '/school', label: msg('Overview'), right: 'school' },
+      { to: '/school/branches', label: msg('Branches'), right: 'school' },
     ],
   },
   {
     id: 'results',
-    label: 'SAT results',
+    label: msg('SAT results'),
     icon: BarChart3,
     tabs: [
-      { to: '/results', label: 'Statistics', right: 'results' },
-      { to: '/results/bonuses', label: 'Bonuses', right: 'results' },
-      { to: '/results/certificates', label: 'Certificates', right: 'results' },
-      { to: '/results/settings', label: 'Settings', right: 'results_settings' },
+      { to: '/results', label: msg('Statistics'), right: 'results' },
+      { to: '/results/bonuses', label: msg('Bonuses'), right: 'results' },
+      { to: '/results/certificates', label: msg('Certificates'), right: 'results' },
+      { to: '/results/settings', label: msg('Settings'), right: 'results_settings' },
     ],
   },
-  { id: 'activity', label: 'Who uses it', icon: Activity, tabs: [{ to: '/activity', label: 'Who uses it', right: 'activity' }] },
+  { id: 'activity', label: msg('Who uses it'), icon: Activity, tabs: [{ to: '/activity', label: msg('Who uses it'), right: 'activity' }] },
   {
     id: 'attendance',
-    label: 'Attendance',
+    label: msg('Attendance'),
     icon: CalendarCheck,
     tabs: [
-      { to: '/lessons', label: 'Lessons', right: 'attendance', also: ['/sessions'] },
-      { to: '/corrections', label: 'Teacher corrections', right: 'attendance' },
+      { to: '/lessons', label: msg('Lessons'), right: 'attendance', also: ['/sessions'] },
+      { to: '/corrections', label: msg('Teacher corrections'), right: 'attendance' },
     ],
   },
   {
     id: 'hollihop',
-    label: 'HolliHop',
+    label: msg('HolliHop'),
     icon: RefreshCw,
     tabs: [
-      { to: '/writes', label: 'Writes', right: 'hollihop' },
-      { to: '/issues', label: 'Issues', right: 'hollihop', also: ['/data-quality'] },
+      { to: '/writes', label: msg('Writes'), right: 'hollihop' },
+      { to: '/issues', label: msg('Issues'), right: 'hollihop', also: ['/data-quality'] },
     ],
   },
   {
     id: 'rating',
-    label: 'Rating',
+    label: msg('Rating'),
     icon: ReceiptText,
     tabs: [
-      { to: '/rating/missed', label: 'Missed ratings', right: 'rating', also: ['/rating'] },
-      { to: '/rating/calendars', label: 'Lesson calendars', right: 'rating' },
-      { to: '/rating/settings', label: 'Rules', right: 'rating' },
+      { to: '/rating/missed', label: msg('Missed ratings'), right: 'rating', also: ['/rating'] },
+      { to: '/rating/calendars', label: msg('Lesson calendars'), right: 'rating' },
+      { to: '/rating/settings', label: msg('Rules'), right: 'rating' },
     ],
   },
   {
     id: 'exams',
-    label: 'Exams',
+    label: msg('Exams'),
     icon: ClipboardCheck,
     tabs: [
-      { to: '/exams/to-do', label: 'To do', right: 'exams' },
-      { to: '/exams', label: 'Exams', right: 'exams' },
-      { to: '/exams/rechecks', label: 'Re-checks', right: 'exams' },
-      { to: '/exams/tests', label: 'Tests', right: 'exams' },
-      { to: '/grades', label: 'Grades', right: 'exams' },
-      { to: '/term-grades', label: 'Entered by hand', right: 'exams' },
+      { to: '/exams/to-do', label: msg('To do'), right: 'exams' },
+      { to: '/exams', label: msg('Exams'), right: 'exams' },
+      { to: '/exams/rechecks', label: msg('Re-checks'), right: 'exams' },
+      { to: '/exams/tests', label: msg('Tests'), right: 'exams' },
+      { to: '/grades', label: msg('Grades'), right: 'exams' },
+      { to: '/term-grades', label: msg('Entered by hand'), right: 'exams' },
     ],
   },
   {
     id: 'support',
-    label: 'Support',
+    label: msg('Support'),
     icon: LifeBuoy,
     tabs: [
-      { to: '/support/teachers', label: 'Teachers', right: 'support', also: ['/support'] },
-      { to: '/support/lessons', label: 'Lessons', right: 'support_lessons' },
-      { to: '/support/topics', label: 'Topics', right: 'support_topics' },
+      { to: '/support/teachers', label: msg('Teachers'), right: 'support', also: ['/support'] },
+      { to: '/support/lessons', label: msg('Lessons'), right: 'support_lessons' },
+      { to: '/support/topics', label: msg('Topics'), right: 'support_topics' },
     ],
   },
-  { id: 'parents', label: 'Parents', icon: Users, tabs: [{ to: '/parents', label: 'Parents', right: 'parents' }] },
+  { id: 'parents', label: msg('Parents'), icon: Users, tabs: [{ to: '/parents', label: msg('Parents'), right: 'parents' }] },
   {
     id: 'practice',
-    label: 'Practice tests',
+    label: msg('Practice tests'),
     icon: BookOpenCheck,
     tabs: [
-      { to: '/practice', label: 'Tests', right: 'practice' },
-      { to: '/practice/queue', label: 'Questions to fix', right: 'practice' },
+      { to: '/practice', label: msg('Tests'), right: 'practice' },
+      { to: '/practice/queue', label: msg('Questions to fix'), right: 'practice' },
     ],
   },
-  { id: 'competitions', label: 'Competitions', icon: Trophy, tabs: [{ to: '/competitions', label: 'Competitions', right: 'practice' }] },
-  { id: 'reports', label: 'Issue reports', icon: Flag, tabs: [{ to: '/reports', label: 'Issue reports', right: 'reports' }] },
-  { id: 'arena', label: 'Arena moderation', icon: ShieldAlert, tabs: [{ to: '/arena', label: 'Arena moderation', right: 'arena' }] },
-  { id: 'access', label: 'Admins', icon: ShieldCheck, tabs: [{ to: '/access', label: 'Admins', right: 'access' }] },
+  { id: 'competitions', label: msg('Competitions'), icon: Trophy, tabs: [{ to: '/competitions', label: msg('Competitions'), right: 'practice' }] },
+  { id: 'reports', label: msg('Issue reports'), icon: Flag, tabs: [{ to: '/reports', label: msg('Issue reports'), right: 'reports' }] },
+  { id: 'arena', label: msg('Arena moderation'), icon: ShieldAlert, tabs: [{ to: '/arena', label: msg('Arena moderation'), right: 'arena' }] },
+  { id: 'access', label: msg('Admins'), icon: ShieldCheck, tabs: [{ to: '/access', label: msg('Admins'), right: 'access' }] },
 ];
 
 const ALL = AREAS.map((a) => a.id);
@@ -139,39 +140,39 @@ const ALL = AREAS.map((a) => a.id);
 /** What a role's panel is called, and its areas: first the sidebar's, then under More. */
 export const LAYOUT: Record<Role, { title: string; main: AreaId[]; more: AreaId[] }> = {
   ceo: {
-    title: 'CEO panel',
+    title: msg('CEO panel'),
     main: ['school', 'results', 'activity', 'access'],
     more: ['attendance', 'hollihop', 'rating', 'exams', 'support', 'parents', 'practice', 'competitions', 'reports', 'arena'],
   },
-  it: { title: 'IT panel', main: ALL, more: [] },
+  it: { title: msg('IT panel'), main: ALL, more: [] },
   manager: {
-    title: 'Manager panel',
+    title: msg('Manager panel'),
     main: ['school', 'results', 'activity', 'attendance', 'hollihop', 'rating', 'support', 'access'],
     more: ['parents', 'practice', 'competitions', 'reports'],
   },
-  admin: { title: 'Admin panel', main: ['attendance', 'hollihop', 'support', 'parents'], more: [] },
-  methodist: { title: 'Methodist panel', main: ['practice', 'competitions', 'reports', 'support'], more: [] },
-  examiner: { title: 'Exams', main: ['exams'], more: [] },
+  admin: { title: msg('Admin panel'), main: ['attendance', 'hollihop', 'support', 'parents'], more: [] },
+  methodist: { title: msg('Methodist panel'), main: ['practice', 'competitions', 'reports', 'support'], more: [] },
+  examiner: { title: msg('Exams'), main: ['exams'], more: [] },
 };
 
 /** The roles as people read them. */
 export const ROLE_NAME: Record<Role, string> = {
-  ceo: 'CEO',
-  it: 'IT moderator',
-  manager: 'Manager',
-  admin: 'Admin',
-  methodist: 'Methodist',
-  examiner: 'Examiner',
+  ceo: msg('CEO'),
+  it: msg('IT moderator'),
+  manager: msg('Manager'),
+  admin: msg('Admin'),
+  methodist: msg('Methodist'),
+  examiner: msg('Examiner'),
 };
 
 /** What each role is for, as the Admins page explains it. */
 export const ROLE_ABOUT: Record<Role, string> = {
-  ceo: 'Everything. Opens on the school overview; the rest waits under More.',
-  it: 'Everything, all of it open in the sidebar, and the Arena’s moderation.',
-  manager: 'Runs the school: the figures, attendance, HolliHop, the rating, support and the admins. No exams, no Arena.',
-  admin: 'Attendance, HolliHop, support and parents of their branches only.',
-  methodist: 'Practice tests, competitions, issue reports, support teachers and topics.',
-  examiner: 'Monthly, mid-term and final exams: sets them, types and checks the papers, publishes, answers re-checks, keeps the grade rules. Nothing else.',
+  ceo: msg('Everything. Opens on the school overview; the rest waits under More.'),
+  it: msg('Everything, all of it open in the sidebar, and the Arena’s moderation.'),
+  manager: msg('Runs the school: the figures, attendance, HolliHop, the rating, support and the admins. No exams, no Arena.'),
+  admin: msg('Attendance, HolliHop, support and parents of their branches only.'),
+  methodist: msg('Practice tests, competitions, issue reports, support teachers and topics.'),
+  examiner: msg('Monthly, mid-term and final exams: sets them, types and checks the papers, publishes, answers re-checks, keeps the grade rules. Nothing else.'),
 };
 
 export function can(me: Profile, right: Right): boolean {
@@ -217,12 +218,7 @@ export function homeOf(me: Profile): string {
   return (first && tabsFor(me, first)[0]?.to) || '/';
 }
 
-/** "NOVZA, MINOR and CHILONZOR" */
-export function andList(names: string[]): string {
-  return names.length <= 1 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
-}
-
 /** Who they are in the panel: "Admin, NOVZA and MINOR", "CEO, all branches". */
 export function scopeLine(me: Profile): string {
-  return `${ROLE_NAME[me.role]}, ${me.all_branches ? 'all branches' : andList(me.offices.map((o) => o.name))}`;
+  return `${t(ROLE_NAME[me.role])}, ${me.all_branches ? t('all branches') : andList(me.offices.map((o) => o.name))}`;
 }

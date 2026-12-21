@@ -4,6 +4,7 @@ import { Link } from 'react-router';
 
 import { useExams, type Exam, type ExamSession } from '../api/hooks';
 import { Empty, ErrorNotice, Loading, PageIcon } from '../components/ui';
+import { msg, t, tn } from '../i18n';
 import { dateTime, schoolToday } from '../lib/dates';
 import { useNow } from '../lib/now';
 import { KIND, SittingChip, stageOf, SUBJECT, years, type Stage } from './common';
@@ -13,18 +14,18 @@ import { Progress } from './ToDo';
 // paper, typed and checked here by the examiners, published into the term
 // grades. A card per exam; each of its sittings with where it stands.
 
-const STEPS = ['Set', 'Sat', 'Checked', 'Published'] as const;
+const STEPS = [msg('Set'), msg('Sat'), msg('Checked'), msg('Published')] as const;
 const STEP_OF: Record<Stage, number> = { coming: 0, sitting: 1, typing: 2, ready: 3, published: 4 };
 
 /** The sitting's way from set to published: the steps done, the one it is at. */
 export function Track({ stage }: { stage: Stage }) {
   const at = STEP_OF[stage];
   return (
-    <ol className="track" aria-label="Where it stands">
+    <ol className="track" aria-label={t('Where it stands')}>
       {STEPS.map((label, i) => (
         <li key={label} className={i < at ? 'done' : i === at ? 'now' : ''} aria-current={i === at ? 'step' : undefined}>
           <span className="track-dot" aria-hidden />
-          <span className="track-label">{label}</span>
+          <span className="track-label">{t(label)}</span>
         </li>
       ))}
     </ol>
@@ -45,19 +46,19 @@ export function ExamsPage() {
         <div>
           <h1>
             <PageIcon icon={ClipboardCheck} />
-            Exams
+            {t('Exams')}
           </h1>
-          <p className="muted">Monthly, mid-term and final exams on paper. You type the papers in once a sitting is over; publishing gives the students their results, which count in their course grades.</p>
+          <p className="muted">{t('Monthly, mid-term and final exams on paper. You type the papers in once a sitting is over; publishing gives the students their results, which count in their course grades.')}</p>
         </div>
         <Link className="btn" to="/exams/new">
-          New exam
+          {t('New exam')}
         </Link>
       </div>
       {rows.length > 0 && known.length > 1 && (
-        <div className="seg" role="tablist" aria-label="Academic year" style={{ justifySelf: 'start' }}>
+        <div className="seg" role="tablist" aria-label={t('Academic year')} style={{ justifySelf: 'start' }}>
           {['', ...known].map((y) => (
             <button key={y || 'all'} type="button" role="tab" aria-selected={year === y} className={year === y ? 'on' : ''} onClick={() => setYear(y)}>
-              {y || 'All years'}
+              {y || t('All years')}
             </button>
           ))}
         </div>
@@ -68,7 +69,7 @@ export function ExamsPage() {
         <ErrorNotice error={list.error} />
       ) : shown.length === 0 ? (
         <div className="table-wrap">
-          <Empty>{rows.length === 0 ? 'No exams yet. Set the first one: choose its groups, then add a sitting for each subject.' : 'No exams that year.'}</Empty>
+          <Empty>{rows.length === 0 ? t('No exams yet. Set the first one: choose its groups, then add a sitting for each subject.') : t('No exams that year.')}</Empty>
         </div>
       ) : (
         <div className="exam-cards">
@@ -92,25 +93,25 @@ function ExamCard({ e, now }: { e: Exam; now: number }) {
             {e.title}
           </Link>
           <div className="small muted">
-            {KIND[e.kind]}, {e.academic_year}. {e.groups.length} {e.groups.length === 1 ? 'group' : 'groups'}.
+            {t(KIND[e.kind])}, {e.academic_year}. {tn(e.groups.length, '{n} group', '{n} groups')}.
           </div>
         </div>
         <div className="toolbar">
-          {appeals > 0 && <span className="chip warning">{appeals === 1 ? '1 re-check' : `${appeals} re-checks`}</span>}
+          {appeals > 0 && <span className="chip warning">{tn(appeals, '{n} re-check', '{n} re-checks')}</span>}
           <Link className="btn secondary small" to={`/exams/${e.id}`}>
-            Open
+            {t('Open|action')}
           </Link>
         </div>
       </div>
       {subjects.length === 0 ? (
-        <p className="small muted" style={{ margin: 0 }}>No groups yet.</p>
+        <p className="small muted" style={{ margin: 0 }}>{t('No groups yet.')}</p>
       ) : (
         subjects.map((sub) => {
           const sittings = e.sessions.filter((s) => s.subject === sub);
           return (
             <div key={sub} className="exam-subject">
               <div className="exam-subject-head">
-                <b>{SUBJECT[sub]}</b>
+                <b>{t(SUBJECT[sub])}</b>
                 <span className="small muted">
                   {e.groups
                     .filter((g) => g.subject === sub)
@@ -120,10 +121,10 @@ function ExamCard({ e, now }: { e: Exam; now: number }) {
               </div>
               {sittings.length === 0 ? (
                 <div className="exam-sitting none">
-                  <span className="small muted">No sitting yet.</span>
+                  <span className="small muted">{t('No sitting yet.')}</span>
                   {e.editable && (
                     <Link className="btn secondary small" to={`/exams/${e.id}?add=${sub}`}>
-                      Add the {SUBJECT[sub]} sitting
+                      {t('Add the {subject} sitting', { subject: t(SUBJECT[sub]) })}
                     </Link>
                   )}
                 </div>
@@ -143,7 +144,7 @@ function SittingRow({ s, now }: { s: ExamSession; now: number }) {
   return (
     <Link to={`/exams/sessions/${s.id}`} className="exam-sitting">
       <span className="exam-sitting-name">
-        <b>{s.retake ? 'Retake' : 'Main sitting'}</b>
+        <b>{s.retake ? t('Retake') : t('Main sitting')}</b>
         <span className="small muted">
           {dateTime(s.starts_at)}
           {s.room ? `, ${s.room}` : ''}

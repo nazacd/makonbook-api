@@ -3,66 +3,64 @@ import { useSearchParams } from 'react-router';
 import { readingHolliHop, type Place, type PlaceOptions, type SatPeriod, type SatResult, type SatStatus, type SatSubject } from '../api/hooks';
 import { PlaceFilter, readPlace, writePlace } from '../components/PlaceFilter';
 import { Loading } from '../components/ui';
-import { isDate, schoolToday } from '../lib/dates';
+import { msg, num, t } from '../i18n';
+import { cap, isDate, mediumDate, monthYear, schoolToday } from '../lib/dates';
 
 // Words and small pieces the SAT results' pages share (spec 37).
 
 /** Loading; while HolliHop is still being read, why it takes a while. */
 export function Waiting({ reason }: { reason: unknown }) {
   if (!readingHolliHop(reason)) return <Loading />;
-  return <Loading label="Reading HolliHop’s students, groups and teachers. After the API restarts this takes a minute or two; the page fills in by itself." />;
+  return <Loading label={t('Reading HolliHop’s students, groups and teachers. After the API restarts this takes a minute or two; the page fills in by itself.')} />;
 }
 
-export const SUBJECT: Record<SatSubject, string> = { math: 'Math', english: 'Reading and Writing' };
-export const SUBJECT_SHORT: Record<SatSubject, string> = { math: 'Math', english: 'R&W' };
+// Marked with msg(): shown with t(SUBJECT[s]). R&W reads the same in every language.
+export const SUBJECT: Record<SatSubject, string> = { math: msg('Math'), english: msg('Reading and Writing') };
+export const SUBJECT_SHORT: Record<SatSubject, string> = { math: msg('Math'), english: 'R&W' };
 
 export const STATUS: Record<SatStatus, { label: string; tone: string; help: string }> = {
-  counted: { label: 'Counted', tone: 'success', help: 'In the statistics, for the teachers it names.' },
-  review: { label: 'To check', tone: 'warning', help: 'Waiting for a person: the student, the teacher or the file is unsure.' },
-  not_ours: { label: 'Not ours', tone: '', help: 'Not counted: a person said the student isn’t ours.' },
-  rejected: { label: 'Set aside', tone: 'danger', help: 'Not counted: not College Board’s report, or edited.' },
+  counted: { label: msg('Counted'), tone: 'success', help: msg('In the statistics, for the teachers it names.') },
+  review: { label: msg('To check'), tone: 'warning', help: msg('Waiting for a person: the student, the teacher or the file is unsure.') },
+  not_ours: { label: msg('Not ours'), tone: '', help: msg('Not counted: a person said the student isn’t ours.') },
+  rejected: { label: msg('Set aside'), tone: 'danger', help: msg('Not counted: not College Board’s report, or edited.') },
 };
 
 export const STATUS_ORDER: SatStatus[] = ['review', 'counted', 'not_ours', 'rejected'];
 
 export const MATCH: Record<SatResult['match'], string> = {
-  matched: 'Matched by name',
-  unclear: 'More than one student fits',
-  later: 'Joined after the test',
-  unknown: 'No such student in HolliHop',
-  person: 'Chosen by a person',
-  sender: 'Credited from the sender’s results',
-  online: 'Online: not in a HolliHop group before the test',
+  matched: msg('Matched by name'),
+  unclear: msg('More than one student fits'),
+  later: msg('Joined after the test'),
+  unknown: msg('No such student in HolliHop'),
+  person: msg('Chosen by a person'),
+  sender: msg('Credited from the sender’s results'),
+  online: msg('Online: not in a HolliHop group before the test'),
 };
 
 export const VALIDITY: Record<SatResult['validity'], { label: string; tone: string }> = {
-  original: { label: 'College Board’s PDF', tone: 'success' },
-  resaved: { label: 'Saved again', tone: 'warning' },
-  inconsistent: { label: 'Figures don’t agree', tone: 'danger' },
-  picture: { label: 'Picture', tone: '' },
+  original: { label: msg('College Board’s PDF'), tone: 'success' },
+  resaved: { label: msg('Saved again'), tone: 'warning' },
+  inconsistent: { label: msg('Figures don’t agree'), tone: 'danger' },
+  picture: { label: msg('Picture'), tone: '' },
 };
 
 export function StatusChip({ status }: { status: SatStatus }) {
   const s = STATUS[status];
   return (
-    <span className={`chip ${s.tone}`} title={s.help}>
-      {s.label}
+    <span className={`chip ${s.tone}`} title={t(s.help)}>
+      {t(s.label)}
     </span>
   );
 }
 
-const monthFmt = new Intl.DateTimeFormat('en-GB', { timeZone: 'UTC', month: 'short' });
-const monthYearFmt = new Intl.DateTimeFormat('en-GB', { timeZone: 'UTC', month: 'long', year: 'numeric' });
+/** "October 2025": a sitting, as people name it, standing on its own (a cell, a heading). */
+export const sittingName = (date: string) => cap(monthYear(date));
 
-/** "Oct" for a sitting's date. */
-export const month = (date: string) => monthFmt.format(new Date(`${date}T00:00:00Z`));
-/** "October 2025": a sitting, as people name it. */
-export const sittingName = (date: string) => monthYearFmt.format(new Date(`${date}T00:00:00Z`));
+/** English only: the pages count with tn(). Kept for the school's pages until they do too. */
+export const plural = (n: number, one: string, many = `${one}s`) => `${num(n)} ${n === 1 ? one : many}`;
 
-export const plural = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString('en-GB')} ${n === 1 ? one : many}`;
-
-/** An amount in so'm, a space every three digits: "10 000 000 so'm". */
-export const som = (n: number) => `${Math.round(n).toString().replace(/\B(?=(\d{3})+(?!\d))/g, '\u00a0')}\u00a0so\u2019m`;
+/** An amount in so'm, a space every three digits: "10 000 000 so'm", "10 000 000 сум". */
+export const som = (n: number) => `${Math.round(n).toString().replace(/\B(?=(\d{3})+(?!\d))/g, '\u00a0')}\u00a0${t('so’m')}`;
 
 // ---- The period and the place, kept in the address ----
 
@@ -80,7 +78,7 @@ export function presets(years: number[] = [], today = schoolToday()): Preset[] {
   const list = [...new Set([y, y - 1, ...years])].filter((v) => v <= y).sort((a, b) => b - a);
   return [
     ...list.map((v) => ({ key: String(v), label: String(v), from: `${v}-01-01`, to: v === y ? today : `${v}-12-31` })),
-    { key: 'all', label: 'All time', from: '', to: '' },
+    { key: 'all', label: msg('All time'), from: '', to: '' },
   ];
 }
 
@@ -120,42 +118,66 @@ export function usePeriod(): [SatPeriod, (next: Partial<SatPeriod>) => void, str
   return [period, set, params.toString()];
 }
 
-const dayFmt = new Intl.DateTimeFormat('en-GB', { timeZone: 'UTC', day: 'numeric', month: 'short', year: 'numeric' });
-const dayMonthFmt = new Intl.DateTimeFormat('en-GB', { timeZone: 'UTC', day: 'numeric', month: 'long' });
-export const day = (d: string) => dayFmt.format(new Date(`${d}T00:00:00Z`));
-/** "9 December". */
-export const dayMonth = (d: string) => dayMonthFmt.format(new Date(`${d}T00:00:00Z`));
-
-/** The period to end a sentence: "yet", "in 2025", "in 2026 so far", "between 1 Aug 2025 and 31 Jan 2026". */
-export function periodPhrase(p: SatPeriod): string {
-  if (!p.from && !p.to) return 'yet';
+/**
+ * The period to end a sentence: "in 2025", "in 2026 so far", "between 1 Aug
+ * 2025 and 31 Jan 2026", "since…", "before…"; null for all time, which each
+ * sentence words itself ("No results yet").
+ */
+export function periodPhrase(p: SatPeriod): string | null {
+  if (!p.from && !p.to) return null;
   const y = p.from.slice(0, 4);
-  if (p.from === `${y}-01-01` && p.to === `${y}-12-31`) return `in ${y}`;
-  if (p.from === thisYear().from && p.to === thisYear().to) return `in ${y} so far`;
-  if (p.from && p.to) return `between ${day(p.from)} and ${day(p.to)}`;
-  if (p.from) return `since ${day(p.from)}`;
-  return `before ${day(p.to)}`;
+  if (p.from === `${y}-01-01` && p.to === `${y}-12-31`) return t('in {year}', { year: y });
+  if (p.from === thisYear().from && p.to === thisYear().to) return t('in {year} so far', { year: y });
+  if (p.from && p.to) return t('between {from} and {to}', { from: mediumDate(p.from), to: mediumDate(p.to) });
+  if (p.from) return t('since {from}', { from: mediumDate(p.from) });
+  return t('before {to}', { to: mediumDate(p.to) });
 }
 
 /** The period as a heading: "2026", "All time", "1 Mar 2026 to 9 Dec 2026". */
 export function periodTitle(p: SatPeriod): string {
-  if (!p.from && !p.to) return 'All time';
+  if (!p.from && !p.to) return t('All time');
   const y = p.from.slice(0, 4);
   if (p.from === `${y}-01-01` && (p.to === `${y}-12-31` || p.to === thisYear().to)) return y;
-  if (p.from && p.to) return `${day(p.from)} to ${day(p.to)}`;
-  if (p.from) return `Since ${day(p.from)}`;
-  return `Before ${day(p.to)}`;
+  if (p.from && p.to) return t('{from} to {to}', { from: mediumDate(p.from), to: mediumDate(p.to) });
+  if (p.from) return t('Since {from}', { from: mediumDate(p.from) });
+  return t('Before {to}', { to: mediumDate(p.to) });
 }
 
-/**
- * What the comparison is, to end a sentence: "the same days of 2025" (1 Jan
- * to 9 Dec), "2025" (a whole year), or the dates.
- */
-export function comparePhrase(c: { from: string; to: string }): string {
+type Comparison = { from: string; to: string };
+
+/** A whole year, the same days of an earlier year (1 Jan to 9 Dec), or other dates. */
+function compareKind(c: Comparison): 'year' | 'same' | 'dates' {
   const y = c.from.slice(0, 4);
-  if (c.from === `${y}-01-01` && c.to === `${y}-12-31`) return y;
-  if (c.from.slice(0, 4) === c.to.slice(0, 4)) return `the same days of ${y}`;
-  return `${day(c.from)} to ${day(c.to)}`;
+  if (c.from === `${y}-01-01` && c.to === `${y}-12-31`) return 'year';
+  if (c.from.slice(0, 4) === c.to.slice(0, 4)) return 'same';
+  return 'dates';
+}
+
+/** What the comparison is, as a label: "2025", "Same days of 2025", "1 Jan 2025 to 9 Dec 2025". */
+export function compareLabel(c: Comparison): string {
+  const year = c.from.slice(0, 4);
+  const kind = compareKind(c);
+  if (kind === 'year') return year;
+  if (kind === 'same') return t('Same days of {year}', { year });
+  return t('{from} to {to}', { from: mediumDate(c.from), to: mediumDate(c.to) });
+}
+
+/** The comparison to end a phrase: "in 2025", "in the same days of 2025", "between 1 Jan 2025 and 9 Dec 2025". */
+export function compareIn(c: Comparison): string {
+  const year = c.from.slice(0, 4);
+  const kind = compareKind(c);
+  if (kind === 'year') return t('in {year}', { year });
+  if (kind === 'same') return t('in the same days of {year}', { year });
+  return t('between {from} and {to}', { from: mediumDate(c.from), to: mediumDate(c.to) });
+}
+
+/** "compared with 2025", "compared with the same days of 2025", "compared with 1 Jan 2025 to 9 Dec 2025". */
+export function compareWith(c: Comparison): string {
+  const year = c.from.slice(0, 4);
+  const kind = compareKind(c);
+  if (kind === 'year') return t('compared with {year}', { year });
+  if (kind === 'same') return t('compared with the same days of {year}', { year });
+  return t('compared with {from} to {to}', { from: mediumDate(c.from), to: mediumDate(c.to) });
 }
 
 /**
@@ -181,10 +203,10 @@ export function PeriodBar({
   const chosen = list.find((x) => x.from === period.from && x.to === period.to)?.key ?? 'custom';
   return (
     <div className={`toolbar sat-filters${dark ? ' on-dark' : ''}`}>
-      <div className="seg" role="group" aria-label="Period">
+      <div className="seg" role="group" aria-label={t('Period')}>
         {list.map((x) => (
           <button key={x.key} type="button" className={chosen === x.key ? 'on' : ''} aria-pressed={chosen === x.key} onClick={() => onChange({ from: x.from, to: x.to })}>
-            {x.label}
+            {x.key === 'all' ? t(x.label) : x.label}
           </button>
         ))}
         <button
@@ -192,14 +214,14 @@ export function PeriodBar({
           className={chosen === 'custom' ? 'on' : ''}
           aria-pressed={chosen === 'custom'}
           onClick={() => chosen !== 'custom' && onChange({ from: period.from || thisYear().from, to: period.to || schoolToday() })}>
-          Choose days
+          {t('Choose days')}
         </button>
       </div>
       {chosen === 'custom' && (
         <span className="sat-days">
-          <input className="input" type="date" aria-label="From" value={period.from} max={period.to || undefined} onChange={(e) => onChange({ from: e.target.value })} />
-          <span className="small">to</span>
-          <input className="input" type="date" aria-label="To" value={period.to} min={period.from || undefined} onChange={(e) => onChange({ to: e.target.value })} />
+          <input className="input" type="date" aria-label={t('From|date')} value={period.from} max={period.to || undefined} onChange={(e) => onChange({ from: e.target.value })} />
+          <span className="small">{t('to|between dates')}</span>
+          <input className="input" type="date" aria-label={t('To|date')} value={period.to} min={period.from || undefined} onChange={(e) => onChange({ to: e.target.value })} />
         </span>
       )}
       {places && <PlaceFilter place={shown ?? period.place} options={places} onChange={(place) => onChange({ place })} />}

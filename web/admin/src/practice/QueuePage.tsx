@@ -3,7 +3,8 @@ import { Link, useNavigate, useSearchParams } from 'react-router';
 
 import { useApproveAllTests, usePracticeQueue, type QueueFilter } from '../api/hooks';
 import { Empty, ErrorNotice, Loading, Notice, PageIcon } from '../components/ui';
-import { placeLabel, RiskChip, StatusChip, SUBJECT } from './common';
+import { num, t, tn } from '../i18n';
+import { placeLabel, riskName, RiskChip, StatusChip, subjectName } from './common';
 
 const RISKS = ['red', 'yellow', 'green'] as const;
 const SUBJECTS = ['english', 'math'] as const;
@@ -26,11 +27,11 @@ export function PracticeQueuePage() {
   const done = approveAll.data;
   const askApproveAll = () =>
     window.confirm(
-      'Apply the AI’s fixes and approve every question still in review, in all tests?\n\n' +
-        'Each one gets the AI’s fix without anyone reading it, and is approved in your name. ' +
-        'Questions you already edited are approved as they are. ' +
-        'The ones the AI has no fix for, or asks a person to look at, stay in review.\n\n' +
-        'A test opens for students once nothing is left in it.',
+      [
+        t('Apply the AI’s fixes and approve every question still in review, in all tests?'),
+        t('Each one gets the AI’s fix without anyone reading it, and is approved in your name. Questions you already edited are approved as they are. The ones the AI has no fix for, or asks a person to look at, stay in review.'),
+        t('A test opens for students once nothing is left in it.'),
+      ].join('\n\n'),
     ) && approveAll.mutate();
   const navigate = useNavigate();
 
@@ -51,62 +52,67 @@ export function PracticeQueuePage() {
       <div className="page-head">
         <div>
           <div className="small">
-            <Link to="/practice">Practice tests</Link>
+            <Link to="/practice">{t('Practice tests')}</Link>
           </div>
           <h1>
             <PageIcon icon={ListChecks} />
-            Questions to fix</h1>
-          <p className="muted">Red first, then yellow. A question several tests share appears once.</p>
+            {t('Questions to fix')}</h1>
+          <p className="muted">{t('Red first, then yellow. A question several tests share appears once.')}</p>
         </div>
         <div className="toolbar">
           <button className="btn" disabled={approveAll.isPending} onClick={askApproveAll}>
             <CheckCheck size={16} aria-hidden />
-            {approveAll.isPending ? 'Approving…' : 'Apply AI fixes and approve all'}
+            {approveAll.isPending ? t('Approving…') : t('Apply AI fixes and approve all')}
           </button>
-          <select className="select" value={filter.risk ?? ''} onChange={(e) => set('risk', e.target.value || undefined)} aria-label="AI risk">
-            <option value="">Any risk</option>
+          <select className="select" value={filter.risk ?? ''} onChange={(e) => set('risk', e.target.value || undefined)} aria-label={t('AI risk')}>
+            <option value="">{t('Any risk')}</option>
             {RISKS.map((r) => (
               <option key={r} value={r}>
-                {r[0]!.toUpperCase() + r.slice(1)}
+                {riskName(r)}
               </option>
             ))}
           </select>
-          <select className="select" value={filter.subject ?? ''} onChange={(e) => set('subject', e.target.value || undefined)} aria-label="Subject">
-            <option value="">Both subjects</option>
+          <select className="select" value={filter.subject ?? ''} onChange={(e) => set('subject', e.target.value || undefined)} aria-label={t('Subject')}>
+            <option value="">{t('Both subjects')}</option>
             {SUBJECTS.map((s) => (
               <option key={s} value={s}>
-                {SUBJECT[s]}
+                {subjectName(s)}
               </option>
             ))}
           </select>
-          <select className="select" value={params.get('status') ?? 'review'} onChange={(e) => set('status', e.target.value)} aria-label="Status">
-            <option value="review">In review</option>
-            <option value="approved">Approved</option>
-            <option value="all">Any status</option>
+          <select className="select" value={params.get('status') ?? 'review'} onChange={(e) => set('status', e.target.value)} aria-label={t('Status')}>
+            <option value="review">{t('In review')}</option>
+            <option value="approved">{t('Approved|filter')}</option>
+            <option value="all">{t('Any status')}</option>
           </select>
         </div>
       </div>
 
-      {approveAll.isError && <ErrorNotice error={approveAll.error} title="Couldn’t approve the questions" />}
+      {approveAll.isError && <ErrorNotice error={approveAll.error} title={t('Couldn’t approve the questions')} />}
       {done && (
         <Notice
           tone={done.left.length > 0 ? 'warning' : 'success'}
           title={
             done.approved === 0
-              ? 'Nothing could be approved'
-              : `${done.approved} ${done.approved === 1 ? 'question' : 'questions'} approved in ${done.tests} ${done.tests === 1 ? 'test' : 'tests'}${done.fixed > 0 ? `, ${done.fixed} of them with the AI’s fix applied` : ''}`
+              ? t('Nothing could be approved')
+              : done.fixed > 0
+                ? tn(done.approved, '{n} question approved {where}, {fixed} of them with the AI’s fix applied', '{n} questions approved {where}, {fixed} of them with the AI’s fix applied', {
+                    where: tn(done.tests, 'in {n} test', 'in {n} tests'),
+                    fixed: num(done.fixed),
+                  })
+                : tn(done.approved, '{n} question approved {where}', '{n} questions approved {where}', { where: tn(done.tests, 'in {n} test', 'in {n} tests') })
           }
         >
           {done.left.length === 0 ? (
-            'Every question is approved.'
+            t('Every question is approved.')
           ) : (
             <>
-              {done.left.length} still {done.left.length === 1 ? 'needs' : 'need'} a person:
+              {tn(done.left.length, '{n} question still needs a person:', '{n} questions still need a person:')}
               <ul className="left-list">
                 {done.left.map((l) => (
                   <li key={l.id}>
                     <Link to={`/practice/questions/${l.id}?test=${encodeURIComponent(l.test)}`}>
-                      {l.test} · {SUBJECT[l.subject] ?? l.subject} · Module {l.module} · #{l.position}
+                      {t('{test}, {subject}, module {module}, #{position}', { test: l.test, subject: subjectName(l.subject), module: l.module, position: l.position })}
                     </Link>{' '}
                     <span className="muted">{l.reason}</span>
                   </li>
@@ -123,7 +129,7 @@ export function PracticeQueuePage() {
         <ErrorNotice error={queue.error} />
       ) : queue.data.questions.length === 0 ? (
         <div className="table-wrap">
-          <Empty>Nothing here.</Empty>
+          <Empty>{t('Nothing here.')}</Empty>
         </div>
       ) : (
         <>
@@ -131,10 +137,10 @@ export function PracticeQueuePage() {
             <table>
               <thead>
                 <tr>
-                  <th>AI</th>
-                  <th>Question</th>
-                  <th>Where</th>
-                  <th>Status</th>
+                  <th>{t('AI')}</th>
+                  <th>{t('Question')}</th>
+                  <th>{t('Where')}</th>
+                  <th>{t('Status')}</th>
                 </tr>
               </thead>
               <tbody>
@@ -146,7 +152,7 @@ export function PracticeQueuePage() {
                         <RiskChip risk={q.ai_risk} />
                       </td>
                       <td>
-                        <div className="clamp">{q.preview || <span className="faint">(empty)</span>}</div>
+                        <div className="clamp">{q.preview || <span className="faint">{t('(empty)')}</span>}</div>
                       </td>
                       <td className="small muted">{q.places.map((p) => placeLabel(p)).join(', ')}</td>
                       <td>
@@ -160,14 +166,14 @@ export function PracticeQueuePage() {
           </div>
           <div className="toolbar" style={{ justifyContent: 'space-between' }}>
             <span className="small muted tabular">
-              {filter.offset + 1}–{filter.offset + queue.data.questions.length} of {total}
+              {t('{from}–{to} of {total}', { from: num(filter.offset + 1), to: num(filter.offset + queue.data.questions.length), total: num(total) })}
             </span>
             <span className="toolbar">
               <button className="btn secondary small" disabled={filter.offset === 0} onClick={() => set('offset', String(Math.max(0, filter.offset - 50)))}>
-                Previous
+                {t('Previous')}
               </button>
               <button className="btn secondary small" disabled={filter.offset + 50 >= total} onClick={() => set('offset', String(filter.offset + 50))}>
-                Next
+                {t('Next')}
               </button>
             </span>
           </div>

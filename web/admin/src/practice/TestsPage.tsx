@@ -3,6 +3,7 @@ import { Link, useNavigate } from "react-router";
 
 import { usePracticeTests } from "../api/hooks";
 import { Empty, ErrorNotice, Loading, Stat, PageIcon } from "../components/ui";
+import { num, t } from "../i18n";
 
 // Every loaded test and how far its review has come. A test opens to
 // students when every question in it is approved.
@@ -11,7 +12,7 @@ export function PracticeTestsPage() {
   const navigate = useNavigate();
   const list = tests.data?.tests ?? [];
   const sum = (k: "questions" | "approved" | "red" | "yellow") =>
-    list.reduce((n, t) => n + t[k], 0);
+    list.reduce((n, x) => n + x[k], 0);
 
   return (
     <div className="stack">
@@ -19,14 +20,13 @@ export function PracticeTestsPage() {
         <div>
           <h1>
             <PageIcon icon={BookOpenCheck} />
-            Practice tests</h1>
+            {t("Practice tests")}</h1>
           <p className="muted">
-            Reviewed by the AI, loaded from the question bank. A test opens to
-            students once every question in it is approved.
+            {t("Reviewed by the AI, loaded from the question bank. A test opens to students once every question in it is approved.")}
           </p>
         </div>
         <Link className="btn" to="/practice/queue">
-          Questions to fix
+          {t("Questions to fix")}
         </Link>
       </div>
 
@@ -37,99 +37,98 @@ export function PracticeTestsPage() {
       ) : list.length === 0 ? (
         <div className="table-wrap">
           <Empty>
-            No tests loaded yet. On the server: makonbook practice import (see
-            DEPLOY.md).
+            {t("No tests loaded yet. On the server: {command} (see DEPLOY.md).", { command: "makonbook practice import" })}
           </Empty>
         </div>
       ) : (
         <>
           <div className="stats">
-            <Stat value={list.length} label="Tests" />
+            <Stat value={list.length} label={t("Tests")} />
             <Stat
-              value={list.filter((t) => t.open).length}
-              label="Open to students"
+              value={list.filter((x) => x.open).length}
+              label={t("Open to students")}
             />
-            <Stat value={sum("red")} label="Red questions to decide" />
-            <Stat value={sum("yellow")} label="Yellow questions to check" />
+            <Stat value={sum("red")} label={t("Red questions to decide")} />
+            <Stat value={sum("yellow")} label={t("Yellow questions to check")} />
             <Stat
               value={sum("approved")}
-              label={`Approved of ${sum("questions")}`}
+              label={t("Approved of {total}", { total: num(sum("questions")) })}
             />
           </div>
           <div className="table-wrap">
             <table>
               <thead>
                 <tr>
-                  <th>Test</th>
-                  <th>Approved</th>
-                  <th className="num">Red</th>
-                  <th className="num">Yellow</th>
-                  <th className="num">Shared</th>
-                  <th>Students</th>
+                  <th>{t("Test")}</th>
+                  <th>{t("Approved|count")}</th>
+                  <th className="num">{t("Red|count")}</th>
+                  <th className="num">{t("Yellow|count")}</th>
+                  <th className="num">{t("Shared")}</th>
+                  <th>{t("Students")}</th>
                 </tr>
               </thead>
               <tbody>
-                {list.map((t) => {
-                  const open = () => navigate(`/practice/tests/${t.code}`);
+                {list.map((x) => {
+                  const open = () => navigate(`/practice/tests/${x.code}`);
                   return (
                     <tr
-                      key={t.code}
+                      key={x.code}
                       className="clickable"
                       tabIndex={0}
                       onClick={open}
                       onKeyDown={(e) =>
                         (e.key === "Enter" || e.key === " ") && open()
                       }
-                      aria-label={`${t.code}: open`}
+                      aria-label={t("{name}: open", { name: x.code })}
                     >
                       <td>
-                        <b>{t.title}</b>
+                        <b>{x.title}</b>
                       </td>
                       <td>
                         <div className="progress" aria-hidden>
                           <span
                             style={{
-                              width: `${(100 * t.approved) / Math.max(1, t.questions)}%`,
+                              width: `${(100 * x.approved) / Math.max(1, x.questions)}%`,
                             }}
                           />
                         </div>
                         <span className="small muted tabular">
-                          {t.approved}/{t.questions}
+                          {x.approved}/{x.questions}
                         </span>
                       </td>
                       <td className="num">
-                        {t.red || <span className="faint">0</span>}
+                        {x.red || <span className="faint">0</span>}
                       </td>
                       <td className="num">
-                        {t.yellow || <span className="faint">0</span>}
+                        {x.yellow || <span className="faint">0</span>}
                       </td>
                       <td
                         className="num"
-                        title="Questions other tests use too: fixing one fixes it everywhere"
+                        title={t("Questions other tests use too: fixing one fixes it everywhere")}
                       >
-                        {t.shared || <span className="faint">0</span>}
+                        {x.shared || <span className="faint">0</span>}
                       </td>
                       <td>
-                        {t.published > 0 ? (
+                        {x.published > 0 ? (
                           <span
-                            className={`chip ${t.open ? "success" : "plain"}`}
+                            className={`chip ${x.open ? "success" : "plain"}`}
                             title={
-                              t.open
-                                ? "Students have this version"
-                                : "Students keep this version until the test is approved again"
+                              x.open
+                                ? t("Students have this version")
+                                : t("Students keep this version until the test is approved again")
                             }
                           >
-                            Open · v{t.published}
+                            {t("Open, v{version}", { version: x.published })}
                           </span>
-                        ) : t.open ? (
+                        ) : x.open ? (
                           <span
                             className="chip plain"
-                            title="Published within a few minutes"
+                            title={t("Published within a few minutes")}
                           >
-                            Publishing
+                            {t("Publishing")}
                           </span>
                         ) : (
-                          <span className="chip plain">Locked</span>
+                          <span className="chip plain">{t("Locked")}</span>
                         )}
                       </td>
                     </tr>

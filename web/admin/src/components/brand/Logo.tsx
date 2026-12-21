@@ -25,7 +25,7 @@ export function ShieldMark({ size = 32 }: { size?: number }) {
 }
 
 /** The shield, the name and which panel it is, as at the top of the sidebar. */
-export function Wordmark({ panel = 'Admin panel' }: { panel?: string }) {
+export function Wordmark({ panel }: { panel: string }) {
   return (
     <span className="logo">
       <ShieldMark size={34} />

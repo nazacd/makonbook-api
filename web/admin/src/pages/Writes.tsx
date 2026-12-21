@@ -4,10 +4,20 @@ import { Link, useSearchParams } from 'react-router';
 import { describe } from '../api/client';
 import { useRetryWrite, useWrites, type WriteStatus } from '../api/hooks';
 import { Empty, ErrorNotice, Loading, Notice, OfficeSelect, useOfficeParam, WRITE_STATUS, WriteChip, PageIcon } from '../components/ui';
+import { t, tn } from '../i18n';
 import { dateTime, shortDate } from '../lib/dates';
 
 const ORDER: WriteStatus[] = ['failed', 'set_manually', 'pending', 'sent', 'unchanged', 'dry_run', 'superseded'];
 const NEEDS_A_PERSON: WriteStatus[] = ['failed', 'set_manually'];
+
+/** A filter's count, beside its label in the chip. */
+function Count({ n }: { n: number }) {
+  return (
+    <span className="tabular" style={{ opacity: 0.75 }}>
+      {n}
+    </span>
+  );
+}
 
 // What the app sent (or will send) to HolliHop, and what needs a person.
 export function WritesPage() {
@@ -34,8 +44,8 @@ export function WritesPage() {
         <div>
           <h1>
             <PageIcon icon={Send} />
-            HolliHop writes</h1>
-          <p className="muted">Attendance the app sends to HolliHop after each lesson.</p>
+            {t('HolliHop writes')}</h1>
+          <p className="muted">{t('Attendance the app sends to HolliHop after each lesson.')}</p>
         </div>
         <div className="toolbar">
           <OfficeSelect value={officeId} onChange={setOfficeId} />
@@ -45,31 +55,33 @@ export function WritesPage() {
       {writes.isPending ? (
         <Loading />
       ) : writes.isError ? (
-        <ErrorNotice error={writes.error} title="Couldn’t load the writes" />
+        <ErrorNotice error={writes.error} title={t('Couldn’t load the writes')} />
       ) : (
         <>
           {!writes.data.writing_enabled && (
-            <Notice tone="warning" title="Dry run: nothing is sent to HolliHop yet">
-              Writing switches on after the supervised test lesson. Until then, mark attendance in HolliHop as usual.
+            <Notice tone="warning" title={t('Dry run: nothing is sent to HolliHop yet')}>
+              {t('Writing switches on after the supervised test lesson. Until then, mark attendance in HolliHop as usual.')}
             </Notice>
           )}
-          <div className="toolbar" role="group" aria-label="Show writes">
+          <div className="toolbar" role="group" aria-label={t('Show writes')}>
             <button className={`chip plain ${raw ? '' : 'selected'}`} onClick={() => show(undefined)}>
-              Needs a person · {(writes.data.counts.failed ?? 0) + (writes.data.counts.set_manually ?? 0)}
+              {t('Needs a person')}
+              <Count n={(writes.data.counts.failed ?? 0) + (writes.data.counts.set_manually ?? 0)} />
             </button>
             {ORDER.map((s) => (
               <button
                 key={s}
                 className={`chip ${WRITE_STATUS[s].tone} ${raw === s ? 'selected' : ''}`}
-                title={WRITE_STATUS[s].help}
+                title={t(WRITE_STATUS[s].help)}
                 onClick={() => show(s)}>
-                {WRITE_STATUS[s].label} · {writes.data.counts[s] ?? 0}
+                {t(WRITE_STATUS[s].label)}
+                <Count n={writes.data.counts[s] ?? 0} />
               </button>
             ))}
           </div>
 
           {retry.isError && (
-            <Notice tone="error" title="Couldn’t retry">
+            <Notice tone="error" title={t('Couldn’t retry')}>
               {describe(retry.error)}
             </Notice>
           )}
@@ -78,11 +90,11 @@ export function WritesPage() {
             <table>
               <thead>
                 <tr>
-                  <th>Lesson</th>
-                  <th>Student</th>
-                  <th>Sends</th>
-                  <th>Status</th>
-                  <th>Details</th>
+                  <th>{t('Lesson')}</th>
+                  <th>{t('Student')}</th>
+                  <th>{t('Sends')}</th>
+                  <th>{t('Status')}</th>
+                  <th>{t('Details')}</th>
                   <th />
                 </tr>
               </thead>
@@ -94,15 +106,15 @@ export function WritesPage() {
                       <div className="small faint">{shortDate(w.date)}</div>
                     </td>
                     <td>{w.student_name}</td>
-                    <td>{w.absent ? 'Absent' : 'Attended'}</td>
+                    <td>{w.absent ? t('Absent') : t('Attended|mark')}</td>
                     <td>
                       <WriteChip status={w.status} />
                     </td>
                     <td className="small muted">
-                      {w.error ?? WRITE_STATUS[w.status].help}
+                      {w.error ?? t(WRITE_STATUS[w.status].help)}
                       <div className="faint">
-                        {w.done_at ? dateTime(w.done_at) : `queued ${dateTime(w.created_at)}`}
-                        {w.attempts > 1 && ` · ${w.attempts} attempts`}
+                        {w.done_at ? dateTime(w.done_at) : t('queued {when}', { when: dateTime(w.created_at) })}
+                        {w.attempts > 1 && `, ${tn(w.attempts, '{n} attempt', '{n} attempts')}`}
                       </div>
                     </td>
                     <td>
@@ -111,7 +123,7 @@ export function WritesPage() {
                           className="btn secondary small"
                           disabled={retry.isPending && retry.variables === w.id}
                           onClick={() => retry.mutate(w.id)}>
-                          Retry
+                          {t('Retry')}
                         </button>
                       )}
                     </td>
@@ -120,7 +132,7 @@ export function WritesPage() {
                 {writes.data.writes.length === 0 && (
                   <tr>
                     <td colSpan={6}>
-                      <Empty>{raw ? 'None.' : 'Nothing needs a person. 🎉'}</Empty>
+                      <Empty>{raw ? t('None.') : t('Nothing needs a person. 🎉')}</Empty>
                     </td>
                   </tr>
                 )}

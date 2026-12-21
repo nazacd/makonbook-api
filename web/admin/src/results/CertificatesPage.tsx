@@ -4,6 +4,7 @@ import { useNavigate, useSearchParams } from 'react-router';
 
 import { useSatResults, type SatResult, type SatStatus } from '../api/hooks';
 import { Empty, ErrorNotice, Loading, PageIcon } from '../components/ui';
+import { msg, t } from '../i18n';
 import { branch } from '../lib/names';
 import { MATCH, sittingName, STATUS, STATUS_ORDER, StatusChip, SUBJECT_SHORT, VALIDITY } from './common';
 import { Improvements } from './Improvements';
@@ -18,10 +19,10 @@ const PAGE = 50;
 
 type View = 'improvements' | 'self_study';
 const VIEWS: Record<View, { label: string; help: string }> = {
-  improvements: { label: 'Improvements', help: 'Students who got a certificate more than once, and how their score moved.' },
+  improvements: { label: msg('Improvements'), help: msg('Students who got a certificate more than once, and how their score moved.') },
   self_study: {
-    label: 'Self-studies',
-    help: 'Counted certificates with a subject that earns no points: the student had left our group more than 2 months before the test, or we taught them a month or less.',
+    label: msg('Self-studies'),
+    help: msg('Counted certificates with a subject that earns no points: the student had left our group more than 2 months before the test, or we taught them a month or less.'),
   },
 };
 
@@ -77,38 +78,39 @@ export function SatCertificatesPage() {
         <div>
           <h1>
             <PageIcon icon={FileCheck2} />
-            Certificates
+            {t('Certificates')}
           </h1>
           <p className="muted">
-            Every SAT report collected: from the results group by the bot, and the group’s history. Open one to see the file, choose the student or the teacher, or count it.
+            {t('Every SAT report collected: from the results group by the bot, and the group’s history. Open one to see the file, choose the student or the teacher, or count it.')}
           </p>
         </div>
       </div>
       <div className="toolbar sat-filters">
-        <div className="seg" role="group" aria-label="Status" ref={seg}>
+        <div className="seg" role="group" aria-label={t('Status')} ref={seg}>
           <button type="button" className={status === '' && !view ? 'on' : ''} aria-pressed={status === '' && !view} onClick={() => set({ status: '', view: '' })}>
-            All<span className="count">{all}</span>
+            {t('All')}
+            <span className="count">{all}</span>
           </button>
           {STATUS_ORDER.map((s) => (
-            <button key={s} type="button" className={status === s ? 'on' : ''} aria-pressed={status === s} onClick={() => set({ status: s, view: '' })} title={STATUS[s].help}>
-              {STATUS[s].label}
+            <button key={s} type="button" className={status === s ? 'on' : ''} aria-pressed={status === s} onClick={() => set({ status: s, view: '' })} title={t(STATUS[s].help)}>
+              {t(STATUS[s].label)}
               <span className="count">{counts[s] ?? 0}</span>
             </button>
           ))}
           <span className="seg-divider" aria-hidden />
           {(Object.keys(VIEWS) as View[]).map((v) => (
-            <button key={v} type="button" className={view === v ? 'on' : ''} aria-pressed={view === v} onClick={() => set({ view: v, status: '' })} title={VIEWS[v].help}>
-              {VIEWS[v].label}
+            <button key={v} type="button" className={view === v ? 'on' : ''} aria-pressed={view === v} onClick={() => set({ view: v, status: '' })} title={t(VIEWS[v].help)}>
+              {t(VIEWS[v].label)}
               <span className="count">{d ? (v === 'improvements' ? d.views.improvements : d.views.self_study) : 0}</span>
             </button>
           ))}
         </div>
         <div className="sat-filter-pair">
           <label className="sat-teacher-filter">
-            <span className="visually-hidden">Teacher</span>
+            <span className="visually-hidden">{t('Teacher')}</span>
             <select className="select" value={teacher || ''} onChange={(e) => set({ teacher: Number(e.target.value) || 0 })}>
-              <option value="">Every teacher</option>
-              {teacher > 0 && d && !teachers.some((t) => t.id === teacher) && <option value={teacher}>A teacher with no certificates</option>}
+              <option value="">{t('Every teacher')}</option>
+              {teacher > 0 && d && !teachers.some((x) => x.id === teacher) && <option value={teacher}>{t('A teacher with no certificates')}</option>}
               {teachers.map((t) => (
                 <option key={t.id} value={t.id}>
                   {t.name} ({t.results})
@@ -116,10 +118,18 @@ export function SatCertificatesPage() {
               ))}
             </select>
           </label>
-          <input className="input" type="search" placeholder="Find a student" aria-label="Find a student" value={typed} onChange={(e) => setTyped(e.target.value)} style={{ width: 240, maxWidth: '100%' }} />
+          <input
+            className="input"
+            type="search"
+            placeholder={t('Find a student')}
+            aria-label={t('Find a student')}
+            value={typed}
+            onChange={(e) => setTyped(e.target.value)}
+            style={{ width: 240, maxWidth: '100%' }}
+          />
         </div>
       </div>
-      {view && <p className="small muted sat-view-help">{VIEWS[view].help}</p>}
+      {view && <p className="small muted sat-view-help">{t(VIEWS[view].help)}</p>}
       {better ? (
         <Improvements teacher={teacher} q={q} page={page} onPage={(n) => set({ page: n })} />
       ) : list.isPending ? (
@@ -130,12 +140,12 @@ export function SatCertificatesPage() {
         <div className="table-wrap">
           <Empty>
             {q
-              ? 'No certificate with that name.'
+              ? t('No certificate with that name.')
               : status === 'review'
-                ? 'Nothing waits for a person.'
+                ? t('Nothing waits for a person.')
                 : self
-                  ? 'Every counted certificate here was studied for with us.'
-                  : 'No certificates here.'}
+                  ? t('Every counted certificate here was studied for with us.')
+                  : t('No certificates here.')}
           </Empty>
         </div>
       ) : (
@@ -144,14 +154,14 @@ export function SatCertificatesPage() {
             <table>
               <thead>
                 <tr>
-                  <th>Student</th>
-                  <th>Sitting</th>
-                  <th className="num">Total</th>
-                  <th className="num">R&amp;W</th>
-                  <th className="num">Math</th>
-                  {!self && <th>File</th>}
-                  <th>Credited to</th>
-                  <th>{self ? 'Why no points' : 'Status'}</th>
+                  <th>{t('Student')}</th>
+                  <th>{t('Sitting')}</th>
+                  <th className="num">{t('Total|score')}</th>
+                  <th className="num">{'R&W'}</th>
+                  <th className="num">{t('Math')}</th>
+                  {!self && <th>{t('File')}</th>}
+                  <th>{t('Credited to')}</th>
+                  <th>{self ? t('Why no points') : t('Status')}</th>
                 </tr>
               </thead>
               <tbody>
@@ -163,12 +173,12 @@ export function SatCertificatesPage() {
                         <Names r={r} />
                       </td>
                       <td className="nowrap">{sittingName(r.test_date)}</td>
-                      <td className="num">{r.total ? <b>{r.total}</b> : <span className="faint">not shown</span>}</td>
+                      <td className="num">{r.total ? <b>{r.total}</b> : <span className="faint">{t('not shown')}</span>}</td>
                       <td className="num">{r.reading_writing || ''}</td>
                       <td className="num">{r.math || ''}</td>
                       {!self && (
                         <td>
-                          <span className={`chip ${VALIDITY[r.validity].tone}`}>{VALIDITY[r.validity].label}</span>
+                          <span className={`chip ${VALIDITY[r.validity].tone}`}>{t(VALIDITY[r.validity].label)}</span>
                         </td>
                       )}
                       <td className="small">
@@ -184,13 +194,11 @@ export function SatCertificatesPage() {
           {pages > 1 && (
             <div className="toolbar" style={{ justifyContent: 'space-between' }}>
               <button type="button" className="btn secondary small" disabled={page === 0} onClick={() => set({ page: page - 1 })}>
-                Newer
+                {t('Newer')}
               </button>
-              <span className="small muted tabular">
-                Page {page + 1} of {pages}
-              </span>
+              <span className="small muted tabular">{t('Page {page} of {pages}', { page: page + 1, pages })}</span>
               <button type="button" className="btn secondary small" disabled={page + 1 >= pages} onClick={() => set({ page: page + 1 })}>
-                Older
+                {t('Older')}
               </button>
             </div>
           )}
@@ -204,12 +212,12 @@ export function SatCertificatesPage() {
  * own, and why: "Math: left the group 5 months before the test". */
 function WhyNot({ r }: { r: SatResult }) {
   const lines = r.credits.filter((c) => !c.earns && c.score > 0);
-  if (lines.length === 0) return <span className="faint">Earns</span>;
+  if (lines.length === 0) return <span className="faint">{t('Earns')}</span>;
   return (
     <>
       {lines.map((c) => (
         <div key={c.subject}>
-          <b>{SUBJECT_SHORT[c.subject]}:</b> {c.why_not}
+          <b>{t(SUBJECT_SHORT[c.subject])}:</b> {c.why_not}
         </div>
       ))}
     </>
@@ -219,11 +227,11 @@ function WhyNot({ r }: { r: SatResult }) {
 /** The student as HolliHop names them, and the certificate's name when it differs. */
 function Names({ r }: { r: SatResult }) {
   const paper = r.paper_name.trim();
-  if (!r.student_name) return paper ? <b>{paper}</b> : <span className="faint">No name on it</span>;
+  if (!r.student_name) return paper ? <b>{paper}</b> : <span className="faint">{t('No name on it')}</span>;
   return (
     <>
       <b>{r.student_name}</b>
-      {paper && paper.toLowerCase() !== r.student_name.toLowerCase() && <div className="small muted">On the certificate: {paper}</div>}
+      {paper && paper.toLowerCase() !== r.student_name.toLowerCase() && <div className="small muted">{t('On the certificate: {name}', { name: paper })}</div>}
     </>
   );
 }
@@ -231,9 +239,9 @@ function Names({ r }: { r: SatResult }) {
 /** Who each subject is credited to: the subjects that earn points, or
  * `every` subject with a score. */
 function Credits({ r, every }: { r: SatResult; every?: boolean }) {
-  if (r.student_id == null && r.match !== 'online') return <span className="muted">{MATCH[r.match]}</span>;
+  if (r.student_id == null && r.match !== 'online') return <span className="muted">{t(MATCH[r.match])}</span>;
   const shown = r.credits.filter((c) => (every ? c.score > 0 : c.reaches));
-  if (shown.length === 0) return <span className="faint">No points</span>;
+  if (shown.length === 0) return <span className="faint">{t('No points')}</span>;
   return (
     <div className="sat-credits">
       {shown.map((c) => (
@@ -251,9 +259,9 @@ function Credits({ r, every }: { r: SatResult; every?: boolean }) {
           ) : (
             c.teacher_name ||
             (c.office_id != null ? (
-              <span className="muted">No teacher, {c.office_name ? branch(c.office_name) : 'a place'}</span>
+              <span className="muted">{c.office_name ? t('No teacher, {place}', { place: branch(c.office_name) }) : t('No teacher, a place')}</span>
             ) : (
-              <span className="faint">No teacher found</span>
+              <span className="faint">{t('No teacher found')}</span>
             ))
           )}
         </span>

@@ -1,5 +1,6 @@
 import createClient from 'openapi-fetch';
 
+import { t } from '../i18n';
 import type { components, paths } from './schema';
 
 export type Schemas = components['schemas'];
@@ -58,11 +59,19 @@ export async function call<T>(promise: Promise<Result<T>>): Promise<T> {
   );
 }
 
-/** The words to show for an error. */
+/**
+ * The words to show for an error: the panel's own in the panel's language,
+ * the API's message as the API wrote it (in English, for now).
+ */
 export function describe(error: unknown): string {
-  if (!(error instanceof ApiError)) return 'Something went wrong.';
+  if (!(error instanceof ApiError)) return t('Something went wrong.');
   if (error.status >= 500 && error.code === 'internal') {
-    return `SATMAKON had a problem. Try again; if it keeps happening, quote ${error.requestId ?? 'the time'} to the developer.`;
+    return error.requestId
+      ? t('SATMAKON had a problem. Try again; if it keeps happening, quote {id} to the developer.', { id: error.requestId })
+      : t('SATMAKON had a problem. Try again; if it keeps happening, tell the developer the time.');
   }
+  if (error.code === 'network') return t('Can’t reach SATMAKON. Check the connection and try again.');
+  if (error.code === 'too_large') return t('The file is too large.');
+  if (error.code === 'unknown' && /^Unexpected answer \(\d+\)\.$/.test(error.message)) return t('Unexpected answer ({status}).', { status: error.status });
   return error.message.charAt(0).toUpperCase() + error.message.slice(1) + (error.message.endsWith('.') ? '' : '.');
 }

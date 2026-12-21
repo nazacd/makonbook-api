@@ -5,6 +5,7 @@ import { describe } from '../api/client';
 import { useSaveTermGrades, useTermGrades, type TermGradeSheet } from '../api/hooks';
 import { Empty, Loading, ErrorNotice, Notice, PageIcon } from '../components/ui';
 import { GroupPicker } from '../exams/GroupPicker';
+import { t, tn } from '../i18n';
 import { dateTime, schoolToday, shortDate } from '../lib/dates';
 import { useNow } from '../lib/now';
 
@@ -36,23 +37,25 @@ export function TermGradesPage() {
         <div>
           <h1>
             <PageIcon icon={GraduationCap} />
-            Entered by hand
+            {t('Entered by hand')}
           </h1>
-          <p className="muted">Mid-term and final results of exams sat outside the platform. An exam set here gives its own results. Both count in the grades; students see them on their Rating page, parents in the app.</p>
+          <p className="muted">
+            {t('Mid-term and final results of exams sat outside the platform. An exam set here gives its own results. Both count in the grades; students see them on their Rating page, parents in the app.')}
+          </p>
         </div>
         <div className="toolbar">
           <GroupPicker value={chosen} onChange={setGroupId} />
-          <select className="select" value={year} onChange={(e) => setYear(e.target.value)} aria-label="Academic year">
+          <select className="select" value={year} onChange={(e) => setYear(e.target.value)} aria-label={t('Academic year')}>
             {years(today).map((y) => (
               <option key={y} value={y}>
                 {y}
               </option>
             ))}
           </select>
-          <div className="seg" role="tablist" aria-label="Term">
-            {(['midterm', 'final'] as const).map((t) => (
-              <button key={t} role="tab" aria-selected={term === t} className={term === t ? 'on' : ''} onClick={() => setTerm(t)}>
-                {t === 'midterm' ? 'Mid-term' : 'Final'}
+          <div className="seg" role="tablist" aria-label={t('Term')}>
+            {(['midterm', 'final'] as const).map((k) => (
+              <button key={k} role="tab" aria-selected={term === k} className={term === k ? 'on' : ''} onClick={() => setTerm(k)}>
+                {k === 'midterm' ? t('Mid-term') : t('Final')}
               </button>
             ))}
           </div>
@@ -60,11 +63,11 @@ export function TermGradesPage() {
       </div>
 
       {chosen === undefined ? (
-        <Empty>Choose a group to enter its grades.</Empty>
+        <Empty>{t('Choose a group to enter its grades.')}</Empty>
       ) : sheet.isPending ? (
         <Loading />
       ) : sheet.isError ? (
-        <ErrorNotice error={sheet.error} title="Couldn’t load the grades" />
+        <ErrorNotice error={sheet.error} title={t('Couldn’t load the grades')} />
       ) : (
         <Sheet key={`${chosen}:${year}:${term}:${sheet.dataUpdatedAt}`} sheet={sheet.data} today={today} />
       )}
@@ -93,7 +96,7 @@ function Sheet({ sheet, today }: { sheet: TermGradeSheet; today: string }) {
   const bad = sheet.students.filter((s) => parsed(s.client_id) === 'bad');
   const entered = sheet.students.filter((s) => parsed(s.client_id) !== null).length;
 
-  if (sheet.students.length === 0) return <Empty>Nobody is in this group now.</Empty>;
+  if (sheet.students.length === 0) return <Empty>{t('Nobody is in this group now.')}</Empty>;
   return (
     <form
       className="stack"
@@ -104,25 +107,25 @@ function Sheet({ sheet, today }: { sheet: TermGradeSheet; today: string }) {
       <div className="card toolbar" style={{ gap: 16, flexWrap: 'wrap' }}>
         <strong>{sheet.group.name}</strong>
         <label className="toolbar" style={{ gap: 6 }}>
-          <span className="small muted">Out of</span>
+          <span className="small muted">{t('Out of')}</span>
           <input className="input" style={{ width: 90, textAlign: 'right' }} type="number" min={1} max={1600} value={maximum} onChange={(e) => setMaximum(Math.max(1, Math.min(1600, Number(e.target.value) || 1)))} />
         </label>
         <label className="toolbar" style={{ gap: 6 }}>
-          <span className="small muted">Awarded on</span>
+          <span className="small muted">{t('Awarded on')}</span>
           <input className="input" type="date" max={today} value={awardedOn} onChange={(e) => e.target.value && setAwardedOn(e.target.value)} />
         </label>
         <span className="small muted" style={{ marginLeft: 'auto' }}>
-          {entered} of {sheet.students.length} entered
+          {t('{n} of {total} entered', { n: entered, total: sheet.students.length })}
         </span>
       </div>
       <div className="table-wrap">
         <table>
           <thead>
             <tr>
-              <th>Student</th>
-              <th className="num">Score</th>
-              <th className="num">Percent</th>
-              <th>Entered</th>
+              <th>{t('Student')}</th>
+              <th className="num">{t('Score')}</th>
+              <th className="num">{t('Percent')}</th>
+              <th>{t('Entered')}</th>
             </tr>
           </thead>
           <tbody>
@@ -139,14 +142,18 @@ function Sheet({ sheet, today }: { sheet: TermGradeSheet; today: string }) {
                       style={{ width: 96, textAlign: 'right', borderColor: now === 'bad' ? 'var(--danger)' : undefined }}
                       inputMode="decimal"
                       placeholder="–"
-                      aria-label={`Score of ${s.first_name} ${s.last_name}`}
+                      aria-label={t('Score of {name}', { name: `${s.first_name} ${s.last_name}` })}
                       aria-invalid={now === 'bad'}
                       value={scores[s.client_id] ?? ''}
                       onChange={(e) => setScores({ ...scores, [s.client_id]: e.target.value })}
                     />
                   </td>
                   <td className="num">{typeof now === 'number' ? `${Math.round((now * 100) / maximum)}%` : <span className="faint">–</span>}</td>
-                  <td className="small faint">{s.updated_by ? `${s.updated_by}, ${dateTime(s.updated_at!)}${s.awarded_on ? `, awarded ${shortDate(s.awarded_on)}` : ''}` : 'Not yet'}</td>
+                  <td className="small faint">
+                    {s.updated_by
+                      ? [s.updated_by, dateTime(s.updated_at!), s.awarded_on && t('awarded {date}', { date: shortDate(s.awarded_on) })].filter(Boolean).join(', ')
+                      : t('Not yet')}
+                  </td>
                 </tr>
               );
             })}
@@ -154,14 +161,20 @@ function Sheet({ sheet, today }: { sheet: TermGradeSheet; today: string }) {
         </table>
       </div>
       {save.isError && (
-        <Notice tone="error" title="Couldn’t save">
+        <Notice tone="error" title={t('Couldn’t save')}>
           {describe(save.error)}
         </Notice>
       )}
       <div className="toolbar" style={{ justifyContent: 'space-between' }}>
-        <span className="small muted">{bad.length > 0 ? `${bad.length} ${bad.length === 1 ? 'score isn’t' : 'scores aren’t'} a number from 0 to ${maximum}.` : save.isSuccess && changed.length === 0 ? 'Saved.' : 'An empty score takes a grade away.'}</span>
+        <span className="small muted">
+          {bad.length > 0
+            ? tn(bad.length, '{n} score isn’t a number from 0 to {max}.', '{n} scores aren’t a number from 0 to {max}.', { max: maximum })
+            : save.isSuccess && changed.length === 0
+              ? t('Saved')
+              : t('An empty score takes a grade away.')}
+        </span>
         <button className="btn" disabled={changed.length === 0 || bad.length > 0 || save.isPending}>
-          {save.isPending ? 'Saving…' : changed.length > 0 ? `Save ${changed.length} ${changed.length === 1 ? 'grade' : 'grades'}` : 'Save'}
+          {save.isPending ? t('Saving…') : changed.length > 0 ? tn(changed.length, 'Save {n} grade', 'Save {n} grades') : t('Save')}
         </button>
       </div>
     </form>

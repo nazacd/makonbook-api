@@ -3,6 +3,8 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { ApiError, describe } from '../api/client';
 import { useSetPassword, useSetupCheck } from '../api/hooks';
 import { ShieldMark } from '../components/brand/Logo';
+import { LangSwitch } from '../components/LangSwitch';
+import { t, tx } from '../i18n';
 import { dateTime } from '../lib/dates';
 import { KIND_KEY, USERNAME_KEY } from './SignIn';
 
@@ -16,11 +18,11 @@ function problem(error: unknown): string {
   if (error instanceof ApiError) {
     switch (error.code) {
       case 'setup_link_invalid':
-        return 'This link has expired or was already used. Ask whoever gave it to you for a new one.';
+        return t('This link has expired or was already used. Ask whoever gave it to you for a new one.');
       case 'weak_password':
-        return `The password needs at least ${MIN} characters and mustn’t contain your username.`;
+        return t('The password needs at least {min} characters and mustn’t contain your username.', { min: MIN });
       case 'rate_limited':
-        return 'Too many attempts. Wait 15 minutes and try again.';
+        return t('Too many attempts. Wait 15 minutes and try again.');
     }
   }
   return describe(error);
@@ -55,9 +57,9 @@ export function SetupPage() {
 
   let body;
   if (!token) {
-    body = <p className="field-error">This page needs the whole link you were sent. Open it again from the message.</p>;
+    body = <p className="field-error">{t('This page needs the whole link you were sent. Open it again from the message.')}</p>;
   } else if (check.isPending) {
-    body = <p className="muted">Checking the link…</p>;
+    body = <p className="muted">{t('Checking the link…')}</p>;
   } else if (check.isError) {
     body = (
       <div className="field-error" role="alert">
@@ -67,32 +69,28 @@ export function SetupPage() {
   } else if (save.isSuccess) {
     body = (
       <div className="signin-done">
-        <p style={{ margin: 0 }}>
-          Your password is set. Sign in with your SATMAKON account, username <b>{account?.username}</b>.
-        </p>
+        <p style={{ margin: 0 }}>{tx('Your password is set. Sign in with your SATMAKON account, username {username}.', { username: <b>{account?.username}</b> })}</p>
         <button type="button" className="btn" onClick={signIn}>
-          Sign in
+          {t('Sign in')}
         </button>
       </div>
     );
   } else {
     body = (
       <>
-        <p style={{ margin: 0 }}>
-          Hello, {account?.name}. Your username is <b>{account?.username}</b>. Choose a password for the panel.
-        </p>
+        <p style={{ margin: 0 }}>{tx('Hello, {name}. Your username is {username}. Choose a password for the panel.', { name: account?.name, username: <b>{account?.username}</b> })}</p>
         <input type="text" hidden readOnly autoComplete="username" value={account?.username ?? ''} />
         <div className="field">
-          <label htmlFor="password">New password</label>
+          <label htmlFor="password">{t('New password')}</label>
           <input id="password" className="input" type="password" autoComplete="new-password" autoFocus value={password} onChange={(e) => setPassword(e.target.value)} />
           <span className={`small ${password && (tooShort || hasName) ? 'field-error' : 'faint'}`}>
-            {hasName ? 'Without your username, please.' : `At least ${MIN} characters. A few words together are easy to remember.`}
+            {hasName ? t('Without your username, please.') : t('At least {min} characters. A few words together are easy to remember.', { min: MIN })}
           </span>
         </div>
         <div className="field">
-          <label htmlFor="again">The same again</label>
+          <label htmlFor="again">{t('The same again')}</label>
           <input id="again" className="input" type="password" autoComplete="new-password" value={again} onChange={(e) => setAgain(e.target.value)} />
-          {mismatch && <span className="small field-error">The two don’t match.</span>}
+          {mismatch && <span className="small field-error">{t('The two don’t match.')}</span>}
         </div>
         {save.isError && (
           <div className="field-error" role="alert">
@@ -100,19 +98,20 @@ export function SetupPage() {
           </div>
         )}
         <button className="btn" type="submit" disabled={!valid || save.isPending}>
-          {save.isPending ? 'Saving…' : 'Set the password'}
+          {save.isPending ? t('Saving…') : t('Set the password')}
         </button>
-        {account?.expires_at && <p className="small faint" style={{ margin: 0 }}>This link works once, until {dateTime(account.expires_at)}.</p>}
+        {account?.expires_at && <p className="small faint" style={{ margin: 0 }}>{t('This link works once, until {when}.', { when: dateTime(account.expires_at) })}</p>}
       </>
     );
   }
 
   return (
     <div className="signin">
+      <LangSwitch className="signin-lang" />
       <form onSubmit={submit} noValidate>
         <div className="signin-head">
           <ShieldMark size={64} />
-          <h1>Your SATMAKON account</h1>
+          <h1>{t('Your SATMAKON account')}</h1>
         </div>
         <div className="card">{body}</div>
       </form>

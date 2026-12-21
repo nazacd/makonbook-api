@@ -6,7 +6,8 @@ import { useEffect, useId, useRef, type CSSProperties, type KeyboardEvent, type 
 
 import type { ExamKeyItem, ExamSeatStatus, ExamSessionDetail } from '../api/hooks';
 import { ShieldMark } from '../components/brand/Logo';
-import { SCHOOL_TZ } from '../lib/dates';
+import { t, tn } from '../i18n';
+import { formatDay, schoolDayOf } from '../lib/dates';
 import { keyText, type Mark } from './grade';
 import { latexToPlain, plainToLatex } from './mathAnswer';
 import { KIND, SUBJECT } from './common';
@@ -28,7 +29,8 @@ MathfieldElement.soundsDirectory = null;
 const LETTERS = ['A', 'B', 'C', 'D'] as const;
 const ANSWER_MAX = 12; // what the API keeps of a typed answer (exams.answerMax)
 
-const dayFmt = new Intl.DateTimeFormat('en-GB', { timeZone: SCHOOL_TZ, day: 'numeric', month: 'short', year: 'numeric' });
+/** "12 Oct 2026", the school's day of a moment. */
+const dayText = (iso: string) => formatDay(schoolDayOf(iso), { month: 'short', year: true });
 
 type Props = {
   s: ExamSessionDetail;
@@ -97,19 +99,20 @@ export function Paper(p: Props) {
         <div className="paper-brand">
           <ShieldMark size={34} />
           <span>
+            {/* i18n-ignore: the brand */}
             <b>SAT MAKON</b>
-            <span>Answer sheet</span>
+            <span>{t('Answer sheet')}</span>
           </span>
         </div>
         <div className="paper-title">
-          <b>{SUBJECT[s.subject]}</b>
+          <b>{t(SUBJECT[s.subject])}</b>
           <span>
-            {KIND[s.exam.kind]}, {s.exam.academic_year}
-            {s.retake ? ', retake' : ''}
+            {t(KIND[s.exam.kind])}, {s.exam.academic_year}
+            {s.retake ? `, ${t('retake')}` : ''}
           </span>
         </div>
         {showScore && (
-          <div className="paper-score" style={inkOf(right + 1)} aria-label={`${right} of ${keyItems.length} right`}>
+          <div className="paper-score" style={inkOf(right + 1)} aria-label={t('{n} of {total} right', { n: right, total: keyItems.length })}>
             <span>{right}</span>
             <small>/{keyItems.length}</small>
           </div>
@@ -118,20 +121,20 @@ export function Paper(p: Props) {
 
       <dl className="paper-fields">
         <div className="paper-field-name">
-          <dt>Name</dt>
+          <dt>{t('Name')}</dt>
           <dd className="hand">{p.name}</dd>
         </div>
         <div>
-          <dt>Group</dt>
+          <dt>{t('Group')}</dt>
           <dd>{p.group}</dd>
         </div>
         <div>
-          <dt>Test</dt>
+          <dt>{t('Test')}</dt>
           <dd>{s.test_code}</dd>
         </div>
         <div>
-          <dt>Date</dt>
-          <dd>{dayFmt.format(new Date(s.starts_at))}</dd>
+          <dt>{t('Date')}</dt>
+          <dd>{dayText(s.starts_at)}</dd>
         </div>
       </dl>
 
@@ -141,12 +144,10 @@ export function Paper(p: Props) {
           const first = items[0]?.k.number;
           const last = items[items.length - 1]?.k.number;
           return (
-            <section key={m} className="paper-module" aria-label={`Module ${m}`}>
+            <section key={m} className="paper-module" aria-label={t('Module {n}', { n: m })}>
               <h4>
-                {modules.length > 1 ? `Module ${m}` : 'Answers'}
-                <span>
-                  Questions {first} to {last}
-                </span>
+                {modules.length > 1 ? t('Module {n}', { n: m }) : t('Answers')}
+                <span>{t('Questions {first} to {last}', { first: first ?? '', last: last ?? '' })}</span>
               </h4>
               <ol className="paper-qs">
                 {items.map(({ k, i }) => (
@@ -169,10 +170,10 @@ export function Paper(p: Props) {
         })}
       </div>
 
-      {status === 'absent' && <Stamp tone="slate" text="Absent" />}
-      {status === 'late' && <Stamp tone="amber" text="Late" />}
-      {status === 'annulled' && <Stamp tone="red" text="Annulled" note={p.reason.trim() || undefined} />}
-      {status === 'checked' && <Stamp tone="green" small text="Checked" note={p.checkedBy ? `${p.checkedBy}, ${dayFmt.format(new Date(p.checkedAt!))}` : undefined} />}
+      {status === 'absent' && <Stamp tone="slate" text={t('Absent')} />}
+      {status === 'late' && <Stamp tone="amber" text={t('Late')} />}
+      {status === 'annulled' && <Stamp tone="red" text={t('Annulled')} note={p.reason.trim() || undefined} />}
+      {status === 'checked' && <Stamp tone="green" small text={t('Checked')} note={p.checkedBy ? `${p.checkedBy}, ${dayText(p.checkedAt!)}` : undefined} />}
     </div>
   );
 }
@@ -199,8 +200,9 @@ type QuestionProps = {
 function Question({ ref, ...q }: QuestionProps) {
   const { k, value, mark, editable } = q;
   const n = k.number;
-  const said = value ? value : 'blank';
-  const markWord = mark === 'right' ? ', right' : mark === 'wrong' ? `, wrong: the key is ${keyText(k)}` : '';
+  const said = value ? value : t('blank');
+  const markWord = mark === 'right' ? t('right') : mark === 'wrong' ? t('wrong: the key is {key}', { key: keyText(k) }) : '';
+  const choicesLabel = markWord ? t('Question {n}: {answer}, {mark}', { n, answer: said, mark: markWord }) : t('Question {n}: {answer}', { n, answer: said });
 
   if (k.type === 'grid_in') {
     const long = [...value].length > ANSWER_MAX;
@@ -208,11 +210,11 @@ function Question({ ref, ...q }: QuestionProps) {
       <li className={`pq pq-grid${mark ? ` ${mark}` : ''}`} style={inkOf(n)}>
         <span className="pq-n">{n}</span>
         <span className={`pq-box${long ? ' long' : ''}`}>
-          <MathAnswer ref={ref} value={value} editable={editable} label={`Question ${n}, grid-in${markWord}`} onChange={q.onAnswer} onMove={q.onMove} />
+          <MathAnswer ref={ref} value={value} editable={editable} label={markWord ? t('Question {n}, grid-in, {mark}', { n, mark: markWord }) : t('Question {n}, grid-in', { n })} onChange={q.onAnswer} onMove={q.onMove} />
         </span>
         <span className="pq-mark" aria-hidden />
         {mark === 'wrong' && <span className="pq-key hand">{keyText(k)}</span>}
-        {long && <span className="pq-long">The paper keeps {ANSWER_MAX} characters</span>}
+        {long && <span className="pq-long">{tn(ANSWER_MAX, 'The paper keeps {n} character', 'The paper keeps {n} characters')}</span>}
       </li>
     );
   }
@@ -244,7 +246,7 @@ function Question({ ref, ...q }: QuestionProps) {
     <li className={`pq${mark ? ` ${mark}` : ''}`} style={inkOf(n)}>
       <span className="pq-n">{n}</span>
       {editable ? (
-        <span ref={ref} className="pq-choices" role="radiogroup" aria-label={`Question ${n}: ${said}${markWord}`} tabIndex={0} onKeyDown={onKey}>
+        <span ref={ref} className="pq-choices" role="radiogroup" aria-label={choicesLabel} tabIndex={0} onKeyDown={onKey}>
           {LETTERS.map((l) => (
             <button
               key={l}
@@ -263,7 +265,7 @@ function Question({ ref, ...q }: QuestionProps) {
           ))}
         </span>
       ) : (
-        <span className="pq-choices" aria-label={`Question ${n}: ${said}${markWord}`}>
+        <span className="pq-choices" aria-label={choicesLabel}>
           {LETTERS.map((l) => (
             <span key={l} className={bubble(l)} aria-hidden>
               <span>{l}</span>

@@ -12,6 +12,7 @@ import { RouterProvider } from "react-router/dom";
 import { ApiError } from "./api/client";
 import { meKey } from "./api/hooks";
 import { reloadForNewVersion, RouteError } from "./components/RouteError";
+import { ready, useLang } from "./i18n";
 import { Home, Shell } from "./components/Shell";
 import { AccessPage } from "./pages/Access";
 import { ActivityPage } from "./pages/Activity";
@@ -262,10 +263,20 @@ const router = createBrowserRouter([
   },
 ]);
 
-createRoot(document.getElementById("root")!).render(
-  <StrictMode>
-    <QueryClientProvider client={queryClient}>
-      <RouterProvider router={router} />
-    </QueryClientProvider>
-  </StrictMode>,
+// Choosing another language draws every page again in it (src/i18n): the
+// pages' own state starts over, the data stays in the query cache.
+function App() {
+  const lang = useLang();
+  return <RouterProvider key={lang} router={router} />;
+}
+
+// Russian and Uzbek wait for their dictionaries, so the first page is drawn in its language.
+void ready().finally(() =>
+  createRoot(document.getElementById("root")!).render(
+    <StrictMode>
+      <QueryClientProvider client={queryClient}>
+        <App />
+      </QueryClientProvider>
+    </StrictMode>,
+  ),
 );

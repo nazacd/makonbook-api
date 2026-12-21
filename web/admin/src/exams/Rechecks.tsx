@@ -4,6 +4,7 @@ import { Link } from 'react-router';
 
 import { useExamAppeals, type ExamAppeal } from '../api/hooks';
 import { Empty, ErrorNotice, Loading, PageIcon } from '../components/ui';
+import { msg, t } from '../i18n';
 import { dateTime } from '../lib/dates';
 import { useNow } from '../lib/now';
 import { sittingName } from './common';
@@ -17,9 +18,9 @@ import { ago } from './ToDo';
 type Show = 'open' | 'answered';
 
 const ANSWER: Record<ExamAppeal['status'], { label: string; tone: string }> = {
-  open: { label: 'Waiting', tone: 'warning' },
-  accepted: { label: 'Corrected', tone: 'success' },
-  rejected: { label: 'Result kept', tone: 'plain' },
+  open: { label: msg('Waiting'), tone: 'warning' },
+  accepted: { label: msg('Corrected'), tone: 'success' },
+  rejected: { label: msg('Result kept'), tone: 'plain' },
 };
 
 export function RechecksPage() {
@@ -35,15 +36,15 @@ export function RechecksPage() {
         <div>
           <h1>
             <PageIcon icon={MessageSquareWarning} />
-            Re-checks
+            {t('Re-checks')}
           </h1>
-          <p className="muted">A student may ask once, within three days of the results, for a paper to be looked at again. Open the paper to keep the result with an answer, or to correct it.</p>
+          <p className="muted">{t('A student may ask once, within three days of the results, for a paper to be looked at again. Open the paper to keep the result with an answer, or to correct it.')}</p>
         </div>
-        <div className="seg" role="tablist" aria-label="Show">
+        <div className="seg" role="tablist" aria-label={t('Show')}>
           {(
             [
-              ['open', 'Waiting', open.length],
-              ['answered', 'Answered', answered.length],
+              ['open', t('Waiting'), open.length],
+              ['answered', t('Answered'), answered.length],
             ] as const
           ).map(([k, label, n]) => (
             <button key={k} type="button" role="tab" aria-selected={show === k} className={show === k ? 'on' : ''} onClick={() => setShow(k)}>
@@ -60,7 +61,7 @@ export function RechecksPage() {
       ) : show === 'open' ? (
         open.length === 0 ? (
           <div className="table-wrap">
-            <Empty>No re-check is waiting.</Empty>
+            <Empty>{t('No re-check is waiting.')}</Empty>
           </div>
         ) : (
           <div className="recheck-list">
@@ -78,7 +79,7 @@ export function RechecksPage() {
                   {a.result && (
                     <div className="recheck-score">
                       <b className="tabular">
-                        {a.result.correct} of {a.result.total}
+                        {t('{n} of {total}', { n: a.result.correct, total: a.result.total })}
                       </b>
                       <span className="small muted tabular">{a.result.percent}%</span>
                     </div>
@@ -86,9 +87,9 @@ export function RechecksPage() {
                 </div>
                 <blockquote className="todo-quote">{a.reason}</blockquote>
                 <div className="recheck-foot">
-                  <span className="small faint">Asked {ago(a.created_at, now)}, {dateTime(a.created_at)}</span>
+                  <span className="small faint">{t('Asked {ago}, {when}', { ago: ago(a.created_at, now), when: dateTime(a.created_at) })}</span>
                   <Link className="btn small" to={`/exams/sessions/${a.session_id}?seat=${a.seat_id}`}>
-                    Open the paper
+                    {t('Open the paper')}
                   </Link>
                 </div>
               </article>
@@ -97,17 +98,17 @@ export function RechecksPage() {
         )
       ) : answered.length === 0 ? (
         <div className="table-wrap">
-          <Empty>No re-check is answered yet.</Empty>
+          <Empty>{t('No re-check is answered yet.')}</Empty>
         </div>
       ) : (
         <div className="table-wrap">
           <table>
             <thead>
               <tr>
-                <th>Student</th>
-                <th>Sitting</th>
-                <th>Asked</th>
-                <th>Answer</th>
+                <th>{t('Student')}</th>
+                <th>{t('Sitting')}</th>
+                <th>{t('Asked')}</th>
+                <th>{t('Answer')}</th>
               </tr>
             </thead>
             <tbody>
@@ -128,7 +129,7 @@ export function RechecksPage() {
                     <div className="faint">{dateTime(a.created_at)}</div>
                   </td>
                   <td className="small" style={{ maxWidth: 320 }}>
-                    <span className={`chip ${ANSWER[a.status].tone}`}>{ANSWER[a.status].label}</span>
+                    <span className={`chip ${ANSWER[a.status].tone}`}>{t(ANSWER[a.status].label)}</span>
                     {a.response && <div style={{ marginTop: 4 }}>{a.response}</div>}
                     <div className="faint">
                       {a.resolved_by ?? ''}
