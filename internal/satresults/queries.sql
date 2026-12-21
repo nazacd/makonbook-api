@@ -208,7 +208,11 @@ LEFT JOIN credentials cr ON cr.person_kind = 'teacher' AND cr.person_id = x.id;
 -- name: Results :many
 -- The results list: a status (or all), a search in the names, newest
 -- sitting first. A branch admin sees results credited in their branches;
--- results with no credit yet only those who see every branch.
+-- results with no credit yet only those who see every branch. teacher_id
+-- (0: everyone) keeps the results credited to a teacher in either subject,
+-- a split's share included, a merged record counting for the one it was
+-- merged into; only_ids keeps the results in ids (spec 37.8's
+-- self-studies).
 SELECT r.id, r.kind, r.validity, r.problems, r.paper_name, r.test_date, r.total, r.reading_writing, r.math,
        r.student_id, r.student_name, r.match_outcome, r.match_why, r.match_score, r.status, r.note,
        r.reviewed_by, r.reviewed_at, r.created_at, r.file_id,
@@ -216,21 +220,109 @@ SELECT r.id, r.kind, r.validity, r.problems, r.paper_name, r.test_date, r.total,
 FROM sat_results r
 WHERE (@status::text = '' OR r.status = @status)
   AND (@query::text = '' OR r.paper_name ILIKE '%' || @query || '%' OR r.student_name ILIKE '%' || @query || '%')
+  AND (NOT @only_ids::bool OR r.id = ANY(@ids::bigint[]))
   AND (@all_offices::bool OR EXISTS (
         SELECT 1 FROM sat_credits c WHERE c.result_id = r.id AND c.office_id = ANY(@office_ids::int[])
         UNION ALL
         SELECT 1 FROM sat_credit_shares s WHERE s.result_id = r.id AND s.office_id = ANY(@office_ids::int[])))
+  AND (@teacher_id::integer = 0 OR EXISTS (
+        SELECT 1 FROM sat_credits c LEFT JOIN sat_teacher_merges m ON m.teacher_id = c.teacher_id
+        WHERE c.result_id = r.id AND coalesce(m.into_id, c.teacher_id) = @teacher_id
+        UNION ALL
+        SELECT 1 FROM sat_credit_shares s LEFT JOIN sat_teacher_merges m ON m.teacher_id = s.teacher_id
+        WHERE s.result_id = r.id AND coalesce(m.into_id, s.teacher_id) = @teacher_id))
 ORDER BY r.test_date DESC, r.id DESC
 LIMIT @lim OFFSET @off;
 
 -- name: StatusCounts :many
 SELECT r.status, count(*)::integer AS n
 FROM sat_results r
-WHERE @all_offices::bool OR EXISTS (
+WHERE (@all_offices::bool OR EXISTS (
         SELECT 1 FROM sat_credits c WHERE c.result_id = r.id AND c.office_id = ANY(@office_ids::int[])
         UNION ALL
-        SELECT 1 FROM sat_credit_shares s WHERE s.result_id = r.id AND s.office_id = ANY(@office_ids::int[]))
+        SELECT 1 FROM sat_credit_shares s WHERE s.result_id = r.id AND s.office_id = ANY(@office_ids::int[])))
+  AND (@teacher_id::integer = 0 OR EXISTS (
+        SELECT 1 FROM sat_credits c LEFT JOIN sat_teacher_merges m ON m.teacher_id = c.teacher_id
+        WHERE c.result_id = r.id AND coalesce(m.into_id, c.teacher_id) = @teacher_id
+        UNION ALL
+        SELECT 1 FROM sat_credit_shares s LEFT JOIN sat_teacher_merges m ON m.teacher_id = s.teacher_id
+        WHERE s.result_id = r.id AND coalesce(m.into_id, s.teacher_id) = @teacher_id))
 GROUP BY r.status;
+
+-- name: SelfStudyFacts :many
+-- What says whether each subject of the counted results earns (spec 37.4),
+-- for the self-studies (spec 37.8): the student's last day in the
+-- subject's groups and how long the credited teacher taught them, a split
+-- keeping only the first. The same scope and teacher as Results.
+SELECT r.id, r.test_date, r.reading_writing, r.math, c.subject, c.studied_until, c.taught_days,
+       EXISTS (SELECT 1 FROM sat_credit_shares x WHERE x.result_id = c.result_id AND x.subject = c.subject) AS split
+FROM sat_results r
+JOIN sat_credits c ON c.result_id = r.id
+WHERE r.status = 'counted'
+  AND (c.studied_until IS NOT NULL OR c.taught_days IS NOT NULL)
+  AND (c.teacher_id IS NOT NULL OR c.office_id IS NOT NULL OR (r.match_outcome = 'online' AND NOT c.manual)
+       OR EXISTS (SELECT 1 FROM sat_credit_shares x WHERE x.result_id = c.result_id AND x.subject = c.subject))
+  AND (@all_offices::bool OR EXISTS (
+        SELECT 1 FROM sat_credits c WHERE c.result_id = r.id AND c.office_id = ANY(@office_ids::int[])
+        UNION ALL
+        SELECT 1 FROM sat_credit_shares s WHERE s.result_id = r.id AND s.office_id = ANY(@office_ids::int[])))
+  AND (@teacher_id::integer = 0 OR EXISTS (
+        SELECT 1 FROM sat_credits c LEFT JOIN sat_teacher_merges m ON m.teacher_id = c.teacher_id
+        WHERE c.result_id = r.id AND coalesce(m.into_id, c.teacher_id) = @teacher_id
+        UNION ALL
+        SELECT 1 FROM sat_credit_shares s LEFT JOIN sat_teacher_merges m ON m.teacher_id = s.teacher_id
+        WHERE s.result_id = r.id AND coalesce(m.into_id, s.teacher_id) = @teacher_id));
+
+-- name: CreditedTeachers :many
+-- The teachers credited with results in scope (in either subject, a
+-- split's shares included), a merged record counting for the one it was
+-- merged into, and how many results each has: the list's teacher filter.
+SELECT t.teacher_id::integer AS teacher_id, max(t.teacher_name)::text AS teacher_name,
+       count(DISTINCT t.result_id)::integer AS n
+FROM (
+    SELECT c.result_id, coalesce(m.into_id, c.teacher_id) AS teacher_id, c.teacher_name
+    FROM sat_credits c LEFT JOIN sat_teacher_merges m ON m.teacher_id = c.teacher_id
+    WHERE c.teacher_id IS NOT NULL
+    UNION ALL
+    SELECT s.result_id, coalesce(m.into_id, s.teacher_id) AS teacher_id, s.teacher_name
+    FROM sat_credit_shares s LEFT JOIN sat_teacher_merges m ON m.teacher_id = s.teacher_id
+) t
+JOIN sat_results r ON r.id = t.result_id
+WHERE (@all_offices::bool OR EXISTS (
+        SELECT 1 FROM sat_credits c WHERE c.result_id = r.id AND c.office_id = ANY(@office_ids::int[])
+        UNION ALL
+        SELECT 1 FROM sat_credit_shares s WHERE s.result_id = r.id AND s.office_id = ANY(@office_ids::int[])))
+GROUP BY t.teacher_id;
+
+-- name: ImprovementSittings :many
+-- The counted results of students HolliHop knows with two of them or
+-- more (spec 37.8's improvements), oldest first; in_scope: credited in
+-- the branches the admin sees.
+SELECT r.id, r.student_id::integer AS student_id, r.student_name, r.paper_name, r.test_date, r.total,
+       r.reading_writing, r.math, (@all_offices::bool OR EXISTS (
+        SELECT 1 FROM sat_credits c WHERE c.result_id = r.id AND c.office_id = ANY(@office_ids::int[])
+        UNION ALL
+        SELECT 1 FROM sat_credit_shares s WHERE s.result_id = r.id AND s.office_id = ANY(@office_ids::int[])))::bool AS in_scope
+FROM sat_results r
+WHERE r.status = 'counted' AND r.student_id IN (
+        SELECT x.student_id FROM sat_results x WHERE x.status = 'counted' AND x.student_id IS NOT NULL
+        GROUP BY x.student_id HAVING count(*) >= 2)
+ORDER BY r.student_id, r.test_date, r.id;
+
+-- name: SittingTeachers :many
+-- The teachers of the results' subjects as the statistics count them (a
+-- merged record for the one it was merged into), a split's shares each.
+SELECT c.result_id, c.subject, coalesce(m.into_id, c.teacher_id)::integer AS teacher_id, c.teacher_name,
+       0::smallint AS position
+FROM sat_credits c LEFT JOIN sat_teacher_merges m ON m.teacher_id = c.teacher_id
+WHERE c.result_id = ANY(@ids::bigint[]) AND c.teacher_id IS NOT NULL
+  AND NOT EXISTS (SELECT 1 FROM sat_credit_shares x WHERE x.result_id = c.result_id AND x.subject = c.subject)
+UNION ALL
+SELECT s.result_id, s.subject, coalesce(m.into_id, s.teacher_id)::integer AS teacher_id, s.teacher_name,
+       s.position
+FROM sat_credit_shares s LEFT JOIN sat_teacher_merges m ON m.teacher_id = s.teacher_id
+WHERE s.result_id = ANY(@ids::bigint[])
+ORDER BY result_id, subject, position;
 
 -- name: Result :one
 SELECT r.id, r.kind, r.source, r.validity, r.problems, r.paper_name, r.test_date, r.total, r.reading_writing, r.math, r.locator,

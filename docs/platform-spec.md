@@ -92,6 +92,7 @@ enrol).
 | D67 | **The teacher who taught last, if for more than a month** (37.4): a subject is credited to the teacher who taught the student it last, if for more than a month, else the one before; when nobody taught them more than a month, the last teacher, with no points and no bonus. A student who left **that subject's group more than 2 months before the test** still counts in the statistics, for the teacher who taught them last, with **no points and no bonus**. How long ago they left mattered nothing before. | 2026-12-20, the product owner (first 3 months, made 2 months the same day). Replaces "most in the latest group's last 60 days". |
 | D68 | **Claude checks names under 95 %** (37.3): a name less than 0.95 alike to a HolliHop student is put to Claude Haiku, which **decides**: its yes counts the result, its no sends it to a person with its reason. The student of a result stays editable on the certificate's page (Find another), for the mismatches it misses. Claude is told that most of the office's administrators mistype students' names in HolliHop, so a likely mistyping of the same name is the same person; answers given before that are asked again. | 2026-12-20, the product owner. |
 | D69 | **The latest score has the points** (37.7): when a student has more than one score in a subject, the points are the **latest** sitting's, and every earlier sitting's points are cancelled, as long as the student was still in the subject's group, or had left it two months or less before that latest test (else the later sitting earns nothing and cancels nothing). The earlier sittings keep counting in the statistics, with no points, and **keep their bonus** (each sitting pays in full, D66). Each certificate shows the student's **score history**, so their improvements can be followed; a section of score improvements may be built on it later. Replaces "a student's best score in a subject counts, once". | 2026-12-20, the product owner. |
+| D70 | **Improvements and Self-studies** (37.8): the Certificates list gains two tabs beside its statuses. **Improvements** are the students HolliHop knows with more than one counted certificate, a row each: their sittings, the first and latest score and the change, the biggest rise first, opening to every sitting. **Self-studies** are the counted certificates with a subject that earns no points because the student studied for it on their own: they had left our group more than two months before the test, or we taught them a month or less (37.4), whatever the score; a score under the points table, or points that went to a later score, isn't self-study. The list is filtered by **teacher**: a certificate is any teacher's credited on it, in either subject, a split's share included; a student in Improvements is any teacher's credited with one of their sittings. And it is settled that a later sitting taken over two months after the student left takes no points from the earlier ones (D69). | 2026-12-21, the product owner. |
 | D44 | **Competitions** (section 26): editors make them in the admin panel from bank topics or reserved questions; strict (one attempt, the server's clock, answers hidden until the end); open to free accounts; prizes only as a line of text for now. | 2026-11-14. |
 | D43 | **The question bank** (section 22.8): every answer to a bank question is kept (`question_answers`) for solved counts and analytics; practice sets as a timed rush or at one's own pace with each question checked; analytics and the bank open to every student with a phone, no paid tier. | 2026-11-13. |
 | D42 | **Vocabulary, social** (section 11.4–11.6): word games (Pairs, Unscramble, Fill the gap) whose results are kept on the server and shown to teachers; a monthly **leaderboard** of everyone (names shortened) for all students, and of their own groups for enrolled students only; **students make decks**, private or shared with everyone, moderated by teachers and by students' reports. | 2026-11-11. |
@@ -2368,7 +2369,8 @@ for screen readers.
 the points are those of their **latest** counted sitting with a score in it taken while they were ours (still in the
 subject's groups, or left two months or less before it, 37.4), and every sitting before it earns no points ("the
 score of 2 May 2026 has the points"). A sitting after it, taken when they had left over two months before, earns
-nothing itself and cancels nothing. It is worked out over every branch's results, whatever the period or the place
+nothing itself and cancels nothing: the points stay with the latest sitting taken while they were ours, even when
+the one after it is higher (D70). It is worked out over every branch's results, whatever the period or the place
 looked at, and whenever the statistics are read: a new sitting takes the points from the old ones at once, in every
 period. In a period, a student counts once a subject: with the sitting that has the points, else their latest there.
 The sittings before keep counting (as top scores with 0 points, in the totals, places, bands and years) and keep their
@@ -2405,7 +2407,17 @@ totals, places, bands and years.
 
 ### 37.8 Checking results
 SAT results → Certificates: every result, by status (to check, counted, not ours, set aside), newest sitting first,
-with the name, scores, file and the teachers credited. A certificate's page shows the file (a PDF drawn by pdf.js in the
+with the name, scores, file and the teachers credited. Two more tabs (D70): **Improvements**, the students HolliHop
+knows with more than one counted result, a row each with how many sittings, the first and latest total, the change in
+the total, R&W and Math (latest less first; a section either doesn't show doesn't count) and the teachers, the biggest
+rise first, a row opening to the student's sittings (the score history's table, with each sitting's teachers and a
+link to its certificate); and **Self-studies**, the counted results with a subject that earns nothing because the
+student studied for it on their own (they had left its groups more than two months before the test, or the teacher
+taught them a month or less, `earns` of 37.4; a split keeps only the two months), any score, each with why. A
+**teacher** filter keeps a teacher's results: credited in either subject, a split's share included, a record merged
+into theirs counting for them; in Improvements, the students credited to them in any sitting. Every tab's count
+follows the teacher and the admin's branches, not the search; someone kept to branches sees a student in
+Improvements when any of their sittings is credited in them. A certificate's page shows the file (a PDF drawn by pdf.js in the
 page, a picture as it is) beside what was read, the problems found, the student and the students offered (whether each
 studied before the test and with whom), the credits, the status and the messages it came in. A person can **choose the
 student** (the teachers are worked out again and the name remembered), **credit a subject** by hand (a credit set by
@@ -2452,7 +2464,9 @@ points table (`sat_settings.points`) and the places (38.5); 00079: `sat_credit_s
 Admins:
 `GET /v1/admin/sat/stats` (with `bands`, `compare`, `years`, `points_table`, `place` and `places`; `?dept=&region=&office=`), `/bonuses`
 (`?date=&dept=&region=&office=`, 37.11), `/teachers/{id}`, `/teachers?q=`, `/photos/{id}` (a
-portrait or an account photo), `/results` (status, q, page), `/results/{id}` and its `/file`, `PUT
+portrait or an account photo), `/results` (`status` or `view=self_study`, `teacher`, `q`, `page`; with `views`, the
+other tabs' counts, and `teachers`, those to filter by), `/improvements` (`teacher`, `q`, `page`, 37.8), `/results/{id}`
+and its `/file`, `PUT
 /results/{id}/student`, `/credits/{subject}` (`{teacher_id, office_id}`, either null, or `{shares: [{teacher_id, office_id, points}], bonus_teacher_id}` to
 split it; each credit answers its `shares`, `earns`, `why_not`, `bonus` and `replaced_by`; a result answers its
 student's `history`), `/status`, `GET /students?q=&date=`, `/settings` (with the bot's health,

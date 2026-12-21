@@ -6618,6 +6618,33 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/admin/sat/improvements": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The students with more than one result
+         * @description Spec 37.8 (D70). The students HolliHop knows with more than one
+         *     counted result, each with their sittings oldest first, the change
+         *     from the first to the latest (0 for a section either doesn't show)
+         *     and the subjects each sitting has the points of (spec 37.7's latest
+         *     score). The biggest rise in the total first, 50 students a page
+         *     (from 0). A student is listed for every teacher credited with any of
+         *     their sittings, and to someone kept to branches when any of their
+         *     sittings is credited in them.
+         */
+        get: operations["adminSatImprovements"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/admin/sat/results/{id}": {
         parameters: {
             query?: never;
@@ -12448,6 +12475,56 @@ export interface components {
             statuses: {
                 [key: string]: number;
             };
+            /** @description The list's other tabs, under the same scope and teacher as statuses (not the search) */
+            views: {
+                /** @description Students with more than one counted result */
+                improvements: number;
+                /** @description Self-studied counted results */
+                self_study: number;
+            };
+            /** @description The teachers credited with results (a merged record counted for the one it went into), by name */
+            teachers: {
+                /** Format: int32 */
+                id: number;
+                name: string;
+                results: number;
+            }[];
+        };
+        SatImprovementPage: {
+            students: components["schemas"]["SatImprovement"][];
+            total: number;
+        };
+        SatImprovement: {
+            /** Format: int32 */
+            student_id: number;
+            name: string;
+            sittings: components["schemas"]["SatImprovementSitting"][];
+            /** @description The latest sitting's scores less the first's */
+            change: {
+                total: number;
+                reading_writing: number;
+                math: number;
+            };
+        };
+        SatImprovementSitting: {
+            /** Format: int64 */
+            id: number;
+            /** Format: date */
+            test_date: string;
+            /** @description The report's total */
+            total: number;
+            reading_writing: number;
+            math: number;
+            /** @description The subjects whose points it has */
+            points: ("math" | "english")[];
+            /** @description The teachers credited with each subject, a split's shares each */
+            teachers: {
+                /** @enum {string} */
+                subject: "math" | "english";
+                /** Format: int32 */
+                teacher_id: number;
+                name: string;
+            }[];
         };
         SatCandidate: {
             /** Format: int32 */
@@ -12884,6 +12961,11 @@ export interface components {
         /** @description One branch (HolliHop's office id), or the Online department's office */
         PlaceOffice: number;
         SatResultID: number;
+        /**
+         * @description A teacher's id: the results credited to them in either subject, a
+         *     split's share included, and a record merged into theirs.
+         */
+        SatTeacherFilter: number;
     };
     requestBodies: never;
     headers: never;
@@ -25424,6 +25506,20 @@ export interface operations {
         parameters: {
             query?: {
                 status?: "counted" | "review" | "not_ours" | "rejected";
+                /**
+                 * @description self_study: the counted results a student studied for on their
+                 *     own in R&W or Math (they had left the subject's groups more than
+                 *     two months before the test, or the teacher taught them a month
+                 *     or less; a split keeps only the two months), any score; status
+                 *     is then ignored. The improvements are their own list,
+                 *     /v1/admin/sat/improvements.
+                 */
+                view?: "self_study";
+                /**
+                 * @description A teacher's id: the results credited to them in either subject, a
+                 *     split's share included, and a record merged into theirs.
+                 */
+                teacher?: components["parameters"]["SatTeacherFilter"];
                 /** @description A part of the name on the certificate or in HolliHop */
                 q?: string;
                 page?: number;
@@ -25446,6 +25542,37 @@ export interface operations {
             400: components["responses"]["Error"];
             401: components["responses"]["Error"];
             422: components["responses"]["Error"];
+        };
+    };
+    adminSatImprovements: {
+        parameters: {
+            query?: {
+                /**
+                 * @description A teacher's id: the results credited to them in either subject, a
+                 *     split's share included, and a record merged into theirs.
+                 */
+                teacher?: components["parameters"]["SatTeacherFilter"];
+                /** @description Words of the name on a certificate or in HolliHop */
+                q?: string;
+                page?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SatImprovementPage"];
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
         };
     };
     adminSatResult: {

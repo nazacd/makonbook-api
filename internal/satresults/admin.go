@@ -95,7 +95,42 @@ type Page struct {
 	Results  []Item         `json:"results"`
 	Total    int            `json:"total"`
 	Statuses map[string]int `json:"statuses"`
+	// Views count the list's two other tabs (spec 37.8): the students with
+	// more than one result, and the self-studied results. Teachers are the
+	// ones credited with results, for the teacher filter. Both follow the
+	// scope and the teacher, like Statuses, and not the search.
+	Views    Views           `json:"views"`
+	Teachers []TeacherOption `json:"teachers"`
 }
+
+// Views counts the list's tabs that aren't a status.
+type Views struct {
+	Improvements int `json:"improvements"`
+	SelfStudy    int `json:"self_study"`
+}
+
+// TeacherOption is a teacher to filter the list by, with their results.
+type TeacherOption struct {
+	ID      int32  `json:"id"`
+	Name    string `json:"name"`
+	Results int    `json:"results"`
+}
+
+// ListFilter is what the results list keeps: a status ("" for all) or a
+// view (ViewSelfStudy; improvements have their own list), a teacher (0:
+// everyone) and a search in the names.
+type ListFilter struct {
+	Status  string
+	View    string
+	Teacher int32
+	Query   string
+}
+
+// The list's views (spec 37.8).
+const (
+	ViewImprovements = "improvements"
+	ViewSelfStudy    = "self_study"
+)
 
 // Detail is one result with what a person needs to settle it.
 type Detail struct {
@@ -165,25 +200,44 @@ type PostView struct {
 
 const pageSize = 50
 
-// Results lists results: a status ("" for all), a search in the names.
-func (s *Service) Results(ctx context.Context, sc scope.Offices, status, query string, page int) (Page, error) {
-	switch status {
+// Results lists results (spec 37.8) by the filter, 50 a page.
+func (s *Service) Results(ctx context.Context, sc scope.Offices, f ListFilter, page int) (Page, error) {
+	switch f.Status {
 	case "", StatusCounted, StatusReview, StatusNotOurs, StatusRejected:
 	default:
 		return Page{}, &InputError{"unknown status"}
+	}
+	switch f.View {
+	case "", ViewSelfStudy:
+	case ViewImprovements:
+		return Page{}, &InputError{"the improvements have their own list"}
+	default:
+		return Page{}, &InputError{"unknown view"}
+	}
+	if f.Teacher < 0 {
+		return Page{}, &InputError{"unknown teacher"}
 	}
 	q := db.New(s.pool)
 	set, err := q.Settings(ctx)
 	if err != nil {
 		return Page{}, err
 	}
-	page = min(max(page, 0), 1<<20) // far past the last page, and the offset fits
-	rows, err := q.Results(ctx, db.ResultsParams{Status: status, Query: strings.TrimSpace(query), AllOffices: sc.All,
-		OfficeIds: sc.List(), Lim: pageSize, Off: int32(page * pageSize)}) //nolint:gosec // page clamped above
+	self, err := s.selfStudied(ctx, q, sc, f.Teacher)
 	if err != nil {
 		return Page{}, err
 	}
-	out := Page{Results: []Item{}}
+	params := db.ResultsParams{Status: f.Status, Query: strings.TrimSpace(f.Query), AllOffices: sc.All, OfficeIds: sc.List(),
+		TeacherID: f.Teacher, Lim: pageSize}
+	if f.View == ViewSelfStudy {
+		params.Status, params.OnlyIds, params.Ids = StatusCounted, true, self
+	}
+	page = min(max(page, 0), 1<<20)     // far past the last page, and the offset fits
+	params.Off = int32(page * pageSize) //nolint:gosec // page clamped above
+	rows, err := q.Results(ctx, params)
+	if err != nil {
+		return Page{}, err
+	}
+	out := Page{Results: []Item{}, Views: Views{SelfStudy: len(self)}}
 	ids := make([]int64, len(rows))
 	for i, r := range rows {
 		ids[i] = r.ID
@@ -202,7 +256,7 @@ func (s *Service) Results(ctx context.Context, sc scope.Offices, status, query s
 		fill(&it, pointsOf(set), bonusesOf(set))
 		out.Results = append(out.Results, it)
 	}
-	counts, err := q.StatusCounts(ctx, db.StatusCountsParams{AllOffices: sc.All, OfficeIds: sc.List()})
+	counts, err := q.StatusCounts(ctx, db.StatusCountsParams{AllOffices: sc.All, OfficeIds: sc.List(), TeacherID: f.Teacher})
 	if err != nil {
 		return Page{}, err
 	}
@@ -210,6 +264,69 @@ func (s *Service) Results(ctx context.Context, sc scope.Offices, status, query s
 	for _, c := range counts {
 		out.Statuses[c.Status] = int(c.N)
 	}
+	better, err := s.improvements(ctx, q, sc, f.Teacher)
+	if err != nil {
+		return Page{}, err
+	}
+	out.Views.Improvements = len(better)
+	if out.Teachers, err = s.creditedTeachers(ctx, q, sc); err != nil {
+		return Page{}, err
+	}
+	return out, nil
+}
+
+// selfStudied are the counted results, in scope and the teacher's (0:
+// everyone's), that a student studied for on their own in a subject: they
+// had left its groups more than two months before the test, or the teacher
+// taught them a month or less (spec 37.4's earns; a split keeps only the
+// two months, as fill does), newest first.
+func (s *Service) selfStudied(ctx context.Context, q *db.Queries, sc scope.Offices, teacher int32) ([]int64, error) {
+	rows, err := q.SelfStudyFacts(ctx, db.SelfStudyFactsParams{AllOffices: sc.All, OfficeIds: sc.List(), TeacherID: teacher})
+	if err != nil {
+		return nil, err
+	}
+	seen := map[int64]bool{}
+	out := []int64{}
+	for _, r := range rows {
+		if seen[r.ID] || score(Subject(r.Subject), r.ReadingWriting, r.Math) <= 0 {
+			continue
+		}
+		days := int(r.TaughtDays.Int32)
+		if r.Split {
+			days = 0
+		}
+		if ok, _ := earns(r.TestDate.Time, r.StudiedUntil.Time, days); !ok {
+			seen[r.ID] = true
+			out = append(out, r.ID)
+		}
+	}
+	return out, nil
+}
+
+// creditedTeachers are the teachers to filter the list by, by name.
+func (s *Service) creditedTeachers(ctx context.Context, q *db.Queries, sc scope.Offices) ([]TeacherOption, error) {
+	rows, err := q.CreditedTeachers(ctx, db.CreditedTeachersParams{AllOffices: sc.All, OfficeIds: sc.List()})
+	if err != nil {
+		return nil, err
+	}
+	ids := make([]int32, len(rows))
+	for i, r := range rows {
+		ids[i] = r.TeacherID
+	}
+	names, err := s.teacherNamesOf(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]TeacherOption, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, TeacherOption{ID: r.TeacherID, Name: names.row(r.TeacherID, r.TeacherName).Name, Results: int(r.N)})
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if a, b := fold(out[i].Name), fold(out[j].Name); a != b {
+			return a < b
+		}
+		return out[i].ID < out[j].ID
+	})
 	return out, nil
 }
 

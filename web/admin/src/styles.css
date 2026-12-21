@@ -449,7 +449,7 @@ code { font: 12px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
 :root[data-theme='dark'] { --sat-math: #9887ef; --sat-total: #2aa596; }
 .sat-refetching { opacity: 0.6; transition: opacity 150ms; }
 .sat-filters .input { width: 160px; }
-.sat-filters .seg { max-width: 100%; overflow-x: auto; scrollbar-width: none; }
+.sat-filters .seg { position: relative; max-width: 100%; overflow-x: auto; scrollbar-width: none; }
 .sat-back { display: inline-flex; align-items: center; gap: 6px; justify-self: start; }
 
 .sat-kpis { display: grid; grid-template-columns: minmax(200px, 1.4fr) repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; }
@@ -862,6 +862,32 @@ code { font: 12px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
 .sat-nopoints { margin-top: 4px; padding: 6px 10px; border-radius: 8px; background: var(--warning-soft); }
 .sat-history td.num, .sat-history th.num, .sat-history td:first-child { white-space: nowrap; }
 .sat-history-here td { background: var(--accent-soft); }
+
+/* The certificates list's tabs that aren't a status, and its teacher filter
+   (spec 37.8). */
+.seg-divider { flex: none; width: 1px; margin: 6px 3px; background: var(--line); }
+.sat-filter-pair { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; max-width: 100%; }
+.sat-teacher-filter .select { width: 230px; max-width: 100%; }
+.sat-view-help { margin-top: -6px; }
+
+/* Improvements: a student a row, opening to their sittings. */
+.sat-better td { vertical-align: top; }
+.sat-better-name {
+  display: inline-flex; align-items: center; gap: 6px; border: 0; background: none; padding: 0; color: inherit;
+  font: inherit; text-align: left; cursor: pointer;
+}
+.sat-better-name:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
+.sat-better-chevron { flex: none; color: var(--text-3); transition: transform 0.15s ease; }
+.sat-better-name[aria-expanded='true'] .sat-better-chevron { transform: rotate(90deg); color: var(--accent); }
+.sat-better-open td { background: var(--surface-2); }
+.sat-better-sittings > td { padding: 4px 12px 14px 34px; background: var(--surface-2); }
+.sat-better-sittings .table-wrap { background: var(--surface); }
+.sat-better-change { display: grid; justify-items: start; gap: 4px; }
+@media (prefers-reduced-motion: reduce) { .sat-better-chevron { transition: none; } }
+@media (max-width: 640px) {
+  .sat-filter-pair, .sat-teacher-filter, .sat-teacher-filter .select { width: 100%; }
+  .sat-better-sittings > td { padding-left: 12px; }
+}
 .sat-split-bonus { max-width: 520px; }
 .sat-split { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
 .sat-split-row { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr) 128px 32px; gap: 12px; align-items: start;

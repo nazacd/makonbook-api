@@ -9026,6 +9026,17 @@ paths:
       security: [{ adminCookie: [] }]
       parameters:
         - { name: status, in: query, schema: { type: string, enum: [counted, review, not_ours, rejected] } }
+        - name: view
+          in: query
+          description: |
+            self_study: the counted results a student studied for on their
+            own in R&W or Math (they had left the subject's groups more than
+            two months before the test, or the teacher taught them a month
+            or less; a split keeps only the two months), any score; status
+            is then ignored. The improvements are their own list,
+            /v1/admin/sat/improvements.
+          schema: { type: string, enum: [self_study] }
+        - $ref: "#/components/parameters/SatTeacherFilter"
         - { name: q, in: query, schema: { type: string }, description: A part of the name on the certificate or in HolliHop }
         - { name: page, in: query, schema: { type: integer, minimum: 0 } }
       responses:
@@ -9035,6 +9046,31 @@ paths:
         "400": { $ref: "#/components/responses/Error" }
         "401": { $ref: "#/components/responses/Error" }
         "422": { $ref: "#/components/responses/Error" }
+  /v1/admin/sat/improvements:
+    get:
+      summary: The students with more than one result
+      description: |
+        Spec 37.8 (D70). The students HolliHop knows with more than one
+        counted result, each with their sittings oldest first, the change
+        from the first to the latest (0 for a section either doesn't show)
+        and the subjects each sitting has the points of (spec 37.7's latest
+        score). The biggest rise in the total first, 50 students a page
+        (from 0). A student is listed for every teacher credited with any of
+        their sittings, and to someone kept to branches when any of their
+        sittings is credited in them.
+      operationId: adminSatImprovements
+      tags: [admin]
+      security: [{ adminCookie: [] }]
+      parameters:
+        - $ref: "#/components/parameters/SatTeacherFilter"
+        - { name: q, in: query, schema: { type: string }, description: Words of the name on a certificate or in HolliHop }
+        - { name: page, in: query, schema: { type: integer, minimum: 0 } }
+      responses:
+        "200":
+          description: A page
+          content: { application/json: { schema: { $ref: "#/components/schemas/SatImprovementPage" } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
   /v1/admin/sat/results/{id}:
     get:
       summary: One result in full
@@ -15266,11 +15302,69 @@ components:
         has_file: { type: boolean }
     SatPage:
       type: object
-      required: [results, total, statuses]
+      required: [results, total, statuses, views, teachers]
       properties:
         results: { type: array, items: { $ref: "#/components/schemas/SatResult" } }
         total: { type: integer }
         statuses: { type: object, additionalProperties: { type: integer } }
+        views:
+          type: object
+          description: The list's other tabs, under the same scope and teacher as statuses (not the search)
+          required: [improvements, self_study]
+          properties:
+            improvements: { type: integer, description: Students with more than one counted result }
+            self_study: { type: integer, description: Self-studied counted results }
+        teachers:
+          type: array
+          description: The teachers credited with results (a merged record counted for the one it went into), by name
+          items:
+            type: object
+            required: [id, name, results]
+            properties:
+              id: { type: integer, format: int32 }
+              name: { type: string }
+              results: { type: integer }
+    SatImprovementPage:
+      type: object
+      required: [students, total]
+      properties:
+        students: { type: array, items: { $ref: "#/components/schemas/SatImprovement" } }
+        total: { type: integer }
+    SatImprovement:
+      type: object
+      required: [student_id, name, sittings, change]
+      properties:
+        student_id: { type: integer, format: int32 }
+        name: { type: string }
+        sittings: { type: array, items: { $ref: "#/components/schemas/SatImprovementSitting" } }
+        change:
+          type: object
+          description: The latest sitting's scores less the first's
+          required: [total, reading_writing, math]
+          properties:
+            total: { type: integer }
+            reading_writing: { type: integer }
+            math: { type: integer }
+    SatImprovementSitting:
+      type: object
+      required: [id, test_date, total, reading_writing, math, points, teachers]
+      properties:
+        id: { type: integer, format: int64 }
+        test_date: { type: string, format: date }
+        total: { type: integer, description: The report's total, else R&W and Math added }
+        reading_writing: { type: integer }
+        math: { type: integer }
+        points: { type: array, items: { type: string, enum: [math, english] }, description: The subjects whose points it has }
+        teachers:
+          type: array
+          description: The teachers credited with each subject, a split's shares each
+          items:
+            type: object
+            required: [subject, teacher_id, name]
+            properties:
+              subject: { type: string, enum: [math, english] }
+              teacher_id: { type: integer, format: int32 }
+              name: { type: string }
     SatCandidate:
       type: object
       required: [id, name, score, studied, credits]
@@ -15646,6 +15740,13 @@ components:
     PlaceRegion: { name: region, in: query, schema: { type: integer, format: int32 }, description: An offline region }
     PlaceOffice: { name: office, in: query, schema: { type: integer, format: int32 }, description: "One branch (HolliHop's office id), or the Online department's office" }
     SatResultID: { name: id, in: path, required: true, schema: { type: integer, format: int64 } }
+    SatTeacherFilter:
+      name: teacher
+      in: query
+      description: |
+        A teacher's id: the results credited to them in either subject, a
+        split's share included, and a record merged into theirs.
+      schema: { type: integer, format: int32, minimum: 1 }
   responses:
     PracticeQuestion:
       description: The question

@@ -1541,6 +1541,7 @@ export type SatSitting = Schemas["SatSitting"];
 export type SatBucket = Schemas["SatBucket"];
 export type SatResult = Schemas["SatResult"];
 export type SatResultDetail = Schemas["SatResultDetail"];
+export type SatImprovement = Schemas["SatImprovement"];
 export type SatCandidate = Schemas["SatCandidate"];
 export type SatSettings = Schemas["SatSettings"];
 export type SatThresholds = Schemas["SatThresholds"];
@@ -1612,13 +1613,38 @@ export function useSatBonuses(date: string, place: Place) {
   });
 }
 
-export function useSatResults(status: SatStatus | "", q: string, page: number) {
+/** The certificates list's filter (spec 37.8): a status ("" for all) or
+ * the self-studies, a teacher (0: everyone) and a search. */
+export type SatListFilter = { status: SatStatus | ""; view: "" | "self_study"; teacher: number; q: string; page: number };
+
+export function useSatResults(f: SatListFilter) {
   return useQuery({
-    queryKey: ["sat", "results", status, q, page],
+    queryKey: ["sat", "results", f],
     queryFn: () =>
       call(
         api.GET("/v1/admin/sat/results", {
-          params: { query: { ...(status ? { status } : {}), ...(q ? { q } : {}), page } },
+          params: {
+            query: {
+              ...(f.view ? { view: f.view } : f.status ? { status: f.status } : {}),
+              ...(f.teacher ? { teacher: f.teacher } : {}),
+              ...(f.q ? { q: f.q } : {}),
+              page: f.page,
+            },
+          },
+        }),
+      ),
+    placeholderData: keepPreviousData,
+  });
+}
+
+/** The students with more than one certificate (spec 37.8's improvements). */
+export function useSatImprovements(teacher: number, q: string, page: number) {
+  return useQuery({
+    queryKey: ["sat", "improvements", teacher, q, page],
+    queryFn: () =>
+      call(
+        api.GET("/v1/admin/sat/improvements", {
+          params: { query: { ...(teacher ? { teacher } : {}), ...(q ? { q } : {}), page } },
         }),
       ),
     placeholderData: keepPreviousData,
