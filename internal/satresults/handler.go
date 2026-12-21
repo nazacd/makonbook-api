@@ -63,6 +63,7 @@ func (h *Handler) RegisterAdmin(mux *http.ServeMux, require, settings func(http.
 	mux.HandleFunc("PUT /v1/admin/sat/results/{id}/credits/{subject}", admin(h.setCredit))
 	mux.HandleFunc("PUT /v1/admin/sat/results/{id}/status", admin(h.setStatus))
 	mux.HandleFunc("GET /v1/admin/sat/students", admin(h.findStudents))
+	mux.HandleFunc("GET /v1/admin/sat/improvements", admin(h.improvements))
 	mux.HandleFunc("GET /v1/admin/sat/teachers", admin(h.findTeachers))
 	mux.HandleFunc("GET /v1/admin/sat/settings", admin(h.settings))
 	mux.HandleFunc("PUT /v1/admin/sat/settings/points", setting(h.savePoints))
@@ -247,18 +248,61 @@ func (h *Handler) removePortrait(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) results(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
-	page := 0
-	if v := q.Get("page"); v != "" {
-		n, err := strconv.Atoi(v)
-		if err != nil || n < 0 {
-			httpx.WriteError(w, r, http.StatusBadRequest, httpx.CodeBadRequest, "page is a number from 0")
-			return
-		}
-		page = n
+	page, ok := pageParam(w, r)
+	if !ok {
+		return
+	}
+	teacher, ok := teacherParam(w, r)
+	if !ok {
+		return
 	}
 	pr, _ := admin.PrincipalFrom(r.Context())
-	out, err := h.svc.Results(r.Context(), pr.Scope(), q.Get("status"), q.Get("q"), page)
+	out, err := h.svc.Results(r.Context(), pr.Scope(),
+		ListFilter{Status: q.Get("status"), View: q.Get("view"), Teacher: teacher, Query: q.Get("q")}, page)
 	h.reply(w, r, "sat results", out, err)
+}
+
+func (h *Handler) improvements(w http.ResponseWriter, r *http.Request) {
+	page, ok := pageParam(w, r)
+	if !ok {
+		return
+	}
+	teacher, ok := teacherParam(w, r)
+	if !ok {
+		return
+	}
+	pr, _ := admin.PrincipalFrom(r.Context())
+	out, err := h.svc.Improvements(r.Context(), pr.Scope(), teacher, r.URL.Query().Get("q"), page)
+	h.reply(w, r, "sat improvements", out, err)
+}
+
+// pageParam is a list's page, from 0.
+func pageParam(w http.ResponseWriter, r *http.Request) (int, bool) {
+	v := r.URL.Query().Get("page")
+	if v == "" {
+		return 0, true
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil || n < 0 {
+		httpx.WriteError(w, r, http.StatusBadRequest, httpx.CodeBadRequest, "page is a number from 0")
+		return 0, false
+	}
+	return n, true
+}
+
+// teacherParam is the teacher a list is kept to: none (0), or a HolliHop
+// teacher's id.
+func teacherParam(w http.ResponseWriter, r *http.Request) (int32, bool) {
+	v := r.URL.Query().Get("teacher")
+	if v == "" {
+		return 0, true
+	}
+	n, err := strconv.ParseInt(v, 10, 32)
+	if err != nil || n <= 0 {
+		httpx.WriteError(w, r, http.StatusBadRequest, httpx.CodeBadRequest, "teacher is a teacher's id")
+		return 0, false
+	}
+	return int32(n), true
 }
 
 func (h *Handler) result(w http.ResponseWriter, r *http.Request) {

@@ -178,7 +178,7 @@ func TestPlaces(t *testing.T) {
 
 func testbek(t *testing.T, s *Service) int64 {
 	t.Helper()
-	page, err := s.Results(t.Context(), scope.Offices{All: true}, "", "Testbek", 0)
+	page, err := s.Results(t.Context(), scope.Offices{All: true}, ListFilter{Query: "Testbek"}, 0)
 	if err != nil || len(page.Results) != 1 {
 		t.Fatalf("Testbek: %+v %v", page, err)
 	}

@@ -18,6 +18,7 @@ import { dateTime, longDate, plainDate } from '../lib/dates';
 import { branch } from '../lib/names';
 import { MATCH, som, STATUS, StatusChip, VALIDITY, Waiting } from './common';
 import { CandidateRow, StudentPicker, TeacherPicker } from './pickers';
+import { ScoreTable } from './ScoreHistory';
 import { pts } from './StatsPage';
 import { SubjectTag } from './TeacherPage';
 
@@ -286,14 +287,6 @@ function Credits({ r }: { r: SatResultDetail }) {
   );
 }
 
-const SUBJECT_SHORT: Record<string, string> = { english: 'R&W', math: 'Math' };
-
-/** "+40", "−20", "" for no change or nothing to compare with. */
-function change(now: number, before: number | undefined): string {
-  if (before == null || !now || !before || now === before) return '';
-  return now > before ? `+${now - before}` : `\u2212${before - now}`;
-}
-
 /** The student's scores over time (spec 37.8): each sitting, how it moved
  * from the one before, and whose points it has (spec 37.7: the latest score,
  * taken while the student was ours). */
@@ -305,46 +298,7 @@ function History({ r }: { r: SatResultDetail }) {
         {r.student_name || 'The student'}’s results, oldest first. The points of a subject are the latest score’s, while the student was still ours; the scores before
         it keep counting in the statistics, with no points, and keep their bonus.
       </p>
-      <div className="table-wrap">
-        <table className="sat-history">
-          <thead>
-            <tr>
-              <th>SAT</th>
-              <th className="num">Total</th>
-              <th className="num">R&amp;W</th>
-              <th className="num">Math</th>
-              <th>Points</th>
-            </tr>
-          </thead>
-          <tbody>
-            {r.history.map((h, i) => {
-              const before = i > 0 ? r.history[i - 1] : undefined;
-              const here = h.id === r.id;
-              const cell = (now: number, was: number | undefined) => {
-                const d = change(now, was);
-                return (
-                  <td className="num tabular">
-                    {now || <span className="faint">none</span>}
-                    {d && <span className={`small sat-change ${d.startsWith('+') ? 'up' : 'down'}`}> {d}</span>}
-                  </td>
-                );
-              };
-              return (
-                <tr key={h.id} className={here ? 'sat-history-here' : undefined} aria-current={here ? 'true' : undefined}>
-                  <td>
-                    {here ? <b>{plainDate(h.test_date)}</b> : <Link to={`/results/certificates/${h.id}`}>{plainDate(h.test_date)}</Link>}
-                    {!h.counted && <span className="small faint"> not counted yet</span>}
-                  </td>
-                  {cell(h.total, before?.total)}
-                  {cell(h.reading_writing, before?.reading_writing)}
-                  {cell(h.math, before?.math)}
-                  <td className="small">{h.points.length > 0 ? h.points.map((p) => SUBJECT_SHORT[p]).join(', ') : <span className="faint">none</span>}</td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
-      </div>
+      <ScoreTable rows={r.history} here={r.id} />
     </section>
   );
 }
