@@ -1,13 +1,15 @@
 import { createElement, Fragment, useSyncExternalStore, type ReactNode } from 'react';
 
-import { DICT } from './dict';
-import type { Entry } from './types';
+import type { Dict, Entry } from './types';
 
-// The panel in English, Russian and Uzbek (Latin), spec 13.10. The code
+// The panel in English, Russian and Uzbek (Latin), spec 13.3. The code
 // writes English, and that English is the key: t('Every teacher') looks the
 // phrase up in the current language's dictionary (src/i18n/dict) and falls
 // back to the English. The language is the browser's until the switcher in
-// the sidebar's foot chooses one, kept in this browser. Switching remounts
+// the sidebar's foot chooses one, kept in this browser. The dictionaries are
+// a chunk of their own, fetched only for Russian or Uzbek: main.tsx waits for
+// ready() before drawing, and setLang() fetches it before it switches.
+// Switching remounts
 // the pages (main.tsx), so t() is a plain function that helpers outside
 // components may call too; only never at import time: a constant built when
 // its file loads marks its English with msg() and is translated where it is
@@ -47,9 +49,32 @@ function pick(): Mode {
 }
 
 let current: Mode = pick();
+let wanted: Mode = current;
 const listeners = new Set<() => void>();
 const htmlLang = (m: Mode) => (document.documentElement.lang = m === 'pseudo' ? 'en' : m);
 htmlLang(current);
+
+let DICT: Record<'ru' | 'uz', Dict> | undefined;
+let loading: Promise<void> | undefined;
+const needsDict = (m: Mode) => m === 'ru' || m === 'uz';
+
+/** Fetches the Russian and Uzbek dictionaries once. Should it fail, the panel stays in English. */
+function loadDict(): Promise<void> {
+  loading ??= import('./dict').then(
+    (m) => {
+      DICT = m.DICT;
+    },
+    () => {
+      loading = undefined; // Tried again on the next switch.
+    },
+  );
+  return loading;
+}
+
+/** Resolves once the current language can be drawn: at once for English. */
+export function ready(): Promise<void> {
+  return needsDict(current) ? loadDict() : Promise.resolve();
+}
 
 /** The current language. */
 export function lang(): Lang {
@@ -63,10 +88,14 @@ export function setLang(next: Lang) {
   } catch {
     // Not kept: the browser's language next time.
   }
-  if (next === current) return;
-  current = next;
-  htmlLang(next);
-  listeners.forEach((l) => l());
+  wanted = next;
+  void (needsDict(next) ? loadDict() : Promise.resolve()).then(() => {
+    // Another choice came after this one, or the dictionaries didn't come.
+    if (wanted !== next || next === current || (needsDict(next) && !DICT)) return;
+    current = next;
+    htmlLang(next);
+    listeners.forEach((l) => l());
+  });
 }
 
 /** The current language, redrawing the component when it changes. */
@@ -90,7 +119,7 @@ const fill = (s: string, vars?: Vars) =>
   vars ? s.replace(/\{(\w+)\}/g, (m, k: string) => (k in vars ? String(vars[k]) : m)) : s;
 
 function entry(key: string): Entry | undefined {
-  return current === 'en' || current === 'pseudo' ? undefined : DICT[current][key];
+  return current === 'en' || current === 'pseudo' ? undefined : DICT?.[current][key];
 }
 
 const pseudo = (s: string) => `⟦${s}⟧`;

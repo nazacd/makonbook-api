@@ -1,8 +1,15 @@
 import { useEffect, useState } from 'react';
 
-import { readingHolliHop, useSatFindStudents, useSatFindTeachers, type SatCandidate } from '../api/hooks';
+import { readingHolliHop, useSatFindStudents, useSatFindTeachers, type SatCandidate, type SatSubject } from '../api/hooks';
 import { Empty, ErrorNotice } from '../components/ui';
+import { t } from '../i18n';
 import { SUBJECT, Waiting } from './common';
+
+/** A HolliHop subject in the panel's language, or as HolliHop wrote it. */
+function subjectName(s: string): string {
+  const known = SUBJECT[s as SatSubject] as string | undefined;
+  return known ? t(known) : s;
+}
 
 function useDebounced(value: string, ms = 250) {
   const [v, setV] = useState(value);
@@ -14,7 +21,7 @@ function useDebounced(value: string, ms = 250) {
 }
 
 /** Finds a HolliHop teacher by name; `onPick` gets the one chosen. */
-export function TeacherPicker({ onPick, busy, label = 'Find a teacher' }: { onPick: (id: number, name: string) => void; busy?: boolean; label?: string }) {
+export function TeacherPicker({ onPick, busy, label = t('Find a teacher') }: { onPick: (id: number, name: string) => void; busy?: boolean; label?: string }) {
   const [q, setQ] = useState('');
   const term = useDebounced(q);
   const found = useSatFindTeachers(term);
@@ -24,16 +31,16 @@ export function TeacherPicker({ onPick, busy, label = 'Find a teacher' }: { onPi
       <input className="input" type="search" autoFocus placeholder={label} aria-label={label} value={q} onChange={(e) => setQ(e.target.value)} />
       {found.isError && <ErrorNotice error={found.error} />}
       {readingHolliHop(found.failureReason) && <Waiting reason={found.failureReason} />}
-      {term.length >= 2 && found.isSuccess && rows.length === 0 && <Empty>Nobody by that name in HolliHop.</Empty>}
+      {term.length >= 2 && found.isSuccess && rows.length === 0 && <Empty>{t('Nobody by that name in HolliHop.')}</Empty>}
       {rows.length > 0 && (
         <div className="results">
-          {rows.map((t) => (
-            <button key={t.id} type="button" className="result" disabled={busy} onClick={() => onPick(t.id, t.name)}>
+          {rows.map((x) => (
+            <button key={x.id} type="button" className="result" disabled={busy} onClick={() => onPick(x.id, x.name)}>
               <span>
-                <b>{t.name}</b>
-                {t.subject && <span className="small muted"> {SUBJECT[t.subject as 'math' | 'english'] ?? t.subject}</span>}
+                <b>{x.name}</b>
+                {x.subject && <span className="small muted"> {subjectName(x.subject)}</span>}
               </span>
-              {!t.employed && <span className="chip plain">Left</span>}
+              {!x.employed && <span className="chip plain">{t('Left|teacher')}</span>}
             </button>
           ))}
         </div>
@@ -47,17 +54,17 @@ export function CandidateRow({ c, onPick, busy, current }: { c: SatCandidate; on
   return (
     <div className={`sat-candidate${current ? ' current' : ''}`}>
       <div>
-        <b>{c.name}</b> <span className="small faint tabular">{Math.round(c.score * 100)}% alike</span>
+        <b>{c.name}</b> <span className="small faint tabular">{t('{n}% alike', { n: Math.round(c.score * 100) })}</span>
         <div className="small muted">
-          {c.studied ? 'Studied here before the test' : 'Not in a group before the test'}
-          {c.credits.length > 0 && `: ${c.credits.map((x) => `${SUBJECT[x.subject]} with ${x.teacher_name}`).join(', ')}`}
+          {c.studied ? t('Studied here before the test') : t('Not in a group before the test')}
+          {c.credits.length > 0 && `: ${c.credits.map((x) => t('{subject} with {teacher}', { subject: t(SUBJECT[x.subject]), teacher: x.teacher_name })).join(', ')}`}
         </div>
       </div>
       {current ? (
-        <span className="chip success">Chosen</span>
+        <span className="chip success">{t('Chosen')}</span>
       ) : (
         <button type="button" className="btn secondary small" disabled={busy} onClick={onPick}>
-          Choose
+          {t('Choose|action')}
         </button>
       )}
     </div>
@@ -72,10 +79,10 @@ export function StudentPicker({ date, onPick, busy, current }: { date: string; o
   const rows = found.data?.students ?? [];
   return (
     <div className="stack" style={{ gap: 8 }}>
-      <input className="input" type="search" placeholder="Find another student in HolliHop" aria-label="Find a student" value={q} onChange={(e) => setQ(e.target.value)} />
+      <input className="input" type="search" placeholder={t('Find another student in HolliHop')} aria-label={t('Find a student')} value={q} onChange={(e) => setQ(e.target.value)} />
       {found.isError && <ErrorNotice error={found.error} />}
       {readingHolliHop(found.failureReason) && <Waiting reason={found.failureReason} />}
-      {term.length >= 2 && found.isSuccess && rows.length === 0 && <Empty>Nobody by that name in HolliHop.</Empty>}
+      {term.length >= 2 && found.isSuccess && rows.length === 0 && <Empty>{t('Nobody by that name in HolliHop.')}</Empty>}
       {rows.map((c) => (
         <CandidateRow key={c.id} c={c} busy={busy} current={c.id === current} onPick={() => onPick(c.id)} />
       ))}

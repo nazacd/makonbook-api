@@ -7,38 +7,38 @@ import {
   type QuestionSummary,
 } from "../api/hooks";
 import { ErrorNotice, Loading, Notice, PageIcon } from "../components/ui";
-import { AlsoIn, RiskChip, StatusChip, SUBJECT } from "./common";
+import { num, t, tn } from "../i18n";
+import { AlsoIn, RiskChip, StatusChip, subjectName } from "./common";
 
 // One test, module by module, worst questions marked.
 export function PracticeTestPage() {
   const { code = "" } = useParams();
-  const test = usePracticeTest(code);
+  const query = usePracticeTest(code);
   const approveAll = useApproveTest(code);
   const navigate = useNavigate();
 
-  if (test.isPending) return <Loading />;
-  if (test.isError)
-    return <ErrorNotice error={test.error} title="Couldn’t load this test" />;
-  const t = test.data;
+  if (query.isPending) return <Loading />;
+  if (query.isError)
+    return <ErrorNotice error={query.error} title={t("Couldn’t load this test")} />;
+  const test = query.data;
 
   const groups: { title: string; rows: QuestionSummary[] }[] = [];
-  for (const q of t.slots) {
-    const title = `${SUBJECT[q.subject] ?? q.subject} · Module ${q.position?.module}`;
+  for (const q of test.slots) {
+    const title = t("{subject}, module {module}", { subject: subjectName(q.subject), module: q.position?.module ?? "" });
     const g = groups[groups.length - 1];
     if (g && g.title === title) g.rows.push(q);
     else groups.push({ title, rows: [q] });
   }
 
-  const toGo = t.questions - t.approved;
+  const toGo = test.questions - test.approved;
   const done = approveAll.data;
-  const count = (n: number) => `${n} ${n === 1 ? "question" : "questions"}`;
   const askApproveAll = () =>
     window.confirm(
-      `Apply the AI’s fixes and approve ${toGo === 1 ? "the question" : `the ${toGo} questions`} of ${t.title} still in review?\n\n` +
-        "Each one gets the AI’s fix without anyone reading it, and is approved in your name. " +
-        "Questions you already edited are approved as they are. " +
-        "The ones the AI has no fix for, or asks a person to look at, stay in review.\n\n" +
-        "Once every question is approved the test is published for students.",
+      [
+        tn(toGo, "Apply the AI’s fixes and approve the question of {title} still in review?", "Apply the AI’s fixes and approve the {n} questions of {title} still in review?", { title: test.title }),
+        t("Each one gets the AI’s fix without anyone reading it, and is approved in your name. Questions you already edited are approved as they are. The ones the AI has no fix for, or asks a person to look at, stay in review."),
+        t("Once every question is approved the test is published for students."),
+      ].join("\n\n"),
     ) && approveAll.mutate();
 
   return (
@@ -46,19 +46,20 @@ export function PracticeTestPage() {
       <div className="page-head">
         <div>
           <div className="small">
-            <Link to="/practice">Practice tests</Link>
+            <Link to="/practice">{t("Practice tests")}</Link>
           </div>
           <h1>
             <PageIcon icon={BookOpenCheck} />
-            {t.title}</h1>
+            {test.title}</h1>
           <p className="muted">
-            {t.approved}/{t.questions} approved · {t.red} red, {t.yellow} yellow
-            to go ·{" "}
-            {t.published > 0
-              ? `students have version ${t.published}${t.open ? "" : "; a new one is published once every question is approved again"}`
-              : t.open
-                ? "publishing for students within a few minutes"
-                : "locked until every question is approved"}
+            {t("{approved}/{total} approved, {red} red and {yellow} yellow to go.", { approved: test.approved, total: test.questions, red: test.red, yellow: test.yellow })}{" "}
+            {test.published > 0
+              ? test.open
+                ? t("Students have version {version}.", { version: test.published })
+                : t("Students have version {version}; a new one is published once every question is approved again.", { version: test.published })
+              : test.open
+                ? t("Publishing for students within a few minutes.")
+                : t("Locked until every question is approved.")}
           </p>
         </div>
         <div className="toolbar">
@@ -70,8 +71,8 @@ export function PracticeTestPage() {
             >
               <CheckCheck size={16} aria-hidden />
               {approveAll.isPending
-                ? "Approving…"
-                : "Apply AI fixes and approve all"}
+                ? t("Approving…")
+                : t("Apply AI fixes and approve all")}
             </button>
           )}
         </div>
@@ -79,7 +80,7 @@ export function PracticeTestPage() {
       {approveAll.isError && (
         <ErrorNotice
           error={approveAll.error}
-          title="Couldn’t approve the questions"
+          title={t("Couldn’t approve the questions")}
         />
       )}
       {done && (
@@ -87,24 +88,24 @@ export function PracticeTestPage() {
           tone={done.left.length > 0 ? "warning" : "success"}
           title={
             done.approved === 0
-              ? "Nothing could be approved"
-              : `${count(done.approved)} approved${done.fixed > 0 ? `, ${done.fixed} of them with the AI’s fix applied` : ""}`
+              ? t("Nothing could be approved")
+              : done.fixed > 0
+                ? tn(done.approved, "{n} question approved, {fixed} of them with the AI’s fix applied", "{n} questions approved, {fixed} of them with the AI’s fix applied", { fixed: num(done.fixed) })
+                : tn(done.approved, "{n} question approved", "{n} questions approved")
           }
         >
           {done.left.length === 0 ? (
-            "Every question of this test is approved."
+            t("Every question of this test is approved.")
           ) : (
             <>
-              {count(done.left.length)} still{" "}
-              {done.left.length === 1 ? "needs" : "need"} a person:
+              {tn(done.left.length, "{n} question still needs a person:", "{n} questions still need a person:")}
               <ul className="left-list">
                 {done.left.map((l) => (
                   <li key={`${l.subject}-${l.module}-${l.position}`}>
                     <Link
-                      to={`/practice/questions/${l.id}?test=${encodeURIComponent(t.code)}`}
+                      to={`/practice/questions/${l.id}?test=${encodeURIComponent(test.code)}`}
                     >
-                      {SUBJECT[l.subject] ?? l.subject} · Module {l.module} · #
-                      {l.position}
+                      {t("{subject}, module {module}, #{position}", { subject: subjectName(l.subject), module: l.module, position: l.position })}
                     </Link>{" "}
                     <span className="muted">{l.reason}</span>
                   </li>
@@ -119,9 +120,9 @@ export function PracticeTestPage() {
           <thead>
             <tr>
               <th className="num">#</th>
-              <th>AI</th>
-              <th>Question</th>
-              <th>Status</th>
+              <th>{t("AI")}</th>
+              <th>{t("Question")}</th>
+              <th>{t("Status")}</th>
             </tr>
           </thead>
           <tbody>
@@ -132,7 +133,7 @@ export function PracticeTestPage() {
               ...g.rows.map((q) => {
                 const open = () =>
                   navigate(
-                    `/practice/questions/${q.id}?test=${encodeURIComponent(t.code)}`,
+                    `/practice/questions/${q.id}?test=${encodeURIComponent(test.code)}`,
                   );
                 return (
                   <tr
@@ -150,9 +151,9 @@ export function PracticeTestPage() {
                     </td>
                     <td>
                       <div className="clamp">
-                        {q.preview || <span className="faint">(empty)</span>}
+                        {q.preview || <span className="faint">{t("(empty)")}</span>}
                       </div>
-                      <AlsoIn places={q.places} test={t.code} />
+                      <AlsoIn places={q.places} test={test.code} />
                     </td>
                     <td>
                       <StatusChip status={q.status} />

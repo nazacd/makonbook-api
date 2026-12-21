@@ -4,6 +4,7 @@ import { Link, useNavigate } from 'react-router';
 
 import { useAddSupportTeacher, useSupportCandidates, useSupportTeachers } from '../api/hooks';
 import { Empty, ErrorNotice, Loading, Notice, PageIcon } from '../components/ui';
+import { num, t, tx } from '../i18n';
 import { Stars, subjectsText } from './common';
 
 // The support teachers (spec 36.1): HolliHop has no mark for one, so the
@@ -21,16 +22,17 @@ export function SupportTeachersPage() {
         <div>
           <h1>
             <PageIcon icon={LifeBuoy} />
-            Support teachers
+            {t('Support teachers')}
           </h1>
           <p className="muted">
-            Teachers who give support lessons to their branch’s students. HolliHop doesn’t mark them, so choose them here among HolliHop’s teachers. Students ask for a topic;
-            the support teacher plans a session for it.
+            {t(
+              'Teachers who give support lessons to their branch’s students. HolliHop doesn’t mark them, so choose them here among HolliHop’s teachers. Students ask for a topic; the support teacher plans a session for it.',
+            )}
           </p>
         </div>
         {!adding && (
           <button className="btn" onClick={() => setAdding(true)}>
-            Add a support teacher
+            {t('Add a support teacher')}
           </button>
         )}
       </div>
@@ -41,48 +43,55 @@ export function SupportTeachersPage() {
         <ErrorNotice error={list.error} />
       ) : rows.length === 0 ? (
         <div className="table-wrap">
-          <Empty>No support teachers in your branches yet.</Empty>
+          <Empty>{t('No support teachers in your branches yet.')}</Empty>
         </div>
       ) : (
         <div className="table-wrap">
           <table>
             <thead>
               <tr>
-                <th>Teacher</th>
-                <th>Branch</th>
-                <th>Subjects</th>
-                <th className="num">Waiting</th>
-                <th className="num">Planned</th>
-                <th className="num">Held</th>
-                <th>Rating</th>
+                <th>{t('Teacher')}</th>
+                <th>{t('Branch')}</th>
+                <th>{t('Subjects')}</th>
+                <th className="num">{t('Waiting|requests')}</th>
+                <th className="num">{t('Planned')}</th>
+                <th className="num">{t('Held')}</th>
+                <th>{t('Rating')}</th>
                 <th />
               </tr>
             </thead>
             <tbody>
-              {rows.map((t) => {
-                const open = () => navigate(`/support/teachers/${t.id}`);
+              {rows.map((x) => {
+                const open = () => navigate(`/support/teachers/${x.id}`);
                 return (
-                  <tr key={t.id} className="clickable" tabIndex={0} onClick={open} onKeyDown={(k) => (k.key === 'Enter' || k.key === ' ') && open()} aria-label={`${t.name}: open`}>
+                  <tr key={x.id} className="clickable" tabIndex={0} onClick={open} onKeyDown={(k) => (k.key === 'Enter' || k.key === ' ') && open()} aria-label={t('{name}: open', { name: x.name })}>
                     <td>
-                      <b>{t.name}</b>
-                      {t.headline && <div className="small muted">{t.headline}</div>}
+                      <b>{x.name}</b>
+                      {x.headline && <div className="small muted">{x.headline}</div>}
                     </td>
-                    <td>{t.office.name}</td>
-                    <td className="small">{subjectsText(t.subjects)}</td>
-                    <td className="num">{t.waiting}</td>
-                    <td className="num">{t.planned}</td>
-                    <td className="num">{t.done}</td>
+                    <td>{x.office.name}</td>
+                    <td className="small">{subjectsText(x.subjects)}</td>
+                    <td className="num">{x.waiting}</td>
+                    <td className="num">{x.planned}</td>
+                    <td className="num">{x.done}</td>
                     <td className="small">
-                      {t.ratings > 0 ? (
+                      {x.ratings > 0 ? (
                         <>
-                          <Stars value={t.average} /> <span className="tabular">{t.average.toFixed(1)}</span> <span className="faint">({t.ratings})</span>
+                          <Stars value={x.average} /> <span className="tabular">{num(x.average, { minimumFractionDigits: 1, maximumFractionDigits: 1 })}</span>{' '}
+                          <span className="faint">({x.ratings})</span>
                         </>
                       ) : (
-                        <span className="faint">None yet</span>
+                        <span className="faint">{t('None yet')}</span>
                       )}
                     </td>
                     <td>
-                      {!t.employed ? <span className="chip danger">Left HolliHop</span> : t.active ? <span className="chip success">On</span> : <span className="chip plain">Off</span>}
+                      {!x.employed ? (
+                        <span className="chip danger">{t('Left HolliHop')}</span>
+                      ) : x.active ? (
+                        <span className="chip success">{t('On')}</span>
+                      ) : (
+                        <span className="chip plain">{t('Off')}</span>
+                      )}
                     </td>
                   </tr>
                 );
@@ -99,8 +108,8 @@ function AddTeacher({ onClose }: { onClose: () => void }) {
   const [q, setQ] = useState('');
   const [debounced, setDebounced] = useState('');
   useEffect(() => {
-    const t = setTimeout(() => setDebounced(q.trim()), 250);
-    return () => clearTimeout(t);
+    const timer = setTimeout(() => setDebounced(q.trim()), 250);
+    return () => clearTimeout(timer);
   }, [q]);
   const found = useSupportCandidates(debounced);
   const add = useAddSupportTeacher();
@@ -112,33 +121,43 @@ function AddTeacher({ onClose }: { onClose: () => void }) {
   return (
     <div className="panel">
       <div className="toolbar" style={{ justifyContent: 'space-between' }}>
-        <h2 style={{ margin: 0 }}>Add a support teacher</h2>
+        <h2 style={{ margin: 0 }}>{t('Add a support teacher')}</h2>
         <button className="btn secondary small" onClick={onClose}>
-          Close
+          {t('Close')}
         </button>
       </div>
       <p className="small muted">
-        HolliHop’s working teachers who aren’t support teachers yet. You see the ones teaching in your branches and the ones teaching no group. They help the students of the
-        branch you choose.
+        {t(
+          'HolliHop’s working teachers who aren’t support teachers yet. You see the ones teaching in your branches and the ones teaching no group. They help the students of the branch you choose.',
+        )}
       </p>
-      <input className="input" type="search" autoFocus placeholder="Find a teacher by name" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Find a teacher" style={{ maxWidth: 360 }} />
-      {add.isError && <ErrorNotice error={add.error} title="Not added" />}
+      <input
+        className="input"
+        type="search"
+        autoFocus
+        placeholder={t('Find a teacher by name')}
+        value={q}
+        onChange={(e) => setQ(e.target.value)}
+        aria-label={t('Find a teacher')}
+        style={{ maxWidth: 360 }}
+      />
+      {add.isError && <ErrorNotice error={add.error} title={t('Not added')} />}
       {found.isPending ? (
         <Loading />
       ) : found.isError ? (
         <ErrorNotice error={found.error} />
       ) : offices.length === 0 ? (
-        <Notice tone="warning">You have no branch to add support teachers to.</Notice>
+        <Notice tone="warning">{t('You have no branch to add support teachers to.')}</Notice>
       ) : found.data.candidates.length === 0 ? (
-        <Empty>{debounced ? 'Nobody by that name.' : 'No teacher to add.'}</Empty>
+        <Empty>{debounced ? t('Nobody by that name.') : t('No teacher to add.')}</Empty>
       ) : (
         <div className="table-wrap" style={{ maxHeight: 420, overflow: 'auto' }}>
           <table>
             <thead>
               <tr>
-                <th>Teacher</th>
-                <th>Teaches at</th>
-                <th>Support teacher of</th>
+                <th>{t('Teacher')}</th>
+                <th>{t('Teaches at')}</th>
+                <th>{t('Support teacher of')}</th>
                 <th />
               </tr>
             </thead>
@@ -149,9 +168,9 @@ function AddTeacher({ onClose }: { onClose: () => void }) {
                     <b>{c.name}</b>
                     <div className="small faint">HolliHop {c.id}</div>
                   </td>
-                  <td className="small">{c.offices.length > 0 ? c.offices.map((o) => o.name).join(', ') : <span className="faint">No group now</span>}</td>
+                  <td className="small">{c.offices.length > 0 ? c.offices.map((o) => o.name).join(', ') : <span className="faint">{t('No group now')}</span>}</td>
                   <td>
-                    <select className="select" value={officeOf(c)} aria-label={`${c.name}: branch`} onChange={(e) => setOffice({ ...office, [c.id]: Number(e.target.value) })}>
+                    <select className="select" value={officeOf(c)} aria-label={t('{name}: branch', { name: c.name })} onChange={(e) => setOffice({ ...office, [c.id]: Number(e.target.value) })}>
                       {offices.map((o) => (
                         <option key={o.id} value={o.id}>
                           {o.name}
@@ -169,7 +188,7 @@ function AddTeacher({ onClose }: { onClose: () => void }) {
                           { onSuccess: (d) => void navigate(`/support/teachers/${d.profile.id}`) },
                         )
                       }>
-                      Add
+                      {t('Add')}
                     </button>
                   </td>
                 </tr>
@@ -179,7 +198,9 @@ function AddTeacher({ onClose }: { onClose: () => void }) {
         </div>
       )}
       <p className="small muted" style={{ margin: 0 }}>
-        Not in the list? They must be in HolliHop and not fired; a teacher of another branch is added by that branch’s admin, or by a manager. See also <Link to="/support/topics">the topics</Link>.
+        {tx('Not in the list? They must be in HolliHop and not fired; a teacher of another branch is added by that branch’s admin, or by a manager. See also {topics}.', {
+          topics: <Link to="/support/topics">{t('the topics')}</Link>,
+        })}
       </p>
     </div>
   );

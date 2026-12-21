@@ -15,6 +15,7 @@ import {
   type GroupGrades,
 } from '../api/hooks';
 import { Empty, ErrorNotice, Loading, Notice, PageIcon } from '../components/ui';
+import { msg, num, t, tn, tx } from '../i18n';
 import { dateTime, shortDate } from '../lib/dates';
 import { KIND } from './common';
 import { GroupPicker } from './GroupPicker';
@@ -29,24 +30,24 @@ type Weights = GradeSettings['weights'];
 type PartKey = keyof Weights;
 
 export const PARTS: { key: PartKey; label: string; short: string }[] = [
-  { key: 'rating', label: 'Teacher assessment', short: 'Teachers' },
-  { key: 'monthly', label: 'Monthly exams', short: 'Monthly' },
-  { key: 'midterm', label: 'Mid-term', short: 'Mid-term' },
-  { key: 'final', label: 'Final', short: 'Final' },
+  { key: 'rating', label: msg('Teacher assessment'), short: msg('Teachers') },
+  { key: 'monthly', label: msg('Monthly exams'), short: msg('Monthly|exams') },
+  { key: 'midterm', label: msg('Mid-term'), short: msg('Mid-term') },
+  { key: 'final', label: msg('Final'), short: msg('Final') },
 ];
 
-const pct = (n: number) => `${Number.isInteger(n) ? n : n.toFixed(1)}%`;
+const pct = (n: number) => `${Number.isInteger(n) ? num(n) : num(n, { minimumFractionDigits: 1, maximumFractionDigits: 1 })}%`;
 
 /** "Now, from 1 Dec" or "To 30 Nov 2026". */
 function courseLabel(c: Course): string {
-  if (c.current) return c.from ? `Now, from ${shortDate(c.from)}` : 'Now';
-  return `To ${shortDate(c.to!)}`;
+  if (c.current) return c.from ? t('Now, from {date}', { date: shortDate(c.from) }) : t('Now');
+  return t('To {date}', { date: shortDate(c.to!) });
 }
 
 /** The ?group= and ?course= of the page. */
 function useChoice(): [number | undefined, number | undefined, (group: number | undefined, course?: number) => void] {
   const [params, setParams] = useSearchParams();
-  const num = (k: string) => {
+  const idOf = (k: string) => {
     const v = params.get(k);
     return v && /^\d+$/.test(v) ? Number(v) : undefined;
   };
@@ -61,7 +62,7 @@ function useChoice(): [number | undefined, number | undefined, (group: number | 
       },
       { replace: true },
     );
-  return [num('group'), num('course'), set];
+  return [idOf('group'), idOf('course'), set];
 }
 
 export function GradesPage() {
@@ -74,24 +75,24 @@ export function GradesPage() {
         <div>
           <h1>
             <PageIcon icon={GraduationCap} />
-            Grades
+            {t('Grades')}
           </h1>
-          <p className="muted">Each student’s course grade, made from the teachers’ ratings and the exams’ results. A course runs to the group’s next final.</p>
+          <p className="muted">{t('Each student’s course grade, made from the teachers’ ratings and the exams’ results. A course runs to the group’s next final.')}</p>
         </div>
         <div className="toolbar">
           <GroupPicker value={group} onChange={(id) => choose(id)} />
           <Link className="btn secondary" to="/grades/rules">
-            <Scale size={16} aria-hidden /> Grade rules
+            <Scale size={16} aria-hidden /> {t('Grade rules')}
           </Link>
         </div>
       </div>
 
       {group === undefined ? (
-        <Empty>Choose a group to see its students’ grades.</Empty>
+        <Empty>{t('Choose a group to see its students’ grades.')}</Empty>
       ) : grades.isPending ? (
         <Loading />
       ) : grades.isError ? (
-        <ErrorNotice error={grades.error} title="Couldn’t load the grades" />
+        <ErrorNotice error={grades.error} title={t('Couldn’t load the grades')} />
       ) : (
         <CourseView data={grades.data} stale={grades.isPlaceholderData} onCourse={(n) => choose(group, n)} />
       )}
@@ -114,7 +115,7 @@ function CourseView({ data, stale, onCourse }: { data: GroupGrades; stale: boole
   return (
     <div className="stack" style={{ opacity: stale ? 0.6 : 1, transition: 'opacity .15s' }}>
       <div className="gr-courses">
-        <div className="seg" role="tablist" aria-label="Course">
+        <div className="seg" role="tablist" aria-label={t('Course')}>
           {[...data.courses].reverse().map((x) => (
             <button key={x.number} role="tab" aria-selected={x.number === c.number} className={x.number === c.number ? 'on' : ''} onClick={() => onCourse(x.number)}>
               {courseLabel(x)}
@@ -126,7 +127,7 @@ function CourseView({ data, stale, onCourse }: { data: GroupGrades; stale: boole
       <div className="card gr-summary">
         <div>
           <div className="gr-eyebrow">
-            {data.group.name}, course {c.number}
+            {t('{group}, course {n}', { group: data.group.name, n: c.number })}
           </div>
           <h2 className="gr-title">{courseTitle(c)}</h2>
           <p className="small muted">{courseNote(c)}</p>
@@ -134,32 +135,32 @@ function CourseView({ data, stale, onCourse }: { data: GroupGrades; stale: boole
         <div className="gr-figures">
           <div>
             <b>{mean === null ? '–' : pct(Math.round(mean * 10) / 10)}</b>
-            <span>Average</span>
+            <span>{t('Average')}</span>
           </div>
           <div>
             <b>
               {graded.length}
               <small>/{data.students.length}</small>
             </b>
-            <span>Graded</span>
+            <span>{t('Graded')}</span>
           </div>
           <div>
             <b>{data.exams.length}</b>
-            <span>{data.exams.length === 1 ? 'Exam' : 'Exams'}</span>
+            <span>{tn(data.exams.length, 'Exam', 'Exams')}</span>
           </div>
         </div>
-        <div className="gr-weights" aria-label="Weights">
+        <div className="gr-weights" aria-label={t('Weights')}>
           {PARTS.map((p) => (
             <span key={p.key} className="gr-weight">
-              {p.label} <b>{w[p.key]}%</b>
+              {t(p.label)} <b>{w[p.key]}%</b>
             </span>
           ))}
-          {data.settings.drop_lowest_monthly && <span className="gr-weight">Lowest monthly exam left out</span>}
+          {data.settings.drop_lowest_monthly && <span className="gr-weight">{t('Lowest monthly exam left out')}</span>}
         </div>
       </div>
 
       {data.students.length === 0 ? (
-        <Empty>Nobody is in this group now, and nobody has anything in this course.</Empty>
+        <Empty>{t('Nobody is in this group now, and nobody has anything in this course.')}</Empty>
       ) : (
         <div className="table-wrap">
           <table className="gr-table">
@@ -167,37 +168,37 @@ function CourseView({ data, stale, onCourse }: { data: GroupGrades; stale: boole
               <tr className="gr-groups">
                 <th rowSpan={2} className="gr-stick">
                   <button className={`gr-sort ${order === 'name' ? 'on' : ''}`} onClick={() => setOrder('name')} aria-pressed={order === 'name'}>
-                    Student
+                    {t('Student')}
                   </button>
                 </th>
                 <th colSpan={1 + PARTS.length} className="gr-group">
-                  Course grade
+                  {t('Course grade')}
                 </th>
                 {data.exams.length > 0 && (
                   <th colSpan={data.exams.length} className="gr-group gr-first">
-                    {data.exams.length === 1 ? 'The exam' : 'Each exam'}
+                    {data.exams.length === 1 ? t('The exam') : t('Each exam')}
                   </th>
                 )}
               </tr>
               <tr>
                 <th className="num">
                   <button className={`gr-sort ${order === 'grade' ? 'on' : ''}`} onClick={() => setOrder('grade')} aria-pressed={order === 'grade'}>
-                    Grade
+                    {t('Grade')}
                   </button>
                 </th>
                 {PARTS.map((p) => (
                   <th key={p.key} className="num gr-part-h">
-                    {p.short}
+                    {t(p.short)}
                     <span className="gr-h-note">{w[p.key]}%</span>
                   </th>
                 ))}
                 {data.exams.map((e, i) => (
                   <th key={e.id} className={`num gr-exam ${i === 0 ? 'gr-first' : ''}`}>
-                    <span className={`gr-kind ${e.kind}`}>{KIND[e.kind]}</span>
+                    <span className={`gr-kind ${e.kind}`}>{t(KIND[e.kind])}</span>
                     <span className="gr-exam-title" title={e.title}>
                       {e.title}
                     </span>
-                    <span className="gr-h-note">{e.published ? shortDate(e.date) : `${shortDate(e.date)}, not out`}</span>
+                    <span className="gr-h-note">{e.published ? shortDate(e.date) : t('{date}, not out', { date: shortDate(e.date) })}</span>
                   </th>
                 ))}
               </tr>
@@ -211,23 +212,23 @@ function CourseView({ data, stale, onCourse }: { data: GroupGrades; stale: boole
         </div>
       )}
       <p className="small faint gr-foot">
-        Teachers is the mean of the student’s ratings in the course, each the mean of its five out of 10. Absent, late and annulled papers count 0 until a retake’s paper replaces them. A part with nothing in it yet is
-        left out and the others count for more: then the part says what it counts for in that student’s grade.
+        {t('Teachers is the mean of the student’s ratings in the course, each the mean of its five out of 10.')}{' '}
+        {t('Absent, late and annulled papers count 0 until a retake’s paper replaces them.')}{' '}
+        {t('A part with nothing in it yet is left out and the others count for more: then the part says what it counts for in that student’s grade.')}
       </p>
     </div>
   );
 }
 
 function courseTitle(c: Course): string {
-  if (c.current) return c.from ? `From ${shortDate(c.from)}, no final yet` : 'No final yet';
-  const from = c.from ? `${shortDate(c.from)} to ` : 'To ';
-  return `${from}${shortDate(c.to!)}`;
+  if (c.current) return c.from ? t('From {date}, no final yet', { date: shortDate(c.from) }) : t('No final yet');
+  return c.from ? t('{from} to {to}', { from: shortDate(c.from), to: shortDate(c.to!) }) : t('To {date}', { date: shortDate(c.to!) });
 }
 
 function courseNote(c: Course): string {
-  if (c.current) return 'Grades so far: the course ends with the group’s next final.';
+  if (c.current) return t('Grades so far: the course ends with the group’s next final.');
   const finals = c.finals.map((f) => f.title).join(', ');
-  return c.so_far ? `Ends with ${finals}, whose results aren’t out yet: grades so far.` : `Ended with ${finals}.`;
+  return c.so_far ? t('Ends with {finals}, whose results aren’t out yet: grades so far.', { finals }) : t('Ended with {finals}.', { finals });
 }
 
 function Row({ s, exams, weights }: { s: GradeStudent; exams: GroupGrades['exams']; weights: Weights }) {
@@ -240,15 +241,15 @@ function Row({ s, exams, weights }: { s: GradeStudent; exams: GroupGrades['exams
         <div className="gr-name">
           {s.last_name} {s.first_name}
         </div>
-        {!s.current && <div className="small faint">Not in the group now</div>}
+        {!s.current && <div className="small faint">{t('Not in the group now')}</div>}
       </td>
       <td className="num">
         <GradeCell s={s} />
       </td>
       {PARTS.map((p) => {
         const notes = [];
-        if (p.key === 'rating' && rating) notes.push(`${rating.count} ${rating.count === 1 ? 'rating' : 'ratings'}`);
-        if (p.key !== 'rating' && byHand.some((r) => r.kind === p.key)) notes.push('one by hand');
+        if (p.key === 'rating' && rating) notes.push(tn(rating.count, '{n} rating', '{n} ratings'));
+        if (p.key !== 'rating' && byHand.some((r) => r.kind === p.key)) notes.push(t('one by hand'));
         return (
           <td key={p.key} className="num gr-part">
             <PartCell part={s.parts[p.key]} weight={weights[p.key]} notes={notes} />
@@ -269,7 +270,7 @@ function Row({ s, exams, weights }: { s: GradeStudent; exams: GroupGrades['exams
 function PartCell({ part, weight, notes }: { part: GradeStudent['parts']['rating']; weight: number; notes: string[] }) {
   if (!part) return <span className="faint">–</span>;
   const lines = [...notes];
-  if (Math.abs(part.weight - weight) > 0.05) lines.push(`counts ${pct(part.weight)}`);
+  if (Math.abs(part.weight - weight) > 0.05) lines.push(t('counts {pct}', { pct: pct(part.weight) }));
   return (
     <div className="gr-cell">
       <span>{pct(part.percent)}</span>
@@ -278,33 +279,33 @@ function PartCell({ part, weight, notes }: { part: GradeStudent['parts']['rating
   );
 }
 
-const MISSED: Record<string, string> = { absent: 'Absent', late: 'Late', annulled: 'Annulled' };
+const MISSED: Record<string, string> = { absent: msg('Absent'), late: msg('Late'), annulled: msg('Annulled') };
 
 function ResultCell({ r }: { r?: CourseResult }) {
   if (!r) return <span className="faint">–</span>;
   if (r.status in MISSED)
     return (
-      <span className="gr-missed" title={`${MISSED[r.status]}: counts 0 until a retake`}>
-        {MISSED[r.status]} <b>0</b>
+      <span className="gr-missed" title={t('{status}: counts 0 until a retake', { status: t(MISSED[r.status]!) })}>
+        {t(MISSED[r.status]!)} <b>0</b>
       </span>
     );
   return (
-    <div className={`gr-cell ${r.dropped ? 'gr-dropped' : ''}`} title={r.dropped ? 'The lowest monthly exam: left out' : undefined}>
+    <div className={`gr-cell ${r.dropped ? 'gr-dropped' : ''}`} title={r.dropped ? t('The lowest monthly exam: left out') : undefined}>
       <span>{pct(r.percent)}</span>
       <span className="gr-share">
-        {r.score} of {r.maximum}
+        {t('{n} of {total}', { n: r.score ?? '', total: r.maximum ?? '' })}
       </span>
     </div>
   );
 }
 
 function GradeCell({ s }: { s: GradeStudent }) {
-  if (!s.grade) return <span className="faint">No grade yet</span>;
+  if (!s.grade) return <span className="faint">{t('No grade yet')}</span>;
   const tone = s.grade.percent >= 80 ? 'good' : s.grade.percent >= 65 ? 'watch' : 'bad';
   return (
     <div className="gr-grade">
       <b>{pct(s.grade.percent)}</b>
-      <span className={`gr-letter ${tone}`} title={`${s.grade.points.toFixed(1)} points`}>
+      <span className={`gr-letter ${tone}`} title={t('{n} points', { n: num(s.grade.points, { minimumFractionDigits: 1, maximumFractionDigits: 1 }) })}>
         {s.grade.letter}
       </span>
     </div>
@@ -326,13 +327,13 @@ export function GradeRulesPage() {
         <div>
           <h1>
             <PageIcon icon={Scale} />
-            Grade rules
+            {t('Grade rules')}
           </h1>
-          <p className="muted">How a course grade is made. A change applies at once to every group’s grades, past courses too.</p>
+          <p className="muted">{t('How a course grade is made. A change applies at once to every group’s grades, past courses too.')}</p>
         </div>
         <div className="toolbar">
           <Link className="btn secondary" to="/grades">
-            Back to the grades
+            {t('Back to the grades')}
           </Link>
         </div>
       </div>
@@ -353,18 +354,18 @@ function RulesForm({ settings, save }: { settings: GradeSettings; save: ReturnTy
 
   const w = Object.fromEntries(PARTS.map((p) => [p.key, Number(weights[p.key])])) as Weights;
   const badWeight = PARTS.some((p) => !/^\d{1,3}$/.test(weights[p.key].trim()) || w[p.key] > 100);
-  const sum = PARTS.reduce((t, p) => t + (Number.isFinite(w[p.key]) ? w[p.key] : 0), 0);
+  const sum = PARTS.reduce((acc, p) => acc + (Number.isFinite(w[p.key]) ? w[p.key] : 0), 0);
   const scale: GradeBand[] = bands.map((b) => ({ letter: b.letter.trim(), from: Number(b.from.replace(',', '.')), points: Number(b.points.replace(',', '.')) }));
   const problem = (() => {
-    if (badWeight) return 'Each weight is a whole number from 0 to 100.';
-    if (sum !== 100) return `The weights add up to ${sum}, not 100.`;
-    if (scale.length === 0) return 'The scale needs a letter.';
-    if (scale.some((b) => b.letter === '' || [...b.letter].length > 4)) return 'Each letter is 1 to 4 characters.';
-    if (new Set(scale.map((b) => b.letter)).size !== scale.length) return 'Each letter once.';
-    if (scale.some((b) => !Number.isFinite(b.from) || b.from < 0 || b.from > 100)) return 'Each letter starts at 0 to 100 %.';
-    if (scale.some((b) => !Number.isFinite(b.points) || b.points < 0 || b.points > 10)) return 'Points are 0 to 10.';
-    if (new Set(scale.map((b) => b.from)).size !== scale.length) return 'Two letters start at the same percent.';
-    if (!scale.some((b) => b.from === 0)) return 'The lowest letter starts at 0 %, so every grade has one.';
+    if (badWeight) return t('Each weight is a whole number from 0 to 100.');
+    if (sum !== 100) return t('The weights add up to {sum}, not 100.', { sum });
+    if (scale.length === 0) return t('The scale needs a letter.');
+    if (scale.some((b) => b.letter === '' || [...b.letter].length > 4)) return t('Each letter is 1 to 4 characters.');
+    if (new Set(scale.map((b) => b.letter)).size !== scale.length) return t('Each letter once.');
+    if (scale.some((b) => !Number.isFinite(b.from) || b.from < 0 || b.from > 100)) return t('Each letter starts at 0 to 100 %.');
+    if (scale.some((b) => !Number.isFinite(b.points) || b.points < 0 || b.points > 10)) return t('Points are 0 to 10.');
+    if (new Set(scale.map((b) => b.from)).size !== scale.length) return t('Two letters start at the same percent.');
+    if (!scale.some((b) => b.from === 0)) return t('The lowest letter starts at 0 %, so every grade has one.');
     return null;
   })();
   const sorted = [...scale].sort((a, b) => b.from - a.from);
@@ -376,8 +377,8 @@ function RulesForm({ settings, save }: { settings: GradeSettings; save: ReturnTy
   // The example the spec gives: ratings 90 %, monthly exams 70 %, a mid-term of 80 %, no final yet.
   const example = { rating: 90, monthly: 70, midterm: 80 } as const;
   const shown = (Object.keys(example) as (keyof typeof example)[]).filter((k) => w[k] > 0);
-  const total = shown.reduce((t, k) => t + w[k], 0);
-  const soFar = total > 0 ? Math.round((shown.reduce((t, k) => t + w[k] * example[k], 0) / total) * 10) / 10 : null;
+  const total = shown.reduce((acc, k) => acc + w[k], 0);
+  const soFar = total > 0 ? Math.round((shown.reduce((acc, k) => acc + w[k] * example[k], 0) / total) * 10) / 10 : null;
   const letter = soFar === null ? null : (sorted.find((b) => soFar >= b.from)?.letter ?? null);
 
   return (
@@ -390,15 +391,15 @@ function RulesForm({ settings, save }: { settings: GradeSettings; save: ReturnTy
       }}>
       <section className="card">
         <div className="card-head">
-          <h2>Weights</h2>
-          <span className={`chip ${sum === 100 && !badWeight ? 'success' : 'warning'}`}>{badWeight ? 'Check the weights' : `${sum} of 100`}</span>
+          <h2>{t('Weights')}</h2>
+          <span className={`chip ${sum === 100 && !badWeight ? 'success' : 'warning'}`}>{badWeight ? t('Check the weights') : t('{n} of {total}', { n: sum, total: 100 })}</span>
         </div>
         <div className="gr-weight-grid">
           {PARTS.map((p) => (
             <label key={p.key} className="gr-weight-field">
-              <span>{p.label}</span>
+              <span>{t(p.label)}</span>
               <span className="gr-weight-input">
-                <input className="input" inputMode="numeric" value={weights[p.key]} onChange={(e) => setWeights({ ...weights, [p.key]: e.target.value })} aria-label={`${p.label} weight`} />
+                <input className="input" inputMode="numeric" value={weights[p.key]} onChange={(e) => setWeights({ ...weights, [p.key]: e.target.value })} aria-label={t('{part} weight', { part: t(p.label) })} />
                 <span>%</span>
               </span>
             </label>
@@ -412,51 +413,53 @@ function RulesForm({ settings, save }: { settings: GradeSettings; save: ReturnTy
         <label className="gr-check">
           <input type="checkbox" checked={drop} onChange={(e) => setDrop(e.target.checked)} />
           <span>
-            <b>Drop the lowest monthly exam</b>
-            <span className="small muted"> With three or more in a course, the lowest is left out.</span>
+            <b>{t('Drop the lowest monthly exam')}</b>
+            <span className="small muted"> {t('With three or more in a course, the lowest is left out.')}</span>
           </span>
         </label>
         <p className="small muted gr-example">
-          A part with nothing in it yet is left out and the others count for more. With these weights, a student with ratings of 90 %, monthly exams of 70 % and a mid-term of 80 %, before the final, has{' '}
-          <b>{soFar === null ? 'no grade yet' : `${pct(soFar)}${letter ? ` (${letter})` : ''}`}</b>.
+          {t('A part with nothing in it yet is left out and the others count for more.')}{' '}
+          {tx('With these weights, a student with ratings of 90 %, monthly exams of 70 % and a mid-term of 80 %, before the final, has {grade}.', {
+            grade: <b>{soFar === null ? t('no grade yet') : `${pct(soFar)}${letter ? ` (${letter})` : ''}`}</b>,
+          })}
         </p>
       </section>
 
       <section className="card">
         <div className="card-head">
-          <h2>Scale</h2>
+          <h2>{t('Scale')}</h2>
           <button type="button" className="btn secondary small" disabled={bands.length >= 15} onClick={() => setBands([...bands, { letter: '', from: '', points: '' }])}>
-            <Plus size={14} aria-hidden /> Add a letter
+            <Plus size={14} aria-hidden /> {t('Add a letter')}
           </button>
         </div>
-        <p className="small muted">A grade gets the letter whose starting percent it reaches.</p>
+        <p className="small muted">{t('A grade gets the letter whose starting percent it reaches.')}</p>
         <div className="table-wrap gr-scale">
           <table>
             <thead>
               <tr>
-                <th>Letter</th>
-                <th className="num">From</th>
-                <th className="num">Points</th>
-                <th aria-label="Remove" />
+                <th>{t('Letter')}</th>
+                <th className="num">{t('From')}</th>
+                <th className="num">{t('Points')}</th>
+                <th aria-label={t('Remove')} />
               </tr>
             </thead>
             <tbody>
               {bands.map((b, i) => (
                 <tr key={i}>
                   <td>
-                    <input className="input" value={b.letter} maxLength={4} aria-label="Letter" onChange={(e) => setBands(bands.map((x, j) => (j === i ? { ...x, letter: e.target.value } : x)))} />
+                    <input className="input" value={b.letter} maxLength={4} aria-label={t('Letter')} onChange={(e) => setBands(bands.map((x, j) => (j === i ? { ...x, letter: e.target.value } : x)))} />
                   </td>
                   <td className="num">
                     <span className="gr-weight-input">
-                      <input className="input" inputMode="decimal" value={b.from} aria-label={`Where ${b.letter || 'this letter'} starts`} onChange={(e) => setBands(bands.map((x, j) => (j === i ? { ...x, from: e.target.value } : x)))} />
+                      <input className="input" inputMode="decimal" value={b.from} aria-label={b.letter ? t('Where {letter} starts', { letter: b.letter }) : t('Where this letter starts')} onChange={(e) => setBands(bands.map((x, j) => (j === i ? { ...x, from: e.target.value } : x)))} />
                       <span>%</span>
                     </span>
                   </td>
                   <td className="num">
-                    <input className="input" inputMode="decimal" value={b.points} aria-label={`Points of ${b.letter || 'this letter'}`} onChange={(e) => setBands(bands.map((x, j) => (j === i ? { ...x, points: e.target.value } : x)))} />
+                    <input className="input" inputMode="decimal" value={b.points} aria-label={b.letter ? t('Points of {letter}', { letter: b.letter }) : t('Points of this letter')} onChange={(e) => setBands(bands.map((x, j) => (j === i ? { ...x, points: e.target.value } : x)))} />
                   </td>
                   <td className="num">
-                    <button type="button" className="icon-btn" aria-label={`Remove ${b.letter || 'this letter'}`} disabled={bands.length <= 1} onClick={() => setBands(bands.filter((_, j) => j !== i))}>
+                    <button type="button" className="icon-btn" aria-label={b.letter ? t('Remove {letter}', { letter: b.letter }) : t('Remove this letter')} disabled={bands.length <= 1} onClick={() => setBands(bands.filter((_, j) => j !== i))}>
                       <Trash2 size={15} aria-hidden />
                     </button>
                   </td>
@@ -469,16 +472,21 @@ function RulesForm({ settings, save }: { settings: GradeSettings; save: ReturnTy
 
       <div className="gr-save">
         {save.isError ? (
-          <Notice tone="error" title="Couldn’t save">
+          <Notice tone="error" title={t('Couldn’t save')}>
             {describe(save.error)}
           </Notice>
         ) : (
           <span className="small muted">
-            {problem ?? (save.isSuccess && !changed ? 'Saved. Every grade follows.' : settings.updated_by ? `Last changed by ${settings.updated_by}, ${dateTime(settings.updated_at!)}.` : 'The school’s first rules.')}
+            {problem ??
+              (save.isSuccess && !changed
+                ? t('Saved. Every grade follows.')
+                : settings.updated_by
+                  ? t('Last changed by {name}, {when}.', { name: settings.updated_by, when: dateTime(settings.updated_at!) })
+                  : t('The school’s first rules.'))}
           </span>
         )}
         <button className="btn" disabled={!changed || problem !== null || save.isPending}>
-          {save.isPending ? 'Saving…' : 'Save the rules'}
+          {save.isPending ? t('Saving…') : t('Save the rules')}
         </button>
       </div>
     </form>

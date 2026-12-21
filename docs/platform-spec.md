@@ -93,6 +93,7 @@ enrol).
 | D68 | **Claude checks names under 95 %** (37.3): a name less than 0.95 alike to a HolliHop student is put to Claude Haiku, which **decides**: its yes counts the result, its no sends it to a person with its reason. The student of a result stays editable on the certificate's page (Find another), for the mismatches it misses. Claude is told that most of the office's administrators mistype students' names in HolliHop, so a likely mistyping of the same name is the same person; answers given before that are asked again. | 2026-12-20, the product owner. |
 | D69 | **The latest score has the points** (37.7): when a student has more than one score in a subject, the points are the **latest** sitting's, and every earlier sitting's points are cancelled, as long as the student was still in the subject's group, or had left it two months or less before that latest test (else the later sitting earns nothing and cancels nothing). The earlier sittings keep counting in the statistics, with no points, and **keep their bonus** (each sitting pays in full, D66). Each certificate shows the student's **score history**, so their improvements can be followed; a section of score improvements may be built on it later. Replaces "a student's best score in a subject counts, once". | 2026-12-20, the product owner. |
 | D70 | **Improvements and Self-studies** (37.8): the Certificates list gains two tabs beside its statuses. **Improvements** are the students HolliHop knows with more than one counted certificate, a row each: their sittings, the first and latest score and the change, the biggest rise first, opening to every sitting. **Self-studies** are the counted certificates with a subject that earns no points because the student studied for it on their own: they had left our group more than two months before the test, or we taught them a month or less (37.4), whatever the score; a score under the points table, or points that went to a later score, isn't self-study. The list is filtered by **teacher**: a certificate is any teacher's credited on it, in either subject, a split's share included; a student in Improvements is any teacher's credited with one of their sittings. And it is settled that a later sitting taken over two months after the student left takes no points from the earlier ones (D69). | 2026-12-21, the product owner. |
+| D71 | **The admin panel in three languages** (13.3): English, Russian and **Uzbek in the Latin script**. It opens in the **browser's language** (Russian, Uzbek or English, whichever the browser prefers first; English otherwise), and EN, RU, UZ changes it, **kept in the browser**, not on the server. Everything the panel itself writes is translated; **what the API writes stays in English for now** (its errors, the credits' reasons, Claude's reasons), to translate in a later step. | 2026-12-21, the product owner. |
 | D44 | **Competitions** (section 26): editors make them in the admin panel from bank topics or reserved questions; strict (one attempt, the server's clock, answers hidden until the end); open to free accounts; prizes only as a line of text for now. | 2026-11-14. |
 | D43 | **The question bank** (section 22.8): every answer to a bank question is kept (`question_answers`) for solved counts and analytics; practice sets as a timed rush or at one's own pace with each question checked; analytics and the bank open to every student with a phone, no paid tier. | 2026-11-13. |
 | D42 | **Vocabulary, social** (section 11.4–11.6): word games (Pairs, Unscramble, Fill the gap) whose results are kept on the server and shown to teachers; a monthly **leaderboard** of everyone (names shortened) for all students, and of their own groups for enrolled students only; **students make decks**, private or shared with everyone, moderated by teachers and by students' reports. | 2026-11-11. |
@@ -697,6 +698,23 @@ username is free again.
   used remembered in the browser. A SATMAKON account is checked by us alone: HolliHop isn't asked, and nothing about
   being fired applies. The limits are the sign-in's (20 a network, 5 a name and kind, in 15 minutes); a wrong
   username or password costs the same time either way.
+
+### 13.3 Languages (D71)
+
+The panel speaks **English, Russian and Uzbek** (Latin script). It opens in the browser's language (the first of
+Russian, Uzbek or English the browser prefers; English when none), and **EN, RU, UZ** in the sidebar's foot (in the top
+bar on a phone and for examiners, and on the sign-in and setup pages) changes it, kept in this browser
+(`mb.admin.lang`); nothing about it is stored on the server. Switching draws the page again in the new language and
+keeps its data.
+
+- **Everything the panel writes** is translated: titles, tabs, buttons, labels, notes, empty states, tooltips, its own
+  error wording, and dates (months and weekdays in each language, the school's time zone) and numbers (1,234.5 in
+  English; 1 234,5 in Russian and Uzbek).
+- **What the API writes stays in English for now**: its error messages, a credit's reasons (`why_not`, `match_why`,
+  `no_points`), Match again's results, Claude's reasons. Names from HolliHop and test content are never translated.
+- How it is built: the code writes English, which is the key into a Russian and an Uzbek dictionary per area
+  (`web/admin/src/i18n`, with the glossary); `npm run lint` refuses a phrase without both translations and text put on
+  the page without going through them.
 
 ## 14. Backend architecture (Go)
 

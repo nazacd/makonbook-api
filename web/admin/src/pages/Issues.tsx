@@ -4,37 +4,44 @@ import { Link } from 'react-router';
 import type { Schemas } from '../api/client';
 import { useDataQuality, useMe, useMergeWebAccount } from '../api/hooks';
 import { Empty, ErrorNotice, Loading, Notice, OfficeSelect, useOfficeParam, PageIcon } from '../components/ui';
+import { msg, t, tx } from '../i18n';
 import { shortDate } from '../lib/dates';
 
 type GroupIssue = Schemas['GroupIssue'];
 
 const PHONE: Record<string, string> = {
-  phone_missing: 'No phone number',
-  phone_invalid: 'Phone number isn’t valid',
-  phone_duplicate: 'Phone number shared',
-  self_account_conflict: 'Phone number of a web account',
+  phone_missing: msg('No phone number'),
+  phone_invalid: msg('Phone number isn’t valid'),
+  phone_duplicate: msg('Phone number shared'),
+  self_account_conflict: msg('Phone number of a web account'),
 };
+
+/** A phone problem in the panel's language; an unknown kind as it is. */
+function phoneProblem(kind: string): string {
+  const label = PHONE[kind];
+  return label ? t(label) : kind;
+}
 
 function problem(g: GroupIssue): { label: string; detail: string; fix: string } {
   if (g.kind === 'no_teacher') {
     return g.fired_teacher
       ? {
-          label: 'Teacher fired',
-          detail: 'Lessons are still scheduled, but the only teacher on the schedule is fired.',
-          fix: 'Put the new teacher on the schedule, or close the group.',
+          label: t('Teacher fired'),
+          detail: t('Lessons are still scheduled, but the only teacher on the schedule is fired.'),
+          fix: t('Put the new teacher on the schedule, or close the group.'),
         }
       : {
-          label: 'No teacher',
-          detail: 'Lessons are scheduled, but no teacher is on the schedule.',
-          fix: 'Add the teacher to the schedule, or close the group.',
+          label: t('No teacher'),
+          detail: t('Lessons are scheduled, but no teacher is on the schedule.'),
+          fix: t('Add the teacher to the schedule, or close the group.'),
         };
   }
   return {
-    label: 'No students',
+    label: t('No students'),
     detail: g.last_attended
-      ? `Nobody is on the list; the last lesson anyone attended was ${shortDate(g.last_attended)}.`
-      : 'Nobody is on the list, and the group isn’t new.',
-    fix: 'If it has finished, end its schedule in HolliHop. If not, add its students.',
+      ? t('Nobody is on the list; the last lesson anyone attended was {date}.', { date: shortDate(g.last_attended) })
+      : t('Nobody is on the list, and the group isn’t new.'),
+    fix: t('If it has finished, end its schedule in HolliHop. If not, add its students.'),
   };
 }
 
@@ -53,13 +60,14 @@ export function IssuesPage() {
     const who = `${i.last_name} ${i.first_name}`;
     const what =
       i.person_kind === 'teacher'
-        ? `Its Google, Telegram and email sign-ins and its photo move to the teacher ${who}. Its student work (practice, vocabulary, roadmap) is deleted: a teacher has none.`
-        : `Its sign-ins, photo and everything it did (practice, vocabulary, roadmap) move to the student ${who}.`;
-    if (
-      window.confirm(
-        `Merge the web account with ${i.phone} into ${who}?\n\nOnly if they are the same person. ${what} The web account is removed and ${i.phone} signs ${who} in from now on (with their own password, or the last 4 digits of the number if they never set one).`,
-      )
-    )
+        ? t('Its Google, Telegram and email sign-ins and its photo move to the teacher {who}. Its student work (practice, vocabulary, roadmap) is deleted: a teacher has none.', { who })
+        : t('Its sign-ins, photo and everything it did (practice, vocabulary, roadmap) move to the student {who}.', { who });
+    const ask = t('Merge the web account with {phone} into {who}?', { phone: i.phone, who });
+    const after = t(
+      'The web account is removed and {phone} signs {who} in from now on (with their own password, or the last 4 digits of the number if they never set one).',
+      { phone: i.phone, who },
+    );
+    if (window.confirm(`${ask}\n\n${t('Only if they are the same person.')} ${what} ${after}`))
       merge.mutate(i.id);
   };
 
@@ -69,39 +77,42 @@ export function IssuesPage() {
         <div>
           <h1>
             <PageIcon icon={CircleAlert} />
-            HolliHop issues</h1>
-          <p className="muted">Fix these in HolliHop; they clear here after the next sync, within 15 minutes.</p>
+            {t('HolliHop issues')}</h1>
+          <p className="muted">{t('Fix these in HolliHop; they clear here after the next sync, within 15 minutes.')}</p>
         </div>
         <div className="toolbar">
           <OfficeSelect value={officeId} onChange={setOfficeId} />
         </div>
       </div>
 
-      {merge.isError && <ErrorNotice error={merge.error} title="Not merged" />}
-      {merge.isSuccess && <Notice tone="success">Merged. The number signs them in now.</Notice>}
+      {merge.isError && <ErrorNotice error={merge.error} title={t('Not merged')} />}
+      {merge.isSuccess && <Notice tone="success">{t('Merged. The number signs them in now.')}</Notice>}
       {data.isPending ? (
         <Loading />
       ) : data.isError ? (
-        <ErrorNotice error={data.error} title="Couldn’t load the issues" />
+        <ErrorNotice error={data.error} title={t('Couldn’t load the issues')} />
       ) : (
         <>
           <section className="stack" style={{ gap: 10 }}>
             <div>
-              <h2>Groups to fix · {groups.length}</h2>
+              <h2>
+                {t('Groups to fix')} <span className="faint tabular">{groups.length}</span>
+              </h2>
               <p className="small muted" style={{ margin: '4px 0 0' }}>
-                Groups with lessons still scheduled that nobody can take attendance for. They’re left out of{' '}
-                <Link to="/lessons">Lessons</Link>. Most are finished groups whose schedule was never closed.
+                {tx('Groups with lessons still scheduled that nobody can take attendance for. They’re left out of {lessons}. Most are finished groups whose schedule was never closed.', {
+                  lessons: <Link to="/lessons">{t('Lessons')}</Link>,
+                })}
               </p>
             </div>
             <div className="table-wrap">
               <table>
                 <thead>
                   <tr>
-                    <th>Group</th>
-                    <th>Problem</th>
-                    <th>Teacher</th>
-                    <th>What to do</th>
-                    <th>Next lesson</th>
+                    <th>{t('Group')}</th>
+                    <th>{t('Problem')}</th>
+                    <th>{t('Teacher')}</th>
+                    <th>{t('What to do')}</th>
+                    <th>{t('Next lesson')}</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -112,9 +123,9 @@ export function IssuesPage() {
                         <td>
                           {g.group_name}
                           <div className="small faint">
-                            {[g.office, g.individual ? 'Individual' : 'Group', g.schedule_since && `since ${shortDate(g.schedule_since)}`]
+                            {[g.office, g.individual ? t('Individual') : t('Group'), g.schedule_since && t('since {date}', { date: shortDate(g.schedule_since) })]
                               .filter(Boolean)
-                              .join(' · ')}
+                              .join(', ')}
                           </div>
                         </td>
                         <td>
@@ -132,7 +143,7 @@ export function IssuesPage() {
                   {groups.length === 0 && (
                     <tr>
                       <td colSpan={5}>
-                        <Empty>Every group with lessons has a teacher and students.</Empty>
+                        <Empty>{t('Every group with lessons has a teacher and students.')}</Empty>
                       </td>
                     </tr>
                   )}
@@ -143,20 +154,22 @@ export function IssuesPage() {
 
           <section className="stack" style={{ gap: 10 }}>
             <div>
-              <h2>People who can’t sign in · {people.length}</h2>
+              <h2>
+                {t('People who can’t sign in')} <span className="faint tabular">{people.length}</span>
+              </h2>
               <p className="small muted" style={{ margin: '4px 0 0' }}>
-                Students and teachers whose phone number in HolliHop is missing, invalid, or shared with someone else.
+                {t('Students and teachers whose phone number in HolliHop is missing, invalid, or shared with someone else.')}
               </p>
             </div>
             <div className="table-wrap">
               <table>
                 <thead>
                   <tr>
-                    <th>Person</th>
-                    <th>Problem</th>
-                    <th>Phone in HolliHop</th>
-                    <th>Details</th>
-                    <th>Since</th>
+                    <th>{t('Person')}</th>
+                    <th>{t('Problem')}</th>
+                    <th>{t('Phone in HolliHop')}</th>
+                    <th>{t('Details')}</th>
+                    <th>{t('Since')}</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -165,11 +178,11 @@ export function IssuesPage() {
                       <td>
                         {i.last_name} {i.first_name}
                         <div className="small faint">
-                          {i.person_kind === 'student' ? 'Student' : 'Teacher'} · HolliHop id {i.person_id}
+                          {i.person_kind === 'student' ? t('Student, HolliHop id {id}', { id: i.person_id }) : t('Teacher, HolliHop id {id}', { id: i.person_id })}
                         </div>
                       </td>
                       <td>
-                        <span className="chip warning">{PHONE[i.kind] ?? i.kind}</span>
+                        <span className="chip warning">{phoneProblem(i.kind)}</span>
                       </td>
                       <td className="tabular">{i.phone || <span className="faint">—</span>}</td>
                       <td className="small muted">
@@ -177,7 +190,7 @@ export function IssuesPage() {
                         {i.kind === 'self_account_conflict' && canMerge && (
                           <div style={{ marginTop: 6 }}>
                             <button className="btn small secondary" disabled={merge.isPending} onClick={() => confirmMerge(i)}>
-                              {merge.isPending && merge.variables === i.id ? 'Merging…' : 'Same person: merge accounts'}
+                              {merge.isPending && merge.variables === i.id ? t('Merging…') : t('Same person: merge accounts')}
                             </button>
                           </div>
                         )}
@@ -188,7 +201,7 @@ export function IssuesPage() {
                   {people.length === 0 && (
                     <tr>
                       <td colSpan={5}>
-                        <Empty>Everyone’s phone number is fine.</Empty>
+                        <Empty>{t('Everyone’s phone number is fine.')}</Empty>
                       </td>
                     </tr>
                   )}

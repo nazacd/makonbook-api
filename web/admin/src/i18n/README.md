@@ -36,7 +36,9 @@ import { msg, t, tn, tx } from '../i18n';
 - `andList(names)` joins with "and", "и", "va".
 
 The dictionaries are `dict/<area>.ts`, one per area, each with `ru` and `uz`.
-A phrase two areas use goes in `common.ts`, once.
+A phrase two areas use goes in `common.ts`, once. Together they are a chunk
+of their own, fetched only when the panel is in Russian or Uzbek (the panel
+waits for it before its first page, and the switcher before switching).
 
 `npm run lint` runs `scripts/i18n-check.mjs`: every phrase needs its Russian
 and Uzbek with the same placeholders, no dictionary keeps an unused phrase,

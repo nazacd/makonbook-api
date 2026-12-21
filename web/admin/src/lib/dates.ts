@@ -91,6 +91,12 @@ export function monthName(m: number): string {
   return NAMES[lang()].alone[m]!;
 }
 
+/** A weekday's name, 0–6 from Sunday: "Mon", "пн", "Dush"; "Monday", "понедельник", "dushanba". */
+export function weekdayName(wd: number, style: 'short' | 'long' = 'short'): string {
+  const n = NAMES[lang()];
+  return (style === 'long' ? n.weekday : n.weekdayShort)[((wd % 7) + 7) % 7]!;
+}
+
 /** Today at the school, YYYY-MM-DD. */
 export function schoolToday(now: Date = new Date()): string {
   return dayFmt.format(now);

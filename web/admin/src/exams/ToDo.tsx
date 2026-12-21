@@ -4,7 +4,8 @@ import { Link } from 'react-router';
 
 import type { ExamSession } from '../api/hooks';
 import { Empty, ErrorNotice, Loading, PageIcon, Stat } from '../components/ui';
-import { clock, dateTime, schoolToday } from '../lib/dates';
+import { t, tn } from '../i18n';
+import { clock, dateTime, dayOf, formatDay, monthShort, schoolToday } from '../lib/dates';
 import { useNow } from '../lib/now';
 import { doneOf, sittingName, SUBJECT, useWork, workCount, type Sitting, type Work } from './common';
 
@@ -17,19 +18,19 @@ const DAY = 86_400_000;
 /** "today", "yesterday", "3 days ago". */
 export function ago(iso: string, now: number): string {
   const days = Math.round((Date.parse(`${schoolToday(new Date(now))}T00:00:00Z`) - Date.parse(`${schoolToday(new Date(iso))}T00:00:00Z`)) / DAY);
-  return days <= 0 ? 'today' : days === 1 ? 'yesterday' : `${days} days ago`;
+  return days <= 0 ? t('today') : days === 1 ? t('yesterday') : tn(days, '{n} day ago', '{n} days ago');
 }
-
-const leafFmt = new Intl.DateTimeFormat('en-GB', { timeZone: 'UTC', weekday: 'short', day: 'numeric', month: 'short' });
 
 /** A day as a calendar leaf: the month on top, the day large, the weekday under it. */
 export function Leaf({ date }: { date: string }) {
-  const parts = Object.fromEntries(leafFmt.formatToParts(new Date(`${date}T00:00:00Z`)).map((p) => [p.type, p.value]));
+  const day = dayOf(date);
+  // "Mon, 12 Oct", "пн, 12 окт", "Dush, 12-okt": the weekday is what comes before the comma.
+  const weekday = formatDay(day, { weekday: 'short', month: 'short' }).split(',')[0];
   return (
     <span className="leaf" aria-hidden>
-      <span className="leaf-month">{parts.month}</span>
-      <b>{parts.day}</b>
-      <span className="leaf-day">{parts.weekday}</span>
+      <span className="leaf-month">{monthShort(date)}</span>
+      <b>{day.d}</b>
+      <span className="leaf-day">{weekday}</span>
     </span>
   );
 }
@@ -43,12 +44,12 @@ export function ToDoPage() {
         <div>
           <h1>
             <PageIcon icon={ListChecks} />
-            To do
+            {t('To do')}
           </h1>
-          <p className="muted">What waits for you in the mid-term and final exams, most pressing first, then the sittings coming up.</p>
+          <p className="muted">{t('What waits for you in the exams, most pressing first, then the sittings coming up.')}</p>
         </div>
         <Link className="btn secondary" to="/exams/new">
-          New exam
+          {t('New exam')}
         </Link>
       </div>
       {exams.isError ? (
@@ -71,17 +72,21 @@ function Desk({ work: w, now }: { work: Work; now: number }) {
   return (
     <>
       <div className="stats">
-        <Stat value={toCheck} label="Papers to check" />
-        <Stat value={w.appeals.length} label="Re-checks to answer" />
-        <Stat value={w.ready.length} label="Ready to publish" />
-        <Stat value={soon} label="Sittings in 14 days" />
+        <Stat value={toCheck} label={t('Papers to check')} />
+        <Stat value={w.appeals.length} label={t('Re-checks to answer')} />
+        <Stat value={w.ready.length} label={t('Ready to publish')} />
+        <Stat value={soon} label={t('Sittings in 14 days')} />
       </div>
 
       {w.sitting.length > 0 && (
-        <Section title="Being sat now">
+        <Section title={t('Being sat now')}>
           {w.sitting.map((s) => (
-            <Row key={s.id} to={`/exams/sessions/${s.id}`} title={sittingName(s)} meta={`${s.exam.title}. Until ${clock(s.ends_at)}${s.room ? `, ${s.room}` : ''}, ${s.counts.seats} papers.`}>
-              <span className="chip accent">Being sat</span>
+            <Row
+              key={s.id}
+              to={`/exams/sessions/${s.id}`}
+              title={sittingName(s)}
+              meta={`${s.exam.title}. ${t('Until {time}', { time: clock(s.ends_at) })}${s.room ? `, ${s.room}` : ''}, ${tn(s.counts.seats, '{n} paper', '{n} papers')}.`}>
+              <span className="chip accent">{t('Being sat')}</span>
             </Row>
           ))}
         </Section>
@@ -89,17 +94,26 @@ function Desk({ work: w, now }: { work: Work; now: number }) {
 
       {count === 0 && w.sitting.length === 0 && (
         <div className="panel todo-calm">
-          <b>Nothing waits for you.</b>
+          <b>{t('Nothing waits for you.')}</b>
           <span className="muted small">
-            {w.coming[0] ? `The next sitting is ${sittingName(w.coming[0])}, ${dateTime(w.coming[0].starts_at)}.` : 'No sitting is set for the next 30 days.'}
+            {w.coming[0]
+              ? t('The next sitting is {sitting}, {when}.', { sitting: sittingName(w.coming[0]), when: dateTime(w.coming[0].starts_at) })
+              : t('No sitting is set for the next 30 days.')}
           </span>
         </div>
       )}
 
       {w.typing.length > 0 && (
-        <Section title="Papers to type and check" note="The answer sheet opens when a sitting is over. Every paper must be checked, or marked absent, late or annulled, before the results go out.">
+        <Section
+          title={t('Papers to type and check')}
+          note={t('The answer sheet opens when a sitting is over. Every paper must be checked, or marked absent, late or annulled, before the results go out.')}>
           {w.typing.map((s) => (
-            <Row key={s.id} to={`/exams/sessions/${s.id}`} title={sittingName(s)} meta={`${s.exam.title}, sat on ${dateTime(s.starts_at)}.`} action="Type papers">
+            <Row
+              key={s.id}
+              to={`/exams/sessions/${s.id}`}
+              title={sittingName(s)}
+              meta={t('{exam}, sat on {when}.', { exam: s.exam.title, when: dateTime(s.starts_at) })}
+              action={t('Type papers')}>
               <Progress s={s} />
             </Row>
           ))}
@@ -107,18 +121,18 @@ function Desk({ work: w, now }: { work: Work; now: number }) {
       )}
 
       {w.appeals.length > 0 && (
-        <Section title="Re-checks to answer" note="Keep the result with an answer the student reads, or correct the paper: its reason answers the re-check.">
+        <Section title={t('Re-checks to answer')} note={t('Keep the result with an answer the student reads, or correct the paper: its reason answers the re-check.')}>
           {w.appeals.map((a) => (
             <Row
               key={a.id}
               to={`/exams/sessions/${a.session_id}?seat=${a.seat_id}`}
               title={`${a.student.last_name} ${a.student.first_name}`}
-              meta={`${sittingName(a)}, ${a.exam.title}, ${a.group_name}. Asked ${ago(a.created_at, now)}.`}
-              action="Open the paper">
+              meta={`${sittingName(a)}, ${a.exam.title}, ${a.group_name}. ${t('Asked {ago}.', { ago: ago(a.created_at, now) })}`}
+              action={t('Open the paper')}>
               <blockquote className="todo-quote">{a.reason}</blockquote>
               {a.result && (
                 <span className="small muted tabular">
-                  {a.result.correct} of {a.result.total}
+                  {t('{n} of {total}', { n: a.result.correct, total: a.result.total })}
                 </span>
               )}
             </Row>
@@ -127,33 +141,45 @@ function Desk({ work: w, now }: { work: Work; now: number }) {
       )}
 
       {(w.ready.length > 0 || w.scheduled.length > 0) && (
-        <Section title="Ready to publish" note="Publishing writes each checked paper as its student’s term grade and tells the students.">
+        <Section title={t('Ready to publish')} note={t('Publishing writes each checked paper as its student’s term grade and tells the students.')}>
           {w.ready.map((s) => (
-            <Row key={s.id} to={`/exams/sessions/${s.id}`} title={sittingName(s)} meta={`${s.exam.title}. Every paper is done: ${s.counts.checked} checked.`} action="Publish" primary>
-              <span className="chip accent">Ready</span>
+            <Row
+              key={s.id}
+              to={`/exams/sessions/${s.id}`}
+              title={sittingName(s)}
+              meta={t('{exam}. Every paper is done: {n} checked.', { exam: s.exam.title, n: s.counts.checked })}
+              action={t('Publish')}
+              primary>
+              <span className="chip accent">{t('Ready')}</span>
             </Row>
           ))}
           {w.scheduled.map((s) => (
-            <Row key={s.id} to={`/exams/sessions/${s.id}`} title={sittingName(s)} meta={`${s.exam.title}. Goes out ${dateTime(s.publish_at!)}.`}>
-              <span className="chip success">On time</span>
+            <Row key={s.id} to={`/exams/sessions/${s.id}`} title={sittingName(s)} meta={t('{exam}. Goes out {when}.', { exam: s.exam.title, when: dateTime(s.publish_at!) })}>
+              <span className="chip success">{t('On time')}</span>
             </Row>
           ))}
         </Section>
       )}
 
       {(w.retakes.length > 0 || w.emptyRetakes.length > 0) && (
-        <Section title="Retakes to arrange" note="A retake is on a new variant; its students are chosen by hand, absent and late first.">
+        <Section title={t('Retakes to arrange')} note={t('A retake is on a new variant; its students are chosen by hand, absent and late first.')}>
           {w.retakes.map((r) => (
             <Row
               key={r.main.id}
               to={`/exams/${r.exam.id}?add=${r.main.subject}`}
-              title={`${SUBJECT[r.main.subject]}, ${r.exam.title}`}
-              meta={`${r.missed} ${r.missed === 1 ? 'student was' : 'students were'} absent or late, and there is no retake yet.`}
-              action="Add a retake"
+              title={`${t(SUBJECT[r.main.subject])}, ${r.exam.title}`}
+              meta={tn(r.missed, '{n} student was absent or late, and there is no retake yet.', '{n} students were absent or late, and there is no retake yet.')}
+              action={t('Add a retake')}
             />
           ))}
           {w.emptyRetakes.map((s) => (
-            <Row key={s.id} to={`/exams/sessions/${s.id}`} title={sittingName(s)} meta={`${s.exam.title}, ${dateTime(s.starts_at)}. Nobody sits it yet.`} action="Choose students" />
+            <Row
+              key={s.id}
+              to={`/exams/sessions/${s.id}`}
+              title={sittingName(s)}
+              meta={`${s.exam.title}, ${dateTime(s.starts_at)}. ${t('Nobody sits it yet.')}`}
+              action={t('Choose students')}
+            />
           ))}
         </Section>
       )}
@@ -200,11 +226,12 @@ export function Progress({ s }: { s: ExamSession }) {
   const pct = s.counts.seats ? Math.round((done / s.counts.seats) * 100) : 0;
   return (
     <div className="todo-progress">
-      <span className="bar" role="img" aria-label={`${done} of ${s.counts.seats} papers done`}>
+      <span className="bar" role="img" aria-label={tn(s.counts.seats, '{done} of {n} paper done', '{done} of {n} papers done', { done })}>
         <span style={{ width: `${pct}%` }} />
       </span>
       <span className="small muted tabular nowrap">
-        {done} of {s.counts.seats} done{s.counts.entered > 0 ? `, ${s.counts.entered} typed` : ''}
+        {t('{done} of {total} done', { done, total: s.counts.seats })}
+        {s.counts.entered > 0 ? `, ${tn(s.counts.entered, '{n} typed', '{n} typed')}` : ''}
       </span>
     </div>
   );
@@ -219,9 +246,9 @@ function Coming({ list }: { list: Sitting[] }) {
   }
   return (
     <section className="panel">
-      <h2>Coming up</h2>
+      <h2>{t('Coming up')}</h2>
       {list.length === 0 ? (
-        <Empty>Nothing in the next 30 days.</Empty>
+        <Empty>{t('Nothing in the next 30 days.')}</Empty>
       ) : (
         <div className="agenda">
           {[...days].map(([day, items]) => (
@@ -231,18 +258,18 @@ function Coming({ list }: { list: Sitting[] }) {
                 {items.map((s) => (
                   <Link key={s.id} to={`/exams/sessions/${s.id}`} className="agenda-item">
                     <span className="agenda-time tabular">
-                      {clock(s.starts_at)} to {clock(s.ends_at)}
+                      {t('{start} to {end}', { start: clock(s.starts_at), end: clock(s.ends_at) })}
                     </span>
                     <span className="agenda-what">
                       <b>{sittingName(s)}</b>
                       <span className="small muted">{s.exam.title}</span>
                     </span>
                     <span className="agenda-where small">
-                      {s.room ? s.room : <span className="chip warning">No room yet</span>}
+                      {s.room ? s.room : <span className="chip warning">{t('No room yet')}</span>}
                       {s.teacher && <span className="muted">{s.teacher.name}</span>}
                     </span>
                     <span className="small muted tabular nowrap">
-                      {s.counts.seats} {s.counts.seats === 1 ? 'paper' : 'papers'}
+                      {tn(s.counts.seats, '{n} paper', '{n} papers')}
                     </span>
                   </Link>
                 ))}

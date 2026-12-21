@@ -3,7 +3,8 @@ import { Link, useNavigate, useSearchParams } from 'react-router';
 
 import { useLessons, type Lesson } from '../api/hooks';
 import { Empty, ErrorNotice, Loading, OfficeSelect, Stat, useOfficeParam, PageIcon } from '../components/ui';
-import { addDays, isDate, longDate, schoolToday } from '../lib/dates';
+import { msg, num, t, tx } from '../i18n';
+import { addDays, cap, isDate, longDate, schoolToday } from '../lib/dates';
 import { useNow } from '../lib/now';
 
 type Phase = 'taken' | 'open' | 'missed' | 'upcoming' | 'individual' | 'empty';
@@ -19,12 +20,12 @@ function phaseOf(l: Lesson, now: number): Phase {
 }
 
 const PHASE: Record<Phase, { label: string; tone: string }> = {
-  taken: { label: 'Taken', tone: 'success' },
-  open: { label: 'In progress', tone: 'accent' },
-  missed: { label: 'Not taken', tone: 'warning' },
-  upcoming: { label: 'Upcoming', tone: '' },
-  individual: { label: 'Individual', tone: 'plain' },
-  empty: { label: 'No students', tone: 'plain' },
+  taken: { label: msg('Taken|attendance'), tone: 'success' },
+  open: { label: msg('In progress'), tone: 'accent' },
+  missed: { label: msg('Not taken'), tone: 'warning' },
+  upcoming: { label: msg('Upcoming'), tone: '' },
+  individual: { label: msg('Individual'), tone: 'plain' },
+  empty: { label: msg('No students'), tone: 'plain' },
 };
 
 // Every lesson of a day in the admin's branches, with how attendance went.
@@ -52,10 +53,10 @@ export function LessonsPage() {
   const phases = list.map((l) => phaseOf(l, now));
   const count = (p: Phase) => phases.filter((x) => x === p).length;
   const totals = list.reduce(
-    (t, l) => ({
-      present: t.present + (l.counts?.present ?? 0),
-      late: t.late + (l.counts?.late ?? 0),
-      absent: t.absent + (l.counts?.absent ?? 0),
+    (sum, l) => ({
+      present: sum.present + (l.counts?.present ?? 0),
+      late: sum.late + (l.counts?.late ?? 0),
+      absent: sum.absent + (l.counts?.absent ?? 0),
     }),
     { present: 0, late: 0, absent: 0 },
   );
@@ -63,7 +64,7 @@ export function LessonsPage() {
   // Group by branch, in the order the API sends (branch, then time).
   const groups: { office: string; rows: { lesson: Lesson; phase: Phase }[] }[] = [];
   list.forEach((lesson, i) => {
-    const office = lesson.office || 'No branch';
+    const office = lesson.office || t('No branch');
     let g = groups[groups.length - 1];
     if (!g || g.office !== office) {
       g = { office, rows: [] };
@@ -78,24 +79,24 @@ export function LessonsPage() {
         <div>
           <h1>
             <PageIcon icon={CalendarCheck} />
-            {date === today ? 'Today' : longDate(date)}</h1>
-          <p className="muted">{date === today ? longDate(date) : 'Lessons and their attendance'}</p>
+            {date === today ? t('Today') : cap(longDate(date))}</h1>
+          <p className="muted">{date === today ? cap(longDate(date)) : t('Lessons and their attendance')}</p>
         </div>
         <div className="toolbar">
           <OfficeSelect value={officeId} onChange={setOfficeId} />
-          <button className="btn secondary" onClick={() => setDate(addDays(date, -1))} aria-label="Previous day">
+          <button className="btn secondary" onClick={() => setDate(addDays(date, -1))} aria-label={t('Previous day')}>
             ‹
           </button>
           <label>
-            <span className="visually-hidden">Date</span>
+            <span className="visually-hidden">{t('Date')}</span>
             <input className="input" type="date" value={date} onChange={(e) => isDate(e.target.value) && setDate(e.target.value)} />
           </label>
-          <button className="btn secondary" onClick={() => setDate(addDays(date, 1))} aria-label="Next day">
+          <button className="btn secondary" onClick={() => setDate(addDays(date, 1))} aria-label={t('Next day')}>
             ›
           </button>
           {date !== today && (
             <button className="btn secondary" onClick={() => setDate(today)}>
-              Today
+              {t('Today')}
             </button>
           )}
         </div>
@@ -104,31 +105,31 @@ export function LessonsPage() {
       {lessons.isPending ? (
         <Loading />
       ) : lessons.isError ? (
-        <ErrorNotice error={lessons.error} title="Couldn’t load the lessons" />
+        <ErrorNotice error={lessons.error} title={t('Couldn’t load the lessons')} />
       ) : list.length === 0 ? (
         <div className="table-wrap">
-          <Empty>No lessons on this day in HolliHop.</Empty>
+          <Empty>{t('No lessons on this day in HolliHop.')}</Empty>
         </div>
       ) : (
         <>
           <div className="stats">
-            <Stat value={list.length} label="Lessons" />
-            <Stat value={count('taken') + count('open')} label="Attendance taken" />
-            <Stat value={count('missed')} label="Not taken" />
-            <Stat value={totals.present + totals.late} label={`Attended${totals.late ? ` (${totals.late} late)` : ''}`} />
-            <Stat value={totals.absent} label="Absent" />
+            <Stat value={list.length} label={t('Lessons')} />
+            <Stat value={count('taken') + count('open')} label={t('Attendance taken')} />
+            <Stat value={count('missed')} label={t('Not taken')} />
+            <Stat value={totals.present + totals.late} label={totals.late ? t('Attended ({n} late)', { n: num(totals.late) }) : t('Attended')} />
+            <Stat value={totals.absent} label={t('Absent')} />
           </div>
 
           <div className="table-wrap">
             <table>
               <thead>
                 <tr>
-                  <th>Time</th>
-                  <th>Group</th>
-                  <th>Teacher</th>
-                  <th>Room</th>
-                  <th className="num">Students</th>
-                  <th>Attendance</th>
+                  <th>{t('Time')}</th>
+                  <th>{t('Group')}</th>
+                  <th>{t('Teacher')}</th>
+                  <th>{t('Room')}</th>
+                  <th className="num">{t('Students')}</th>
+                  <th>{t('Attendance')}</th>
                 </tr>
               </thead>
               <tbody>
@@ -147,7 +148,7 @@ export function LessonsPage() {
                         onClick={open}
                         onKeyDown={(e) => open && (e.key === 'Enter' || e.key === ' ') && open()}
                         tabIndex={open ? 0 : undefined}
-                        aria-label={open ? `${l.group_name}: open attendance` : undefined}>
+                        aria-label={open ? t('{group}: open attendance', { group: l.group_name }) : undefined}>
                         <td className="tabular nowrap">
                           {l.begin_time}–{l.end_time}
                         </td>
@@ -160,12 +161,16 @@ export function LessonsPage() {
                         <td className="num">{l.students}</td>
                         <td>
                           <div className="toolbar">
-                            <span className={`chip ${PHASE[phase].tone}`}>{PHASE[phase].label}</span>
+                            <span className={`chip ${PHASE[phase].tone}`}>{t(PHASE[phase].label)}</span>
                             {l.counts && (
                               <span className="small muted tabular">
-                                {l.counts.present + l.counts.late}/{l.students} attended
-                                {l.counts.late > 0 && ` · ${l.counts.late} late`}
-                                {l.counts.absent > 0 && ` · ${l.counts.absent} absent`}
+                                {[
+                                  t('{n}/{total} attended', { n: l.counts.present + l.counts.late, total: l.students }),
+                                  l.counts.late > 0 && t('{n} late', { n: l.counts.late }),
+                                  l.counts.absent > 0 && t('{n} absent', { n: l.counts.absent }),
+                                ]
+                                  .filter(Boolean)
+                                  .join(', ')}
                               </span>
                             )}
                           </div>
@@ -179,12 +184,13 @@ export function LessonsPage() {
           </div>
           {count('missed') > 0 && (
             <p className="small faint" style={{ margin: 0 }}>
-              “Not taken”: the teacher didn’t start attendance in the app. Mark that lesson in HolliHop.
+              {t('“Not taken”: the teacher didn’t start attendance in the app. Mark that lesson in HolliHop.')}
             </p>
           )}
           <p className="small faint" style={{ margin: 0 }}>
-            Groups with no teacher, or finished groups still on HolliHop’s schedule, aren’t listed here: see{' '}
-            <Link to="/issues">HolliHop issues</Link>.
+            {tx('Groups with no teacher, or finished groups still on HolliHop’s schedule, aren’t listed here: see {link}.', {
+              link: <Link to="/issues">{t('HolliHop issues')}</Link>,
+            })}
           </p>
         </>
       )}

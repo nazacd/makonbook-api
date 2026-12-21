@@ -17,9 +17,14 @@ import {
   useOfficeParam,
   PageIcon,
 } from "../components/ui";
+import { msg, t } from "../i18n";
 import { dateTime } from "../lib/dates";
 
-const LANG = { uz: "Uzbek", ru: "Russian" } as const;
+/** When a report was written, and in which language. */
+const WRITTEN = {
+  uz: msg("{when}, written in Uzbek"),
+  ru: msg("{when}, written in Russian"),
+} as const;
 
 // Parents follow a child in the app with the child's 5-digit code (no
 // accounts). Here: what they report, and the codes, for a parent who asks.
@@ -34,11 +39,11 @@ export function ParentsPage() {
         <div>
           <h1>
             <PageIcon icon={Users} />
-            Parents</h1>
+            {t("Parents")}</h1>
           <p className="muted">
-            Parents follow their child in the app with the child’s 5-digit
-            parent code: classes, schedule and attendance, read only. Students
-            find their code in the app’s Profile.
+            {t(
+              "Parents follow their child in the app with the child’s 5-digit parent code: classes, schedule and attendance, read only. Students find their code in the app’s Profile.",
+            )}
           </p>
         </div>
         <div className="toolbar">
@@ -46,30 +51,30 @@ export function ParentsPage() {
         </div>
       </div>
 
-      <div className="toolbar" role="group" aria-label="Show reports">
+      <div className="toolbar" role="group" aria-label={t("Show reports")}>
         <button
           className={`chip plain ${status === "open" ? "selected" : ""}`}
           onClick={() => setStatus("open")}
         >
-          To answer
+          {t("To answer")}
         </button>
         <button
           className={`chip plain ${status === "handled" ? "selected" : ""}`}
           onClick={() => setStatus("handled")}
         >
-          Handled
+          {t("Handled")}
         </button>
       </div>
 
       {reports.isPending ? (
         <Loading />
       ) : reports.isError ? (
-        <ErrorNotice error={reports.error} title="Couldn’t load the reports" />
+        <ErrorNotice error={reports.error} title={t("Couldn’t load the reports")} />
       ) : reports.data.reports.length === 0 ? (
         <Empty>
           {status === "open"
-            ? "No reports to answer. 🎉"
-            : "No handled reports yet."}
+            ? t("No reports to answer. 🎉")
+            : t("No handled reports yet.")}
         </Empty>
       ) : (
         reports.data.reports.map((r) => <ReportCard key={r.id} report={r} />)
@@ -90,24 +95,27 @@ function ReportCard({ report: r }: { report: ParentReport }) {
           <strong>
             {r.last_name} {r.first_name}
           </strong>
-          {r.group_name && <span className="muted"> · {r.group_name}</span>}
+          {r.group_name && <span className="muted">, {r.group_name}</span>}
           <div className="small faint">
-            {dateTime(r.created_at)} · written in {LANG[r.lang]}
+            {t(WRITTEN[r.lang], { when: dateTime(r.created_at) })}
           </div>
         </div>
         {r.handled_at ? (
-          <span className="chip success">Handled</span>
+          <span className="chip success">{t("Handled")}</span>
         ) : (
-          <span className="chip warning">To answer</span>
+          <span className="chip warning">{t("To answer")}</span>
         )}
       </div>
       <p style={{ whiteSpace: "pre-wrap", margin: 0 }}>{r.message}</p>
       {r.handled_at ? (
         <div className="small muted">
-          Handled by {r.handled_by} · {dateTime(r.handled_at)}
+          {t("Handled by {name}, {when}", {
+            name: r.handled_by ?? "",
+            when: dateTime(r.handled_at),
+          })}
           {r.reply && (
             <div style={{ whiteSpace: "pre-wrap", marginTop: 4 }}>
-              Answer: {r.reply}
+              {t("Answer: {reply}", { reply: r.reply })}
             </div>
           )}
         </div>
@@ -115,7 +123,9 @@ function ReportCard({ report: r }: { report: ParentReport }) {
         <div className="stack" style={{ gap: 8 }}>
           <label className="field">
             <span className="small muted">
-              Answer the parent sees in the app (optional, in their language)
+              {t(
+                "Answer the parent sees in the app (optional, in their language)",
+              )}
             </span>
             <textarea
               className="textarea"
@@ -126,7 +136,7 @@ function ReportCard({ report: r }: { report: ParentReport }) {
             />
           </label>
           {handle.isError && (
-            <Notice tone="error" title="Couldn’t save">
+            <Notice tone="error" title={t("Couldn’t save")}>
               {describe(handle.error)}
             </Notice>
           )}
@@ -136,7 +146,7 @@ function ReportCard({ report: r }: { report: ParentReport }) {
               disabled={handle.isPending}
               onClick={() => handle.mutate({ id: r.id, reply })}
             >
-              {handle.isPending ? "Saving…" : "Mark handled"}
+              {handle.isPending ? t("Saving…") : t("Mark handled")}
             </button>
           </div>
         </div>
@@ -151,15 +161,16 @@ function CodeLookup({ officeId }: { officeId: number | undefined }) {
   return (
     <div className="card stack" style={{ gap: 12 }}>
       <div>
-        <h2 style={{ margin: 0 }}>Find a parent code</h2>
+        <h2 style={{ margin: 0 }}>{t("Find a parent code")}</h2>
         <p className="small muted" style={{ margin: "4px 0 0" }}>
-          For a parent who asks the office. Give the code only to the student’s
-          own parent: it shows where the child is and when.
+          {t(
+            "For a parent who asks the office. Give the code only to the student’s own parent: it shows where the child is and when.",
+          )}
         </p>
       </div>
       <input
         className="input"
-        placeholder="Student’s name"
+        placeholder={t("Student’s name")}
         value={q}
         onChange={(e) => setQ(e.target.value)}
       />
@@ -167,17 +178,17 @@ function CodeLookup({ officeId }: { officeId: number | undefined }) {
         (codes.isPending ? (
           <Loading />
         ) : codes.isError ? (
-          <ErrorNotice error={codes.error} title="Couldn’t search" />
+          <ErrorNotice error={codes.error} title={t("Couldn’t search")} />
         ) : codes.data.students.length === 0 ? (
-          <Empty>No current student of your branches by that name.</Empty>
+          <Empty>{t("No current student of your branches by that name.")}</Empty>
         ) : (
           <div className="table-wrap">
             <table>
               <thead>
                 <tr>
-                  <th>Student</th>
-                  <th>Classes</th>
-                  <th>Parent code</th>
+                  <th>{t("Student")}</th>
+                  <th>{t("Classes")}</th>
+                  <th>{t("Parent code")}</th>
                 </tr>
               </thead>
               <tbody>

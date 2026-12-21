@@ -48,7 +48,7 @@ export function MarkChip({ state }: { state: string }) {
 }
 
 export const WRITE_STATUS: Record<WriteStatus, { label: string; tone: string; help: string }> = {
-  pending: { label: msg('Waiting'), tone: 'accent', help: msg('Queued; the worker sends it within a minute.') },
+  pending: { label: msg('Waiting|write'), tone: 'accent', help: msg('Queued; the worker sends it within a minute.') },
   sent: { label: msg('Sent'), tone: 'success', help: msg('HolliHop has it.') },
   unchanged: { label: msg('Already there'), tone: 'success', help: msg('HolliHop already had this mark.') },
   set_manually: { label: msg('Set by hand'), tone: 'warning', help: msg('Someone had set this day by hand in HolliHop, so theirs stands. Check it there.') },

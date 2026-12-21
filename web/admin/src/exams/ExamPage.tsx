@@ -4,7 +4,8 @@ import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
 
 import { useAddExamSession, useDeleteExam, useExam, useExamOptions, useSaveExam, type Exam, type ExamOptions, type ExamPaper } from '../api/hooks';
 import { Empty, ErrorNotice, Loading, Notice, PageIcon } from '../components/ui';
-import { SCHOOL_TZ, dateTime, schoolToday } from '../lib/dates';
+import { msg, t, tn, tx } from '../i18n';
+import { dateTime, dayOf, monthName, schoolToday } from '../lib/dates';
 import { useNow } from '../lib/now';
 import { fromLocal, KIND, SittingChip, stageOf, SUBJECT, toLocal, years, type ExamKind } from './common';
 import { Track } from './ExamsPage';
@@ -16,6 +17,9 @@ import { BookletPane, kindsText } from './testParts';
 
 type Subject = 'english' | 'math';
 
+/** The title an exam gets when none is typed, as the placeholder suggests it. */
+const TITLE_OF: Record<'midterm' | 'final', string> = { midterm: msg('Mid-term exam {year}'), final: msg('Final exam {year}') };
+
 export function ExamPage() {
   const { id = '' } = useParams();
   const isNew = id === 'new';
@@ -23,7 +27,7 @@ export function ExamPage() {
   const options = useExamOptions();
   if ((!isNew && exam.isPending) || options.isPending) return <Loading />;
   if (!isNew && exam.isError) return <ErrorNotice error={exam.error} />;
-  if (options.isError) return <ErrorNotice error={options.error} title="Couldn’t load the groups" />;
+  if (options.isError) return <ErrorNotice error={options.error} title={t('Couldn’t load the groups')} />;
   return <ExamEditor key={id} exam={isNew ? undefined : exam.data} options={options.data} />;
 }
 
@@ -80,15 +84,15 @@ function ExamEditor({ exam, options }: { exam?: Exam; options: ExamOptions }) {
       <div className="page-head">
         <div>
           <div className="small">
-            <Link to="/exams">Exams</Link>
+            <Link to="/exams">{t('Exams')}</Link>
           </div>
           <h1>
             <PageIcon icon={ClipboardCheck} />
-            {exam ? exam.title : 'New exam'}
+            {exam ? exam.title : t('New exam')}
           </h1>
           {exam && (
             <p className="muted">
-              {KIND[exam.kind]}, {exam.academic_year}. Set by {exam.created_by}.
+              {t(KIND[exam.kind])}, {exam.academic_year}. {t('Set by {name}.', { name: exam.created_by })}
             </p>
           )}
         </div>
@@ -96,29 +100,29 @@ function ExamEditor({ exam, options }: { exam?: Exam; options: ExamOptions }) {
           <button
             className="btn danger"
             disabled={remove.isPending}
-            onClick={() => window.confirm(`Delete “${exam.title}”?`) && remove.mutate(undefined, { onSuccess: () => void navigate('/exams', { replace: true }) })}>
-            Delete
+            onClick={() => window.confirm(t('Delete “{title}”?', { title: exam.title })) && remove.mutate(undefined, { onSuccess: () => void navigate('/exams', { replace: true }) })}>
+            {t('Delete')}
           </button>
         )}
       </div>
-      {remove.isError && <ErrorNotice error={remove.error} title="Not deleted" />}
-      {locked && <Notice tone="info">Some of its groups are in another branch, so only an admin with all of them can change it.</Notice>}
+      {remove.isError && <ErrorNotice error={remove.error} title={t('Not deleted')} />}
+      {locked && <Notice tone="info">{t('Some of its groups are in another branch, so only an admin with all of them can change it.')}</Notice>}
 
       <form className="panel" onSubmit={submit}>
-        <h2>Details</h2>
+        <h2>{t('Details')}</h2>
         <div className="grid-3">
           <div className="field">
-            <label>Kind</label>
-            <div className="seg" role="tablist" aria-label="Kind">
+            <label>{t('Kind')}</label>
+            <div className="seg" role="tablist" aria-label={t('Kind')}>
               {(['monthly', 'midterm', 'final'] as const).map((k) => (
                 <button key={k} type="button" role="tab" aria-selected={kind === k} className={kind === k ? 'on' : ''} disabled={locked} onClick={() => setKind(k)}>
-                  {KIND[k]}
+                  {t(KIND[k])}
                 </button>
               ))}
             </div>
           </div>
           <div className="field">
-            <label htmlFor="e-year">Academic year</label>
+            <label htmlFor="e-year">{t('Academic year')}</label>
             <select id="e-year" className="select" value={year} disabled={locked} onChange={(e) => setYear(e.target.value)}>
               {[...new Set([year, ...years(today)])].map((y) => (
                 <option key={y} value={y}>
@@ -128,28 +132,28 @@ function ExamEditor({ exam, options }: { exam?: Exam; options: ExamOptions }) {
             </select>
           </div>
           <div className="field">
-            <label htmlFor="e-title">Title</label>
-            <input id="e-title" className="input" maxLength={120} value={title} disabled={locked} onChange={(e) => setTitle(e.target.value)} placeholder={kind === 'monthly' ? `Monthly exam, ${new Date().toLocaleString('en-GB', { month: 'long', timeZone: SCHOOL_TZ })}` : `${KIND[kind]} exam ${year}`} />
+            <label htmlFor="e-title">{t('Title')}</label>
+            <input id="e-title" className="input" maxLength={120} value={title} disabled={locked} onChange={(e) => setTitle(e.target.value)} placeholder={kind === 'monthly' ? t('Monthly exam, {month}', { month: monthName(dayOf(today).m) }) : t(TITLE_OF[kind], { year })} />
           </div>
         </div>
 
         <h2>
-          Groups <span className="muted tabular">{picked.length}</span>
+          {t('Groups')} <span className="muted tabular">{picked.length}</span>
         </h2>
-        <p className="small muted">Each group sits one subject: the one it learns. A final ends the group’s course: its grades are made from what came before it.</p>
-        <input className="input" type="search" placeholder="Find a group" value={find} onChange={(e) => setFind(e.target.value)} aria-label="Find a group" style={{ maxWidth: 320 }} />
+        <p className="small muted">{t('Each group sits one subject: the one it learns. A final ends the group’s course: its grades are made from what came before it.')}</p>
+        <input className="input" type="search" placeholder={t('Find a group')} value={find} onChange={(e) => setFind(e.target.value)} aria-label={t('Find a group')} style={{ maxWidth: 320 }} />
         {groups.length === 0 ? (
-          <Empty>No group matches.</Empty>
+          <Empty>{t('No group matches.')}</Empty>
         ) : (
           <div className="table-wrap" style={{ maxHeight: 420, overflow: 'auto' }}>
             <table>
               <thead>
                 <tr>
                   <th style={{ width: 40 }} />
-                  <th>Group</th>
-                  <th>Discipline</th>
-                  <th className="num">Students</th>
-                  <th>Subject</th>
+                  <th>{t('Group')}</th>
+                  <th>{t('Discipline')}</th>
+                  <th className="num">{t('Students')}</th>
+                  <th>{t('Subject')}</th>
                 </tr>
               </thead>
               <tbody>
@@ -158,7 +162,7 @@ function ExamEditor({ exam, options }: { exam?: Exam; options: ExamOptions }) {
                   return (
                     <tr key={g.id}>
                       <td>
-                        <input type="checkbox" checked={on} disabled={locked} onChange={() => toggle(g.id, g.subject)} aria-label={`${g.name}: sits this exam`} />
+                        <input type="checkbox" checked={on} disabled={locked} onChange={() => toggle(g.id, g.subject)} aria-label={t('{group}: sits this exam', { group: g.name })} />
                       </td>
                       <td>
                         {g.name}
@@ -173,11 +177,11 @@ function ExamEditor({ exam, options }: { exam?: Exam; options: ExamOptions }) {
                             style={{ minWidth: 180, borderColor: chosen[g.id] === '' ? 'var(--danger)' : undefined }}
                             value={chosen[g.id]}
                             disabled={locked}
-                            aria-label={`${g.name}: subject`}
+                            aria-label={t('{group}: subject', { group: g.name })}
                             onChange={(e) => setChosen({ ...chosen, [g.id]: e.target.value as Subject })}>
-                            <option value="">Choose</option>
-                            <option value="math">{SUBJECT.math}</option>
-                            <option value="english">{SUBJECT.english}</option>
+                            <option value="">{t('Choose')}</option>
+                            <option value="math">{t(SUBJECT.math)}</option>
+                            <option value="english">{t(SUBJECT.english)}</option>
                           </select>
                         )}
                       </td>
@@ -188,13 +192,13 @@ function ExamEditor({ exam, options }: { exam?: Exam; options: ExamOptions }) {
             </table>
           </div>
         )}
-        {save.isError && <ErrorNotice error={save.error} title="Not saved" />}
+        {save.isError && <ErrorNotice error={save.error} title={t('Not saved')} />}
         {!locked && (
           <div className="toolbar">
             <button className="btn" type="submit" disabled={save.isPending || picked.length === 0 || missing > 0}>
-              {save.isPending ? 'Saving…' : exam ? 'Save changes' : 'Set the exam'}
+              {save.isPending ? t('Saving…') : exam ? t('Save changes') : t('Set the exam')}
             </button>
-            <span className="small muted">{missing > 0 ? `Choose the subject of ${missing === 1 ? 'a group' : `${missing} groups`}.` : saved ? 'Saved.' : ''}</span>
+            <span className="small muted">{missing > 0 ? tn(missing, 'Choose the subject of a group.', 'Choose the subject of {n} groups.') : saved ? t('Saved.') : ''}</span>
           </div>
         )}
       </form>
@@ -220,26 +224,26 @@ function Sittings({ exam, options, now }: { exam: Exam; options: ExamOptions; no
   }, [asked, setParams]);
   return (
     <div className="panel" ref={panel}>
-      <h2>Sittings</h2>
-      {subjects.length === 0 && <p className="small muted">Choose the groups first.</p>}
+      <h2>{t('Sittings')}</h2>
+      {subjects.length === 0 && <p className="small muted">{t('Choose the groups first.')}</p>}
       {subjects.map((sub) => {
         const list = exam.sessions.filter((s) => s.subject === sub);
         const main = list.find((s) => !s.retake);
         return (
           <div key={sub} className="stack" style={{ gap: 8 }}>
             <h3 style={{ margin: 0 }}>
-              {SUBJECT[sub]} <span className="small muted">{exam.groups.filter((g) => g.subject === sub).map((g) => g.name).join(', ')}</span>
+              {t(SUBJECT[sub])} <span className="small muted">{exam.groups.filter((g) => g.subject === sub).map((g) => g.name).join(', ')}</span>
             </h3>
             {list.length > 0 && (
               <div className="table-wrap">
                 <table>
                   <thead>
                     <tr>
-                      <th>Sitting</th>
-                      <th>When</th>
-                      <th>Room</th>
-                      <th className="num">Papers</th>
-                      <th>Where it stands</th>
+                      <th>{t('Sitting')}</th>
+                      <th>{t('When')}</th>
+                      <th>{t('Room')}</th>
+                      <th className="num">{t('Papers')}</th>
+                      <th>{t('Where it stands')}</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -247,16 +251,16 @@ function Sittings({ exam, options, now }: { exam: Exam; options: ExamOptions; no
                       <tr key={s.id}>
                         <td>
                           <Link to={`/exams/sessions/${s.id}`}>
-                            <b>{s.retake ? 'Retake' : 'Main sitting'}</b>
+                            <b>{s.retake ? t('Retake') : t('Main sitting')}</b>
                           </Link>
-                          <div className="small faint">Variant {s.test_code}</div>
+                          <div className="small faint">{t('Variant {code}', { code: s.test_code })}</div>
                         </td>
                         <td className="small nowrap">
                           {dateTime(s.starts_at)}
-                          <div className="faint">{s.minutes} minutes</div>
+                          <div className="faint">{tn(s.minutes, '{n} minute', '{n} minutes')}</div>
                         </td>
                         <td className="small">
-                          {s.room || <span className="faint">Not set</span>}
+                          {s.room || <span className="faint">{t('Not set')}</span>}
                           {s.teacher && <div className="faint">{s.teacher.name}</div>}
                         </td>
                         <td className="num">{s.counts.seats}</td>
@@ -278,7 +282,7 @@ function Sittings({ exam, options, now }: { exam: Exam; options: ExamOptions; no
               ) : (
                 <div>
                   <button className="btn secondary small" onClick={() => setAdding({ subject: sub, retake: !!main })}>
-                    {main ? `Add a ${SUBJECT[sub]} retake` : `Add the ${SUBJECT[sub]} sitting`}
+                    {main ? t('Add a {subject} retake', { subject: t(SUBJECT[sub]) }) : t('Add the {subject} sitting', { subject: t(SUBJECT[sub]) })}
                   </button>
                 </div>
               ))}
@@ -310,20 +314,21 @@ function AddSitting({ exam, options, subject, retake, onDone }: { exam: Exam; op
   };
   return (
     <form className="card stack" onSubmit={submit}>
-      <b>{retake ? `A ${SUBJECT[subject]} retake` : `The ${SUBJECT[subject]} sitting`}</b>
+      <b>{retake ? t('A {subject} retake', { subject: t(SUBJECT[subject]) }) : t('The {subject} sitting', { subject: t(SUBJECT[subject]) })}</b>
       <p className="small muted" style={{ margin: 0 }}>
         {retake
-          ? 'On another test, so nobody can pass the answers on. You choose its students next, absent and late first.'
-          : 'Every student of the groups sitting ' + SUBJECT[subject] + ' gets a seat.'}
+          ? t('On another test, so nobody can pass the answers on. You choose its students next, absent and late first.')
+          : t('Every student of the groups sitting {subject} gets a seat.', { subject: t(SUBJECT[subject]) })}
       </p>
       <div className="field">
-        <label htmlFor="s-paper">Test</label>
+        <label htmlFor="s-paper">{t('Test')}</label>
         <select id="s-paper" className="select" required value={paper} onChange={(e) => setPaper(e.target.value)}>
-          <option value="">Choose a test</option>
+          <option value="">{t('Choose a test')}</option>
           {free.map((p) => (
             <option key={p.id} value={p.id}>
-              {p.code}: {p.title}, {p.questions} questions{p.level ? `, ${p.level}` : ''}
-              {suits(p) ? '' : ` (made for ${kindsText(p.kinds).toLowerCase()})`}
+              {p.code}: {p.title}, {tn(p.questions, '{n} question', '{n} questions')}
+              {p.level ? `, ${p.level}` : ''}
+              {suits(p) ? '' : ` ${t('(made for {kinds})', { kinds: kindsText(p.kinds).toLowerCase() })}`}
             </option>
           ))}
         </select>
@@ -334,28 +339,28 @@ function AddSitting({ exam, options, subject, retake, onDone }: { exam: Exam; op
             <BookletPane paper={chosen} />
           </div>
         ) : (
-          <p className="small muted" style={{ margin: 0 }}>Its booklet is being made.</p>
+          <p className="small muted" style={{ margin: 0 }}>{t('Its booklet is being made.')}</p>
         ))}
       <div className="grid-3">
         <div className="field">
-          <label htmlFor="s-start">Starts (Tashkent time)</label>
+          <label htmlFor="s-start">{t('Starts (Tashkent time)')}</label>
           <input id="s-start" className="input" type="datetime-local" required value={start} onChange={(e) => setStart(e.target.value)} />
         </div>
         <div className="field">
-          <label htmlFor="s-minutes">Minutes</label>
+          <label htmlFor="s-minutes">{t('Minutes')}</label>
           <input id="s-minutes" className="input" type="number" min={10} max={300} required value={minutes} onChange={(e) => setMinutes(Number(e.target.value))} />
         </div>
         <div className="field">
-          <label htmlFor="s-room">Room</label>
-          <input id="s-room" className="input" maxLength={80} value={room} onChange={(e) => setRoom(e.target.value)} placeholder="Room 4" />
+          <label htmlFor="s-room">{t('Room')}</label>
+          <input id="s-room" className="input" maxLength={80} value={room} onChange={(e) => setRoom(e.target.value)} placeholder={t('Room 4')} />
         </div>
         <div className="field">
-          <label htmlFor="s-teacher">Teacher in the room</label>
+          <label htmlFor="s-teacher">{t('Teacher in the room')}</label>
           <select id="s-teacher" className="select" value={teacher} onChange={(e) => setTeacher(e.target.value)}>
-            <option value="">Nobody named</option>
-            {options.teachers.map((t) => (
-              <option key={t.id} value={t.id}>
-                {t.name}
+            <option value="">{t('Nobody named')}</option>
+            {options.teachers.map((x) => (
+              <option key={x.id} value={x.id}>
+                {x.name}
               </option>
             ))}
           </select>
@@ -363,19 +368,22 @@ function AddSitting({ exam, options, subject, retake, onDone }: { exam: Exam; op
       </div>
       {free.length === 0 && (
         <Notice tone="warning">
-          No ready {SUBJECT[subject]} test is free. Import one or approve one in <Link to="/exams/tests">Tests</Link>: a test is sat in one sitting only.
+          {tx('No ready {subject} test is free. Import one or approve one in {tests}: a test is sat in one sitting only.', {
+            subject: t(SUBJECT[subject]),
+            tests: <Link to="/exams/tests">{t('Tests')}</Link>,
+          })}
         </Notice>
       )}
       <p className="small muted" style={{ margin: 0 }}>
-        The teacher in the room is a name on the sitting for the students; teachers don’t see the papers. You type them in here once the sitting is over.
+        {t('The teacher in the room is a name on the sitting for the students; teachers don’t see the papers. You type them in here once the sitting is over.')}
       </p>
-      {add.isError && <ErrorNotice error={add.error} title="Not added" />}
+      {add.isError && <ErrorNotice error={add.error} title={t('Not added')} />}
       <div className="toolbar">
         <button className="btn" type="submit" disabled={add.isPending || paper === ''}>
-          {add.isPending ? 'Adding…' : 'Add the sitting'}
+          {add.isPending ? t('Adding…') : t('Add the sitting')}
         </button>
         <button className="btn secondary" type="button" onClick={onDone}>
-          Cancel
+          {t('Cancel')}
         </button>
       </div>
     </form>

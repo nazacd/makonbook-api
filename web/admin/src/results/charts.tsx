@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 
 import type { SatSubject } from '../api/hooks';
+import { t } from '../i18n';
 import { SUBJECT } from './common';
 
 // The statistics' charts, drawn by hand (the panel has no chart library):
@@ -19,7 +20,7 @@ export function Legend({ subjects = SUBJECTS }: { subjects?: SatSubject[] }) {
       {subjects.map((s) => (
         <span key={s}>
           <i style={{ background: fill(s) }} aria-hidden />
-          {SUBJECT[s]}
+          {t(SUBJECT[s])}
         </span>
       ))}
     </div>
@@ -36,12 +37,12 @@ export function ChartCard({ title, sub, legend, table, children }: { title: stri
           <h2>{title}</h2>
           {sub && <p className="small muted">{sub}</p>}
         </div>
-        <div className="seg" role="group" aria-label={`${title}: show as`}>
+        <div className="seg" role="group" aria-label={t('{title}: show as', { title })}>
           <button type="button" className={asTable ? '' : 'on'} aria-pressed={!asTable} onClick={() => setAsTable(false)}>
-            Chart
+            {t('Chart')}
           </button>
           <button type="button" className={asTable ? 'on' : ''} aria-pressed={asTable} onClick={() => setAsTable(true)}>
-            Table
+            {t('Table')}
           </button>
         </div>
       </div>
@@ -154,7 +155,7 @@ export function Columns({ columns, subjects = SUBJECTS, height = 200, every = fa
       cx,
       cy,
       c.title,
-      subjects.map((s) => ({ key: s, value: String(c.values[s] ?? 0), label: SUBJECT[s], color: fill(s) })),
+      subjects.map((s) => ({ key: s, value: String(c.values[s] ?? 0), label: t(SUBJECT[s]), color: fill(s) })),
     );
   };
 
@@ -164,11 +165,11 @@ export function Columns({ columns, subjects = SUBJECTS, height = 200, every = fa
         {width > 0 && (
           <svg width={width} height={height} role="img" aria-label={label} onPointerLeave={tip.hide}>
             {!every &&
-              ticks.map((t) => (
-                <g key={t}>
-                  <line x1={left} x2={width - right} y1={y(t)} y2={y(t)} className={t === 0 ? 'sat-axis' : 'sat-grid'} />
-                  <text x={left - 8} y={y(t)} dy="0.32em" textAnchor="end" className="sat-tick">
-                    {t}
+              ticks.map((v) => (
+                <g key={v}>
+                  <line x1={left} x2={width - right} y1={y(v)} y2={y(v)} className={v === 0 ? 'sat-axis' : 'sat-grid'} />
+                  <text x={left - 8} y={y(v)} dy="0.32em" textAnchor="end" className="sat-tick">
+                    {v}
                   </text>
                 </g>
               ))}
@@ -214,7 +215,7 @@ export function Columns({ columns, subjects = SUBJECTS, height = 200, every = fa
                     width={band}
                     height={height - bottom}
                     tabIndex={0}
-                    aria-label={`${c.title}: ${subjects.map((s) => `${SUBJECT[s]} ${c.values[s] ?? 0}`).join(', ')}`}
+                    aria-label={`${c.title}: ${subjects.map((s) => `${t(SUBJECT[s])} ${c.values[s] ?? 0}`).join(', ')}`}
                     onPointerMove={(e) => show(e.currentTarget, i, e.clientX, e.clientY)}
                     onFocus={(e) => {
                       const r = e.currentTarget.getBoundingClientRect();
@@ -238,10 +239,10 @@ export function StackBar({ values, max, title, shown }: { values: Partial<Record
   const parts = SUBJECTS.filter((s) => (values[s] ?? 0) > 0);
   const total = parts.reduce((n, s) => n + (values[s] ?? 0), 0);
   return (
-    <span className="sat-bar" role="img" aria-label={`${title}: ${parts.map((s) => `${SUBJECT[s]} ${values[s]}`).join(', ') || 'none'}`}>
+    <span className="sat-bar" role="img" aria-label={`${title}: ${parts.map((s) => `${t(SUBJECT[s])} ${values[s]}`).join(', ') || t('none')}`}>
       <span className="sat-bar-fill" style={{ width: `${max > 0 ? (total / max) * 100 : 0}%` }}>
         {parts.map((s) => (
-          <span key={s} style={{ flexGrow: values[s], background: fill(s) }} title={`${SUBJECT[s]}: ${values[s]}`} />
+          <span key={s} style={{ flexGrow: values[s], background: fill(s) }} title={`${t(SUBJECT[s])}: ${values[s]}`} />
         ))}
       </span>
       <b className="sat-bar-value">{shown ?? total}</b>

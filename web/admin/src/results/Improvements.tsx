@@ -3,6 +3,7 @@ import { Fragment, useState } from 'react';
 
 import { useSatImprovements, type SatImprovement, type SatSubject } from '../api/hooks';
 import { Empty, ErrorNotice, Loading } from '../components/ui';
+import { t } from '../i18n';
 import { plainDate } from '../lib/dates';
 import { Change, ScoreTable, TeacherNames } from './ScoreHistory';
 
@@ -21,7 +22,9 @@ export function Improvements({ teacher, q, page, onPage }: { teacher: number; q:
   if (d.students.length === 0)
     return (
       <div className="table-wrap">
-        <Empty>{q ? 'No student with that name.' : teacher ? 'None of this teacher’s students has more than one certificate yet.' : 'Nobody has more than one certificate yet.'}</Empty>
+        <Empty>
+          {q ? t('No student with that name.') : teacher ? t('None of this teacher’s students has more than one certificate yet.') : t('Nobody has more than one certificate yet.')}
+        </Empty>
       </div>
     );
   const pages = Math.max(1, Math.ceil(d.total / PAGE));
@@ -37,12 +40,12 @@ export function Improvements({ teacher, q, page, onPage }: { teacher: number; q:
         <table className="sat-better">
           <thead>
             <tr>
-              <th>Student</th>
-              <th className="num">Sittings</th>
-              <th className="num">First</th>
-              <th className="num">Latest</th>
-              <th>Change</th>
-              <th>Teachers</th>
+              <th>{t('Student')}</th>
+              <th className="num">{t('Sittings')}</th>
+              <th className="num">{t('First')}</th>
+              <th className="num">{t('Latest')}</th>
+              <th>{t('Change|noun')}</th>
+              <th>{t('Teachers')}</th>
             </tr>
           </thead>
           <tbody>
@@ -66,7 +69,7 @@ export function Improvements({ teacher, q, page, onPage }: { teacher: number; q:
                         }}
                       >
                         <ChevronRight size={16} aria-hidden className="sat-better-chevron" />
-                        <b>{im.name || 'No name'}</b>
+                        <b>{im.name || t('No name')}</b>
                       </button>
                     </td>
                     <td className="num tabular">{im.sittings.length}</td>
@@ -99,13 +102,11 @@ export function Improvements({ teacher, q, page, onPage }: { teacher: number; q:
       {pages > 1 && (
         <div className="toolbar" style={{ justifyContent: 'space-between' }}>
           <button type="button" className="btn secondary small" disabled={page === 0} onClick={() => onPage(page - 1)}>
-            Bigger rises
+            {t('Bigger rises')}
           </button>
-          <span className="small muted tabular">
-            Page {page + 1} of {pages}
-          </span>
+          <span className="small muted tabular">{t('Page {page} of {pages}', { page: page + 1, pages })}</span>
           <button type="button" className="btn secondary small" disabled={page + 1 >= pages} onClick={() => onPage(page + 1)}>
-            Smaller rises
+            {t('Smaller rises')}
           </button>
         </div>
       )}
@@ -128,11 +129,11 @@ function Moved({ im }: { im: SatImprovement }) {
   const c = im.change;
   const parts = [
     ['R&W', c.reading_writing],
-    ['Math', c.math],
+    [t('Math'), c.math],
   ].filter(([, n]) => n !== 0) as [string, number][];
   return (
     <div className="sat-better-change">
-      {c.total === 0 ? <span className="sat-change same">No change</span> : <Change d={sign(c.total)} className="" />}
+      {c.total === 0 ? <span className="sat-change same">{t('No change')}</span> : <Change d={sign(c.total)} className="" />}
       {parts.length > 0 && (
         <span className="small muted nowrap">
           {parts.map(([label, n], i) => (

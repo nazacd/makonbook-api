@@ -13,8 +13,9 @@ import {
   type QuestionEdit,
 } from '../api/hooks';
 import { ErrorNotice, Loading, Notice } from '../components/ui';
+import { msg, t, tn, tx } from '../i18n';
 import { dateTime } from '../lib/dates';
-import { AlsoIn, placeLabel, RiskChip, StatusChip, SUBJECT } from './common';
+import { AlsoIn, placeLabel, RiskChip, StatusChip, subjectName } from './common';
 import { diffWords } from './diff';
 import { figuresIn } from './format';
 import { downloadPicture } from './picture';
@@ -31,7 +32,7 @@ export function PracticeQuestionPage() {
   // Here, not in the form: saving remounts the form, and "Saved" must stay.
   const save = useSaveQuestion(id);
   if (q.isPending) return <Loading />;
-  if (q.isError) return <ErrorNotice error={q.error} title="Couldn’t load this question" />;
+  if (q.isError) return <ErrorNotice error={q.error} title={t('Couldn’t load this question')} />;
   // A new version (after saving) starts a fresh form.
   return <Editor key={`${q.data.id}-${q.data.version}`} question={q.data} save={save} />;
 }
@@ -87,7 +88,7 @@ function Editor({ question: q, save }: { question: Question; save: ReturnType<ty
   const blocker = useBlocker(({ currentLocation, nextLocation }) => dirty && currentLocation.pathname !== nextLocation.pathname);
   useEffect(() => {
     if (blocker.state !== 'blocked') return;
-    if (window.confirm('Leave without saving your changes?')) blocker.proceed();
+    if (window.confirm(t('Leave without saving your changes?'))) blocker.proceed();
     else blocker.reset();
   }, [blocker]);
   useEffect(() => {
@@ -112,8 +113,8 @@ function Editor({ question: q, save }: { question: Question; save: ReturnType<ty
     const kinds = new Map(q.figures.map((x) => [x.key, x.kind]));
     const seen = new Set<string>();
     const out: Figure[] = [];
-    for (const t of [f.passage, f.stem, ...(mcq ? LETTERS.map((l) => f.choices[l] ?? '') : [])]) {
-      for (const x of figuresIn(t)) {
+    for (const text of [f.passage, f.stem, ...(mcq ? LETTERS.map((l) => f.choices[l] ?? '') : [])]) {
+      for (const x of figuresIn(text)) {
         if (seen.has(x.key)) continue;
         seen.add(x.key);
         out.push({ key: x.key, alt: x.alt, kind: kinds.get(x.key) ?? 'other' });
@@ -164,94 +165,90 @@ function Editor({ question: q, save }: { question: Question; save: ReturnType<ty
     <div className="stack">
       <div className="page-head">
         <div>
-          <div className="small">
-            <Link to="/practice">Practice tests</Link>
-            {testCode && (
-              <>
-                {' · '}
-                <Link to={`/practice/tests/${testCode}`}>{testCode}</Link>
-              </>
-            )}
-            {' · '}
-            <Link to="/practice/queue">Questions to fix</Link>
+          <div className="small toolbar" style={{ gap: 14 }}>
+            <Link to="/practice">{t('Practice tests')}</Link>
+            {testCode && <Link to={`/practice/tests/${testCode}`}>{testCode}</Link>}
+            <Link to="/practice/queue">{t('Questions to fix')}</Link>
           </div>
-          <h1>{q.places.length > 0 ? placeLabel(q.places.find((p) => p.test === testCode) ?? q.places[0]!) : 'Question'}</h1>
+          <h1>{q.places.length > 0 ? placeLabel(q.places.find((p) => p.test === testCode) ?? q.places[0]!) : t('Question')}</h1>
           <div className="toolbar" style={{ marginTop: 8 }}>
             <RiskChip risk={q.ai_risk} />
             <StatusChip status={q.status} auto={q.auto_approved} />
-            <span className="chip plain">{SUBJECT[q.subject]}</span>
-            <span className="chip plain">{mcq ? 'Multiple choice' : 'Grid-in'}</span>
-            <span className="small faint">Version {q.version}</span>
+            <span className="chip plain">{subjectName(q.subject)}</span>
+            <span className="chip plain">{mcq ? t('Multiple choice') : t('Grid-in')}</span>
+            <span className="small faint">{t('Version {version}', { version: q.version })}</span>
           </div>
           <AlsoIn places={q.places} test={testCode ?? q.places[0]?.test} />
         </div>
         <div className="toolbar">
           {testCode && <PrevNext test={testCode} id={q.id} />}
-          <button className="btn secondary" disabled={exporting} title="Download the question as a picture, as it is in the form" onClick={() => void exportPicture()}>
-            {exporting ? 'Drawing…' : 'Export image'}
+          <button className="btn secondary" disabled={exporting} title={t('Download the question as a picture, as it is in the form')} onClick={() => void exportPicture()}>
+            {exporting ? t('Drawing…|picture') : t('Export image')}
           </button>
           <button className="btn secondary" disabled={!dirty || save.isPending} onClick={() => setForm(initial)}>
-            Undo changes
+            {t('Undo changes')}
           </button>
           <button className="btn" disabled={!dirty || save.isPending} onClick={submit}>
-            {save.isPending ? 'Saving…' : 'Save'}
+            {save.isPending ? t('Saving…') : t('Save')}
           </button>
           {approved ? (
             <button
               className="btn secondary"
               disabled={dirty || approval.isPending}
               onClick={() => approval.mutate({ version: q.version, approved: false })}>
-              Take back approval
+              {t('Take back approval')}
             </button>
           ) : (
             <button
               className="btn success"
               disabled={dirty || approval.isPending}
-              title={dirty ? 'Save your changes first' : 'It’s right and ready for students'}
+              title={dirty ? t('Save your changes first') : t('It’s right and ready for students')}
               onClick={() => approval.mutate({ version: q.version, approved: true })}>
-              {approval.isPending ? 'Approving…' : 'Approve'}
+              {approval.isPending ? t('Approving…') : t('Approve')}
             </button>
           )}
         </div>
       </div>
 
       {q.places.length > 1 && (
-        <Notice tone="info">This question is in {q.places.length} tests; a change here changes it in all of them.</Notice>
+        <Notice tone="info">
+          {tn(q.places.length, 'This question is in {n} test; a change here changes it in all of them.', 'This question is in {n} tests; a change here changes it in all of them.')}
+        </Notice>
       )}
       {approved && (
         <Notice tone="success">
-          {q.auto_approved
-            ? 'Approved automatically: its AI review is green.'
-            : `Approved${q.approved_by ? ` by ${q.approved_by}` : ''}${q.approved_at ? `, ${dateTime(q.approved_at)}` : ''}.`}{' '}
-          Saving a change sends it back to review.
+          {q.auto_approved ? t('Approved automatically: its AI review is green.') : approvedLine(q.approved_by, q.approved_at)}{' '}
+          {t('Saving a change sends it back to review.')}
         </Notice>
       )}
       {save.isSuccess && !dirty && save.data.id === q.id && !approved && (
-        <Notice tone="info">Saved as version {q.version}. When it’s right, approve it.</Notice>
+        <Notice tone="info">{t('Saved as version {version}. When it’s right, approve it.', { version: q.version })}</Notice>
       )}
-      {exportError && <Notice tone="error" title="Couldn’t export the picture">{exportError}</Notice>}
+      {exportError && <Notice tone="error" title={t('Couldn’t export the picture')}>{exportError}</Notice>}
       {approval.isError && !conflict && (
-        <Notice tone="error" title={Object.keys(fields).length ? 'It can’t be approved yet: fix the marked fields' : 'Couldn’t change the approval'}>
+        <Notice tone="error" title={Object.keys(fields).length ? t('It can’t be approved yet: fix the marked fields') : t('Couldn’t change the approval')}>
           {Object.keys(fields).length ? null : describe(approval.error)}
         </Notice>
       )}
       {conflict && (
-        <Notice tone="error" title="Someone saved this question after you opened it">
-          Copy what you changed, then{' '}
-          <button className="btn link" onClick={() => window.location.reload()}>
-            reload
-          </button>{' '}
-          to see their version.
+        <Notice tone="error" title={t('Someone saved this question after you opened it')}>
+          {tx('Copy what you changed, then {reload} to see their version.', {
+            reload: (
+              <button className="btn link" onClick={() => window.location.reload()}>
+                {t('reload')}
+              </button>
+            ),
+          })}
         </Notice>
       )}
       {save.isError && !conflict && (
-        <Notice tone="error" title={Object.keys(fields).length ? 'Fix the marked fields' : 'Couldn’t save'}>
+        <Notice tone="error" title={Object.keys(fields).length ? t('Fix the marked fields') : t('Couldn’t save')}>
           {Object.keys(fields).length ? null : describe(save.error)}
           {Object.entries(fields)
             .filter(([k]) => k.startsWith('figures'))
             .map(([k, v]) => (
               <div key={k} className="field-error">
-                {k === 'figures' ? v : `Image ${Number(k.split('.')[1]) + 1}: ${v}`}
+                {k === 'figures' ? v : t('Image {n}: {error}', { n: Number(k.split('.')[1]) + 1, error: v })}
               </div>
             ))}
           {fields.choices && <div className="field-error">{fields.choices}</div>}
@@ -262,22 +259,22 @@ function Editor({ question: q, save }: { question: Question; save: ReturnType<ty
         <div className="stack">
           <div className="panel">
             {(q.subject === 'english' || form.passage) && (
-              <RichField label="Passage" value={form.passage} onChange={(v) => set('passage', v)} error={fields.passage} />
+              <RichField label={t('Passage')} value={form.passage} onChange={(v) => set('passage', v)} error={fields.passage} />
             )}
-            <RichField label="Question" value={form.stem} onChange={(v) => set('stem', v)} error={fields.stem} />
+            <RichField label={t('Question')} value={form.stem} onChange={(v) => set('stem', v)} error={fields.stem} />
             {mcq ? (
               <div className="field">
-                <label>Choices (pick the correct one)</label>
+                <label>{t('Choices (pick the correct one)')}</label>
                 {LETTERS.map((l) => (
                   <div key={l} className="choice-edit">
-                    <label className="check" title="Correct answer">
+                    <label className="check" title={t('Correct answer')}>
                       <input type="radio" name="correct" checked={form.correct === l} onChange={() => set('correct', l)} /> {l}
                     </label>
                     <div className="field" style={{ flex: 1 }}>
                       <RichEditor
                         compact
                         rich={false}
-                        label={`Choice ${l}`}
+                        label={t('Choice {letter}', { letter: l })}
                         value={form.choices[l] ?? ''}
                         invalid={!!fields[`choices.${l}`]}
                         onChange={(v) => setForm((f) => ({ ...f, choices: { ...f.choices, [l]: v } }))}
@@ -290,16 +287,16 @@ function Editor({ question: q, save }: { question: Question; save: ReturnType<ty
               </div>
             ) : (
               <div className="field">
-                <label htmlFor="accepted">Correct answers (every form a student may enter, separated by commas)</label>
+                <label htmlFor="accepted">{t('Correct answers (every form a student may enter, separated by commas)')}</label>
                 <input id="accepted" className="input" value={form.accepted} onChange={(e) => set('accepted', e.target.value)} placeholder="17/2, 8.5" />
                 {fields.accepted && <span className="field-error">{fields.accepted}</span>}
               </div>
             )}
-            <RichField label="Explanation" value={form.explanation} onChange={(v) => set('explanation', v)} error={fields.explanation} images={false} />
+            <RichField label={t('Explanation')} value={form.explanation} onChange={(v) => set('explanation', v)} error={fields.explanation} images={false} />
 
             <div className="grid-3">
               <div className="field">
-                <label htmlFor="domain">Domain</label>
+                <label htmlFor="domain">{t('Domain')}</label>
                 <select
                   id="domain"
                   className="select"
@@ -313,7 +310,7 @@ function Editor({ question: q, save }: { question: Question; save: ReturnType<ty
                 {fields.domain && <span className="field-error">{fields.domain}</span>}
               </div>
               <div className="field">
-                <label htmlFor="skill">Skill</label>
+                <label htmlFor="skill">{t('Skill')}</label>
                 <select id="skill" className="select" value={form.skill} onChange={(e) => set('skill', e.target.value)}>
                   <option value="">—</option>
                   {(domains[form.domain] ?? []).map((s) => (
@@ -323,12 +320,12 @@ function Editor({ question: q, save }: { question: Question; save: ReturnType<ty
                 {fields.skill && <span className="field-error">{fields.skill}</span>}
               </div>
               <div className="field">
-                <label htmlFor="difficulty">Difficulty</label>
+                <label htmlFor="difficulty">{t('Difficulty')}</label>
                 <select id="difficulty" className="select" value={form.difficulty} onChange={(e) => set('difficulty', e.target.value)}>
                   <option value="">—</option>
-                  <option value="easy">Easy</option>
-                  <option value="medium">Medium</option>
-                  <option value="hard">Hard</option>
+                  <option value="easy">{t('Easy')}</option>
+                  <option value="medium">{t('Medium')}</option>
+                  <option value="hard">{t('Hard')}</option>
                 </select>
               </div>
             </div>
@@ -339,10 +336,10 @@ function Editor({ question: q, save }: { question: Question; save: ReturnType<ty
 
         <div className="stack">
           <div className="panel">
-            <h2>Student view</h2>
+            <h2>{t('Student view')}</h2>
             <QuestionView form={preview} mcq={mcq} />
             <details>
-              <summary className="small muted">Explanation</summary>
+              <summary className="small muted">{t('Explanation')}</summary>
               <RichText text={preview.explanation} />
             </details>
           </div>
@@ -389,28 +386,43 @@ function QuestionView({ form, mcq }: { form: Form; mcq: boolean }) {
           ))}
         </ol>
       ) : (
-        <p className="small muted">Answer: {form.accepted || '—'}</p>
+        <p className="small muted">{t('Answer: {answer}', { answer: form.accepted || '—' })}</p>
       )}
     </div>
   );
 }
 
 function EditorHelp() {
+  // What to type, as it is typed: never translated.
+  const sqrt = <b>sqrt</b>; // i18n-ignore
+  const pi = <b>pi</b>; // i18n-ignore
   return (
     <details className="small muted">
-      <summary>How to edit</summary>
+      <summary>{t('How to edit')}</summary>
       <ul>
-        <li>Select words and press B, I or U (or Ctrl+B, Ctrl+I, Ctrl+U).</li>
+        <li>{t('Select words and press B, I or U (or Ctrl+B, Ctrl+I, Ctrl+U).')}</li>
         <li>
-          √x adds math (or Ctrl+M). Type as on a calculator: <b>/</b> makes a fraction, <b>^</b> a power, <b>sqrt</b> a root,{' '}
-          <b>pi</b> gives π. Click any math to change it.
+          {tx('√x adds math (or Ctrl+M). Type as on a calculator: {slash} makes a fraction, {caret} a power, {sqrt} a root, {pi} gives π. Click any math to change it.', {
+            slash: <b>/</b>,
+            caret: <b>^</b>,
+            sqrt,
+            pi,
+          })}
         </li>
-        <li>Paste a screenshot straight into the text, or use the picture button; then describe what it shows.</li>
-        <li>___ adds a blank to fill. Lists and tables have their own buttons.</li>
-        <li>&lt;/&gt; shows the text code behind it, if you ever need it.</li>
+        <li>{t('Paste a screenshot straight into the text, or use the picture button; then describe what it shows.')}</li>
+        <li>{t('___ adds a blank to fill. Lists and tables have their own buttons.')}</li>
+        <li>{t('</> shows the text code behind it, if you ever need it.')}</li>
       </ul>
     </details>
   );
+}
+
+/** "Approved by Aziza, Mon, 12 Oct 2026, 14:05." */
+function approvedLine(by: string | null | undefined, at: string | null | undefined): string {
+  if (by && at) return t('Approved by {name}, {when}.', { name: by, when: dateTime(at) });
+  if (by) return t('Approved by {name}.', { name: by });
+  if (at) return t('Approved, {when}.', { when: dateTime(at) });
+  return t('Approved.');
 }
 
 // ---- What the AI found ----
@@ -428,15 +440,22 @@ function verdictLine(r: Rec): string {
   const agree = solves.length > 0 && solves.every((s) => s.matches_key === true);
   switch (str(r.verdict)) {
     case 'key_correct':
-      return `The answer ${answer ? `(${answer}) ` : ''}is right${agree ? ': both AI solvers got it' : ''}.`;
-    case 'key_wrong':
-      return `The bank’s answer ${str(r.bank_key) ? `(${str(r.bank_key)}) ` : ''}looks wrong${str(r.proposed_key) || key ? `; the AI’s answer is ${str(r.proposed_key) || key}` : ''}. Check it and fix the key.`;
+      if (answer) return agree ? t('The answer ({answer}) is right: both AI solvers got it.', { answer }) : t('The answer ({answer}) is right.', { answer });
+      return agree ? t('The answer is right: both AI solvers got it.') : t('The answer is right.');
+    case 'key_wrong': {
+      const bank = str(r.bank_key);
+      const ai = str(r.proposed_key) || key;
+      if (bank && ai) return t('The bank’s answer ({bank}) looks wrong; the AI’s answer is {answer}. Check it and fix the key.', { bank, answer: ai });
+      if (bank) return t('The bank’s answer ({bank}) looks wrong. Check it and fix the key.', { bank });
+      if (ai) return t('The bank’s answer looks wrong; the AI’s answer is {answer}. Check it and fix the key.', { answer: ai });
+      return t('The bank’s answer looks wrong. Check it and fix the key.');
+    }
     case 'ambiguous':
-      return 'More than one answer can be argued for. The question needs a fix so only one is right.';
+      return t('More than one answer can be argued for. The question needs a fix so only one is right.');
     case 'broken':
-      return 'The question can’t be answered as written (something is missing or wrong). It needs a fix.';
+      return t('The question can’t be answered as written (something is missing or wrong). It needs a fix.');
     case 'unsolvable':
-      return 'The AI couldn’t solve it. Check it by hand.';
+      return t('The AI couldn’t solve it. Check it by hand.');
     default:
       return str(r.verdict).replace(/_/g, ' ');
   }
@@ -447,9 +466,9 @@ function verdictLine(r: Rec): string {
 function whyLines(r: Rec): string[] {
   const out = new Set<string>();
   for (const reason of Array.isArray(r.risk_reasons) ? r.risk_reasons.map(String) : []) {
-    if (reason.startsWith('transcription')) out.add('The text was copied from the bank’s screenshots with some doubt: compare it with them.');
-    else if (reason.endsWith('disagrees with the key')) out.add('One AI solver got a different answer: check the key.');
-    else if (/^(opus|sonnet) (medium|low)$/.test(reason)) out.add('An AI solver wasn’t fully sure of its answer.');
+    if (reason.startsWith('transcription')) out.add(t('The text was copied from the bank’s screenshots with some doubt: compare it with them.'));
+    else if (reason.endsWith('disagrees with the key')) out.add(t('One AI solver got a different answer: check the key.'));
+    else if (/^(opus|sonnet) (medium|low)$/.test(reason)) out.add(t('An AI solver wasn’t fully sure of its answer.'));
   }
   return [...out];
 }
@@ -471,22 +490,29 @@ function patchOf(fix: Rec, mcq: boolean): Patch | null {
 }
 
 const FIELD: Record<string, string> = {
-  passage: 'Passage',
-  stem: 'Question',
-  correct: 'Answer key',
-  accepted: 'Accepted answers',
-  explanation: 'Explanation',
+  passage: msg('Passage'),
+  stem: msg('Question'),
+  correct: msg('Answer key'),
+  accepted: msg('Accepted answers'),
+  explanation: msg('Explanation'),
 };
 
 // Images in a compared text read as their description.
-const plain = (t: string) => t.replace(/!\[([^\]]*)\]\([^)]*\)/g, '[image: $1]');
+const plain = (s: string) => s.replace(/!\[([^\]]*)\]\([^)]*\)/g, (_, alt: string) => t('[image: {alt}]', { alt }));
 
 // The fix step's labels (tools/prompts/fix.md in the questionbank).
 const KIND: Record<string, { label: string; tone: string }> = {
-  corrected: { label: 'Corrected', tone: 'plain' },
-  restored: { label: 'Restored missing text', tone: 'plain' },
-  invented: { label: 'Made up by the AI', tone: 'warning' },
-  redrawn: { label: 'Figure redrawn', tone: 'plain' },
+  corrected: { label: msg('Corrected'), tone: 'plain' },
+  restored: { label: msg('Restored missing text'), tone: 'plain' },
+  invented: { label: msg('Made up by the AI'), tone: 'warning' },
+  redrawn: { label: msg('Figure redrawn'), tone: 'plain' },
+};
+
+// How sure the AI was, in the review's own words.
+const CONFIDENCE: Record<string, string> = { high: msg('high'), medium: msg('medium'), low: msg('low') };
+const confidence = (v: unknown) => {
+  const c = str(v);
+  return CONFIDENCE[c] ? t(CONFIDENCE[c]) : c;
 };
 
 function ProposedFix({
@@ -495,7 +521,7 @@ function ProposedFix({
   form,
   mcq,
   onApply,
-  title = 'The AI’s proposed fix',
+  title,
   children,
 }: {
   fix: Rec;
@@ -510,7 +536,7 @@ function ProposedFix({
   if (!patch) {
     return (
       <div>
-        <div className="small muted">The AI’s proposed fix (apply it by hand if it’s right)</div>
+        <div className="small muted">{t('The AI’s proposed fix (apply it by hand if it’s right)')}</div>
         <pre className="pre small">{JSON.stringify(fix, null, 1)}</pre>
       </div>
     );
@@ -519,22 +545,22 @@ function ProposedFix({
   const rows: [string, string, string, string][] = [];
   for (const [k, v] of Object.entries(patch)) {
     if (k === 'choices') {
-      for (const [l, t] of Object.entries(v as Record<string, string>)) rows.push([`Choice ${l}`, saved.choices[l] ?? '', form.choices[l] ?? '', t]);
+      for (const [l, text] of Object.entries(v as Record<string, string>)) rows.push([t('Choice {letter}', { letter: l }), saved.choices[l] ?? '', form.choices[l] ?? '', text]);
     } else {
-      rows.push([FIELD[k] ?? k, String(saved[k as keyof Form] ?? ''), String(form[k as keyof Form] ?? ''), String(v)]);
+      rows.push([FIELD[k] ? t(FIELD[k]) : k, String(saved[k as keyof Form] ?? ''), String(form[k as keyof Form] ?? ''), String(v)]);
     }
   }
-  if (rows.every(([, was, , next]) => was === next)) return <p className="small muted ai-summary">Its proposed fix is in the saved question.</p>;
+  if (rows.every(([, was, , next]) => was === next)) return <p className="small muted ai-summary">{t('Its proposed fix is in the saved question.')}</p>;
   const inForm = rows.every(([, , now, next]) => now === next);
   return (
     <div className="ai-fix">
       <div className="toolbar" style={{ justifyContent: 'space-between' }}>
-        <b>{title}</b>
+        <b>{title ?? t('The AI’s proposed fix')}</b>
         {inForm ? (
-          <span className="small muted">Applied in the form: check it, then Save and Approve.</span>
+          <span className="small muted">{t('Applied in the form: check it, then Save and Approve.')}</span>
         ) : (
           <button className="btn small" onClick={() => onApply(patch)}>
-            Apply fix
+            {t('Apply fix')}
           </button>
         )}
       </div>
@@ -568,21 +594,21 @@ function FixView({ fix, saved, form, mcq, onApply }: { fix: Rec; saved: Form; fo
   return (
     <>
       {needsPerson && (
-        <Notice tone="warning" title="A person must step in">
+        <Notice tone="warning" title={t('A person must step in')}>
           {needsPerson}
         </Notice>
       )}
       {Object.keys(changes).length === 0 ? (
-        <p className="small muted ai-summary">No change needed: {str(fix.note)}</p>
+        <p className="small muted ai-summary">{t('No change needed: {note}', { note: str(fix.note) })}</p>
       ) : (
-        <ProposedFix fix={changes} saved={saved} form={form} mcq={mcq} onApply={onApply} title="The AI’s fixed version">
+        <ProposedFix fix={changes} saved={saved} form={form} mcq={mcq} onApply={onApply} title={t('The AI’s fixed version')}>
           <div className="toolbar">
             {kinds.map((k) => (
               <span key={k} className={`chip ${KIND[k]?.tone ?? 'plain'}`}>
-                {KIND[k]?.label ?? k}
+                {KIND[k] ? t(KIND[k].label) : k}
               </span>
             ))}
-            <span className="small faint">{str(fix.confidence)} confidence</span>
+            <span className="small faint">{t('Confidence: {level}', { level: confidence(fix.confidence) })}</span>
           </div>
           <div className="small">{str(fix.note)}</div>
           {figures.map((f) => (
@@ -621,7 +647,7 @@ function AIReview({
   return (
     <div className="panel">
       <div className="card-head" style={{ margin: 0 }}>
-        <h2>AI review · {review.test}</h2>
+        <h2>{t('AI review, {test}', { test: review.test })}</h2>
         <RiskChip risk={review.risk} />
       </div>
       <p className="ai-summary">{verdictLine(r)}</p>
@@ -636,7 +662,7 @@ function AIReview({
         <ul className="issues">
           {toFix.map((i, k) => (
             <li key={k}>
-              <span className={`chip ${str(i.severity) === 'blocking' ? 'danger' : 'warning'}`}>{str(i.severity) === 'blocking' ? 'must fix' : 'fix'}</span>{' '}
+              <span className={`chip ${str(i.severity) === 'blocking' ? 'danger' : 'warning'}`}>{str(i.severity) === 'blocking' ? t('must fix') : t('fix')}</span>{' '}
               {str(i.detail)}
             </li>
           ))}
@@ -647,47 +673,47 @@ function AIReview({
       ) : (
         r.proposed_fix != null &&
         (fixApplied ? (
-          <p className="small muted ai-summary">Its proposed fix was applied automatically (see History; you can load the earlier version).</p>
+          <p className="small muted ai-summary">{t('Its proposed fix was applied automatically (see History; you can load the earlier version).')}</p>
         ) : (
           <ProposedFix fix={obj(r.proposed_fix)} saved={saved} form={form} mcq={mcq} onApply={onApply} />
         ))
       )}
       <details>
-        <summary className="small muted">Full review</summary>
+        <summary className="small muted">{t('Full review')}</summary>
         <dl className="facts">
-          <dt>Verdict</dt>
+          <dt>{t('Verdict')}</dt>
           <dd>{str(r.verdict).replace('_', ' ')}</dd>
-          <dt>Bank’s key</dt>
+          <dt>{t('Bank’s key')}</dt>
           <dd>
             {str(r.bank_key) || '—'}
             {keyChanged && (
               <>
                 {' '}
-                → AI proposes <b>{str(r.key)}</b>
+                → {tx('AI proposes {key}', { key: <b>{str(r.key)}</b> })}
               </>
             )}
           </dd>
-          <dt>Blind solves</dt>
+          <dt>{t('Blind solves')}</dt>
           <dd>
             {arr(r.blind_solves).map((s, i) => (
               <div key={i}>
-                <b>{str(s.answer)}</b> <span className="faint">({str(s.solver)}, {str(s.confidence)})</span> {str(s.reasoning)}
+                <b>{str(s.answer)}</b> <span className="faint">({str(s.solver)}, {confidence(s.confidence)})</span> {str(s.reasoning)}
               </div>
             ))}
           </dd>
           {str(adj.reason) && (
             <>
-              <dt>Decision</dt>
+              <dt>{t('Decision')}</dt>
               <dd>
                 {str(adj.reason)}
                 {str(adj.proof) && <div className="small muted pre">{str(adj.proof)}</div>}
               </dd>
             </>
           )}
-          <dt>Bank explanation</dt>
+          <dt>{t('Bank explanation')}</dt>
           <dd>
             {str(ex.bank_status).replace('_', ' ') || '—'}
-            {str(ex.disputed_quote) && <div className="small muted">Disputed: “{str(ex.disputed_quote)}”</div>}
+            {str(ex.disputed_quote) && <div className="small muted">{t('Disputed: “{quote}”', { quote: str(ex.disputed_quote) })}</div>}
           </dd>
         </dl>
         {issues.length > 0 && (
@@ -705,12 +731,12 @@ function AIReview({
       </details>
       {Object.keys(images).length > 0 && (
         <details>
-          <summary className="small muted">The bank’s original screenshots</summary>
+          <summary className="small muted">{t('The bank’s original screenshots')}</summary>
           <div className="originals">
             {Object.entries(images).map(([slot, key]) => (
               <figure key={slot}>
-                <img src={figureUrl(str(key))} alt={`Original ${slot}`} loading="lazy" />
-                <figcaption className="small faint">{slot === 'question' ? 'Question' : `Choice ${slot}`}</figcaption>
+                <img src={figureUrl(str(key))} alt={slot === 'question' ? t('Original question') : t('Original choice {letter}', { letter: slot })} loading="lazy" />
+                <figcaption className="small faint">{slot === 'question' ? t('Question') : t('Choice {letter}', { letter: slot })}</figcaption>
               </figure>
             ))}
           </div>
@@ -723,27 +749,30 @@ function AIReview({
 function History({ question: q, onLoad }: { question: Question; onLoad: (content: Rec) => void }) {
   return (
     <div className="panel">
-      <h2>History</h2>
+      <h2>{t('History')}</h2>
       <ul className="timeline">
         {q.versions.map((v) => (
           <li key={v.version}>
+            {/* i18n-ignore */}
             <span className="small faint">v{v.version}</span>
             <span className="toolbar" style={{ justifyContent: 'space-between' }}>
               <span>
                 {v.source === 'import'
-                  ? 'Loaded from the AI review'
+                  ? t('Loaded from the AI review')
                   : v.source === 'ai_fix'
-                    ? 'Fixed by the AI review (its proposed fix)'
+                    ? t('Fixed by the AI review (its proposed fix)')
                     : v.source === 'draft'
-                      ? 'Added as a draft, written outside the AI review'
+                      ? t('Added as a draft, written outside the AI review')
                       : v.source === 'report_fix'
-                        ? "Fixed by the AI after a student's report the teachers' group found genuine"
-                        : `Edited by ${v.created_by ?? 'an editor'}`}
-                <span className="small faint"> · {dateTime(v.created_at)}</span>
+                        ? t('Fixed by the AI after a student’s report the teachers’ group found genuine')
+                        : v.created_by
+                          ? t('Edited by {name}', { name: v.created_by })
+                          : t('Edited by an editor')}
+                <span className="small faint">, {dateTime(v.created_at)}</span>
               </span>
               {v.version !== q.version && (
                 <button className="btn link small" onClick={() => onLoad(obj(v.content))}>
-                  Load into the editor
+                  {t('Load into the editor')}
                 </button>
               )}
             </span>
@@ -757,8 +786,8 @@ function History({ question: q, onLoad }: { question: Question; onLoad: (content
 // ---- Moving through a test ----
 
 function PrevNext({ test, id }: { test: string; id: string }) {
-  const t = usePracticeTest(test);
-  const slots = t.data?.slots ?? [];
+  const tq = usePracticeTest(test);
+  const slots = tq.data?.slots ?? [];
   const i = slots.findIndex((s) => s.id === id);
   if (i < 0) return null;
   const link = (j: number) => `/practice/questions/${slots[j]!.id}?test=${encodeURIComponent(test)}`;
@@ -766,7 +795,7 @@ function PrevNext({ test, id }: { test: string; id: string }) {
     <span className="toolbar">
       {i > 0 ? (
         <Link className="btn secondary small" to={link(i - 1)}>
-          ‹ Previous
+          ‹ {t('Previous')}
         </Link>
       ) : null}
       <span className="small faint tabular">
@@ -774,7 +803,7 @@ function PrevNext({ test, id }: { test: string; id: string }) {
       </span>
       {i < slots.length - 1 ? (
         <Link className="btn secondary small" to={link(i + 1)}>
-          Next ›
+          {t('Next')} ›
         </Link>
       ) : null}
     </span>

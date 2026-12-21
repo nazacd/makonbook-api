@@ -2,8 +2,10 @@ import { ChevronDown, ChevronLeft, ChevronRight, CircleCheck, History, MessageSq
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { useSearchParams } from 'react-router';
 
+import { ApiError } from '../api/client';
 import { useCheckTyped, useCorrectPaper, useKeepResult, useSavePapers, type ExamChange, type ExamSeatStatus, type ExamSessionDetail, type PaperInput } from '../api/hooks';
 import { ErrorNotice, Notice } from '../components/ui';
+import { msg, num, t, tn, tx } from '../i18n';
 import { clock, dateTime } from '../lib/dates';
 import { useNow } from '../lib/now';
 import { markOf } from './grade';
@@ -35,7 +37,7 @@ const REASON_MAX = 300;
 const RESPONSE_MAX = 1000;
 const TYPING: ExamSeatStatus[] = ['pending', 'checked', 'absent', 'late', 'annulled'];
 const FIXING: ExamSeatStatus[] = ['checked', 'absent', 'late', 'annulled'];
-const PICK_LABEL: Record<ExamSeatStatus, string> = { pending: 'Not checked', checked: 'Checked', absent: 'Absent', late: 'Late', annulled: 'Annulled' };
+const PICK_LABEL: Record<ExamSeatStatus, string> = { pending: msg('Not checked'), checked: msg('Checked'), absent: msg('Absent'), late: msg('Late'), annulled: msg('Annulled') };
 
 const draftOf = (s: Seat): Draft => ({ answers: s.answers, status: s.status, reason: s.reason });
 const filled = (a: Record<string, string>) => Object.keys(a).filter((k) => a[k]?.trim());
@@ -140,7 +142,7 @@ export function AnswerSheet({ s, editable }: { s: ExamSessionDetail; editable: b
     const next = nextUnchecked(index);
     const go = () => send(list, () => next && pick(next.id, true));
     if (d.status === 'pending' && filled(d.answers).length === 0) {
-      if (window.confirm('Nothing is typed on this paper. Mark it checked with every question skipped?')) go();
+      if (window.confirm(t('Nothing is typed on this paper. Mark it checked with every question skipped?'))) go();
     } else go();
   };
 
@@ -148,21 +150,29 @@ export function AnswerSheet({ s, editable }: { s: ExamSessionDetail; editable: b
   const canType = s.open && editable;
 
   return (
-    <section className="sheet" aria-label="Answer sheet">
+    <section className="sheet" aria-label={t('Answer sheet')}>
       <div className="sheet-head">
-        <h2>Answer sheet</h2>
+        <h2>{t('Answer sheet')}</h2>
         <SheetCounts s={s} />
         {canType && typedPending > 0 && (
           <button
             className="btn secondary small"
             disabled={checkTyped.isPending || dirty.length > 0}
-            title={dirty.length > 0 ? 'Save the typed papers first' : undefined}
-            onClick={() => window.confirm(`Mark ${typedPending} typed ${typedPending === 1 ? 'paper' : 'papers'} checked? Each saved paper whose answers are typed and that isn’t checked yet becomes checked: look over each against its paper first.`) && checkTyped.mutate()}>
-            <CircleCheck size={15} aria-hidden /> Mark typed papers checked
+            title={dirty.length > 0 ? t('Save the typed papers first') : undefined}
+            onClick={() =>
+              window.confirm(
+                tn(
+                  typedPending,
+                  'Mark {n} typed paper checked? Each saved paper whose answers are typed and that isn’t checked yet becomes checked: look over each against its paper first.',
+                  'Mark {n} typed papers checked? Each saved paper whose answers are typed and that isn’t checked yet becomes checked: look over each against its paper first.',
+                ),
+              ) && checkTyped.mutate()
+            }>
+            <CircleCheck size={15} aria-hidden /> {t('Mark typed papers checked')}
           </button>
         )}
       </div>
-      {checkTyped.isError && <ErrorNotice error={checkTyped.error} title="Not marked" />}
+      {checkTyped.isError && <ErrorNotice error={checkTyped.error} title={t('Not marked')} />}
       <div className="sheet-body">
         <PaperList seats={seats} s={s} current={current} paperOf={paperOf} dirty={dirty} onPick={pick} open={listOpen} onToggle={() => setListOpen((v) => !v)} />
         <div ref={editor} className="sheet-editor-wrap">
@@ -184,14 +194,14 @@ export function AnswerSheet({ s, editable }: { s: ExamSessionDetail; editable: b
                 if (x) pick(x.id, true);
               }}
               busy={save.isPending}
-              error={save.isError ? save.error : blocked ? new Error(`${blocked.student.first_name} ${blocked.student.last_name}: write why the paper is annulled.`) : null}
+              error={save.isError ? save.error : blocked ? new Error(t('{name}: write why the paper is annulled.', { name: `${blocked.student.first_name} ${blocked.student.last_name}` })) : null}
               canSave={dirty.length > 0 && !blocked}
               dirtyCount={dirty.length}
               onSave={() => send(pending)}
               onDone={done}
             />
           ) : (
-            <div className="card muted">Choose a paper.</div>
+            <div className="card muted">{t('Choose a paper.')}</div>
           )}
         </div>
       </div>
@@ -199,26 +209,38 @@ export function AnswerSheet({ s, editable }: { s: ExamSessionDetail; editable: b
   );
 }
 
+/** A counted phrase with its number in bold. */
+function boldNumber(text: string, n: number) {
+  const s = num(n);
+  const i = text.indexOf(s);
+  if (i < 0) return text;
+  return (
+    <>
+      {text.slice(0, i)}
+      <b>{s}</b>
+      {text.slice(i + s.length)}
+    </>
+  );
+}
+
 function SheetCounts({ s }: { s: ExamSessionDetail }) {
   const c = s.counts;
   const notTyped = c.pending - c.entered;
-  const parts: [string, number, string][] = [
-    ['checked', c.checked, 'success'],
-    ['typed, not checked', c.entered, 'accent'],
-    ['not typed', notTyped, 'warning'],
-    ['absent or late', c.absent + c.late, 'plain'],
-    ['annulled', c.annulled, 'danger'],
+  const parts: [string, number, string, string][] = [
+    ['checked', c.checked, 'success', tn(c.checked, '{n} checked', '{n} checked')],
+    ['entered', c.entered, 'accent', tn(c.entered, '{n} typed, not checked', '{n} typed, not checked')],
+    ['not-typed', notTyped, 'warning', tn(notTyped, '{n} not typed', '{n} not typed')],
+    ['missed', c.absent + c.late, 'plain', tn(c.absent + c.late, '{n} absent or late', '{n} absent or late')],
+    ['annulled', c.annulled, 'danger', tn(c.annulled, '{n} annulled', '{n} annulled')],
   ];
   return (
     <div className="sheet-counts small">
-      <span className="tabular">
-        <b>{c.seats}</b> papers:
-      </span>
+      <span className="tabular">{boldNumber(tn(c.seats, '{n} paper:', '{n} papers:'), c.seats)}</span>
       {parts
         .filter(([, n]) => n > 0)
-        .map(([label, n, tone]) => (
-          <span key={label} className={`chip ${tone}`}>
-            <span className="tabular">{n}</span> {label}
+        .map(([key, , tone, text]) => (
+          <span key={key} className={`chip ${tone} tabular`}>
+            {text}
           </span>
         ))}
     </div>
@@ -244,20 +266,20 @@ function PaperList(p: { seats: Seat[]; s: ExamSessionDetail; current: number | n
     <div className="sheet-list card">
       <button type="button" className="sheet-list-toggle" onClick={p.onToggle} aria-expanded={p.open}>
         <b>
-          Papers <span className="faint tabular">{seats.length}</span>
+          {t('Papers')} <span className="faint tabular">{seats.length}</span>
         </b>
         <span className="toolbar">
-          {dirty.length > 0 && <span className="chip warning">{dirty.length} not saved</span>}
+          {dirty.length > 0 && <span className="chip warning">{tn(dirty.length, '{n} not saved', '{n} not saved')}</span>}
           <ChevronDown size={17} className="sheet-list-chevron" aria-hidden />
         </span>
       </button>
       <div className={`sheet-list-body${p.open ? ' open' : ''}`}>
-        <div className="seg sheet-filter" role="tablist" aria-label="Show">
+        <div className="seg sheet-filter" role="tablist" aria-label={t('Show')}>
           {(
             [
-              ['all', 'All'],
-              ['todo', s.published_at ? 'Re-checks' : 'To check'],
-              ['done', 'Done'],
+              ['all', t('All')],
+              ['todo', s.published_at ? t('Re-checks') : t('To check')],
+              ['done', t('Done')],
             ] as const
           ).map(([f, label]) => (
             <button key={f} type="button" role="tab" aria-selected={filter === f} className={filter === f ? 'on' : ''} onClick={() => setFilter(f)}>
@@ -269,11 +291,11 @@ function PaperList(p: { seats: Seat[]; s: ExamSessionDetail; current: number | n
         {seats.length > 10 && (
           <label className="sheet-find">
             <Search size={15} aria-hidden />
-            <input value={find} onChange={(e) => setFind(e.target.value)} placeholder="Find a student" aria-label="Find a student" />
+            <input value={find} onChange={(e) => setFind(e.target.value)} placeholder={t('Find a student')} aria-label={t('Find a student')} />
           </label>
         )}
         <ul className="sheet-items">
-          {shown.length === 0 && <li className="small faint sheet-none">No paper here.</li>}
+          {shown.length === 0 && <li className="small faint sheet-none">{t('No paper here.')}</li>}
           {shown.map((x) => {
             const d = paperOf(x);
             const r = right(x);
@@ -286,7 +308,7 @@ function PaperList(p: { seats: Seat[]; s: ExamSessionDetail; current: number | n
                   <span className="sheet-item-name">
                     <span>
                       {fullName(x)}
-                      {unsaved && <span className="dot-unsaved" aria-label="not saved" />}
+                      {unsaved && <span className="dot-unsaved" aria-label={t('not saved')} />}
                     </span>
                     {groups > 1 && <span className="small faint">{x.group.name}</span>}
                   </span>
@@ -297,9 +319,9 @@ function PaperList(p: { seats: Seat[]; s: ExamSessionDetail; current: number | n
                   )}
                   {/* An open re-check stands in for the status: a published paper is done otherwise. */}
                   {x.appeal?.status === 'open' ? (
-                    <span className="chip warning">Re-check</span>
+                    <span className="chip warning">{t('Re-check')}</span>
                   ) : (
-                    <span className={`chip ${tone}`}>{d.status === 'pending' && (x.entered || filled(d.answers).length > 0) ? 'Typed' : STATUS[d.status].label}</span>
+                    <span className={`chip ${tone}`}>{d.status === 'pending' && (x.entered || filled(d.answers).length > 0) ? t('Typed') : t(STATUS[d.status].label)}</span>
                   )}
                 </button>
               </li>
@@ -362,17 +384,21 @@ function Editor(p: EditorProps) {
           <h3>{fullName(seat)}</h3>
           <div className="small muted">
             {seat.group.name}
-            {seat.checked_by ? `. Checked by ${seat.checked_by}, ${dateTime(seat.checked_at!)}` : seat.entered_by ? `. Typed by ${seat.entered_by}` : ''}
+            {seat.checked_by
+              ? `. ${t('Checked by {name}, {when}', { name: seat.checked_by, when: dateTime(seat.checked_at!) })}`
+              : seat.entered_by
+                ? `. ${t('Typed by {name}', { name: seat.entered_by })}`
+                : ''}
           </div>
         </div>
         <div className="toolbar">
           <span className="small faint tabular">
-            {p.index + 1} of {p.count}
+            {t('{n} of {total}', { n: p.index + 1, total: p.count })}
           </span>
-          <button type="button" className="icon-btn" onClick={() => p.onStep(-1)} disabled={p.index === 0} aria-label="Previous paper" title="Previous paper (Alt+↑)">
+          <button type="button" className="icon-btn" onClick={() => p.onStep(-1)} disabled={p.index === 0} aria-label={t('Previous paper')} title={t('Previous paper (Alt+↑)')}>
             <ChevronLeft size={17} />
           </button>
-          <button type="button" className="icon-btn" onClick={() => p.onStep(1)} disabled={p.index === p.count - 1} aria-label="Next paper" title="Next paper (Alt+↓)">
+          <button type="button" className="icon-btn" onClick={() => p.onStep(1)} disabled={p.index === p.count - 1} aria-label={t('Next paper')} title={t('Next paper (Alt+↓)')}>
             <ChevronRight size={17} />
           </button>
         </div>
@@ -381,30 +407,32 @@ function Editor(p: EditorProps) {
       {seat.appeal && <AppealBox seat={seat} editable={p.editable} />}
 
       <fieldset className="sheet-status">
-        <legend className="small faint">Paper</legend>
+        <legend className="small faint">{t('Paper')}</legend>
         {typing ? (
-          <div role="radiogroup" aria-label="The paper’s status" className="status-pick">
+          <div role="radiogroup" aria-label={t('The paper’s status')} className="status-pick">
             {(published ? FIXING : TYPING).map((st) => (
               <button key={st} type="button" role="radio" aria-checked={d.status === st} className={`${d.status === st ? 'on' : ''} ${st}`} onClick={() => set({ status: st })}>
-                {PICK_LABEL[st]}
+                {t(PICK_LABEL[st])}
               </button>
             ))}
           </div>
         ) : (
-          <span className={`chip ${STATUS[d.status].tone}`}>{STATUS[d.status].label}</span>
+          <span className={`chip ${STATUS[d.status].tone}`}>{t(STATUS[d.status].label)}</span>
         )}
         {d.status === 'annulled' &&
           (typing ? (
             <div className="field" style={{ marginTop: 10 }}>
-              <label htmlFor="annul-reason">Why is it annulled? The student reads this.</label>
-              <input id="annul-reason" className="input" value={d.reason} maxLength={REASON_MAX} onChange={(e) => set({ reason: e.target.value })} placeholder="Used a phone during the exam" aria-invalid={missingReason} />
+              <label htmlFor="annul-reason">{t('Why is it annulled? The student reads this.')}</label>
+              <input id="annul-reason" className="input" value={d.reason} maxLength={REASON_MAX} onChange={(e) => set({ reason: e.target.value })} placeholder={t('Used a phone during the exam')} aria-invalid={missingReason} />
             </div>
           ) : (
             d.reason && <p className="small muted" style={{ margin: '6px 0 0' }}>{d.reason}</p>
           ))}
         {(d.status === 'absent' || d.status === 'late') && (
           <p className="small muted" style={{ margin: '8px 0 0' }}>
-            An {d.status} paper has no result, and the student’s term grade is left as it was. A retake is for them.
+            {d.status === 'absent'
+              ? t('An absent paper has no result, and the student’s term grade is left as it was. A retake is for them.')
+              : t('A late paper has no result, and the student’s term grade is left as it was. A retake is for them.')}
           </p>
         )}
       </fieldset>
@@ -427,12 +455,25 @@ function Editor(p: EditorProps) {
       )}
       {typing && answered(d.status) && s.key.length > 0 && (
         <p className="small faint sheet-hint">
-          Type a letter or press a bubble; a letter moves on by itself. Grid-ins write like Desmos: <b>/</b> for a fraction, <b>sqrt</b> for a root, <b>^</b> for a power. Arrows and Enter move between questions,
-          Backspace clears.{' '}
+          {tx('Type a letter or press a bubble; a letter moves on by itself. Grid-ins write like Desmos: {slash} for a fraction, {sqrt} for a root, {power} for a power. Arrows and Enter move between questions, Backspace clears.', {
+            slash: <b>/</b>,
+            // i18n-ignore: what is typed
+            sqrt: <b>sqrt</b>,
+            power: <b>^</b>,
+          })}{' '}
           <span className="sheet-keys">
-            <kbd>{isMac ? '⌘' : 'Ctrl'}</kbd>+<kbd>Enter</kbd> saves the paper as checked and opens the next; <kbd>Alt</kbd>+<kbd>↑</kbd> <kbd>↓</kbd> turn the papers.{' '}
+            {tx('{ctrl}+{enter} saves the paper as checked and opens the next; {alt}+{up} {down} turn the papers.', {
+              // i18n-ignore: the keys' names
+              ctrl: <kbd>{isMac ? '⌘' : 'Ctrl'}</kbd>,
+              // i18n-ignore
+              enter: <kbd>Enter</kbd>,
+              // i18n-ignore
+              alt: <kbd>Alt</kbd>,
+              up: <kbd>↑</kbd>,
+              down: <kbd>↓</kbd>,
+            })}{' '}
           </span>
-          The ticks and crosses are a preview: the paper is graded when it’s saved.
+          {t('The ticks and crosses are a preview: the paper is graded when it’s saved.')}
         </p>
       )}
 
@@ -447,21 +488,22 @@ function Editor(p: EditorProps) {
               correct.mutate({ seat: seat.id, answers: d.answers, status: d.status as Exclude<ExamSeatStatus, 'pending'>, reason: fixReason.trim() }, { onSuccess: () => setFixing(null) });
             }}>
             <p className="small muted" style={{ margin: 0 }}>
-              The student is told of the correction and its reason, and their term grade follows.{seat.appeal?.status === 'open' ? ' It answers their re-check.' : ''}
+              {t('The student is told of the correction and its reason, and their term grade follows.')}
+              {seat.appeal?.status === 'open' ? ` ${t('It answers their re-check.')}` : ''}
             </p>
             {d.status !== 'annulled' && (
               <div className="field">
-                <label htmlFor="fix-reason">Why the correction?</label>
-                <input id="fix-reason" className="input" value={fixing.reason} maxLength={REASON_MAX} onChange={(e) => setFixing({ ...fixing, reason: e.target.value })} placeholder="Question 14 was typed wrongly: the paper says C" />
+                <label htmlFor="fix-reason">{t('Why the correction?')}</label>
+                <input id="fix-reason" className="input" value={fixing.reason} maxLength={REASON_MAX} onChange={(e) => setFixing({ ...fixing, reason: e.target.value })} placeholder={t('Question 14 was typed wrongly: the paper says C')} />
               </div>
             )}
-            {correct.isError && <ErrorNotice error={correct.error} title="Not corrected" />}
+            {correct.isError && <ErrorNotice error={correct.error} title={t('Not corrected')} />}
             <div className="toolbar" style={{ justifyContent: 'flex-end' }}>
               <button type="button" className="btn secondary" onClick={() => setFixing(null)}>
-                Cancel
+                {t('Cancel')}
               </button>
               <button type="submit" className="btn" disabled={!fixReason.trim() || correct.isPending || same(fixing, draftOf(seat))}>
-                {correct.isPending ? 'Saving…' : 'Save the correction'}
+                {correct.isPending ? t('Saving…') : t('Save the correction')}
               </button>
             </div>
           </form>
@@ -469,7 +511,7 @@ function Editor(p: EditorProps) {
           p.editable && (
             <div className="sheet-actions toolbar" style={{ justifyContent: 'flex-end' }}>
               <button type="button" className="btn secondary" onClick={() => setFixing({ ...draftOf(seat), reason: seat.status === 'annulled' ? seat.reason : '' })}>
-                <PencilLine size={15} aria-hidden /> Correct this paper
+                <PencilLine size={15} aria-hidden /> {t('Correct this paper')}
               </button>
             </div>
           )
@@ -477,14 +519,22 @@ function Editor(p: EditorProps) {
       ) : (
         p.canType && (
           <div className="sheet-actions stack" style={{ gap: 10 }}>
-            {p.error != null && <ErrorNotice error={p.error} title="Not saved" />}
+            {p.error != null &&
+              // The sheet's own refusal (an annulled paper without a reason) is a plain Error: its words are shown as they are.
+              (p.error instanceof Error && !(p.error instanceof ApiError) ? (
+                <Notice tone="error" title={t('Not saved')}>
+                  {p.error.message}
+                </Notice>
+              ) : (
+                <ErrorNotice error={p.error} title={t('Not saved')} />
+              ))}
             <div className="toolbar" style={{ justifyContent: 'flex-end' }}>
-              {p.unsaved && <span className="small sheet-unsaved">Not saved yet</span>}
+              {p.unsaved && <span className="small sheet-unsaved">{t('Not saved yet')}</span>}
               <button type="button" className="btn secondary" onClick={p.onSave} disabled={!p.canSave || p.busy}>
-                {p.dirtyCount > 1 ? `Save ${p.dirtyCount} papers` : 'Save'}
+                {p.dirtyCount > 1 ? tn(p.dirtyCount, 'Save {n} paper', 'Save {n} papers') : t('Save')}
               </button>
               <button type="button" className="btn" onClick={p.onDone} disabled={p.busy || missingReason}>
-                {p.busy ? 'Saving…' : d.status === 'pending' ? 'Checked, next paper' : 'Save, next paper'}
+                {p.busy ? t('Saving…') : d.status === 'pending' ? t('Checked, next paper') : t('Save, next paper')}
               </button>
             </div>
           </div>
@@ -506,7 +556,7 @@ function AppealBox({ seat, editable }: { seat: Seat; editable: boolean }) {
     <div className={`appeal-box${open ? ' open' : ''}`}>
       <div className="appeal-head">
         <MessageSquareWarning size={17} aria-hidden />
-        <b>{open ? 'Re-check asked' : a.status === 'accepted' ? 'Re-check answered: corrected' : 'Re-check answered: the result stays'}</b>
+        <b>{open ? t('Re-check asked') : a.status === 'accepted' ? t('Re-check answered: corrected') : t('Re-check answered: the result stays')}</b>
         <span className="small faint">
           {ago(a.created_at, now)}, {clock(a.created_at)}
         </span>
@@ -514,7 +564,7 @@ function AppealBox({ seat, editable }: { seat: Seat; editable: boolean }) {
       <blockquote className="todo-quote">{a.reason}</blockquote>
       {!open && a.response && (
         <p className="small" style={{ margin: 0 }}>
-          <span className="muted">Answer{a.resolved_by ? ` from ${a.resolved_by}` : ''}:</span> {a.response}
+          <span className="muted">{a.resolved_by ? t('Answer from {name}:', { name: a.resolved_by }) : t('Answer:')}</span> {a.response}
         </p>
       )}
       {open && editable && (
@@ -526,15 +576,15 @@ function AppealBox({ seat, editable }: { seat: Seat; editable: boolean }) {
             if (answer.trim()) keep.mutate({ id: a.id, response: answer.trim() }, { onSuccess: () => setAnswer('') });
           }}>
           <div className="field">
-            <label htmlFor={`keep-${a.id}`}>If the result stays, tell the student why</label>
-            <textarea id={`keep-${a.id}`} className="input" rows={2} maxLength={RESPONSE_MAX} value={answer} onChange={(e) => setAnswer(e.target.value)} placeholder="Question 2 is B on your paper, and the key says C." />
+            <label htmlFor={`keep-${a.id}`}>{t('If the result stays, tell the student why')}</label>
+            <textarea id={`keep-${a.id}`} className="input" rows={2} maxLength={RESPONSE_MAX} value={answer} onChange={(e) => setAnswer(e.target.value)} placeholder={t('Question 2 is B on your paper, and the key says C.')} />
           </div>
-          {keep.isError && <ErrorNotice error={keep.error} title="Not answered" />}
+          {keep.isError && <ErrorNotice error={keep.error} title={t('Not answered')} />}
           <div className="toolbar">
             <button type="submit" className="btn small" disabled={!answer.trim() || keep.isPending}>
-              {keep.isPending ? 'Sending…' : 'Keep the result'}
+              {keep.isPending ? t('Sending…') : t('Keep the result')}
             </button>
-            <span className="small muted">or correct the paper below: its reason answers the re-check.</span>
+            <span className="small muted">{t('or correct the paper below: its reason answers the re-check.')}</span>
           </div>
         </form>
       )}
@@ -542,8 +592,12 @@ function AppealBox({ seat, editable }: { seat: Seat; editable: boolean }) {
   );
 }
 
-const fieldText = (c: ExamChange) => (c.field === 'status' ? 'Paper' : `Question ${c.field}`);
-const valueText = (c: ExamChange, v: string) => (c.field === 'status' ? (PICK_LABEL[v as ExamSeatStatus] ?? v) : v || 'blank');
+const fieldText = (c: ExamChange) => (c.field === 'status' ? t('Paper') : t('Question {n}', { n: c.field }));
+const valueText = (c: ExamChange, v: string) => {
+  if (c.field !== 'status') return v || t('blank');
+  const label = PICK_LABEL[v as ExamSeatStatus] as string | undefined;
+  return label ? t(label) : v;
+};
 
 function Journal({ changes }: { changes: ExamChange[] }) {
   const [open, setOpen] = useState(false);
@@ -551,13 +605,13 @@ function Journal({ changes }: { changes: ExamChange[] }) {
   return (
     <div className="journal">
       <button type="button" className="btn link" onClick={() => setOpen((v) => !v)} aria-expanded={open}>
-        <History size={15} aria-hidden /> Changes <span className="faint tabular">{list.length}</span>
+        <History size={15} aria-hidden /> {t('Changes')} <span className="faint tabular">{list.length}</span>
       </button>
       {open && (
         <ul>
           {list.map((c, i) => (
             <li key={i} className="small">
-              <b>{fieldText(c)}</b>: {valueText(c, c.old)} to {valueText(c, c.new)}
+              <b>{fieldText(c)}</b>: {t('{old} to {new}', { old: valueText(c, c.old), new: valueText(c, c.new) })}
               <span className="faint">
                 , {c.by}, {dateTime(c.at)}
               </span>
@@ -573,8 +627,8 @@ function Journal({ changes }: { changes: ExamChange[] }) {
 /** Before the sitting is over: a word on when the sheet opens. */
 export function SheetOpens({ s }: { s: ExamSessionDetail }) {
   return (
-    <Notice tone="info" title={`The answer sheet opens at ${clock(s.ends_at)}, when the sitting is over`}>
-      Then type each paper’s answers here and check it. {s.questions} questions a paper.
+    <Notice tone="info" title={t('The answer sheet opens at {time}, when the sitting is over', { time: clock(s.ends_at) })}>
+      {t('Then type each paper’s answers here and check it.')} {tn(s.questions, '{n} question a paper.', '{n} questions a paper.')}
     </Notice>
   );
 }

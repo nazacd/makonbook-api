@@ -12,7 +12,7 @@ import { RouterProvider } from "react-router/dom";
 import { ApiError } from "./api/client";
 import { meKey } from "./api/hooks";
 import { reloadForNewVersion, RouteError } from "./components/RouteError";
-import { useLang } from "./i18n";
+import { ready, useLang } from "./i18n";
 import { Home, Shell } from "./components/Shell";
 import { AccessPage } from "./pages/Access";
 import { ActivityPage } from "./pages/Activity";
@@ -270,10 +270,13 @@ function App() {
   return <RouterProvider key={lang} router={router} />;
 }
 
-createRoot(document.getElementById("root")!).render(
-  <StrictMode>
-    <QueryClientProvider client={queryClient}>
-      <App />
-    </QueryClientProvider>
-  </StrictMode>,
+// Russian and Uzbek wait for their dictionaries, so the first page is drawn in its language.
+void ready().finally(() =>
+  createRoot(document.getElementById("root")!).render(
+    <StrictMode>
+      <QueryClientProvider client={queryClient}>
+        <App />
+      </QueryClientProvider>
+    </StrictMode>,
+  ),
 );

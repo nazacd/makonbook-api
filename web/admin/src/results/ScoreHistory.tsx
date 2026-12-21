@@ -1,6 +1,7 @@
 import { Link } from 'react-router';
 
 import type { SatSubject } from '../api/hooks';
+import { t } from '../i18n';
 import { plainDate } from '../lib/dates';
 import { SUBJECT_SHORT } from './common';
 
@@ -40,11 +41,11 @@ export function ScoreTable({ rows, here, teachers }: { rows: ScoreRow[]; here?: 
         <thead>
           <tr>
             <th>SAT</th>
-            <th className="num">Total</th>
-            <th className="num">R&amp;W</th>
-            <th className="num">Math</th>
-            <th>Points</th>
-            {teachers && <th>Teachers</th>}
+            <th className="num">{t('Total|score')}</th>
+            <th className="num">{'R&W'}</th>
+            <th className="num">{t('Math')}</th>
+            <th>{t('Points|teacher')}</th>
+            {teachers && <th>{t('Teachers')}</th>}
           </tr>
         </thead>
         <tbody>
@@ -53,20 +54,20 @@ export function ScoreTable({ rows, here, teachers }: { rows: ScoreRow[]; here?: 
             const current = h.id === here;
             const cell = (now: number, was: number | undefined) => (
               <td className="num tabular">
-                {now || <span className="faint">none</span>} <Change d={scoreChange(now, was)} />
+                {now || <span className="faint">{t('none')}</span>} <Change d={scoreChange(now, was)} />
               </td>
             );
             return (
               <tr key={h.id} className={current ? 'sat-history-here' : undefined} aria-current={current ? 'true' : undefined}>
                 <td>
                   {current ? <b>{plainDate(h.test_date)}</b> : <Link to={`/results/certificates/${h.id}`}>{plainDate(h.test_date)}</Link>}
-                  {h.counted === false && <span className="small faint"> not counted yet</span>}
+                  {h.counted === false && <span className="small faint"> {t('not counted yet')}</span>}
                 </td>
                 {cell(h.total, before?.total)}
                 {cell(h.reading_writing, before?.reading_writing)}
                 {cell(h.math, before?.math)}
                 <td className="small">
-                  {h.points.length > 0 ? <b>{h.points.map((p) => SUBJECT_SHORT[p]).join(', ')}</b> : <span className="faint">none</span>}
+                  {h.points.length > 0 ? <b>{h.points.map((p) => t(SUBJECT_SHORT[p])).join(', ')}</b> : <span className="faint">{t('none')}</span>}
                 </td>
                 {teachers && (
                   <td className="small">
@@ -85,9 +86,9 @@ export function ScoreTable({ rows, here, teachers }: { rows: ScoreRow[]; here?: 
 /** "R&W: Laziz Q., Malika S.; Math: Sanjar T.", or one line when one
  * teacher has both subjects. */
 export function TeacherNames({ list }: { list: { subject: SatSubject; name: string }[] }) {
-  if (list.length === 0) return <span className="faint">No teacher</span>;
+  if (list.length === 0) return <span className="faint">{t('No teacher')}</span>;
   const by = new Map<SatSubject, string[]>();
-  for (const t of list) by.set(t.subject, [...(by.get(t.subject) ?? []), t.name]);
+  for (const x of list) by.set(x.subject, [...(by.get(x.subject) ?? []), x.name]);
   const lines = [...by.entries()].sort(([a], [b]) => (a < b ? -1 : 1));
   const [one, two] = lines;
   if (one && two && one[1].join() === two[1].join()) return <>{one[1].join(', ')}</>;
@@ -95,7 +96,7 @@ export function TeacherNames({ list }: { list: { subject: SatSubject; name: stri
     <>
       {lines.map(([subject, names]) => (
         <div key={subject}>
-          <span className="muted">{SUBJECT_SHORT[subject]}:</span> {names.join(', ')}
+          <span className="muted">{t(SUBJECT_SHORT[subject])}:</span> {names.join(', ')}
         </div>
       ))}
     </>
