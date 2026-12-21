@@ -3,6 +3,8 @@ import { useState, type FormEvent } from 'react';
 import { ApiError, describe } from '../api/client';
 import { useSignIn, type SignInKind } from '../api/hooks';
 import { ShieldMark } from '../components/brand/Logo';
+import { LangSwitch } from '../components/LangSwitch';
+import { t } from '../i18n';
 
 // Two ways in (spec 13.2): a HolliHop login, checked by HolliHop, or a
 // SATMAKON account for someone HolliHop doesn't list. The last one used is
@@ -19,13 +21,13 @@ function message(error: unknown, kind: SignInKind): string {
   if (!(error instanceof ApiError)) return describe(error);
   switch (error.code) {
     case 'invalid_credentials':
-      return kind === 'satmakon' ? 'Wrong username or password.' : 'Wrong HolliHop login or password.';
+      return kind === 'satmakon' ? t('Wrong username or password.') : t('Wrong HolliHop login or password.');
     case 'not_admin':
-      return 'This account can’t use the admin panel. Ask a manager, the CEO or the IT moderator to give you access.';
+      return t('This account can’t use the admin panel. Ask a manager, the CEO or the IT moderator to give you access.');
     case 'rate_limited':
-      return 'Too many attempts. Wait 15 minutes and try again.';
+      return t('Too many attempts. Wait 15 minutes and try again.');
     case 'unavailable':
-      return 'HolliHop isn’t answering, so your password can’t be checked. Try again in a minute.';
+      return t('HolliHop isn’t answering, so your password can’t be checked. Try again in a minute.');
     default:
       return describe(error);
   }
@@ -52,25 +54,26 @@ export function SignIn() {
 
   return (
     <div className="signin">
+      <LangSwitch className="signin-lang" />
       <form onSubmit={submit} noValidate>
         <div className="signin-head">
           <ShieldMark size={64} />
-          <h1>SATMAKON Admin</h1>
+          <h1>{t('SATMAKON Admin')}</h1>
           <p className="muted" style={{ margin: 0 }}>
-            {satmakon ? 'Sign in with your SATMAKON username and password.' : 'Sign in with your HolliHop login and password.'}
+            {satmakon ? t('Sign in with your SATMAKON username and password.') : t('Sign in with your HolliHop login and password.')}
           </p>
         </div>
         <div className="card">
-          <div className="seg signin-kind" role="group" aria-label="Account">
+          <div className="seg signin-kind" role="group" aria-label={t('Account')}>
             <button type="button" className={satmakon ? undefined : 'on'} aria-pressed={!satmakon} onClick={() => choose('hollihop')}>
-              HolliHop login
+              {t('HolliHop login')}
             </button>
             <button type="button" className={satmakon ? 'on' : undefined} aria-pressed={satmakon} onClick={() => choose('satmakon')}>
-              SATMAKON account
+              {t('SATMAKON account')}
             </button>
           </div>
           <div className="field">
-            <label htmlFor="login">{satmakon ? 'Username' : 'HolliHop login'}</label>
+            <label htmlFor="login">{satmakon ? t('Username') : t('HolliHop login')}</label>
             <input
               id="login"
               className="input"
@@ -83,7 +86,7 @@ export function SignIn() {
             />
           </div>
           <div className="field">
-            <label htmlFor="password">Password</label>
+            <label htmlFor="password">{t('Password')}</label>
             <input
               id="password"
               className="input"
@@ -100,13 +103,11 @@ export function SignIn() {
             </div>
           )}
           <button className="btn" type="submit" disabled={signIn.isPending || !login.trim() || !password}>
-            {signIn.isPending ? (satmakon ? 'Checking…' : 'Checking with HolliHop…') : 'Sign in'}
+            {signIn.isPending ? (satmakon ? t('Checking…') : t('Checking with HolliHop…')) : t('Sign in')}
           </button>
         </div>
         <p className="small faint" style={{ textAlign: 'center', margin: 0 }}>
-          {satmakon
-            ? 'Forgot your password? Ask whoever gave you access for a new link.'
-            : 'SATMAKON doesn’t store your HolliHop password.'}
+          {satmakon ? t('Forgot your password? Ask whoever gave you access for a new link.') : t('SATMAKON doesn’t store your HolliHop password.')}
         </p>
       </form>
     </div>

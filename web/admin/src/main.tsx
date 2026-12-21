@@ -12,6 +12,7 @@ import { RouterProvider } from "react-router/dom";
 import { ApiError } from "./api/client";
 import { meKey } from "./api/hooks";
 import { reloadForNewVersion, RouteError } from "./components/RouteError";
+import { useLang } from "./i18n";
 import { Home, Shell } from "./components/Shell";
 import { AccessPage } from "./pages/Access";
 import { ActivityPage } from "./pages/Activity";
@@ -262,10 +263,17 @@ const router = createBrowserRouter([
   },
 ]);
 
+// Choosing another language draws every page again in it (src/i18n): the
+// pages' own state starts over, the data stays in the query cache.
+function App() {
+  const lang = useLang();
+  return <RouterProvider key={lang} router={router} />;
+}
+
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
     <QueryClientProvider client={queryClient}>
-      <RouterProvider router={router} />
+      <App />
     </QueryClientProvider>
   </StrictMode>,
 );

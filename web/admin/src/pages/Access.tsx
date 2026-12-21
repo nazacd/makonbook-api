@@ -19,7 +19,8 @@ import {
 import { Empty, ErrorNotice, Loading, Notice, PageIcon } from '../components/ui';
 import { dateTime } from '../lib/dates';
 import { useNow } from '../lib/now';
-import { andList, ROLE_ABOUT, ROLE_NAME } from '../lib/nav';
+import { andList } from '../i18n';
+import { ROLE_ABOUT, ROLE_NAME } from '../lib/nav';
 
 // Who can use the panel, and as what (spec 13.1). The CEO and the IT
 // moderator give every role but theirs (made on the server); a manager gives

@@ -2,6 +2,8 @@ import { getDocument, GlobalWorkerOptions, type PDFDocumentProxy } from 'pdfjs-d
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import { useEffect, useRef, useState } from 'react';
 
+import { t, tn } from '../i18n';
+
 // A PDF drawn with pdf.js, a canvas a page. The API sends its files with a
 // sandbox policy, under which Chrome's own viewer refuses to show them;
 // drawn here, nothing in the file runs either. Loaded only on the pages that
@@ -44,15 +46,15 @@ export default function PdfView({ url, label, max, goTo, className = 'sat-pdf' }
     if (!doc || !goTo) return;
     box.current?.querySelector(`[data-page="${goTo.page}"]`)?.scrollIntoView({ block: 'start', behavior: 'smooth' });
   }, [doc, goTo]);
-  if (failed) return <p className="small muted sat-file-note">The PDF can’t be drawn here. Download it to open it.</p>;
-  if (!doc) return <p className="small muted sat-file-note">Opening the PDF…</p>;
+  if (failed) return <p className="small muted sat-file-note">{t('The PDF can’t be drawn here. Download it to open it.')}</p>;
+  if (!doc) return <p className="small muted sat-file-note">{t('Opening the PDF…')}</p>;
   const shown = Math.min(doc.numPages, max ?? doc.numPages);
   return (
     <div ref={box} className={className} aria-label={label}>
       {Array.from({ length: shown }, (_, i) => (
         <Page key={i} doc={doc} n={i + 1} ratio={ratio} />
       ))}
-      {doc.numPages > shown && <p className="small muted sat-file-note">{doc.numPages - shown} more pages: download it to see them.</p>}
+      {doc.numPages > shown && <p className="small muted sat-file-note">{tn(doc.numPages - shown, '{n} more page: download it to see it.', '{n} more pages: download it to see them.')}</p>}
     </div>
   );
 }
@@ -99,7 +101,7 @@ function Page({ doc, n, ratio }: { doc: PDFDocumentProxy; n: number; ratio: numb
   }, [doc, n, width, near]);
   return (
     <div ref={box} className="pdf-page-box" data-page={n}>
-      <canvas ref={ref} className="sat-pdf-page" aria-label={`Page ${n}`} style={{ width: '100%', height: width ? Math.floor(width * ratio) : undefined }} />
+      <canvas ref={ref} className="sat-pdf-page" aria-label={t('Page {n}', { n })} style={{ width: '100%', height: width ? Math.floor(width * ratio) : undefined }} />
     </div>
   );
 }

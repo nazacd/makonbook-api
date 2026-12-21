@@ -8,7 +8,8 @@
     "build": "tsc -b && vite build && vite build -c vite.card.config.ts",
     "gen": "openapi-typescript ../../api/openapi.yaml -o src/api/schema.d.ts",
     "typecheck": "tsc -b",
-    "lint": "eslint ."
+    "lint": "eslint . && node scripts/i18n-check.mjs",
+    "i18n": "node scripts/i18n-check.mjs"
   },
   "dependencies": {
     "@fontsource-variable/caveat": "5.3.1",

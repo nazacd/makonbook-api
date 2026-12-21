@@ -7,8 +7,10 @@ import { homeOf, LAYOUT, layoutFor, placeOf, scopeLine, tabsFor, type Area } fro
 import { useNow } from '../lib/now';
 import { useTheme } from '../lib/theme';
 import { useWork, workCount } from '../exams/common';
+import { t, tn } from '../i18n';
 import { SignIn } from '../pages/SignIn';
 import { Wordmark } from './brand/Logo';
+import { LangSwitch } from './LangSwitch';
 import { ErrorNotice, Loading, Notice } from './ui';
 
 // Signed out, every address shows the sign-in form; signed in, the panel of
@@ -24,7 +26,7 @@ function Item({ area, me, active }: { area: Area; me: Profile; active: boolean }
   return (
     <Link to={tabsFor(me, area)[0]?.to ?? '/'} className={active ? 'active' : undefined} aria-current={active ? 'page' : undefined}>
       <I size={18} strokeWidth={1.9} aria-hidden />
-      <span>{area.label}</span>
+      <span>{t(area.label)}</span>
     </Link>
   );
 }
@@ -53,13 +55,14 @@ function Foot({ me }: { me: Profile }) {
         </div>
       </div>
       <div className="foot-row">
-        <button className="icon-btn" onClick={toggle} aria-label={dark ? 'Light mode' : 'Dark mode'} title={dark ? 'Light mode' : 'Dark mode'}>
+        <LangSwitch />
+        <button className="icon-btn" onClick={toggle} aria-label={dark ? t('Light mode') : t('Dark mode')} title={dark ? t('Light mode') : t('Dark mode')}>
           {dark ? <Sun size={17} /> : <Moon size={17} />}
         </button>
-        <button className="btn secondary small" style={{ flex: 1 }} onClick={() => signOut.mutate()} disabled={signOut.isPending}>
-          <LogOut size={15} aria-hidden /> Sign out
-        </button>
       </div>
+      <button className="btn secondary small foot-signout" onClick={() => signOut.mutate()} disabled={signOut.isPending} title={t('Sign out')}>
+        <LogOut size={15} aria-hidden /> <span>{t('Sign out')}</span>
+      </button>
     </div>
   );
 }
@@ -70,8 +73,8 @@ function Page({ me }: { me: Profile }) {
   const place = placeOf(pathname);
   if (place && !me.rights.includes(place.tab.right)) {
     return (
-      <Notice tone="warning" title="Not in your panel">
-        Your role doesn’t open this page. <Link to={homeOf(me)}>Back to your first page</Link>
+      <Notice tone="warning" title={t('Not in your panel')}>
+        {t('Your role doesn’t open this page.')} <Link to={homeOf(me)}>{t('Back to your first page')}</Link>
       </Notice>
     );
   }
@@ -79,10 +82,10 @@ function Page({ me }: { me: Profile }) {
   return (
     <>
       {tabs.length > 1 && (
-        <nav className="area-tabs" aria-label={place!.area.label}>
-          {tabs.map((t) => (
-            <NavLink key={t.to} to={t.to} className={t === place!.tab ? 'on' : undefined} aria-current={t === place!.tab ? 'page' : undefined}>
-              {t.label}
+        <nav className="area-tabs" aria-label={t(place!.area.label)}>
+          {tabs.map((tab) => (
+            <NavLink key={tab.to} to={tab.to} className={tab === place!.tab ? 'on' : undefined} aria-current={tab === place!.tab ? 'page' : undefined}>
+              {t(tab.label)}
             </NavLink>
           ))}
         </nav>
@@ -101,7 +104,7 @@ export function Shell() {
   if (me.isError) {
     return (
       <div className="signin">
-        <ErrorNotice error={me.error} title="Couldn’t reach SATMAKON" />
+        <ErrorNotice error={me.error} title={t('Couldn’t reach SATMAKON')} />
       </div>
     );
   }
@@ -122,15 +125,15 @@ export function Shell() {
   return (
     <div className="shell">
       <aside className="sidebar">
-        <Wordmark panel={LAYOUT[p.role].title} />
-        <nav className="nav" aria-label="Main">
+        <Wordmark panel={t(LAYOUT[p.role].title)} />
+        <nav className="nav" aria-label={t('Main')}>
           {main.map((a) => (
             <Item key={a.id} area={a} me={p} active={a.id === here} />
           ))}
           {more.length > 0 && (
             <>
               <button type="button" className="nav-more" aria-expanded={showMore} onClick={toggleMore}>
-                <span>More</span>
+                <span>{t('More')}</span>
                 <ChevronDown size={16} aria-hidden />
               </button>
               {showMore && more.map((a) => <Item key={a.id} area={a} me={p} active={a.id === here} />)}
@@ -157,14 +160,14 @@ function TopShell({ me }: { me: Profile }) {
   return (
     <div className="topshell">
       <header className="topbar">
-        <Wordmark panel={LAYOUT[me.role].title} />
-        <nav className="topbar-nav" aria-label="Main">
-          {exams.map((t) => (
-            <Link key={t.to} to={t.to} className={place?.tab === t ? 'active' : undefined} aria-current={place?.tab === t ? 'page' : undefined}>
-              {t.label}
-              {(badge[t.to] ?? 0) > 0 && (
-                <span className="nav-badge" aria-label={`, ${badge[t.to]} waiting`}>
-                  {badge[t.to]}
+        <Wordmark panel={t(LAYOUT[me.role].title)} />
+        <nav className="topbar-nav" aria-label={t('Main')}>
+          {exams.map((tab) => (
+            <Link key={tab.to} to={tab.to} className={place?.tab === tab ? 'active' : undefined} aria-current={place?.tab === tab ? 'page' : undefined}>
+              {t(tab.label)}
+              {(badge[tab.to] ?? 0) > 0 && (
+                <span className="nav-badge" aria-label={', ' + tn(badge[tab.to]!, '{n} waiting', '{n} waiting')}>
+                  {badge[tab.to]}
                 </span>
               )}
             </Link>
