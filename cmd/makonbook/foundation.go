@@ -24,11 +24,14 @@ const foundationUsage = `
                             checks. Lessons below --min-status (default final) and a package made
                             from uncommitted changes (--allow-dirty) are refused
   foundation status         every course's imported versions, the live one first
+  foundation seed           store every group's lesson flow (spec 42.3), seeding it once from the
+                            old count where it should be; the worker does it too. Run it on the
+                            deploy that brings the lesson flow; again changes nothing
 `
 
 func validFoundationArgs(args []string) bool {
 	switch args[1] {
-	case "status":
+	case "status", "seed":
 		return len(args) == 2
 	case "import":
 		if len(args) < 3 || strings.HasPrefix(args[2], "--") {
@@ -96,7 +99,15 @@ func runFoundation(ctx context.Context, cfg config.Config, args []string, stdout
 		return err
 	}
 	defer pool.Close()
-	svc := foundation.NewService(pool)
+	svc := foundation.NewService(pool).WithLocation(cfg.Location)
+	if args[1] == "seed" {
+		made, seeded, err := svc.SeedFlows(ctx)
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(stdout, "Lesson flows stored: %d groups (%d seeded from the old count).\n", made, seeded)
+		return nil
+	}
 	if args[1] == "import" {
 		done, err := svc.Import(ctx, pkg, opts.ImportOptions)
 		if err != nil {

@@ -64,20 +64,57 @@ func (c *calendar) lesson(d time.Time) bool {
 	return false
 }
 
-// next is the n-th lesson day (n ≥ 1) on or after from; false when the
-// schedule has none within maxDays.
-func (c *calendar) next(from time.Time, n int) (time.Time, bool) {
+// last is the schedule's end, when every slot has one: its last day and the
+// weekdays its last slots ran on. ok is false for a schedule without an end.
+func (c *calendar) last() (end time.Time, weekdays int16, ok bool) {
+	if len(c.slots) == 0 {
+		return time.Time{}, 0, false
+	}
+	for _, s := range c.slots {
+		if !s.EndDate.Valid {
+			return time.Time{}, 0, false
+		}
+		if s.EndDate.Time.After(end) {
+			end = s.EndDate.Time
+		}
+	}
+	for _, s := range c.slots {
+		if s.EndDate.Time.Equal(end) {
+			weekdays |= s.Weekdays
+		}
+	}
+	return end, weekdays, true
+}
+
+// projected says whether d is a lesson day of the schedule carried on past
+// its end, on its last weekdays (the office has not entered the next one yet).
+func (c *calendar) projected(d time.Time) bool {
+	end, weekdays, ok := c.last()
+	if !ok || !d.After(end) || c.changes[d] == "cancelled" {
+		return false
+	}
+	return weekdays&(int16(1)<<((int(d.Weekday())+6)%7)) != 0
+}
+
+// next is the n-th lesson day (n ≥ 1) on or after from. Past the schedule's
+// end it goes on on its last weekdays (beyond: one of the days counted is
+// such a day). ok is false when there is no lesson day within maxDays.
+func (c *calendar) next(from time.Time, n int) (day time.Time, beyond, ok bool) {
 	d := from
 	for range maxDays {
-		if c.lesson(d) {
+		is := c.lesson(d)
+		if !is && c.projected(d) {
+			is, beyond = true, true
+		}
+		if is {
 			n--
 			if n <= 0 {
-				return d, true
+				return d, beyond, true
 			}
 		}
 		d = d.AddDate(0, 0, 1)
 	}
-	return time.Time{}, false
+	return time.Time{}, beyond, false
 }
 
 // back is the day n lesson days before from (from itself when n ≤ 0, or

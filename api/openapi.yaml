@@ -2557,13 +2557,13 @@ paths:
         `extra_practice`; `place` is the lesson id), `checkpoint` (`place`: the unit id),
         `month_test` (`place`: the test id), or an extra stop's (`stop_review`, `stop_fresh`,
         `stop_level_check`; `place`: the extra stop's id, of one of the student's groups, open to
-        them; its exercises are the ones chosen when it was added). One open attempt per student, place and kind; a
+        them; its exercises are the ones chosen when it was added, a level check's retake swapped). One open attempt per student, place and kind; a
         finished one may be followed by a new one. A level check's retake swaps each exercise
         for an unseen one of the same set and difficulty from the lesson's free pool (exercises
         of its sets the course names nowhere else: no practice list, worked example, "your
         turn", checkpoint or month test), when there is one. Extra practice takes up to 3
         exercises of each set the latest level check had wrong (10 at most) from the same pool,
-        unseen first, never one of the student's open attempts. Checkpoints and month tests
+        unseen first, never one of the student's open attempts nor of an extra stop of their groups. Checkpoints and month tests
         open with the lesson they follow and have a time limit (3 minutes an exercise, rounded
         up to 5 minutes); a submit after it is marked and flagged `late`. Students only.
       operationId: myFoundationStart
@@ -2972,7 +2972,8 @@ paths:
         many exercises its review, fresh set and new level check have, whether it is open, the
         student's progress and attempts in it. Its practice starts as attempts of kinds
         `stop_review`, `stop_fresh` and `stop_level_check` with `place` its id. Passing its level
-        check passes the lesson's.
+        check passes the lesson's when it is of full size (not short) and every exercise was new to
+        the student; a retake swaps its exercises as the lesson's level check retakes do.
       operationId: myFoundationExtraStop
       tags: [foundation]
       security: [{ bearer: [] }]
@@ -3095,7 +3096,7 @@ paths:
         next has not started (`next.extra_stop_after`): it belongs to that place's lesson and goes
         after any extra stops already there, `not_yet`; the teacher then starts it like any place.
         No limit. Its exercises are chosen now, from the live version, and kept: the review (the
-        lesson's exercises the group got wrong most often, at most 8), a fresh set (unused
+        lesson's own-pace exercises (warm-up, class work, homework) the group got wrong most often, at most 8, never a test's), a fresh set (unused
         exercises of the lesson's sets, at most 12) and a new level check (an unseen exercise of
         the same set and difficulty for each of the lesson's, with its pass mark); never an
         exercise the course names elsewhere or one the group's students have had. A part that
@@ -3145,18 +3146,21 @@ paths:
         Undoes the last start, done or extra stop added (`next.undo`), for mistakes: a start makes
         the place `not_yet` again, a done makes it `learning`, an extra stop leaves the flow (its
         students' work stays theirs). The seed's actions undo the same way. Every undo is kept in
-        the log. `action`, when given, must be the action it would undo (`flow_changed`
-        otherwise). The body may be empty.
+        the log. `action` must be the action it undoes (`next.undo.id`): anything else is
+        `flow_changed`, so a second tap never undoes a second step. `next.undo` is null until the
+        group's flow is stored (the seed job, or its first action).
       operationId: teacherFoundationFlowUndo
       tags: [foundation]
       security: [{ bearer: [] }]
       parameters:
         - { name: groupId, in: path, required: true, schema: { type: integer } }
       requestBody:
+        required: true
         content:
           application/json:
             schema:
               type: object
+              required: [action]
               properties: { action: { type: integer, format: int64, description: The id of the action to undo, as `next.undo.id` } }
       responses:
         "200":
@@ -3171,6 +3175,9 @@ paths:
           content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
         "409":
           description: "`nothing_to_undo`, `flow_changed`; `not_foundation_group`"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "422":
+          description: "`invalid_answer`: no action (`fields.action`)"
           content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
 
   /v1/teacher/groups/{groupId}/foundation/extra-stops/{stopId}:
@@ -3428,13 +3435,13 @@ paths:
         `extra_practice`; `place` is the lesson id), `checkpoint` (`place`: the unit id),
         `month_test` (`place`: the test id), or an extra stop's (`stop_review`, `stop_fresh`,
         `stop_level_check`; `place`: the extra stop's id, of one of the student's groups, open to
-        them; its exercises are the ones chosen when it was added). One open attempt per student, place and kind; a
+        them; its exercises are the ones chosen when it was added, a level check's retake swapped). One open attempt per student, place and kind; a
         finished one may be followed by a new one. A level check's retake swaps each exercise
         for an unseen one of the same set and difficulty from the lesson's free pool (exercises
         of its sets the course names nowhere else: no practice list, worked example, "your
         turn", checkpoint or month test), when there is one. Extra practice takes up to 3
         exercises of each set the latest level check had wrong (10 at most) from the same pool,
-        unseen first, never one of the student's open attempts. Checkpoints and month tests
+        unseen first, never one of the student's open attempts nor of an extra stop of their groups. Checkpoints and month tests
         open with the lesson they follow and have a time limit (3 minutes an exercise, rounded
         up to 5 minutes); a submit after it is marked and flagged `late`. Students only.
       operationId: myCourseStart
@@ -3857,7 +3864,8 @@ paths:
         many exercises its review, fresh set and new level check have, whether it is open, the
         student's progress and attempts in it. Its practice starts as attempts of kinds
         `stop_review`, `stop_fresh` and `stop_level_check` with `place` its id. Passing its level
-        check passes the lesson's.
+        check passes the lesson's when it is of full size (not short) and every exercise was new to
+        the student; a retake swaps its exercises as the lesson's level check retakes do.
       operationId: myCourseExtraStop
       tags: [courses]
       security: [{ bearer: [] }]
@@ -3984,7 +3992,7 @@ paths:
         next has not started (`next.extra_stop_after`): it belongs to that place's lesson and goes
         after any extra stops already there, `not_yet`; the teacher then starts it like any place.
         No limit. Its exercises are chosen now, from the live version, and kept: the review (the
-        lesson's exercises the group got wrong most often, at most 8), a fresh set (unused
+        lesson's own-pace exercises (warm-up, class work, homework) the group got wrong most often, at most 8, never a test's), a fresh set (unused
         exercises of the lesson's sets, at most 12) and a new level check (an unseen exercise of
         the same set and difficulty for each of the lesson's, with its pass mark); never an
         exercise the course names elsewhere or one the group's students have had. A part that
@@ -4035,8 +4043,9 @@ paths:
         Undoes the last start, done or extra stop added (`next.undo`), for mistakes: a start makes
         the place `not_yet` again, a done makes it `learning`, an extra stop leaves the flow (its
         students' work stays theirs). The seed's actions undo the same way. Every undo is kept in
-        the log. `action`, when given, must be the action it would undo (`flow_changed`
-        otherwise). The body may be empty.
+        the log. `action` must be the action it undoes (`next.undo.id`): anything else is
+        `flow_changed`, so a second tap never undoes a second step. `next.undo` is null until the
+        group's flow is stored (the seed job, or its first action).
       operationId: teacherCourseFlowUndo
       tags: [courses]
       security: [{ bearer: [] }]
@@ -4044,10 +4053,12 @@ paths:
         - $ref: "#/components/parameters/CourseID"
         - { name: groupId, in: path, required: true, schema: { type: integer } }
       requestBody:
+        required: true
         content:
           application/json:
             schema:
               type: object
+              required: [action]
               properties: { action: { type: integer, format: int64, description: The id of the action to undo, as `next.undo.id` } }
       responses:
         "200":
@@ -4062,6 +4073,9 @@ paths:
           content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
         "409":
           description: "`nothing_to_undo`, `flow_changed`; `not_course_group`"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "422":
+          description: "`invalid_answer`: no action (`fields.action`)"
           content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
 
   /v1/teacher/groups/{groupId}/courses/{course}/extra-stops/{stopId}:
@@ -13149,7 +13163,7 @@ components:
         Where a group is (spec 42.3): the lesson of the place learning, else of the next place to
         start (the last lesson once everything is done); `place` is the place learning, null when
         none is.
-      required: [lesson, lesson_id, title, place, place_title, lesson_today]
+      required: [lesson, lesson_id, title, place, place_title, lesson_today, anchor, held, counted]
       properties:
         lesson: { type: integer, examples: [7] }
         lesson_id: { type: string }
@@ -13157,6 +13171,23 @@ components:
         place: { type: [string, "null"] }
         place_title: { type: [string, "null"], examples: ["Extra stop 1 after lesson 6"] }
         lesson_today: { type: boolean, description: The group has a lesson day today (spec 29.7) }
+        anchor:
+          type: object
+          deprecated: true
+          description: |
+            The old count's (41.10), kept for the apps released before the flow and filled from it: `lesson` is
+            the position's lesson, `since` the day its place started (else the course start, else today),
+            `set_by` `teacher` with `teacher_id` when a teacher started it (else `schedule`), `updated_at` the
+            flow's last change
+          required: [lesson, since, set_by, teacher_id, updated_at]
+          properties:
+            lesson: { type: integer }
+            since: { type: string, format: date }
+            set_by: { type: string, enum: [schedule, teacher] }
+            teacher_id: { type: [integer, "null"] }
+            updated_at: { type: string, format: date-time }
+        held: { type: integer, deprecated: true, description: "Always 0 (the old count's)" }
+        counted: { type: string, deprecated: true, enum: [attendance, schedule], description: "Always `schedule` (the old count's)" }
     FoundationTeacherRef:
       type: object
       required: [id, name]
@@ -13173,7 +13204,7 @@ components:
         by_migration: { type: boolean, description: The seed from the old count (41.10) }
     FoundationPlace:
       type: object
-      required: [id, kind, lesson_id, lesson, extra_stop, title, state, started, done]
+      required: [id, kind, lesson_id, lesson, extra_stop, title, state, skipped, started, done]
       properties:
         id: { type: string, description: The lesson's id, or the extra stop's }
         kind: { type: string, enum: [lesson, extra_stop] }
@@ -13182,6 +13213,11 @@ components:
         extra_stop: { type: [integer, "null"], description: "An extra stop's number after its lesson (1, 2…)" }
         title: { type: string, examples: ["Lesson 5: Ratios", "Extra stop 1 after lesson 5"] }
         state: { $ref: "#/components/schemas/FoundationFlowState" }
+        skipped:
+          type: boolean
+          description: |
+            Not yet, behind the furthest place the group has reached: a lesson a new version put among lessons the
+            group had passed. Open to the students; the group goes on after its furthest place.
         started: { oneOf: [{ $ref: "#/components/schemas/FoundationFlowMark" }, { type: "null" }] }
         done: { oneOf: [{ $ref: "#/components/schemas/FoundationFlowMark" }, { type: "null" }] }
     FoundationFlowAction:
@@ -13241,7 +13277,7 @@ components:
         removed_at: { type: [string, "null"], format: date-time, description: Its adding was undone }
         state: { $ref: "#/components/schemas/FoundationFlowState" }
         version: { type: integer, description: The course version its exercises come from }
-        review: { type: array, items: { type: string }, description: "The exercises the group got wrong most often, most first (at most 8)" }
+        review: { type: array, items: { type: string }, description: "The lesson's own-pace exercises (warm-up, class work, homework; never a test's) the group got wrong most often, most first (at most 8)" }
         fresh: { type: array, items: { type: string }, description: Unused exercises of the lesson's sets (at most 12) }
         level_check: { type: array, items: { type: string }, description: An unseen exercise of the same set and difficulty for each of the lesson's level check }
         pass_percent: { type: integer }
@@ -13309,7 +13345,7 @@ components:
       type: object
       description: A group on the managers' delays page (spec 42.6)
       required: [group, office, course, teachers, current, lessons, lessons_done, places, places_done, extra_stops,
-                 delay_lessons, started_on, planned_end, expected_end, late_days, seeded]
+                 delay_lessons, started_on, planned_end, expected_end, late_days, seeded, beyond_schedule]
       properties:
         group: { $ref: "#/components/schemas/FoundationGroupHead" }
         office:
@@ -13341,6 +13377,7 @@ components:
         expected_end: { type: [string, "null"], format: date, description: "The places not done laid one a lesson day from today (null without lesson days ahead)" }
         late_days: { type: [integer, "null"], description: The expected end less the planned one, in days }
         seeded: { type: boolean, description: Its flow began from the old count (41.10) }
+        beyond_schedule: { type: boolean, description: "An end was laid past the end of the group's schedule, on its last weekdays (the office has not entered the next one yet)" }
     AdminCourseGroupDetail:
       allOf:
         - $ref: "#/components/schemas/AdminCourseGroup"

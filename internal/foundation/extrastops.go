@@ -17,15 +17,17 @@ import (
 // the live version, and keeps them:
 //
 //  1. review: the lesson's exercises the group's students (enrolled now) got
-//     wrong most often in its class work, homework, level check and earlier
-//     extra stops, by how many students, then how many wrong answers; own
-//     pace, each shown with its answer once final;
+//     wrong most often in its own-pace work (warm-up, class work, homework;
+//     never a test's item), by how many students, then how many wrong
+//     answers; own pace, each shown with its answer once final;
 //  2. fresh set: exercises of the lesson's sets that the course names nowhere
 //     (the free pool, as retakes: lessonCandidates) and none of the group's
 //     students has had in any attempt, nor an earlier extra stop of the
 //     group, spread over the sets;
 //  3. level check: for each of the lesson's level check exercises, one such
-//     exercise of the same set and difficulty, with the lesson's pass mark.
+//     exercise of the same set and difficulty, with the lesson's pass mark. A
+//     retake swaps them like the lesson's; it passes the lesson's level check
+//     only when it is not short and every item is new to the student.
 //
 // The level check is chosen first, then the fresh set from what is left.
 // When a pool runs short the stop takes fewer, and says so (short).
@@ -43,8 +45,12 @@ const (
 	ShortLevelCheck = "level_check"
 )
 
-// reviewKinds are the answers an extra stop's review counts.
-var reviewKinds = []string{KindClasswork, KindHomeworkCore, KindHomeworkExtra, KindLevelCheck, KindStopReview, KindStopFresh, KindStopLevelCheck}
+// reviewKinds are the answers an extra stop's review counts: own-pace work
+// only, whose answers a student sees once their own item is final. A test's
+// item (a level check's, a checkpoint's, a month test's, an extra stop's level
+// check) never goes into a review, where a groupmate who has not taken that
+// test would see its answer.
+var reviewKinds = []string{KindWarmUp, KindClasswork, KindHomeworkCore, KindHomeworkExtra}
 
 // ExtraStopView is an extra stop: its lesson, its exercises and what came
 // out short. For the teacher's own view it also has the exercises with their
@@ -203,9 +209,10 @@ func (s *Service) chooseStop(ctx context.Context, q *foundationdb.Queries, lc *l
 	if err != nil {
 		return out, err
 	}
+	tests := testItems(lc, f)
 	for _, r := range misses {
 		it, ok := missItems[r.ItemID]
-		if ok && it.Markable() && !it.self() && len(out.Review) < reviewMax {
+		if ok && it.Markable() && !it.self() && !tests[r.ItemID] && len(out.Review) < reviewMax {
 			out.Review = append(out.Review, r.ItemID)
 		}
 	}
@@ -288,6 +295,30 @@ func (s *Service) chooseStop(ctx context.Context, q *foundationdb.Queries, lc *l
 		out.Short = append(out.Short, ShortFresh)
 	}
 	return out, nil
+}
+
+// testItems are the course's test items: every lesson's level check, every
+// checkpoint and month test, and the level checks of the group's extra stops.
+func testItems(lc *liveCourse, f *flow) map[string]bool {
+	out := map[string]bool{}
+	add := func(ids []string) {
+		for _, id := range ids {
+			out[id] = true
+		}
+	}
+	for _, m := range lc.metas {
+		add(m.Practice.LevelCheck.Items)
+	}
+	for _, u := range lc.route.Units {
+		add(u.Checkpoint.Items)
+	}
+	for _, t := range lc.route.Tests {
+		add(t.Items)
+	}
+	for _, x := range f.stops {
+		add(x.LevelCheck)
+	}
+	return out
 }
 
 // ExtraStop is one of a group's extra stops for its teachers: the exercises

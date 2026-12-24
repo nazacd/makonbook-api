@@ -42,6 +42,7 @@ import (
 	"github.com/nazacd/makonbook-api/internal/auth"
 	"github.com/nazacd/makonbook-api/internal/exams"
 	"github.com/nazacd/makonbook-api/internal/examtests"
+	"github.com/nazacd/makonbook-api/internal/foundation"
 	"github.com/nazacd/makonbook-api/internal/gamification"
 	"github.com/nazacd/makonbook-api/internal/hollihop"
 	"github.com/nazacd/makonbook-api/internal/lessons"
@@ -426,6 +427,24 @@ func worker(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 			case <-ctx.Done():
 				return
 			case <-time.After(5 * time.Minute):
+			}
+		}
+	}()
+	// Every group of a live course gets its lesson flow stored, seeded once
+	// from the old count when it should be (spec 42.3): first as the worker
+	// starts after the migration, then for groups that appear later.
+	go func() {
+		svc := foundation.NewService(pool).WithLocation(cfg.Location)
+		for {
+			if made, seeded, err := svc.SeedFlows(ctx); err != nil && ctx.Err() == nil {
+				log.Error("courses: seed flows", "err", err)
+			} else if made > 0 {
+				log.Info("courses: flows stored", "groups", made, "seeded", seeded)
+			}
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(time.Hour):
 			}
 		}
 	}()

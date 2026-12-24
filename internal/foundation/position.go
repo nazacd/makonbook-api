@@ -20,12 +20,21 @@ import (
 // default anchor was lesson 1 on the later of the group's start (its
 // schedule's first day) and the day the course was first imported.
 
-// seedLesson is the lesson the old count puts a group at today, and the
-// course start that implies, for a group to be seeded: one with an anchor,
-// or (the Foundation course only) one whose schedule began before the flow
-// replaced the count (foundation_flow_cutover). ok is false for any other.
+// seedLesson is the lesson the old count put a group at when the flow
+// replaced it (foundation_flow_cutover: lesson days held up to the day
+// before), and the course start that implies, for a group to be seeded: one
+// with an anchor, or (the Foundation course only) one whose schedule began
+// before the cutover. ok is false for any other. However late it is stored,
+// the seed is the same.
 func (s *Service) seedLesson(ctx context.Context, q *foundationdb.Queries, g foundationdb.GroupInfoRow, lc *liveCourse) (lesson int, start time.Time, ok bool, err error) {
+	cut, err := q.FlowCutover(ctx)
+	if err != nil {
+		return 0, time.Time{}, false, err
+	}
 	today := s.today()
+	if c := s.dayOf(cut.Time); c.Before(today) {
+		today = c
+	}
 	anchor := 1
 	var since time.Time
 	row, err := q.GetPosition(ctx, foundationdb.GetPositionParams{GroupID: g.ID, Course: lc.id})
@@ -37,10 +46,6 @@ func (s *Service) seedLesson(ctx context.Context, q *foundationdb.Queries, g fou
 	case lc.id != CourseID || !g.StartsOn.Valid:
 		return 0, time.Time{}, false, nil
 	default:
-		cut, err := q.FlowCutover(ctx)
-		if err != nil {
-			return 0, time.Time{}, false, err
-		}
 		if !g.StartsOn.Time.Before(s.dayOf(cut.Time)) {
 			return 0, time.Time{}, false, nil
 		}

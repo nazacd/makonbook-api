@@ -63,7 +63,9 @@ type GroupHead struct {
 
 // Position is where a group is (what Today shows, "Today: lesson 7"): the
 // lesson of the place learning, else of the next place to start (the last
-// lesson once everything is done).
+// lesson once everything is done). Anchor, Held and Counted are the old
+// count's fields (41.10), kept for the apps released before the flow and
+// filled from it: the anchor is the lesson's start (who, when), held 0.
 type Position struct {
 	Lesson      int     `json:"lesson"` // 0 for a course without lessons
 	LessonID    string  `json:"lesson_id"`
@@ -71,27 +73,63 @@ type Position struct {
 	Place       *string `json:"place"`       // the place learning; null when none is
 	PlaceTitle  *string `json:"place_title"` // its title ("Extra stop 1 after lesson 6")
 	LessonToday bool    `json:"lesson_today"`
+	// Deprecated: the old count's (41.10), filled from the flow.
+	Anchor  Anchor `json:"anchor"`
+	Held    int    `json:"held"`    // always 0
+	Counted string `json:"counted"` // always "schedule"
 }
+
+// Anchor is the old count's anchor (41.10), filled from the flow: the
+// position's lesson, the day its place started (else the course start, else
+// today), set_by "teacher" (or "schedule" for the seed's start), by whom, and
+// the last change of the flow.
+type Anchor struct {
+	Lesson    int       `json:"lesson"`
+	Since     string    `json:"since"` // a date
+	SetBy     string    `json:"set_by"`
+	TeacherID *int32    `json:"teacher_id"`
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
+// Who set an anchor (the old count's values).
+const (
+	SetBySchedule = "schedule"
+	SetByTeacher  = "teacher"
+)
 
 // position lays a group's flow out as its position.
 func (s *Service) position(ctx context.Context, q *foundationdb.Queries, lc *liveCourse, groupID int32, f *flow) (Position, error) {
-	var p Position
+	today := s.today()
+	p := Position{Counted: SetBySchedule, Anchor: Anchor{Since: today.Format(time.DateOnly), SetBy: SetBySchedule, UpdatedAt: s.now()}}
 	cals, err := calendars(ctx, q, []int32{groupID})
 	if err != nil {
 		return p, err
 	}
-	p.LessonToday = cals[groupID].lesson(s.today())
+	p.LessonToday = cals[groupID].lesson(today)
 	i := f.current()
 	if i >= 0 {
 		p.Place, p.PlaceTitle = &f.places[i].ID, &f.places[i].Title
 	} else {
-		i = min(f.frontier(), len(f.places)-1)
+		i = min(f.next(), len(f.places)-1)
+	}
+	if d, ok := f.startedOn(s.loc); ok {
+		p.Anchor.Since = d.Format(time.DateOnly)
+	}
+	if len(f.actions) > 0 {
+		p.Anchor.UpdatedAt = f.actions[len(f.actions)-1].CreatedAt.Time
 	}
 	if i < 0 {
 		return p, nil
 	}
+	if m := f.places[i].Started; m != nil {
+		p.Anchor.Since = s.dayOf(m.At).Format(time.DateOnly)
+		if m.Teacher != nil {
+			p.Anchor.SetBy, p.Anchor.TeacherID = SetByTeacher, &m.Teacher.ID
+		}
+	}
 	l, _, _ := lc.lesson(f.places[i].LessonID)
 	p.Lesson, p.LessonID, p.Title = l.Number, l.ID, l.Title
+	p.Anchor.Lesson = l.Number
 	return p, nil
 }
 

@@ -408,7 +408,12 @@ func computeStanding(lc *liveCourse, attempts []attempt, gt *gate, registered bo
 		}
 	}
 	coreFinal := map[string]map[string]bool{}
+	had := map[string]bool{}     // the items of the attempts before this one
 	for _, a := range attempts { // oldest first: the last one of a kind wins
+		fresh := !slices.ContainsFunc(a.ItemIds, func(id string) bool { return had[id] })
+		for _, id := range a.ItemIds {
+			had[id] = true
+		}
 		var cp *CheckProgress
 		switch a.Kind {
 		case KindCheckpoint:
@@ -423,8 +428,13 @@ func computeStanding(lc *liveCourse, attempts []attempt, gt *gate, registered bo
 			sp.Practice[a.Kind] = status(sp.Practice[a.Kind], a)
 			if a.Kind == KindStopLevelCheck {
 				levelCheck(&sp.LevelCheck, a)
-				// A new level check of the lesson: passed, it passes the lesson's.
-				if lp := st.lessons[st.extraStops[a.Place].LessonID]; lp != nil && a.finished() && a.Passed.Valid && a.Passed.Bool {
+				// A new level check of the lesson passes the lesson's when it is
+				// passed, of full size (not short, as many items as the
+				// lesson's) and every item was new to the student.
+				x := st.extraStops[a.Place]
+				_, m, ok := lc.lesson(x.LessonID)
+				if lp := st.lessons[x.LessonID]; lp != nil && ok && a.finished() && a.Passed.Valid && a.Passed.Bool && fresh &&
+					!slices.Contains(x.Short, ShortLevelCheck) && len(a.ItemIds) >= len(m.Practice.LevelCheck.Items) {
 					lp.LevelCheck.Passed = true
 				}
 			}
@@ -490,6 +500,24 @@ func computeStanding(lc *liveCourse, attempts []attempt, gt *gate, registered bo
 		st.tests[t.ID].Open = st.open(t.AfterLesson)
 	}
 	return st
+}
+
+// groupStopItems are every item of the extra stops of the student's groups
+// (not removed): they are met there, so nothing else draws them.
+func (st *standing) groupStopItems() map[string]bool {
+	out := map[string]bool{}
+	if st.gate == nil {
+		return out
+	}
+	for _, p := range st.gate.stops {
+		x := st.extraStops[p.ID]
+		for _, list := range [][]string{x.Review, x.Fresh, x.LevelCheck} {
+			for _, id := range list {
+				out[id] = true
+			}
+		}
+	}
+	return out
 }
 
 // state is a lesson's state for the student: done, open or locked (and

@@ -2,6 +2,7 @@ package foundation
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -32,6 +33,12 @@ import (
 // branch (teacher 12). Teacher 11 teaches none of them (a Pre-SAT group, 200).
 func flowEnv(t *testing.T) *env {
 	t.Helper()
+	return flowEnvWith(t, fixture())
+}
+
+// flowEnvWith is flowEnv with the course p.
+func flowEnvWith(t *testing.T, p *Package) *env {
+	t.Helper()
 	pool := testdb.New(t)
 	ctx := t.Context()
 	tashkent, _ := time.LoadLocation("Asia/Tashkent")
@@ -42,7 +49,7 @@ func flowEnv(t *testing.T) *env {
 	fake := fakeMarker(t, &down, &calls)
 	t.Cleanup(fake.Close)
 	svc := NewService(pool).WithLocation(tashkent).WithMarker(marker.New(fake.URL, 100))
-	if _, err := svc.Import(ctx, fixture(), ImportOptions{MinStatus: "final"}); err != nil {
+	if _, err := svc.Import(ctx, p, ImportOptions{MinStatus: "final"}); err != nil {
 		t.Fatal(err)
 	}
 	slot := func(id int32, begin time.Time, teacher int32) []people.ScheduleItem {
@@ -126,7 +133,8 @@ func TestFlow(t *testing.T) {
 		{"/start", `{"place":"l-2"}`, CodePlaceNotReady, http.StatusConflict},
 		{"/done", `{"place":"l-1"}`, CodePlaceNotLearning, http.StatusConflict},
 		{"/extra-stops", `{"after":"l-1"}`, CodeExtraStopNotHere, http.StatusConflict},
-		{"/undo", ``, CodeNothingToUndo, http.StatusConflict},
+		{"/undo", `{"action":1}`, CodeNothingToUndo, http.StatusConflict},
+		{"/undo", `{}`, CodeInvalidAnswer, http.StatusUnprocessableEntity},
 		{"/start", `{"place":"l-9"}`, httpx.CodeNotFound, http.StatusNotFound},
 		{"/start", `{}`, CodeInvalidAnswer, http.StatusUnprocessableEntity},
 	} {
@@ -174,8 +182,9 @@ func TestFlow(t *testing.T) {
 		e.do(post, "/v1/me/foundation/attempts/"+r.body["id"].(string)+"/items/B1-01-0003/check", one, `{"parts":["7"]}`)
 	}
 
-	// An extra stop after the lesson learning: the most missed first, a
-	// fresh set and a level check from the free pool (what's left short).
+	// An extra stop after the lesson learning: the own-pace work missed (never
+	// a test's item: the level check's B1-01-0005 stays out), a fresh set and
+	// a level check from the free pool (what's left short).
 	r = act("/extra-stops", `{"after":"l-1"}`)
 	x, _ := r.body["extra_stop"].(map[string]any)
 	if r.status != http.StatusOK || x == nil {
@@ -183,7 +192,7 @@ func TestFlow(t *testing.T) {
 	}
 	stop := x["id"].(string)
 	review, fresh, check := strs(x["review"]), strs(x["fresh"]), strs(x["level_check"])
-	if !slices.Equal(review, []string{"B1-01-0005", "B1-01-0003"}) || len(check) != 1 || len(fresh) != 1 || fresh[0] == check[0] ||
+	if !slices.Equal(review, []string{"B1-01-0003"}) || len(check) != 1 || len(fresh) != 1 || fresh[0] == check[0] ||
 		!slices.Contains([]string{"B1-01-0101", "B1-01-0102"}, check[0]) || !slices.Contains([]string{"B1-01-0101", "B1-01-0102"}, fresh[0]) ||
 		!slices.Equal(strs(x["short"]), []string{ShortFresh}) || len(x["notes"].([]any)) != 1 || x["number"] != 1.0 ||
 		x["state"] != FlowNotYet || x["pass_percent"] != 80.0 {
@@ -199,8 +208,8 @@ func TestFlow(t *testing.T) {
 	}
 	// The teacher's view of it: the exercises with answers, the misses.
 	r = e.do(get, "/v1/teacher/groups/100/foundation/extra-stops/"+stop, teacher, "")
-	if m := r.body["missed"].(map[string]any); r.status != http.StatusOK || m["B1-01-0005"].(map[string]any)["students"] != 2.0 ||
-		m["B1-01-0003"].(map[string]any)["wrong"] != 2.0 || r.body["items"].(map[string]any)[check[0]].(map[string]any)["answer"] == nil {
+	if m := r.body["missed"].(map[string]any); r.status != http.StatusOK || m["B1-01-0005"] != nil ||
+		m["B1-01-0003"].(map[string]any)["wrong"] != 2.0 || m["B1-01-0003"].(map[string]any)["students"] != 1.0 || r.body["items"].(map[string]any)[check[0]].(map[string]any)["answer"] == nil {
 		t.Errorf("the teacher's extra stop: %d %s", r.status, r.raw)
 	}
 
@@ -219,17 +228,17 @@ func TestFlow(t *testing.T) {
 		t.Errorf("lesson 2 after the extra stop's lesson: %s %v", s, lock)
 	}
 	r = e.do(get, "/v1/me/foundation/extra-stops/"+stop, one, "")
-	if r.status != http.StatusOK || r.body["review"] != 2.0 || r.body["fresh"] != 1.0 || r.body["level_check"] != 1.0 || r.body["state"] != StateOpen ||
+	if r.status != http.StatusOK || r.body["review"] != 1.0 || r.body["fresh"] != 1.0 || r.body["level_check"] != 1.0 || r.body["state"] != StateOpen ||
 		r.body["lesson"] != 1.0 || r.body["number"] != 1.0 {
 		t.Errorf("a student's extra stop: %d %s", r.status, r.raw)
 	}
 	// Its practice: the review at one's own pace, then the new level check,
 	// which passes the lesson's.
 	r = e.do(post, "/v1/me/foundation/attempts", one, `{"kind":"stop_review","place":"`+stop+`"}`)
-	if r.status != http.StatusOK || r.body["own_pace"] != true || len(itemsOf(r)) != 2 {
+	if r.status != http.StatusOK || r.body["own_pace"] != true || len(itemsOf(r)) != 1 {
 		t.Fatalf("the review: %d %s", r.status, r.raw)
 	}
-	if r := e.do(post, "/v1/me/foundation/attempts/"+r.body["id"].(string)+"/items/B1-01-0005/check", one, `{"parts":["10"]}`); stateOf(r, "B1-01-0005")["final"] != true {
+	if r := e.do(post, "/v1/me/foundation/attempts/"+r.body["id"].(string)+"/items/B1-01-0003/check", one, `{"parts":["6"]}`); stateOf(r, "B1-01-0003")["final"] != true {
 		t.Errorf("a review exercise: %s", r.raw)
 	}
 	r = e.do(post, "/v1/me/foundation/attempts", one, `{"kind":"stop_level_check","place":"`+stop+`"}`)
@@ -257,7 +266,7 @@ func TestFlow(t *testing.T) {
 	r = act("/extra-stops", `{"after":"`+stop+`"}`)
 	x2 := r.body["extra_stop"].(map[string]any)
 	if r.status != http.StatusOK || x2["lesson_id"] != "l-1" || x2["number"] != 2.0 || len(strs(x2["level_check"])) != 0 || len(strs(x2["fresh"])) != 0 ||
-		!slices.Equal(strs(x2["short"]), []string{ShortLevelCheck, ShortFresh}) || !slices.Equal(strs(x2["review"]), []string{"B1-01-0005", "B1-01-0003"}) {
+		!slices.Equal(strs(x2["short"]), []string{ShortLevelCheck, ShortFresh}) || !slices.Equal(strs(x2["review"]), []string{"B1-01-0003"}) {
 		t.Errorf("a second extra stop: %d %s", r.status, r.raw)
 	}
 	if r := act("/extra-stops", `{"after":"l-1"}`); r.status != http.StatusConflict || !strings.Contains(r.raw, CodeExtraStopNotHere) {
@@ -282,7 +291,7 @@ func TestFlow(t *testing.T) {
 	if len(r.body["places"].([]any)) != 5 || next(r, "undo").(map[string]any)["action"] != ActionDone {
 		t.Errorf("the second extra stop undone: %s", r.raw)
 	}
-	r = act("/undo", ``)
+	r = act("/undo", `{"action":`+num(next(r, "undo").(map[string]any)["id"])+`}`)
 	if p := places(r)[stop]; p["state"] != FlowLearning || p["done"] != nil || r.body["current"] != stop {
 		t.Errorf("the extra stop's done undone: %s", r.raw)
 	}
@@ -344,9 +353,14 @@ func TestSeed(t *testing.T) {
 		}
 		return g
 	}
+	// A read lays the seed out without storing it.
 	flows, _, err := e.svc.groupFlows(ctx, lc, []foundationdb.GroupInfoRow{info(100), info(101), info(102)})
 	if err != nil {
 		t.Fatal(err)
+	}
+	var stored int
+	if err := e.pool.QueryRow(ctx, `SELECT count(*) FROM foundation_group_flows`).Scan(&stored); err != nil || stored != 0 || !flows[101].virtual {
+		t.Errorf("a read stored flows: %d %v", stored, err)
 	}
 	f := flows[101]
 	states := func(f *flow) string {
@@ -372,6 +386,13 @@ func TestSeed(t *testing.T) {
 	if states(flows[100]) != "not_yet,not_yet,not_yet,not_yet" || flows[100].row.SeededLesson.Valid {
 		t.Errorf("not seeded: %s", states(flows[100]))
 	}
+	// The seed job stores them; again, it changes nothing.
+	if made, seeded, err := e.svc.SeedFlows(ctx); err != nil || made != 4 || seeded != 2 {
+		t.Errorf("seed: %d stored, %d seeded, %v", made, seeded, err)
+	}
+	if made, _, err := e.svc.SeedFlows(ctx); err != nil || made != 0 {
+		t.Errorf("seed again: %d %v", made, err)
+	}
 	// Once: a later change to the old count is not read again.
 	e.exec(`UPDATE foundation_group_position SET lesson = 1 WHERE group_id = 101`)
 	flows, _, err = e.svc.groupFlows(ctx, lc, []foundationdb.GroupInfoRow{info(101)})
@@ -380,11 +401,18 @@ func TestSeed(t *testing.T) {
 	}
 	// The seed's actions can be undone like a teacher's.
 	teacher := Who{Kind: people.KindTeacher, ID: 10}
-	v, err := e.svc.Undo(ctx, teacher, 101, CourseID, nil)
+	v, err := e.svc.Flow(ctx, teacher, 101, CourseID)
+	if err != nil || v.Next.Undo == nil {
+		t.Fatalf("the seeded flow: %+v %v", v, err)
+	}
+	v, err = e.svc.Undo(ctx, teacher, 101, CourseID, v.Next.Undo.ID)
 	if err != nil || v.Places[3].State != FlowNotYet || *v.Next.Start != "l-4" || v.SeededLesson == nil || *v.SeededLesson != 4 {
 		t.Errorf("undo the seed's last start: %+v %v", v, err)
 	}
-	if v, err = e.svc.Undo(ctx, teacher, 101, CourseID, nil); err != nil || v.Places[2].State != FlowLearning {
+	if _, err := e.svc.Undo(ctx, teacher, 101, CourseID, v.Log[0].ID); !errors.Is(err, ErrFlowChanged) {
+		t.Errorf("a second undo naming the same action: %v", err)
+	}
+	if v, err = e.svc.Undo(ctx, teacher, 101, CourseID, v.Next.Undo.ID); err != nil || v.Places[2].State != FlowLearning {
 		t.Errorf("undo the seed's last done: %v", err)
 	}
 }
@@ -466,13 +494,13 @@ func TestCalendar(t *testing.T) {
 		t.Error("lesson days")
 	}
 	// 2 December (Wednesday), 7 (Monday), 13 (Sunday, added).
-	if got, ok := c.next(d("2026-12-02"), 3); !ok || !got.Equal(d("2026-12-13")) {
+	if got, beyond, ok := c.next(d("2026-12-02"), 3); !ok || beyond || !got.Equal(d("2026-12-13")) {
 		t.Errorf("the third lesson day from 2 December: %v", got)
 	}
 	if got := c.back(d("2026-12-14"), 2); !got.Equal(d("2026-12-07")) {
 		t.Errorf("two lesson days before 14 December: %v", got)
 	}
-	if _, ok := (&calendar{changes: map[time.Time]string{}}).next(d("2026-12-02"), 1); ok {
+	if _, _, ok := (&calendar{changes: map[time.Time]string{}}).next(d("2026-12-02"), 1); ok {
 		t.Error("no schedule, no lesson day")
 	}
 }

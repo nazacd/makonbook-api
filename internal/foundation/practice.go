@@ -472,7 +472,7 @@ func (s *Service) Start(ctx context.Context, who Who, course, kind, place string
 	q := foundationdb.New(s.pool)
 	var items []string
 	var pass *float64
-	timed, version := false, lc.version
+	timed, version, deferSwap := false, lc.version, false
 	switch kind {
 	case KindStopReview, KindStopFresh, KindStopLevelCheck:
 		x, ok := st.extraStops[place]
@@ -492,6 +492,10 @@ func (s *Service) Start(ctx context.Context, who Who, course, kind, place string
 			items = x.LevelCheck
 			p := float64(x.Pass)
 			pass = &p
+			// A retake swaps its items as the lesson's level check retakes do.
+			if slices.ContainsFunc(st.attempts, func(a attempt) bool { return a.Kind == kind && a.Place == place && a.finished() }) {
+				deferSwap = true
+			}
 		}
 	case KindCheckpoint:
 		u, ok := lc.unit(place)
@@ -546,6 +550,13 @@ func (s *Service) Start(ctx context.Context, who Who, course, kind, place string
 	case KindLevelCheck:
 		if items, err = s.levelCheckItems(ctx, q, lc, st, place); err != nil {
 			return nil, err
+		}
+	case KindStopLevelCheck:
+		if deferSwap {
+			if items, err = s.swapItems(ctx, q, lc, st, st.extraStops[place].LessonID, version, items); err != nil {
+				return nil, err
+			}
+			version = lc.version // the swapped items are the live version's
 		}
 	case KindExtraPractice:
 		if items, err = s.extraItems(ctx, q, lc, st, place); err != nil {
@@ -671,7 +682,8 @@ func (st *standing) seen() map[string]bool {
 // levelCheckItems: the level check's items the first time; on a retake each
 // item is swapped for an item the student has not had in any attempt, of
 // the same set and difficulty, from the lesson's pool (lessonCandidates),
-// when there is one.
+// when there is one: never an item of an extra stop of the student's groups
+// (st.groupStopItems), which the student meets there.
 func (s *Service) levelCheckItems(ctx context.Context, q *foundationdb.Queries, lc *liveCourse, st *standing, lessonID string) ([]string, error) {
 	_, m, _ := lc.lesson(lessonID)
 	original := m.Practice.LevelCheck.Items
@@ -681,7 +693,15 @@ func (s *Service) levelCheckItems(ctx context.Context, q *foundationdb.Queries, 
 	if !retake {
 		return original, nil
 	}
-	orig, err := s.loadItems(ctx, q, lc.version, original)
+	return s.swapItems(ctx, q, lc, st, lessonID, lc.version, original)
+}
+
+// swapItems swaps each of items (of version) for a candidate of the lesson's
+// pool of the same set and difficulty that the student has not had and no
+// extra stop of their groups holds; an item with none left stays.
+func (s *Service) swapItems(ctx context.Context, q *foundationdb.Queries, lc *liveCourse, st *standing, lessonID string, version int32,
+	original []string) ([]string, error) {
+	orig, err := s.loadItems(ctx, q, version, original)
 	if err != nil {
 		return nil, err
 	}
@@ -689,13 +709,13 @@ func (s *Service) levelCheckItems(ctx context.Context, q *foundationdb.Queries, 
 	if err != nil {
 		return nil, err
 	}
-	seen := st.seen()
+	seen, stops := st.seen(), st.groupStopItems()
 	out := make([]string, 0, len(original))
 	for _, id := range original {
 		o := orig[id]
 		pick := id
 		for _, c := range cands {
-			if !seen[c.id] && c.Set == o.Set && c.Difficulty == o.Difficulty {
+			if !seen[c.id] && !stops[c.id] && c.Set == o.Set && c.Difficulty == o.Difficulty {
 				pick = c.id
 				seen[c.id] = true
 				break
@@ -745,7 +765,8 @@ func (s *Service) extraItems(ctx context.Context, q *foundationdb.Queries, lc *l
 			}
 		}
 	}
-	cands = slices.DeleteFunc(cands, func(c candidate) bool { return busy[c.id] })
+	stops := st.groupStopItems() // met in the extra stops: never shown here first
+	cands = slices.DeleteFunc(cands, func(c candidate) bool { return busy[c.id] || stops[c.id] })
 	seen := st.seen()
 	slices.SortStableFunc(cands, func(a, b candidate) int { // unseen first
 		switch {

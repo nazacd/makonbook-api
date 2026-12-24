@@ -24,12 +24,14 @@ import (
 //   - The planned end: the course's lessons laid one a lesson day (spec 29.7)
 //     from the start, the start counting as the first when it is one: the
 //     day of the last.
-//   - The expected end: the places not done (extra stops too) laid one a
+//   - The expected end: the places ahead (extra stops too) laid one a
 //     lesson day from today (from the next lesson day when the group
 //     finished a place today and has not started the next); the day of the
 //     last done once everything is.
 //   - The delay is the extra stops, in lessons; late_days the expected end
 //     less the planned one.
+//   - Past the end of a group's schedule the days go on on its last slots'
+//     weekdays (beyond_schedule), so a late group always has its ends.
 
 // DelayGroup is a group on the managers' delays page.
 type DelayGroup struct {
@@ -48,7 +50,10 @@ type DelayGroup struct {
 	PlannedEnd   *string      `json:"planned_end"`
 	ExpectedEnd  *string      `json:"expected_end"`
 	LateDays     *int         `json:"late_days"`
-	Seeded       bool         `json:"seeded"` // its flow began from the old count (41.10)
+	// BeyondSchedule: an end was laid past the end of the group's schedule,
+	// on its last weekdays (the office has not entered the next one yet).
+	BeyondSchedule bool `json:"beyond_schedule"`
+	Seeded         bool `json:"seeded"` // its flow began from the old count (41.10)
 }
 
 // OfficeRef names a branch.
@@ -110,7 +115,7 @@ func (s *Service) delayOf(lc *liveCourse, g foundationdb.CourseGroupsRow, f *flo
 	d.DelayLessons = d.ExtraStops
 	i := f.current()
 	if i < 0 {
-		i = f.frontier()
+		i = f.next()
 	}
 	if i < len(f.places) {
 		p := f.places[i]
@@ -121,12 +126,13 @@ func (s *Service) delayOf(lc *liveCourse, g foundationdb.CourseGroupsRow, f *flo
 		return d
 	}
 	d.StartedOn = day(start)
-	if end, ok := cal.next(start, d.Lessons); ok && d.Lessons > 0 {
+	if end, beyond, ok := cal.next(start, d.Lessons); ok && d.Lessons > 0 {
 		d.PlannedEnd = day(end)
+		d.BeyondSchedule = d.BeyondSchedule || beyond
 	}
 	today := s.today()
 	var expected time.Time
-	switch left := d.Places - d.PlacesDone; left {
+	switch left := f.left(); left {
 	case 0:
 		expected, ok = s.dayOf(lastDone), !lastDone.IsZero()
 	default:
@@ -134,7 +140,9 @@ func (s *Service) delayOf(lc *liveCourse, g foundationdb.CourseGroupsRow, f *flo
 		if f.current() < 0 && !lastDone.IsZero() && s.dayOf(lastDone).Equal(today) {
 			from = today.AddDate(0, 0, 1)
 		}
-		expected, ok = cal.next(from, left)
+		var beyond bool
+		expected, beyond, ok = cal.next(from, left)
+		d.BeyondSchedule = d.BeyondSchedule || beyond
 	}
 	if ok {
 		d.ExpectedEnd = day(expected)

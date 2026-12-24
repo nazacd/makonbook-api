@@ -541,10 +541,14 @@ func (h *Handler) undo(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Action *int64 `json:"action"`
 	}
-	if r.ContentLength != 0 && !httpx.DecodeJSON(w, r, &in) {
+	if !httpx.DecodeJSON(w, r, &in) {
 		return
 	}
-	out, err := h.svc.Undo(r.Context(), who(r), id, courseOf(r), in.Action)
+	if in.Action == nil {
+		httpx.WriteFieldErrors(w, r, http.StatusUnprocessableEntity, CodeInvalidAnswer, "name the action to undo", map[string]string{"action": "next.undo.id"})
+		return
+	}
+	out, err := h.svc.Undo(r.Context(), who(r), id, courseOf(r), *in.Action)
 	if err != nil {
 		h.fail(w, r, "undo", err)
 		return

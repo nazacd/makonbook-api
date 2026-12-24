@@ -3130,7 +3130,7 @@ result, read, message), `seconds`.
 ## 42. One course model, the lesson flow, extra stops (D72)
 
 The owner's decisions are the curriculum repository's `docs/workflow-plan.md` (sections 1–3; 4–7 are later
-steps). Built in `internal/foundation` (the package keeps its first course's name), migration 00082.
+steps). Built in `internal/foundation` (the package keeps its first course's name), migrations 00082 and 00083.
 
 ### 42.1 Courses
 - Every course is a package of section 41.1, imported with the same command (`makonbook foundation import`): its
@@ -3172,8 +3172,8 @@ steps). Built in `internal/foundation` (the package keeps its first course's nam
     (`409 extra_stop_not_here`): it belongs to that place's lesson and goes after the extra stops already there,
     not yet. No limit;
   - **undo** the last start, done or extra stop added: a start back to not yet, a done back to learning, an extra
-    stop out of the flow (its students' work stays theirs); `action` may name the one meant (`409 flow_changed`);
-    `409 nothing_to_undo`.
+    stop out of the flow (its students' work stays theirs). `action` must name it (`next.undo.id`; missing: `422`,
+    another: `409 flow_changed`), so a second tap never undoes a second step; `409 nothing_to_undo`.
   Each request names the place the teacher saw (`place`, `after`), so a second tap or another teacher's action in
   between is refused. A start and an extra stop tell the group's students (enrolled now) a notification (kind
   `assignment`, once per action) linking `/foundation/lessons/<id>` or `/foundation/extra-stops/<id>` (another
@@ -3185,13 +3185,25 @@ steps). Built in `internal/foundation` (the package keeps its first course's nam
   the first 3 lessons, as before.
 - A student who has not passed a lesson's level check when the group goes on **keeps going**: nothing blocks them;
   the lesson stays not done for them and its level check open (workflow plan 8.1, built as proposed).
-- **Seed**: the first time a group's flow is needed (its page, its students' map, Today, the delays) a row is made
-  in `foundation_group_flows`. A group with an anchor of the old count (41.10), or a Foundation group whose
-  schedule began before the migration (`foundation_flow_cutover`), is seeded **once** from the old count: the
-  lessons before its lesson started and done, that lesson started, all `by_migration` (undoable like a
-  teacher's); its course start is the anchor's day less the lessons before the anchor's, on its lesson days. Any
-  other group, and every other course's, starts with nothing started.
-- The old one tap `PUT …/position` answers **`410 position_retired`** (to a teacher of the group).
+- **Seed**: every group of a live course gets its flow stored (`foundation_group_flows`) by the **seed job**: the
+  worker runs it as it starts (after the migration) and every hour for new groups; `makonbook foundation seed`
+  runs it on the deploy; again it changes nothing. A group with an anchor of the old count (41.10), or a
+  Foundation group whose schedule began before the migration (`foundation_flow_cutover`), is seeded **once** from
+  the old count **as it stood at the cutover** (lesson days held up to the day before): the lessons before its
+  lesson started and done, that lesson started, all `by_migration` (undoable like a teacher's); its course start
+  is the anchor's day less the lessons before the anchor's, on its lesson days. Any other group, and every other
+  course's, starts with nothing started. **Reads never write**: a group not stored yet is laid out as its seed
+  would be (the same, however late), with `next.undo` null; its first action stores it.
+- **Lessons by id**: the flow is kept by lesson and extra stop ids, so a new version that inserts or reorders
+  lessons keeps every place's state. A not yet place behind the furthest place the group has reached is
+  `skipped` (a lesson put among those it passed): open to its students, and the group goes on after its furthest
+  place (`next.start`); the delays count only what is ahead. A lesson removed from the course leaves the flow: its
+  actions stay in the log, read as nothing (an extra stop after it goes with it); were it learning, nothing is.
+- The old one tap `PUT …/position` answers **`410 position_retired`** (to a teacher of the group). The position
+  keeps its old fields for the apps released before the flow, filled from it: `anchor` (the position's lesson,
+  the day its place started, else the course start, else today; `set_by` `teacher` with `teacher_id` when a
+  teacher started it, else `schedule`; `updated_at` the flow's last change), `held` 0, `counted` `schedule`.
+  The new web and phone screens ship with this API (deploy them together).
 - Endpoints (each also under `/v1/teacher/groups/{id}/foundation/…` for the Foundation course):
   `GET …/courses/{course}/flow`, `POST …/flow/start {place}`, `POST …/flow/done {place}`,
   `POST …/flow/extra-stops {after}`, `POST …/flow/undo {action?}`. The group's page (`GET …/courses/{course}`) holds
@@ -3215,20 +3227,28 @@ steps). Built in `internal/foundation` (the package keeps its first course's nam
 ### 42.5 Extra stops
 - An extra stop belongs to a lesson and a group (`foundation_extra_stops`). Its exercises are **chosen by the API
   when it is added**, from the live version, and kept (its `version`), so it never changes:
-  1. **review**: the lesson's exercises the group's students (enrolled now) got **wrong** most often in its class
-     work, homework (core, extra), level check and earlier extra stops: by how many students, then how many wrong
-     answers; at most **8**; markable, not self-checked. Own pace: each shows its answer once final.
+  1. **review**: the lesson's exercises the group's students (enrolled now) got **wrong** most often in its
+     **own-pace work** (warm-up, class work, core and extra homework): by how many students, then how many wrong
+     answers; at most **8**; markable, not self-checked; **never a test's item** (any lesson's level check, a
+     checkpoint, a month test, an extra stop's level check), whose answer a groupmate who has not taken that test
+     would see there. Own pace: each shows its answer once that student's own item is final.
   2. **fresh set**: exercises of the lesson's **free pool** (41.8: its sets' exercises the course names nowhere)
      that none of the group's students has had in any attempt and no earlier extra stop of the group took, a set
      at a time in turn; at most **12**.
   3. **level check**: for each of the lesson's level check exercises, one such exercise of the **same set and
      difficulty**; the lesson's pass mark. Chosen before the fresh set.
+  The students' own draws (extra practice, level check retakes) never take an exercise of an extra stop of their
+  groups (any part), so none is seen before it is met there.
   When a pool runs short it takes fewer: `short` names the part (`review` when nothing was missed, `fresh`,
   `level_check`) and `notes` says it in words. An empty level check can't start (`409 no_items`).
 - Students practise it as attempts of kinds **`stop_review`**, **`stop_fresh`** (own pace) and
-  **`stop_level_check`** (a test, untimed, retaken with the same exercises), `place` the extra stop's id; only a
-  student of its group, when it is open to them. Their answers are kept under the stop's lesson. A **passed** new
-  level check **passes the lesson's** level check (so the lesson is done once its core homework is). XP as a
+  **`stop_level_check`** (a test, untimed), `place` the extra stop's id; only a student of its group, when it is
+  open to them. A **retake** of its level check swaps each exercise as the lesson's retakes do (one the student
+  hasn't had, of the same set and difficulty, from the free pool, never another extra stop's; none left: it
+  stays). Their answers are kept under the stop's lesson. A **passed** new level check **passes the lesson's**
+  level check (so the lesson is done once its core homework is) only when it is **of full size** (not `short`,
+  as many exercises as the lesson's) and **every exercise was new** to the student (in no earlier attempt of
+  theirs); otherwise it is practice, and the extra stop itself is still done. XP as a
   lesson's practice (spec 41.9; keys `foundation:<kind>:<stop id>`; another course's XP keys start with its id,
   `math-pre-sat-v2:<kind>:<place>`, and its graduation is `graduation:<course id>`). An extra stop is done for a student when its
   level check is passed (without one: when what it has is finished).
@@ -3242,7 +3262,9 @@ steps). Built in `internal/foundation` (the package keeps its first course's nam
   schedule's weekdays between its dates, with the admins' cancelled and added days) from the start, the start
   counting when it is one; the **expected end**: the places not done (extra stops included) laid one a lesson day
   from today (from tomorrow when a place was finished today and the next not started), or the day of the last done
-  once all are; the **delay**: the extra stops, in lessons; `late_days`: expected less planned.
+  once all are; the **delay**: the extra stops, in lessons; `late_days`: expected less planned. Past the end of a
+  group's schedule (every slot ended) the days go on on its last slots' weekdays, flagged `beyond_schedule`, so a
+  late group always has its ends.
 - `GET /v1/admin/courses` (the live courses), `GET /v1/admin/courses/groups?course=&office_id=` (the groups by
   branch and name: course, teachers, the place it is at, lessons and places done, extra stops, delay, start,
   planned and expected end), `GET /v1/admin/courses/groups/{id}` (that, the flow with its log, the extra stops,
@@ -3254,7 +3276,8 @@ steps). Built in `internal/foundation` (the package keeps its first course's nam
 foundation_versions     + course_id (the API's course id; existing versions math-foundation-v2)
 foundation_items        + choice_key, accepted text[] (server only)
 foundation_passages     (version, passage_id, data jsonb)  PK (version, passage_id)
-foundation_attempts     kind + stop_review, stop_fresh, stop_level_check
+foundation_versions     course_id keeps its default math-foundation-v2 (a binary from before still imports)
+foundation_attempts     kind + stop_review, stop_fresh, stop_level_check (added NOT VALID; 00083 validates it)
 foundation_flow_cutover (since): when the flow replaced the old count
 foundation_group_flows  (group_id → groups, course, seeded_lesson, started_on, created_at)  PK (group_id, course)
 foundation_extra_stops  (id uuid, group_id, course, lesson_id, version → foundation_versions, review, fresh,

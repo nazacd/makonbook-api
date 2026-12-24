@@ -53,15 +53,19 @@ var (
 
 // Place is a place of a group's flow.
 type Place struct {
-	ID        string    `json:"id"`   // the lesson id, or the extra stop's id
-	Kind      string    `json:"kind"` // lesson or extra_stop
-	LessonID  string    `json:"lesson_id"`
-	Lesson    int       `json:"lesson"`     // the lesson's number
-	ExtraStop *int      `json:"extra_stop"` // the extra stop's number after its lesson (1, 2…); null for a lesson
-	Title     string    `json:"title"`
-	State     string    `json:"state"` // not_yet, learning, done
-	Started   *FlowMark `json:"started"`
-	Done      *FlowMark `json:"done"`
+	ID        string `json:"id"`   // the lesson id, or the extra stop's id
+	Kind      string `json:"kind"` // lesson or extra_stop
+	LessonID  string `json:"lesson_id"`
+	Lesson    int    `json:"lesson"`     // the lesson's number
+	ExtraStop *int   `json:"extra_stop"` // the extra stop's number after its lesson (1, 2…); null for a lesson
+	Title     string `json:"title"`
+	State     string `json:"state"` // not_yet, learning, done
+	// Skipped: not yet, behind the furthest place the group has reached (a
+	// lesson a new version put among lessons the group had passed). It stays
+	// open to the students; the group goes on from where it is.
+	Skipped bool      `json:"skipped"`
+	Started *FlowMark `json:"started"`
+	Done    *FlowMark `json:"done"`
 }
 
 // FlowMark is who moved a place on, and when.
@@ -118,6 +122,9 @@ type flow struct {
 	actions []foundationdb.FoundationFlowAction
 	undone  map[int64]foundationdb.FoundationFlowAction // action id → its undo
 	stops   map[string]foundationdb.FoundationExtraStop // every extra stop of the group, removed ones too
+	// virtual: not stored yet (no row): a read lays the seed out without
+	// writing it; the seed job or the group's first action stores it.
+	virtual bool
 }
 
 // buildFlow replays a group's actions over the course's places.
@@ -153,7 +160,7 @@ func buildFlow(lc *liveCourse, row foundationdb.FoundationGroupFlow, actions []f
 		if _, gone := f.undone[a.ID]; gone {
 			continue
 		}
-		i, ok := f.index[a.Place]
+		i, ok := f.index[a.Place] // by the place's id: a lesson gone from the course is left out
 		if !ok {
 			continue
 		}
@@ -163,6 +170,11 @@ func buildFlow(lc *liveCourse, row foundationdb.FoundationGroupFlow, actions []f
 			f.places[i].State, f.places[i].Started, f.places[i].Done = FlowLearning, mark, nil
 		case ActionDone:
 			f.places[i].State, f.places[i].Done = FlowDone, mark
+		}
+	}
+	for i := range f.reach() {
+		if f.places[i].State == FlowNotYet {
+			f.places[i].Skipped = true
 		}
 	}
 	return f
@@ -180,32 +192,48 @@ func (f *flow) current() int {
 	return slices.IndexFunc(f.places, func(p Place) bool { return p.State == FlowLearning })
 }
 
-// frontier is the index of the first place not done (len(places) when all are).
-func (f *flow) frontier() int {
-	i := slices.IndexFunc(f.places, func(p Place) bool { return p.State != FlowDone })
-	if i < 0 {
-		return len(f.places)
+// reach is the index of the furthest place the group has reached (started or
+// done), or -1. The flow is kept by lesson and extra stop ids, so a new
+// version that inserts or reorders lessons keeps every place's state: a not
+// yet place behind the reach is skipped, and the group goes on after it.
+func (f *flow) reach() int {
+	for i := len(f.places) - 1; i >= 0; i-- {
+		if f.places[i].State != FlowNotYet {
+			return i
+		}
 	}
-	return i
+	return -1
 }
 
-// startable is the place start learning applies to, or -1: the first place
-// not done, when it is not yet and nothing is learning.
+// next is the index of the next place to start (len(places) at the end).
+func (f *flow) next() int { return f.reach() + 1 }
+
+// startable is the place start learning applies to, or -1: the place after
+// the furthest reached, when nothing is learning.
 func (f *flow) startable() int {
-	i := f.frontier()
-	if i < len(f.places) && f.places[i].State == FlowNotYet && f.current() < 0 {
+	if i := f.next(); i < len(f.places) && f.current() < 0 {
 		return i
 	}
 	return -1
 }
 
 // extraStopAfter is the place an extra stop would follow, or -1: the place
-// learning, else the last done one (the next is not started then).
+// learning, else the furthest done one (the next is not started then).
 func (f *flow) extraStopAfter() int {
 	if c := f.current(); c >= 0 {
 		return c
 	}
-	return f.frontier() - 1
+	return f.reach()
+}
+
+// left is how many places the group has still to go through: the place
+// learning and every place after the furthest reached.
+func (f *flow) left() int {
+	n := len(f.places) - f.next()
+	if f.current() >= 0 {
+		n++
+	}
+	return n
 }
 
 // lastAction is the last action that undo would undo, or nil.
@@ -220,11 +248,11 @@ func (f *flow) lastAction() *foundationdb.FoundationFlowAction {
 }
 
 // open is what the flow opens to the group's students: a place started by
-// the teacher, or one whose place before is done.
+// the teacher, one whose place before is done, or one the group has passed.
 func (f *flow) open() map[string]bool {
 	out := map[string]bool{}
 	for i, p := range f.places {
-		if p.State != FlowNotYet || (i > 0 && f.places[i-1].State == FlowDone) {
+		if p.State != FlowNotYet || p.Skipped || (i > 0 && f.places[i-1].State == FlowDone) {
 			out[p.ID] = true
 		}
 	}
@@ -302,7 +330,7 @@ func (f *flow) view(lc *liveCourse, g GroupHead, names map[int32]string, loc *ti
 	if i := f.extraStopAfter(); i >= 0 {
 		v.Next.ExtraStopAfter = &f.places[i].ID
 	}
-	if a := f.lastAction(); a != nil {
+	if a := f.lastAction(); a != nil && !f.virtual {
 		e := f.logEntry(lc, *a, names)
 		v.Next.Undo = &e
 	}
@@ -354,8 +382,9 @@ func flowTeachers(actions []foundationdb.FoundationFlowAction, stops []foundatio
 	return ids
 }
 
-// groupFlows reads the flows of groups of a course (each made, and seeded
-// when it should be, the first time it is needed).
+// groupFlows reads the flows of groups of a course. It never writes: a
+// group whose flow is not stored yet gets it laid out as its seed would be
+// (virtual), until the seed job (SeedFlows) or its first action stores it.
 func (s *Service) groupFlows(ctx context.Context, lc *liveCourse, groups []foundationdb.GroupInfoRow) (map[int32]*flow, map[int32]string, error) {
 	q := foundationdb.New(s.pool)
 	ids := make([]int32, len(groups))
@@ -374,15 +403,16 @@ func (s *Service) groupFlows(ctx context.Context, lc *liveCourse, groups []found
 	for _, r := range rows {
 		have[r.GroupID] = r
 	}
+	virtual := map[int32][]foundationdb.FoundationFlowAction{}
 	for _, g := range groups {
 		if _, ok := have[g.ID]; ok {
 			continue
 		}
-		row, err := s.ensureFlow(ctx, g, lc)
+		row, acts, err := s.virtualFlow(ctx, q, g, lc)
 		if err != nil {
 			return nil, nil, err
 		}
-		have[g.ID] = row
+		have[g.ID], virtual[g.ID] = row, acts
 	}
 	actions, err := q.FlowActions(ctx, foundationdb.FlowActionsParams{GroupIds: ids, Course: lc.id})
 	if err != nil {
@@ -405,9 +435,103 @@ func (s *Service) groupFlows(ctx context.Context, lc *liveCourse, groups []found
 		stopsOf[st.GroupID] = append(stopsOf[st.GroupID], st)
 	}
 	for _, g := range groups {
-		out[g.ID] = buildFlow(lc, have[g.ID], byGroup[g.ID], stopsOf[g.ID], names)
+		acts, isVirtual := virtual[g.ID]
+		if !isVirtual {
+			acts = byGroup[g.ID]
+		}
+		out[g.ID] = buildFlow(lc, have[g.ID], acts, stopsOf[g.ID], names)
+		out[g.ID].virtual = isVirtual
 	}
 	return out, names, nil
+}
+
+// seedSteps are the seed's actions for a group at lesson n: the lessons
+// before it started and done, lesson n started.
+func seedSteps(lc *liveCourse, n int) [][2]string {
+	var out [][2]string
+	for _, l := range lc.route.Lessons[:n] {
+		out = append(out, [2]string{ActionStart, l.ID})
+		if l.Number != n {
+			out = append(out, [2]string{ActionDone, l.ID})
+		}
+	}
+	return out
+}
+
+// virtualFlow is a group's flow before it is stored: its seed, or nothing.
+func (s *Service) virtualFlow(ctx context.Context, q *foundationdb.Queries, g foundationdb.GroupInfoRow, lc *liveCourse) (
+	foundationdb.FoundationGroupFlow, []foundationdb.FoundationFlowAction, error) {
+	row := foundationdb.FoundationGroupFlow{GroupID: g.ID, Course: lc.id}
+	lesson, start, ok, err := s.seedLesson(ctx, q, g, lc)
+	if err != nil || !ok {
+		return row, nil, err
+	}
+	cut, err := q.FlowCutover(ctx)
+	if err != nil {
+		return row, nil, err
+	}
+	row.SeededLesson = pgtype.Int2{Int16: int16(lesson), Valid: true} //nolint:gosec // a lesson number
+	row.StartedOn = date(start)
+	var acts []foundationdb.FoundationFlowAction
+	for i, st := range seedSteps(lc, lesson) {
+		acts = append(acts, foundationdb.FoundationFlowAction{ID: int64(-1 - i), GroupID: g.ID, Course: lc.id, Action: st[0], Place: st[1],
+			ByMigration: true, CreatedAt: cut})
+	}
+	return row, acts, nil
+}
+
+// SeedFlows stores the flow of every group of every live course that has
+// none yet, seeding it from the old count when it should be (ensureFlow):
+// the worker runs it as it starts, and `makonbook foundation seed` on the
+// deploy. It returns how many flows it stored and how many of them it seeded.
+func (s *Service) SeedFlows(ctx context.Context) (made, seeded int, err error) {
+	q := foundationdb.New(s.pool)
+	live, err := s.LiveCourses(ctx)
+	if err != nil {
+		return 0, 0, err
+	}
+	rows, err := q.CourseGroups(ctx, foundationdb.CourseGroupsParams{Today: date(s.today()), AllOffices: true, OfficeIds: []int32{}})
+	if err != nil {
+		return 0, 0, err
+	}
+	for _, c := range live {
+		lc, err := s.live(ctx, c.ID)
+		if err != nil {
+			return made, seeded, err
+		}
+		var ids []int32
+		for _, r := range rows {
+			if gc, ok := GroupCourse(r.Discipline, r.Level); ok && gc.ID == c.ID {
+				ids = append(ids, r.ID)
+			}
+		}
+		if len(ids) == 0 {
+			continue
+		}
+		stored, err := q.GroupFlows(ctx, foundationdb.GroupFlowsParams{GroupIds: ids, Course: c.ID})
+		if err != nil {
+			return made, seeded, err
+		}
+		have := map[int32]bool{}
+		for _, r := range stored {
+			have[r.GroupID] = true
+		}
+		for _, r := range rows {
+			if gc, ok := GroupCourse(r.Discipline, r.Level); !ok || gc.ID != c.ID || have[r.ID] {
+				continue
+			}
+			row, err := s.ensureFlow(ctx, foundationdb.GroupInfoRow{ID: r.ID, Name: r.Name, Discipline: r.Discipline, Level: r.Level,
+				StartsOn: r.StartsOn}, lc)
+			if err != nil {
+				return made, seeded, err
+			}
+			made++
+			if row.SeededLesson.Valid {
+				seeded++
+			}
+		}
+	}
+	return made, seeded, nil
 }
 
 // groupFlow is one group's flow.
@@ -445,14 +569,8 @@ func (s *Service) ensureFlow(ctx context.Context, g foundationdb.GroupInfoRow, l
 		if err != nil || !ok {
 			return err
 		}
-		for _, l := range lc.route.Lessons[:lesson] {
-			if err := s.logAction(ctx, q, g.ID, lc.id, ActionStart, l.ID, nil); err != nil {
-				return err
-			}
-			if l.Number == lesson {
-				break
-			}
-			if err := s.logAction(ctx, q, g.ID, lc.id, ActionDone, l.ID, nil); err != nil {
+		for _, st := range seedSteps(lc, lesson) {
+			if err := s.logAction(ctx, q, g.ID, lc.id, st[0], st[1], nil); err != nil {
 				return err
 			}
 		}
@@ -509,7 +627,7 @@ func (s *Service) act(ctx context.Context, who Who, groupID int32, course string
 	if err != nil {
 		return nil, err
 	}
-	if _, _, err := s.groupFlow(ctx, lc, g); err != nil { // made and seeded
+	if _, err := s.ensureFlow(ctx, g, lc); err != nil { // stored (and seeded) before the first action
 		return nil, err
 	}
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
@@ -574,15 +692,16 @@ func (s *Service) DonePlace(ctx context.Context, who Who, groupID int32, course,
 }
 
 // Undo undoes the group's last action (a start, a done, an extra stop
-// added); action, when given, must be the one it would undo. An undone
-// extra stop leaves the flow; its students' work stays theirs.
-func (s *Service) Undo(ctx context.Context, who Who, groupID int32, course string, action *int64) (*FlowView, error) {
+// added), which action must name (next.undo.id): a second tap names an
+// action already undone and is refused. An undone extra stop leaves the
+// flow; its students' work stays theirs.
+func (s *Service) Undo(ctx context.Context, who Who, groupID int32, course string, action int64) (*FlowView, error) {
 	return s.act(ctx, who, groupID, course, func(q *foundationdb.Queries, lc *liveCourse, g foundationdb.GroupInfoRow, f *flow) error {
 		last := f.lastAction()
 		switch {
 		case last == nil:
 			return ErrNothingToUndo
-		case action != nil && *action != last.ID:
+		case action != last.ID:
 			return ErrFlowChanged
 		}
 		if last.Action == ActionExtraStop {

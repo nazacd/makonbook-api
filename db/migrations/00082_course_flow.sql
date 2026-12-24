@@ -4,9 +4,9 @@
 
 -- Which course a version belongs to. Versions stay numbered across all
 -- courses (one sequence); each course's live version is its latest. Every
--- version imported so far is the Foundation course's.
+-- version imported so far is the Foundation course's. The default stays, so
+-- a binary from before this migration still imports Foundation.
 ALTER TABLE foundation_versions ADD COLUMN course_id text NOT NULL DEFAULT 'math-foundation-v2';
-ALTER TABLE foundation_versions ALTER COLUMN course_id DROP DEFAULT;
 CREATE INDEX foundation_versions_course_idx ON foundation_versions (course_id, version DESC);
 
 -- Multiple choice and grid-in exercises, marked in Go (server only, like
@@ -23,10 +23,12 @@ CREATE TABLE foundation_passages (
 );
 
 -- An extra stop's practice: its review, its fresh set and its level check.
+-- NOT VALID here (no scan under the exclusive lock); 00083 validates it in its
+-- own transaction, which takes only a light lock.
 ALTER TABLE foundation_attempts DROP CONSTRAINT foundation_attempts_kind_check;
 ALTER TABLE foundation_attempts ADD CONSTRAINT foundation_attempts_kind_check CHECK (kind IN (
     'warm_up', 'classwork', 'homework_core', 'homework_extra', 'level_check', 'extra_practice', 'checkpoint',
-    'month_test', 'stop_review', 'stop_fresh', 'stop_level_check'));
+    'month_test', 'stop_review', 'stop_fresh', 'stop_level_check')) NOT VALID;
 
 -- When the lesson flow replaced the old count (41.10): a Foundation group
 -- with a place in the old count (foundation_group_position), or whose
@@ -98,7 +100,8 @@ DELETE FROM foundation_attempts WHERE kind IN ('stop_review', 'stop_fresh', 'sto
 ALTER TABLE foundation_attempts DROP CONSTRAINT foundation_attempts_kind_check;
 ALTER TABLE foundation_attempts ADD CONSTRAINT foundation_attempts_kind_check CHECK (kind IN (
     'warm_up', 'classwork', 'homework_core', 'homework_extra', 'level_check', 'extra_practice', 'checkpoint',
-    'month_test'));
+    'month_test')) NOT VALID;
+ALTER TABLE foundation_attempts VALIDATE CONSTRAINT foundation_attempts_kind_check;
 DROP TABLE foundation_passages;
 ALTER TABLE foundation_items DROP COLUMN accepted, DROP COLUMN choice_key;
 -- Before this migration every version was the Foundation course's: the other

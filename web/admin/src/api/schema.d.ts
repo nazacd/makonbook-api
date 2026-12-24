@@ -1697,13 +1697,13 @@ export interface paths {
          *     `extra_practice`; `place` is the lesson id), `checkpoint` (`place`: the unit id),
          *     `month_test` (`place`: the test id), or an extra stop's (`stop_review`, `stop_fresh`,
          *     `stop_level_check`; `place`: the extra stop's id, of one of the student's groups, open to
-         *     them; its exercises are the ones chosen when it was added). One open attempt per student, place and kind; a
+         *     them; its exercises are the ones chosen when it was added, a level check's retake swapped). One open attempt per student, place and kind; a
          *     finished one may be followed by a new one. A level check's retake swaps each exercise
          *     for an unseen one of the same set and difficulty from the lesson's free pool (exercises
          *     of its sets the course names nowhere else: no practice list, worked example, "your
          *     turn", checkpoint or month test), when there is one. Extra practice takes up to 3
          *     exercises of each set the latest level check had wrong (10 at most) from the same pool,
-         *     unseen first, never one of the student's open attempts. Checkpoints and month tests
+         *     unseen first, never one of the student's open attempts nor of an extra stop of their groups. Checkpoints and month tests
          *     open with the lesson they follow and have a time limit (3 minutes an exercise, rounded
          *     up to 5 minutes); a submit after it is marked and flagged `late`. Students only.
          */
@@ -1973,7 +1973,8 @@ export interface paths {
          *     many exercises its review, fresh set and new level check have, whether it is open, the
          *     student's progress and attempts in it. Its practice starts as attempts of kinds
          *     `stop_review`, `stop_fresh` and `stop_level_check` with `place` its id. Passing its level
-         *     check passes the lesson's.
+         *     check passes the lesson's when it is of full size (not short) and every exercise was new to
+         *     the student; a retake swaps its exercises as the lesson's level check retakes do.
          */
         get: operations["myFoundationExtraStop"];
         put?: never;
@@ -2069,7 +2070,7 @@ export interface paths {
          *     next has not started (`next.extra_stop_after`): it belongs to that place's lesson and goes
          *     after any extra stops already there, `not_yet`; the teacher then starts it like any place.
          *     No limit. Its exercises are chosen now, from the live version, and kept: the review (the
-         *     lesson's exercises the group got wrong most often, at most 8), a fresh set (unused
+         *     lesson's own-pace exercises (warm-up, class work, homework) the group got wrong most often, at most 8, never a test's), a fresh set (unused
          *     exercises of the lesson's sets, at most 12) and a new level check (an unseen exercise of
          *     the same set and difficulty for each of the lesson's, with its pass mark); never an
          *     exercise the course names elsewhere or one the group's students have had. A part that
@@ -2096,8 +2097,9 @@ export interface paths {
          * @description Undoes the last start, done or extra stop added (`next.undo`), for mistakes: a start makes
          *     the place `not_yet` again, a done makes it `learning`, an extra stop leaves the flow (its
          *     students' work stays theirs). The seed's actions undo the same way. Every undo is kept in
-         *     the log. `action`, when given, must be the action it would undo (`flow_changed`
-         *     otherwise). The body may be empty.
+         *     the log. `action` must be the action it undoes (`next.undo.id`): anything else is
+         *     `flow_changed`, so a second tap never undoes a second step. `next.undo` is null until the
+         *     group's flow is stored (the seed job, or its first action).
          */
         post: operations["teacherFoundationFlowUndo"];
         delete?: never;
@@ -2313,13 +2315,13 @@ export interface paths {
          *     `extra_practice`; `place` is the lesson id), `checkpoint` (`place`: the unit id),
          *     `month_test` (`place`: the test id), or an extra stop's (`stop_review`, `stop_fresh`,
          *     `stop_level_check`; `place`: the extra stop's id, of one of the student's groups, open to
-         *     them; its exercises are the ones chosen when it was added). One open attempt per student, place and kind; a
+         *     them; its exercises are the ones chosen when it was added, a level check's retake swapped). One open attempt per student, place and kind; a
          *     finished one may be followed by a new one. A level check's retake swaps each exercise
          *     for an unseen one of the same set and difficulty from the lesson's free pool (exercises
          *     of its sets the course names nowhere else: no practice list, worked example, "your
          *     turn", checkpoint or month test), when there is one. Extra practice takes up to 3
          *     exercises of each set the latest level check had wrong (10 at most) from the same pool,
-         *     unseen first, never one of the student's open attempts. Checkpoints and month tests
+         *     unseen first, never one of the student's open attempts nor of an extra stop of their groups. Checkpoints and month tests
          *     open with the lesson they follow and have a time limit (3 minutes an exercise, rounded
          *     up to 5 minutes); a submit after it is marked and flagged `late`. Students only.
          */
@@ -2589,7 +2591,8 @@ export interface paths {
          *     many exercises its review, fresh set and new level check have, whether it is open, the
          *     student's progress and attempts in it. Its practice starts as attempts of kinds
          *     `stop_review`, `stop_fresh` and `stop_level_check` with `place` its id. Passing its level
-         *     check passes the lesson's.
+         *     check passes the lesson's when it is of full size (not short) and every exercise was new to
+         *     the student; a retake swaps its exercises as the lesson's level check retakes do.
          */
         get: operations["myCourseExtraStop"];
         put?: never;
@@ -2685,7 +2688,7 @@ export interface paths {
          *     next has not started (`next.extra_stop_after`): it belongs to that place's lesson and goes
          *     after any extra stops already there, `not_yet`; the teacher then starts it like any place.
          *     No limit. Its exercises are chosen now, from the live version, and kept: the review (the
-         *     lesson's exercises the group got wrong most often, at most 8), a fresh set (unused
+         *     lesson's own-pace exercises (warm-up, class work, homework) the group got wrong most often, at most 8, never a test's), a fresh set (unused
          *     exercises of the lesson's sets, at most 12) and a new level check (an unseen exercise of
          *     the same set and difficulty for each of the lesson's, with its pass mark); never an
          *     exercise the course names elsewhere or one the group's students have had. A part that
@@ -2712,8 +2715,9 @@ export interface paths {
          * @description Undoes the last start, done or extra stop added (`next.undo`), for mistakes: a start makes
          *     the place `not_yet` again, a done makes it `learning`, an extra stop leaves the flow (its
          *     students' work stays theirs). The seed's actions undo the same way. Every undo is kept in
-         *     the log. `action`, when given, must be the action it would undo (`flow_changed`
-         *     otherwise). The body may be empty.
+         *     the log. `action` must be the action it undoes (`next.undo.id`): anything else is
+         *     `flow_changed`, so a second tap never undoes a second step. `next.undo` is null until the
+         *     group's flow is stored (the seed job, or its first action).
          */
         post: operations["teacherCourseFlowUndo"];
         delete?: never;
@@ -10164,6 +10168,34 @@ export interface components {
             place_title: string | null;
             /** @description The group has a lesson day today (spec 29.7) */
             lesson_today: boolean;
+            /**
+             * @deprecated
+             * @description The old count's (41.10), kept for the apps released before the flow and filled from it: `lesson` is
+             *     the position's lesson, `since` the day its place started (else the course start, else today),
+             *     `set_by` `teacher` with `teacher_id` when a teacher started it (else `schedule`), `updated_at` the
+             *     flow's last change
+             */
+            anchor: {
+                lesson: number;
+                /** Format: date */
+                since: string;
+                /** @enum {string} */
+                set_by: "schedule" | "teacher";
+                teacher_id: number | null;
+                /** Format: date-time */
+                updated_at: string;
+            };
+            /**
+             * @deprecated
+             * @description Always 0 (the old count's)
+             */
+            held: number;
+            /**
+             * @deprecated
+             * @description Always `schedule` (the old count's)
+             * @enum {string}
+             */
+            counted: "attendance" | "schedule";
         };
         FoundationTeacherRef: {
             id: number;
@@ -10193,6 +10225,11 @@ export interface components {
              */
             title: string;
             state: components["schemas"]["FoundationFlowState"];
+            /**
+             * @description Not yet, behind the furthest place the group has reached: a lesson a new version put among lessons the
+             *     group had passed. Open to the students; the group goes on after its furthest place.
+             */
+            skipped: boolean;
             started: components["schemas"]["FoundationFlowMark"] | null;
             done: components["schemas"]["FoundationFlowMark"] | null;
         };
@@ -10270,7 +10307,7 @@ export interface components {
             state: components["schemas"]["FoundationFlowState"];
             /** @description The course version its exercises come from */
             version: number;
-            /** @description The exercises the group got wrong most often, most first (at most 8) */
+            /** @description The lesson's own-pace exercises (warm-up, class work, homework; never a test's) the group got wrong most often, most first (at most 8) */
             review: string[];
             /** @description Unused exercises of the lesson's sets (at most 12) */
             fresh: string[];
@@ -10399,6 +10436,8 @@ export interface components {
             late_days: number | null;
             /** @description Its flow began from the old count (41.10) */
             seeded: boolean;
+            /** @description An end was laid past the end of the group's schedule, on its last weekdays (the office has not entered the next one yet) */
+            beyond_schedule: boolean;
         };
         AdminCourseGroupDetail: components["schemas"]["AdminCourseGroup"] & {
             flow: components["schemas"]["FoundationFlow"];
@@ -18602,14 +18641,14 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: {
+        requestBody: {
             content: {
                 "application/json": {
                     /**
                      * Format: int64
                      * @description The id of the action to undo
                      */
-                    action?: number;
+                    action: number;
                 };
             };
         };
@@ -18644,6 +18683,15 @@ export interface operations {
             };
             /** @description `nothing_to_undo`, `flow_changed`; `not_foundation_group` */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description `invalid_answer`: no action (`fields.action`) */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -20102,14 +20150,14 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: {
+        requestBody: {
             content: {
                 "application/json": {
                     /**
                      * Format: int64
                      * @description The id of the action to undo
                      */
-                    action?: number;
+                    action: number;
                 };
             };
         };
@@ -20144,6 +20192,15 @@ export interface operations {
             };
             /** @description `nothing_to_undo`, `flow_changed`; `not_course_group` */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description `invalid_answer`: no action (`fields.action`) */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };
