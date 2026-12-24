@@ -473,6 +473,41 @@ func TestResume(t *testing.T) {
 	}
 }
 
+// A match asked for while the engine is still taking up the matches that were
+// playing waits for that: taken for one of them, its answers were deleted and
+// it was called off.
+func TestStartWaitsForRecovery(t *testing.T) {
+	w := newWorld(t)
+	_, a := w.student(t, "Ali", "Valiyev", "+998935551051")
+	_, b := w.student(t, "Bek", "Nazarov", "+998935551052")
+	e := NewEngine(w.pool, practice.NewService(w.pool, nil), w.loc, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	e.t = fastTiming
+	spec := MatchSpec{Subject: "math", Format: "blitz", BestOf: 1, Kind: KindCasual, Seats: [2]SeatSpec{{Player: a}, {Player: b}}}
+
+	// The engine hasn't run yet: no match can start.
+	short, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	defer cancel()
+	if _, err := e.Start(short, spec); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("a match started before the engine took up the others: %v", err)
+	}
+	if n := w.count(t, `SELECT count(*) FROM arena_matches`); n != 0 {
+		t.Fatalf("%d matches stored, want none", n)
+	}
+
+	// Once it runs, the match that waited starts and is left alone.
+	ctx, stop := context.WithCancel(context.Background())
+	defer stop()
+	go e.Run(ctx)
+	l, err := e.Start(t.Context(), spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, l, "question 0", func() bool { return l.phase == phaseQuestion && l.index == 0 })
+	if n := w.count(t, `SELECT count(*) FROM arena_matches WHERE id = $1 AND status = 'playing'`, l.uid); n != 1 {
+		t.Error("the new match was called off")
+	}
+}
+
 // Over HTTP: the stream says hello and brings the match; a bot match from
 // start to resignation; the codes clients branch on.
 func TestHandler(t *testing.T) {
