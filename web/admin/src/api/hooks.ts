@@ -2036,3 +2036,75 @@ export function useJumpAction() {
     onSuccess: () => void qc.invalidateQueries({ queryKey: ["courses"] }),
   });
 }
+
+// The homework check and the parent alerts (spec 43) ----------------------------
+
+export type AttachedTeacher = Schemas["SupportAttachedList"]["teachers"][number];
+export type AttachCandidate = Schemas["SupportAttachCandidate"];
+export type SupportClash = Schemas["SupportClash"];
+export type HomeworkCheckSummary = Schemas["HomeworkCheckSummary"];
+export type HomeworkCheck = Schemas["HomeworkCheck"];
+export type HomeworkAlert = Schemas["HomeworkAlert"];
+
+/** The teachers a support teacher serves. */
+export function useAttached(id: number) {
+  return useQuery({
+    queryKey: ["support", "attached", id],
+    enabled: id > 0,
+    queryFn: () => call(api.GET("/v1/admin/support/teachers/{id}/attached", { params: { path: { id } } })),
+  });
+}
+
+/** Attach a teacher (teacher > 0) or detach one (detach: true). */
+export function useAttach(id: number) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ teacher, detach }: { teacher: number; detach?: boolean }) =>
+      detach
+        ? call(api.DELETE("/v1/admin/support/teachers/{id}/attached/{teacherId}", { params: { header: CSRF, path: { id, teacherId: teacher } } }))
+        : call(api.POST("/v1/admin/support/teachers/{id}/attached", { params: { header: CSRF, path: { id } }, body: { teacher_id: teacher } })),
+    onSuccess: (d) => {
+      qc.setQueryData(["support", "attached", id], d);
+      void qc.invalidateQueries({ queryKey: ["support", "attach-candidates"] });
+      void qc.invalidateQueries({ queryKey: ["support", "checks"] });
+    },
+  });
+}
+
+export function useAttachCandidates(q: string) {
+  return useQuery({
+    queryKey: ["support", "attach-candidates", q],
+    queryFn: () => call(api.GET("/v1/admin/support/attach-candidates", { params: { query: { q } } })),
+    placeholderData: keepPreviousData,
+  });
+}
+
+export function useSupportClashes() {
+  return useQuery({
+    queryKey: ["support", "clashes"],
+    queryFn: () => call(api.GET("/v1/admin/support/clashes")),
+  });
+}
+
+export function useHomeworkChecks(day: string, officeId: number | undefined) {
+  return useQuery({
+    queryKey: ["support", "checks", day, officeId],
+    queryFn: () => call(api.GET("/v1/admin/homework/checks", { params: { query: { day, office_id: officeId } } })),
+    placeholderData: keepPreviousData,
+  });
+}
+
+export function useHomeworkCheck(id: string) {
+  return useQuery({
+    queryKey: ["support", "check", id],
+    queryFn: () => call(api.GET("/v1/admin/homework/checks/{checkId}", { params: { path: { checkId: id } } })),
+  });
+}
+
+export function useHomeworkAlerts(day: string, officeId: number | undefined) {
+  return useQuery({
+    queryKey: ["support", "alerts", day, officeId],
+    queryFn: () => call(api.GET("/v1/admin/homework/alerts", { params: { query: { day, office_id: officeId } } })),
+    placeholderData: keepPreviousData,
+  });
+}

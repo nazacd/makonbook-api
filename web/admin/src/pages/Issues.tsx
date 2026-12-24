@@ -14,6 +14,7 @@ const PHONE: Record<string, string> = {
   phone_invalid: msg('Phone number isn’t valid'),
   phone_duplicate: msg('Phone number shared'),
   self_account_conflict: msg('Phone number of a web account'),
+  parent_phone_missing: msg('No parent’s number'),
 };
 
 /** A phone problem in the panel's language; an unknown kind as it is. */
@@ -52,7 +53,10 @@ export function IssuesPage() {
   const [officeId, setOfficeId] = useOfficeParam();
   const data = useDataQuality(officeId);
   const groups = data.data?.groups ?? [];
-  const people = data.data?.issues ?? [];
+  const all = data.data?.issues ?? [];
+  // A student without a parent's number signs in all the same: their own list.
+  const people = all.filter((i) => i.kind !== 'parent_phone_missing');
+  const parents = all.filter((i) => i.kind === 'parent_phone_missing');
   const canMerge = !!useMe().data?.rights.includes('merge_accounts');
   const merge = useMergeWebAccount();
   type Issue = (typeof people)[number];
@@ -202,6 +206,47 @@ export function IssuesPage() {
                     <tr>
                       <td colSpan={5}>
                         <Empty>{t('Everyone’s phone number is fine.')}</Empty>
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </section>
+
+          <section className="stack" style={{ gap: 10 }}>
+            <div>
+              <h2>
+                {t('Students without a parent’s number')} <span className="faint tabular">{parents.length}</span>
+              </h2>
+              <p className="small muted" style={{ margin: '4px 0 0' }}>
+                {t('Their parents get no SMS or Telegram message when the support teacher marks their homework not done. Add a parent’s mobile number to the student’s contact persons in HolliHop.')}
+              </p>
+            </div>
+            <div className="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>{t('Student')}</th>
+                    <th>{t('Details')}</th>
+                    <th>{t('Since')}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {parents.map((i) => (
+                    <tr key={i.id}>
+                      <td>
+                        {i.last_name} {i.first_name}
+                        <div className="small faint">{t('Student, HolliHop id {id}', { id: i.person_id })}</div>
+                      </td>
+                      <td className="small muted">{i.detail}</td>
+                      <td className="small muted nowrap">{shortDate(i.since.slice(0, 10))}</td>
+                    </tr>
+                  ))}
+                  {parents.length === 0 && (
+                    <tr>
+                      <td colSpan={3}>
+                        <Empty>{t('Every student has a parent’s number.')}</Empty>
                       </td>
                     </tr>
                   )}

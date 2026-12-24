@@ -537,6 +537,12 @@ export const ru: Dict = {
     other: '{n} попытки',
   },
   'Nothing needs a person. 🎉': 'Ничего не требует внимания. 🎉',
+
+  // Students without a parent's number (Issues, spec 12.5).
+  'No parent’s number': 'Нет номера родителя',
+  'Students without a parent’s number': 'Ученики без номера родителя',
+  'Their parents get no SMS or Telegram message when the support teacher marks their homework not done. Add a parent’s mobile number to the student’s contact persons in HolliHop.': 'Их родители не получат SMS и сообщение в Telegram, когда преподаватель поддержки отметит домашнее задание как не сделанное. Добавьте мобильный номер родителя в контактные лица ученика в HolliHop.',
+  'Every student has a parent’s number.': 'У всех учеников есть номер родителя.',
 };
 
 export const uz: Dict = {
@@ -1040,4 +1046,10 @@ export const uz: Dict = {
   'queued {when}': '{when} dan beri navbatda',
   '{n} attempt': '{n} ta urinish',
   'Nothing needs a person. 🎉': 'Hech narsa eʼtibor talab qilmaydi. 🎉',
+
+  // Students without a parent's number (Issues, spec 12.5).
+  'No parent’s number': 'Ota-ona raqami yoʻq',
+  'Students without a parent’s number': 'Ota-ona raqami yoʻq oʻquvchilar',
+  'Their parents get no SMS or Telegram message when the support teacher marks their homework not done. Add a parent’s mobile number to the student’s contact persons in HolliHop.': 'Qoʻshimcha yordam oʻqituvchisi uy vazifasini bajarilmagan deb belgilaganda, ularning ota-onalariga SMS ham, Telegram xabari ham bormaydi. HolliHopʼda oʻquvchining kontakt shaxslariga ota-onaning mobil raqamini qoʻshing.',
+  'Every student has a parent’s number.': 'Barcha oʻquvchilarning ota-ona raqami bor.',
 };
