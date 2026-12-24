@@ -1107,7 +1107,8 @@ from the lesson's start and finishes it; the parents of the students marked
 not done are told by **SMS** (PlayMobile), by the **parents' Telegram bot**
 and in the **app**. After **every** lesson with attendance taken, in any group, the
 parents of the students absent are told the same ways, 10 minutes after the
-lesson's end. The panel shows the day's checks, the alerts' log and the
+lesson's end or after its attendance was finished, whichever is later (never more
+than 24 hours after the lesson's end). The panel shows the day's checks, the alerts' log and the
 clashes (Support → Homework checks, Parent alerts, Clashes). Parents'
 numbers come from HolliHop's contact persons with the sync; students without
 one are listed in HolliHop → Issues.

@@ -14,10 +14,11 @@ import (
 	"github.com/nazacd/makonbook-api/internal/satresults"
 )
 
-// Absences tells the parents of the students absent from each lesson that
-// ended AbsenceAfter ago, of every group, once its attendance is finished
-// (never while the lesson runs, even when the teacher closed the attendance
-// early). Each lesson is taken once: a later correction tells nothing more,
+// Absences tells the parents of the students absent from each lesson, of every
+// group, AbsenceAfter the later of its end and the moment its attendance was
+// finished (never while the lesson runs, even when the teacher closed the
+// attendance early; one who closes it late has as long to correct a mark), and
+// at most AlertLife after its end. Each lesson is taken once: a later correction tells nothing more,
 // and one before an SMS or a bot message goes stops it (Deliver). Attendance
 // that closed by itself with nobody scanned or marked was never taken: its
 // "absences" aren't told. An SMS or a bot message is only for lessons that
@@ -34,7 +35,7 @@ func (s *Service) Absences(ctx context.Context) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	lessons, err := q.AbsenceLessons(ctx, homeworkdb.AbsenceLessonsParams{EndedBefore: ts(now.Add(-AbsenceAfter)), EndedAfter: ts(now.Add(-AlertLife))})
+	lessons, err := q.AbsenceLessons(ctx, homeworkdb.AbsenceLessonsParams{Before: ts(now.Add(-AbsenceAfter)), EndedAfter: ts(now.Add(-AlertLife))})
 	if err != nil {
 		return 0, err
 	}

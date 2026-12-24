@@ -2790,7 +2790,7 @@ And what parents are told (39.6), written only for a child whose code some phone
 
 | What | When |
 |---|---|
-| "Ali darsga kelmadi" (absent), with the subject, the group and the day | 10 minutes after the lesson's end, once its attendance is finished, with the SMS and the bot's message (43.4) |
+| "Ali darsga kelmadi" (absent), with the subject, the group and the day | 10 minutes after the lesson's end or the moment its attendance was finished, whichever is later, with the SMS and the bot's message (43.4) |
 | "Ali darsga kechikdi" (late), with the group and the day | 10 minutes after the lesson's attendance was closed (a mark the teacher sets right at once is not told wrong), for lessons closed in the last 6 hours |
 | "Yangi baho: Math A" | with the student's own notification of a new rating (29), in its transaction |
 | "Imtihon natijasi: Mid-term exam, Math" | when a term exam's results are published (35) |
@@ -3491,11 +3491,12 @@ Two kinds (`homework_alerts.kind`), by the same machinery:
   student the lesson's **attendance marks absent** (looked at when the check is finished, where the log keeps one
   line saying so, and again just before sending).
 - **`absence`**: for each student absent from a lesson, in **every** group with attendance taken (a support teacher or
-  not), **10 minutes after the lesson's end** (`AbsenceAfter`) and only once its attendance is finished: never while
+  not), **10 minutes** (`AbsenceAfter`) **after the later of the lesson's end and the moment its attendance was finished**, so
+  a teacher who finishes late has as long to correct a mark; by SMS, bot and app alike. Never while
   the lesson runs, even when the teacher closed the attendance early. **Once per student and lesson**: the lesson is
   taken once (`absence_lessons`), and a later correction tells nothing more; one made before an SMS or a bot message
   goes stops it. Attendance that closed by itself with nobody scanned and nobody marked by a teacher was opened, not
-  taken: nobody is told. Lessons that ended more than a day ago aren't told.
+  taken: nobody is told. Nothing is told more than 24 hours after the lesson's end, however late the attendance was finished.
 - A lesson is one of one group, so a student with a Math and an English lesson the same day can bring their parents
   **two alerts** that day: each says its **subject**. The subject is what the group's name says, else its HolliHop
   discipline (`satresults.GroupSubject`; math or English); when neither says one, the group's name stands in its place.

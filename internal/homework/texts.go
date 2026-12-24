@@ -199,7 +199,7 @@ func TelegramText(kind, lang, child string, l Lesson) string {
 // The bot's own words, by language.
 var botWords = map[string]map[string]string{
 	LangUz: {
-		"start": "Assalomu alaykum! Bu SAT MAKON ota-onalar boti. Farzandingiz uy vazifasini bajarmasa yoki darsga kelmasa, shu yerga xabar yuboramiz.\n\n" +
+		"start": "Assalomu alaykum! Bu SAT MAKON ota-onalar boti. Farzandingiz darsga kelmagan yoki uy vazifasini bajarmagan kuni shu yerga xabar yuboramiz.\n\n" +
 			"Boshlash uchun pastdagi tugma bilan telefon raqamingizni yuboring (o‘quv markazida yozilgan raqam).",
 		"share":     "Raqamimni yuborish",
 		"other":     "Русский язык",
@@ -210,7 +210,7 @@ var botWords = map[string]map[string]string{
 		"help":      "Raqamingizni yuborish uchun pastdagi tugmani bosing. Tilni almashtirish: /lang",
 	},
 	LangRu: {
-		"start": "Здравствуйте! Это бот SAT MAKON для родителей. Если ваш ребёнок не выполнит домашнее задание или пропустит урок, мы напишем вам сюда.\n\n" +
+		"start": "Здравствуйте! Это бот SAT MAKON для родителей. Если ваш ребёнок пропустит урок или не выполнит домашнее задание, мы напишем вам сюда.\n\n" +
 			"Чтобы начать, отправьте свой номер телефона кнопкой ниже (номер, записанный в учебном центре).",
 		"share":     "Отправить мой номер",
 		"other":     "O‘zbek tili",

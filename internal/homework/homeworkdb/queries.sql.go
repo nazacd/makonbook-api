@@ -45,7 +45,7 @@ const absenceLessons = `-- name: AbsenceLessons :many
 SELECT s.id, s.group_id, s.date, s.ends_at, g.name AS group_name, g.discipline
 FROM attendance_sessions s JOIN groups g ON g.id = s.group_id
 WHERE s.group_id > 0 AND s.finished_at IS NOT NULL
-  AND s.ends_at <= $1::timestamptz AND s.ends_at > $2::timestamptz
+  AND greatest(s.ends_at, s.finished_at) <= $1::timestamptz AND s.ends_at > $2::timestamptz
   AND NOT EXISTS (SELECT 1 FROM absence_lessons l WHERE l.session_id = s.id)
   AND (s.finished_by IS DISTINCT FROM 'auto'
        OR EXISTS (SELECT 1 FROM attendance_marks m WHERE m.session_id = s.id AND m.source IN ('scan', 'teacher', 'admin')))
@@ -53,8 +53,8 @@ ORDER BY s.ends_at, s.id
 `
 
 type AbsenceLessonsParams struct {
-	EndedBefore pgtype.Timestamptz
-	EndedAfter  pgtype.Timestamptz
+	Before     pgtype.Timestamptz
+	EndedAfter pgtype.Timestamptz
 }
 
 type AbsenceLessonsRow struct {
@@ -66,11 +66,11 @@ type AbsenceLessonsRow struct {
 	Discipline string
 }
 
-// Lessons that ended long enough ago with their attendance finished, whose
-// absences weren't told yet. Not one the worker finished with nobody scanned
+// Lessons that ended, and whose attendance was finished, long enough ago,
+// whose absences weren't told yet. Not one the worker finished with nobody scanned
 // or marked by a teacher: attendance was opened there, never taken.
 func (q *Queries) AbsenceLessons(ctx context.Context, arg AbsenceLessonsParams) ([]AbsenceLessonsRow, error) {
-	rows, err := q.db.Query(ctx, absenceLessons, arg.EndedBefore, arg.EndedAfter)
+	rows, err := q.db.Query(ctx, absenceLessons, arg.Before, arg.EndedAfter)
 	if err != nil {
 		return nil, err
 	}

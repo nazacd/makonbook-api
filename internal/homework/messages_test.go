@@ -197,6 +197,58 @@ func TestAbsence(t *testing.T) {
 	}
 }
 
+// When an absence is told: 10 minutes after the later of the lesson's end
+// (15:30) and the moment its attendance was finished, by every channel; a
+// correction before that means nobody is told; never a day after the lesson.
+func TestAbsenceWhen(t *testing.T) {
+	for _, c := range []struct {
+		name, finished string
+		due            [2]int
+	}{
+		{"during the lesson", "14:20", [2]int{15, 40}},
+		{"5 minutes after it", "15:35", [2]int{15, 45}},
+		{"an hour after it", "16:30", [2]int{16, 40}},
+	} {
+		for _, corrected := range []bool{false, true} {
+			w := newWorld(t)
+			sms, tg := &fakeSMS{}, &fakeTelegram{sent: map[int64]string{}}
+			w.svc.WithChannels(Channels{AbsenceSMS: true, Telegram: true}).WithSMS(KindAbsence, sms, "", LangUz).WithTelegram(tg)
+			w.exec(`INSERT INTO parent_bot_chats (chat_id, phone, lang, linked_at) VALUES (701, '+998933000001', 'uz', now())`)
+			w.at(13, 0)
+			w.pass()
+			w.session(100, 10, "14:00", "15:30", c.finished, "teacher", map[int32]string{1: StateAbsent, 2: "present"})
+			w.at(c.due[0], c.due[1])
+			w.now = w.now.Add(-time.Second)
+			if told, sent := w.pass(); told != 0 || sent != 0 || w.count(`SELECT count(*) FROM homework_alerts`) != 0 {
+				t.Fatalf("%s: told too early", c.name)
+			}
+			want := 1
+			if corrected {
+				w.exec(`UPDATE attendance_marks SET state = 'late' WHERE student_client_id = 1`)
+				want = 0
+			}
+			w.now = w.now.Add(time.Second)
+			if told, _ := w.pass(); told != want || len(sms.sent) != want || len(tg.sent) != want ||
+				w.count(`SELECT count(*) FROM homework_alerts WHERE channel = 'app'`) != want {
+				t.Errorf("%s (corrected %v): told %d, SMS %v, bot %v", c.name, corrected, told, sms.sent, tg.sent)
+			}
+		}
+	}
+
+	// Finished the next day, 10 minutes before the lesson is a day old: too late.
+	w, sms := newWorld(t), &fakeSMS{}
+	w.svc.WithChannels(Channels{AbsenceSMS: true}).WithSMS(KindAbsence, sms, "", LangUz)
+	w.at(13, 0)
+	w.pass()
+	w.session(100, 10, "14:00", "15:30", "15:30", "teacher", map[int32]string{1: StateAbsent})
+	w.exec(`UPDATE attendance_sessions SET finished_at = ends_at + interval '23 hours 50 minutes'`)
+	w.at(15, 30)
+	w.now = w.now.Add(24 * time.Hour)
+	if told, _ := w.pass(); told != 0 || len(sms.sent) != 0 {
+		t.Errorf("told a day after the lesson: %v", sms.sent)
+	}
+}
+
 // What isn't told, or no longer: attendance not finished, a mark set right
 // before the message goes, attendance opened and never taken, a lesson that
 // ended before the channel was turned on.
@@ -218,7 +270,7 @@ func TestAbsenceNotTold(t *testing.T) {
 	}
 	w.exec(`UPDATE attendance_sessions SET finished_at = ends_at + interval '15 minutes', finished_by = 'auto'`)
 	w.exec(`UPDATE attendance_marks SET state = 'absent', source = 'auto' WHERE state = 'pending'`)
-	w.at(15, 46)
+	w.at(15, 55)
 	if told, sent := w.pass(); told != 1 || sent != 1 {
 		t.Errorf("finished by itself: told %d, sent %d", told, sent)
 	}
@@ -240,7 +292,7 @@ func TestAbsenceNotTold(t *testing.T) {
 
 	w, _ = setup() // nobody scanned, nobody marked: the teacher forgot
 	w.session(100, 10, "14:00", "15:30", "15:45", "auto", map[int32]string{1: "auto", 2: "auto"})
-	w.at(15, 50)
+	w.at(16, 5)
 	if told, _ := w.pass(); told != 0 || w.count(`SELECT count(*) FROM homework_alerts`) != 0 {
 		t.Errorf("a lesson without attendance was told")
 	}
