@@ -5,6 +5,7 @@ import {
   CalendarCheck,
   ClipboardCheck,
   Flag,
+  Hourglass,
   LifeBuoy,
   ReceiptText,
   RefreshCw,
@@ -42,6 +43,7 @@ export type AreaId =
   | 'competitions'
   | 'reports'
   | 'arena'
+  | 'courses'
   | 'access';
 
 export type Area = { id: AreaId; label: string; icon: LucideIcon; tabs: Tab[] };
@@ -132,6 +134,15 @@ export const AREAS: Area[] = [
   { id: 'competitions', label: msg('Competitions'), icon: Trophy, tabs: [{ to: '/competitions', label: msg('Competitions'), right: 'practice' }] },
   { id: 'reports', label: msg('Issue reports'), icon: Flag, tabs: [{ to: '/reports', label: msg('Issue reports'), right: 'reports' }] },
   { id: 'arena', label: msg('Arena moderation'), icon: ShieldAlert, tabs: [{ to: '/arena', label: msg('Arena moderation'), right: 'arena' }] },
+  {
+    id: 'courses',
+    label: msg('Courses'),
+    icon: Hourglass,
+    tabs: [
+      { to: '/courses', label: msg('Delays'), right: 'courses', also: ['/courses/groups'] },
+      { to: '/courses/reviews', label: msg('Reviews'), right: 'course_reviews' },
+    ],
+  },
   { id: 'access', label: msg('Admins'), icon: ShieldCheck, tabs: [{ to: '/access', label: msg('Admins'), right: 'access' }] },
 ];
 
@@ -142,16 +153,16 @@ export const LAYOUT: Record<Role, { title: string; main: AreaId[]; more: AreaId[
   ceo: {
     title: msg('CEO panel'),
     main: ['school', 'results', 'activity', 'access'],
-    more: ['attendance', 'hollihop', 'rating', 'exams', 'support', 'parents', 'practice', 'competitions', 'reports', 'arena'],
+    more: ['courses', 'attendance', 'hollihop', 'rating', 'exams', 'support', 'parents', 'practice', 'competitions', 'reports', 'arena'],
   },
   it: { title: msg('IT panel'), main: ALL, more: [] },
   manager: {
     title: msg('Manager panel'),
-    main: ['school', 'results', 'activity', 'attendance', 'hollihop', 'rating', 'support', 'access'],
+    main: ['school', 'results', 'activity', 'attendance', 'hollihop', 'rating', 'support', 'courses', 'access'],
     more: ['parents', 'practice', 'competitions', 'reports'],
   },
-  admin: { title: msg('Admin panel'), main: ['attendance', 'hollihop', 'support', 'parents'], more: [] },
-  methodist: { title: msg('Methodist panel'), main: ['practice', 'competitions', 'reports', 'support'], more: [] },
+  admin: { title: msg('Admin panel'), main: ['attendance', 'hollihop', 'support', 'parents', 'courses'], more: [] },
+  methodist: { title: msg('Methodist panel'), main: ['practice', 'competitions', 'reports', 'support', 'courses'], more: [] },
   examiner: { title: msg('Exams'), main: ['exams'], more: [] },
 };
 
@@ -169,9 +180,9 @@ export const ROLE_NAME: Record<Role, string> = {
 export const ROLE_ABOUT: Record<Role, string> = {
   ceo: msg('Everything. Opens on the school overview; the rest waits under More.'),
   it: msg('Everything, all of it open in the sidebar, and the Arena’s moderation.'),
-  manager: msg('Runs the school: the figures, attendance, HolliHop, the rating, support and the admins. No exams, no Arena.'),
-  admin: msg('Attendance, HolliHop, support and parents of their branches only.'),
-  methodist: msg('Practice tests, competitions, issue reports, support teachers and topics.'),
+  manager: msg('Runs the school: the figures, attendance, HolliHop, the rating, support, the courses’ delays and their review, and the admins. No exams, no Arena.'),
+  admin: msg('Attendance, HolliHop, support, parents and the courses’ delays of their branches only.'),
+  methodist: msg('Practice tests, competitions, issue reports, support teachers and topics, and the review of large lesson changes.'),
   examiner: msg('Monthly, mid-term and final exams: sets them, types and checks the papers, publishes, answers re-checks, keeps the grade rules. Nothing else.'),
 };
 

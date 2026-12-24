@@ -39,15 +39,22 @@ info:
     level check and homework, drawn from the bank and graded on the server
     (`/v1/me/roadmaps/*`, `/v1/me/assessments/*`).
 
-    Foundation (spec 41): the Foundation Math course, 36 lessons written as steps
-    of blocks with their exercises and figures (`/v1/me/foundation*`,
-    `/v1/teacher/foundation/*`), served while the server's `FOUNDATION_V2` is
-    on. It is SAT MAKON's own material, loaded from a private package; nothing
-    of it is in this repository. Students practise with typed maths answers,
-    marked on the server (`/v1/me/foundation/attempts*`, `…/preview`, "your
-    turn" checks); lessons open in order or as the student's group reaches
-    them; teachers see their groups' place and progress and set due dates
-    (`/v1/teacher/groups/{id}/foundation*`, `/v1/teacher/foundation/today`).
+    Courses (spec 41, 42): SAT MAKON's own courses (Foundation, Pre-SAT and
+    Advanced; Math and English), each written as lessons of steps of blocks
+    with their exercises and figures, served while the server's
+    `FOUNDATION_V2` is on (`/v1/me/courses`, `/v1/me/courses/{course}*`,
+    `/v1/teacher/courses/{course}/*`). They are SAT MAKON's own material,
+    loaded from private packages; nothing of them is in this repository. The
+    Foundation course (`math-foundation-v2`) keeps its first paths as well
+    (`/v1/me/foundation*`, `/v1/teacher/foundation/*`,
+    `/v1/teacher/groups/{id}/foundation*`): the same answers. Students practise
+    with typed maths answers, multiple choice and grid-in, marked on the server
+    (`…/attempts*`, `…/preview`, "your turn" checks). A group's teachers drive
+    it through the course (the lesson flow: start learning, confirm done,
+    extra stops, undo; `/v1/teacher/groups/{id}/courses/{course}/flow*`); its
+    students open what the flow opens; students without a group go in order.
+    Teachers see their groups' progress and set due dates; managers see the
+    delays (`/v1/admin/courses*`).
 
     Assignments (spec 23): teachers give their groups homework, level checks
     and exams with deadlines (`/v1/teacher/assignments*`); students see and
@@ -2363,14 +2370,16 @@ paths:
     get:
       summary: The Foundation course as a route
       description: |
-        The Foundation Math course (spec 41): 12 units (a university stop each) of 3 lessons, a
+        A course as a route (spec 41, 42): units (a university stop each) of lessons, a
         checkpoint per unit and a month test per month. Every lesson shows, `done`, `open` or
-        `locked`, with the student's progress. A lesson opens when the lesson before is done, or
-        (a student of a Foundation group) when the group has reached it in class (`group_lesson`);
-        otherwise `lock: previous_lesson`. A registered (free) student opens the first
-        `free_lessons` lessons only, in order; the rest are `lock: enrolled_only`. Teachers open
-        every lesson and have no progress. Served only when the server's `FOUNDATION_V2` is on
-        (otherwise 404).
+        `locked`, with the student's progress. For a student of a group of the course a lesson
+        (and each of the group's extra stops, under the lesson it follows) opens when the group's
+        teacher has started it, or has marked the place before it done (`lock: not_started`
+        otherwise; `group_state` is its state in the group's flow); a student without such a group
+        opens a lesson when they have done the one before (`lock: previous_lesson`). A registered
+        (free) student opens the first `free_lessons` lessons only, in order; the rest are
+        `lock: enrolled_only`. Teachers open every lesson and have no progress. Served only when the
+        server's `FOUNDATION_V2` is on (otherwise 404).
       operationId: myFoundation
       tags: [foundation]
       security: [{ bearer: [] }]
@@ -2405,7 +2414,7 @@ paths:
           content: { application/json: { schema: { $ref: "#/components/schemas/FoundationLessonDetail" } } }
         "401": { $ref: "#/components/responses/Error" }
         "403":
-          description: "`enrolled_only`: past what a free account opens; `lesson_locked`: the lesson before is not done and the student's group has not reached it; `phone_required`"
+          description: "`enrolled_only`: past what a free account opens; `lesson_locked`: the student's group has not started it nor done the place before it, or (without a group) the lesson before is not done; `phone_required`"
           content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
         "404":
           description: "No such lesson; `no_course`"
@@ -2545,14 +2554,16 @@ paths:
       description: |
         The student's open attempt at a practice, or a new one. `kind` is a lesson's practice
         (`warm_up`, `classwork`, `homework_core`, `homework_extra`, `level_check`,
-        `extra_practice`; `place` is the lesson id), `checkpoint` (`place`: the unit id) or
-        `month_test` (`place`: the test id). One open attempt per student, place and kind; a
+        `extra_practice`; `place` is the lesson id), `checkpoint` (`place`: the unit id),
+        `month_test` (`place`: the test id), or an extra stop's (`stop_review`, `stop_fresh`,
+        `stop_level_check`; `place`: the extra stop's id, of one of the student's groups, open to
+        them; its exercises are the ones chosen when it was added, a level check's retake swapped). One open attempt per student, place and kind; a
         finished one may be followed by a new one. A level check's retake swaps each exercise
         for an unseen one of the same set and difficulty from the lesson's free pool (exercises
         of its sets the course names nowhere else: no practice list, worked example, "your
         turn", checkpoint or month test), when there is one. Extra practice takes up to 3
         exercises of each set the latest level check had wrong (10 at most) from the same pool,
-        unseen first, never one of the student's open attempts. Checkpoints and month tests
+        unseen first, never one of the student's open attempts nor of an extra stop of their groups. Checkpoints and month tests
         open with the lesson they follow and have a time limit (3 minutes an exercise, rounded
         up to 5 minutes); a submit after it is marked and flagged `late`. Students only.
       operationId: myFoundationStart
@@ -2577,10 +2588,10 @@ paths:
           description: "`enrolled_only`, `lesson_locked` (the lesson, or the lesson a checkpoint or test follows), `students_only`, `phone_required`"
           content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
         "404":
-          description: No such lesson, unit or test; `no_course`
+          description: No such lesson, unit, test or extra stop of the student's groups; `no_course`
           content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
         "409":
-          description: "`not_markable`, `no_items` (the lesson has no exercises of this kind), `no_extra_practice` (no level check with wrong answers yet, or no exercises left)"
+          description: "`not_markable`, `no_items` (the lesson or extra stop has no exercises of this kind), `no_extra_practice` (no level check with wrong answers yet, or no exercises left)"
           content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
         "422":
           description: "`invalid_answer`: an unknown kind (`fields.kind`)"
@@ -2762,10 +2773,10 @@ paths:
 
   /v1/teacher/foundation/today:
     get:
-      summary: The teacher's Foundation groups with a lesson today, and their lesson
+      summary: The teacher's groups of the course with a lesson today, and their lesson
       description: |
-        For the teacher's Today screen ("Today: lesson 7"): each Foundation group with a lesson
-        day today that the teacher teaches, with its position. Teachers only.
+        For the teacher's Today screen ("Today: lesson 7"): each group of the course with a lesson
+        day today that the teacher teaches, with where its flow is. Teachers only.
       operationId: teacherFoundationToday
       tags: [foundation]
       security: [{ bearer: [] }]
@@ -2783,9 +2794,10 @@ paths:
                     type: array
                     items:
                       type: object
-                      required: [group, position]
+                      required: [group, course, position]
                       properties:
                         group: { $ref: "#/components/schemas/FoundationGroupHead" }
+                        course: { type: string, examples: [math-foundation-v2] }
                         position: { $ref: "#/components/schemas/FoundationPosition" }
         "401": { $ref: "#/components/responses/Error" }
         "403":
@@ -2797,12 +2809,14 @@ paths:
 
   /v1/teacher/groups/{groupId}/foundation:
     get:
-      summary: A Foundation group's position, progress table and due dates
+      summary: A group's flow, progress table and due dates in the course
       description: |
-        For a teacher of the group (on its schedule now or later): the group's place in the
-        course, every student (enrolled now) × lesson (state, level check best, core homework
-        final/total), checkpoints and month tests (best), and the due dates with who finished by
-        them.
+        For a teacher of the group (on its schedule now or later): the group's flow (its places
+        with their state, what each action would apply to, the log), its extra stops, every
+        student (enrolled now) × lesson (state, level check best, core homework final/total) and
+        × extra stop, checkpoints and month tests (best), and the due dates with who finished by
+        them. The flow is made the first time it is needed; a Foundation group with a place in
+        the old count (41.10), or begun before the flow, is seeded from it then.
       operationId: teacherFoundationGroup
       tags: [foundation]
       security: [{ bearer: [] }]
@@ -2825,27 +2839,24 @@ paths:
 
   /v1/teacher/groups/{groupId}/foundation/position:
     put:
-      summary: Set the group's lesson ("Today is lesson N")
+      summary: "Retired: the lesson flow sets the group's place"
       description: |
-        A new anchor: the group is at lesson `lesson` today; lessons held from then on move it
-        on. Only a teacher of the group.
+        The old one tap ("Today is lesson N", spec 41.10) gave way to the lesson flow (spec 42.3):
+        start learning a place, confirm it done. A teacher of the group gets `410
+        position_retired`; anyone else what the group's page answers.
       operationId: teacherFoundationSetPosition
       tags: [foundation]
+      deprecated: true
       security: [{ bearer: [] }]
       parameters:
         - { name: groupId, in: path, required: true, schema: { type: integer } }
       requestBody:
-        required: true
         content:
           application/json:
             schema:
               type: object
-              required: [lesson]
               properties: { lesson: { type: integer, minimum: 1, examples: [7] } }
       responses:
-        "200":
-          description: The position
-          content: { application/json: { schema: { $ref: "#/components/schemas/FoundationPosition" } } }
         "401": { $ref: "#/components/responses/Error" }
         "403":
           description: "`forbidden`"
@@ -2856,8 +2867,8 @@ paths:
         "409":
           description: "`not_foundation_group`"
           content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
-        "422":
-          description: "`invalid_answer`: not a lesson number of the course (`fields.lesson`)"
+        "410":
+          description: "`position_retired`: use the lesson flow"
           content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
 
   /v1/teacher/groups/{groupId}/foundation/students/{clientId}:
@@ -2951,6 +2962,1299 @@ paths:
           content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
         "409":
           description: "`not_foundation_group`"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+
+  /v1/me/foundation/extra-stops/{stopId}:
+    get:
+      summary: An extra stop of the student's group
+      description: |
+        An extra stop (spec 42.5) of one of the student's groups of the course: its lesson, how
+        many exercises its review, fresh set and new level check have, whether it is open, the
+        student's progress and attempts in it. Its practice starts as attempts of kinds
+        `stop_review`, `stop_fresh` and `stop_level_check` with `place` its id. Passing its level
+        check passes the lesson's when it has at least two thirds of the lesson's exercises
+        (`counts_for_lesson`) and every exercise was new to the student; a retake swaps its exercises as the lesson's level check retakes do.
+      operationId: myFoundationExtraStop
+      tags: [foundation]
+      security: [{ bearer: [] }]
+      parameters:
+        - { name: stopId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200":
+          description: The extra stop
+          content: { application/json: { schema: { $ref: "#/components/schemas/FoundationStudentExtraStop" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403":
+          description: "`phone_required`"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "404":
+          description: Not an extra stop of the student's groups (or removed); `no_course`
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+
+  /v1/teacher/groups/{groupId}/foundation/flow:
+    get:
+      summary: The group's lesson flow
+      description: |
+        The group's places in the course in order (each lesson, with the extra stops added after
+        it), each `not_yet`, `learning` or `done` with who moved it and when (`by_migration` for
+        the seed from the old count), the place learning, what each action would apply to now
+        (`next`; null where it can't), the course start and every action, newest first. Any
+        current teacher of the group.
+      operationId: teacherFoundationFlow
+      tags: [foundation]
+      security: [{ bearer: [] }]
+      parameters:
+        - { name: groupId, in: path, required: true, schema: { type: integer } }
+      responses:
+        "200":
+          description: The flow
+          content: { application/json: { schema: { $ref: "#/components/schemas/FoundationFlow" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403":
+          description: "`forbidden`: not a teacher of the group"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "404":
+          description: No such group or place; `no_course`
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "409":
+          description: "`not_foundation_group`"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+
+  /v1/teacher/groups/{groupId}/foundation/flow/start:
+    post:
+      summary: Start learning a place
+      description: |
+        The place becomes `learning` for the group: only the first place not done, when no place
+        is learning (`next.start`). Its students can open it, and are told (a notification
+        linking the lesson or extra stop). `place` is what the teacher saw: anything else is
+        refused, so a second tap changes nothing.
+      operationId: teacherFoundationFlowStart
+      tags: [foundation]
+      security: [{ bearer: [] }]
+      parameters:
+        - { name: groupId, in: path, required: true, schema: { type: integer } }
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/FoundationFlowPlace" } } }
+      responses:
+        "200":
+          description: The flow after it
+          content: { application/json: { schema: { $ref: "#/components/schemas/FoundationFlow" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403":
+          description: "`forbidden`: not a teacher of the group"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "404":
+          description: No such group or place; `no_course`
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "409":
+          description: "`place_not_ready`: a place before it is not done, or another is learning; `not_foundation_group`"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "422":
+          description: "`invalid_answer`: no place (`fields.place`)"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+
+  /v1/teacher/groups/{groupId}/foundation/flow/done:
+    post:
+      summary: Confirm the place learning done
+      description: |
+        The place learning becomes `done`: the teacher's approval is enough (no condition on the
+        students). The place after it opens early for the students; the teacher starts it as
+        usual. A student who has not passed the lesson's level check keeps going: nothing blocks
+        them, their lesson stays not done and its level check open.
+      operationId: teacherFoundationFlowDone
+      tags: [foundation]
+      security: [{ bearer: [] }]
+      parameters:
+        - { name: groupId, in: path, required: true, schema: { type: integer } }
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/FoundationFlowPlace" } } }
+      responses:
+        "200":
+          description: The flow after it
+          content: { application/json: { schema: { $ref: "#/components/schemas/FoundationFlow" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403":
+          description: "`forbidden`: not a teacher of the group"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "404":
+          description: No such group or place; `no_course`
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "409":
+          description: "`place_not_learning`; `not_foundation_group`"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "422":
+          description: "`invalid_answer`: no place (`fields.place`)"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+
+  /v1/teacher/groups/{groupId}/foundation/flow/extra-stops:
+    post:
+      summary: Add an extra stop
+      description: |
+        An extra stop (spec 42.5) after the place learning, or after the last done one when the
+        next has not started (`next.extra_stop_after`): it belongs to that place's lesson and goes
+        after any extra stops already there, `not_yet`; the teacher then starts it like any place.
+        No limit. Its exercises are chosen now, from the live version, and kept: the review (the
+        lesson's own-pace exercises (warm-up, class work, homework) the group got wrong most often, at most 8, never a test's), a fresh set (unused
+        exercises of the lesson's sets, at most 12) and a new level check (an unseen exercise of
+        the same set and difficulty for each of the lesson's, with its pass mark); never an
+        exercise the course names elsewhere or one the group's students have had. A part that
+        comes out short says so (`short`, `notes`). The students are told.
+      operationId: teacherFoundationFlowExtraStop
+      tags: [foundation]
+      security: [{ bearer: [] }]
+      parameters:
+        - { name: groupId, in: path, required: true, schema: { type: integer } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [after]
+              properties: { after: { type: string, description: The place it follows, examples: [l-5] } }
+      responses:
+        "200":
+          description: The flow and the extra stop
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [flow, extra_stop]
+                properties:
+                  flow: { $ref: "#/components/schemas/FoundationFlow" }
+                  extra_stop: { $ref: "#/components/schemas/FoundationExtraStop" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403":
+          description: "`forbidden`: not a teacher of the group"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "404":
+          description: No such group or place; `no_course`
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "409":
+          description: "`extra_stop_not_here`; `not_foundation_group`"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "422":
+          description: "`invalid_answer`: no place (`fields.after`)"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+
+  /v1/teacher/groups/{groupId}/foundation/flow/undo:
+    post:
+      summary: Undo the group's last action
+      description: |
+        Undoes the last start, done or extra stop added (`next.undo`), for mistakes: a start makes
+        the place `not_yet` again, a done makes it `learning`, an extra stop leaves the flow (its
+        students' work stays theirs). The seed's actions undo the same way. Every undo is kept in
+        the log. `action` must be the action it undoes (`next.undo.id`): anything else is
+        `flow_changed`, so a second tap never undoes a second step. `next.undo` is null until the
+        group's flow is stored (the seed job, or its first action).
+      operationId: teacherFoundationFlowUndo
+      tags: [foundation]
+      security: [{ bearer: [] }]
+      parameters:
+        - { name: groupId, in: path, required: true, schema: { type: integer } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [action]
+              properties: { action: { type: integer, format: int64, description: The id of the action to undo, as `next.undo.id` } }
+      responses:
+        "200":
+          description: The flow after it
+          content: { application/json: { schema: { $ref: "#/components/schemas/FoundationFlow" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403":
+          description: "`forbidden`: not a teacher of the group"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "404":
+          description: No such group or place; `no_course`
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "409":
+          description: "`nothing_to_undo`, `flow_changed`; `not_foundation_group`"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "422":
+          description: "`invalid_answer`: no action (`fields.action`)"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+
+  /v1/teacher/groups/{groupId}/foundation/flow/lesson/preview:
+    post:
+      summary: What setting the group's lesson would do (a dry run)
+      description: |
+        The effects of setting the group's lesson to `lesson`, changing nothing: the places that would become
+        done, taught outside the app (`outside`), those that reopen (`reopened`, its `extra_stops` among them: back
+        to not yet, their content kept), where the group is and how far it moves (`jump`, back negative), whether it
+        is the setup (the first: any size, no reason), whether it needs a reason and a manager's review (3 lessons
+        or more after the setup), the course start and ends before and after (`before`, `after`, `late_change`),
+        and how many students would be told.
+      operationId: teacherFoundationLessonPreview
+      tags: [foundation]
+      security: [{ bearer: [] }]
+      parameters:
+        - { name: groupId, in: path, required: true, schema: { type: integer } }
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/FoundationLessonInput" } } }
+      responses:
+        "200":
+          description: The effects
+          content: { application/json: { schema: { $ref: "#/components/schemas/FoundationLessonChange" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403":
+          description: "`forbidden`: not a teacher of the group"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "404":
+          description: No such group or lesson; `no_course`
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "409":
+          description: "`not_foundation_group`"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "422":
+          description: "`invalid_answer`: no lesson, a reason too long (`fields`)"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+
+  /v1/teacher/groups/{groupId}/foundation/flow/lesson:
+    post:
+      summary: Set the group's lesson (the setup, or a change)
+      description: |
+        "Where is your group?": the first time, the setup (any lesson; `setup.suggested` offers the seed's guess, else
+        lesson 1). Later, a change to any lesson. The places before the lesson become done (taught outside the app
+        when they were not: its students owe nothing there and it counts as done for them), the lesson learning,
+        the places after it not yet (an extra stop's content is kept). Kept in the log with where the group was,
+        the jump, the reason and the ends before and after (the delays' record, never rewritten); undone with Undo
+        like any action. A change of 3 lessons or more after the setup needs a `reason` (`422 reason_required`),
+        applies at once, waits for a manager's review on the Delays page and is told to the admins' chat. The
+        group's students are told.
+      operationId: teacherFoundationSetLesson
+      tags: [foundation]
+      security: [{ bearer: [] }]
+      parameters:
+        - { name: groupId, in: path, required: true, schema: { type: integer } }
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/FoundationLessonInput" } } }
+      responses:
+        "200":
+          description: The effects, with the flow after it
+          content: { application/json: { schema: { $ref: "#/components/schemas/FoundationLessonChange" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403":
+          description: "`forbidden`: not a teacher of the group"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "404":
+          description: No such group or lesson; `no_course`
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "409":
+          description: "`not_foundation_group`"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "422":
+          description: "`reason_required` (`fields.reason`); `invalid_answer`: no lesson, a reason too long"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+
+  /v1/teacher/groups/{groupId}/foundation/extra-stops/{stopId}:
+    get:
+      summary: One of the group's extra stops, for its teachers
+      description: |
+        The extra stop with every exercise (with its answer and notes), their sets, figures and
+        passages, and how often the group's students missed each review exercise (`missed`). A
+        removed one too.
+      operationId: teacherFoundationExtraStop
+      tags: [foundation]
+      security: [{ bearer: [] }]
+      parameters:
+        - { name: groupId, in: path, required: true, schema: { type: integer } }
+        - { name: stopId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200":
+          description: The extra stop
+          content: { application/json: { schema: { $ref: "#/components/schemas/FoundationExtraStop" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403":
+          description: "`forbidden`: not a teacher of the group"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "404":
+          description: No such group or place; `no_course`
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "409":
+          description: "`not_foundation_group`"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+
+  /v1/me/courses:
+    get:
+      summary: The live courses, and whose each is
+      description: |
+        Every course with a version imported (spec 42.1), math first, then by level: its id
+        (`<subject>-<level>-v2`), title, version and size, where the web shows it, and for a
+        student whether it is theirs (`yours`: a group of the course, or its subject and level
+        chosen in onboarding), their group's name, how far the group and they are, and a free
+        account's limit. Each old roadmap of a live course's subject and level is left out of the
+        roadmaps (spec 41.5).
+      operationId: myCourses
+      tags: [courses]
+      security: [{ bearer: [] }]
+      responses:
+        "200":
+          description: The courses
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [courses]
+                properties:
+                  courses: { type: array, items: { $ref: "#/components/schemas/CourseSummary" } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403":
+          description: "`phone_required`"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+
+  /v1/me/courses/{course}:
+    get:
+      summary: A course as a route
+      description: |
+        A course as a route (spec 41, 42): units (a university stop each) of lessons, a
+        checkpoint per unit and a month test per month. Every lesson shows, `done`, `open` or
+        `locked`, with the student's progress. For a student of a group of the course a lesson
+        (and each of the group's extra stops, under the lesson it follows) opens when the group's
+        teacher has started it, or has marked the place before it done (`lock: not_started`
+        otherwise; `group_state` is its state in the group's flow); a student without such a group
+        opens a lesson when they have done the one before (`lock: previous_lesson`). A registered
+        (free) student opens the first `free_lessons` lessons only, in order; the rest are
+        `lock: enrolled_only`. Teachers open every lesson and have no progress. Served only when the
+        server's `FOUNDATION_V2` is on (otherwise 404).
+      operationId: myCourse
+      tags: [courses]
+      security: [{ bearer: [] }]
+      parameters:
+        - $ref: "#/components/parameters/CourseID"
+      responses:
+        "200":
+          description: The course
+          content: { application/json: { schema: { $ref: "#/components/schemas/FoundationMap" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403":
+          description: "`phone_required`"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "404":
+          description: "`no_course`: the course has not been imported yet"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+
+  /v1/me/courses/{course}/lessons/{lessonId}:
+    get:
+      summary: A lesson, as a student reads it
+      description: |
+        The lesson's plan (steps, practice lists), the written lesson, every exercise it names as
+        printed, their sets' instructions, the figures (SVG text) and the maths macros. Only worked
+        examples carry their answer; "your turn" hints and solutions come from
+        `…/items/{itemId}/reveal`; teacher notes never come to students.
+      operationId: myCourseLesson
+      tags: [courses]
+      security: [{ bearer: [] }]
+      parameters:
+        - $ref: "#/components/parameters/CourseID"
+        - { name: lessonId, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: The lesson
+          content: { application/json: { schema: { $ref: "#/components/schemas/FoundationLessonDetail" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403":
+          description: "`enrolled_only`: past what a free account opens; `lesson_locked`: the student's group has not started it nor done the place before it, or (without a group) the lesson before is not done; `phone_required`"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "404":
+          description: "No such lesson; `no_course`"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+
+  /v1/me/courses/{course}/lessons/{lessonId}/items/{itemId}/reveal:
+    get:
+      summary: The hint, solution and answer of a "your turn" exercise
+      description: Only for the lesson's "your turn" exercises (404 for any other).
+      operationId: myCourseReveal
+      tags: [courses]
+      security: [{ bearer: [] }]
+      parameters:
+        - $ref: "#/components/parameters/CourseID"
+        - { name: lessonId, in: path, required: true, schema: { type: string } }
+        - { name: itemId, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: The hint, the solution and the answer
+          content: { application/json: { schema: { $ref: "#/components/schemas/FoundationReveal" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403":
+          description: "`enrolled_only`; `lesson_locked`; `phone_required`"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "404":
+          description: Not a "your turn" exercise of this lesson
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+
+  /v1/teacher/courses/{course}/lessons/{lessonId}:
+    get:
+      summary: A lesson as a teacher reads it
+      description: |
+        The student's lesson plus the teacher's notes (`teacher`), the hints and solutions of the
+        "your turn" exercises (`reveal`), every exercise's answer and the notes on exercises.
+        Teachers only.
+      operationId: teacherCourseLesson
+      tags: [courses]
+      security: [{ bearer: [] }]
+      parameters:
+        - $ref: "#/components/parameters/CourseID"
+        - { name: lessonId, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: The lesson
+          content: { application/json: { schema: { $ref: "#/components/schemas/FoundationLessonDetail" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403":
+          description: "`forbidden`: not a teacher"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "404":
+          description: "No such lesson; `no_course`"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+
+  /v1/me/courses/{course}/preview:
+    post:
+      summary: The live preview of a typed answer
+      description: |
+        How the marker reads what a student types into an answer field of the kind (LaTeX
+        without `\( \)`, to draw under the field), or a `message` when it can't be read. No
+        marking, no item. At most 200 characters, no control characters; empty text reads as
+        empty. Debounce it in the app: previews have their own limit of 120 a minute per person
+        (`429 rate_limited`, `Retry-After`), apart from the checks' 60, so typing never uses up
+        the checks; readings from the API's cache don't count.
+      operationId: myCoursePreview
+      tags: [courses]
+      security: [{ bearer: [] }]
+      parameters:
+        - $ref: "#/components/parameters/CourseID"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [kind, text]
+              properties:
+                kind: { $ref: "#/components/schemas/FoundationInputKind" }
+                text: { type: string, maxLength: 200, examples: ["(x+3)(x-3)"] }
+      responses:
+        "200":
+          description: The reading, or why it can't be read
+          content: { application/json: { schema: { $ref: "#/components/schemas/FoundationReading" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403":
+          description: "`phone_required`"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "422":
+          description: "`invalid_answer`: an unknown kind (or `self`), text too long or with control characters (`fields`)"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "429": { $ref: "#/components/responses/Error" }
+        "503":
+          description: "`marker_unavailable`"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+
+  /v1/me/courses/{course}/lessons/{lessonId}/items/{itemId}/check:
+    post:
+      summary: Check a "your turn" exercise
+      description: |
+        Marks a "your turn" exercise of a lesson open to the reader: any number of tries, nothing
+        counts; hint and solution stay with `…/reveal`. One string per answer part (the item's
+        `input.parts`), each 1–200 characters without control characters. A student's tries are
+        kept for their teachers. Marks that need the marker count against the per-person limit
+        of 60 a minute shared with own-pace checks (`429 rate_limited`); plain
+        numbers marked by the API itself and cached marks don't.
+      operationId: myCourseTry
+      tags: [courses]
+      security: [{ bearer: [] }]
+      parameters:
+        - $ref: "#/components/parameters/CourseID"
+        - { name: lessonId, in: path, required: true, schema: { type: string } }
+        - { name: itemId, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/FoundationParts" } } }
+      responses:
+        "200":
+          description: The mark
+          content: { application/json: { schema: { $ref: "#/components/schemas/FoundationTryResult" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403":
+          description: "`enrolled_only`, `lesson_locked`, `phone_required`"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "404":
+          description: Not a "your turn" exercise of the lesson; `no_course`
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "409":
+          description: "`not_markable` (the course was imported before marking), `self_item`"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "422":
+          description: "`invalid_answer`: the wrong number of parts, an empty or too long part, control characters (`fields`: `parts`, `parts.0`)"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "429":
+          description: "`rate_limited`: too many marks by the marker this minute"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "503":
+          description: "`marker_unavailable`: try again later"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+
+  /v1/me/courses/{course}/attempts:
+    post:
+      summary: Start or resume a practice attempt
+      description: |
+        The student's open attempt at a practice, or a new one. `kind` is a lesson's practice
+        (`warm_up`, `classwork`, `homework_core`, `homework_extra`, `level_check`,
+        `extra_practice`; `place` is the lesson id), `checkpoint` (`place`: the unit id),
+        `month_test` (`place`: the test id), or an extra stop's (`stop_review`, `stop_fresh`,
+        `stop_level_check`; `place`: the extra stop's id, of one of the student's groups, open to
+        them; its exercises are the ones chosen when it was added, a level check's retake swapped). One open attempt per student, place and kind; a
+        finished one may be followed by a new one. A level check's retake swaps each exercise
+        for an unseen one of the same set and difficulty from the lesson's free pool (exercises
+        of its sets the course names nowhere else: no practice list, worked example, "your
+        turn", checkpoint or month test), when there is one. Extra practice takes up to 3
+        exercises of each set the latest level check had wrong (10 at most) from the same pool,
+        unseen first, never one of the student's open attempts nor of an extra stop of their groups. Checkpoints and month tests
+        open with the lesson they follow and have a time limit (3 minutes an exercise, rounded
+        up to 5 minutes); a submit after it is marked and flagged `late`. Students only.
+      operationId: myCourseStart
+      tags: [courses]
+      security: [{ bearer: [] }]
+      parameters:
+        - $ref: "#/components/parameters/CourseID"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [kind, place]
+              properties:
+                kind: { $ref: "#/components/schemas/FoundationKind" }
+                place: { type: string, examples: [l-1] }
+      responses:
+        "200":
+          description: The attempt
+          content: { application/json: { schema: { $ref: "#/components/schemas/FoundationAttempt" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403":
+          description: "`enrolled_only`, `lesson_locked` (the lesson, or the lesson a checkpoint or test follows), `students_only`, `phone_required`"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "404":
+          description: No such lesson, unit, test or extra stop of the student's groups; `no_course`
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "409":
+          description: "`not_markable`, `no_items` (the lesson or extra stop has no exercises of this kind), `no_extra_practice` (no level check with wrong answers yet, or no exercises left)"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "422":
+          description: "`invalid_answer`: an unknown kind (`fields.kind`)"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+
+  /v1/me/courses/{course}/attempts/{attemptId}:
+    get:
+      summary: One of the student's attempts
+      operationId: myCourseAttempt
+      tags: [courses]
+      security: [{ bearer: [] }]
+      parameters:
+        - $ref: "#/components/parameters/CourseID"
+        - { name: attemptId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200":
+          description: The attempt
+          content: { application/json: { schema: { $ref: "#/components/schemas/FoundationAttempt" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403":
+          description: "`students_only`, `phone_required`"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "404":
+          description: No such attempt of the student's
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+
+  /v1/me/courses/{course}/attempts/{attemptId}/items/{itemId}/check:
+    post:
+      summary: Check one exercise of an own-pace set
+      description: |
+        Marks one exercise of a warm-up, class work, homework or extra practice. Two wrong
+        answers at most: `form` (equivalent, not in the asked form) and `unreadable` use no try.
+        The exercise is final once right or after its second wrong answer; then its answer
+        comes with it, unless the exercise is also in one of the student's open tests (then only
+        after that test is submitted). The attempt finishes when every exercise is final; the
+        response that finishes it says the XP earned (`xp_awarded`). Marks that need the marker
+        count against the per-person limit of 60 a minute shared with "your turn" checks
+        (`429 rate_limited`).
+      operationId: myCourseCheck
+      tags: [courses]
+      security: [{ bearer: [] }]
+      parameters:
+        - $ref: "#/components/parameters/CourseID"
+        - { name: attemptId, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: itemId, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/FoundationParts" } } }
+      responses:
+        "200":
+          description: The attempt after the check
+          content: { application/json: { schema: { $ref: "#/components/schemas/FoundationAttempt" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403":
+          description: "`students_only`, `phone_required`"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "404":
+          description: No such attempt of the student's, or the exercise is not in it
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "409":
+          description: "`attempt_finished`, `not_own_pace` (a test), `item_final`, `self_item` (use `…/self`)"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "422":
+          description: "`invalid_answer` (`fields`: `parts`, `parts.0`)"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "429":
+          description: "`rate_limited`: nothing is used up; try again in a minute"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "503":
+          description: "`marker_unavailable`: nothing is used up; try again"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+
+  /v1/me/courses/{course}/attempts/{attemptId}/items/{itemId}/self:
+    post:
+      summary: Say whether you got an exercise a person marks
+      description: |
+        For an exercise with a `self` field (drawings, explanations) in an own-pace set: the
+        student compares with the answer (sent with the exercise from the start) and says
+        whether they got it. It finishes the exercise and never counts in a score.
+      operationId: myCourseSelfCheck
+      tags: [courses]
+      security: [{ bearer: [] }]
+      parameters:
+        - $ref: "#/components/parameters/CourseID"
+        - { name: attemptId, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: itemId, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [right]
+              properties: { right: { type: boolean } }
+      responses:
+        "200":
+          description: The attempt after it
+          content: { application/json: { schema: { $ref: "#/components/schemas/FoundationAttempt" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403":
+          description: "`students_only`, `phone_required`"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "404":
+          description: No such attempt of the student's, or the exercise is not in it
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "409":
+          description: "`attempt_finished`, `not_own_pace`, `item_final`, `not_self_item`"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "422":
+          description: "`invalid_answer`: `right` missing"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+
+  /v1/me/courses/{course}/attempts/{attemptId}/answers:
+    put:
+      summary: Save a test's answers as you go
+      description: |
+        For a level check, checkpoint or month test: per exercise the parts typed (an empty
+        list clears it; blank parts are kept as blank) and the seconds spent so far (whole
+        seconds, 0–21600, each replacing that exercise's). Nothing is marked before submit.
+      operationId: myCourseSaveAnswers
+      tags: [courses]
+      security: [{ bearer: [] }]
+      parameters:
+        - $ref: "#/components/parameters/CourseID"
+        - { name: attemptId, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/FoundationAnswers" } } }
+      responses:
+        "200":
+          description: The attempt
+          content: { application/json: { schema: { $ref: "#/components/schemas/FoundationAttempt" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403":
+          description: "`students_only`, `phone_required`"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "404":
+          description: No such attempt of the student's
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "409":
+          description: "`attempt_finished`, `not_a_test`"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "422":
+          description: "`invalid_answer` (`fields`: `answers.<item>`, `answers.<item>.0`, `seconds.<item>`)"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+
+  /v1/me/courses/{course}/attempts/{attemptId}/submit:
+    post:
+      summary: Submit a test
+      description: |
+        Saves the answers sent with it (optional, as `…/answers`), then marks every exercise and
+        finishes the test (the response says the XP earned, `xp_awarded`): only `right` counts;
+        a blank exercise is `blank`; self-checked exercises never count. `passed` against the package's pass mark. If the marker is down
+        the answers stay saved and the test open (`503 marker_unavailable`): submit again. A
+        test submitted already is returned as it is.
+      operationId: myCourseSubmit
+      tags: [courses]
+      security: [{ bearer: [] }]
+      parameters:
+        - $ref: "#/components/parameters/CourseID"
+        - { name: attemptId, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        content: { application/json: { schema: { $ref: "#/components/schemas/FoundationAnswers" } } }
+      responses:
+        "200":
+          description: The marked test, with every answer
+          content: { application/json: { schema: { $ref: "#/components/schemas/FoundationAttempt" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403":
+          description: "`students_only`, `phone_required`"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "404":
+          description: No such attempt of the student's
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "409":
+          description: "`not_a_test`"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "422":
+          description: "`invalid_answer`"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "503":
+          description: "`marker_unavailable`: the answers are kept"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+
+  /v1/teacher/courses/{course}/today:
+    get:
+      summary: The teacher's groups of the course with a lesson today, and their lesson
+      description: |
+        For the teacher's Today screen ("Today: lesson 7"): each group of the course with a lesson
+        day today that the teacher teaches, with where its flow is. Teachers only.
+      operationId: teacherCourseToday
+      tags: [courses]
+      security: [{ bearer: [] }]
+      parameters:
+        - $ref: "#/components/parameters/CourseID"
+      responses:
+        "200":
+          description: Today's Foundation groups
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [date, groups]
+                properties:
+                  date: { type: string, format: date }
+                  groups:
+                    type: array
+                    items:
+                      type: object
+                      required: [group, course, position]
+                      properties:
+                        group: { $ref: "#/components/schemas/FoundationGroupHead" }
+                        course: { type: string, examples: [math-foundation-v2] }
+                        position: { $ref: "#/components/schemas/FoundationPosition" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403":
+          description: "`forbidden`: not a teacher"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "404":
+          description: "`no_course`"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+
+  /v1/teacher/groups/{groupId}/courses/{course}:
+    get:
+      summary: A group's flow, progress table and due dates in the course
+      description: |
+        For a teacher of the group (on its schedule now or later): the group's flow (its places
+        with their state, what each action would apply to, the log), its extra stops, every
+        student (enrolled now) × lesson (state, level check best, core homework final/total) and
+        × extra stop, checkpoints and month tests (best), and the due dates with who finished by
+        them. The flow is made the first time it is needed; a Foundation group with a place in
+        the old count (41.10), or begun before the flow, is seeded from it then.
+      operationId: teacherCourseGroup
+      tags: [courses]
+      security: [{ bearer: [] }]
+      parameters:
+        - $ref: "#/components/parameters/CourseID"
+        - { name: groupId, in: path, required: true, schema: { type: integer } }
+      responses:
+        "200":
+          description: The group
+          content: { application/json: { schema: { $ref: "#/components/schemas/FoundationGroup" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403":
+          description: "`forbidden`: not a teacher of the group"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "404":
+          description: No such group; `no_course`
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "409":
+          description: "`not_course_group`: the group studies another course"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+
+  /v1/teacher/groups/{groupId}/courses/{course}/position:
+    put:
+      summary: "Retired: the lesson flow sets the group's place"
+      description: |
+        The old one tap ("Today is lesson N", spec 41.10) gave way to the lesson flow (spec 42.3):
+        start learning a place, confirm it done. A teacher of the group gets `410
+        position_retired`; anyone else what the group's page answers.
+      operationId: teacherCourseSetPosition
+      tags: [courses]
+      deprecated: true
+      security: [{ bearer: [] }]
+      parameters:
+        - $ref: "#/components/parameters/CourseID"
+        - { name: groupId, in: path, required: true, schema: { type: integer } }
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties: { lesson: { type: integer, minimum: 1, examples: [7] } }
+      responses:
+        "401": { $ref: "#/components/responses/Error" }
+        "403":
+          description: "`forbidden`"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "404":
+          description: No such group; `no_course`
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "409":
+          description: "`not_course_group`"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "410":
+          description: "`position_retired`: use the lesson flow"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+
+  /v1/teacher/groups/{groupId}/courses/{course}/students/{clientId}:
+    get:
+      summary: A student's work in the course, read only
+      description: |
+        A student of the group (enrolled now): every attempt with each exercise's state, the
+        latest 500 answers checked ("your turn", own-pace checks, self-checks, tests), and the
+        exercises they name with their answers. Nobody can change a student's work.
+      operationId: teacherCourseStudent
+      tags: [courses]
+      security: [{ bearer: [] }]
+      parameters:
+        - $ref: "#/components/parameters/CourseID"
+        - { name: groupId, in: path, required: true, schema: { type: integer } }
+        - { name: clientId, in: path, required: true, schema: { type: integer } }
+      responses:
+        "200":
+          description: The student's work
+          content: { application/json: { schema: { $ref: "#/components/schemas/FoundationStudentWork" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403":
+          description: "`forbidden`"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "404":
+          description: No such group, or the student is not in it; `no_course`
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "409":
+          description: "`not_course_group`"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+
+  /v1/teacher/groups/{groupId}/courses/{course}/due-dates:
+    post:
+      summary: Set a due date for the group
+      description: |
+        For a lesson's core homework (`homework_core`, `place`: the lesson id), a unit's
+        checkpoint (`checkpoint`, the unit id) or a month test (`month_test`, the test id); one
+        per group and thing (setting it again moves it). The group's students are notified (once
+        per date and time); each does it in their own attempt. `due_at` must be in the future.
+      operationId: teacherCourseSetDue
+      tags: [courses]
+      security: [{ bearer: [] }]
+      parameters:
+        - $ref: "#/components/parameters/CourseID"
+        - { name: groupId, in: path, required: true, schema: { type: integer } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [kind, place, due_at]
+              properties:
+                kind: { type: string, enum: [homework_core, checkpoint, month_test] }
+                place: { type: string, examples: [l-1] }
+                due_at: { type: string, format: date-time }
+      responses:
+        "200":
+          description: The due date
+          content: { application/json: { schema: { $ref: "#/components/schemas/FoundationDueDate" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403":
+          description: "`forbidden`"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "404":
+          description: No such group; `no_course`
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "409":
+          description: "`not_course_group`"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "422":
+          description: "`invalid_answer` (`fields`: `kind`, `place`, `due_at`)"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+
+  /v1/teacher/groups/{groupId}/courses/{course}/due-dates/{dueId}:
+    delete:
+      summary: Remove a due date
+      description: The students' work stays.
+      operationId: teacherCourseDeleteDue
+      tags: [courses]
+      security: [{ bearer: [] }]
+      parameters:
+        - $ref: "#/components/parameters/CourseID"
+        - { name: groupId, in: path, required: true, schema: { type: integer } }
+        - { name: dueId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "204": { description: Removed }
+        "401": { $ref: "#/components/responses/Error" }
+        "403":
+          description: "`forbidden`"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "404":
+          description: No such due date of the group
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "409":
+          description: "`not_course_group`"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+
+  /v1/me/courses/{course}/extra-stops/{stopId}:
+    get:
+      summary: An extra stop of the student's group
+      description: |
+        An extra stop (spec 42.5) of one of the student's groups of the course: its lesson, how
+        many exercises its review, fresh set and new level check have, whether it is open, the
+        student's progress and attempts in it. Its practice starts as attempts of kinds
+        `stop_review`, `stop_fresh` and `stop_level_check` with `place` its id. Passing its level
+        check passes the lesson's when it has at least two thirds of the lesson's exercises
+        (`counts_for_lesson`) and every exercise was new to the student; a retake swaps its exercises as the lesson's level check retakes do.
+      operationId: myCourseExtraStop
+      tags: [courses]
+      security: [{ bearer: [] }]
+      parameters:
+        - $ref: "#/components/parameters/CourseID"
+        - { name: stopId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200":
+          description: The extra stop
+          content: { application/json: { schema: { $ref: "#/components/schemas/FoundationStudentExtraStop" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403":
+          description: "`phone_required`"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "404":
+          description: Not an extra stop of the student's groups (or removed); `no_course`
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+
+  /v1/teacher/groups/{groupId}/courses/{course}/flow:
+    get:
+      summary: The group's lesson flow
+      description: |
+        The group's places in the course in order (each lesson, with the extra stops added after
+        it), each `not_yet`, `learning` or `done` with who moved it and when (`by_migration` for
+        the seed from the old count), the place learning, what each action would apply to now
+        (`next`; null where it can't), the course start and every action, newest first. Any
+        current teacher of the group.
+      operationId: teacherCourseFlow
+      tags: [courses]
+      security: [{ bearer: [] }]
+      parameters:
+        - $ref: "#/components/parameters/CourseID"
+        - { name: groupId, in: path, required: true, schema: { type: integer } }
+      responses:
+        "200":
+          description: The flow
+          content: { application/json: { schema: { $ref: "#/components/schemas/FoundationFlow" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403":
+          description: "`forbidden`: not a teacher of the group"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "404":
+          description: No such group or place; `no_course`
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "409":
+          description: "`not_course_group`"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+
+  /v1/teacher/groups/{groupId}/courses/{course}/flow/start:
+    post:
+      summary: Start learning a place
+      description: |
+        The place becomes `learning` for the group: only the first place not done, when no place
+        is learning (`next.start`). Its students can open it, and are told (a notification
+        linking the lesson or extra stop). `place` is what the teacher saw: anything else is
+        refused, so a second tap changes nothing.
+      operationId: teacherCourseFlowStart
+      tags: [courses]
+      security: [{ bearer: [] }]
+      parameters:
+        - $ref: "#/components/parameters/CourseID"
+        - { name: groupId, in: path, required: true, schema: { type: integer } }
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/FoundationFlowPlace" } } }
+      responses:
+        "200":
+          description: The flow after it
+          content: { application/json: { schema: { $ref: "#/components/schemas/FoundationFlow" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403":
+          description: "`forbidden`: not a teacher of the group"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "404":
+          description: No such group or place; `no_course`
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "409":
+          description: "`place_not_ready`: a place before it is not done, or another is learning; `not_course_group`"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "422":
+          description: "`invalid_answer`: no place (`fields.place`)"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+
+  /v1/teacher/groups/{groupId}/courses/{course}/flow/done:
+    post:
+      summary: Confirm the place learning done
+      description: |
+        The place learning becomes `done`: the teacher's approval is enough (no condition on the
+        students). The place after it opens early for the students; the teacher starts it as
+        usual. A student who has not passed the lesson's level check keeps going: nothing blocks
+        them, their lesson stays not done and its level check open.
+      operationId: teacherCourseFlowDone
+      tags: [courses]
+      security: [{ bearer: [] }]
+      parameters:
+        - $ref: "#/components/parameters/CourseID"
+        - { name: groupId, in: path, required: true, schema: { type: integer } }
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/FoundationFlowPlace" } } }
+      responses:
+        "200":
+          description: The flow after it
+          content: { application/json: { schema: { $ref: "#/components/schemas/FoundationFlow" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403":
+          description: "`forbidden`: not a teacher of the group"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "404":
+          description: No such group or place; `no_course`
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "409":
+          description: "`place_not_learning`; `not_course_group`"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "422":
+          description: "`invalid_answer`: no place (`fields.place`)"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+
+  /v1/teacher/groups/{groupId}/courses/{course}/flow/extra-stops:
+    post:
+      summary: Add an extra stop
+      description: |
+        An extra stop (spec 42.5) after the place learning, or after the last done one when the
+        next has not started (`next.extra_stop_after`): it belongs to that place's lesson and goes
+        after any extra stops already there, `not_yet`; the teacher then starts it like any place.
+        No limit. Its exercises are chosen now, from the live version, and kept: the review (the
+        lesson's own-pace exercises (warm-up, class work, homework) the group got wrong most often, at most 8, never a test's), a fresh set (unused
+        exercises of the lesson's sets, at most 12) and a new level check (an unseen exercise of
+        the same set and difficulty for each of the lesson's, with its pass mark); never an
+        exercise the course names elsewhere or one the group's students have had. A part that
+        comes out short says so (`short`, `notes`). The students are told.
+      operationId: teacherCourseFlowExtraStop
+      tags: [courses]
+      security: [{ bearer: [] }]
+      parameters:
+        - $ref: "#/components/parameters/CourseID"
+        - { name: groupId, in: path, required: true, schema: { type: integer } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [after]
+              properties: { after: { type: string, description: The place it follows, examples: [l-5] } }
+      responses:
+        "200":
+          description: The flow and the extra stop
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [flow, extra_stop]
+                properties:
+                  flow: { $ref: "#/components/schemas/FoundationFlow" }
+                  extra_stop: { $ref: "#/components/schemas/FoundationExtraStop" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403":
+          description: "`forbidden`: not a teacher of the group"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "404":
+          description: No such group or place; `no_course`
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "409":
+          description: "`extra_stop_not_here`; `not_course_group`"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "422":
+          description: "`invalid_answer`: no place (`fields.after`)"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+
+  /v1/teacher/groups/{groupId}/courses/{course}/flow/undo:
+    post:
+      summary: Undo the group's last action
+      description: |
+        Undoes the last start, done or extra stop added (`next.undo`), for mistakes: a start makes
+        the place `not_yet` again, a done makes it `learning`, an extra stop leaves the flow (its
+        students' work stays theirs). The seed's actions undo the same way. Every undo is kept in
+        the log. `action` must be the action it undoes (`next.undo.id`): anything else is
+        `flow_changed`, so a second tap never undoes a second step. `next.undo` is null until the
+        group's flow is stored (the seed job, or its first action).
+      operationId: teacherCourseFlowUndo
+      tags: [courses]
+      security: [{ bearer: [] }]
+      parameters:
+        - $ref: "#/components/parameters/CourseID"
+        - { name: groupId, in: path, required: true, schema: { type: integer } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [action]
+              properties: { action: { type: integer, format: int64, description: The id of the action to undo, as `next.undo.id` } }
+      responses:
+        "200":
+          description: The flow after it
+          content: { application/json: { schema: { $ref: "#/components/schemas/FoundationFlow" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403":
+          description: "`forbidden`: not a teacher of the group"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "404":
+          description: No such group or place; `no_course`
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "409":
+          description: "`nothing_to_undo`, `flow_changed`; `not_course_group`"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "422":
+          description: "`invalid_answer`: no action (`fields.action`)"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+
+  /v1/teacher/groups/{groupId}/courses/{course}/flow/lesson/preview:
+    post:
+      summary: What setting the group's lesson would do (a dry run)
+      description: |
+        The effects of setting the group's lesson to `lesson`, changing nothing: the places that would become
+        done, taught outside the app (`outside`), those that reopen (`reopened`, its `extra_stops` among them: back
+        to not yet, their content kept), where the group is and how far it moves (`jump`, back negative), whether it
+        is the setup (the first: any size, no reason), whether it needs a reason and a manager's review (3 lessons
+        or more after the setup), the course start and ends before and after (`before`, `after`, `late_change`),
+        and how many students would be told.
+      operationId: teacherCourseLessonPreview
+      tags: [courses]
+      security: [{ bearer: [] }]
+      parameters:
+        - $ref: "#/components/parameters/CourseID"
+        - { name: groupId, in: path, required: true, schema: { type: integer } }
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/FoundationLessonInput" } } }
+      responses:
+        "200":
+          description: The effects
+          content: { application/json: { schema: { $ref: "#/components/schemas/FoundationLessonChange" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403":
+          description: "`forbidden`: not a teacher of the group"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "404":
+          description: No such group or lesson; `no_course`
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "409":
+          description: "`not_course_group`"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "422":
+          description: "`invalid_answer`: no lesson, a reason too long (`fields`)"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+
+  /v1/teacher/groups/{groupId}/courses/{course}/flow/lesson:
+    post:
+      summary: Set the group's lesson (the setup, or a change)
+      description: |
+        "Where is your group?": the first time, the setup (any lesson; `setup.suggested` offers the seed's guess, else
+        lesson 1). Later, a change to any lesson. The places before the lesson become done (taught outside the app
+        when they were not: its students owe nothing there and it counts as done for them), the lesson learning,
+        the places after it not yet (an extra stop's content is kept). Kept in the log with where the group was,
+        the jump, the reason and the ends before and after (the delays' record, never rewritten); undone with Undo
+        like any action. A change of 3 lessons or more after the setup needs a `reason` (`422 reason_required`),
+        applies at once, waits for a manager's review on the Delays page and is told to the admins' chat. The
+        group's students are told.
+      operationId: teacherCourseSetLesson
+      tags: [courses]
+      security: [{ bearer: [] }]
+      parameters:
+        - $ref: "#/components/parameters/CourseID"
+        - { name: groupId, in: path, required: true, schema: { type: integer } }
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/FoundationLessonInput" } } }
+      responses:
+        "200":
+          description: The effects, with the flow after it
+          content: { application/json: { schema: { $ref: "#/components/schemas/FoundationLessonChange" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403":
+          description: "`forbidden`: not a teacher of the group"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "404":
+          description: No such group or lesson; `no_course`
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "409":
+          description: "`not_course_group`"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "422":
+          description: "`reason_required` (`fields.reason`); `invalid_answer`: no lesson, a reason too long"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+
+  /v1/teacher/groups/{groupId}/courses/{course}/extra-stops/{stopId}:
+    get:
+      summary: One of the group's extra stops, for its teachers
+      description: |
+        The extra stop with every exercise (with its answer and notes), their sets, figures and
+        passages, and how often the group's students missed each review exercise (`missed`). A
+        removed one too.
+      operationId: teacherCourseExtraStop
+      tags: [courses]
+      security: [{ bearer: [] }]
+      parameters:
+        - $ref: "#/components/parameters/CourseID"
+        - { name: groupId, in: path, required: true, schema: { type: integer } }
+        - { name: stopId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200":
+          description: The extra stop
+          content: { application/json: { schema: { $ref: "#/components/schemas/FoundationExtraStop" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403":
+          description: "`forbidden`: not a teacher of the group"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "404":
+          description: No such group or place; `no_course`
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "409":
+          description: "`not_course_group`"
           content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
 
   /v1/me/practice/topics:
@@ -9411,6 +10715,141 @@ paths:
               schema: { $ref: "#/components/schemas/SatRematch" }
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
+  /v1/admin/courses:
+    get:
+      summary: The live courses (the delays' filter)
+      operationId: adminCourses
+      tags: [admin]
+      security: [{ adminCookie: [] }]
+      responses:
+        "200":
+          description: The courses
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [courses]
+                properties:
+                  courses: { type: array, items: { $ref: "#/components/schemas/AdminCourse" } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+
+  /v1/admin/courses/groups:
+    get:
+      summary: Groups' flows and delays
+      description: |
+        Spec 42.6: every group (not removed, with a schedule still running) of a live course in
+        the admin's branches, by branch and name: its course and teachers, the place it is at,
+        lessons and places done, its extra stops (the delay, in lessons), the course start, the
+        planned end (the course's lessons laid one a lesson day, spec 29.7, from the start), the
+        expected end (the places not done laid from today) and how many days late that is. The
+        `courses` right: managers, the CEO and the IT moderator see all; admins their branches.
+      operationId: adminCourseGroups
+      tags: [admin]
+      security: [{ adminCookie: [] }]
+      parameters:
+        - { name: course, in: query, schema: { type: string, examples: [math-foundation-v2] }, description: Only this course }
+        - $ref: "#/components/parameters/OfficeFilter"
+      responses:
+        "200":
+          description: The groups
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [date, groups]
+                properties:
+                  date: { type: string, format: date, description: Today (school time) }
+                  groups: { type: array, items: { $ref: "#/components/schemas/AdminCourseGroup" } }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+
+  /v1/admin/courses/groups/{id}:
+    get:
+      summary: A group's flow and extra stops
+      description: The group's row, its flow with every action (who, when, undone) and its extra stops (removed ones too). Another branch's group is not found.
+      operationId: adminCourseGroup
+      tags: [admin]
+      security: [{ adminCookie: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer } }
+      responses:
+        "200":
+          description: The group
+          content: { application/json: { schema: { $ref: "#/components/schemas/AdminCourseGroupDetail" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+
+  /v1/admin/courses/reviews:
+    get:
+      summary: Large lesson changes to review
+      description: |
+        The changes of 3 lessons or more (forward or back) after a group's setup, in the admin's branches, newest
+        first: waiting for review (neither reviewed nor undone: an undone jump, by its teacher or a manager, leaves
+        the review), or (`all=true`) every one, undone ones with `undone_at`. Each with the group, branch, teacher, from, to, the
+        jump, the reason, the ends before and after, the review and an undo. The `course_reviews` right (managers,
+        methodists, the CEO and the IT moderator); branch admins see the delays but not this (403).
+      operationId: adminCourseReviews
+      tags: [admin]
+      security: [{ adminCookie: [] }]
+      parameters:
+        - { name: all, in: query, schema: { type: boolean }, description: The reviewed ones too }
+      responses:
+        "200":
+          description: The jumps
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [jumps]
+                properties:
+                  jumps: { type: array, items: { $ref: "#/components/schemas/FoundationJump" } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+
+  /v1/admin/courses/reviews/{id}/review:
+    post:
+      summary: Mark a large lesson change reviewed
+      description: The `course_reviews` right.
+      operationId: adminCourseReviewJump
+      tags: [admin]
+      security: [{ adminCookie: [] }]
+      parameters:
+        - $ref: "#/components/parameters/AdminCSRF"
+        - { name: id, in: path, required: true, schema: { type: integer, format: int64 } }
+      responses:
+        "204": { description: Reviewed }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409":
+          description: "`flow_changed`: reviewed already, or undone"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+
+  /v1/admin/courses/reviews/{id}/undo:
+    post:
+      summary: Undo a large lesson change
+      description: |
+        A manager's undo: the group back exactly where it was before the change. Only while the change is the group's
+        last action (`409 flow_changed` once it has moved on). The undo is logged as the admin's (`by_admin`); undone,
+        the change leaves the review. The `course_reviews` right.
+      operationId: adminCourseUndoJump
+      tags: [admin]
+      security: [{ adminCookie: [] }]
+      parameters:
+        - $ref: "#/components/parameters/AdminCSRF"
+        - { name: id, in: path, required: true, schema: { type: integer, format: int64 } }
+      responses:
+        "204": { description: Undone }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409":
+          description: "`flow_changed`"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+
   /v1/admin/school:
     get:
       summary: The school's statistics (the school right)
@@ -9764,7 +11203,7 @@ components:
 
     AdminRight:
       type: string
-      enum: [school, results, results_settings, activity, attendance, hollihop, merge_accounts, rating, exams, support, support_lessons, support_topics, parents, practice, reports, arena, access]
+      enum: [school, results, results_settings, activity, attendance, hollihop, merge_accounts, rating, exams, support, support_lessons, support_topics, parents, practice, reports, arena, courses, course_reviews, access]
       description: What the panel lets someone see or do; every admin route needs one (else 403 `forbidden`).
 
     PracticeTestSummary:
@@ -11244,21 +12683,22 @@ components:
 
     FoundationMap:
       type: object
-      description: The Foundation course as a route (spec 41).
+      description: A course as a route (spec 41, 42). The Foundation… schemas are every course's.
       required: [course, version, free_lessons, group_lesson, done_lessons, yours, group_name, countries, units, tests, macros]
       properties:
         course: { $ref: "#/components/schemas/FoundationCourse" }
         version: { type: integer, description: The imported version that is live }
         free_lessons: { type: [integer, "null"], description: "A free account's open lessons (3); null for everyone else" }
-        group_lesson: { type: [integer, "null"], description: "The furthest lesson the student's Foundation group has reached in class; null without one, and for teachers" }
+        group_lesson: { type: [integer, "null"], description: "The furthest lesson the student's group of the course has started (the lesson flow); null without one, before any, and for teachers" }
         done_lessons: { type: [integer, "null"], description: Lessons the student has done; null for teachers }
         yours:
           type: boolean
           description: |
-            The course is the student's own, as the old `math-foundation` roadmap was (spec 41.5): they are in a
-            Foundation group, or chose Foundation Math in onboarding. False for teachers. The roadmaps list no longer
-            has `math-foundation` while this course is live, so apps show the course's card by this.
-        group_name: { type: [string, "null"], description: "The student's Foundation group's name; null without one, and for teachers" }
+            The course is the student's own, as the old roadmap of its subject and level was (spec 41.5): they are
+            in a group of the course, or chose its subject and level in onboarding (`math-foundation` for the
+            Foundation course). False for teachers. The roadmaps list no longer has that roadmap while this course
+            is live, so apps show the course's card by this.
+        group_name: { type: [string, "null"], description: "The student's group of the course's name; null without one, and for teachers" }
         countries: { type: array, items: { $ref: "#/components/schemas/FoundationCountry" } }
         units: { type: array, items: { $ref: "#/components/schemas/FoundationUnit" } }
         tests: { type: array, items: { $ref: "#/components/schemas/FoundationTest" } }
@@ -11267,9 +12707,9 @@ components:
       type: object
       required: [id, subject, level, title, weeks, lessons_per_week, lessons, units, books]
       properties:
-        id: { type: string, examples: [math-foundation-v2] }
-        subject: { type: string, examples: [math] }
-        level: { type: string, examples: [foundation] }
+        id: { type: string, description: "`<subject>-<level>-v2`", examples: [math-foundation-v2] }
+        subject: { type: string, enum: [math, english] }
+        level: { type: string, enum: [foundation, pre-sat, advanced] }
         title: { type: string }
         weeks: { type: integer }
         lessons_per_week: { type: integer }
@@ -11325,17 +12765,61 @@ components:
                 (`/v1/universities/{id}/logo?v=…`, spec 24) by id, name or short name; null if neither has one
     FoundationLessonEntry:
       type: object
-      required: [id, number, title, minutes, state, lock, progress]
+      required: [id, number, title, minutes, state, lock, progress, group_state, extra_stops, taught_outside]
       properties:
         id: { type: string }
         number: { type: integer }
         title: { type: string }
         minutes: { type: integer }
         state: { type: string, enum: [open, locked, done] }
-        lock: { type: [string, "null"], enum: [enrolled_only, previous_lesson, null] }
+        lock: { $ref: "#/components/schemas/FoundationLock" }
         progress:
           description: The student's; null for teachers
           oneOf: [{ $ref: "#/components/schemas/FoundationLessonProgress" }, { type: "null" }]
+        group_state:
+          description: The lesson's state in the student's group's flow; null without a group of the course
+          oneOf: [{ $ref: "#/components/schemas/FoundationFlowState" }, { type: "null" }]
+        extra_stops:
+          type: array
+          description: The student's group's extra stops after this lesson, in order (none without a group)
+          items: { $ref: "#/components/schemas/FoundationExtraStopEntry" }
+        taught_outside:
+          type: boolean
+          description: "The student's group was taught it outside the app (its lesson was set past it): they may read and practise it, owe nothing there, and it counts as done for them (`done_lessons`, the course finished)" 
+    FoundationLock:
+      type: [string, "null"]
+      description: |
+        Why it is locked: `enrolled_only` (past a free account's lessons), `not_started` (the student's group
+        has not started it nor done the place before it), `previous_lesson` (without a group: the lesson
+        before is not done)
+      enum: [enrolled_only, not_started, previous_lesson, null]
+    FoundationFlowState:
+      type: string
+      description: A place's state in a group's flow
+      enum: [not_yet, learning, done]
+    FoundationExtraStopEntry:
+      type: object
+      description: An extra stop of the student's group on the map
+      required: [id, number, title, state, lock, group_state, progress]
+      properties:
+        id: { type: string, format: uuid }
+        number: { type: integer, description: "After its lesson: 1, 2…" }
+        title: { type: string, examples: ["Extra stop 1 after lesson 5"] }
+        state: { type: string, enum: [open, locked, done] }
+        lock: { $ref: "#/components/schemas/FoundationLock" }
+        group_state: { $ref: "#/components/schemas/FoundationFlowState" }
+        progress:
+          oneOf: [{ $ref: "#/components/schemas/FoundationExtraStopProgress" }, { type: "null" }]
+    FoundationExtraStopProgress:
+      type: object
+      required: [practice, level_check, done]
+      properties:
+        practice:
+          type: object
+          description: By kind (`stop_review`, `stop_fresh`, `stop_level_check`)
+          additionalProperties: { $ref: "#/components/schemas/FoundationPracticeStatus" }
+        level_check: { $ref: "#/components/schemas/FoundationLevelCheckProgress" }
+        done: { type: boolean, description: "Its level check passed (without one: everything finished)" }
     FoundationCheck:
       type: object
       required: [questions, pass_percent, time_limit_minutes, progress]
@@ -11388,6 +12872,10 @@ components:
           type: object
           description: SVG text by the path that `figure` blocks and items name; show it as an image (a data URL), never as markup
           additionalProperties: { type: string }
+        passages:
+          type: object
+          description: The reading passages its exercises name (`passage`), by id
+          additionalProperties: { $ref: "#/components/schemas/FoundationPassage" }
         macros: { $ref: "#/components/schemas/FoundationMacros" }
         teacher: { $ref: "#/components/schemas/FoundationTeacherNotes" }
         reveal:
@@ -11577,11 +13065,31 @@ components:
         excluded: { type: string }
         form: { $ref: "#/components/schemas/FoundationForm" }
         input: { $ref: "#/components/schemas/FoundationInput" }
+        choices:
+          type: array
+          description: A multiple choice exercise's options (`input` kind `mcq`); the answer is one letter
+          items:
+            type: object
+            required: [letter, text]
+            properties:
+              letter: { type: string, examples: [A] }
+              text: { type: string, description: "Maths in \\( \\)" }
+              figure: { type: string }
+        passage: { type: string, description: The reading passage the exercise is about (`passages`) }
         answer: { type: string }
         answer_figure: { type: string }
         answer_corrected: { type: string, description: The right answer where the book's is wrong }
         verified: { type: string }
         note: { type: string, description: Teachers only }
+    FoundationPassage:
+      type: object
+      description: A reading passage of English and SAT-style courses
+      required: [id, text]
+      properties:
+        id: { type: string }
+        title: { type: string }
+        text: { type: string }
+        text_ru: { type: string }
     FoundationSet:
       type: object
       required: [id, instruction, instruction_ru]
@@ -11656,8 +13164,12 @@ components:
         What an answer field takes (the curriculum's marking contract): one number, one
         expression, the solutions of an equation (separated by `;`), a set of numbers, pairs, a
         list of values, a line's equation, named points, a sign, yes or no; `self` takes nothing
-        (the student compares with the answer and says whether they got it).
-      enum: [number, expression, solutions, interval, pairs, values, line, points, sign, yesno, self]
+        (the student compares with the answer and says whether they got it); `mcq` one letter of
+        the exercise's `choices`; `grid_in` one number (an integer, a decimal with a point or a
+        comma, or a fraction like 7/2), compared exactly with the accepted answers. `mcq` and
+        `grid_in` are marked by the API itself (never the marker); a letter that is no choice, or
+        a grid-in that is no number, is `unreadable` and uses no try.
+      enum: [number, expression, solutions, interval, pairs, values, line, points, sign, yesno, self, mcq, grid_in]
     FoundationForm:
       type: string
       description: What the answer must look like (`form` answers say what is asked when it doesn't)
@@ -11678,7 +13190,8 @@ components:
               vars: { type: array, items: { type: string }, description: The letters the keyboard offers }
     FoundationKind:
       type: string
-      enum: [warm_up, classwork, homework_core, homework_extra, level_check, extra_practice, checkpoint, month_test]
+      description: "A practice: a lesson's, a unit's checkpoint, a month test, an extra stop's (`stop_review` and `stop_fresh` at one's own pace, `stop_level_check` a test)"
+      enum: [warm_up, classwork, homework_core, homework_extra, level_check, extra_practice, checkpoint, month_test, stop_review, stop_fresh, stop_level_check]
     FoundationParts:
       type: object
       required: [parts]
@@ -11746,11 +13259,12 @@ components:
         one from the start, and with every exercise of a submitted test; its figure is then in
         `figures`.
       required: [id, kind, place, version, own_pace, tries_per_item, pass_percent, started_at, time_limit_minutes,
-                 deadline_at, finished_at, late, due_at, result, items, sets, figures, xp_awarded]
+                 deadline_at, finished_at, late, due_at, result, items, sets, figures, passages, course, xp_awarded]
       properties:
         id: { type: string, format: uuid }
+        course: { type: string, examples: [math-foundation-v2] }
         kind: { $ref: "#/components/schemas/FoundationKind" }
-        place: { type: string, description: The lesson, unit or test id }
+        place: { type: string, description: The lesson, unit, test or extra stop id }
         version: { type: integer, description: The course version its exercises come from }
         own_pace: { type: boolean, description: "Checked item by item (false: a test, submitted whole)" }
         tries_per_item: { type: integer, examples: [2] }
@@ -11784,6 +13298,10 @@ components:
           type: object
           description: SVG text by path (show as an image)
           additionalProperties: { type: string }
+        passages:
+          type: object
+          description: The reading passages its exercises name, by id
+          additionalProperties: { $ref: "#/components/schemas/FoundationPassage" }
         xp_awarded:
           type: integer
           minimum: 0
@@ -11825,14 +13343,7 @@ components:
         (`best` ≥ the pass mark) and every core homework exercise is final.
       required: [level_check, homework_core, practice, homework_due_at]
       properties:
-        level_check:
-          type: object
-          required: [best, passed, tries, pass_percent]
-          properties:
-            best: { type: [integer, "null"] }
-            passed: { type: boolean }
-            tries: { type: integer }
-            pass_percent: { type: integer, examples: [80] }
+        level_check: { $ref: "#/components/schemas/FoundationLevelCheckProgress" }
         homework_core:
           type: object
           required: [final, total]
@@ -11842,6 +13353,15 @@ components:
           description: By kind (warm_up, classwork, homework_core, homework_extra, level_check, extra_practice)
           additionalProperties: { $ref: "#/components/schemas/FoundationPracticeStatus" }
         homework_due_at: { type: [string, "null"], format: date-time }
+    FoundationLevelCheckProgress:
+      type: object
+      description: "How a lesson's (or an extra stop's) level checks went. A lesson's is passed by its own, or by the new level check of one of its extra stops"
+      required: [best, passed, tries, pass_percent]
+      properties:
+        best: { type: [integer, "null"] }
+        passed: { type: boolean }
+        tries: { type: integer }
+        pass_percent: { type: integer, examples: [80] }
     FoundationCheckProgress:
       type: object
       required: [open, best, passed, tries, attempt_id, due_at]
@@ -11861,16 +13381,25 @@ components:
     FoundationPosition:
       type: object
       description: |
-        A group's place in the course: `anchor.lesson` plus the lessons held from `anchor.since`
-        to yesterday (`held`: lesson days with attendance taken in the app or in HolliHop; for a
-        group that never takes attendance, its scheduled lesson days), at most the last lesson.
-      required: [lesson, lesson_id, title, anchor, held, counted, lesson_today]
+        Where a group is (spec 42.3): the lesson of the place learning, else of the next place to
+        start (the last lesson once everything is done); `place` is the place learning, null when
+        none is.
+      required: [lesson, lesson_id, title, place, place_title, lesson_today, anchor, held, counted]
       properties:
         lesson: { type: integer, examples: [7] }
         lesson_id: { type: string }
         title: { type: string }
+        place: { type: [string, "null"] }
+        place_title: { type: [string, "null"], examples: ["Extra stop 1 after lesson 6"] }
+        lesson_today: { type: boolean, description: The group has a lesson day today (spec 29.7) }
         anchor:
           type: object
+          deprecated: true
+          description: |
+            The old count's (41.10), kept for the apps released before the flow and filled from it: `lesson` is
+            the position's lesson, `since` the day its place started (else the course start, else today),
+            `set_by` `teacher` with `teacher_id` when a teacher started it (else `schedule`), `updated_at` the
+            flow's last change
           required: [lesson, since, set_by, teacher_id, updated_at]
           properties:
             lesson: { type: integer }
@@ -11878,9 +13407,316 @@ components:
             set_by: { type: string, enum: [schedule, teacher] }
             teacher_id: { type: [integer, "null"] }
             updated_at: { type: string, format: date-time }
-        held: { type: integer }
-        counted: { type: string, enum: [attendance, schedule] }
-        lesson_today: { type: boolean }
+        held: { type: integer, deprecated: true, description: "Always 0 (the old count's)" }
+        counted: { type: string, deprecated: true, enum: [attendance, schedule], description: "Always `schedule` (the old count's)" }
+    FoundationTeacherRef:
+      type: object
+      required: [id, name]
+      properties:
+        id: { type: integer }
+        name: { type: string, examples: ["Ali Valiyev"] }
+    FoundationFlowMark:
+      type: object
+      required: [at, teacher, by_migration, outside]
+      properties:
+        at: { type: string, format: date-time }
+        teacher:
+          oneOf: [{ $ref: "#/components/schemas/FoundationTeacherRef" }, { type: "null" }]
+        by_migration: { type: boolean, description: The seed from the old count (41.10) }
+        outside: { type: boolean, description: "Done because the group's lesson was set past it (taught outside the app)" }
+    FoundationPlace:
+      type: object
+      required: [id, kind, lesson_id, lesson, extra_stop, title, state, skipped, started, done]
+      properties:
+        id: { type: string, description: The lesson's id, or the extra stop's }
+        kind: { type: string, enum: [lesson, extra_stop] }
+        lesson_id: { type: string }
+        lesson: { type: integer, description: The lesson's number }
+        extra_stop: { type: [integer, "null"], description: "An extra stop's number after its lesson (1, 2…)" }
+        title: { type: string, examples: ["Lesson 5: Ratios", "Extra stop 1 after lesson 5"] }
+        state: { $ref: "#/components/schemas/FoundationFlowState" }
+        skipped:
+          type: boolean
+          description: |
+            Not yet, behind the furthest place the group has reached: a lesson a new version put among lessons the
+            group had passed. Open to the students; the group goes on after its furthest place.
+        started: { oneOf: [{ $ref: "#/components/schemas/FoundationFlowMark" }, { type: "null" }] }
+        done: { oneOf: [{ $ref: "#/components/schemas/FoundationFlowMark" }, { type: "null" }] }
+    FoundationFlowAction:
+      type: object
+      required: [id, action, place, place_title, teacher, by_migration, at, undoes, undone_at, by_admin, setup, from, from_title,
+                 jump, reason, needs_review, reviewed_at, reviewed_by]
+      properties:
+        id: { type: integer, format: int64 }
+        action: { type: string, enum: [start, done, extra_stop, undo, set] }
+        by_admin: { type: [string, "null"], description: "An admin's action (a manager's undo of a large jump)" }
+        setup: { type: boolean, description: "A set: the group's setup" }
+        from: { type: [string, "null"], description: "A set: the place the group was at" }
+        from_title: { type: [string, "null"] }
+        jump: { type: [integer, "null"], description: "A set: lessons moved, back negative" }
+        reason: { type: [string, "null"] }
+        needs_review: { type: boolean }
+        reviewed_at: { type: [string, "null"], format: date-time }
+        reviewed_by: { type: [string, "null"] }
+        place: { type: string }
+        place_title: { type: string }
+        teacher: { oneOf: [{ $ref: "#/components/schemas/FoundationTeacherRef" }, { type: "null" }] }
+        by_migration: { type: boolean }
+        at: { type: string, format: date-time }
+        undoes: { type: [integer, "null"], format: int64, description: "An undo: the action it undid" }
+        undone_at: { type: [string, "null"], format: date-time }
+    FoundationLessonInput:
+      type: object
+      required: [lesson]
+      properties:
+        lesson: { type: string, description: A lesson id, examples: [l-6] }
+        reason: { type: string, maxLength: 500, description: "Why: needed for a change of 3 lessons or more after the setup" }
+    FoundationSnapshot:
+      type: object
+      description: A flow's course start and ends at a moment (spec 42.6)
+      required: [started_on, planned_end, expected_end, late_days, beyond_schedule]
+      properties:
+        started_on: { type: [string, "null"], format: date }
+        planned_end: { type: [string, "null"], format: date }
+        expected_end: { type: [string, "null"], format: date }
+        late_days: { type: [integer, "null"] }
+        beyond_schedule: { type: boolean }
+    FoundationLessonChange:
+      type: object
+      description: What setting the group's lesson does (spec 42.3)
+      required: [lesson, number, title, from, from_title, from_lesson, jump, setup, needs_reason, needs_review, outside, reopened,
+                 extra_stops, before, after, late_change, students]
+      properties:
+        lesson: { type: string }
+        number: { type: integer }
+        title: { type: string }
+        from: { type: [string, "null"], description: The place the group is at }
+        from_title: { type: [string, "null"] }
+        from_lesson: { type: integer }
+        jump: { type: integer, description: "Lessons moved; back is negative" }
+        setup: { type: boolean, description: "The first setup: any size, no reason, no review" }
+        needs_reason: { type: boolean }
+        needs_review: { type: boolean }
+        outside: { type: array, items: { type: string }, description: Places that become done, taught outside the app }
+        reopened: { type: array, items: { type: string }, description: "Places done or learning that go back (the lesson set to learning, the rest to not yet)" }
+        extra_stops: { type: array, items: { type: string }, description: The reopened extra stops (their content kept) }
+        before: { $ref: "#/components/schemas/FoundationSnapshot" }
+        after: { $ref: "#/components/schemas/FoundationSnapshot" }
+        late_change: { type: [integer, "null"], description: "After's late days less before's" }
+        students: { type: integer, description: The group's students told }
+        flow: { $ref: "#/components/schemas/FoundationFlow" }
+    FoundationJump:
+      type: object
+      description: A set of a group's lesson, the delays' record of it (never rewritten)
+      required: [id, group, office, course, teacher, at, setup, from, from_title, to, to_title, jump, reason, before, after,
+                 needs_review, reviewed_at, reviewed_by, undone_at]
+      properties:
+        id: { type: integer, format: int64 }
+        group: { $ref: "#/components/schemas/FoundationGroupHead" }
+        office:
+          type: ["object", "null"]
+          required: [id, name]
+          properties: { id: { type: integer }, name: { type: string } }
+        course: { type: string }
+        teacher: { type: [string, "null"] }
+        at: { type: string, format: date-time }
+        setup: { type: boolean }
+        from: { type: [string, "null"] }
+        from_title: { type: [string, "null"] }
+        to: { type: string }
+        to_title: { type: string }
+        jump: { type: integer }
+        reason: { type: [string, "null"] }
+        before: { $ref: "#/components/schemas/FoundationSnapshot", description: "Planned and expected end and late days before (no start)" }
+        after: { $ref: "#/components/schemas/FoundationSnapshot" }
+        needs_review: { type: boolean, description: "Awaits a manager's review: a large jump, not undone" }
+        reviewed_at: { type: [string, "null"], format: date-time }
+        reviewed_by: { type: [string, "null"] }
+        undone_at: { type: [string, "null"], format: date-time }
+    FoundationFlowPlace:
+      type: object
+      required: [place]
+      properties: { place: { type: string, description: The place as the teacher saw it, examples: [l-5] } }
+    FoundationFlow:
+      type: object
+      description: A group's lesson flow in a course (spec 42.3)
+      required: [group, course, places, current, at, setup, next, started_on, seeded_lesson, log]
+      properties:
+        group: { $ref: "#/components/schemas/FoundationGroupHead" }
+        course: { type: string }
+        places: { type: array, items: { $ref: "#/components/schemas/FoundationPlace" } }
+        current: { type: [string, "null"], description: The place learning }
+        at:
+          type: ["object", "null"]
+          description: "Where the group is now: the place learning, else the next to start (`not_yet`), the last once everything is done; null for a course without places. Read this, not `setup.suggested`, for \"now\""
+          required: [id, kind, lesson_id, lesson, title, state]
+          properties:
+            id: { type: string }
+            kind: { type: string, enum: [lesson, extra_stop] }
+            lesson_id: { type: string }
+            lesson: { type: integer, description: Its lesson's number }
+            title: { type: string }
+            state: { $ref: "#/components/schemas/FoundationFlowState" }
+        setup:
+          type: object
+          description: '"Where is your group?": whether the group was set up (a set, or a teacher''s own start or done), and the setup''s guess to offer (the seed''s lesson, else lesson 1); where the group is now is `at`'
+          required: [done, suggested, lesson, title]
+          properties:
+            done: { type: boolean }
+            suggested: { type: string }
+            lesson: { type: integer }
+            title: { type: string }
+        next:
+          type: object
+          description: What each action applies to now; null where it can't
+          required: [start, done, extra_stop_after, undo]
+          properties:
+            start: { type: [string, "null"] }
+            done: { type: [string, "null"] }
+            extra_stop_after: { type: [string, "null"] }
+            undo: { oneOf: [{ $ref: "#/components/schemas/FoundationFlowAction" }, { type: "null" }] }
+        started_on: { type: [string, "null"], format: date, description: "The course start: the first place started, or the seed's estimate" }
+        seeded_lesson: { type: [integer, "null"], description: The old count's lesson the flow was seeded at }
+        log: { type: array, description: Newest first, items: { $ref: "#/components/schemas/FoundationFlowAction" } }
+    FoundationExtraStop:
+      type: object
+      description: |
+        An extra stop (spec 42.5) and its exercises, chosen when it was added. The teacher's own view adds
+        `missed`, `items` (with answers), `sets`, `figures` and `passages`.
+      required: [id, lesson_id, lesson, lesson_title, number, group, teacher, created_at, removed_at, state, version, review,
+                 fresh, level_check, pass_percent, short, notes, counts_for_lesson, level_check_size, level_check_needed]
+      properties:
+        id: { type: string, format: uuid }
+        lesson_id: { type: string }
+        lesson: { type: integer }
+        lesson_title: { type: string }
+        number: { type: [integer, "null"], description: Its number after the lesson; null once removed }
+        group: { $ref: "#/components/schemas/FoundationGroupHead" }
+        teacher: { oneOf: [{ $ref: "#/components/schemas/FoundationTeacherRef" }, { type: "null" }] }
+        created_at: { type: string, format: date-time }
+        removed_at: { type: [string, "null"], format: date-time, description: Its adding was undone }
+        state: { $ref: "#/components/schemas/FoundationFlowState" }
+        version: { type: integer, description: The course version its exercises come from }
+        review: { type: array, items: { type: string }, description: "The lesson's own-pace exercises (warm-up, class work, homework; never a test's) the group got wrong most often, most first (at most 8)" }
+        fresh: { type: array, items: { type: string }, description: Unused exercises of the lesson's sets (at most 12) }
+        level_check: { type: array, items: { type: string }, description: An unseen exercise of the same set and difficulty for each of the lesson's level check }
+        pass_percent: { type: integer }
+        short: { type: array, items: { type: string, enum: [review, fresh, level_check] }, description: The parts that came out shorter than asked }
+        notes: { type: array, items: { type: string }, description: What short means, in words }
+        counts_for_lesson: { type: boolean, description: "Its level check counts for the lesson's level check (passed with the lesson's pass mark, every exercise new to the student): it has at least `level_check_needed` exercises. Otherwise it is practice only" }
+        level_check_size: { type: integer, description: Its level check's exercises }
+        level_check_needed: { type: integer, description: "Two thirds of the lesson's level check exercises, rounded up (10 → 7)" }
+        missed:
+          type: object
+          description: The teacher's view. By review exercise
+          additionalProperties:
+            type: object
+            required: [students, wrong]
+            properties: { students: { type: integer }, wrong: { type: integer } }
+        items: { type: object, additionalProperties: { $ref: "#/components/schemas/FoundationItem" } }
+        sets: { type: object, additionalProperties: { $ref: "#/components/schemas/FoundationSet" } }
+        figures: { type: object, additionalProperties: { type: string } }
+        passages: { type: object, additionalProperties: { $ref: "#/components/schemas/FoundationPassage" } }
+    FoundationStudentExtraStop:
+      type: object
+      required: [id, lesson_id, lesson, lesson_title, number, group, state, lock, group_state, review, fresh, level_check,
+                 pass_percent, counts_for_lesson, level_check_size, level_check_needed, progress, attempts]
+      properties:
+        id: { type: string, format: uuid }
+        lesson_id: { type: string }
+        lesson: { type: integer }
+        lesson_title: { type: string }
+        number: { type: [integer, "null"] }
+        group: { $ref: "#/components/schemas/FoundationGroupHead" }
+        state: { type: string, enum: [open, locked, done] }
+        lock: { $ref: "#/components/schemas/FoundationLock" }
+        group_state: { $ref: "#/components/schemas/FoundationFlowState" }
+        review: { type: integer, description: Exercises of its review }
+        fresh: { type: integer }
+        level_check: { type: integer }
+        pass_percent: { type: integer }
+        counts_for_lesson: { type: boolean, description: "Its level check counts for the lesson's level check (passed with the lesson's pass mark, every exercise new to the student): it has at least `level_check_needed` exercises. Otherwise it is practice only" }
+        level_check_size: { type: integer, description: Its level check's exercises }
+        level_check_needed: { type: integer, description: "Two thirds of the lesson's level check exercises, rounded up (10 → 7)" }
+        progress: { oneOf: [{ $ref: "#/components/schemas/FoundationExtraStopProgress" }, { type: "null" }] }
+        attempts: { type: array, items: { $ref: "#/components/schemas/FoundationAttemptBrief" } }
+    CourseSummary:
+      type: object
+      required: [id, subject, level, title, version, lessons, units, web_path, yours, group_name, group_lesson, done_lessons, free_lessons]
+      properties:
+        id: { type: string, examples: [math-pre-sat-v2] }
+        subject: { type: string, enum: [math, english] }
+        level: { type: string, enum: [foundation, pre-sat, advanced] }
+        title: { type: string, examples: ["Pre-SAT Math"] }
+        version: { type: integer }
+        lessons: { type: integer }
+        units: { type: integer }
+        web_path: { type: string, description: "Where the web shows it: `/foundation`, else `/courses/{id}`", examples: [/courses/math-pre-sat-v2] }
+        yours: { type: boolean }
+        group_name: { type: [string, "null"] }
+        group_lesson: { type: [integer, "null"] }
+        done_lessons: { type: [integer, "null"], description: Null for teachers }
+        free_lessons: { type: [integer, "null"], description: "A free account's open lessons (3)" }
+    AdminCourse:
+      type: object
+      required: [id, subject, level, title, version, lessons]
+      properties:
+        id: { type: string }
+        subject: { type: string }
+        level: { type: string }
+        title: { type: string }
+        version: { type: integer }
+        lessons: { type: integer }
+    AdminCourseGroup:
+      type: object
+      description: A group on the managers' delays page (spec 42.6)
+      required: [group, office, course, teachers, current, lessons, lessons_done, places, places_done, extra_stops,
+                 delay_lessons, started_on, planned_end, expected_end, late_days, seeded, beyond_schedule, lessons_outside, jumps,
+                 open_reviews]
+      properties:
+        group: { $ref: "#/components/schemas/FoundationGroupHead" }
+        office:
+          type: ["object", "null"]
+          required: [id, name]
+          properties: { id: { type: integer }, name: { type: string, examples: [NOVZA] } }
+        course:
+          type: object
+          required: [id, title]
+          properties: { id: { type: string }, title: { type: string } }
+        teachers: { type: array, items: { $ref: "#/components/schemas/FoundationTeacherRef" } }
+        current:
+          type: ["object", "null"]
+          description: The place learning, else the next to start; null once everything is done
+          required: [id, kind, title, state]
+          properties:
+            id: { type: string }
+            kind: { type: string, enum: [lesson, extra_stop] }
+            title: { type: string }
+            state: { $ref: "#/components/schemas/FoundationFlowState" }
+        lessons: { type: integer }
+        lessons_done: { type: integer }
+        places: { type: integer, description: Lessons and extra stops }
+        places_done: { type: integer }
+        extra_stops: { type: integer }
+        lessons_outside: { type: integer, description: "Of the lessons done, those taught outside the app (not counted as taught in the app)" }
+        jumps: { type: integer, description: "Changes of the group's lesson after its setup (not undone)" }
+        open_reviews: { type: integer, description: Large jumps not reviewed yet }
+        delay_lessons: { type: integer, description: "The delay: the extra stops, in lessons" }
+        started_on: { type: [string, "null"], format: date }
+        planned_end: { type: [string, "null"], format: date, description: "The course's lessons laid one a lesson day from the start" }
+        expected_end: { type: [string, "null"], format: date, description: "The places not done laid one a lesson day from today (null without lesson days ahead)" }
+        late_days: { type: [integer, "null"], description: The expected end less the planned one, in days }
+        seeded: { type: boolean, description: Its flow began from the old count (41.10) }
+        beyond_schedule: { type: boolean, description: "An end was laid past the end of the group's schedule, on its last weekdays (the office has not entered the next one yet)" }
+    AdminCourseGroupDetail:
+      allOf:
+        - $ref: "#/components/schemas/AdminCourseGroup"
+        - type: object
+          required: [flow, extra_stop_list, jump_list]
+          properties:
+            flow: { $ref: "#/components/schemas/FoundationFlow" }
+            jump_list: { type: array, description: "Every set of its lesson (the setup too), newest first", items: { $ref: "#/components/schemas/FoundationJump" } }
+            extra_stop_list: { type: array, description: Removed ones too, oldest first, items: { $ref: "#/components/schemas/FoundationExtraStop" } }
     FoundationCheckCell:
       type: object
       required: [best, passed, tries]
@@ -11890,16 +13726,19 @@ components:
         tries: { type: integer }
     FoundationGroup:
       type: object
-      required: [group, version, position, lessons, units, tests, students, due_dates]
+      required: [group, course, version, position, flow, extra_stops, lessons, units, tests, students, due_dates]
       properties:
         group: { $ref: "#/components/schemas/FoundationGroupHead" }
+        course: { type: string }
         version: { type: integer }
         position: { $ref: "#/components/schemas/FoundationPosition" }
+        flow: { $ref: "#/components/schemas/FoundationFlow" }
+        extra_stops: { type: array, description: In the flow's order, items: { $ref: "#/components/schemas/FoundationExtraStop" } }
         lessons:
           type: array
           items:
             type: object
-            required: [id, number, title, unit, level_check_pass_percent, homework_core]
+            required: [id, number, title, unit, level_check_pass_percent, homework_core, group_state]
             properties:
               id: { type: string }
               number: { type: integer }
@@ -11907,6 +13746,7 @@ components:
               unit: { type: string }
               level_check_pass_percent: { type: integer }
               homework_core: { type: integer, description: Core homework exercises }
+              group_state: { $ref: "#/components/schemas/FoundationFlowState" }
         units:
           type: array
           items:
@@ -11932,7 +13772,7 @@ components:
           type: array
           items:
             type: object
-            required: [client_id, first_name, last_name, done_lessons, lessons, checkpoints, tests]
+            required: [client_id, first_name, last_name, done_lessons, lessons, extra_stops, checkpoints, tests]
             properties:
               client_id: { type: integer }
               first_name: { type: string }
@@ -11943,17 +13783,31 @@ components:
                 description: In the order of `lessons`
                 items:
                   type: object
-                  required: [state, lock, level_check_best, level_check_passed, level_check_tries, homework_core]
+                  required: [state, lock, level_check_best, level_check_passed, level_check_tries, homework_core, taught_outside]
                   properties:
                     state: { type: string, enum: [open, locked, done] }
-                    lock: { type: [string, "null"], enum: [previous_lesson, null] }
+                    lock: { $ref: "#/components/schemas/FoundationLock" }
                     level_check_best: { type: [integer, "null"] }
                     level_check_passed: { type: boolean }
                     level_check_tries: { type: integer }
+                    taught_outside: { type: boolean, description: "The group was taught it outside the app: the student owes nothing there, never missing" }
                     homework_core:
                       type: object
                       required: [final, total]
                       properties: { final: { type: integer }, total: { type: integer } }
+              extra_stops:
+                type: object
+                description: By extra stop id
+                additionalProperties:
+                  type: object
+                  required: [state, lock, practice, level_check]
+                  properties:
+                    state: { type: string, enum: [open, locked, done] }
+                    lock: { $ref: "#/components/schemas/FoundationLock" }
+                    practice:
+                      type: object
+                      additionalProperties: { $ref: "#/components/schemas/FoundationPracticeStatus" }
+                    level_check: { $ref: "#/components/schemas/FoundationLevelCheckProgress" }
               checkpoints:
                 type: object
                 description: By unit id
@@ -11986,7 +13840,7 @@ components:
               on_time: { type: boolean }
     FoundationStudentWork:
       type: object
-      required: [student, attempts, answers, items, sets, figures]
+      required: [student, attempts, answers, items, sets, figures, passages]
       properties:
         student:
           type: object
@@ -12037,6 +13891,9 @@ components:
         figures:
           type: object
           additionalProperties: { type: string }
+        passages:
+          type: object
+          additionalProperties: { $ref: "#/components/schemas/FoundationPassage" }
     RoadmapLessonDetail:
       type: object
       required: [lesson, level_check, homework]
@@ -14122,13 +15979,21 @@ components:
                 - invalid_answer
                 - students_only
                 - not_foundation_group
+                - not_course_group
+                - place_not_ready
+                - place_not_learning
+                - extra_stop_not_here
+                - nothing_to_undo
+                - flow_changed
+                - position_retired
+                - reason_required
             message:
               type: string
               description: Human-readable explanation; may change.
             fields:
               type: object
               additionalProperties: { type: string }
-              description: "For a rejected form (`invalid_question`): what is wrong, per field (e.g. `stem`, `choices.B`)."
+              description: "For a rejected form (`invalid_question`): what is wrong, per field (e.g. `stem`, `choices.B`). For `lesson_locked` and `enrolled_only` (the courses, spec 42.3): `lock`, why it is locked: `enrolled_only`, `not_started` (the group's teacher has not started it nor done the place before) or `previous_lesson`."
             request_id:
               type: string
 
@@ -15716,6 +17581,12 @@ components:
         name: { type: string, description: Empty for the students studying in no group now }
         students: { type: integer }
   parameters:
+    CourseID:
+      name: course
+      in: path
+      required: true
+      description: "A course's id: `<subject>-<level>-v2` (`math-foundation-v2`, `english-pre-sat-v2`). 404 `not_found` for any other; `no_course` before its import."
+      schema: { type: string, examples: [math-pre-sat-v2] }
     OfficeFilter:
       name: office_id
       in: query

@@ -226,11 +226,19 @@ func TestPractice(t *testing.T) {
 	registered := e.login("+998935550010", "a-good-password", false)
 	const get, post, put = http.MethodGet, http.MethodPost, http.MethodPut
 
-	// Lesson order. The group is at lesson 1 (its default anchor: today);
-	// a free account and a student without a Foundation group go strictly in
-	// order; a free account stops at 3.
+	// Lesson order. The group's teacher has started nothing: lesson 1 is
+	// open all the same, lesson 2 waits for the group (spec 42.3).
 	r := e.do(get, "/v1/me/foundation", one, "")
-	if s, lock := lessonState(r, 0, 1); r.status != http.StatusOK || s != StateLocked || lock != LockPreviousLesson || r.body["group_lesson"] != 1.0 || r.body["done_lessons"] != 0.0 {
+	if s, _ := lessonState(r, 0, 0); r.status != http.StatusOK || s != StateOpen || r.body["group_lesson"] != nil {
+		t.Fatalf("a group student's map before the first lesson: %d %s", r.status, r.raw)
+	}
+	if r := e.do(post, "/v1/teacher/groups/100/foundation/flow/start", teacher, `{"place":"l-1"}`); r.status != http.StatusOK || r.body["current"] != "l-1" {
+		t.Fatalf("start lesson 1: %d %s", r.status, r.raw)
+	}
+	// The group is learning lesson 1; a free account and a student without
+	// a Foundation group go strictly in order; a free account stops at 3.
+	r = e.do(get, "/v1/me/foundation", one, "")
+	if s, lock := lessonState(r, 0, 1); r.status != http.StatusOK || s != StateLocked || lock != LockNotStarted || r.body["group_lesson"] != 1.0 || r.body["done_lessons"] != 0.0 {
 		t.Fatalf("a group student's map: %d %s", r.status, r.raw)
 	}
 	if s, _ := lessonState(r, 0, 0); s != StateOpen {
@@ -435,8 +443,16 @@ func TestPractice(t *testing.T) {
 	if s, _ := lessonState(r, 0, 0); s != StateDone || r.body["done_lessons"] != 1.0 {
 		t.Errorf("lesson 1 done: %s", r.raw)
 	}
+	if s, lock := lessonState(r, 0, 1); s != StateLocked || lock != LockNotStarted {
+		t.Errorf("a group student's own done opens nothing: %s", r.raw)
+	}
+	// The teacher confirms lesson 1 done: lesson 2 opens early.
+	if r := e.do(post, "/v1/teacher/groups/100/foundation/flow/done", teacher, `{"place":"l-1"}`); r.status != http.StatusOK || r.body["current"] != nil {
+		t.Fatalf("lesson 1 done: %d %s", r.status, r.raw)
+	}
+	r = e.do(get, "/v1/me/foundation", one, "")
 	if s, _ := lessonState(r, 0, 1); s != StateOpen {
-		t.Errorf("lesson 2 opens after lesson 1: %s", r.raw)
+		t.Errorf("lesson 2 opens after the group's lesson 1: %s", r.raw)
 	}
 	prog := r.body["units"].([]any)[0].(map[string]any)["lessons"].([]any)[0].(map[string]any)["progress"].(map[string]any)
 	if lcp := prog["level_check"].(map[string]any); lcp["best"] != 100.0 || lcp["passed"] != true || lcp["tries"] != 3.0 ||
@@ -488,10 +504,10 @@ func TestPractice(t *testing.T) {
 		t.Errorf("XP keys: %v", keys)
 	}
 
-	// The group's place. Teachers of the group see it; others don't.
+	// The group's page. Teachers of the group see it; others don't.
 	r = e.do(get, "/v1/teacher/groups/100/foundation", teacher, "")
 	pos, _ := r.body["position"].(map[string]any)
-	if r.status != http.StatusOK || pos["lesson"] != 1.0 || pos["anchor"].(map[string]any)["set_by"] != SetBySchedule {
+	if r.status != http.StatusOK || pos["lesson"] != 2.0 || pos["place"] != nil || r.body["flow"].(map[string]any)["next"].(map[string]any)["start"] != "l-2" {
 		t.Fatalf("the group: %d %s", r.status, r.raw)
 	}
 	students, _ := r.body["students"].([]any)
@@ -508,48 +524,35 @@ func TestPractice(t *testing.T) {
 	if r := e.do(get, "/v1/teacher/groups/100/foundation", one, ""); r.status != http.StatusForbidden {
 		t.Errorf("a student: %d", r.status)
 	}
-	// Lessons held since the anchor move the group on: by the schedule while
-	// the group takes no attendance, then by attendance.
-	day := func(n int) time.Time { return today.AddDate(0, 0, n) }
-	e.exec(`UPDATE foundation_group_position SET since = $1 WHERE group_id = 100`, day(-3))
-	for _, d := range []int{-3, -2, -1, 0} {
-		e.exec(`INSERT INTO lesson_days (group_id, date, minutes, schedule_item_ids) VALUES (100, $1, 60, '{1}')`, day(d))
+	// The one-tap position is retired.
+	if r := e.do(put, "/v1/teacher/groups/100/foundation/position", teacher, `{"lesson":3}`); r.status != http.StatusGone || !strings.Contains(r.raw, CodePositionRetired) {
+		t.Errorf("the old position: %d %s", r.status, r.raw)
 	}
-	r = e.do(get, "/v1/teacher/groups/100/foundation", teacher, "")
-	if pos := r.body["position"].(map[string]any); pos["lesson"] != 4.0 || pos["counted"] != CountedSchedule || pos["held"] != 3.0 || pos["lesson_today"] != true {
-		t.Errorf("counted by the schedule: %v", pos)
+	if r := e.do(put, "/v1/teacher/groups/100/foundation/position", stranger, `{"lesson":2}`); r.status != http.StatusForbidden {
+		t.Errorf("another teacher's old position: %d", r.status)
 	}
-	e.exec(`INSERT INTO attendance_records (group_id, student_client_id, date, pass) VALUES (100, 1, $1, true)`, day(-2))
-	r = e.do(get, "/v1/teacher/groups/100/foundation", teacher, "")
-	if pos := r.body["position"].(map[string]any); pos["lesson"] != 2.0 || pos["counted"] != CountedAttendance || pos["title"] != "Lesson 2" {
-		t.Errorf("counted by attendance: %v", pos)
+	// Lessons 2 and 3 started and done: student two (nothing done) follows
+	// the class to lesson 4, open early.
+	for _, l := range []string{"l-2", "l-3"} {
+		for _, step := range []string{"start", "done"} {
+			if r := e.do(post, "/v1/teacher/groups/100/foundation/flow/"+step, teacher, `{"place":"`+l+`"}`); r.status != http.StatusOK {
+				t.Fatalf("%s %s: %d %s", step, l, r.status, r.raw)
+			}
+		}
 	}
-	// Today: lesson 2 for the group.
+	// Today: lesson 4 for the group (a lesson day today).
+	e.exec(`INSERT INTO lesson_days (group_id, date, minutes, schedule_item_ids) VALUES (100, $1, 60, '{1}')`, today)
 	r = e.do(get, "/v1/teacher/foundation/today", teacher, "")
 	if groups, _ := r.body["groups"].([]any); r.status != http.StatusOK || len(groups) != 1 ||
-		groups[0].(map[string]any)["position"].(map[string]any)["lesson_id"] != "l-2" {
+		groups[0].(map[string]any)["position"].(map[string]any)["lesson_id"] != "l-4" {
 		t.Errorf("today: %d %s", r.status, r.raw)
 	}
 	if r := e.do(get, "/v1/teacher/foundation/today", stranger, ""); r.status != http.StatusOK || len(r.body["groups"].([]any)) != 0 {
 		t.Errorf("today, with no Foundation group: %s", r.raw)
 	}
-	// "Today: lesson 3": student two (nothing done) follows the class.
-	if r := e.do(put, "/v1/teacher/groups/100/foundation/position", teacher, `{"lesson":3}`); r.status != http.StatusOK ||
-		r.body["lesson"] != 3.0 || r.body["anchor"].(map[string]any)["set_by"] != SetByTeacher {
-		t.Errorf("set the position: %d %s", r.status, r.raw)
-	}
-	if r := e.do(put, "/v1/teacher/groups/100/foundation/position", teacher, `{"lesson":5}`); r.status != http.StatusUnprocessableEntity {
-		t.Errorf("a lesson past the course: %d", r.status)
-	}
-	if r := e.do(put, "/v1/teacher/groups/100/foundation/position", stranger, `{"lesson":2}`); r.status != http.StatusForbidden {
-		t.Errorf("another teacher sets the position: %d", r.status)
-	}
 	r = e.do(get, "/v1/me/foundation", two, "")
-	if s, _ := lessonState(r, 1, 0); s != StateOpen || r.body["group_lesson"] != 3.0 {
-		t.Errorf("following the class to lesson 3: %s", r.raw)
-	}
-	if s, _ := lessonState(r, 1, 1); s != StateLocked {
-		t.Errorf("lesson 4 is open early: %s", r.raw)
+	if s, _ := lessonState(r, 1, 1); s != StateOpen || r.body["group_lesson"] != 3.0 {
+		t.Errorf("following the class to lesson 4: %s", r.raw)
 	}
 
 	// A due date for lesson 2's core homework: the students are told; the

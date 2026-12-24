@@ -36,12 +36,12 @@ func TestFoundation(t *testing.T) {
 	if us, err := svc.Universities(ctx); err != nil || us != nil {
 		t.Fatalf("no course, no universities: %v %v", us, err)
 	}
-	if live, err := svc.Live(ctx); err != nil || live {
+	if live, err := svc.Live(ctx, CourseID); err != nil || live {
 		t.Fatalf("nothing imported, not live: %v %v", live, err)
 	}
 
 	// Nothing imported yet.
-	if _, err := svc.Map(ctx, Who{Kind: people.KindStudent, ID: 1}); !errors.Is(err, ErrNoCourse) {
+	if _, err := svc.Map(ctx, Who{Kind: people.KindStudent, ID: 1}, CourseID); !errors.Is(err, ErrNoCourse) {
 		t.Fatalf("no course yet: %v", err)
 	}
 
@@ -70,7 +70,7 @@ func TestFoundation(t *testing.T) {
 	if done, err := svc.Import(ctx, changed, final); err != nil || done.Version != 2 || !done.Changed {
 		t.Fatalf("a changed package: %+v %v", done, err)
 	}
-	if live, err := svc.Live(ctx); err != nil || !live {
+	if live, err := svc.Live(ctx, CourseID); err != nil || !live {
 		t.Errorf("imported, live: %v %v", live, err)
 	}
 	if vs, _ := svc.Versions(ctx); len(vs) != 2 || vs[0].Version != 2 || vs[0].Lessons != 4 || vs[0].Items != int32(len(changed.Items)) {
@@ -86,7 +86,7 @@ func TestFoundation(t *testing.T) {
 	_, err = people.Apply(ctx, tx, people.Snapshot{
 		Today: today, StudentsComplete: true, Offices: []people.Office{{ID: 3, Name: "NOVZA"}},
 		Groups: []people.Group{{ID: 100, Name: "Foundation Math 1", Discipline: "FOUNDATION MATH", LearningType: "GROUP", OfficeID: 3,
-			Schedule: []people.ScheduleItem{{ID: 1, BeginTime: 14 * time.Hour, EndTime: 15 * time.Hour, Weekdays: 1, TeacherIDs: []int32{10}}}}},
+			Schedule: []people.ScheduleItem{{ID: 1, BeginDate: today.AddDate(0, 0, -30), BeginTime: 14 * time.Hour, EndTime: 15 * time.Hour, Weekdays: 1, TeacherIDs: []int32{10}}}}},
 		Teachers:    []people.Teacher{{ID: 10, FirstName: "Ali", LastName: "Valiyev", PhoneRaw: "+998901000010"}},
 		Students:    []people.Student{{ClientID: 1, FirstName: "S", LastName: "One", PhoneRaw: "+998902000001", StatusID: people.StatusStudying}},
 		Enrollments: []people.Enrollment{{GroupID: 100, StudentClientID: 1, Weekdays: 1}},

@@ -21,7 +21,8 @@ import (
 )
 
 // smallEnv is the course p with one Foundation group (100: teacher 10,
-// student 1) and the fake marker; it returns the student's token.
+// student 1, learning lesson 1) and the fake marker; it returns the
+// student's token.
 func smallEnv(t *testing.T, p *Package) (*env, string) {
 	t.Helper()
 	pool := testdb.New(t)
@@ -45,7 +46,8 @@ func smallEnv(t *testing.T, p *Package) (*env, string) {
 	if _, err = people.Apply(ctx, tx, people.Snapshot{
 		Today: today, StudentsComplete: true, Offices: []people.Office{{ID: 3, Name: "NOVZA"}},
 		Groups: []people.Group{{ID: 100, Name: "Foundation Math 1", Discipline: "FOUNDATION MATH", LearningType: "GROUP", OfficeID: 3,
-			Schedule: []people.ScheduleItem{{ID: 1, BeginTime: 14 * time.Hour, EndTime: 15 * time.Hour, Weekdays: 127, TeacherIDs: []int32{10}}}}},
+			// Begun before the lesson flow: seeded from the old count (lesson 1 learning).
+			Schedule: []people.ScheduleItem{{ID: 1, BeginDate: today.AddDate(0, 0, -30), BeginTime: 14 * time.Hour, EndTime: 15 * time.Hour, Weekdays: 127, TeacherIDs: []int32{10}}}}},
 		Teachers:    []people.Teacher{{ID: 10, FirstName: "Ali", LastName: "Valiyev", PhoneRaw: "+998901000010"}},
 		Students:    []people.Student{{ClientID: 1, FirstName: "S", LastName: "One", PhoneRaw: "+998902000001", StatusID: people.StatusStudying}},
 		Enrollments: []people.Enrollment{{GroupID: 100, StudentClientID: 1, Weekdays: 127}},

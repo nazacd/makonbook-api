@@ -215,18 +215,16 @@ func Handler(d Deps) http.Handler {
 	roadmapSvc := roadmap.NewService(d.Pool, practiceSvc, directory).WithXP(xpSvc.Hook()).WithStarted(tutorSvc.Prepare)
 	authSvc.WithOnboarded(roadmapSvc.Onboarded)
 	roadmap.NewHandler(roadmapSvc, d.Location, authSvc.Profile, authHandler.Require, authHandler.RequireContent).Register(mux)
+	var courses *foundation.Handler // the courses (spec 41, 42), while FOUNDATION_V2 is on
 	if d.FoundationV2 {
 		foundationSvc := foundation.NewService(d.Pool).WithLocation(d.Location).WithMarker(d.FoundationMarker).WithXP(xpSvc.HookAwarded()).
+			WithNotifier(notifier, adminURL).
 			WithLogos(roadmapSvc.LogoURLs, foundation.UniversityLogos(universitiesSvc.List))
-		// The old Foundation roadmap gives way to the course while it is live (spec 41.5).
-		roadmapSvc.WithHidden(func(ctx context.Context) ([]string, error) {
-			live, err := foundationSvc.Live(ctx)
-			if !live || err != nil {
-				return nil, err
-			}
-			return []string{foundation.OldCourseID}, nil
-		})
-		foundation.NewHandler(foundationSvc, authHandler.Require, authHandler.RequireContent).Register(mux)
+		// Each old roadmap gives way to the new course of its subject and
+		// level while that course is live (spec 41.5, 42.1).
+		roadmapSvc.WithHidden(foundationSvc.Hidden)
+		courses = foundation.NewHandler(foundationSvc, authHandler.Require, authHandler.RequireContent)
+		courses.Register(mux)
 	}
 	assignments.NewHandler(assignments.NewService(d.Pool, roadmapSvc, practiceSvc, d.Location), d.Location,
 		authHandler.Require, authHandler.RequireContent).Register(mux)
@@ -238,6 +236,10 @@ func Handler(d Deps) http.Handler {
 	adminHandler := admin.NewHandler(admin.NewService(d.Pool, d.HolliHop), panel, d.TrustProxy, d.SecureCookies)
 	adminHandler.Register(mux)
 	ratingHandler.RegisterAdmin(mux, adminHandler.Need(admin.RightRating), adminHandler.Need(admin.RightExams))
+	if courses != nil {
+		// The flows and delays (spec 42.6); large lesson changes' review apart.
+		courses.RegisterAdmin(mux, adminHandler.Need(admin.RightCourses), adminHandler.Need(admin.RightCourseReviews))
+	}
 	// Mid-term and final exams (spec 35): their results become term grades.
 	examsHandler := exams.NewHandler(exams.NewService(d.Pool, d.Location, d.Log), authHandler.Require)
 	examsHandler.Register(mux)

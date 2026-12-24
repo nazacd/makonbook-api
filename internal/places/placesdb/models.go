@@ -616,10 +616,65 @@ type FoundationDueDate struct {
 	UpdatedAt pgtype.Timestamptz
 }
 
+type FoundationExtraStop struct {
+	ID         pgtype.UUID
+	GroupID    int32
+	Course     string
+	LessonID   string
+	Version    int32
+	Review     []string
+	Fresh      []string
+	LevelCheck []string
+	Pass       float32
+	Short      []string
+	TeacherID  pgtype.Int4
+	CreatedAt  pgtype.Timestamptz
+	RemovedAt  pgtype.Timestamptz
+}
+
 type FoundationFigure struct {
 	Version int32
 	Path    string
 	Body    string
+}
+
+type FoundationFlowAction struct {
+	ID             int64
+	GroupID        int32
+	Course         string
+	Action         string
+	Place          string
+	Undoes         pgtype.Int8
+	TeacherID      pgtype.Int4
+	ByMigration    bool
+	CreatedAt      pgtype.Timestamptz
+	Setup          bool
+	FromPlace      pgtype.Text
+	Jump           pgtype.Int2
+	Reason         pgtype.Text
+	EstStart       pgtype.Date
+	PlannedBefore  pgtype.Date
+	PlannedAfter   pgtype.Date
+	ExpectedBefore pgtype.Date
+	ExpectedAfter  pgtype.Date
+	LateBefore     pgtype.Int2
+	LateAfter      pgtype.Int2
+	NeedsReview    bool
+	ReviewedAt     pgtype.Timestamptz
+	ReviewedBy     pgtype.Text
+	ByAdmin        pgtype.Text
+}
+
+type FoundationFlowCutover struct {
+	Since pgtype.Timestamptz
+}
+
+type FoundationGroupFlow struct {
+	GroupID      int32
+	Course       string
+	SeededLesson pgtype.Int2
+	StartedOn    pgtype.Date
+	CreatedAt    pgtype.Timestamptz
 }
 
 type FoundationGroupPosition struct {
@@ -632,16 +687,18 @@ type FoundationGroupPosition struct {
 }
 
 type FoundationItem struct {
-	Version  int32
-	ItemID   string
-	SetID    string
-	LessonID pgtype.Text
-	Step     pgtype.Int2
-	Student  []byte
-	Reveal   []byte
-	Note     pgtype.Text
-	Sym      []byte
-	Fast     []byte
+	Version   int32
+	ItemID    string
+	SetID     string
+	LessonID  pgtype.Text
+	Step      pgtype.Int2
+	Student   []byte
+	Reveal    []byte
+	Note      pgtype.Text
+	Sym       []byte
+	Fast      []byte
+	ChoiceKey pgtype.Text
+	Accepted  []string
 }
 
 type FoundationLesson struct {
@@ -653,6 +710,12 @@ type FoundationLesson struct {
 	Content  []byte
 	Reveal   []byte
 	Teacher  []byte
+}
+
+type FoundationPassage struct {
+	Version   int32
+	PassageID string
+	Data      []byte
 }
 
 type FoundationSet struct {
@@ -669,6 +732,7 @@ type FoundationVersion struct {
 	Dirty       bool
 	Course      []byte
 	ImportedAt  pgtype.Timestamptz
+	CourseID    string
 }
 
 type GoogleLink struct {

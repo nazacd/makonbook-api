@@ -81,6 +81,57 @@ func TestValidate(t *testing.T) {
 			p.Sets["B1-01-S01"] = json.RawMessage(`{"id":"B1-01-S01"}`)
 		}, final, ""},
 	}
+	// A course of the registry, multiple choice, grid-in and passages (spec 42.2).
+	if problems := preSAT().Validate(final); len(problems) > 0 {
+		t.Fatalf("the Pre-SAT fixture: %v", problems)
+	}
+	mcq := func(change func(*Item)) func(p *Package) {
+		return func(p *Package) {
+			*p = *preSAT()
+			item(p, "B1-01-0201", change)
+		}
+	}
+	grid := func(change func(*Item)) func(p *Package) {
+		return func(p *Package) {
+			*p = *preSAT()
+			item(p, "B1-01-0202", change)
+		}
+	}
+	for name, c := range map[string]struct {
+		change func(p *Package)
+		want   string
+	}{
+		"not a course":     {func(p *Package) { p.Course.Level = "olympiad" }, `level "olympiad" are not a course`},
+		"english":          {func(p *Package) { p.Course.Subject = "english" }, ""},
+		"key not a choice": {mcq(func(it *Item) { it.Key = "D" }), `key "D" is not one of the choices`},
+		"one choice":       {mcq(func(it *Item) { it.Choices = it.Choices[:1] }), "two choices or more"},
+		"letter twice":     {mcq(func(it *Item) { it.Choices[1].Letter = "A" }), `choice "A"`},
+		"choice figure":    {mcq(func(it *Item) { it.Choices[0].Figure = "figures/none.svg" }), "figure figures/none.svg"},
+		"mcq accepted":     {mcq(func(it *Item) { it.Accepted = []string{"1"} }), "accepted on a multiple choice"},
+		"mcq two parts":    {mcq(func(it *Item) { it.Input.Parts = append(it.Input.Parts, InputPart{Kind: "number"}) }), "exactly one input part"},
+		"mcq by a person":  {mcq(func(it *Item) { it.Check = "teacher" }), "marked by the machine"},
+		"no passage":       {mcq(func(it *Item) { it.Passage = "P-09" }), "passage P-09 is not in the package"},
+		"grid not number":  {grid(func(it *Item) { it.Accepted = []string{"x+1"} }), `accepted "x+1" is not a number`},
+		"grid nothing":     {grid(func(it *Item) { it.Accepted = nil }), "needs its accepted answers"},
+		"grid with key":    {grid(func(it *Item) { it.Key = "A" }), "choices or key on a grid-in"},
+		"key without mcq":  {func(p *Package) { item(p, "B1-01-0001", func(it *Item) { it.Key = "A" }) }, "without an mcq or grid_in input"},
+		"bad passage": {func(p *Package) {
+			*p = *preSAT()
+			p.Passages["P-01"] = json.RawMessage(`{"id":"P-01","text":" "}`)
+		}, "passage P-01: not an object"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := fixture()
+			c.change(p)
+			problems := strings.Join(p.Validate(final), "\n")
+			if c.want == "" && problems != "" {
+				t.Errorf("unexpected problems: %s", problems)
+			}
+			if c.want != "" && !strings.Contains(problems, c.want) {
+				t.Errorf("want %q in:\n%s", c.want, problems)
+			}
+		})
+	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
 			p := fixture()
@@ -103,6 +154,7 @@ func item(p *Package, id string, change func(*Item)) {
 		in.Parts = append([]InputPart(nil), in.Parts...)
 		it.Input = &in
 	}
+	it.Choices = append([]Choice(nil), it.Choices...)
 	change(&it)
 	p.Items[id] = it
 }

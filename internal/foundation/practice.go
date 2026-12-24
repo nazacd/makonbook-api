@@ -49,7 +49,7 @@ func TimeLimit(n int) time.Duration {
 // Errors of practice; the handler maps them to codes.
 var (
 	ErrStudentsOnly    = errors.New("only students practise")
-	ErrLessonLocked    = errors.New("this lesson opens when the lesson before is done or your group reaches it")
+	ErrLessonLocked    = errors.New("this lesson opens when your teacher starts it or marks the lesson before done (without a group: when you have done the lesson before)")
 	ErrNotMarkable     = errors.New("this practice cannot be marked yet: the course needs a newer import")
 	ErrNoItems         = errors.New("this practice has no exercises")
 	ErrNoExtraPractice = errors.New("extra practice comes after a level check with wrong answers, and needs exercises of the same sets")
@@ -71,10 +71,12 @@ func (e *AnswerError) Error() string { return "the answer can't be taken" }
 // markItem is an item with everything marking needs.
 type markItem struct {
 	ItemStudent
-	answer ItemAnswer
-	note   string
-	sym    json.RawMessage
-	fast   []*string
+	answer   ItemAnswer
+	note     string
+	sym      json.RawMessage
+	fast     []*string
+	key      string   // a multiple choice item's letter
+	accepted []string // a grid-in item's answers
 }
 
 func (it markItem) self() bool {
@@ -112,7 +114,7 @@ func (s *Service) loadItems(ctx context.Context, q *foundationdb.Queries, versio
 				return nil, fmt.Errorf("item %s: %w", r.ItemID, err)
 			}
 		}
-		it.sym, it.note = r.Sym, r.Note.String
+		it.sym, it.note, it.key, it.accepted = r.Sym, r.Note.String, r.ChoiceKey.String, r.Accepted
 		out[r.ItemID] = it
 	}
 	return out, nil
@@ -149,6 +151,9 @@ func limitKey(who Who) string { return fmt.Sprintf("%s:%d", who.Kind, who.ID) }
 // else by the marker, counting the call against limit (a person's key;
 // empty: not limited).
 func (s *Service) mark(ctx context.Context, limit string, it markItem, parts []string) (marker.Mark, error) {
+	if m, ok := goMark(it, parts); ok {
+		return m, nil
+	}
 	if m, ok := fastMark(it, parts); ok {
 		return m, nil
 	}
@@ -218,6 +223,8 @@ type AttemptView struct {
 	Items            []AttemptItem              `json:"items"`
 	Sets             map[string]json.RawMessage `json:"sets"`
 	Figures          map[string]string          `json:"figures"`
+	Passages         map[string]json.RawMessage `json:"passages"` // the reading passages its exercises name
+	Course           string                     `json:"course"`
 	// XPAwarded is the XP the request that finished the attempt earned (its
 	// own events and the quests they finished); 0 on any other response.
 	XPAwarded int `json:"xp_awarded"`
@@ -302,7 +309,7 @@ func (s *Service) view(ctx context.Context, q *foundationdb.Queries, a attempt) 
 	own := OwnPace(a.Kind)
 	v := &AttemptView{ID: uuidString(a.ID), Kind: a.Kind, Place: a.Place, Version: a.Version, OwnPace: own,
 		TriesPerItem: 1, StartedAt: a.StartedAt.Time, Late: a.Late, Items: []AttemptItem{},
-		Sets: map[string]json.RawMessage{}, Figures: map[string]string{}}
+		Sets: map[string]json.RawMessage{}, Figures: map[string]string{}, Passages: map[string]json.RawMessage{}, Course: a.Course}
 	if own {
 		v.TriesPerItem = OwnPaceTries
 	}
@@ -346,7 +353,7 @@ func (s *Service) view(ctx context.Context, q *foundationdb.Queries, a attempt) 
 			inTest[id] = true
 		}
 	}
-	var setIDs, figures []string
+	var setIDs, figures, passages []string
 	for _, id := range a.ItemIds {
 		it, ok := items[id]
 		if !ok {
@@ -357,12 +364,10 @@ func (s *Service) view(ctx context.Context, q *foundationdb.Queries, a attempt) 
 		if (own && (x.Final || it.self()) && !inTest[id]) || (!own && a.FinishedAt.Valid) {
 			ans := it.answer
 			iv.ItemAnswer = &ans
-			if ans.AnswerFigure != "" {
-				figures = append(figures, ans.AnswerFigure)
-			}
 		}
-		if it.Figure != "" {
-			figures = append(figures, it.Figure)
+		figures = append(figures, itemFigures(it.ItemStudent, iv.ItemAnswer)...)
+		if it.Passage != "" {
+			passages = append(passages, it.Passage)
 		}
 		setIDs = append(setIDs, it.Set)
 		sv := ItemStateView{Parts: x.Parts, Tries: x.Tries, Final: x.Final, Marks: x.Marks, Seconds: x.Seconds}
@@ -386,7 +391,44 @@ func (s *Service) view(ctx context.Context, q *foundationdb.Queries, a attempt) 
 	if err := s.fillSetsFigures(ctx, q, a.Version, setIDs, figures, v.Sets, v.Figures); err != nil {
 		return nil, err
 	}
+	if err := fillPassages(ctx, q, a.Version, passages, v.Passages); err != nil {
+		return nil, err
+	}
 	return v, nil
+}
+
+// itemFigures are the figures an exercise shows: its own, its choices', and
+// its answer's when the answer is shown.
+func itemFigures(it ItemStudent, ans *ItemAnswer) []string {
+	var out []string
+	if it.Figure != "" {
+		out = append(out, it.Figure)
+	}
+	for _, c := range it.Choices {
+		if c.Figure != "" {
+			out = append(out, c.Figure)
+		}
+	}
+	if ans != nil && ans.AnswerFigure != "" {
+		out = append(out, ans.AnswerFigure)
+	}
+	return out
+}
+
+// fillPassages reads the passages named into out.
+func fillPassages(ctx context.Context, q *foundationdb.Queries, version int32, ids []string, out map[string]json.RawMessage) error {
+	if len(ids) == 0 {
+		return nil
+	}
+	slices.Sort(ids)
+	rows, err := q.Passages(ctx, foundationdb.PassagesParams{Version: version, Ids: slices.Compact(ids)})
+	if err != nil {
+		return err
+	}
+	for _, r := range rows {
+		out[r.PassageID] = r.Data
+	}
+	return nil
 }
 
 func (s *Service) fillSetsFigures(ctx context.Context, q *foundationdb.Queries, version int32, setIDs, figures []string, sets map[string]json.RawMessage, figs map[string]string) error {
@@ -410,16 +452,16 @@ func (s *Service) fillSetsFigures(ctx context.Context, q *foundationdb.Queries, 
 }
 
 // Start returns the student's open attempt at a practice, or starts one:
-// kind is a lesson's practice (place: the lesson), checkpoint (the unit) or
-// month_test (the test).
-func (s *Service) Start(ctx context.Context, who Who, kind, place string) (*AttemptView, error) {
+// kind is a lesson's practice (place: the lesson), checkpoint (the unit),
+// month_test (the test) or an extra stop's (the extra stop).
+func (s *Service) Start(ctx context.Context, who Who, course, kind, place string) (*AttemptView, error) {
 	if who.Kind != people.KindStudent {
 		return nil, ErrStudentsOnly
 	}
 	if !slices.Contains(Kinds, kind) {
 		return nil, ErrBadKind
 	}
-	lc, err := s.live(ctx)
+	lc, err := s.live(ctx, course)
 	if err != nil {
 		return nil, err
 	}
@@ -430,8 +472,31 @@ func (s *Service) Start(ctx context.Context, who Who, kind, place string) (*Atte
 	q := foundationdb.New(s.pool)
 	var items []string
 	var pass *float64
-	timed := false
+	timed, version, deferSwap := false, lc.version, false
 	switch kind {
+	case KindStopReview, KindStopFresh, KindStopLevelCheck:
+		x, ok := st.extraStops[place]
+		if !ok || x.RemovedAt.Valid || st.gate == nil || st.gate.state[place] == "" {
+			return nil, ErrNotFound
+		}
+		if state, lock := st.stopState(place); state == StateLocked {
+			return nil, &LockedError{Lock: lock}
+		}
+		version = x.Version
+		switch kind {
+		case KindStopReview:
+			items = x.Review
+		case KindStopFresh:
+			items = x.Fresh
+		case KindStopLevelCheck:
+			items = x.LevelCheck
+			p := float64(x.Pass)
+			pass = &p
+			// A retake swaps its items as the lesson's level check retakes do.
+			if slices.ContainsFunc(st.attempts, func(a attempt) bool { return a.Kind == kind && a.Place == place && a.finished() }) {
+				deferSwap = true
+			}
+		}
 	case KindCheckpoint:
 		u, ok := lc.unit(place)
 		if !ok || len(u.Lessons) == 0 {
@@ -472,7 +537,7 @@ func (s *Service) Start(ctx context.Context, who Who, kind, place string) (*Atte
 			pass = &pr.LevelCheck.Pass
 		}
 	}
-	if open, err := q.OpenAttempt(ctx, foundationdb.OpenAttemptParams{StudentClientID: who.ID, Course: CourseID, Place: place, Kind: kind}); err == nil {
+	if open, err := q.OpenAttempt(ctx, foundationdb.OpenAttemptParams{StudentClientID: who.ID, Course: course, Place: place, Kind: kind}); err == nil {
 		a, err := decodeAttempt(open)
 		if err != nil {
 			return nil, err
@@ -486,6 +551,13 @@ func (s *Service) Start(ctx context.Context, who Who, kind, place string) (*Atte
 		if items, err = s.levelCheckItems(ctx, q, lc, st, place); err != nil {
 			return nil, err
 		}
+	case KindStopLevelCheck:
+		if deferSwap {
+			if items, err = s.swapItems(ctx, q, lc, st, st.extraStops[place].LessonID, version, items); err != nil {
+				return nil, err
+			}
+			version = lc.version // the swapped items are the live version's
+		}
 	case KindExtraPractice:
 		if items, err = s.extraItems(ctx, q, lc, st, place); err != nil {
 			return nil, err
@@ -494,7 +566,7 @@ func (s *Service) Start(ctx context.Context, who Who, kind, place string) (*Atte
 	if len(items) == 0 {
 		return nil, ErrNoItems
 	}
-	loaded, err := s.loadItems(ctx, q, lc.version, items)
+	loaded, err := s.loadItems(ctx, q, version, items)
 	if err != nil {
 		return nil, err
 	}
@@ -510,8 +582,8 @@ func (s *Service) Start(ctx context.Context, who Who, kind, place string) (*Atte
 	if err != nil {
 		return nil, err
 	}
-	params := foundationdb.InsertAttemptParams{StudentClientID: who.ID, Course: CourseID, Place: place, Kind: kind,
-		Version: lc.version, ItemIds: items, State: body}
+	params := foundationdb.InsertAttemptParams{StudentClientID: who.ID, Course: course, Place: place, Kind: kind,
+		Version: version, ItemIds: items, State: body}
 	if pass != nil {
 		params.Pass = pgtype.Float4{Float32: float32(*pass), Valid: true}
 	}
@@ -523,7 +595,7 @@ func (s *Service) Start(ctx context.Context, who Who, kind, place string) (*Atte
 	}
 	row, err := q.InsertAttempt(ctx, params)
 	if errors.Is(err, pgx.ErrNoRows) { // started at the same moment elsewhere
-		row, err = q.OpenAttempt(ctx, foundationdb.OpenAttemptParams{StudentClientID: who.ID, Course: CourseID, Place: place, Kind: kind})
+		row, err = q.OpenAttempt(ctx, foundationdb.OpenAttemptParams{StudentClientID: who.ID, Course: course, Place: place, Kind: kind})
 	}
 	if err != nil {
 		return nil, err
@@ -548,6 +620,9 @@ func (e *LockedError) Error() string {
 
 func lockError(st *standing, lessonID string) error {
 	_, lock := st.state(lessonID)
+	if st.gate != nil && lock == "" {
+		lock = LockNotStarted
+	}
 	if lock == "" {
 		lock = LockPreviousLesson
 	}
@@ -607,7 +682,8 @@ func (st *standing) seen() map[string]bool {
 // levelCheckItems: the level check's items the first time; on a retake each
 // item is swapped for an item the student has not had in any attempt, of
 // the same set and difficulty, from the lesson's pool (lessonCandidates),
-// when there is one.
+// when there is one: never an item of an extra stop of the student's groups
+// (st.groupStopItems), which the student meets there.
 func (s *Service) levelCheckItems(ctx context.Context, q *foundationdb.Queries, lc *liveCourse, st *standing, lessonID string) ([]string, error) {
 	_, m, _ := lc.lesson(lessonID)
 	original := m.Practice.LevelCheck.Items
@@ -617,7 +693,15 @@ func (s *Service) levelCheckItems(ctx context.Context, q *foundationdb.Queries, 
 	if !retake {
 		return original, nil
 	}
-	orig, err := s.loadItems(ctx, q, lc.version, original)
+	return s.swapItems(ctx, q, lc, st, lessonID, lc.version, original)
+}
+
+// swapItems swaps each of items (of version) for a candidate of the lesson's
+// pool of the same set and difficulty that the student has not had and no
+// extra stop of their groups holds; an item with none left stays.
+func (s *Service) swapItems(ctx context.Context, q *foundationdb.Queries, lc *liveCourse, st *standing, lessonID string, version int32,
+	original []string) ([]string, error) {
+	orig, err := s.loadItems(ctx, q, version, original)
 	if err != nil {
 		return nil, err
 	}
@@ -625,13 +709,13 @@ func (s *Service) levelCheckItems(ctx context.Context, q *foundationdb.Queries, 
 	if err != nil {
 		return nil, err
 	}
-	seen := st.seen()
+	seen, stops := st.seen(), st.groupStopItems()
 	out := make([]string, 0, len(original))
 	for _, id := range original {
 		o := orig[id]
 		pick := id
 		for _, c := range cands {
-			if !seen[c.id] && c.Set == o.Set && c.Difficulty == o.Difficulty {
+			if !seen[c.id] && !stops[c.id] && c.Set == o.Set && c.Difficulty == o.Difficulty {
 				pick = c.id
 				seen[c.id] = true
 				break
@@ -681,7 +765,8 @@ func (s *Service) extraItems(ctx context.Context, q *foundationdb.Queries, lc *l
 			}
 		}
 	}
-	cands = slices.DeleteFunc(cands, func(c candidate) bool { return busy[c.id] })
+	stops := st.groupStopItems() // met in the extra stops: never shown here first
+	cands = slices.DeleteFunc(cands, func(c candidate) bool { return busy[c.id] || stops[c.id] })
 	seen := st.seen()
 	slices.SortStableFunc(cands, func(a, b candidate) int { // unseen first
 		switch {
@@ -708,18 +793,19 @@ func (s *Service) extraItems(ctx context.Context, q *foundationdb.Queries, lc *l
 	return out, nil
 }
 
-// Attempt is one of the student's attempts.
-func (s *Service) Attempt(ctx context.Context, who Who, id string) (*AttemptView, error) {
+// Attempt is one of the student's attempts in a course.
+func (s *Service) Attempt(ctx context.Context, who Who, course, id string) (*AttemptView, error) {
 	q := foundationdb.New(s.pool)
-	a, err := s.own(ctx, q, who, id)
+	a, err := s.own(ctx, q, who, course, id)
 	if err != nil {
 		return nil, err
 	}
 	return s.view(ctx, q, a)
 }
 
-// own reads an attempt of who's (ErrNotFound for anyone else's).
-func (s *Service) own(ctx context.Context, q *foundationdb.Queries, who Who, id string) (attempt, error) {
+// own reads an attempt of who's in a course (ErrNotFound for anyone
+// else's, and another course's).
+func (s *Service) own(ctx context.Context, q *foundationdb.Queries, who Who, course, id string) (attempt, error) {
 	if who.Kind != people.KindStudent {
 		return attempt{}, ErrStudentsOnly
 	}
@@ -728,7 +814,7 @@ func (s *Service) own(ctx context.Context, q *foundationdb.Queries, who Who, id 
 		return attempt{}, ErrNotFound
 	}
 	row, err := q.GetAttempt(ctx, uid)
-	if errors.Is(err, pgx.ErrNoRows) || (err == nil && row.StudentClientID != who.ID) {
+	if errors.Is(err, pgx.ErrNoRows) || (err == nil && (row.StudentClientID != who.ID || row.Course != course)) {
 		return attempt{}, ErrNotFound
 	}
 	if err != nil {
@@ -838,9 +924,9 @@ func marksJSON(parts []marker.Part) []byte {
 // wrong form or an answer that can't be read uses no try. The item is final
 // once right or after its second wrong answer, and the set once every item
 // is final.
-func (s *Service) Check(ctx context.Context, who Who, attemptID, itemID string, parts []string) (*AttemptView, error) {
+func (s *Service) Check(ctx context.Context, who Who, course, attemptID, itemID string, parts []string) (*AttemptView, error) {
 	q := foundationdb.New(s.pool)
-	a, err := s.own(ctx, q, who, attemptID)
+	a, err := s.own(ctx, q, who, course, attemptID)
 	if err != nil {
 		return nil, err
 	}
@@ -869,6 +955,10 @@ func (s *Service) Check(ctx context.Context, who Who, attemptID, itemID string, 
 	if err != nil {
 		return nil, err
 	}
+	les, err := s.answerLesson(ctx, q, a)
+	if err != nil {
+		return nil, err
+	}
 	done, finished, err := s.change(ctx, a.ID, func(a *attempt, log func(foundationdb.InsertAnswerParams)) (bool, error) {
 		x := a.items[itemID]
 		if x.Final {
@@ -880,7 +970,7 @@ func (s *Service) Check(ctx context.Context, who Who, attemptID, itemID string, 
 		}
 		x.Final = m.Result == marker.Right || x.Tries >= OwnPaceTries
 		log(foundationdb.InsertAnswerParams{ItemID: itemID, Kind: a.Kind, Parts: parts, Result: m.Result, Marks: marksJSON(m.Parts), Fast: m.Fast,
-			LessonID: lessonOf(a)})
+			LessonID: les})
 		return allFinal(a), nil
 	})
 	if err != nil {
@@ -896,9 +986,9 @@ func (s *Service) Check(ctx context.Context, who Who, attemptID, itemID string, 
 // SelfCheck is a student's own verdict on an item a person marks (check:
 // teacher), in an own-pace set: it finishes the item and never counts in a
 // score.
-func (s *Service) SelfCheck(ctx context.Context, who Who, attemptID, itemID string, right bool) (*AttemptView, error) {
+func (s *Service) SelfCheck(ctx context.Context, who Who, course, attemptID, itemID string, right bool) (*AttemptView, error) {
 	q := foundationdb.New(s.pool)
-	a, err := s.own(ctx, q, who, attemptID)
+	a, err := s.own(ctx, q, who, course, attemptID)
 	if err != nil {
 		return nil, err
 	}
@@ -921,13 +1011,17 @@ func (s *Service) SelfCheck(ctx context.Context, who Who, attemptID, itemID stri
 	if right {
 		result = marker.Right
 	}
+	les, err := s.answerLesson(ctx, q, a)
+	if err != nil {
+		return nil, err
+	}
 	done, finished, err := s.change(ctx, a.ID, func(a *attempt, log func(foundationdb.InsertAnswerParams)) (bool, error) {
 		x := a.items[itemID]
 		if x.Final {
 			return false, ErrItemFinal
 		}
 		x.Result, x.Final = result, true
-		log(foundationdb.InsertAnswerParams{ItemID: itemID, Kind: "self", Parts: []string{}, Result: result, Marks: []byte("[]"), LessonID: lessonOf(a)})
+		log(foundationdb.InsertAnswerParams{ItemID: itemID, Kind: "self", Parts: []string{}, Result: result, Marks: []byte("[]"), LessonID: les})
 		return allFinal(a), nil
 	})
 	if err != nil {
@@ -940,11 +1034,24 @@ func (s *Service) SelfCheck(ctx context.Context, who Who, attemptID, itemID stri
 	return s.viewAwarded(ctx, q, done, xp)
 }
 
-func lessonOf(a *attempt) pgtype.Text {
-	if a.Kind == KindCheckpoint || a.Kind == KindMonthTest {
-		return pgtype.Text{}
+// answerLesson is the lesson an attempt's answers are kept under: its
+// place, or an extra stop's lesson; none for a checkpoint or a month test.
+func (s *Service) answerLesson(ctx context.Context, q *foundationdb.Queries, a attempt) (pgtype.Text, error) {
+	switch {
+	case a.Kind == KindCheckpoint || a.Kind == KindMonthTest:
+		return pgtype.Text{}, nil
+	case slices.Contains(StopKinds, a.Kind):
+		id, ok := parseUUID(a.Place)
+		if !ok {
+			return pgtype.Text{}, nil
+		}
+		rows, err := q.ExtraStopsByID(ctx, []pgtype.UUID{id})
+		if err != nil || len(rows) == 0 {
+			return pgtype.Text{}, err
+		}
+		return pgtype.Text{String: rows[0].LessonID, Valid: true}, nil
 	}
-	return pgtype.Text{String: a.Place, Valid: true}
+	return pgtype.Text{String: a.Place, Valid: true}, nil
 }
 
 // Answers is a test's answers as the student goes: per item the parts
@@ -1003,9 +1110,9 @@ func applyAnswers(a *attempt, in Answers) {
 }
 
 // SaveAnswers keeps a test's answers as the student goes.
-func (s *Service) SaveAnswers(ctx context.Context, who Who, attemptID string, in Answers) (*AttemptView, error) {
+func (s *Service) SaveAnswers(ctx context.Context, who Who, course, attemptID string, in Answers) (*AttemptView, error) {
 	q := foundationdb.New(s.pool)
-	a, err := s.own(ctx, q, who, attemptID)
+	a, err := s.own(ctx, q, who, course, attemptID)
 	if err != nil {
 		return nil, err
 	}
@@ -1035,9 +1142,9 @@ const markWorkers = 4
 // If the marker is down the answers stay saved and the test open (503): the
 // student submits again. A submit after the time limit is marked and
 // flagged late.
-func (s *Service) Submit(ctx context.Context, who Who, attemptID string, in Answers) (*AttemptView, error) {
+func (s *Service) Submit(ctx context.Context, who Who, course, attemptID string, in Answers) (*AttemptView, error) {
 	q := foundationdb.New(s.pool)
-	a, err := s.own(ctx, q, who, attemptID)
+	a, err := s.own(ctx, q, who, course, attemptID)
 	if err != nil {
 		return nil, err
 	}
@@ -1090,6 +1197,10 @@ func (s *Service) Submit(ctx context.Context, who Who, attemptID string, in Answ
 	if firstErr != nil {
 		return nil, firstErr
 	}
+	les, err := s.answerLesson(ctx, q, a)
+	if err != nil {
+		return nil, err
+	}
 	done, finished, err := s.change(ctx, a.ID, func(b *attempt, log func(foundationdb.InsertAnswerParams)) (bool, error) {
 		for _, id := range b.ItemIds {
 			x := b.items[id]
@@ -1103,16 +1214,16 @@ func (s *Service) Submit(ctx context.Context, who Who, attemptID string, in Answ
 			m, ok := marks[id]
 			if !ok {
 				x.Result, x.Marks = "blank", nil
-				log(foundationdb.InsertAnswerParams{ItemID: id, Kind: b.Kind, Parts: nonNil(x.Parts), Result: "blank", Marks: []byte("[]"), LessonID: lessonOf(b)})
+				log(foundationdb.InsertAnswerParams{ItemID: id, Kind: b.Kind, Parts: nonNil(x.Parts), Result: "blank", Marks: []byte("[]"), LessonID: les})
 				continue
 			}
 			x.Result, x.Marks = m.Result, m.Parts
-			log(foundationdb.InsertAnswerParams{ItemID: id, Kind: b.Kind, Parts: x.Parts, Result: m.Result, Marks: marksJSON(m.Parts), Fast: m.Fast, LessonID: lessonOf(b)})
+			log(foundationdb.InsertAnswerParams{ItemID: id, Kind: b.Kind, Parts: x.Parts, Result: m.Result, Marks: marksJSON(m.Parts), Fast: m.Fast, LessonID: les})
 		}
 		return true, nil
 	})
 	if errors.Is(err, ErrFinished) { // submitted at the same moment elsewhere
-		return s.Attempt(ctx, who, attemptID)
+		return s.Attempt(ctx, who, course, attemptID)
 	}
 	if err != nil {
 		return nil, err
@@ -1149,8 +1260,8 @@ type TryResult struct {
 
 // Try marks a "your turn" exercise of a lesson open to who: any number of
 // tries, nothing counts; a student's tries are kept for their teachers.
-func (s *Service) Try(ctx context.Context, who Who, lessonID, itemID string, parts []string) (*TryResult, error) {
-	lc, err := s.live(ctx)
+func (s *Service) Try(ctx context.Context, who Who, course, lessonID, itemID string, parts []string) (*TryResult, error) {
+	lc, err := s.live(ctx, course)
 	if err != nil {
 		return nil, err
 	}
@@ -1190,7 +1301,7 @@ func (s *Service) Try(ctx context.Context, who Who, lessonID, itemID string, par
 		return nil, err
 	}
 	if who.Kind == people.KindStudent {
-		if err := q.InsertAnswer(ctx, foundationdb.InsertAnswerParams{StudentClientID: who.ID, Course: CourseID, ItemID: itemID,
+		if err := q.InsertAnswer(ctx, foundationdb.InsertAnswerParams{StudentClientID: who.ID, Course: course, ItemID: itemID,
 			LessonID: pgtype.Text{String: lessonID, Valid: true}, Kind: "try", Parts: parts, Result: mk.Result,
 			Marks: marksJSON(mk.Parts), Fast: mk.Fast}); err != nil {
 			return nil, err
@@ -1202,7 +1313,7 @@ func (s *Service) Try(ctx context.Context, who Who, lessonID, itemID string, par
 // Preview is the live preview of what a student types: how the marker
 // reads it.
 func (s *Service) Preview(ctx context.Context, who Who, kind, text string) (marker.Reading, error) {
-	if !slices.Contains(InputKinds, kind) || kind == KindSelf {
+	if !slices.Contains(InputKinds, kind) || kind == KindSelf || kind == KindMCQ {
 		return marker.Reading{}, &AnswerError{Fields: map[string]string{"kind": "not an answer kind"}}
 	}
 	if msg := badText(text); msg != "" {
@@ -1211,6 +1322,9 @@ func (s *Service) Preview(ctx context.Context, who Who, kind, text string) (mark
 	if strings.TrimSpace(text) == "" {
 		empty := ""
 		return marker.Reading{Read: &empty}, nil
+	}
+	if kind == KindGridIn {
+		return goRead(text), nil
 	}
 	if r, ok := s.marker.CachedRead(kind, text); ok {
 		return r, nil

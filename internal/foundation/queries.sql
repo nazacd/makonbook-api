@@ -1,34 +1,51 @@
 -- The Foundation course (spec 41).
 
+-- A course's live version: its latest.
 -- name: LatestVersion :one
 SELECT version, package_hash, git_commit, commit_date, dirty, course, imported_at
-FROM foundation_versions ORDER BY version DESC LIMIT 1;
+FROM foundation_versions WHERE course_id = @course_id ORDER BY version DESC LIMIT 1;
 
 -- name: LatestVersionNumber :one
+SELECT coalesce(max(version), 0)::int AS version FROM foundation_versions WHERE course_id = @course_id;
+
+-- The highest version of any course (versions are one sequence).
+-- name: MaxVersion :one
 SELECT coalesce(max(version), 0)::int AS version FROM foundation_versions;
 
--- Whether a free account chose the old Foundation roadmap in onboarding (spec 41.5: it now means this course).
--- name: ChoseFoundation :one
-SELECT EXISTS (SELECT 1 FROM roadmap_choices WHERE student_client_id = @student AND roadmap_id = 'math-foundation');
+-- Every course with a version, and its live one.
+-- name: LiveCourses :many
+SELECT course_id, max(version)::int AS version FROM foundation_versions GROUP BY course_id ORDER BY course_id;
+
+-- Whether a free account chose a roadmap in onboarding (spec 41.5: the old
+-- roadmap's id now means the new course of its subject and level).
+-- name: ChoseRoadmap :one
+SELECT EXISTS (SELECT 1 FROM roadmap_choices WHERE student_client_id = @student AND roadmap_id = @roadmap_id);
 
 -- name: Versions :many
-SELECT v.version, v.package_hash, v.git_commit, v.commit_date, v.dirty, v.imported_at,
+SELECT v.version, v.course_id, v.package_hash, v.git_commit, v.commit_date, v.dirty, v.imported_at,
        (SELECT count(*) FROM foundation_lessons l WHERE l.version = v.version)::int AS lessons,
        (SELECT count(*) FROM foundation_items i WHERE i.version = v.version)::int AS items,
        (SELECT count(*) FROM foundation_figures f WHERE f.version = v.version)::int AS figures
-FROM foundation_versions v ORDER BY v.version DESC;
+FROM foundation_versions v ORDER BY v.course_id, v.version DESC;
 
 -- name: InsertVersion :exec
-INSERT INTO foundation_versions (version, package_hash, git_commit, commit_date, dirty, course)
-VALUES (@version, @package_hash, @git_commit, @commit_date, @dirty, @course);
+INSERT INTO foundation_versions (version, course_id, package_hash, git_commit, commit_date, dirty, course)
+VALUES (@version, @course_id, @package_hash, @git_commit, @commit_date, @dirty, @course);
 
 -- name: InsertLessons :copyfrom
 INSERT INTO foundation_lessons (version, lesson_id, number, status, meta, content, reveal, teacher)
 VALUES (@version, @lesson_id, @number, @status, @meta, @content, @reveal, @teacher);
 
 -- name: InsertItems :copyfrom
-INSERT INTO foundation_items (version, item_id, set_id, lesson_id, step, student, reveal, note, sym, fast)
-VALUES (@version, @item_id, @set_id, @lesson_id, @step, @student, @reveal, @note, @sym, @fast);
+INSERT INTO foundation_items (version, item_id, set_id, lesson_id, step, student, reveal, note, sym, fast, choice_key, accepted)
+VALUES (@version, @item_id, @set_id, @lesson_id, @step, @student, @reveal, @note, @sym, @fast, @choice_key, @accepted);
+
+-- name: InsertPassages :copyfrom
+INSERT INTO foundation_passages (version, passage_id, data) VALUES (@version, @passage_id, @data);
+
+-- name: Passages :many
+SELECT passage_id, data FROM foundation_passages WHERE version = @version AND passage_id = ANY (@ids::text[])
+ORDER BY passage_id;
 
 -- name: InsertSets :copyfrom
 INSERT INTO foundation_sets (version, set_id, data) VALUES (@version, @set_id, @data);
@@ -59,13 +76,13 @@ ORDER BY path;
 -- name: LessonMetas :many
 SELECT lesson_id, meta FROM foundation_lessons WHERE version = @version ORDER BY number;
 
--- The day the course was first imported (the default anchor of a group's place).
+-- The day a course was first imported (the default anchor of a group's place).
 -- name: FirstImport :one
-SELECT min(imported_at)::timestamptz AS at FROM foundation_versions;
+SELECT min(imported_at)::timestamptz AS at FROM foundation_versions WHERE course_id = @course_id;
 
--- Items with everything marking needs (server only: sym and fast).
+-- Items with everything marking needs (server only: sym, fast, the key and the accepted answers).
 -- name: MarkItems :many
-SELECT item_id, set_id, lesson_id, student, reveal, note, sym, fast
+SELECT item_id, set_id, lesson_id, student, reveal, note, sym, fast, choice_key, accepted
 FROM foundation_items WHERE version = @version AND item_id = ANY (@ids::text[])
 ORDER BY item_id;
 
@@ -173,21 +190,36 @@ JOIN schedule_items s ON s.group_id = d.group_id AND s.id = ANY (d.schedule_item
 WHERE d.date = @day::date AND @teacher_id::int = ANY (s.teacher_ids)
 ORDER BY g.id;
 
+-- Every group's course, for the managers' delays (spec 42.6): groups not
+-- removed, with a schedule still running, in the admin's branches.
+-- name: CourseGroups :many
+SELECT g.id, g.name, g.discipline, g.level, g.office_id, coalesce(o.name, '')::text AS office,
+       (SELECT min(s.begin_date) FROM schedule_items s WHERE s.group_id = g.id)::date AS starts_on,
+       coalesce((SELECT array_agg(DISTINCT t ORDER BY t) FROM schedule_items s, unnest(s.teacher_ids) t
+                 WHERE s.group_id = g.id AND (s.end_date IS NULL OR s.end_date >= @today::date)), '{}')::int[] AS teacher_ids
+FROM groups g LEFT JOIN offices o ON o.id = g.office_id
+WHERE g.removed_at IS NULL
+  AND EXISTS (SELECT 1 FROM schedule_items s WHERE s.group_id = g.id AND (s.end_date IS NULL OR s.end_date >= @today::date))
+  AND (@all_offices::bool OR g.office_id = ANY (@office_ids::int[]))
+ORDER BY o.name, g.name, g.id;
+
+-- name: TeacherNames :many
+SELECT id, first_name, last_name FROM teachers WHERE id = ANY (@ids::int[]) ORDER BY id;
+
+-- A group's schedule, for its lesson days (spec 29.7).
+-- name: GroupSlots :many
+SELECT group_id, weekdays, begin_date, end_date FROM schedule_items WHERE group_id = ANY (@group_ids::int[])
+ORDER BY group_id, id;
+
+-- The admins' changes to groups' lesson days (spec 29.7).
+-- name: GroupExceptions :many
+SELECT group_id, date, action FROM rating_exceptions WHERE group_id = ANY (@group_ids::int[]) ORDER BY group_id, date;
+
+-- A group's anchor in the old count (41.10), read once to seed its flow.
 -- name: GetPosition :one
 SELECT group_id, course, lesson, since, set_by_teacher, updated_at
 FROM foundation_group_position WHERE group_id = @group_id AND course = @course;
 
--- The default anchor, written once (a teacher's change replaces it).
--- name: InsertPosition :exec
-INSERT INTO foundation_group_position (group_id, course, lesson, since, set_by_teacher)
-VALUES (@group_id, @course, @lesson, @since, NULL)
-ON CONFLICT (group_id, course) DO NOTHING;
-
--- name: SetPosition :exec
-INSERT INTO foundation_group_position (group_id, course, lesson, since, set_by_teacher)
-VALUES (@group_id, @course, @lesson, @since, @teacher_id)
-ON CONFLICT (group_id, course) DO UPDATE
-SET lesson = excluded.lesson, since = excluded.since, set_by_teacher = excluded.set_by_teacher, updated_at = now();
 
 -- A group's lesson days from since to before today: those held (attendance
 -- taken in the app or in HolliHop) and all of them; and whether the group
@@ -212,7 +244,7 @@ SET due_at = excluded.due_at, teacher_id = excluded.teacher_id, updated_at = now
 RETURNING *;
 
 -- name: DeleteDue :execrows
-DELETE FROM foundation_due_dates WHERE id = @id AND group_id = @group_id;
+DELETE FROM foundation_due_dates WHERE id = @id AND group_id = @group_id AND course = @course;
 
 -- name: GroupDues :many
 SELECT * FROM foundation_due_dates WHERE group_id = ANY (@group_ids::int[]) AND course = @course
@@ -232,4 +264,104 @@ ON CONFLICT (dedup_key) WHERE dedup_key IS NOT NULL DO NOTHING;
 -- name: OpenTestItems :many
 SELECT DISTINCT unnest(item_ids)::text AS item_id FROM foundation_attempts
 WHERE student_client_id = @student_client_id AND course = @course AND finished_at IS NULL
-  AND kind IN ('level_check', 'checkpoint', 'month_test');
+  AND kind IN ('level_check', 'checkpoint', 'month_test', 'stop_level_check');
+
+-- The lesson flow (spec 42.3) --------------------------------------------------
+
+-- name: EnsureFlow :exec
+INSERT INTO foundation_group_flows (group_id, course) VALUES (@group_id, @course)
+ON CONFLICT (group_id, course) DO NOTHING;
+
+-- name: LockFlow :one
+SELECT * FROM foundation_group_flows WHERE group_id = @group_id AND course = @course FOR UPDATE;
+
+-- name: SeedFlow :exec
+UPDATE foundation_group_flows SET seeded_lesson = @seeded_lesson, started_on = @started_on
+WHERE group_id = @group_id AND course = @course;
+
+-- name: GroupFlows :many
+SELECT * FROM foundation_group_flows WHERE group_id = ANY (@group_ids::int[]) AND course = @course;
+
+-- name: InsertAction :one
+INSERT INTO foundation_flow_actions (group_id, course, action, place, undoes, teacher_id, by_migration)
+VALUES (@group_id, @course, @action, @place, sqlc.narg('undoes'), sqlc.narg('teacher_id'), @by_migration)
+RETURNING *;
+
+-- The actions of groups' flows, oldest first.
+-- name: FlowActions :many
+SELECT * FROM foundation_flow_actions WHERE group_id = ANY (@group_ids::int[]) AND course = @course
+ORDER BY group_id, id;
+
+-- name: InsertExtraStop :one
+INSERT INTO foundation_extra_stops (group_id, course, lesson_id, version, review, fresh, level_check, pass, short, teacher_id)
+VALUES (@group_id, @course, @lesson_id, @version, @review::text[], @fresh::text[], @level_check::text[], @pass,
+        @short::text[], @teacher_id)
+RETURNING *;
+
+-- name: RemoveExtraStop :exec
+UPDATE foundation_extra_stops SET removed_at = now() WHERE id = @id AND removed_at IS NULL;
+
+-- Groups' extra stops (removed ones too), oldest first.
+-- name: GroupExtraStops :many
+SELECT * FROM foundation_extra_stops WHERE group_id = ANY (@group_ids::int[]) AND course = @course
+ORDER BY created_at, id;
+
+-- name: ExtraStopsByID :many
+SELECT * FROM foundation_extra_stops WHERE id = ANY (@ids::uuid[]);
+
+-- The answers of a group's students in a lesson's practice: how often each
+-- exercise was wrong, and by how many students (an extra stop's review).
+-- name: LessonMisses :many
+SELECT item_id, count(DISTINCT student_client_id)::int AS students, count(*)::int AS wrong
+FROM foundation_answers
+WHERE student_client_id = ANY (@ids::int[]) AND course = @course AND lesson_id = @lesson_id
+  AND kind = ANY (@kinds::text[]) AND result = 'wrong'
+GROUP BY item_id
+ORDER BY students DESC, wrong DESC, item_id;
+
+-- Every exercise a group's students have had in any attempt of a course.
+-- name: SeenItems :many
+SELECT DISTINCT unnest(item_ids)::text AS item_id FROM foundation_attempts
+WHERE student_client_id = ANY (@ids::int[]) AND course = @course;
+
+-- name: FlowCutover :one
+SELECT coalesce(min(since), now())::timestamptz AS since FROM foundation_flow_cutover;
+
+-- Setting a group's lesson (spec 42.3) ---------------------------------------
+
+-- name: InsertSet :one
+INSERT INTO foundation_flow_actions (group_id, course, action, place, teacher_id, setup, from_place, jump, reason, est_start,
+    planned_before, planned_after, expected_before, expected_after, late_before, late_after, needs_review)
+VALUES (@group_id, @course, 'set', @place, @teacher_id, @setup, sqlc.narg('from_place'), @jump, sqlc.narg('reason'),
+    sqlc.narg('est_start'), sqlc.narg('planned_before'), sqlc.narg('planned_after'), sqlc.narg('expected_before'),
+    sqlc.narg('expected_after'), sqlc.narg('late_before'), sqlc.narg('late_after'), @needs_review)
+RETURNING *;
+
+-- An admin's undo of an action (a manager's undo of a large jump).
+-- name: InsertAdminUndo :one
+INSERT INTO foundation_flow_actions (group_id, course, action, place, undoes, by_admin)
+VALUES (@group_id, @course, 'undo', @place, @undoes, @by_admin)
+RETURNING *;
+
+-- name: GetAction :one
+SELECT * FROM foundation_flow_actions WHERE id = @id;
+
+-- An undone jump is not reviewed: it left the review.
+-- name: ReviewAction :execrows
+UPDATE foundation_flow_actions a SET reviewed_at = now(), reviewed_by = @reviewed_by
+WHERE a.id = @id AND a.needs_review AND a.reviewed_at IS NULL
+  AND NOT EXISTS (SELECT 1 FROM foundation_flow_actions u WHERE u.undoes = a.id);
+
+-- The large jumps waiting for review, and (with every) those reviewed too,
+-- newest first.
+-- name: Jumps :many
+SELECT a.*, g.name AS group_name, g.office_id, coalesce(o.name, '')::text AS office,
+       coalesce(t.first_name || ' ' || t.last_name, '')::text AS teacher_name,
+       (SELECT u.created_at FROM foundation_flow_actions u WHERE u.undoes = a.id)::timestamptz AS undone_at
+FROM foundation_flow_actions a JOIN groups g ON g.id = a.group_id LEFT JOIN offices o ON o.id = g.office_id
+LEFT JOIN teachers t ON t.id = a.teacher_id
+WHERE a.action = 'set' AND a.needs_review
+  AND (@every::bool OR (a.reviewed_at IS NULL AND NOT EXISTS (SELECT 1 FROM foundation_flow_actions u WHERE u.undoes = a.id)))
+  AND (@all_offices::bool OR g.office_id = ANY (@office_ids::int[]))
+ORDER BY a.created_at DESC, a.id DESC
+LIMIT 500;

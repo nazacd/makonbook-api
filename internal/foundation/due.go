@@ -92,13 +92,13 @@ func dueView(lc *liveCourse, d foundationdb.FoundationDueDate, roster []foundati
 }
 
 // SetDue sets (or moves) a due date for a group and tells its students.
-func (s *Service) SetDue(ctx context.Context, who Who, groupID int32, in DueInput) (*DueDateView, error) {
+func (s *Service) SetDue(ctx context.Context, who Who, groupID int32, course string, in DueInput) (*DueDateView, error) {
 	q := foundationdb.New(s.pool)
-	g, err := s.teacherGroup(ctx, q, who, groupID)
+	g, err := s.teacherGroup(ctx, q, who, groupID, course)
 	if err != nil {
 		return nil, err
 	}
-	lc, err := s.live(ctx)
+	lc, err := s.live(ctx, course)
 	if err != nil {
 		return nil, err
 	}
@@ -124,7 +124,7 @@ func (s *Service) SetDue(ctx context.Context, who Who, groupID int32, in DueInpu
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		tq := foundationdb.New(tx)
 		var err error
-		d, err = tq.SetDue(ctx, foundationdb.SetDueParams{GroupID: groupID, Course: CourseID, Kind: in.Kind, Place: in.Place,
+		d, err = tq.SetDue(ctx, foundationdb.SetDueParams{GroupID: groupID, Course: course, Kind: in.Kind, Place: in.Place,
 			DueAt: pgtype.Timestamptz{Time: in.DueAt, Valid: true}, TeacherID: who.ID})
 		if err != nil {
 			return err
@@ -132,7 +132,7 @@ func (s *Service) SetDue(ctx context.Context, who Who, groupID int32, in DueInpu
 		body := fmt.Sprintf("%s. Due %s", g.Name, in.DueAt.In(s.loc).Format("2 January, 15:04"))
 		for _, r := range roster {
 			if err := tq.Notify(ctx, foundationdb.NotifyParams{PersonID: r.ClientID, Title: "Due: " + title, Body: body,
-				Link:     pgtype.Text{String: "/foundation", Valid: true},
+				Link:     pgtype.Text{String: webBase(course), Valid: true},
 				DedupKey: pgtype.Text{String: fmt.Sprintf("foundation-due:%s:%d:%d", uuidString(d.ID), r.ClientID, in.DueAt.Unix()), Valid: true}}); err != nil {
 				return err
 			}
@@ -142,7 +142,7 @@ func (s *Service) SetDue(ctx context.Context, who Who, groupID int32, in DueInpu
 	if err != nil {
 		return nil, err
 	}
-	attempts, err := rosterAttempts(ctx, q, roster)
+	attempts, err := rosterAttempts(ctx, q, course, roster)
 	if err != nil {
 		return nil, err
 	}
@@ -151,16 +151,16 @@ func (s *Service) SetDue(ctx context.Context, who Who, groupID int32, in DueInpu
 }
 
 // DeleteDue removes a group's due date (the students' work stays).
-func (s *Service) DeleteDue(ctx context.Context, who Who, groupID int32, dueID string) error {
+func (s *Service) DeleteDue(ctx context.Context, who Who, groupID int32, course, dueID string) error {
 	q := foundationdb.New(s.pool)
-	if _, err := s.teacherGroup(ctx, q, who, groupID); err != nil {
+	if _, err := s.teacherGroup(ctx, q, who, groupID, course); err != nil {
 		return err
 	}
 	id, ok := parseUUID(dueID)
 	if !ok {
 		return ErrNotFound
 	}
-	n, err := q.DeleteDue(ctx, foundationdb.DeleteDueParams{ID: id, GroupID: groupID})
+	n, err := q.DeleteDue(ctx, foundationdb.DeleteDueParams{ID: id, GroupID: groupID, Course: course})
 	if err != nil {
 		return err
 	}

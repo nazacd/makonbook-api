@@ -99,22 +99,29 @@ func (s *Service) logoIndexes(ctx context.Context) ([]map[string]string, error) 
 	return out, nil
 }
 
-// Universities are the live course's stops, once each in order; none before
-// an import. `curriculum import` takes their logos too (spec 22.7).
+// Universities are the live courses' stops, once each in order (math
+// first, then by level); none before an import. `curriculum import` takes
+// their logos too (spec 22.7).
 func (s *Service) Universities(ctx context.Context) ([]string, error) {
-	lc, err := s.live(ctx)
-	if errors.Is(err, ErrNoCourse) {
-		return nil, nil
-	}
+	courses, err := s.LiveCourses(ctx)
 	if err != nil {
 		return nil, err
 	}
 	var out []string
 	seen := map[string]bool{}
-	for _, u := range lc.route.Units {
-		if n := u.Stop.University; n != "" && !seen[n] {
-			seen[n] = true
-			out = append(out, n)
+	for _, c := range courses {
+		lc, err := s.live(ctx, c.ID)
+		if errors.Is(err, ErrNoCourse) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		for _, u := range lc.route.Units {
+			if n := u.Stop.University; n != "" && !seen[n] {
+				seen[n] = true
+				out = append(out, n)
+			}
 		}
 	}
 	return out, nil

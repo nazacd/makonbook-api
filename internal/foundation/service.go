@@ -16,6 +16,7 @@ import (
 	"github.com/nazacd/makonbook-api/internal/foundation/foundationdb"
 	"github.com/nazacd/makonbook-api/internal/gamification"
 	"github.com/nazacd/makonbook-api/internal/people"
+	"github.com/nazacd/makonbook-api/internal/platform/alert"
 	"github.com/nazacd/makonbook-api/internal/platform/marker"
 	"github.com/nazacd/makonbook-api/internal/platform/ratelimit"
 )
@@ -28,19 +29,21 @@ const FreeLessons = 3
 var (
 	ErrNotFound     = errors.New("not found")
 	ErrEnrolledOnly = errors.New("this lesson is open to enrolled students only")
-	ErrNoCourse     = errors.New("the Foundation course has not been imported")
+	ErrNoCourse     = errors.New("this course has not been imported")
 )
 
-// Service serves the live version of the course.
+// Service serves the live version of every course.
 type Service struct {
-	pool   *pgxpool.Pool
-	mu     sync.Mutex
-	cache  *liveCourse // the live version's route, kept until a new version is imported
-	loc    *time.Location
-	marker *marker.Client
-	xp     func(context.Context, gamification.Event) int32
-	logos  []LogoSource // the stops' logos, in order (WithLogos)
-	now    func() time.Time
+	pool     *pgxpool.Pool
+	mu       sync.Mutex
+	cache    map[string]*liveCourse // each course's live version's route, kept until a new version is imported
+	loc      *time.Location
+	marker   *marker.Client
+	xp       func(context.Context, gamification.Event) int32
+	logos    []LogoSource // the stops' logos, in order (WithLogos)
+	now      func() time.Time
+	notifier alert.Notifier // the admins' chat: large jumps (WithNotifier); nil: nobody
+	adminURL string
 	// limiter counts each person's checks that reach the marker
 	// (MarkerCallsPerMinute), previews their previews (PreviewsPerMinute).
 	limiter, previews *ratelimit.Limiter
@@ -55,7 +58,7 @@ func NewService(pool *pgxpool.Pool) *Service {
 		loc = time.FixedZone("UZT", 5*60*60)
 	}
 	return &Service{pool: pool, loc: loc, now: time.Now, limiter: ratelimit.New(MarkerCallsPerMinute, time.Minute),
-		previews: ratelimit.New(PreviewsPerMinute, time.Minute)}
+		previews: ratelimit.New(PreviewsPerMinute, time.Minute), cache: map[string]*liveCourse{}}
 }
 
 // WithMarker marks answers with the marker (FOUNDATION_MARKER_URL).
@@ -110,6 +113,7 @@ type lessonSummary struct {
 }
 
 type liveCourse struct {
+	id      string // the course's API id
 	version int32
 	route   route
 	metas   map[string]meta // every lesson's plan, by id
@@ -177,18 +181,22 @@ func (lc *liveCourse) test(id string) (Test, bool) {
 
 // Imported is the result of an import.
 type Imported struct {
+	Course                  string // the course's API id
 	Version                 int32
 	Changed                 bool // a new version; false: the same package as the live one
 	Lessons, Items, Figures int
 }
 
-// Import stores the package as a new version, all or nothing, unless it is
-// the live version already. Validate's problems come back as *InvalidError.
+// Import stores the package as a new version of its course (course.subject
+// and course.level), all or nothing, unless it is that course's live version
+// already. Versions are numbered across courses. Validate's problems come
+// back as *InvalidError.
 func (s *Service) Import(ctx context.Context, p *Package, opts ImportOptions) (Imported, error) {
 	if problems := p.Validate(opts); len(problems) > 0 {
 		return Imported{}, &InvalidError{problems}
 	}
-	out := Imported{Lessons: len(p.Lessons), Items: len(p.Items), Figures: len(p.Figures)}
+	def, _ := p.Def()
+	out := Imported{Course: def.ID, Lessons: len(p.Lessons), Items: len(p.Items), Figures: len(p.Figures)}
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return out, err
@@ -198,7 +206,7 @@ func (s *Service) Import(ctx context.Context, p *Package, opts ImportOptions) (I
 		return out, err
 	}
 	q := foundationdb.New(tx)
-	latest, err := q.LatestVersion(ctx)
+	latest, err := q.LatestVersion(ctx, def.ID)
 	switch {
 	case err == nil && latest.PackageHash == p.Hash:
 		out.Version = latest.Version
@@ -206,25 +214,29 @@ func (s *Service) Import(ctx context.Context, p *Package, opts ImportOptions) (I
 	case err != nil && !errors.Is(err, pgx.ErrNoRows):
 		return out, err
 	}
-	out.Version, out.Changed = latest.Version+1, true
-	if err := insertPackage(ctx, q, out.Version, p); err != nil {
+	top, err := q.MaxVersion(ctx)
+	if err != nil {
+		return out, err
+	}
+	out.Version, out.Changed = top+1, true
+	if err := insertPackage(ctx, q, def.ID, out.Version, p); err != nil {
 		return out, err
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return out, err
 	}
 	s.mu.Lock()
-	s.cache = nil
+	delete(s.cache, def.ID)
 	s.mu.Unlock()
 	return out, nil
 }
 
-func insertPackage(ctx context.Context, q *foundationdb.Queries, v int32, p *Package) error {
+func insertPackage(ctx context.Context, q *foundationdb.Queries, course string, v int32, p *Package) error {
 	r := route{Course: p.Course, Countries: p.Countries, Units: p.Units, Tests: p.Tests, Macros: p.Macros}
 	for _, l := range p.Lessons {
 		r.Lessons = append(r.Lessons, lessonSummary{ID: l.ID, Number: l.Number, Unit: l.Unit, Title: l.Title, Minutes: l.Minutes, Status: l.Status})
 	}
-	course, err := json.Marshal(r)
+	routeJSON, err := json.Marshal(r)
 	if err != nil {
 		return err
 	}
@@ -233,7 +245,7 @@ func insertPackage(ctx context.Context, q *foundationdb.Queries, v int32, p *Pac
 		date = pgtype.Timestamptz{Time: t, Valid: true}
 	}
 	if err := q.InsertVersion(ctx, foundationdb.InsertVersionParams{
-		Version: v, PackageHash: p.Hash, GitCommit: p.Built.Commit, CommitDate: date, Dirty: p.Built.Dirty, Course: course,
+		Version: v, CourseID: course, PackageHash: p.Hash, GitCommit: p.Built.Commit, CommitDate: date, Dirty: p.Built.Dirty, Course: routeJSON,
 	}); err != nil {
 		return err
 	}
@@ -266,7 +278,8 @@ func insertPackage(ctx context.Context, q *foundationdb.Queries, v int32, p *Pac
 		if err != nil {
 			return err
 		}
-		row := foundationdb.InsertItemsParams{Version: v, ItemID: id, SetID: it.Set, Student: student, Reveal: answer, Sym: it.Sym}
+		row := foundationdb.InsertItemsParams{Version: v, ItemID: id, SetID: it.Set, Student: student, Reveal: answer, Sym: it.Sym,
+			ChoiceKey: pgtype.Text{String: it.Key, Valid: it.Key != ""}, Accepted: it.Accepted}
 		if len(it.Fast) > 0 {
 			if row.Fast, err = json.Marshal(it.Fast); err != nil {
 				return err
@@ -297,6 +310,13 @@ func insertPackage(ctx context.Context, q *foundationdb.Queries, v int32, p *Pac
 	}
 	if _, err := q.InsertFigures(ctx, figures); err != nil {
 		return fmt.Errorf("figures: %w", err)
+	}
+	passages := make([]foundationdb.InsertPassagesParams, 0, len(p.Passages))
+	for _, id := range sortedKeys(p.Passages) {
+		passages = append(passages, foundationdb.InsertPassagesParams{Version: v, PassageID: id, Data: p.Passages[id]})
+	}
+	if _, err := q.InsertPassages(ctx, passages); err != nil {
+		return fmt.Errorf("passages: %w", err)
 	}
 	return nil
 }
@@ -333,10 +353,14 @@ func sortedKeys[V any](m map[string]V) []string {
 	return keys
 }
 
-// live returns the live version's route (cached).
-func (s *Service) live(ctx context.Context) (*liveCourse, error) {
+// live returns a course's live version's route (cached): ErrNotFound for
+// an id that is no course of the registry, ErrNoCourse before its import.
+func (s *Service) live(ctx context.Context, course string) (*liveCourse, error) {
+	if _, ok := CourseByID(course); !ok {
+		return nil, ErrNotFound
+	}
 	q := foundationdb.New(s.pool)
-	v, err := q.LatestVersionNumber(ctx)
+	v, err := q.LatestVersionNumber(ctx, course)
 	if err != nil {
 		return nil, err
 	}
@@ -344,16 +368,16 @@ func (s *Service) live(ctx context.Context) (*liveCourse, error) {
 		return nil, ErrNoCourse
 	}
 	s.mu.Lock()
-	cached := s.cache
+	cached := s.cache[course]
 	s.mu.Unlock()
 	if cached != nil && cached.version == v {
 		return cached, nil
 	}
-	row, err := q.LatestVersion(ctx)
+	row, err := q.LatestVersion(ctx, course)
 	if err != nil {
 		return nil, err
 	}
-	lc := &liveCourse{version: row.Version, metas: map[string]meta{}, lessons: map[string]int{}}
+	lc := &liveCourse{id: course, version: row.Version, metas: map[string]meta{}, lessons: map[string]int{}}
 	if err := json.Unmarshal(row.Course, &lc.route); err != nil {
 		return nil, fmt.Errorf("foundation version %d: %w", row.Version, err)
 	}
@@ -373,7 +397,7 @@ func (s *Service) live(ctx context.Context) (*liveCourse, error) {
 	}
 	lc.reserve()
 	s.mu.Lock()
-	s.cache = lc
+	s.cache[course] = lc
 	s.mu.Unlock()
 	return lc, nil
 }
@@ -391,14 +415,15 @@ type Map struct {
 	Course      CourseView `json:"course"`
 	Version     int32      `json:"version"`
 	FreeLessons *int       `json:"free_lessons"` // a free account's open lessons; null for everyone else
-	// GroupLesson is the furthest lesson the student's Foundation group has
-	// reached in class; null without one (and for teachers).
+	// GroupLesson is the furthest lesson the student's group of the course
+	// has started (the lesson flow, spec 42.3); null without one (and for
+	// teachers).
 	GroupLesson *int `json:"group_lesson"`
 	// DoneLessons: how many lessons the student has done; null for teachers.
 	DoneLessons *int `json:"done_lessons"`
 	// Yours: the course is the student's own, as the old roadmap was (a
-	// Foundation group, or Foundation Math chosen in onboarding; spec 41.5);
-	// false for teachers. GroupName is that Foundation group's, or null.
+	// group of the course, or its subject and level chosen in onboarding;
+	// spec 41.5); false for teachers. GroupName is that group's, or null.
 	Yours     bool              `json:"yours"`
 	GroupName *string           `json:"group_name"`
 	Countries []CountryView     `json:"countries"`
@@ -449,15 +474,35 @@ type StopView struct {
 }
 
 // LessonEntry is a lesson on the map: done, open or locked (enrolled_only,
-// previous_lesson), and the student's progress in it (null for teachers).
+// previous_lesson, not_started), and the student's progress in it (null for
+// teachers). GroupState is the lesson's in the student's group's flow (null
+// without a group of the course); ExtraStops are the group's extra stops
+// after it.
 type LessonEntry struct {
-	ID       string          `json:"id"`
-	Number   int             `json:"number"`
-	Title    string          `json:"title"`
-	Minutes  int             `json:"minutes"`
-	State    string          `json:"state"`
-	Lock     *string         `json:"lock"`
-	Progress *LessonProgress `json:"progress"`
+	ID         string           `json:"id"`
+	Number     int              `json:"number"`
+	Title      string           `json:"title"`
+	Minutes    int              `json:"minutes"`
+	State      string           `json:"state"`
+	Lock       *string          `json:"lock"`
+	Progress   *LessonProgress  `json:"progress"`
+	GroupState *string          `json:"group_state"`
+	ExtraStops []ExtraStopEntry `json:"extra_stops"`
+	// TaughtOutside: the student's group was taught it outside the app (its
+	// lesson was set past it): they may read and practise it, owe nothing
+	// there, and it counts as done for them (done_lessons, the course finished).
+	TaughtOutside bool `json:"taught_outside"`
+}
+
+// ExtraStopEntry is an extra stop of the student's group on the map.
+type ExtraStopEntry struct {
+	ID         string             `json:"id"`
+	Number     int                `json:"number"` // after its lesson: 1, 2…
+	Title      string             `json:"title"`
+	State      string             `json:"state"` // open, locked, done
+	Lock       *string            `json:"lock"`
+	GroupState string             `json:"group_state"`
+	Progress   *ExtraStopProgress `json:"progress"`
 }
 
 // CheckView is a checkpoint or a test without its exercises, with the
@@ -485,17 +530,48 @@ var countryCodes = map[string]string{
 
 func percent(pass float64) int { return int(pass*100 + 0.5) }
 
-// Live says whether a version of the course is imported (and so, with
-// FOUNDATION_V2 on, served in place of the old roadmap: spec 41.5).
-func (s *Service) Live(ctx context.Context) (bool, error) {
-	v, err := foundationdb.New(s.pool).LatestVersionNumber(ctx)
+// Live says whether a version of a course is imported (and so, with
+// FOUNDATION_V2 on, served in place of its old roadmap: spec 41.5).
+func (s *Service) Live(ctx context.Context, course string) (bool, error) {
+	v, err := foundationdb.New(s.pool).LatestVersionNumber(ctx, course)
 	return v > 0, err
 }
 
-// Map is the course for who: every unit and lesson, done, open or locked,
-// with the student's progress.
-func (s *Service) Map(ctx context.Context, who Who) (*Map, error) {
-	lc, err := s.live(ctx)
+// LiveCourses are the courses with a version imported, math first, then by
+// level.
+func (s *Service) LiveCourses(ctx context.Context) ([]CourseDef, error) {
+	rows, err := foundationdb.New(s.pool).LiveCourses(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var out []CourseDef
+	for _, r := range rows {
+		if c, ok := CourseByID(r.CourseID); ok {
+			out = append(out, c)
+		}
+	}
+	slices.SortFunc(out, func(a, b CourseDef) int { return courseOrder(a.ID) - courseOrder(b.ID) })
+	return out, nil
+}
+
+// Hidden are the old roadmaps that live courses replace (roadmap.WithHidden,
+// spec 41.5).
+func (s *Service) Hidden(ctx context.Context) ([]string, error) {
+	live, err := s.LiveCourses(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := []string{}
+	for _, c := range live {
+		out = append(out, c.OldID)
+	}
+	return out, nil
+}
+
+// Map is a course for who: every unit and lesson (with the group's extra
+// stops), done, open or locked, with the student's progress.
+func (s *Service) Map(ctx context.Context, who Who, course string) (*Map, error) {
+	lc, err := s.live(ctx, course)
 	if err != nil {
 		return nil, err
 	}
@@ -509,7 +585,7 @@ func (s *Service) Map(ctx context.Context, who Who) (*Map, error) {
 	}
 	r := lc.route
 	m := &Map{
-		Course: CourseView{ID: CourseID, Subject: r.Course.Subject, Level: r.Course.Level, Title: r.Course.Title,
+		Course: CourseView{ID: lc.id, Subject: r.Course.Subject, Level: r.Course.Level, Title: r.Course.Title,
 			Weeks: r.Course.Weeks, LessonsPerWeek: r.Course.LessonsPerWeek, Lessons: r.Course.Lessons, Units: r.Course.Units,
 			Books: r.Course.Books},
 		Version: lc.version, Macros: r.Macros, Countries: []CountryView{}, Units: []UnitView{}, Tests: []TestView{},
@@ -522,8 +598,8 @@ func (s *Service) Map(ctx context.Context, who Who) (*Map, error) {
 		done := st.doneCount()
 		m.DoneLessons = &done
 		m.Yours, m.GroupName = st.yours, st.group
-		if st.groupLesson > 0 {
-			g := st.groupLesson
+		if st.gate != nil && st.gate.furthest > 0 {
+			g := st.gate.furthest
 			m.GroupLesson = &g
 		}
 	}
@@ -545,11 +621,16 @@ func (s *Service) Map(ctx context.Context, who Who) (*Map, error) {
 				TimeLimitMinutes: int(TimeLimit(len(u.Checkpoint.Items)).Minutes()), Progress: st.checkpoints[u.ID]}}
 		for _, id := range u.Lessons {
 			l := byID[id]
-			e := LessonEntry{ID: l.ID, Number: l.Number, Title: l.Title, Minutes: l.Minutes, Progress: st.lessons[l.ID]}
+			e := LessonEntry{ID: l.ID, Number: l.Number, Title: l.Title, Minutes: l.Minutes, Progress: st.lessons[l.ID],
+				ExtraStops: st.extraStopEntries(l.ID), TaughtOutside: st.taughtOutside(l.ID)}
 			state, lock := st.state(l.ID)
 			e.State = state
 			if lock != "" {
 				e.Lock = &lock
+			}
+			if st.gate != nil {
+				gs := st.gate.state[l.ID]
+				e.GroupState = &gs
 			}
 			uv.Lessons = append(uv.Lessons, e)
 		}
@@ -561,6 +642,27 @@ func (s *Service) Map(ctx context.Context, who Who) (*Map, error) {
 				TimeLimitMinutes: int(TimeLimit(len(t.Items)).Minutes()), Progress: st.tests[t.ID]}})
 	}
 	return m, nil
+}
+
+// extraStopEntries are the extra stops of the student's groups after a lesson.
+func (st *standing) extraStopEntries(lessonID string) []ExtraStopEntry {
+	out := []ExtraStopEntry{}
+	if st.gate == nil {
+		return out
+	}
+	for _, p := range st.gate.stops {
+		if p.LessonID != lessonID {
+			continue
+		}
+		e := ExtraStopEntry{ID: p.ID, Number: *p.ExtraStop, Title: p.Title, GroupState: st.gate.state[p.ID], Progress: st.stopProgress[p.ID]}
+		state, lock := st.stopState(p.ID)
+		e.State = state
+		if lock != "" {
+			e.Lock = &lock
+		}
+		out = append(out, e)
+	}
+	return out
 }
 
 // LessonDetail is a lesson with everything a reader needs: the plan, the
@@ -577,6 +679,7 @@ type LessonDetail struct {
 	Items    map[string]ItemView        `json:"items"`
 	Sets     map[string]json.RawMessage `json:"sets"`
 	Figures  map[string]string          `json:"figures"`
+	Passages map[string]json.RawMessage `json:"passages"`
 	Macros   map[string]string          `json:"macros"`
 	Teacher  json.RawMessage            `json:"teacher,omitempty"`
 	Reveal   json.RawMessage            `json:"reveal,omitempty"`
@@ -603,9 +706,10 @@ type ItemView struct {
 	Note string `json:"note,omitempty"`
 }
 
-// Lesson is a lesson for who; teacher adds the teacher's part (teachers only).
-func (s *Service) Lesson(ctx context.Context, who Who, lessonID string, teacher bool) (*LessonDetail, error) {
-	lc, err := s.live(ctx)
+// Lesson is a lesson of a course for who; teacher adds the teacher's part
+// (teachers only).
+func (s *Service) Lesson(ctx context.Context, who Who, course, lessonID string, teacher bool) (*LessonDetail, error) {
+	lc, err := s.live(ctx, course)
 	if err != nil {
 		return nil, err
 	}
@@ -634,7 +738,7 @@ func (s *Service) Lesson(ctx context.Context, who Who, lessonID string, teacher 
 		return nil, fmt.Errorf("lesson %s: %w", lessonID, err)
 	}
 	d := &LessonDetail{Version: lc.version, Lesson: row.Meta, Content: row.Content, Macros: lc.route.Macros,
-		Items: map[string]ItemView{}, Sets: map[string]json.RawMessage{}, Figures: map[string]string{}}
+		Items: map[string]ItemView{}, Sets: map[string]json.RawMessage{}, Figures: map[string]string{}, Passages: map[string]json.RawMessage{}}
 	if teacher {
 		d.Teacher, d.Reveal = row.Teacher, row.Reveal
 	}
@@ -680,6 +784,7 @@ func (s *Service) Lesson(ctx context.Context, who Who, lessonID string, teacher 
 	}
 	figures := figureRefs(row.Content)
 	setIDs := []string{}
+	var passages []string
 	for _, r := range rows {
 		var v ItemView
 		if err := json.Unmarshal(r.Student, &v.ItemStudent); err != nil {
@@ -691,15 +796,13 @@ func (s *Service) Lesson(ctx context.Context, who Who, lessonID string, teacher 
 				return nil, fmt.Errorf("item %s: %w", r.ItemID, err)
 			}
 			v.ItemAnswer = &a
-			if a.AnswerFigure != "" {
-				figures = append(figures, a.AnswerFigure)
-			}
 		}
 		if teacher && r.Note.Valid {
 			v.Note = r.Note.String
 		}
-		if v.Figure != "" {
-			figures = append(figures, v.Figure)
+		figures = append(figures, itemFigures(v.ItemStudent, v.ItemAnswer)...)
+		if v.Passage != "" {
+			passages = append(passages, v.Passage)
 		}
 		setIDs = append(setIDs, v.Set)
 		d.Items[r.ItemID] = v
@@ -720,6 +823,9 @@ func (s *Service) Lesson(ctx context.Context, who Who, lessonID string, teacher 
 	for _, r := range figs {
 		d.Figures[r.Path] = r.Body
 	}
+	if err := fillPassages(ctx, q, lc.version, passages, d.Passages); err != nil {
+		return nil, err
+	}
 	return d, nil
 }
 
@@ -734,8 +840,8 @@ type Reveal struct {
 
 // Reveal gives a "your turn" exercise of a lesson its hint, solution and
 // answer: a student asks for them in the reader.
-func (s *Service) Reveal(ctx context.Context, who Who, lessonID, itemID string) (*Reveal, error) {
-	lc, err := s.live(ctx)
+func (s *Service) Reveal(ctx context.Context, who Who, course, lessonID, itemID string) (*Reveal, error) {
+	lc, err := s.live(ctx, course)
 	if err != nil {
 		return nil, err
 	}
@@ -795,4 +901,58 @@ func (s *Service) Reveal(ctx context.Context, who Who, lessonID, itemID string) 
 // Versions lists the imported versions, the live one first.
 func (s *Service) Versions(ctx context.Context) ([]foundationdb.VersionsRow, error) {
 	return foundationdb.New(s.pool).Versions(ctx)
+}
+
+// CourseSummary is a live course on a person's list (GET /v1/me/courses).
+type CourseSummary struct {
+	ID          string  `json:"id"`
+	Subject     string  `json:"subject"`
+	Level       string  `json:"level"`
+	Title       string  `json:"title"`
+	Version     int32   `json:"version"`
+	Lessons     int     `json:"lessons"`
+	Units       int     `json:"units"`
+	WebPath     string  `json:"web_path"` // where the web shows it
+	Yours       bool    `json:"yours"`
+	GroupName   *string `json:"group_name"`
+	GroupLesson *int    `json:"group_lesson"`
+	DoneLessons *int    `json:"done_lessons"`
+	FreeLessons *int    `json:"free_lessons"`
+}
+
+// Courses lists the live courses for who, math first, then by level, with
+// whose each is and how far the student is.
+func (s *Service) Courses(ctx context.Context, who Who) ([]CourseSummary, error) {
+	live, err := s.LiveCourses(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := []CourseSummary{}
+	for _, c := range live {
+		lc, err := s.live(ctx, c.ID)
+		if err != nil {
+			return nil, err
+		}
+		st, err := s.standing(ctx, who, lc)
+		if err != nil {
+			return nil, err
+		}
+		r := lc.route
+		cs := CourseSummary{ID: c.ID, Subject: c.Subject, Level: c.Level, Title: r.Course.Title, Version: lc.version,
+			Lessons: len(r.Lessons), Units: len(r.Units), WebPath: webBase(c.ID)}
+		if who.Kind == people.KindStudent && who.Registered {
+			n := FreeLessons
+			cs.FreeLessons = &n
+		}
+		if !st.teacher {
+			done := st.doneCount()
+			cs.DoneLessons, cs.Yours, cs.GroupName = &done, st.yours, st.group
+			if st.gate != nil && st.gate.furthest > 0 {
+				g := st.gate.furthest
+				cs.GroupLesson = &g
+			}
+		}
+		out = append(out, cs)
+	}
+	return out, nil
 }
