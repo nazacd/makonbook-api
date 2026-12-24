@@ -51,7 +51,7 @@ const (
 var categories = map[string][]string{
 	KindStudent: {CatHomework, CatExams, CatSupport, CatRating, CatClasses, CatReminders, CatNews, CatArena, CatArenaChat},
 	KindTeacher: {CatTeaching, CatArena, CatArenaChat},
-	KindParent:  {CatAttendance, CatRating, CatExams, CatOffice},
+	KindParent:  {CatAttendance, CatHomework, CatRating, CatExams, CatOffice},
 }
 
 // Categories are the ones a person of this kind can switch off, in the order
@@ -78,6 +78,8 @@ func CategoryOf(personKind, kind, own string) string {
 			return CatRating
 		case "exam":
 			return CatExams
+		case "homework":
+			return CatHomework // the support teacher's check: not done (spec 43.4)
 		}
 		return CatOffice
 	}

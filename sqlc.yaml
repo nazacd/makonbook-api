@@ -236,3 +236,19 @@ sql:
         package: placesdb
         out: internal/places/placesdb
         sql_package: pgx/v5
+  - engine: postgresql
+    schema: db/migrations
+    queries: internal/homework/queries.sql
+    gen:
+      go:
+        package: homeworkdb
+        out: internal/homework/homeworkdb
+        sql_package: pgx/v5
+  - engine: postgresql
+    schema: db/migrations
+    queries: internal/parentbot/queries.sql
+    gen:
+      go:
+        package: parentbotdb
+        out: internal/parentbot/parentbotdb
+        sql_package: pgx/v5

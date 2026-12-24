@@ -52,8 +52,8 @@ const SimilarNeeded = 3
 var (
 	ErrSimilarDone      = errors.New("three similar problems are right already")
 	ErrTutorLimit       = errors.New("your questions to Mako are used up for today; try again tomorrow")
-	ErrTutorBusy        = errors.New("Mako is very busy today; try again tomorrow")
-	ErrTutorUnavailable = errors.New("Mako isn't available just now")
+	ErrTutorBusy        = errors.New("the tutor is very busy today; try again tomorrow")
+	ErrTutorUnavailable = errors.New("the tutor isn't available just now")
 )
 
 // Explainer is Mako on a course's exercise (internal/tutor): one explanation

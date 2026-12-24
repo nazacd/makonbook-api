@@ -82,6 +82,37 @@ type Message struct {
 	// nothing answers the topic's first message, which names the topic.
 	ReplyToMessage    *Message    `json:"reply_to_message"`
 	ForumTopicCreated *ForumTopic `json:"forum_topic_created"`
+	// Contact: a phone number shared with the bot (the parents' bot asks
+	// for the sender's own with a button).
+	Contact *Contact `json:"contact"`
+}
+
+// Contact is a shared contact: its number (digits, sometimes with "+") and
+// the Telegram account it is, when it is one (the sender's own: UserID is
+// the sender's id).
+type Contact struct {
+	PhoneNumber string `json:"phone_number"`
+	FirstName   string `json:"first_name"`
+	UserID      int64  `json:"user_id"`
+}
+
+// ReplyKeyboard is a keyboard in place of the phone's own, under the chat;
+// a button may ask for the user's own number (RequestContact).
+type ReplyKeyboard struct {
+	Keyboard        [][]KeyButton `json:"keyboard"`
+	ResizeKeyboard  bool          `json:"resize_keyboard"`
+	OneTimeKeyboard bool          `json:"one_time_keyboard"`
+}
+
+// KeyButton is a button of a reply keyboard.
+type KeyButton struct {
+	Text           string `json:"text"`
+	RequestContact bool   `json:"request_contact,omitempty"`
+}
+
+// RemoveKeyboard takes a reply keyboard away.
+type RemoveKeyboard struct {
+	RemoveKeyboard bool `json:"remove_keyboard"`
 }
 
 // Document is a file sent as a file.
@@ -267,6 +298,17 @@ func (b *Bot) SendMessage(ctx context.Context, chatID int64, text string, replyT
 	}
 	if kb != nil {
 		p["reply_markup"] = map[string]any{"inline_keyboard": kb}
+	}
+	var m Message
+	return m, b.call(ctx, "sendMessage", p, &m)
+}
+
+// SendText posts text (Telegram's HTML) to a chat with a reply markup (a
+// ReplyKeyboard, RemoveKeyboard, or nil for none).
+func (b *Bot) SendText(ctx context.Context, chatID int64, text string, markup any) (Message, error) {
+	p := map[string]any{"chat_id": chatID, "text": text, "parse_mode": "HTML", "link_preview_options": map[string]bool{"is_disabled": true}}
+	if markup != nil {
+		p["reply_markup"] = markup
 	}
 	var m Message
 	return m, b.call(ctx, "sendMessage", p, &m)

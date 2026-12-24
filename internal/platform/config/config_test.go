@@ -175,3 +175,23 @@ func TestTelegramLogin(t *testing.T) {
 		}
 	}
 }
+
+// The homework alerts' settings (spec 43.4).
+func TestParentAlerts(t *testing.T) {
+	cfg, err := Load(env(map[string]string{"DATABASE_URL": "x"}))
+	if err != nil || cfg.ParentSMS || cfg.ParentSMSLang != "uz" || cfg.TelegramParentsToken != "" {
+		t.Fatalf("defaults: %+v %v", cfg, err)
+	}
+	cfg, err = Load(env(map[string]string{"DATABASE_URL": "x", "PARENT_SMS": "on", "PARENT_SMS_LANG": "both", "SMS_PROVIDER": "log",
+		"TELEGRAM_PARENTS_TOKEN": " 123:abc ", "PLAYMOBILE_PARENT_TEMPLATE_ID": "77"}))
+	if err != nil || !cfg.ParentSMS || cfg.ParentSMSLang != "both" || cfg.TelegramParentsToken != "123:abc" || cfg.PlayMobileParentTemplate != "77" {
+		t.Errorf("set: %+v %v", cfg, err)
+	}
+	_, err = Load(env(map[string]string{"DATABASE_URL": "x", "PARENT_SMS": "yes", "PARENT_SMS_LANG": "en"}))
+	if err == nil || !strings.Contains(err.Error(), "PARENT_SMS must be") || !strings.Contains(err.Error(), "PARENT_SMS_LANG") {
+		t.Errorf("bad values: %v", err)
+	}
+	if _, err := Load(env(map[string]string{"DATABASE_URL": "x", "PARENT_SMS": "on"})); err == nil || !strings.Contains(err.Error(), "needs SMS_PROVIDER") {
+		t.Errorf("SMS without a gateway: %v", err)
+	}
+}

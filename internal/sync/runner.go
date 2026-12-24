@@ -102,6 +102,8 @@ type Runner struct {
 	Guard    Guard
 	Log      *slog.Logger
 	Now      func() time.Time // for tests; defaults to time.Now
+	// AfterRun, when set, runs after each successful run of the loop.
+	AfterRun func(ctx context.Context)
 }
 
 // Options tweak a single run.

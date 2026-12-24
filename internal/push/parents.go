@@ -48,6 +48,18 @@ func tellParents(ctx context.Context, db pushdb.DBTX, now time.Time, student int
 	return Notify(ctx, db, n)
 }
 
+// TellParents writes a notice for the phones that hold a child's code, if
+// any does (spec 39.6): words gets the child's first name and gives the
+// Uzbek, Russian and English texts. Another feature's parent notices (the
+// homework check's, spec 43.4) keep their words with them.
+func TellParents(ctx context.Context, db pushdb.DBTX, now time.Time, student int32, n Notice, words func(name string) (uz, ru, en Text)) (bool, error) {
+	return tellParents(ctx, db, now, student, n, words)
+}
+
+// ProperName is a first name as it is written (the school's records keep
+// some in capitals).
+func ProperName(s string) string { return properName(s) }
+
 // properName is a first name as it is written: the school's records keep
 // some in capitals.
 func properName(s string) string {

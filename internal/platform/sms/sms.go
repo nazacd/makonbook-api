@@ -23,10 +23,18 @@ import (
 	"time"
 )
 
-// Message is a code's SMS: Text is the whole message with the code in it;
-// Code is the code alone, for a gateway that puts it into a template it has
-// approved (PlayMobile with a template id).
-type Message struct{ Text, Code string }
+// Message is an SMS. A code's (spec 21): Text is the whole message with the
+// code in it; Code is the code alone, for a gateway that puts it into a
+// template it has approved (PlayMobile with a template id). Any other kind
+// (the parents' homework alerts, spec 43.4) has no Code: Text, or with
+// Template a PlayMobile template of its own and its Vars. ID, when set, is
+// the gateway's message id (the same on a retry of the same alert).
+type Message struct {
+	Text, Code string
+	Template   string
+	Vars       map[string]string
+	ID         string
+}
 
 // Sender sends one message to an E.164 phone number.
 type Sender interface {
@@ -198,14 +206,21 @@ func (p *PlayMobile) Send(ctx context.Context, phone string, m Message) error {
 	id := make([]byte, 9)
 	_, _ = rand.Read(id)
 	item := map[string]any{"recipient": recipient, "message-id": "mb" + hex.EncodeToString(id)} // 20 characters, as the old app's
-	if p.TemplateID != "" {
+	if m.ID != "" {
+		item["message-id"] = m.ID
+	}
+	switch {
+	case m.Template != "": // another kind's own template
+		item["template-id"] = m.Template
+		item["variables"] = m.Vars
+	case m.Code != "" && p.TemplateID != "":
 		variable := p.Variable
 		if variable == "" {
 			variable = "code"
 		}
 		item["template-id"] = p.TemplateID
 		item["variables"] = map[string]string{variable: m.Code}
-	} else {
+	default:
 		item["sms"] = map[string]any{"originator": p.Originator, "content": map[string]string{"text": m.Text}}
 	}
 	var body bytes.Buffer

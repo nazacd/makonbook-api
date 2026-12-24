@@ -157,7 +157,19 @@ CREATE TABLE homework_alerts (
 );
 CREATE INDEX homework_alerts_pending_idx ON homework_alerts (next_at) WHERE status = 'pending';
 
+-- The app's notice to a parent: its own kind (and the parent's category
+-- "homework", spec 39.5).
+ALTER TABLE notifications DROP CONSTRAINT notifications_kind_check;
+ALTER TABLE notifications ADD CONSTRAINT notifications_kind_check CHECK (kind IN (
+    'assignment', 'rating', 'exam', 'support',
+    'arena', 'practice', 'competition', 'reminder', 'attendance', 'office', 'homework'));
+
 -- +goose Down
+DELETE FROM notifications WHERE kind = 'homework';
+ALTER TABLE notifications DROP CONSTRAINT notifications_kind_check;
+ALTER TABLE notifications ADD CONSTRAINT notifications_kind_check CHECK (kind IN (
+    'assignment', 'rating', 'exam', 'support',
+    'arena', 'practice', 'competition', 'reminder', 'attendance', 'office'));
 DROP TABLE homework_alerts;
 DROP TABLE parent_bot_state;
 DROP TABLE parent_bot_chats;

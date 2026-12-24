@@ -101,6 +101,18 @@ type Config struct {
 	TelegramResultsChatID     int64
 	TelegramResultsSkipTopics []int64
 
+	// The parents' Telegram bot (makonbook parents-bot, spec 43.4): its own
+	// bot from @BotFather (a secret). Empty: no bot, alerts by SMS and the
+	// app only.
+	TelegramParentsToken string
+	// The homework alerts' SMS (spec 43.4), through SMS_PROVIDER: off until
+	// PARENT_SMS=on (texts approved with the gateway); ParentSMSLang uz
+	// (default), ru or both; PlayMobileParentTemplate, a Playmobile template
+	// of the alert ({name}, {group}, {date}), else the text is sent as it is.
+	ParentSMS                bool
+	ParentSMSLang            string
+	PlayMobileParentTemplate string
+
 	// DemoPassword is the password of the demo accounts store reviewers sign
 	// in with (internal/demo; demo.student and demo.teacher). Secret.
 	// Optional: without it there are no demo accounts.
@@ -337,6 +349,20 @@ func Load(getenv func(string) string) (Config, error) {
 		cfg.TelegramResultsSkipTopics = append(cfg.TelegramResultsSkipTopics, id)
 	}
 
+	cfg.TelegramParentsToken = strings.TrimSpace(getenv("TELEGRAM_PARENTS_TOKEN"))
+	switch v := strings.ToLower(strings.TrimSpace(getenv("PARENT_SMS"))); v {
+	case "", "off":
+	case "on":
+		cfg.ParentSMS = true
+	default:
+		errs = append(errs, fmt.Errorf("PARENT_SMS must be on or off, got %q", v))
+	}
+	cfg.ParentSMSLang = withDefault(strings.ToLower(strings.TrimSpace(getenv("PARENT_SMS_LANG"))), "uz")
+	if cfg.ParentSMSLang != "uz" && cfg.ParentSMSLang != "ru" && cfg.ParentSMSLang != "both" {
+		errs = append(errs, fmt.Errorf("PARENT_SMS_LANG must be uz, ru or both, got %q", cfg.ParentSMSLang))
+	}
+	cfg.PlayMobileParentTemplate = strings.TrimSpace(getenv("PLAYMOBILE_PARENT_TEMPLATE_ID"))
+
 	cfg.TelegramBotToken = getenv("TELEGRAM_BOT_TOKEN")
 	cfg.TelegramAlertChatID = getenv("TELEGRAM_ALERT_CHAT_ID")
 	if (cfg.TelegramBotToken == "") != (cfg.TelegramAlertChatID == "") {
@@ -401,6 +427,9 @@ func Load(getenv func(string) string) (Config, error) {
 
 	errs = append(errs, cfg.loadAccounts(getenv)...)
 	errs = append(errs, cfg.loadPush(getenv)...)
+	if cfg.ParentSMS && cfg.SMSProvider == "" {
+		errs = append(errs, errors.New("PARENT_SMS=on needs SMS_PROVIDER (playmobile)"))
+	}
 
 	return cfg, errors.Join(errs...)
 }

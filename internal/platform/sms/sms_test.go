@@ -184,3 +184,27 @@ func TestPlayMobile(t *testing.T) {
 		t.Errorf("a 400: %v", err)
 	}
 }
+
+// Another kind of message (a homework alert, spec 43.4): its own template and
+// variables, or its text from the originator even when the verification
+// template is set; its id kept for a retry.
+func TestPlayMobileAlert(t *testing.T) {
+	ctx := context.Background()
+	srv, got := playMobile(t, http.StatusOK, "Request is received")
+	p := &PlayMobile{URL: srv.URL, Login: "makon", Password: "secret", Originator: "SATMAKON", TemplateID: "4821"}
+	alert := Message{Text: "SAT MAKON: an alert", ID: "hw000000000000000042"}
+	if err := p.Send(ctx, "+998901234567", alert); err != nil {
+		t.Fatal(err)
+	}
+	m := (*got)[0]
+	if m["message-id"] != "hw000000000000000042" || m["template-id"] != nil || fmt.Sprint(m["sms"].(map[string]any)["content"]) != "map[text:SAT MAKON: an alert]" {
+		t.Errorf("an alert's text: %v", m)
+	}
+	alert.Template, alert.Vars = "5000", map[string]string{"name": "Ali", "group": "Math 1", "date": "24-dekabr"}
+	if err := p.Send(ctx, "+998901234567", alert); err != nil {
+		t.Fatal(err)
+	}
+	if m := (*got)[1]; m["template-id"] != "5000" || fmt.Sprint(m["variables"]) != "map[date:24-dekabr group:Math 1 name:Ali]" || m["sms"] != nil {
+		t.Errorf("an alert's template: %v", m)
+	}
+}
