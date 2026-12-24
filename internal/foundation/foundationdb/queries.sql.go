@@ -355,6 +355,7 @@ type GetPositionParams struct {
 	Course  string
 }
 
+// A group's anchor in the old count (41.10), read once to seed its flow.
 func (q *Queries) GetPosition(ctx context.Context, arg GetPositionParams) (FoundationGroupPosition, error) {
 	row := q.db.QueryRow(ctx, getPosition, arg.GroupID, arg.Course)
 	var i FoundationGroupPosition
@@ -848,30 +849,6 @@ type InsertPassagesParams struct {
 	Version   int32
 	PassageID string
 	Data      []byte
-}
-
-const insertPosition = `-- name: InsertPosition :exec
-INSERT INTO foundation_group_position (group_id, course, lesson, since, set_by_teacher)
-VALUES ($1, $2, $3, $4, NULL)
-ON CONFLICT (group_id, course) DO NOTHING
-`
-
-type InsertPositionParams struct {
-	GroupID int32
-	Course  string
-	Lesson  int16
-	Since   pgtype.Date
-}
-
-// The default anchor, written once (a teacher's change replaces it).
-func (q *Queries) InsertPosition(ctx context.Context, arg InsertPositionParams) error {
-	_, err := q.db.Exec(ctx, insertPosition,
-		arg.GroupID,
-		arg.Course,
-		arg.Lesson,
-		arg.Since,
-	)
-	return err
 }
 
 type InsertSetsParams struct {
@@ -1596,32 +1573,6 @@ func (q *Queries) SetDue(ctx context.Context, arg SetDueParams) (FoundationDueDa
 		&i.UpdatedAt,
 	)
 	return i, err
-}
-
-const setPosition = `-- name: SetPosition :exec
-INSERT INTO foundation_group_position (group_id, course, lesson, since, set_by_teacher)
-VALUES ($1, $2, $3, $4, $5)
-ON CONFLICT (group_id, course) DO UPDATE
-SET lesson = excluded.lesson, since = excluded.since, set_by_teacher = excluded.set_by_teacher, updated_at = now()
-`
-
-type SetPositionParams struct {
-	GroupID   int32
-	Course    string
-	Lesson    int16
-	Since     pgtype.Date
-	TeacherID pgtype.Int4
-}
-
-func (q *Queries) SetPosition(ctx context.Context, arg SetPositionParams) error {
-	_, err := q.db.Exec(ctx, setPosition,
-		arg.GroupID,
-		arg.Course,
-		arg.Lesson,
-		arg.Since,
-		arg.TeacherID,
-	)
-	return err
 }
 
 const sets = `-- name: Sets :many

@@ -215,21 +215,11 @@ ORDER BY group_id, id;
 -- name: GroupExceptions :many
 SELECT group_id, date, action FROM rating_exceptions WHERE group_id = ANY (@group_ids::int[]) ORDER BY group_id, date;
 
+-- A group's anchor in the old count (41.10), read once to seed its flow.
 -- name: GetPosition :one
 SELECT group_id, course, lesson, since, set_by_teacher, updated_at
 FROM foundation_group_position WHERE group_id = @group_id AND course = @course;
 
--- The default anchor, written once (a teacher's change replaces it).
--- name: InsertPosition :exec
-INSERT INTO foundation_group_position (group_id, course, lesson, since, set_by_teacher)
-VALUES (@group_id, @course, @lesson, @since, NULL)
-ON CONFLICT (group_id, course) DO NOTHING;
-
--- name: SetPosition :exec
-INSERT INTO foundation_group_position (group_id, course, lesson, since, set_by_teacher)
-VALUES (@group_id, @course, @lesson, @since, @teacher_id)
-ON CONFLICT (group_id, course) DO UPDATE
-SET lesson = excluded.lesson, since = excluded.since, set_by_teacher = excluded.set_by_teacher, updated_at = now();
 
 -- A group's lesson days from since to before today: those held (attendance
 -- taken in the app or in HolliHop) and all of them; and whether the group
