@@ -2013,3 +2013,26 @@ export function useCourseGroup(id: number) {
     queryFn: () => call(api.GET("/v1/admin/courses/groups/{id}", { params: { path: { id } } })),
   });
 }
+
+export type Jump = Schemas["FoundationJump"];
+
+/** The large lesson changes to review (all: the reviewed ones too). */
+export function useCourseReviews(all: boolean) {
+  return useQuery({
+    queryKey: ["courses", "reviews", all],
+    queryFn: () => call(api.GET("/v1/admin/courses/reviews", { params: { query: all ? { all: true } : {} } })),
+    placeholderData: keepPreviousData,
+  });
+}
+
+/** Mark a large lesson change reviewed, or undo it. */
+export function useJumpAction() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, undo }: { id: number; undo: boolean }) =>
+      undo
+        ? call(api.POST("/v1/admin/courses/reviews/{id}/undo", { params: { header: CSRF, path: { id } } }))
+        : call(api.POST("/v1/admin/courses/reviews/{id}/review", { params: { header: CSRF, path: { id } } })),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: ["courses"] }),
+  });
+}

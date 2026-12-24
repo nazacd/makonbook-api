@@ -123,8 +123,14 @@ func TestFlow(t *testing.T) {
 		t.Fatalf("a new flow: %d %s", r.status, r.raw)
 	}
 	r = e.do(get, "/v1/me/foundation", one, "")
-	if s, lock := lessonState(r, 0, 0); s != StateLocked || lock != LockNotStarted || r.body["group_lesson"] != nil {
-		t.Errorf("lesson 1 before it starts: %s", r.raw)
+	if s, _ := lessonState(r, 0, 0); s != StateOpen || r.body["group_lesson"] != nil {
+		t.Errorf("lesson 1 before it starts is open: %s", r.raw)
+	}
+	if s, lock := lessonState(r, 0, 1); s != StateLocked || lock != LockNotStarted {
+		t.Errorf("lesson 2 before anything starts: %s %v", s, lock)
+	}
+	if r := e.do(get, flow, teacher, ""); r.body["setup"].(map[string]any)["done"] != false || r.body["setup"].(map[string]any)["suggested"] != "l-1" {
+		t.Errorf("a new group's setup: %v", r.body["setup"])
 	}
 	for _, c := range []struct {
 		path, body, code string

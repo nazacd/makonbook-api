@@ -137,7 +137,16 @@ function Row({ g }: { g: CourseGroup }) {
       <td className="num tabular">
         {g.lessons_done} / {g.lessons}
       </td>
-      <td className="num tabular">{g.extra_stops}</td>
+      <td className="num tabular">
+        {g.extra_stops}
+        {g.open_reviews > 0 && (
+          <div>
+            <Link to="/courses/reviews" className="chip warning">
+              {tn(g.open_reviews, '{n} to review', '{n} to review')}
+            </Link>
+          </div>
+        )}
+      </td>
       <td className="small nowrap">{g.started_on ? plainDate(g.started_on) : <span className="faint">{t('Not started|course')}</span>}</td>
       <td className="small nowrap">{g.planned_end ? plainDate(g.planned_end) : <span className="faint">{t('None')}</span>}</td>
       <td className="small nowrap">{g.expected_end ? plainDate(g.expected_end) : <span className="faint">{t('None')}</span>}</td>

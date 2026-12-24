@@ -6,6 +6,7 @@ import { Empty, ErrorNotice, Loading, Notice, PageIcon } from '../components/ui'
 import { msg, t, tn } from '../i18n';
 import { dateTime, plainDate } from '../lib/dates';
 import { FlowChip, Late } from './DelaysPage';
+import { JumpEnds, JumpSize } from './ReviewsPage';
 
 // A group's lesson flow (spec 42.3): its places in order with who moved each
 // on and when, its extra stops, and every action its teachers took.
@@ -18,6 +19,7 @@ const ACTION: Record<Flow['log'][number]['action'], string> = {
   done: msg('Confirmed done'),
   extra_stop: msg('Added an extra stop'),
   undo: msg('Undid'),
+  set: msg('Set the group’s lesson'),
 };
 
 function By({ mark }: { mark: Mark }) {
@@ -63,6 +65,10 @@ export function CourseGroupPage() {
             {d.lessons_done} / {d.lessons}
           </b>
           <span>{t('Lessons done')}</span>
+        </div>
+        <div className="stat">
+          <b className="tabular">{d.lessons_outside}</b>
+          <span>{t('Taught outside the app')}</span>
         </div>
         <div className="stat">
           <b>{d.extra_stops}</b>
@@ -114,6 +120,47 @@ export function CourseGroupPage() {
             </tbody>
           </table>
         </div>
+      </div>
+
+      <div className="panel">
+        <h2>{t('Lesson changes')}</h2>
+        {d.jump_list.length === 0 ? (
+          <Empty>{t('The group’s lesson was never set by hand.')}</Empty>
+        ) : (
+          <div className="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>{t('When')}</th>
+                  <th>{t('Who')}</th>
+                  <th>{t('Change|lesson')}</th>
+                  <th>{t('Reason')}</th>
+                  <th>{t('Delay')}</th>
+                  <th>{t('State')}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {d.jump_list.map((j) => (
+                  <tr key={j.id} className={j.undone_at ? 'faint' : undefined}>
+                    <td className="small nowrap">{dateTime(j.at)}</td>
+                    <td className="small">{j.teacher ?? t('Someone')}</td>
+                    <td className="small">
+                      {j.setup ? t('Set up at {to}', { to: j.to_title }) : t('Moved from {from} to {to}', { from: j.from_title ?? t('None'), to: j.to_title })}{' '}
+                      {!j.setup && <JumpSize jump={j.jump} />}
+                    </td>
+                    <td className="small">{j.reason}</td>
+                    <td>
+                      <JumpEnds j={j} />
+                    </td>
+                    <td className="small">
+                      {j.undone_at ? t('Undone') : j.needs_review ? (j.reviewed_at ? t('Reviewed') : t('Waiting for review')) : t('None')}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
       </div>
 
       <div className="panel">

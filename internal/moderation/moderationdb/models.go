@@ -639,15 +639,30 @@ type FoundationFigure struct {
 }
 
 type FoundationFlowAction struct {
-	ID          int64
-	GroupID     int32
-	Course      string
-	Action      string
-	Place       string
-	Undoes      pgtype.Int8
-	TeacherID   pgtype.Int4
-	ByMigration bool
-	CreatedAt   pgtype.Timestamptz
+	ID             int64
+	GroupID        int32
+	Course         string
+	Action         string
+	Place          string
+	Undoes         pgtype.Int8
+	TeacherID      pgtype.Int4
+	ByMigration    bool
+	CreatedAt      pgtype.Timestamptz
+	Setup          bool
+	FromPlace      pgtype.Text
+	Jump           pgtype.Int2
+	Reason         pgtype.Text
+	EstStart       pgtype.Date
+	PlannedBefore  pgtype.Date
+	PlannedAfter   pgtype.Date
+	ExpectedBefore pgtype.Date
+	ExpectedAfter  pgtype.Date
+	LateBefore     pgtype.Int2
+	LateAfter      pgtype.Int2
+	NeedsReview    bool
+	ReviewedAt     pgtype.Timestamptz
+	ReviewedBy     pgtype.Text
+	ByAdmin        pgtype.Text
 }
 
 type FoundationFlowCutover struct {

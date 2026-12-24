@@ -218,6 +218,7 @@ func Handler(d Deps) http.Handler {
 	var courses *foundation.Handler // the courses (spec 41, 42), while FOUNDATION_V2 is on
 	if d.FoundationV2 {
 		foundationSvc := foundation.NewService(d.Pool).WithLocation(d.Location).WithMarker(d.FoundationMarker).WithXP(xpSvc.HookAwarded()).
+			WithNotifier(notifier, adminURL).
 			WithLogos(roadmapSvc.LogoURLs, foundation.UniversityLogos(universitiesSvc.List))
 		// Each old roadmap gives way to the new course of its subject and
 		// level while that course is live (spec 41.5, 42.1).

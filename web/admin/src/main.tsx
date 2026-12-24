@@ -144,6 +144,12 @@ const router = createBrowserRouter([
         }),
       },
       {
+        path: "courses/reviews",
+        lazy: async () => ({
+          Component: (await import("./courses/ReviewsPage")).ReviewsPage,
+        }),
+      },
+      {
         path: "courses/groups/:id",
         lazy: async () => ({
           Component: (await import("./courses/GroupPage")).CourseGroupPage,

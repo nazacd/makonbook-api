@@ -242,7 +242,7 @@ func (q *Queries) FirstImport(ctx context.Context, courseID string) (pgtype.Time
 }
 
 const flowActions = `-- name: FlowActions :many
-SELECT id, group_id, course, action, place, undoes, teacher_id, by_migration, created_at FROM foundation_flow_actions WHERE group_id = ANY ($1::int[]) AND course = $2
+SELECT id, group_id, course, action, place, undoes, teacher_id, by_migration, created_at, setup, from_place, jump, reason, est_start, planned_before, planned_after, expected_before, expected_after, late_before, late_after, needs_review, reviewed_at, reviewed_by, by_admin FROM foundation_flow_actions WHERE group_id = ANY ($1::int[]) AND course = $2
 ORDER BY group_id, id
 `
 
@@ -271,6 +271,21 @@ func (q *Queries) FlowActions(ctx context.Context, arg FlowActionsParams) ([]Fou
 			&i.TeacherID,
 			&i.ByMigration,
 			&i.CreatedAt,
+			&i.Setup,
+			&i.FromPlace,
+			&i.Jump,
+			&i.Reason,
+			&i.EstStart,
+			&i.PlannedBefore,
+			&i.PlannedAfter,
+			&i.ExpectedBefore,
+			&i.ExpectedAfter,
+			&i.LateBefore,
+			&i.LateAfter,
+			&i.NeedsReview,
+			&i.ReviewedAt,
+			&i.ReviewedBy,
+			&i.ByAdmin,
 		); err != nil {
 			return nil, err
 		}
@@ -291,6 +306,42 @@ func (q *Queries) FlowCutover(ctx context.Context) (pgtype.Timestamptz, error) {
 	var since pgtype.Timestamptz
 	err := row.Scan(&since)
 	return since, err
+}
+
+const getAction = `-- name: GetAction :one
+SELECT id, group_id, course, action, place, undoes, teacher_id, by_migration, created_at, setup, from_place, jump, reason, est_start, planned_before, planned_after, expected_before, expected_after, late_before, late_after, needs_review, reviewed_at, reviewed_by, by_admin FROM foundation_flow_actions WHERE id = $1
+`
+
+func (q *Queries) GetAction(ctx context.Context, id int64) (FoundationFlowAction, error) {
+	row := q.db.QueryRow(ctx, getAction, id)
+	var i FoundationFlowAction
+	err := row.Scan(
+		&i.ID,
+		&i.GroupID,
+		&i.Course,
+		&i.Action,
+		&i.Place,
+		&i.Undoes,
+		&i.TeacherID,
+		&i.ByMigration,
+		&i.CreatedAt,
+		&i.Setup,
+		&i.FromPlace,
+		&i.Jump,
+		&i.Reason,
+		&i.EstStart,
+		&i.PlannedBefore,
+		&i.PlannedAfter,
+		&i.ExpectedBefore,
+		&i.ExpectedAfter,
+		&i.LateBefore,
+		&i.LateAfter,
+		&i.NeedsReview,
+		&i.ReviewedAt,
+		&i.ReviewedBy,
+		&i.ByAdmin,
+	)
+	return i, err
 }
 
 const getAttempt = `-- name: GetAttempt :one
@@ -629,7 +680,7 @@ func (q *Queries) HeldDays(ctx context.Context, arg HeldDaysParams) (HeldDaysRow
 const insertAction = `-- name: InsertAction :one
 INSERT INTO foundation_flow_actions (group_id, course, action, place, undoes, teacher_id, by_migration)
 VALUES ($1, $2, $3, $4, $5, $6, $7)
-RETURNING id, group_id, course, action, place, undoes, teacher_id, by_migration, created_at
+RETURNING id, group_id, course, action, place, undoes, teacher_id, by_migration, created_at, setup, from_place, jump, reason, est_start, planned_before, planned_after, expected_before, expected_after, late_before, late_after, needs_review, reviewed_at, reviewed_by, by_admin
 `
 
 type InsertActionParams struct {
@@ -663,6 +714,74 @@ func (q *Queries) InsertAction(ctx context.Context, arg InsertActionParams) (Fou
 		&i.TeacherID,
 		&i.ByMigration,
 		&i.CreatedAt,
+		&i.Setup,
+		&i.FromPlace,
+		&i.Jump,
+		&i.Reason,
+		&i.EstStart,
+		&i.PlannedBefore,
+		&i.PlannedAfter,
+		&i.ExpectedBefore,
+		&i.ExpectedAfter,
+		&i.LateBefore,
+		&i.LateAfter,
+		&i.NeedsReview,
+		&i.ReviewedAt,
+		&i.ReviewedBy,
+		&i.ByAdmin,
+	)
+	return i, err
+}
+
+const insertAdminUndo = `-- name: InsertAdminUndo :one
+INSERT INTO foundation_flow_actions (group_id, course, action, place, undoes, by_admin)
+VALUES ($1, $2, 'undo', $3, $4, $5)
+RETURNING id, group_id, course, action, place, undoes, teacher_id, by_migration, created_at, setup, from_place, jump, reason, est_start, planned_before, planned_after, expected_before, expected_after, late_before, late_after, needs_review, reviewed_at, reviewed_by, by_admin
+`
+
+type InsertAdminUndoParams struct {
+	GroupID int32
+	Course  string
+	Place   string
+	Undoes  pgtype.Int8
+	ByAdmin pgtype.Text
+}
+
+// An admin's undo of an action (a manager's undo of a large jump).
+func (q *Queries) InsertAdminUndo(ctx context.Context, arg InsertAdminUndoParams) (FoundationFlowAction, error) {
+	row := q.db.QueryRow(ctx, insertAdminUndo,
+		arg.GroupID,
+		arg.Course,
+		arg.Place,
+		arg.Undoes,
+		arg.ByAdmin,
+	)
+	var i FoundationFlowAction
+	err := row.Scan(
+		&i.ID,
+		&i.GroupID,
+		&i.Course,
+		&i.Action,
+		&i.Place,
+		&i.Undoes,
+		&i.TeacherID,
+		&i.ByMigration,
+		&i.CreatedAt,
+		&i.Setup,
+		&i.FromPlace,
+		&i.Jump,
+		&i.Reason,
+		&i.EstStart,
+		&i.PlannedBefore,
+		&i.PlannedAfter,
+		&i.ExpectedBefore,
+		&i.ExpectedAfter,
+		&i.LateBefore,
+		&i.LateAfter,
+		&i.NeedsReview,
+		&i.ReviewedAt,
+		&i.ReviewedBy,
+		&i.ByAdmin,
 	)
 	return i, err
 }
@@ -851,6 +970,85 @@ type InsertPassagesParams struct {
 	Data      []byte
 }
 
+const insertSet = `-- name: InsertSet :one
+
+INSERT INTO foundation_flow_actions (group_id, course, action, place, teacher_id, setup, from_place, jump, reason, est_start,
+    planned_before, planned_after, expected_before, expected_after, late_before, late_after, needs_review)
+VALUES ($1, $2, 'set', $3, $4, $5, $6, $7, $8,
+    $9, $10, $11, $12,
+    $13, $14, $15, $16)
+RETURNING id, group_id, course, action, place, undoes, teacher_id, by_migration, created_at, setup, from_place, jump, reason, est_start, planned_before, planned_after, expected_before, expected_after, late_before, late_after, needs_review, reviewed_at, reviewed_by, by_admin
+`
+
+type InsertSetParams struct {
+	GroupID        int32
+	Course         string
+	Place          string
+	TeacherID      pgtype.Int4
+	Setup          bool
+	FromPlace      pgtype.Text
+	Jump           pgtype.Int2
+	Reason         pgtype.Text
+	EstStart       pgtype.Date
+	PlannedBefore  pgtype.Date
+	PlannedAfter   pgtype.Date
+	ExpectedBefore pgtype.Date
+	ExpectedAfter  pgtype.Date
+	LateBefore     pgtype.Int2
+	LateAfter      pgtype.Int2
+	NeedsReview    bool
+}
+
+// Setting a group's lesson (spec 42.3) ---------------------------------------
+func (q *Queries) InsertSet(ctx context.Context, arg InsertSetParams) (FoundationFlowAction, error) {
+	row := q.db.QueryRow(ctx, insertSet,
+		arg.GroupID,
+		arg.Course,
+		arg.Place,
+		arg.TeacherID,
+		arg.Setup,
+		arg.FromPlace,
+		arg.Jump,
+		arg.Reason,
+		arg.EstStart,
+		arg.PlannedBefore,
+		arg.PlannedAfter,
+		arg.ExpectedBefore,
+		arg.ExpectedAfter,
+		arg.LateBefore,
+		arg.LateAfter,
+		arg.NeedsReview,
+	)
+	var i FoundationFlowAction
+	err := row.Scan(
+		&i.ID,
+		&i.GroupID,
+		&i.Course,
+		&i.Action,
+		&i.Place,
+		&i.Undoes,
+		&i.TeacherID,
+		&i.ByMigration,
+		&i.CreatedAt,
+		&i.Setup,
+		&i.FromPlace,
+		&i.Jump,
+		&i.Reason,
+		&i.EstStart,
+		&i.PlannedBefore,
+		&i.PlannedAfter,
+		&i.ExpectedBefore,
+		&i.ExpectedAfter,
+		&i.LateBefore,
+		&i.LateAfter,
+		&i.NeedsReview,
+		&i.ReviewedAt,
+		&i.ReviewedBy,
+		&i.ByAdmin,
+	)
+	return i, err
+}
+
 type InsertSetsParams struct {
 	Version int32
 	SetID   string
@@ -917,6 +1115,108 @@ func (q *Queries) Items(ctx context.Context, arg ItemsParams) ([]ItemsRow, error
 			&i.Student,
 			&i.Reveal,
 			&i.Note,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const jumps = `-- name: Jumps :many
+SELECT a.id, a.group_id, a.course, a.action, a.place, a.undoes, a.teacher_id, a.by_migration, a.created_at, a.setup, a.from_place, a.jump, a.reason, a.est_start, a.planned_before, a.planned_after, a.expected_before, a.expected_after, a.late_before, a.late_after, a.needs_review, a.reviewed_at, a.reviewed_by, a.by_admin, g.name AS group_name, g.office_id, coalesce(o.name, '')::text AS office,
+       coalesce(t.first_name || ' ' || t.last_name, '')::text AS teacher_name,
+       (SELECT u.created_at FROM foundation_flow_actions u WHERE u.undoes = a.id)::timestamptz AS undone_at
+FROM foundation_flow_actions a JOIN groups g ON g.id = a.group_id LEFT JOIN offices o ON o.id = g.office_id
+LEFT JOIN teachers t ON t.id = a.teacher_id
+WHERE a.action = 'set' AND a.needs_review AND ($1::bool OR a.reviewed_at IS NULL)
+  AND ($2::bool OR g.office_id = ANY ($3::int[]))
+ORDER BY a.created_at DESC, a.id DESC
+LIMIT 500
+`
+
+type JumpsParams struct {
+	Every      bool
+	AllOffices bool
+	OfficeIds  []int32
+}
+
+type JumpsRow struct {
+	ID             int64
+	GroupID        int32
+	Course         string
+	Action         string
+	Place          string
+	Undoes         pgtype.Int8
+	TeacherID      pgtype.Int4
+	ByMigration    bool
+	CreatedAt      pgtype.Timestamptz
+	Setup          bool
+	FromPlace      pgtype.Text
+	Jump           pgtype.Int2
+	Reason         pgtype.Text
+	EstStart       pgtype.Date
+	PlannedBefore  pgtype.Date
+	PlannedAfter   pgtype.Date
+	ExpectedBefore pgtype.Date
+	ExpectedAfter  pgtype.Date
+	LateBefore     pgtype.Int2
+	LateAfter      pgtype.Int2
+	NeedsReview    bool
+	ReviewedAt     pgtype.Timestamptz
+	ReviewedBy     pgtype.Text
+	ByAdmin        pgtype.Text
+	GroupName      string
+	OfficeID       pgtype.Int4
+	Office         string
+	TeacherName    string
+	UndoneAt       pgtype.Timestamptz
+}
+
+// The large jumps waiting for review, and (with every) those reviewed too,
+// newest first.
+func (q *Queries) Jumps(ctx context.Context, arg JumpsParams) ([]JumpsRow, error) {
+	rows, err := q.db.Query(ctx, jumps, arg.Every, arg.AllOffices, arg.OfficeIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []JumpsRow
+	for rows.Next() {
+		var i JumpsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.GroupID,
+			&i.Course,
+			&i.Action,
+			&i.Place,
+			&i.Undoes,
+			&i.TeacherID,
+			&i.ByMigration,
+			&i.CreatedAt,
+			&i.Setup,
+			&i.FromPlace,
+			&i.Jump,
+			&i.Reason,
+			&i.EstStart,
+			&i.PlannedBefore,
+			&i.PlannedAfter,
+			&i.ExpectedBefore,
+			&i.ExpectedAfter,
+			&i.LateBefore,
+			&i.LateAfter,
+			&i.NeedsReview,
+			&i.ReviewedAt,
+			&i.ReviewedBy,
+			&i.ByAdmin,
+			&i.GroupName,
+			&i.OfficeID,
+			&i.Office,
+			&i.TeacherName,
+			&i.UndoneAt,
 		); err != nil {
 			return nil, err
 		}
@@ -1420,6 +1720,24 @@ UPDATE foundation_extra_stops SET removed_at = now() WHERE id = $1 AND removed_a
 func (q *Queries) RemoveExtraStop(ctx context.Context, id pgtype.UUID) error {
 	_, err := q.db.Exec(ctx, removeExtraStop, id)
 	return err
+}
+
+const reviewAction = `-- name: ReviewAction :execrows
+UPDATE foundation_flow_actions SET reviewed_at = now(), reviewed_by = $1
+WHERE id = $2 AND needs_review AND reviewed_at IS NULL
+`
+
+type ReviewActionParams struct {
+	ReviewedBy pgtype.Text
+	ID         int64
+}
+
+func (q *Queries) ReviewAction(ctx context.Context, arg ReviewActionParams) (int64, error) {
+	result, err := q.db.Exec(ctx, reviewAction, arg.ReviewedBy, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const roster = `-- name: Roster :many

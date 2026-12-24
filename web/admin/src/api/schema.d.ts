@@ -2108,6 +2108,58 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/teacher/groups/{groupId}/foundation/flow/lesson/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * What setting the group's lesson would do (a dry run)
+         * @description The effects of setting the group's lesson to `lesson`, changing nothing: the places that would become
+         *     done, taught outside the app (`outside`), those that reopen (`reopened`, its `extra_stops` among them: back
+         *     to not yet, their content kept), where the group is and how far it moves (`jump`, back negative), whether it
+         *     is the setup (the first: any size, no reason), whether it needs a reason and a manager's review (3 lessons
+         *     or more after the setup), the course start and ends before and after (`before`, `after`, `late_change`),
+         *     and how many students would be told.
+         */
+        post: operations["teacherFoundationLessonPreview"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/teacher/groups/{groupId}/foundation/flow/lesson": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Set the group's lesson (the setup, or a change)
+         * @description "Where is your group?": the first time, the setup (any lesson; `setup.suggested` offers the seed's guess, else
+         *     lesson 1). Later, a change to any lesson. The places before the lesson become done (taught outside the app
+         *     when they were not: its students owe nothing there and it counts as done for them), the lesson learning,
+         *     the places after it not yet (an extra stop's content is kept). Kept in the log with where the group was,
+         *     the jump, the reason and the ends before and after (the delays' record, never rewritten); undone with Undo
+         *     like any action. A change of 3 lessons or more after the setup needs a `reason` (`422 reason_required`),
+         *     applies at once, waits for a manager's review on the Delays page and is told to the admins' chat. The
+         *     group's students are told.
+         */
+        post: operations["teacherFoundationSetLesson"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/teacher/groups/{groupId}/foundation/extra-stops/{stopId}": {
         parameters: {
             query?: never;
@@ -2720,6 +2772,58 @@ export interface paths {
          *     group's flow is stored (the seed job, or its first action).
          */
         post: operations["teacherCourseFlowUndo"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/teacher/groups/{groupId}/courses/{course}/flow/lesson/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * What setting the group's lesson would do (a dry run)
+         * @description The effects of setting the group's lesson to `lesson`, changing nothing: the places that would become
+         *     done, taught outside the app (`outside`), those that reopen (`reopened`, its `extra_stops` among them: back
+         *     to not yet, their content kept), where the group is and how far it moves (`jump`, back negative), whether it
+         *     is the setup (the first: any size, no reason), whether it needs a reason and a manager's review (3 lessons
+         *     or more after the setup), the course start and ends before and after (`before`, `after`, `late_change`),
+         *     and how many students would be told.
+         */
+        post: operations["teacherCourseLessonPreview"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/teacher/groups/{groupId}/courses/{course}/flow/lesson": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Set the group's lesson (the setup, or a change)
+         * @description "Where is your group?": the first time, the setup (any lesson; `setup.suggested` offers the seed's guess, else
+         *     lesson 1). Later, a change to any lesson. The places before the lesson become done (taught outside the app
+         *     when they were not: its students owe nothing there and it counts as done for them), the lesson learning,
+         *     the places after it not yet (an extra stop's content is kept). Kept in the log with where the group was,
+         *     the jump, the reason and the ends before and after (the delays' record, never rewritten); undone with Undo
+         *     like any action. A change of 3 lessons or more after the setup needs a `reason` (`422 reason_required`),
+         *     applies at once, waits for a manager's review on the Delays page and is told to the admins' chat. The
+         *     group's students are told.
+         */
+        post: operations["teacherCourseSetLesson"];
         delete?: never;
         options?: never;
         head?: never;
@@ -7754,6 +7858,67 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/admin/courses/reviews": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Large lesson changes to review
+         * @description The changes of 3 lessons or more (forward or back) after a group's setup, in the admin's branches, newest
+         *     first: waiting for review, or (`all=true`) every one. Each with the group, branch, teacher, from, to, the
+         *     jump, the reason, the ends before and after, the review and an undo. The `courses` right.
+         */
+        get: operations["adminCourseReviews"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/courses/reviews/{id}/review": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Mark a large lesson change reviewed */
+        post: operations["adminCourseReviewJump"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/courses/reviews/{id}/undo": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Undo a large lesson change
+         * @description A manager's undo: the group back exactly where it was before the change. Only while the change is the group's
+         *     last action (`409 flow_changed` once it has moved on). The undo is logged as the admin's (`by_admin`), and the
+         *     change marked reviewed by them.
+         */
+        post: operations["adminCourseUndoJump"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/admin/school": {
         parameters: {
             query?: never;
@@ -9580,6 +9745,8 @@ export interface components {
             group_state: components["schemas"]["FoundationFlowState"] | null;
             /** @description The student's group's extra stops after this lesson, in order (none without a group) */
             extra_stops: components["schemas"]["FoundationExtraStopEntry"][];
+            /** @description The student's group was taught it outside the app (its lesson was set past it): they may read and practise it, owe nothing there, and it counts as done for them (`done_lessons`, the course finished) */
+            taught_outside: boolean;
         };
         /**
          * @description Why it is locked: `enrolled_only` (past a free account's lessons), `not_started` (the student's group
@@ -10208,6 +10375,8 @@ export interface components {
             teacher: components["schemas"]["FoundationTeacherRef"] | null;
             /** @description The seed from the old count (41.10) */
             by_migration: boolean;
+            /** @description Done because the group's lesson was set past it (taught outside the app) */
+            outside: boolean;
         };
         FoundationPlace: {
             /** @description The lesson's id */
@@ -10237,7 +10406,21 @@ export interface components {
             /** Format: int64 */
             id: number;
             /** @enum {string} */
-            action: "start" | "done" | "extra_stop" | "undo";
+            action: "start" | "done" | "extra_stop" | "undo" | "set";
+            /** @description An admin's action (a manager's undo of a large jump) */
+            by_admin: string | null;
+            /** @description A set: the group's setup */
+            setup: boolean;
+            /** @description A set: the place the group was at */
+            from: string | null;
+            from_title: string | null;
+            /** @description A set: lessons moved, back negative */
+            jump: number | null;
+            reason: string | null;
+            needs_review: boolean;
+            /** Format: date-time */
+            reviewed_at: string | null;
+            reviewed_by: string | null;
             place: string;
             place_title: string;
             teacher: components["schemas"]["FoundationTeacherRef"] | null;
@@ -10249,6 +10432,85 @@ export interface components {
              * @description An undo: the action it undid
              */
             undoes: number | null;
+            /** Format: date-time */
+            undone_at: string | null;
+        };
+        FoundationLessonInput: {
+            /**
+             * @description A lesson id
+             * @example l-6
+             */
+            lesson: string;
+            /** @description Why: needed for a change of 3 lessons or more after the setup */
+            reason?: string;
+        };
+        /** @description A flow's course start and ends at a moment (spec 42.6) */
+        FoundationSnapshot: {
+            /** Format: date */
+            started_on: string | null;
+            /** Format: date */
+            planned_end: string | null;
+            /** Format: date */
+            expected_end: string | null;
+            late_days: number | null;
+            beyond_schedule: boolean;
+        };
+        /** @description What setting the group's lesson does (spec 42.3) */
+        FoundationLessonChange: {
+            lesson: string;
+            number: number;
+            title: string;
+            /** @description The place the group is at */
+            from: string | null;
+            from_title: string | null;
+            from_lesson: number;
+            /** @description Lessons moved; back is negative */
+            jump: number;
+            /** @description The first setup: any size, no reason, no review */
+            setup: boolean;
+            needs_reason: boolean;
+            needs_review: boolean;
+            /** @description Places that become done */
+            outside: string[];
+            /** @description Places done or learning that go back (the lesson set to learning, the rest to not yet) */
+            reopened: string[];
+            /** @description The reopened extra stops (their content kept) */
+            extra_stops: string[];
+            before: components["schemas"]["FoundationSnapshot"];
+            after: components["schemas"]["FoundationSnapshot"];
+            /** @description After's late days less before's */
+            late_change: number | null;
+            /** @description The group's students told */
+            students: number;
+            flow?: components["schemas"]["FoundationFlow"];
+        };
+        /** @description A set of a group's lesson, the delays' record of it (never rewritten) */
+        FoundationJump: {
+            /** Format: int64 */
+            id: number;
+            group: components["schemas"]["FoundationGroupHead"];
+            office: {
+                id: number;
+                name: string;
+            } | null;
+            course: string;
+            teacher: string | null;
+            /** Format: date-time */
+            at: string;
+            setup: boolean;
+            from: string | null;
+            from_title: string | null;
+            to: string;
+            to_title: string;
+            jump: number;
+            reason: string | null;
+            /** @description Planned and expected end and late days before (no start) */
+            before: components["schemas"]["FoundationSnapshot"];
+            after: components["schemas"]["FoundationSnapshot"];
+            needs_review: boolean;
+            /** Format: date-time */
+            reviewed_at: string | null;
+            reviewed_by: string | null;
             /** Format: date-time */
             undone_at: string | null;
         };
@@ -10266,6 +10528,13 @@ export interface components {
             places: components["schemas"]["FoundationPlace"][];
             /** @description The place learning */
             current: string | null;
+            /** @description "Where is your group?": whether the group was set up (a set, or a teacher's own start or done), and the lesson to offer (where the flow is: the seed's guess, else lesson 1) */
+            setup: {
+                done: boolean;
+                suggested: string;
+                lesson: number;
+                title: string;
+            };
             /** @description What each action applies to now; null where it can't */
             next: {
                 start: string | null;
@@ -10430,6 +10699,12 @@ export interface components {
             places: number;
             places_done: number;
             extra_stops: number;
+            /** @description Of the lessons done, those taught outside the app (not counted as taught in the app) */
+            lessons_outside: number;
+            /** @description Changes of the group's lesson after its setup (not undone) */
+            jumps: number;
+            /** @description Large jumps not reviewed yet */
+            open_reviews: number;
             /** @description The delay: the extra stops, in lessons */
             delay_lessons: number;
             /** Format: date */
@@ -10453,6 +10728,8 @@ export interface components {
         };
         AdminCourseGroupDetail: components["schemas"]["AdminCourseGroup"] & {
             flow: components["schemas"]["FoundationFlow"];
+            /** @description Every set of its lesson (the setup too), newest first */
+            jump_list: components["schemas"]["FoundationJump"][];
             /** @description Removed ones too */
             extra_stop_list: components["schemas"]["FoundationExtraStop"][];
         };
@@ -10506,6 +10783,8 @@ export interface components {
                     level_check_best: number | null;
                     level_check_passed: boolean;
                     level_check_tries: number;
+                    /** @description The group was taught it outside the app: the student owes nothing there, never missing */
+                    taught_outside: boolean;
                     homework_core: {
                         final: number;
                         total: number;
@@ -12516,7 +12795,7 @@ export interface components {
                  * @description Stable machine-readable code.
                  * @enum {string}
                  */
-                code: "not_found" | "internal" | "unavailable" | "bad_request" | "unauthorized" | "forbidden" | "rate_limited" | "invalid_credentials" | "account_locked" | "password_change_required" | "wrong_password" | "weak_password" | "invalid_username" | "username_taken" | "attendance_disabled" | "too_early" | "lesson_over" | "session_closed" | "invalid_code" | "code_expired" | "not_in_roster" | "device_already_used" | "marked_absent" | "edit_window_closed" | "not_admin" | "set_by_admin" | "role_protected" | "own_access" | "fired" | "version_conflict" | "invalid_question" | "invalid_attempt" | "attempt_id_taken" | "invalid_reviews" | "invalid_parent_code" | "invalid_report" | "test_not_found" | "invalid_parked" | "report_id_taken" | "invalid_goals" | "sms_unavailable" | "invalid_phone" | "too_many_tries" | "invalid_ticket" | "invalid_profile" | "no_account" | "google_taken" | "invalid_email" | "email_taken" | "email_unavailable" | "telegram_unavailable" | "telegram_no_phone" | "phone_already_set" | "phone_required" | "photo_too_large" | "invalid_photo" | "google_unavailable" | "apple_unavailable" | "school_account" | "enrolled_only" | "invalid_onboarding" | "not_needed" | "lesson_locked" | "no_questions" | "finished" | "invalid_answers" | "invalid_assessment" | "invalid_assignment" | "assignment_closed" | "not_open" | "not_an_assessment" | "has_work" | "invalid_page" | "invalid_games" | "invalid_deck" | "too_many_decks" | "deck_too_small" | "own_deck" | "invalid_practice" | "practice_open" | "already_checked" | "not_mergeable" | "competition_locked" | "invalid_competition" | "time_up" | "already_attempted" | "not_live" | "not_checkable" | "in_match" | "invalid_arena" | "not_your_match" | "match_over" | "question_closed" | "already_answered" | "invalid_choice" | "match_not_over" | "blocked" | "not_friends" | "not_accepting" | "no_room" | "slow_down" | "yourself" | "no_cup" | "cup_full" | "cup_started" | "wrong_password" | "not_cup_creator" | "too_few_players" | "too_many_cups" | "muted" | "name_not_allowed" | "tutor_off" | "tutor_limit" | "tutor_busy" | "tutor_unavailable" | "not_remixable" | "remix_failed" | "remix_limit" | "invalid_tutor" | "invalid_push_token" | "invalid_push" | "no_course" | "marker_unavailable" | "not_markable" | "no_items" | "no_extra_practice" | "attempt_finished" | "not_own_pace" | "not_a_test" | "item_final" | "self_item" | "not_self_item" | "invalid_answer" | "students_only" | "not_foundation_group" | "not_course_group" | "place_not_ready" | "place_not_learning" | "extra_stop_not_here" | "nothing_to_undo" | "flow_changed" | "position_retired";
+                code: "not_found" | "internal" | "unavailable" | "bad_request" | "unauthorized" | "forbidden" | "rate_limited" | "invalid_credentials" | "account_locked" | "password_change_required" | "wrong_password" | "weak_password" | "invalid_username" | "username_taken" | "attendance_disabled" | "too_early" | "lesson_over" | "session_closed" | "invalid_code" | "code_expired" | "not_in_roster" | "device_already_used" | "marked_absent" | "edit_window_closed" | "not_admin" | "set_by_admin" | "role_protected" | "own_access" | "fired" | "version_conflict" | "invalid_question" | "invalid_attempt" | "attempt_id_taken" | "invalid_reviews" | "invalid_parent_code" | "invalid_report" | "test_not_found" | "invalid_parked" | "report_id_taken" | "invalid_goals" | "sms_unavailable" | "invalid_phone" | "too_many_tries" | "invalid_ticket" | "invalid_profile" | "no_account" | "google_taken" | "invalid_email" | "email_taken" | "email_unavailable" | "telegram_unavailable" | "telegram_no_phone" | "phone_already_set" | "phone_required" | "photo_too_large" | "invalid_photo" | "google_unavailable" | "apple_unavailable" | "school_account" | "enrolled_only" | "invalid_onboarding" | "not_needed" | "lesson_locked" | "no_questions" | "finished" | "invalid_answers" | "invalid_assessment" | "invalid_assignment" | "assignment_closed" | "not_open" | "not_an_assessment" | "has_work" | "invalid_page" | "invalid_games" | "invalid_deck" | "too_many_decks" | "deck_too_small" | "own_deck" | "invalid_practice" | "practice_open" | "already_checked" | "not_mergeable" | "competition_locked" | "invalid_competition" | "time_up" | "already_attempted" | "not_live" | "not_checkable" | "in_match" | "invalid_arena" | "not_your_match" | "match_over" | "question_closed" | "already_answered" | "invalid_choice" | "match_not_over" | "blocked" | "not_friends" | "not_accepting" | "no_room" | "slow_down" | "yourself" | "no_cup" | "cup_full" | "cup_started" | "wrong_password" | "not_cup_creator" | "too_few_players" | "too_many_cups" | "muted" | "name_not_allowed" | "tutor_off" | "tutor_limit" | "tutor_busy" | "tutor_unavailable" | "not_remixable" | "remix_failed" | "remix_limit" | "invalid_tutor" | "invalid_push_token" | "invalid_push" | "no_course" | "marker_unavailable" | "not_markable" | "no_items" | "no_extra_practice" | "attempt_finished" | "not_own_pace" | "not_a_test" | "item_final" | "self_item" | "not_self_item" | "invalid_answer" | "students_only" | "not_foundation_group" | "not_course_group" | "place_not_ready" | "place_not_learning" | "extra_stop_not_here" | "nothing_to_undo" | "flow_changed" | "position_retired" | "reason_required";
                 /** @description Human-readable explanation; may change. */
                 message: string;
                 /** @description For a rejected form (`invalid_question`): what is wrong, per field (e.g. `stem`, `choices.B`). For `lesson_locked` and `enrolled_only` (the courses, spec 42.3): `lock`, why it is locked: `enrolled_only`, `not_started` (the group's teacher has not started it nor done the place before) or `previous_lesson`. */
@@ -18713,6 +18992,132 @@ export interface operations {
             };
         };
     };
+    teacherFoundationLessonPreview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                groupId: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FoundationLessonInput"];
+            };
+        };
+        responses: {
+            /** @description The effects */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FoundationLessonChange"];
+                };
+            };
+            401: components["responses"]["Error"];
+            /** @description `forbidden`: not a teacher of the group */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description No such group or lesson; `no_course` */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description `not_foundation_group` */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description `invalid_answer`: no lesson, a reason too long (`fields`) */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    teacherFoundationSetLesson: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                groupId: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FoundationLessonInput"];
+            };
+        };
+        responses: {
+            /** @description The effects, with the flow after it */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FoundationLessonChange"];
+                };
+            };
+            401: components["responses"]["Error"];
+            /** @description `forbidden`: not a teacher of the group */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description No such group or lesson; `no_course` */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description `not_foundation_group` */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description `reason_required` (`fields.reason`); `invalid_answer`: no lesson, a reason too long */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
     teacherFoundationExtraStop: {
         parameters: {
             query?: never;
@@ -20212,6 +20617,136 @@ export interface operations {
                 };
             };
             /** @description `invalid_answer`: no action (`fields.action`) */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    teacherCourseLessonPreview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description A course's id: `<subject>-<level>-v2` (`math-foundation-v2`, `english-pre-sat-v2`). 404 `not_found` for any other; `no_course` before its import. */
+                course: components["parameters"]["CourseID"];
+                groupId: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FoundationLessonInput"];
+            };
+        };
+        responses: {
+            /** @description The effects */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FoundationLessonChange"];
+                };
+            };
+            401: components["responses"]["Error"];
+            /** @description `forbidden`: not a teacher of the group */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description No such group or lesson; `no_course` */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description `not_course_group` */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description `invalid_answer`: no lesson, a reason too long (`fields`) */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    teacherCourseSetLesson: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description A course's id: `<subject>-<level>-v2` (`math-foundation-v2`, `english-pre-sat-v2`). 404 `not_found` for any other; `no_course` before its import. */
+                course: components["parameters"]["CourseID"];
+                groupId: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FoundationLessonInput"];
+            };
+        };
+        responses: {
+            /** @description The effects, with the flow after it */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FoundationLessonChange"];
+                };
+            };
+            401: components["responses"]["Error"];
+            /** @description `forbidden`: not a teacher of the group */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description No such group or lesson; `no_course` */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description `not_course_group` */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description `reason_required` (`fields.reason`); `invalid_answer`: no lesson, a reason too long */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -29255,6 +29790,103 @@ export interface operations {
             401: components["responses"]["Error"];
             403: components["responses"]["Error"];
             404: components["responses"]["Error"];
+        };
+    };
+    adminCourseReviews: {
+        parameters: {
+            query?: {
+                /** @description The reviewed ones too */
+                all?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The jumps */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        jumps: components["schemas"]["FoundationJump"][];
+                    };
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+        };
+    };
+    adminCourseReviewJump: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Any value. Proves the request comes from the admin panel's own page. */
+                "X-MakonBook-Admin": components["parameters"]["AdminCSRF"];
+            };
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Reviewed */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            /** @description `flow_changed`: reviewed already */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    adminCourseUndoJump: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Any value. Proves the request comes from the admin panel's own page. */
+                "X-MakonBook-Admin": components["parameters"]["AdminCSRF"];
+            };
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Undone */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            /** @description `flow_changed` */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
         };
     };
     adminSchoolStats: {

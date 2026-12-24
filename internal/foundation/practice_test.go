@@ -227,9 +227,9 @@ func TestPractice(t *testing.T) {
 	const get, post, put = http.MethodGet, http.MethodPost, http.MethodPut
 
 	// Lesson order. The group's teacher has started nothing: lesson 1 is
-	// locked for its students until they do (spec 42.3).
+	// open all the same, lesson 2 waits for the group (spec 42.3).
 	r := e.do(get, "/v1/me/foundation", one, "")
-	if s, lock := lessonState(r, 0, 0); r.status != http.StatusOK || s != StateLocked || lock != LockNotStarted || r.body["group_lesson"] != nil {
+	if s, _ := lessonState(r, 0, 0); r.status != http.StatusOK || s != StateOpen || r.body["group_lesson"] != nil {
 		t.Fatalf("a group student's map before the first lesson: %d %s", r.status, r.raw)
 	}
 	if r := e.do(post, "/v1/teacher/groups/100/foundation/flow/start", teacher, `{"place":"l-1"}`); r.status != http.StatusOK || r.body["current"] != "l-1" {

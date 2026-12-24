@@ -134,7 +134,15 @@ export const AREAS: Area[] = [
   { id: 'competitions', label: msg('Competitions'), icon: Trophy, tabs: [{ to: '/competitions', label: msg('Competitions'), right: 'practice' }] },
   { id: 'reports', label: msg('Issue reports'), icon: Flag, tabs: [{ to: '/reports', label: msg('Issue reports'), right: 'reports' }] },
   { id: 'arena', label: msg('Arena moderation'), icon: ShieldAlert, tabs: [{ to: '/arena', label: msg('Arena moderation'), right: 'arena' }] },
-  { id: 'courses', label: msg('Courses'), icon: Hourglass, tabs: [{ to: '/courses', label: msg('Delays'), right: 'courses' }] },
+  {
+    id: 'courses',
+    label: msg('Courses'),
+    icon: Hourglass,
+    tabs: [
+      { to: '/courses', label: msg('Delays'), right: 'courses', also: ['/courses/groups'] },
+      { to: '/courses/reviews', label: msg('Reviews'), right: 'courses' },
+    ],
+  },
   { id: 'access', label: msg('Admins'), icon: ShieldCheck, tabs: [{ to: '/access', label: msg('Admins'), right: 'access' }] },
 ];
 

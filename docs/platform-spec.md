@@ -3178,8 +3178,33 @@ steps). Built in `internal/foundation` (the package keeps its first course's nam
   between is refused. A start and an extra stop tell the group's students (enrolled now) a notification (kind
   `assignment`, once per action) linking `/foundation/lessons/<id>` or `/foundation/extra-stops/<id>` (another
   course: `/courses/<course>/…`).
-- **Students of a group** of the course: a place opens when the teacher has started it, **or** has marked the place
-  before it done (they may start early); otherwise `lock: not_started`. The map's lessons carry `group_state` and
+- **Setting the group's lesson** (owner, 24 December): `POST …/flow/lesson {lesson, reason?}`, and its dry run
+  `POST …/flow/lesson/preview`.
+  - **"Where is your group?"**: a teacher of the group sets the group's current lesson once at rollout
+    (`flow.setup`: `done` until the group was set up by a set or a teacher's own start or done; `suggested` the
+    lesson the flow is at: the seed's guess, else lesson 1). Any size, no reason, no review. New groups the same
+    (lesson 1 by default).
+  - A set makes the places before the lesson **done, taught outside the app** (`done.outside`, a mark apart from a
+    teacher's done) when they were not, the lesson learning, and the places after it not yet: an extra stop after a
+    reopened lesson goes back to not yet, its content kept. **Later changes**: any lesson, any time, the same way.
+  - The **preview** answers the effects without changing anything: the places that become done outside the app
+    (`outside`) and those that reopen (`reopened`, the extra stops among them in `extra_stops`), where the group is
+    and the `jump` (lessons, back negative), whether it is the `setup`, `needs_reason`/`needs_review`, the start and
+    ends `before` and `after` and `late_change`, and the students told.
+  - Every set is an action (`set`) kept with who, when, from, to, the jump, the reason, the course start it implies
+    (the first one: its day less the lessons before it on the lesson days) and the planned and expected ends and
+    late days before and after; **Undo** restores the exact state before it, like any action. The students are told
+    ("Your group is at lesson N").
+  - **Large jumps**: a change of **3 lessons or more** (forward or back) after the setup needs a `reason`
+    (`422 reason_required`), applies at once, and waits for a manager's review (`needs_review`); the admins' chat
+    (the Telegram alert path, `alert.Notifier`) is told, with a link to the panel.
+- **Lessons taught outside the app**, for the group's students: they can open, read and practise them but owe
+  nothing there (no level check or core homework required, never counted as missing: the progress table shows the
+  student's own state and `taught_outside`), and they count as done for `done_lessons` and the course finished
+  (graduation XP). Moved back before such a lesson, it is the group's to do again (no longer outside the app); a
+  student's own work is never deleted. A teacher may still set a due date on it (catch-up).
+- **Students of a group** of the course: **lesson 1 is always open**; another place opens when the teacher has
+  started it, **or** has marked the place before it done (they may start early); otherwise `lock: not_started`. The map's lessons carry `group_state` and
   the group's `extra_stops`; `group_lesson` is the furthest lesson started. A student in several groups of a course
   opens what any of them opens. **Students without a group**: in order by their own done (41.4). Free accounts:
   the first 3 lessons, as before.
@@ -3274,6 +3299,14 @@ steps). Built in `internal/foundation` (the package keeps its first course's nam
   planned and expected end), `GET /v1/admin/courses/groups/{id}` (that, the flow with its log, the extra stops,
   removed ones too). The **`courses`** right (13.1): managers, the CEO and the IT moderator see all; admins their
   branches. The panel's **Courses → Delays** page and a group's page.
+- **Jumps** (sets of a group's lesson) are kept as their own records, never rewritten: date, teacher, from, to, the
+  jump, the reason, planned and expected end and late days before and after (`jump_list` on a group's page). A
+  forward jump is not counted as lessons taught in the app (`lessons_outside` apart from `lessons_done`); the row has
+  `jumps` (after the setup, not undone) and `open_reviews`.
+- **Reviews**: `GET /v1/admin/courses/reviews[?all=true]` (the large jumps waiting for review in the admin's
+  branches, or every one), `POST …/reviews/{id}/review` (marked reviewed by the admin), `POST …/reviews/{id}/undo` (a
+  manager's undo, logged as theirs, `by_admin`; only while it is the group's last action, else `409 flow_changed`).
+  The `courses` right, as the page. The panel's **Courses → Reviews** tab.
 
 ### 42.7 Tables (migration 00082)
 ```
@@ -3286,8 +3319,10 @@ foundation_flow_cutover (since): when the flow replaced the old count
 foundation_group_flows  (group_id → groups, course, seeded_lesson, started_on, created_at)  PK (group_id, course)
 foundation_extra_stops  (id uuid, group_id, course, lesson_id, version → foundation_versions, review, fresh,
                          level_check text[], pass, short text[], teacher_id, created_at, removed_at)
-foundation_flow_actions (id, group_id, course, action start|done|extra_stop|undo, place, undoes → an action
-                         (unique), teacher_id, by_migration, created_at)
+foundation_flow_actions (id, group_id, course, action start|done|extra_stop|undo|set, place, undoes → an action
+                         (unique), teacher_id, by_migration, created_at; a set's setup, from_place, jump, reason,
+                         est_start, planned/expected before and after, late before and after, needs_review,
+                         reviewed_at, reviewed_by; by_admin (00084))
 ```
 The tables keep their `foundation_` names. Down removes the new tables and every other course's rows.
 

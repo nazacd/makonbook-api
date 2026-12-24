@@ -197,6 +197,9 @@ type StudentLesson struct {
 	Passed       bool    `json:"level_check_passed"`
 	Tries        int     `json:"level_check_tries"`
 	HomeworkCore Count   `json:"homework_core"`
+	// TaughtOutside: the group was taught it outside the app: the student
+	// owes nothing there (never missing), whatever their own state.
+	TaughtOutside bool `json:"taught_outside"`
 }
 
 // StudentStopCell is a student's extra stop in the table.
@@ -306,7 +309,7 @@ func (s *Service) Group(ctx context.Context, who Who, groupID int32, course stri
 			lp := st.lessons[l.ID]
 			state, lock := st.state(l.ID)
 			cell := StudentLesson{State: state, LevelCheck: lp.LevelCheck.Best, Passed: lp.LevelCheck.Passed,
-				Tries: lp.LevelCheck.Tries, HomeworkCore: lp.HomeworkCore}
+				Tries: lp.LevelCheck.Tries, HomeworkCore: lp.HomeworkCore, TaughtOutside: st.taughtOutside(l.ID)}
 			if lock != "" {
 				cell.Lock = &lock
 			}

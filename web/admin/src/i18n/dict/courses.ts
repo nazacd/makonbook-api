@@ -48,6 +48,29 @@ export const ru: Dict = {
   'Added an extra stop': 'Добавил доп. остановку',
   Undid: 'Отменил',
   'Undone on {when}': 'Отменено {when}',
+
+  // Lesson changes (ReviewsPage, GroupPage).
+  'Lesson changes to review': 'Смены урока на проверку',
+  'A teacher who moves their group three lessons or more gives a reason. The change applies at once; check it here, or undo it while the group has not moved on.':
+    'Преподаватель, который переводит группу на три урока и больше, указывает причину. Смена действует сразу; проверьте её здесь или отмените, пока группа не пошла дальше.',
+  'Show the reviewed ones too': 'Показать и проверенные',
+  'Nothing to review.': 'Проверять нечего.',
+  'Change|lesson': 'Смена',
+  Reviewed: 'Проверено',
+  'Mark reviewed': 'Отметить проверенным',
+  'Undo it': 'Отменить',
+  'Put {group} back where it was before this change?': 'Вернуть группу {group} туда, где она была до этой смены?',
+  'Expected end {before} → {after}': 'Ожидаемое окончание {before} → {after}',
+  '{n} lesson forward': { one: 'На {n} урок вперёд', few: 'На {n} урока вперёд', many: 'На {n} уроков вперёд', other: 'На {n} урока вперёд' },
+  '{n} lesson back': { one: 'На {n} урок назад', few: 'На {n} урока назад', many: 'На {n} уроков назад', other: 'На {n} урока назад' },
+  '{n} to review': { one: '{n} на проверку', few: '{n} на проверку', many: '{n} на проверку', other: '{n} на проверку' },
+  'Lesson changes': 'Смены урока',
+  'The group’s lesson was never set by hand.': 'Урок группы ни разу не устанавливали вручную.',
+  'Set up at {to}': 'Начало с: {to}',
+  'Moved from {from} to {to}': 'С «{from}» на «{to}»',
+  'Waiting for review': 'Ждёт проверки',
+  'Taught outside the app': 'Пройдено вне приложения',
+  'Set the group’s lesson': 'Установил урок группы',
 };
 
 export const uz: Dict = {
@@ -96,4 +119,27 @@ export const uz: Dict = {
   'Added an extra stop': 'Qoʻshimcha bekat qoʻshdi',
   Undid: 'Bekor qildi',
   'Undone on {when}': 'Bekor qilingan: {when}',
+
+  // Lesson changes (ReviewsPage, GroupPage).
+  'Lesson changes to review': 'Tekshiriladigan dars oʻzgarishlari',
+  'A teacher who moves their group three lessons or more gives a reason. The change applies at once; check it here, or undo it while the group has not moved on.':
+    'Guruhini uch dars va undan koʻproq siljitgan oʻqituvchi sababini yozadi. Oʻzgarish darhol kuchga kiradi; uni shu yerda tekshiring yoki guruh oldinga oʻtmagan boʻlsa, bekor qiling.',
+  'Show the reviewed ones too': 'Tekshirilganlarini ham koʻrsatish',
+  'Nothing to review.': 'Tekshiradigan narsa yoʻq.',
+  'Change|lesson': 'Oʻzgarish',
+  Reviewed: 'Tekshirildi',
+  'Mark reviewed': 'Tekshirildi deb belgilash',
+  'Undo it': 'Bekor qilish',
+  'Put {group} back where it was before this change?': '{group} guruhini bu oʻzgarishdan oldingi joyiga qaytarasizmi?',
+  'Expected end {before} → {after}': 'Kutilayotgan tugash {before} → {after}',
+  '{n} lesson forward': '{n} dars oldinga',
+  '{n} lesson back': '{n} dars orqaga',
+  '{n} to review': '{n} ta tekshiruvda',
+  'Lesson changes': 'Dars oʻzgarishlari',
+  'The group’s lesson was never set by hand.': 'Guruh darsi hech qachon qoʻlda belgilanmagan.',
+  'Set up at {to}': 'Boshlanish: {to}',
+  'Moved from {from} to {to}': '«{from}»dan «{to}»ga',
+  'Waiting for review': 'Tekshiruvni kutmoqda',
+  'Taught outside the app': 'Ilovadan tashqarida oʻtilgan',
+  'Set the group’s lesson': 'Guruh darsini belgiladi',
 };

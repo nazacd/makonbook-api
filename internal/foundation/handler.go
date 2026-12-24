@@ -40,6 +40,7 @@ const (
 	CodeNothingToUndo    = "nothing_to_undo"
 	CodeFlowChanged      = "flow_changed"
 	CodePositionRetired  = "position_retired"
+	CodeReasonRequired   = "reason_required"
 )
 
 // Handler is the apps' course API (spec 41, 42).
@@ -93,6 +94,8 @@ func (h *Handler) Register(mux *http.ServeMux) {
 		mux.HandleFunc("POST "+group+"/flow/done", h.require(h.donePlace))
 		mux.HandleFunc("POST "+group+"/flow/extra-stops", h.require(h.addExtraStop))
 		mux.HandleFunc("POST "+group+"/flow/undo", h.require(h.undo))
+		mux.HandleFunc("POST "+group+"/flow/lesson/preview", h.require(h.previewLesson))
+		mux.HandleFunc("POST "+group+"/flow/lesson", h.require(h.setLesson))
 		mux.HandleFunc("GET "+group+"/extra-stops/{stop}", h.require(h.teacherExtraStop))
 	}
 }
@@ -219,6 +222,8 @@ func (h *Handler) fail(w http.ResponseWriter, r *http.Request, what string, err 
 		conflict(CodeNothingToUndo)
 	case errors.Is(err, ErrFlowChanged):
 		conflict(CodeFlowChanged)
+	case errors.Is(err, ErrReasonRequired):
+		httpx.WriteFieldErrors(w, r, http.StatusUnprocessableEntity, CodeReasonRequired, err.Error(), map[string]string{"reason": "why the group moves this far"})
 	case errors.Is(err, ErrPositionRetired):
 		httpx.WriteError(w, r, http.StatusGone, CodePositionRetired, err.Error())
 	case errors.Is(err, ErrBadKind):
@@ -552,6 +557,48 @@ func (h *Handler) undo(w http.ResponseWriter, r *http.Request) {
 	out, err := h.svc.Undo(r.Context(), who(r), id, courseOf(r), *in.Action)
 	if err != nil {
 		h.fail(w, r, "undo", err)
+		return
+	}
+	httpx.WriteJSON(w, r, http.StatusOK, out)
+}
+
+func (h *Handler) lessonInput(w http.ResponseWriter, r *http.Request) (int32, LessonInput, bool) {
+	id, ok := groupID(w, r)
+	if !ok {
+		return 0, LessonInput{}, false
+	}
+	var in LessonInput
+	if !httpx.DecodeJSON(w, r, &in) {
+		return 0, in, false
+	}
+	if in.Lesson == "" {
+		httpx.WriteFieldErrors(w, r, http.StatusUnprocessableEntity, CodeInvalidAnswer, "name the lesson", map[string]string{"lesson": "a lesson id"})
+		return 0, in, false
+	}
+	return id, in, true
+}
+
+func (h *Handler) previewLesson(w http.ResponseWriter, r *http.Request) {
+	id, in, ok := h.lessonInput(w, r)
+	if !ok {
+		return
+	}
+	out, err := h.svc.PreviewLesson(r.Context(), who(r), id, courseOf(r), in)
+	if err != nil {
+		h.fail(w, r, "preview lesson", err)
+		return
+	}
+	httpx.WriteJSON(w, r, http.StatusOK, out)
+}
+
+func (h *Handler) setLesson(w http.ResponseWriter, r *http.Request) {
+	id, in, ok := h.lessonInput(w, r)
+	if !ok {
+		return
+	}
+	out, err := h.svc.SetLesson(r.Context(), who(r), id, courseOf(r), in)
+	if err != nil {
+		h.fail(w, r, "set lesson", err)
 		return
 	}
 	httpx.WriteJSON(w, r, http.StatusOK, out)

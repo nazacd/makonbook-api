@@ -200,6 +200,9 @@ type gate struct {
 	state    map[string]string // the furthest state of each place over the groups
 	furthest int               // the furthest lesson any group has started
 	stops    []Place           // the groups' extra stops, in their places' order
+	// outside are the places a group's lesson was set past (taught outside
+	// the app): its students owe nothing there, and they count as done.
+	outside map[string]bool
 }
 
 var flowRank = map[string]int{FlowNotYet: 0, FlowLearning: 1, FlowDone: 2}
@@ -209,8 +212,11 @@ func gateOf(flows []*flow) *gate {
 	if len(flows) == 0 {
 		return nil
 	}
-	g := &gate{open: map[string]bool{}, state: map[string]string{}}
+	g := &gate{open: map[string]bool{}, state: map[string]string{}, outside: map[string]bool{}}
 	for _, f := range flows {
+		for id := range f.outside() {
+			g.outside[id] = true
+		}
 		for id := range f.open() {
 			g.open[id] = true
 		}
@@ -569,16 +575,21 @@ func (st *standing) open(lessonID string) bool {
 	return state != StateLocked
 }
 
-// doneCount is how many lessons the student has done.
+// doneCount is how many lessons the student has done, those their group
+// was taught outside the app included (spec 42.3: they owe nothing there).
 func (st *standing) doneCount() int {
 	n := 0
-	for _, d := range st.done {
-		if d {
+	for id, d := range st.done {
+		if d || st.taughtOutside(id) {
 			n++
 		}
 	}
 	return n
 }
+
+// taughtOutside says whether the student's group was taught a lesson outside
+// the app (its lesson was set past it).
+func (st *standing) taughtOutside(id string) bool { return st.gate != nil && st.gate.outside[id] }
 
 func int2p(v pgtype.Int2) *int {
 	if !v.Valid {

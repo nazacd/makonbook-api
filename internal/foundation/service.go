@@ -16,6 +16,7 @@ import (
 	"github.com/nazacd/makonbook-api/internal/foundation/foundationdb"
 	"github.com/nazacd/makonbook-api/internal/gamification"
 	"github.com/nazacd/makonbook-api/internal/people"
+	"github.com/nazacd/makonbook-api/internal/platform/alert"
 	"github.com/nazacd/makonbook-api/internal/platform/marker"
 	"github.com/nazacd/makonbook-api/internal/platform/ratelimit"
 )
@@ -33,14 +34,16 @@ var (
 
 // Service serves the live version of every course.
 type Service struct {
-	pool   *pgxpool.Pool
-	mu     sync.Mutex
-	cache  map[string]*liveCourse // each course's live version's route, kept until a new version is imported
-	loc    *time.Location
-	marker *marker.Client
-	xp     func(context.Context, gamification.Event) int32
-	logos  []LogoSource // the stops' logos, in order (WithLogos)
-	now    func() time.Time
+	pool     *pgxpool.Pool
+	mu       sync.Mutex
+	cache    map[string]*liveCourse // each course's live version's route, kept until a new version is imported
+	loc      *time.Location
+	marker   *marker.Client
+	xp       func(context.Context, gamification.Event) int32
+	logos    []LogoSource // the stops' logos, in order (WithLogos)
+	now      func() time.Time
+	notifier alert.Notifier // the admins' chat: large jumps (WithNotifier); nil: nobody
+	adminURL string
 	// limiter counts each person's checks that reach the marker
 	// (MarkerCallsPerMinute), previews their previews (PreviewsPerMinute).
 	limiter, previews *ratelimit.Limiter
@@ -485,6 +488,10 @@ type LessonEntry struct {
 	Progress   *LessonProgress  `json:"progress"`
 	GroupState *string          `json:"group_state"`
 	ExtraStops []ExtraStopEntry `json:"extra_stops"`
+	// TaughtOutside: the student's group was taught it outside the app (its
+	// lesson was set past it): they may read and practise it, owe nothing
+	// there, and it counts as done for them (done_lessons, the course finished).
+	TaughtOutside bool `json:"taught_outside"`
 }
 
 // ExtraStopEntry is an extra stop of the student's group on the map.
@@ -615,7 +622,7 @@ func (s *Service) Map(ctx context.Context, who Who, course string) (*Map, error)
 		for _, id := range u.Lessons {
 			l := byID[id]
 			e := LessonEntry{ID: l.ID, Number: l.Number, Title: l.Title, Minutes: l.Minutes, Progress: st.lessons[l.ID],
-				ExtraStops: st.extraStopEntries(l.ID)}
+				ExtraStops: st.extraStopEntries(l.ID), TaughtOutside: st.taughtOutside(l.ID)}
 			state, lock := st.state(l.ID)
 			e.State = state
 			if lock != "" {

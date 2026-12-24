@@ -170,7 +170,7 @@ func TestCourses(t *testing.T) {
 	}
 	// Pre-SAT's map: nothing started for the group.
 	r = e.do(get, base, student, "")
-	if s, lock := lessonState(r, 0, 0); r.status != http.StatusOK || s != StateLocked || lock != LockNotStarted ||
+	if s, lock := lessonState(r, 0, 1); r.status != http.StatusOK || s != StateLocked || lock != LockNotStarted ||
 		r.body["course"].(map[string]any)["id"] != "math-pre-sat-v2" || r.body["version"] != 2.0 {
 		t.Fatalf("the Pre-SAT map: %d %s", r.status, r.raw)
 	}

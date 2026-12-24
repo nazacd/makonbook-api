@@ -326,3 +326,39 @@ WHERE student_client_id = ANY (@ids::int[]) AND course = @course;
 
 -- name: FlowCutover :one
 SELECT coalesce(min(since), now())::timestamptz AS since FROM foundation_flow_cutover;
+
+-- Setting a group's lesson (spec 42.3) ---------------------------------------
+
+-- name: InsertSet :one
+INSERT INTO foundation_flow_actions (group_id, course, action, place, teacher_id, setup, from_place, jump, reason, est_start,
+    planned_before, planned_after, expected_before, expected_after, late_before, late_after, needs_review)
+VALUES (@group_id, @course, 'set', @place, @teacher_id, @setup, sqlc.narg('from_place'), @jump, sqlc.narg('reason'),
+    sqlc.narg('est_start'), sqlc.narg('planned_before'), sqlc.narg('planned_after'), sqlc.narg('expected_before'),
+    sqlc.narg('expected_after'), sqlc.narg('late_before'), sqlc.narg('late_after'), @needs_review)
+RETURNING *;
+
+-- An admin's undo of an action (a manager's undo of a large jump).
+-- name: InsertAdminUndo :one
+INSERT INTO foundation_flow_actions (group_id, course, action, place, undoes, by_admin)
+VALUES (@group_id, @course, 'undo', @place, @undoes, @by_admin)
+RETURNING *;
+
+-- name: GetAction :one
+SELECT * FROM foundation_flow_actions WHERE id = @id;
+
+-- name: ReviewAction :execrows
+UPDATE foundation_flow_actions SET reviewed_at = now(), reviewed_by = @reviewed_by
+WHERE id = @id AND needs_review AND reviewed_at IS NULL;
+
+-- The large jumps waiting for review, and (with every) those reviewed too,
+-- newest first.
+-- name: Jumps :many
+SELECT a.*, g.name AS group_name, g.office_id, coalesce(o.name, '')::text AS office,
+       coalesce(t.first_name || ' ' || t.last_name, '')::text AS teacher_name,
+       (SELECT u.created_at FROM foundation_flow_actions u WHERE u.undoes = a.id)::timestamptz AS undone_at
+FROM foundation_flow_actions a JOIN groups g ON g.id = a.group_id LEFT JOIN offices o ON o.id = g.office_id
+LEFT JOIN teachers t ON t.id = a.teacher_id
+WHERE a.action = 'set' AND a.needs_review AND (@every::bool OR a.reviewed_at IS NULL)
+  AND (@all_offices::bool OR g.office_id = ANY (@office_ids::int[]))
+ORDER BY a.created_at DESC, a.id DESC
+LIMIT 500;

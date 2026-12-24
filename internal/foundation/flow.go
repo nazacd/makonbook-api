@@ -40,7 +40,16 @@ const (
 	ActionDone      = "done"
 	ActionExtraStop = "extra_stop"
 	ActionUndo      = "undo"
+	// ActionSet sets the group's lesson (the setup at rollout, or a later
+	// change): the places before it done (taught outside the app when they
+	// were not), it learning, the places after it not yet.
+	ActionSet = "set"
 )
+
+// LargeJump is how many lessons a change of the group's lesson (after its
+// setup) may move, forward or back, before it needs a reason and a
+// manager's review.
+const LargeJump = 3
 
 // Errors of the flow; the handler maps them to codes.
 var (
@@ -49,6 +58,7 @@ var (
 	ErrExtraStopNotHere = errors.New("an extra stop goes after the place that is learning, or the last done one when the next has not started")
 	ErrNothingToUndo    = errors.New("there is nothing to undo")
 	ErrFlowChanged      = errors.New("the group's flow has changed since you looked: reload it")
+	ErrReasonRequired   = errors.New("a change of three lessons or more needs a reason; a manager reviews it")
 )
 
 // Place is a place of a group's flow.
@@ -73,6 +83,9 @@ type FlowMark struct {
 	At          time.Time   `json:"at"`
 	Teacher     *TeacherRef `json:"teacher"`      // null for the seed
 	ByMigration bool        `json:"by_migration"` // the seed from the old count (41.10)
+	// Outside: done because the group's lesson was set past it (taught
+	// outside the app): its students owe nothing there.
+	Outside bool `json:"outside"`
 }
 
 // TeacherRef names a teacher.
@@ -92,6 +105,27 @@ type FlowLogEntry struct {
 	At          time.Time   `json:"at"`
 	Undoes      *int64      `json:"undoes"`    // an undo: the action it undid
 	UndoneAt    *time.Time  `json:"undone_at"` // the action was undone
+	ByAdmin     *string     `json:"by_admin"`  // an admin's (a manager's undo of a large jump)
+	// A set of the group's lesson: where it was, how far it moved (lessons,
+	// back is negative), whether it was the setup, why, and the review.
+	Setup       bool       `json:"setup"`
+	From        *string    `json:"from"`
+	FromTitle   *string    `json:"from_title"`
+	Jump        *int       `json:"jump"`
+	Reason      *string    `json:"reason"`
+	NeedsReview bool       `json:"needs_review"`
+	ReviewedAt  *time.Time `json:"reviewed_at"`
+	ReviewedBy  *string    `json:"reviewed_by"`
+}
+
+// FlowSetup is the "Where is your group?" setup: whether the group's lesson
+// was set (a set, or a teacher's own start or done), and the lesson to offer
+// (where the flow is: the seed's guess, else lesson 1).
+type FlowSetup struct {
+	Done      bool   `json:"done"`
+	Suggested string `json:"suggested"` // a lesson id
+	Lesson    int    `json:"lesson"`
+	Title     string `json:"title"`
 }
 
 // FlowNext is what each action would apply to now (null: it can't).
@@ -108,6 +142,7 @@ type FlowView struct {
 	Course       string         `json:"course"`
 	Places       []Place        `json:"places"`
 	Current      *string        `json:"current"` // the place learning
+	Setup        FlowSetup      `json:"setup"`
 	Next         FlowNext       `json:"next"`
 	StartedOn    *string        `json:"started_on"`    // the course start, a date: the first place started, or the seed's
 	SeededLesson *int           `json:"seeded_lesson"` // the old count's lesson the flow was seeded at
@@ -170,6 +205,23 @@ func buildFlow(lc *liveCourse, row foundationdb.FoundationGroupFlow, actions []f
 			f.places[i].State, f.places[i].Started, f.places[i].Done = FlowLearning, mark, nil
 		case ActionDone:
 			f.places[i].State, f.places[i].Done = FlowDone, mark
+		case ActionSet:
+			outside := *mark
+			outside.Outside = true
+			for j := range f.places {
+				p := &f.places[j]
+				switch {
+				case j < i && p.State != FlowDone:
+					if p.Started == nil {
+						p.Started = &outside
+					}
+					p.State, p.Done = FlowDone, &outside
+				case j == i:
+					p.State, p.Started, p.Done = FlowLearning, mark, nil
+				case j > i:
+					p.State, p.Started, p.Done = FlowNotYet, nil, nil
+				}
+			}
 		}
 	}
 	for i := range f.reach() {
@@ -252,7 +304,8 @@ func (f *flow) lastAction() *foundationdb.FoundationFlowAction {
 func (f *flow) open() map[string]bool {
 	out := map[string]bool{}
 	for i, p := range f.places {
-		if p.State != FlowNotYet || p.Skipped || (i > 0 && f.places[i-1].State == FlowDone) {
+		// Lesson 1 is always open: a group not set up yet waits for nobody.
+		if i == 0 || p.State != FlowNotYet || p.Skipped || f.places[i-1].State == FlowDone {
 			out[p.ID] = true
 		}
 	}
@@ -270,19 +323,56 @@ func (f *flow) furthest() int {
 	return n
 }
 
-// startedOn is the course start: the seed's estimate, else the day of the
-// first start not undone; false before any.
+// startedOn is the course start, from the first start or set not undone:
+// the seed's estimate for the seed's, the course start a set implies (its
+// day less the lessons before its lesson), else the start's day; false
+// before any.
 func (f *flow) startedOn(loc *time.Location) (time.Time, bool) {
-	if f.row.StartedOn.Valid {
-		return f.row.StartedOn.Time, true
-	}
 	for _, a := range f.actions {
-		if _, gone := f.undone[a.ID]; a.Action == ActionStart && !gone {
-			y, m, d := a.CreatedAt.Time.In(loc).Date()
-			return time.Date(y, m, d, 0, 0, 0, 0, time.UTC), true
+		if _, gone := f.undone[a.ID]; gone || (a.Action != ActionStart && a.Action != ActionSet) {
+			continue
 		}
+		switch {
+		case a.ByMigration && f.row.StartedOn.Valid:
+			return f.row.StartedOn.Time, true
+		case a.Action == ActionSet && a.EstStart.Valid:
+			return a.EstStart.Time, true
+		}
+		y, m, d := a.CreatedAt.Time.In(loc).Date()
+		return time.Date(y, m, d, 0, 0, 0, 0, time.UTC), true
 	}
 	return time.Time{}, false
+}
+
+// setUp says whether the group's lesson was set: a set, or a teacher's own
+// start or done, not undone.
+func (f *flow) setUp() bool {
+	for _, a := range f.actions {
+		if _, gone := f.undone[a.ID]; !gone && (a.Action == ActionSet || ((a.Action == ActionStart || a.Action == ActionDone) && !a.ByMigration)) {
+			return true
+		}
+	}
+	return false
+}
+
+// at is the place the group is at: the place learning, else the next to
+// start (the last at the end); -1 for a course without places.
+func (f *flow) at() int {
+	if c := f.current(); c >= 0 {
+		return c
+	}
+	return min(f.next(), len(f.places)-1)
+}
+
+// outside are the places done because the group's lesson was set past them.
+func (f *flow) outside() map[string]bool {
+	out := map[string]bool{}
+	for _, p := range f.places {
+		if p.State == FlowDone && p.Done != nil && p.Done.Outside {
+			out[p.ID] = true
+		}
+	}
+	return out
 }
 
 // placeTitle names a place, even an extra stop that is gone.
@@ -311,6 +401,30 @@ func (f *flow) logEntry(lc *liveCourse, a foundationdb.FoundationFlowAction, nam
 	if u, ok := f.undone[a.ID]; ok {
 		t := u.CreatedAt.Time
 		e.UndoneAt = &t
+	}
+	if a.ByAdmin.Valid {
+		e.ByAdmin = &a.ByAdmin.String
+	}
+	if a.Action == ActionSet {
+		e.Setup, e.NeedsReview = a.Setup, a.NeedsReview
+		if a.FromPlace.Valid {
+			from, title := a.FromPlace.String, f.placeTitle(lc, a.FromPlace.String)
+			e.From, e.FromTitle = &from, &title
+		}
+		if a.Jump.Valid {
+			n := int(a.Jump.Int16)
+			e.Jump = &n
+		}
+		if a.Reason.Valid {
+			e.Reason = &a.Reason.String
+		}
+		if a.ReviewedAt.Valid {
+			t := a.ReviewedAt.Time
+			e.ReviewedAt = &t
+		}
+		if a.ReviewedBy.Valid {
+			e.ReviewedBy = &a.ReviewedBy.String
+		}
 	}
 	return e
 }
@@ -341,6 +455,12 @@ func (f *flow) view(lc *liveCourse, g GroupHead, names map[int32]string, loc *ti
 	if f.row.SeededLesson.Valid {
 		n := int(f.row.SeededLesson.Int16)
 		v.SeededLesson = &n
+	}
+	v.Setup.Done = f.setUp()
+	if i := f.at(); i >= 0 {
+		if l, _, ok := lc.lesson(f.places[i].LessonID); ok {
+			v.Setup.Suggested, v.Setup.Lesson, v.Setup.Title = l.ID, l.Number, l.Title
+		}
 	}
 	for i := len(f.actions) - 1; i >= 0; i-- {
 		v.Log = append(v.Log, f.logEntry(lc, f.actions[i], names))

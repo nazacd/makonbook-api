@@ -35,21 +35,26 @@ import (
 
 // DelayGroup is a group on the managers' delays page.
 type DelayGroup struct {
-	Group        GroupHead    `json:"group"`
-	Office       *OfficeRef   `json:"office"`
-	Course       CourseRef    `json:"course"`
-	Teachers     []TeacherRef `json:"teachers"`
-	Current      *PlaceRef    `json:"current"` // the place learning, else the next to start; null once all are done
-	Lessons      int          `json:"lessons"`
-	LessonsDone  int          `json:"lessons_done"`
-	Places       int          `json:"places"` // lessons and extra stops
-	PlacesDone   int          `json:"places_done"`
-	ExtraStops   int          `json:"extra_stops"`
-	DelayLessons int          `json:"delay_lessons"`
-	StartedOn    *string      `json:"started_on"`
-	PlannedEnd   *string      `json:"planned_end"`
-	ExpectedEnd  *string      `json:"expected_end"`
-	LateDays     *int         `json:"late_days"`
+	Group       GroupHead    `json:"group"`
+	Office      *OfficeRef   `json:"office"`
+	Course      CourseRef    `json:"course"`
+	Teachers    []TeacherRef `json:"teachers"`
+	Current     *PlaceRef    `json:"current"` // the place learning, else the next to start; null once all are done
+	Lessons     int          `json:"lessons"`
+	LessonsDone int          `json:"lessons_done"`
+	Places      int          `json:"places"` // lessons and extra stops
+	PlacesDone  int          `json:"places_done"`
+	ExtraStops  int          `json:"extra_stops"`
+	// LessonsOutside: of the lessons done, those taught outside the app (the
+	// group's lesson was set past them), never counted as taught in the app.
+	LessonsOutside int     `json:"lessons_outside"`
+	Jumps          int     `json:"jumps"`        // changes of the group's lesson after its setup
+	OpenReviews    int     `json:"open_reviews"` // large jumps a manager has not reviewed
+	DelayLessons   int     `json:"delay_lessons"`
+	StartedOn      *string `json:"started_on"`
+	PlannedEnd     *string `json:"planned_end"`
+	ExpectedEnd    *string `json:"expected_end"`
+	LateDays       *int    `json:"late_days"`
 	// BeyondSchedule: an end was laid past the end of the group's schedule,
 	// on its last weekdays (the office has not entered the next one yet).
 	BeyondSchedule bool `json:"beyond_schedule"`
@@ -82,6 +87,7 @@ type DelayDetail struct {
 	DelayGroup
 	Flow          *FlowView       `json:"flow"`
 	ExtraStopList []ExtraStopView `json:"extra_stop_list"` // removed ones too, oldest first
+	JumpList      []Jump          `json:"jump_list"`       // every set of its lesson (the setup too), newest first
 }
 
 func day(t time.Time) *string {
@@ -99,16 +105,26 @@ func (s *Service) delayOf(lc *liveCourse, g foundationdb.CourseGroupsRow, f *flo
 	for _, id := range g.TeacherIds {
 		d.Teachers = append(d.Teachers, TeacherRef{ID: id, Name: names[id]})
 	}
-	var lastDone time.Time
 	for _, p := range f.places {
 		if p.State == FlowDone {
 			d.PlacesDone++
 			if p.Kind == PlaceLesson {
 				d.LessonsDone++
+				if p.Done.Outside {
+					d.LessonsOutside++
+				}
 			}
-			if p.Done.At.After(lastDone) {
-				lastDone = p.Done.At
-			}
+		}
+	}
+	for _, a := range f.actions {
+		if _, gone := f.undone[a.ID]; a.Action != ActionSet || gone {
+			continue
+		}
+		if !a.Setup {
+			d.Jumps++
+		}
+		if a.NeedsReview && !a.ReviewedAt.Valid {
+			d.OpenReviews++
 		}
 	}
 	d.ExtraStops = d.Places - d.Lessons
@@ -121,14 +137,35 @@ func (s *Service) delayOf(lc *liveCourse, g foundationdb.CourseGroupsRow, f *flo
 		p := f.places[i]
 		d.Current = &PlaceRef{ID: p.ID, Kind: p.Kind, Title: p.Title, State: p.State}
 	}
+	e := s.endsOf(f, cal, d.Lessons)
+	d.StartedOn, d.PlannedEnd, d.ExpectedEnd, d.LateDays, d.BeyondSchedule = e.Start, e.Planned, e.Expected, e.Late, e.Beyond
+	return d
+}
+
+// ends are a flow's course start, planned and expected end, and how late.
+type ends struct {
+	Start, Planned, Expected *string
+	Late                     *int
+	Beyond                   bool
+}
+
+// endsOf lays a flow on its group's lesson days (see the top of the file).
+func (s *Service) endsOf(f *flow, cal *calendar, lessons int) ends {
+	var e ends
 	start, ok := f.startedOn(s.loc)
 	if !ok {
-		return d
+		return e
 	}
-	d.StartedOn = day(start)
-	if end, beyond, ok := cal.next(start, d.Lessons); ok && d.Lessons > 0 {
-		d.PlannedEnd = day(end)
-		d.BeyondSchedule = d.BeyondSchedule || beyond
+	e.Start = day(start)
+	var planned time.Time
+	if end, beyond, ok := cal.next(start, lessons); ok && lessons > 0 {
+		planned, e.Planned, e.Beyond = end, day(end), beyond
+	}
+	var lastDone time.Time
+	for _, p := range f.places {
+		if p.State == FlowDone && p.Done.At.After(lastDone) {
+			lastDone = p.Done.At
+		}
 	}
 	today := s.today()
 	var expected time.Time
@@ -142,17 +179,16 @@ func (s *Service) delayOf(lc *liveCourse, g foundationdb.CourseGroupsRow, f *flo
 		}
 		var beyond bool
 		expected, beyond, ok = cal.next(from, left)
-		d.BeyondSchedule = d.BeyondSchedule || beyond
+		e.Beyond = e.Beyond || beyond
 	}
 	if ok {
-		d.ExpectedEnd = day(expected)
-		if d.PlannedEnd != nil {
-			planned, _ := time.Parse(time.DateOnly, *d.PlannedEnd)
+		e.Expected = day(expected)
+		if e.Planned != nil {
 			late := int(expected.Sub(planned).Hours() / 24)
-			d.LateDays = &late
+			e.Late = &late
 		}
 	}
-	return d
+	return e
 }
 
 // Delays lists the groups of live courses (one course, when given) in the
@@ -246,6 +282,7 @@ func (s *Service) Delay(ctx context.Context, sc scope.Offices, groupID int32) (*
 		return nil, err
 	}
 	d.Flow = f.view(lc, d.Group, names, s.loc)
+	d.JumpList = flowJumps(lc, f, d.Group, d.Office, names)
 	for _, x := range f.stops {
 		d.ExtraStopList = append(d.ExtraStopList, stopView(lc, f, d.Group, x, names))
 	}
@@ -299,6 +336,54 @@ func (h *Handler) RegisterAdmin(mux *http.ServeMux, need func(http.HandlerFunc) 
 	mux.HandleFunc("GET /v1/admin/courses", need(h.adminCourses))
 	mux.HandleFunc("GET /v1/admin/courses/groups", need(h.adminDelays))
 	mux.HandleFunc("GET /v1/admin/courses/groups/{id}", need(h.adminDelay))
+	mux.HandleFunc("GET /v1/admin/courses/reviews", need(h.adminJumps))
+	mux.HandleFunc("POST /v1/admin/courses/reviews/{id}/review", need(h.adminReviewJump))
+	mux.HandleFunc("POST /v1/admin/courses/reviews/{id}/undo", need(h.adminUndoJump))
+}
+
+func (h *Handler) adminJumps(w http.ResponseWriter, r *http.Request) {
+	p, _ := admin.PrincipalFrom(r.Context())
+	out, err := h.svc.Jumps(r.Context(), p.Scope(), r.URL.Query().Get("all") == "true")
+	if err != nil {
+		h.fail(w, r, "admin jumps", err)
+		return
+	}
+	httpx.WriteJSON(w, r, http.StatusOK, map[string]any{"jumps": out})
+}
+
+func jumpID(w http.ResponseWriter, r *http.Request) (int64, bool) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		httpx.WriteError(w, r, http.StatusNotFound, httpx.CodeNotFound, "not found")
+		return 0, false
+	}
+	return id, true
+}
+
+func (h *Handler) adminReviewJump(w http.ResponseWriter, r *http.Request) {
+	p, _ := admin.PrincipalFrom(r.Context())
+	id, ok := jumpID(w, r)
+	if !ok {
+		return
+	}
+	if err := h.svc.ReviewJump(r.Context(), p.Scope(), id, p.Name); err != nil {
+		h.fail(w, r, "review jump", err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (h *Handler) adminUndoJump(w http.ResponseWriter, r *http.Request) {
+	p, _ := admin.PrincipalFrom(r.Context())
+	id, ok := jumpID(w, r)
+	if !ok {
+		return
+	}
+	if err := h.svc.UndoJump(r.Context(), p.Scope(), id, p.Name); err != nil {
+		h.fail(w, r, "undo jump", err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (h *Handler) adminCourses(w http.ResponseWriter, r *http.Request) {
