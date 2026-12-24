@@ -39,6 +39,7 @@ export const ru: Dict = {
   Competitions: 'Соревнования',
   'Issue reports': 'Сообщения об ошибках',
   'Arena moderation': 'Модерация Арены',
+  Delays: 'Отставания',
   Admins: 'Администраторы',
   'CEO panel': 'Панель CEO',
   'IT panel': 'Панель IT',
@@ -55,9 +56,10 @@ export const ru: Dict = {
   Examiner: 'Экзаменатор',
   'Everything. Opens on the school overview; the rest waits under More.': 'Всё. Открывается на обзоре школы, остальное в разделе «Ещё».',
   'Everything, all of it open in the sidebar, and the Arena’s moderation.': 'Всё сразу открыто в боковой панели, плюс модерация Арены.',
-  'Runs the school: the figures, attendance, HolliHop, the rating, support and the admins. No exams, no Arena.':
-    'Управляет школой: показатели, посещаемость, HolliHop, рейтинг, поддержка и администраторы. Без экзаменов и Арены.',
-  'Attendance, HolliHop, support and parents of their branches only.': 'Посещаемость, HolliHop, поддержка и родители только своих филиалов.',
+  'Runs the school: the figures, attendance, HolliHop, the rating, support, the courses’ delays and the admins. No exams, no Arena.':
+    'Управляет школой: показатели, посещаемость, HolliHop, рейтинг, поддержка, отставания по курсам и администраторы. Без экзаменов и Арены.',
+  'Attendance, HolliHop, support, parents and the courses’ delays of their branches only.':
+    'Посещаемость, HolliHop, поддержка, родители и отставания по курсам только своих филиалов.',
   'Practice tests, competitions, issue reports, support teachers and topics.': 'Пробные тесты, соревнования, сообщения об ошибках, преподаватели поддержки и темы.',
   'Monthly, mid-term and final exams: sets them, types and checks the papers, publishes, answers re-checks, keeps the grade rules. Nothing else.':
     'Ежемесячные, промежуточные и итоговые экзамены: назначает их, вводит и проверяет работы, публикует, отвечает на перепроверки, ведёт правила оценок. Больше ничего.',
@@ -273,6 +275,7 @@ export const uz: Dict = {
   Competitions: 'Musobaqalar',
   'Issue reports': 'Xato haqida xabarlar',
   'Arena moderation': 'Arena moderatsiyasi',
+  Delays: 'Kechikishlar',
   Admins: 'Adminlar',
   'CEO panel': 'CEO paneli',
   'IT panel': 'IT paneli',
@@ -288,9 +291,10 @@ export const uz: Dict = {
   Examiner: 'Imtihon oluvchi',
   'Everything. Opens on the school overview; the rest waits under More.': 'Hammasi. Maktab koʻrsatkichlaridan boshlanadi, qolgani «Yana» boʻlimida.',
   'Everything, all of it open in the sidebar, and the Arena’s moderation.': 'Hammasi yon panelda ochiq, Arena moderatsiyasi ham.',
-  'Runs the school: the figures, attendance, HolliHop, the rating, support and the admins. No exams, no Arena.':
-    'Maktabni boshqaradi: koʻrsatkichlar, davomat, HolliHop, reyting, qoʻshimcha yordam va adminlar. Imtihonlar va Arena yoʻq.',
-  'Attendance, HolliHop, support and parents of their branches only.': 'Faqat oʻz filiallarining davomati, HolliHop, qoʻshimcha yordami va ota-onalari.',
+  'Runs the school: the figures, attendance, HolliHop, the rating, support, the courses’ delays and the admins. No exams, no Arena.':
+    'Maktabni boshqaradi: koʻrsatkichlar, davomat, HolliHop, reyting, qoʻshimcha yordam, kurslardagi kechikishlar va adminlar. Imtihonlar va Arena yoʻq.',
+  'Attendance, HolliHop, support, parents and the courses’ delays of their branches only.':
+    'Faqat oʻz filiallarining davomati, HolliHop, qoʻshimcha yordami, ota-onalari va kurslardagi kechikishlar.',
   'Practice tests, competitions, issue reports, support teachers and topics.': 'Mashq testlari, musobaqalar, xato haqida xabarlar, qoʻshimcha yordam oʻqituvchilari va mavzular.',
   'Monthly, mid-term and final exams: sets them, types and checks the papers, publishes, answers re-checks, keeps the grade rules. Nothing else.':
     'Oylik, oraliq va yakuniy imtihonlar: ularni belgilaydi, ishlarni kiritadi va tekshiradi, eʼlon qiladi, qayta tekshiruvlarga javob beradi, baholash qoidalarini yuritadi. Boshqa hech narsa.',

@@ -136,6 +136,19 @@ const router = createBrowserRouter([
           Component: (await import("./exams/ExamPage")).ExamPage,
         }),
       },
+      // The courses' flows and delays (spec 42.6), the courses right.
+      {
+        path: "courses",
+        lazy: async () => ({
+          Component: (await import("./courses/DelaysPage")).DelaysPage,
+        }),
+      },
+      {
+        path: "courses/groups/:id",
+        lazy: async () => ({
+          Component: (await import("./courses/GroupPage")).CourseGroupPage,
+        }),
+      },
       { path: "support", element: <Navigate to="/support/teachers" replace /> },
       {
         path: "support/teachers",

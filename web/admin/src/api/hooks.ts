@@ -1980,3 +1980,36 @@ export function useSaveGradeSettings() {
     },
   });
 }
+
+// --- Courses: the groups' flows and delays (spec 42.6) ----------------------
+
+export type CourseGroup = Schemas["AdminCourseGroup"];
+export type CourseGroupDetail = Schemas["AdminCourseGroupDetail"];
+export type FlowState = Schemas["FoundationFlowState"];
+
+/** The live courses, for the filter. */
+export function useAdminCourses() {
+  return useQuery({
+    queryKey: ["courses", "list"],
+    queryFn: () => call(api.GET("/v1/admin/courses")),
+    staleTime: 5 * 60_000,
+  });
+}
+
+/** Every group of a live course in the admin's branches, with its delay. */
+export function useCourseGroups(course: string, office: number | undefined) {
+  return useQuery({
+    queryKey: ["courses", "groups", course, office],
+    queryFn: () =>
+      call(api.GET("/v1/admin/courses/groups", { params: { query: { ...(course ? { course } : {}), ...(office ? { office_id: office } : {}) } } })),
+    placeholderData: keepPreviousData,
+  });
+}
+
+/** A group's flow, with its log and extra stops. */
+export function useCourseGroup(id: number) {
+  return useQuery({
+    queryKey: ["courses", "group", id],
+    queryFn: () => call(api.GET("/v1/admin/courses/groups/{id}", { params: { path: { id } } })),
+  });
+}

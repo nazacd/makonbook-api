@@ -1,5 +1,6 @@
 import type { Dict } from '../types';
 import * as common from './common';
+import * as courses from './courses';
 import * as exams from './exams';
 import * as pages from './pages';
 import * as practice from './practice';
@@ -9,7 +10,7 @@ import * as support from './support';
 
 // One dictionary per area, so each can be filled on its own; a phrase two
 // areas share lives in common.ts (the check refuses a phrase in two files).
-const areas = [common, results, school, exams, pages, practice, support];
+const areas = [common, results, school, exams, pages, practice, support, courses];
 
 export const DICT: Record<'ru' | 'uz', Dict> = {
   ru: Object.assign({}, ...areas.map((a) => a.ru)),
