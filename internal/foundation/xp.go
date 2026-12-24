@@ -41,7 +41,7 @@ func xpKey(course, rest string) string {
 // (the attempt's response shows it as xp_awarded). It never fails the
 // request: a failure is logged.
 func (s *Service) award(ctx context.Context, who Who, a attempt) int {
-	if s.xp == nil || !a.finished() {
+	if s.xp == nil || !a.finished() || a.Kind == KindHomeworkSimilar { // similar problems earn none (spec 43.1)
 		return 0
 	}
 	lc, err := s.live(ctx, a.Course)

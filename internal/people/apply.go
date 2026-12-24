@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -32,14 +33,30 @@ type Result struct {
 	DeactivatedStudents  []int32 `json:"deactivated_students"`
 	ReactivatedStudents  []int32 `json:"reactivated_students"`
 
-	LoginPhones    int            `json:"login_phones"`
-	Issues         map[string]int `json:"issues"` // open issues by kind
-	IssuesResolved int            `json:"issues_resolved"`
+	LoginPhones int `json:"login_phones"`
+	// ParentPhones: the valid parents' numbers kept of the students read in
+	// this run; ParentPhonesDropped those that weren't valid mobile numbers.
+	ParentPhones        int `json:"parent_phones"`
+	ParentPhonesDropped int `json:"parent_phones_dropped"`
+	// ParentsNotSent: students HolliHop sent without the contact persons
+	// field; ParentPhonesKept: set when the run would have dropped too many
+	// of the stored numbers, so it changed none.
+	ParentsNotSent   int            `json:"parents_not_sent,omitempty"`
+	ParentPhonesKept *ParentsKept   `json:"parent_phones_kept,omitempty"`
+	Issues           map[string]int `json:"issues"` // open issues by kind
+	IssuesResolved   int            `json:"issues_resolved"`
 
 	// Linked are self-registered accounts that became HolliHop students in
 	// this run (spec 21). The caller moves what other features keep under
 	// the old id without a foreign key (auth.MoveStudent).
 	Linked []Link `json:"linked,omitempty"`
+}
+
+// ParentsKept says why a run left the parents' numbers as they were: of the
+// Stored numbers it would have dropped WouldDrop.
+type ParentsKept struct {
+	Stored    int `json:"stored"`
+	WouldDrop int `json:"would_drop"`
 }
 
 // Link is a self-registered student re-keyed to their HolliHop ClientId.
@@ -86,6 +103,14 @@ func Apply(ctx context.Context, tx pgx.Tx, s Snapshot) (Result, error) {
 	if err := linkSelfAccounts(ctx, q, plan, fresh, &res); err != nil {
 		return res, err
 	}
+	if err := applyParents(ctx, q, s, &res); err != nil {
+		return res, err
+	}
+	parentIssues, err := parentPhoneIssues(ctx, q)
+	if err != nil {
+		return res, err
+	}
+	plan.issues = append(plan.issues, parentIssues...)
 	if err := applyEnrollments(ctx, q, s, studentIDs, &res); err != nil {
 		return res, err
 	}
@@ -422,6 +447,148 @@ func applyLoginPhones(ctx context.Context, q *peopledb.Queries, plan loginPlan, 
 		return fmt.Errorf("upsert issues: %w", err)
 	}
 	return nil
+}
+
+// The parents' guard: a run that would drop more than parentDropRatio of the
+// stored numbers (and at least parentDropMin of them) keeps the old ones.
+const (
+	parentDropRatio = 0.20
+	parentDropMin   = 10
+)
+
+// applyParents keeps the parents' numbers of every active student the run
+// read (spec 12.5): each valid mobile number of their contact persons
+// (Mobile, then Phone), in E.164, once, with who the person is; invalid ones
+// are dropped and counted. A student the run didn't read (an incremental
+// run's unchanged ones), or whose contact persons HolliHop didn't send,
+// keeps what was kept, and their issue. A student sent twice counts once.
+// The numbers of students who left go. A run that would drop many of the
+// stored numbers at once changes none (a bad answer, not hundreds of
+// parents without a phone), unless an admin allowed it.
+func applyParents(ctx context.Context, q *peopledb.Queries, s Snapshot, res *Result) error {
+	if _, err := q.ForgetInactiveParents(ctx); err != nil {
+		return fmt.Errorf("forget the numbers of students who left: %w", err)
+	}
+	activeIDs, err := q.ActiveStudentIDs(ctx)
+	if err != nil {
+		return fmt.Errorf("active students: %w", err)
+	}
+	counts, err := q.ParentContactCounts(ctx)
+	if err != nil {
+		return fmt.Errorf("count parents' numbers: %w", err)
+	}
+	active, stored, before := toSet(activeIDs), map[int32]int{}, 0
+	for _, c := range counts {
+		stored[c.StudentClientID] = int(c.N)
+		before += int(c.N)
+	}
+
+	var ids []int32
+	var rows []peopledb.InsertParentContactsParams
+	var reads []peopledb.UpsertParentReadsParams
+	handled := map[int32]bool{}
+	replaced, dropped := 0, 0 // stored numbers of the students read; invalid ones
+	for _, st := range s.Students {
+		if st.ParentsNotSent {
+			res.ParentsNotSent++
+			continue
+		}
+		if !active[st.ClientID] || handled[st.ClientID] {
+			continue
+		}
+		handled[st.ClientID] = true
+		ids = append(ids, st.ClientID)
+		replaced += stored[st.ClientID]
+		seen := map[string]bool{}
+		numbers := 0
+		for _, p := range st.Parents {
+			for i, raw := range []string{p.Mobile, p.Phone} {
+				if strings.TrimSpace(raw) == "" {
+					continue
+				}
+				numbers++
+				e164, ok := NormalizeMobile(raw)
+				if !ok {
+					dropped++
+					continue
+				}
+				if seen[e164] {
+					continue
+				}
+				seen[e164] = true
+				row := peopledb.InsertParentContactsParams{StudentClientID: st.ClientID, Phone: e164,
+					WhoIs: clip(strings.TrimSpace(p.WhoIs), 60), Position: int16(min(len(seen), 99))} //nolint:gosec // small
+				if i == 0 && p.MobileBySystem != nil { // said of Mobile only
+					row.UseBySystem = pgtype.Bool{Bool: *p.MobileBySystem, Valid: true}
+				}
+				rows = append(rows, row)
+			}
+		}
+		reads = append(reads, peopledb.UpsertParentReadsParams{StudentClientID: st.ClientID, Agents: int16(min(len(st.Parents), 99)), //nolint:gosec // small
+			Numbers: int16(min(numbers, 99)), Valid: int16(min(len(seen), 99))}) //nolint:gosec // small
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	if drop := replaced - len(rows); !s.AllowMassChange && drop >= parentDropMin && float64(drop) > float64(before)*parentDropRatio {
+		res.ParentPhonesKept = &ParentsKept{Stored: before, WouldDrop: drop}
+		return nil
+	}
+	if err := q.ClearParentContacts(ctx, ids); err != nil {
+		return fmt.Errorf("clear parents' numbers: %w", err)
+	}
+	if len(rows) > 0 {
+		if _, err := q.InsertParentContacts(ctx, rows); err != nil {
+			return fmt.Errorf("parents' numbers: %w", err)
+		}
+	}
+	if err := execBatch(len(reads), func() batchResults { return q.UpsertParentReads(ctx, reads) }); err != nil {
+		return fmt.Errorf("parents read: %w", err)
+	}
+	res.ParentPhones, res.ParentPhonesDropped = len(rows), dropped
+	return nil
+}
+
+// parentPhoneIssues are the active students HolliHop gives no valid parent's
+// number, and those with a number that is on too many students (the admins'
+// HolliHop issues).
+func parentPhoneIssues(ctx context.Context, q *peopledb.Queries) ([]Issue, error) {
+	rows, err := q.StudentsWithoutParentPhone(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("students without a parent's number: %w", err)
+	}
+	out := make([]Issue, 0, len(rows))
+	for _, r := range rows {
+		detail := "no parent's number in HolliHop (contact persons: none)"
+		switch {
+		case r.Agents > 0 && r.Numbers == 0:
+			detail = fmt.Sprintf("no parent's number in HolliHop (%d contact person(s), no number)", r.Agents)
+		case r.Numbers > 0:
+			detail = fmt.Sprintf("the parents' numbers in HolliHop aren't valid mobile numbers (%d)", r.Numbers)
+		}
+		out = append(out, Issue{Person: PersonKey{KindStudent, r.StudentClientID}, Kind: IssueParentPhone, Detail: detail})
+	}
+	shared, err := q.SharedParentPhones(ctx, ParentPhoneMax)
+	if err != nil {
+		return nil, fmt.Errorf("parents' numbers on many students: %w", err)
+	}
+	for _, r := range shared {
+		text := fmt.Sprintf("the parent's number %s is on %d students", MaskPhone(r.Phone), r.Students)
+		if n := len(out); n > 0 && out[n-1].Kind == IssueParentShared && out[n-1].Person.ID == r.StudentClientID {
+			out[n-1].Detail += "; " + text // one issue a student
+			continue
+		}
+		out = append(out, Issue{Person: PersonKey{KindStudent, r.StudentClientID}, Kind: IssueParentShared, Detail: text})
+	}
+	return out, nil
+}
+
+// clip cuts s to n runes.
+func clip(s string, n int) string {
+	if r := []rune(s); len(r) > n {
+		return string(r[:n])
+	}
+	return s
 }
 
 type batchResults interface {

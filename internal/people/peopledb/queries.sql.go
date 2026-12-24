@@ -11,6 +11,39 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const activeStudentIDs = `-- name: ActiveStudentIDs :many
+SELECT client_id FROM students WHERE deactivated_at IS NULL
+`
+
+func (q *Queries) ActiveStudentIDs(ctx context.Context) ([]int32, error) {
+	rows, err := q.db.Query(ctx, activeStudentIDs)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []int32
+	for rows.Next() {
+		var client_id int32
+		if err := rows.Scan(&client_id); err != nil {
+			return nil, err
+		}
+		items = append(items, client_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const clearParentContacts = `-- name: ClearParentContacts :exec
+DELETE FROM parent_contacts WHERE student_client_id = ANY ($1::int[])
+`
+
+func (q *Queries) ClearParentContacts(ctx context.Context, ids []int32) error {
+	_, err := q.db.Exec(ctx, clearParentContacts, ids)
+	return err
+}
+
 const clearStudentLoginPhones = `-- name: ClearStudentLoginPhones :exec
 
 UPDATE students s
@@ -366,6 +399,27 @@ func (q *Queries) FindByLoginPhone(ctx context.Context, phone string) ([]FindByL
 	return items, nil
 }
 
+const forgetInactiveParents = `-- name: ForgetInactiveParents :execrows
+
+WITH gone AS (
+    DELETE FROM parent_contacts_read r USING students s
+    WHERE s.client_id = r.student_client_id AND s.deactivated_at IS NOT NULL
+)
+DELETE FROM parent_contacts p USING students s
+WHERE s.client_id = p.student_client_id AND s.deactivated_at IS NOT NULL
+`
+
+// Parents' numbers (spec 12.5) ----------------------------------------------------
+// The numbers of students who left, and that they were read, go: the sync
+// brings them back with the student.
+func (q *Queries) ForgetInactiveParents(ctx context.Context) (int64, error) {
+	result, err := q.db.Exec(ctx, forgetInactiveParents)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const getStudent = `-- name: GetStudent :one
 SELECT client_id, coalesce(first_name_custom, first_name)::text AS first_name,
        coalesce(last_name_custom, last_name)::text AS last_name, login_phone, deactivated_at, activated_at, source
@@ -485,6 +539,14 @@ type InsertEnrollmentsParams struct {
 	BeginDate       pgtype.Date
 	EndDate         pgtype.Date
 	Weekdays        int16
+}
+
+type InsertParentContactsParams struct {
+	StudentClientID int32
+	Phone           string
+	WhoIs           string
+	Position        int16
+	UseBySystem     pgtype.Bool
 }
 
 type InsertScheduleItemsParams struct {
@@ -1098,6 +1160,35 @@ func (q *Queries) OpenIssues(ctx context.Context, arg OpenIssuesParams) ([]OpenI
 	return items, nil
 }
 
+const parentContactCounts = `-- name: ParentContactCounts :many
+SELECT student_client_id, count(*)::int AS n FROM parent_contacts GROUP BY student_client_id
+`
+
+type ParentContactCountsRow struct {
+	StudentClientID int32
+	N               int32
+}
+
+func (q *Queries) ParentContactCounts(ctx context.Context) ([]ParentContactCountsRow, error) {
+	rows, err := q.db.Query(ctx, parentContactCounts)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ParentContactCountsRow
+	for rows.Next() {
+		var i ParentContactCountsRow
+		if err := rows.Scan(&i.StudentClientID, &i.N); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const reactivateStudents = `-- name: ReactivateStudents :many
 UPDATE students
 SET deactivated_at = NULL, activated_at = now(), updated_at = now()
@@ -1379,6 +1470,47 @@ func (q *Queries) SetTeacherNames(ctx context.Context, arg SetTeacherNamesParams
 	return result.RowsAffected(), nil
 }
 
+const sharedParentPhones = `-- name: SharedParentPhones :many
+WITH shared AS (
+    SELECT p.phone, count(*)::int AS students
+    FROM parent_contacts p JOIN students s ON s.client_id = p.student_client_id AND s.deactivated_at IS NULL
+    GROUP BY p.phone HAVING count(*) > $1::int
+)
+SELECT p.student_client_id, p.phone, shared.students
+FROM parent_contacts p
+JOIN shared ON shared.phone = p.phone
+JOIN students s ON s.client_id = p.student_client_id AND s.deactivated_at IS NULL
+ORDER BY p.student_client_id, p.position
+`
+
+type SharedParentPhonesRow struct {
+	StudentClientID int32
+	Phone           string
+	Students        int32
+}
+
+// Active students with a parent's number that is on more than max_students
+// active students.
+func (q *Queries) SharedParentPhones(ctx context.Context, maxStudents int32) ([]SharedParentPhonesRow, error) {
+	rows, err := q.db.Query(ctx, sharedParentPhones, maxStudents)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []SharedParentPhonesRow
+	for rows.Next() {
+		var i SharedParentPhonesRow
+		if err := rows.Scan(&i.StudentClientID, &i.Phone, &i.Students); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const studentGroups = `-- name: StudentGroups :many
 SELECT g.id, g.name, g.discipline, g.level, g.learning_type, coalesce(o.name, '')::text AS office
 FROM groups g
@@ -1423,6 +1555,42 @@ func (q *Queries) StudentGroups(ctx context.Context, arg StudentGroupsParams) ([
 			&i.LearningType,
 			&i.Office,
 		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const studentsWithoutParentPhone = `-- name: StudentsWithoutParentPhone :many
+SELECT r.student_client_id, r.agents, r.numbers
+FROM parent_contacts_read r
+JOIN students s ON s.client_id = r.student_client_id AND s.deactivated_at IS NULL AND s.client_id > 0
+WHERE r.valid = 0
+ORDER BY r.student_client_id
+`
+
+type StudentsWithoutParentPhoneRow struct {
+	StudentClientID int32
+	Agents          int16
+	Numbers         int16
+}
+
+// Active HolliHop students whose contact persons were read and give no
+// valid number.
+func (q *Queries) StudentsWithoutParentPhone(ctx context.Context) ([]StudentsWithoutParentPhoneRow, error) {
+	rows, err := q.db.Query(ctx, studentsWithoutParentPhone)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []StudentsWithoutParentPhoneRow
+	for rows.Next() {
+		var i StudentsWithoutParentPhoneRow
+		if err := rows.Scan(&i.StudentClientID, &i.Agents, &i.Numbers); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

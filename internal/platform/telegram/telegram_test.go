@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/nazacd/makonbook-api/internal/platform/delivery"
 )
 
 func TestBot(t *testing.T) {
@@ -117,5 +119,26 @@ func TestFile(t *testing.T) {
 	}
 	if _, err := b.File(t.Context(), "gone", 10); err == nil || strings.Contains(err.Error(), "TOKEN") {
 		t.Fatalf("gone: %v", err)
+	}
+}
+
+// Which errors are clear refusals, safe to try again (review M2).
+func TestNotSent(t *testing.T) {
+	for answer, notSent := range map[string]bool{
+		`{"ok":false,"error_code":403,"description":"Forbidden"}`:      true,
+		`{"ok":false,"error_code":429,"parameters":{"retry_after":3}}`: true,
+		`{"ok":false,"error_code":500,"description":"Internal"}`:       false,
+		`<html>bad gateway</html>`:                                     false,
+	} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, answer) }))
+		b := New("TOKEN")
+		b.base = srv.URL
+		if _, err := b.SendMessage(t.Context(), 1, "x", 0, nil); err == nil || delivery.IsNotSent(err) != notSent {
+			t.Errorf("%s: %v, not sent: %v, want %v", answer, err, delivery.IsNotSent(err), notSent)
+		}
+		srv.Close()
+		if _, err := b.SendMessage(t.Context(), 1, "x", 0, nil); err == nil || !delivery.IsNotSent(err) || strings.Contains(err.Error(), "TOKEN") {
+			t.Errorf("nobody there: %v", err)
+		}
 	}
 }

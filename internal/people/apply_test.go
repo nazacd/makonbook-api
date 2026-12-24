@@ -129,11 +129,13 @@ func TestApplyLifecycle(t *testing.T) {
 	if n := scalar[int](t, pool, "SELECT count(*) FROM students WHERE client_id IN (2, 3) AND login_phone IS NOT NULL"); n != 2 {
 		t.Error("siblings did not get their login phones after the fix")
 	}
-	if res.IssuesResolved != 2 || res.Issues[people.IssuePhoneDuplicate] != 0 {
+	// The two duplicates, and the parent's number of student 1, who left
+	// (no student here has a parent's number in HolliHop: spec 12.5).
+	if res.IssuesResolved != 3 || res.Issues[people.IssuePhoneDuplicate] != 0 || res.Issues[people.IssueParentPhone] != 3 {
 		t.Errorf("issues resolved = %d, open = %v", res.IssuesResolved, res.Issues)
 	}
-	if n := scalar[int](t, pool, "SELECT count(*) FROM data_quality_issues WHERE resolved_at IS NOT NULL"); n != 2 {
-		t.Errorf("resolved issue rows = %d, want 2 kept as history", n)
+	if n := scalar[int](t, pool, "SELECT count(*) FROM data_quality_issues WHERE resolved_at IS NOT NULL"); n != 3 {
+		t.Errorf("resolved issue rows = %d, want 3 kept as history", n)
 	}
 	if name := scalar[string](t, pool, "SELECT name FROM groups WHERE id = 100"); name != "PRE SAT MATH MWF 14:00" {
 		t.Errorf("group name = %q", name)

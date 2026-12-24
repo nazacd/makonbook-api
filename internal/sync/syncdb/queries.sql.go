@@ -70,6 +70,27 @@ func (q *Queries) LastSuccessfulFullRun(ctx context.Context) (pgtype.Timestamptz
 	return column_1, err
 }
 
+const previousRunStats = `-- name: PreviousRunStats :one
+SELECT coalesce(stats, '{}')::jsonb AS stats FROM sync_runs
+WHERE id < $1 AND mode = $2 AND status = 'succeeded'
+ORDER BY id DESC
+LIMIT 1
+`
+
+type PreviousRunStatsParams struct {
+	ID   int64
+	Mode string
+}
+
+// The statistics of the last run of a mode before this one that succeeded;
+// used to tell a trouble with the parents' numbers once.
+func (q *Queries) PreviousRunStats(ctx context.Context, arg PreviousRunStatsParams) ([]byte, error) {
+	row := q.db.QueryRow(ctx, previousRunStats, arg.ID, arg.Mode)
+	var stats []byte
+	err := row.Scan(&stats)
+	return stats, err
+}
+
 const previousRunStatus = `-- name: PreviousRunStatus :one
 SELECT status FROM sync_runs
 WHERE id < $1 AND status <> 'running'

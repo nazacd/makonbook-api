@@ -42,6 +42,11 @@ func (r *Runner) Loop(ctx context.Context, interval, fullAt time.Duration) error
 				slog.Int("active_teachers", rep.People.ActiveTeachers),
 				slog.Int("login_phones", rep.People.LoginPhones),
 			)
+			// What a schedule change means elsewhere (the support teachers'
+			// clashes, spec 43.2).
+			if r.AfterRun != nil {
+				r.AfterRun(ctx)
+			}
 		}
 
 		select {

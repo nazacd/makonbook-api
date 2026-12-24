@@ -22,6 +22,7 @@ import (
 	"github.com/nazacd/makonbook-api/internal/examtests"
 	"github.com/nazacd/makonbook-api/internal/foundation"
 	"github.com/nazacd/makonbook-api/internal/gamification"
+	"github.com/nazacd/makonbook-api/internal/homework"
 	"github.com/nazacd/makonbook-api/internal/lessons"
 	"github.com/nazacd/makonbook-api/internal/library"
 	"github.com/nazacd/makonbook-api/internal/moderation"
@@ -114,6 +115,10 @@ type Deps struct {
 	Moderation *moderation.Service
 	// ExamTests is the examiners' test library (spec 40.5); nil: none.
 	ExamTests *examtests.Service
+	// HomeworkChannels: what a finished homework check tells parents
+	// besides the app (spec 43.4): SMS (PARENT_SMS), Telegram (the parents'
+	// bot's token).
+	HomeworkChannels homework.Channels
 	// TutorBrain is Mako the tutor's models (spec 34); nil: Mako is off.
 	TutorBrain tutor.Brain
 	// TutorDailyLimit and TutorSchoolLimit: typed messages a day, per
@@ -216,15 +221,17 @@ func Handler(d Deps) http.Handler {
 	authSvc.WithOnboarded(roadmapSvc.Onboarded)
 	roadmap.NewHandler(roadmapSvc, d.Location, authSvc.Profile, authHandler.Require, authHandler.RequireContent).Register(mux)
 	var courses *foundation.Handler // the courses (spec 41, 42), while FOUNDATION_V2 is on
+	var appHomework homework.AppHomework
 	if d.FoundationV2 {
 		foundationSvc := foundation.NewService(d.Pool).WithLocation(d.Location).WithMarker(d.FoundationMarker).WithXP(xpSvc.HookAwarded()).
-			WithNotifier(notifier, adminURL).
+			WithNotifier(notifier, adminURL).WithExplainer(courseMako{tutorSvc}).
 			WithLogos(roadmapSvc.LogoURLs, foundation.UniversityLogos(universitiesSvc.List))
 		// Each old roadmap gives way to the new course of its subject and
 		// level while that course is live (spec 41.5, 42.1).
 		roadmapSvc.WithHidden(foundationSvc.Hidden)
 		courses = foundation.NewHandler(foundationSvc, authHandler.Require, authHandler.RequireContent)
 		courses.Register(mux)
+		appHomework = foundationSvc
 	}
 	assignments.NewHandler(assignments.NewService(d.Pool, roadmapSvc, practiceSvc, d.Location), d.Location,
 		authHandler.Require, authHandler.RequireContent).Register(mux)
@@ -255,6 +262,14 @@ func Handler(d Deps) http.Handler {
 	supportHandler.Register(mux)
 	supportHandler.RegisterAdmin(mux, adminHandler.Need(admin.RightSupport), adminHandler.Need(admin.RightSupportLessons),
 		adminHandler.Need(admin.RightSupportTopics), adminHandler.Need(admin.RightSupport, admin.RightSupportLessons, admin.RightSupportTopics))
+	// The support teacher's homework check and the parent alerts (spec 43).
+	homeworkSvc := homework.NewService(d.Pool, d.Location, d.Log).WithNotifier(notifier, adminURL).WithChannels(d.HomeworkChannels)
+	if appHomework != nil {
+		homeworkSvc.WithApp(appHomework)
+	}
+	homeworkHandler := homework.NewHandler(homeworkSvc, authHandler.Require, supportSvc.IsSupportTeacher)
+	homeworkHandler.Register(mux)
+	homeworkHandler.RegisterAdmin(mux, adminHandler.Need(admin.RightSupport))
 	seen.RegisterAdmin(mux, adminHandler.Need(admin.RightActivity))
 	// Teachers' SAT results (spec 37): the certificates the results bot
 	// collects, matched to HolliHop's students and credited to their

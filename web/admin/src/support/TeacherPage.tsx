@@ -16,6 +16,7 @@ import { num, t, tn } from '../i18n';
 import { dateTime } from '../lib/dates';
 import { useNow } from '../lib/now';
 import { quoted } from '../school/charts';
+import { AttachedTeachers } from './Attached';
 import { HoursEditor, SessionChip, sessionWhen, Stars, STUDENT_STATUS, SUBJECT } from './common';
 
 // A support teacher (spec 36.2): the record the office keeps, the weekly
@@ -144,6 +145,8 @@ function Teacher({ data }: { data: SupportTeacherDetail }) {
           <span>{data.reviews.length > 0 ? tn(data.reviews.length, 'Out of 5, from {n} rating', 'Out of 5, from {n} ratings') : t('No ratings yet')}</span>
         </div>
       </div>
+
+      <AttachedTeachers id={p.id} name={p.name} />
 
       <div className="grid-2" style={{ alignItems: 'start' }}>
         <form className="panel" onSubmit={submit}>

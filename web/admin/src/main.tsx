@@ -174,6 +174,31 @@ const router = createBrowserRouter([
           Component: (await import("./support/LessonsPage")).SupportLessonsPage,
         }),
       },
+      // The homework checks, the parent alerts and the clashes (spec 43).
+      {
+        path: "support/checks",
+        lazy: async () => ({
+          Component: (await import("./support/ChecksPage")).SupportChecksPage,
+        }),
+      },
+      {
+        path: "support/checks/:id",
+        lazy: async () => ({
+          Component: (await import("./support/ChecksPage")).SupportCheckPage,
+        }),
+      },
+      {
+        path: "support/alerts",
+        lazy: async () => ({
+          Component: (await import("./support/AlertsPage")).SupportAlertsPage,
+        }),
+      },
+      {
+        path: "support/clashes",
+        lazy: async () => ({
+          Component: (await import("./support/ClashesPage")).SupportClashesPage,
+        }),
+      },
       {
         path: "support/topics",
         lazy: async () => ({

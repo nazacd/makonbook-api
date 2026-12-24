@@ -95,6 +95,7 @@ enrol).
 | D70 | **Improvements and Self-studies** (37.8): the Certificates list gains two tabs beside its statuses. **Improvements** are the students HolliHop knows with more than one counted certificate, a row each: their sittings, the first and latest score and the change, the biggest rise first, opening to every sitting. **Self-studies** are the counted certificates with a subject that earns no points because the student studied for it on their own: they had left our group more than two months before the test, or we taught them a month or less (37.4), whatever the score; a score under the points table, or points that went to a later score, isn't self-study. The list is filtered by **teacher**: a certificate is any teacher's credited on it, in either subject, a split's share included; a student in Improvements is any teacher's credited with one of their sittings. And it is settled that a later sitting taken over two months after the student left takes no points from the earlier ones (D69). | 2026-12-21, the product owner. |
 | D71 | **The admin panel in three languages** (13.3): English, Russian and **Uzbek in the Latin script**. It opens in the **browser's language** (Russian, Uzbek or English, whichever the browser prefers first; English otherwise), and EN, RU, UZ changes it, **kept in the browser**, not on the server. Everything the panel itself writes is translated; **what the API writes stays in English for now** (its errors, the credits' reasons, Claude's reasons), to translate in a later step. | 2026-12-21, the product owner. |
 | D72 | **One course model, the teacher-driven lesson flow, extra stops and delays** (section 42): the Foundation course's model becomes **every** course's (Foundation, Pre-SAT, Advanced; Math and English), each a package with its own versions, served side by side under `/v1/me/courses/{course}…`; the course's id is `<subject>-<level>-v2`, so the live Foundation course keeps `math-foundation-v2` and its paths. Multiple choice and grid-in exercises are marked in Go; exercises may name a reading passage. **The teacher drives the group**: a lesson (or extra stop) is not yet, learning or done for the group; a teacher starts the next one once every place before it is done, confirms it done (their approval is enough), adds **extra stops** (no limit; the API builds them: the most missed exercises, a fresh set, a new level check) or undoes the last action. This replaces the count from attendance (41.10) and the one-tap position. A group's student may start a place once the teacher has started it or marked the one before done; students without a group go in order. A student who has not passed a lesson's level check keeps going with the group (proposal, to confirm). Managers see each group's **delay** (its extra stops), planned and expected end in the admin panel. | 2026-12-24, the product owner (the curriculum repository's `docs/workflow-plan.md`, sections 1–3). |
+| D73 | **The homework rule, the support teacher's check, parent alerts** (section 43): a lesson's core homework is **done in the app** when every exercise is final, every mistake is **revised** (its solution opened and gone over with Mako) and **three similar problems are right** for each mistake (same set, never harder, easier ones when the same difficulty runs out; they keep coming until three are right or none is left). Each teacher has **one support teacher** (one serves several, never two teachers whose lessons start within 15 minutes of each other on a weekday; a schedule change that makes one tells the managers). At the start of each lesson of their teachers' groups the support teacher **marks each student done or not done** in the phone app (swipe cards, a button to go back one), covering the app's homework and paper or PDF homework; when they finish, the **parents of those not done are told** by SMS (Playmobile), a new Telegram bot (a parent shares their contact once; until then SMS only) and the app. The **parents' numbers are copied from HolliHop** (agreed, changing D6's and section 16's "no parent data"); students without one are listed in the HolliHop issues. | 2026-12-24, the product owner (the curriculum repository's `docs/workflow-plan.md`, sections 4, 5 and 7). |
 | D44 | **Competitions** (section 26): editors make them in the admin panel from bank topics or reserved questions; strict (one attempt, the server's clock, answers hidden until the end); open to free accounts; prizes only as a line of text for now. | 2026-11-14. |
 | D43 | **The question bank** (section 22.8): every answer to a bank question is kept (`question_answers`) for solved counts and analytics; practice sets as a timed rush or at one's own pace with each question checked; analytics and the bank open to every student with a phone, no paid tier. | 2026-11-13. |
 | D42 | **Vocabulary, social** (section 11.4–11.6): word games (Pairs, Unscramble, Fill the gap) whose results are kept on the server and shown to teachers; a monthly **leaderboard** of everyone (names shortened) for all students, and of their own groups for enrolled students only; **students make decks**, private or shared with everyone, moderated by teachers and by students' reports. | 2026-11-11. |
@@ -155,7 +156,7 @@ Verified against the live account (read-only) on 2026-10-09/10 and the
 - `GetEdUnitStudents?statuses=Normal` returns **full history** (11 820 rows) — filter by `BeginDate ≤ today ≤ EndDate (or null)` client-side.
 - **808 current-looking enrollments belong to students who already left** (admins don't close them). So enrollment alone must never grant access or roster membership.
 - Each enrollment has its own `Weekdays` mask — a student may attend only some of the group's days.
-- `StudentAgents` (parents) present for ~69 % of active students; `WhoIs` is free text. Not synced: parents use the child's code instead (section 12).
+- `StudentAgents` (parents) present for ~69 % of active students; `WhoIs` is free text. In `GetStudents` they are each student's `Agents` (contact persons: names, `WhoIs`, `Mobile`, `Phone`, email, birthday, work, `IsCustomer`, `UseMobileBySystem`…). Since D73 their numbers and `WhoIs` are synced for the homework alerts (12.5); nothing else of theirs.
 
 ### 4.5 Attendance in HolliHop
 - Per student per lesson day: `Pass` (absent), `StudentPayableMinutes`, `TeacherPayableMinutes`, `Description`, `Accepted`.
@@ -573,7 +574,8 @@ small files (512 px WebP, ~30–60 KB, so ~1,200 pictures are ~50 MB, downloaded
 takes them: the `image` field above.
 
 ## 12. Parents (phase 5, built)
-**No parent accounts.** HolliHop's numbers don't say whose phone a number is (the same number is often on
+**No parent accounts.** (Since D73 the API keeps the parents' **numbers** from HolliHop, 12.5, for the homework
+alerts and the parents' Telegram bot; a parent still follows a child in the app with the child's code.) HolliHop's numbers don't say whose phone a number is (the same number is often on
 the student and the parent), so a parent follows a child with the child's **parent code**: 5 digits, one per
 student, permanent. Read only: the child's classes with schedule and teachers, and attendance. Parents can
 report a problem to the office. Parents' screens are in **Uzbek (Latin) or Russian**, as the parent chooses;
@@ -614,6 +616,30 @@ the rest of the app stays English.
 - Admin panel → **Parents** (`GET /v1/admin/parent-reports?status=open|handled&office_id=`): reports about
   students of the admin's branches, newest first; *Mark handled* with an optional answer the parent sees
   (`POST /v1/admin/parent-reports/{id}/handled {reply ≤ 1000}`).
+
+### 12.5 Parents' numbers (D73)
+- The sync reads each student's HolliHop contact persons (`GetStudents`' `Agents`) and keeps only their **numbers**
+  and **who they are** (`WhoIs`, free text: "Onasi", "Мама"…), never their names, emails or anything else
+  (`parent_contacts`: student, E.164 phone, who_is, position, use_by_system). Each `Mobile` and `Phone` that is a valid **mobile**
+  number (libphonenumber, as 5; a fixed line can't take an SMS) is kept once; the others are dropped and counted
+  (`parent_phones` in the sync's report). A student the run read is replaced whole; an incremental run's unchanged
+  students keep theirs (HolliHop's `lastUpdatedFrom` counts contact changes). HolliHop's `UseMobileBySystem` is
+  kept for the mobile (`use_by_system`) and not used yet.
+- **Not sent isn't empty.** A student HolliHop sends **without the `Agents` field** (or null) keeps what is stored,
+  and their issue stays as it was; the sync's report counts them (`parents_not_sent`). A full run where **no**
+  student has the field says so (`parents` in the report, a warning in `makonbook sync`'s summary). A run that would
+  drop **more than 20 percent** of the stored numbers (and at least 10) changes none of them
+  (`parent_phones_kept`), unless run with `--allow-mass-change`. Either trouble is told to the admins' chat
+  **once**, until a run of the same mode is well again.
+- A number on **more than 5 active students** is a filler, not a parent's: nothing is sent to it, the bot doesn't
+  link it, and each of those students is an issue `parent_phone_shared` (the number masked).
+- The numbers of a student who is **no longer active** are deleted with the next sync; a returning student gets
+  them back from it.
+- `parent_contacts_read` says a student's contact persons were read: an active student read with **no valid
+  number** is a HolliHop issue `parent_phone_missing` (its detail: no contact person, no number, or numbers that
+  aren't valid), listed apart in the panel's HolliHop → Issues ("Parents' numbers to fix", with the shared ones).
+- What they are for: the homework alerts' SMS and the parents' Telegram bot (43.4). They are personal data: never
+  in the logs, shown in the panel only with their last two digits, never in tests but invented ones.
 
 ## 13. Admin web (React)
 
@@ -859,7 +885,9 @@ vocab_reviews(seq PK, id uuid UNIQUE (the phone's), student_client_id FK, word_i
 - **Database:** the shared `db` container (Postgres 16, own Compose project `/opt/sat-makon/postgres`). MakonBook has its own database `makonbook_api` and a **non-superuser** role `makonbook_api`; no access to the other apps' databases. Dev and CI use Postgres 16 to match.
 - **Security:** the server audit (2026-10) found Postgres published to the internet with a weak superuser password under active brute force. Fixed: Postgres moved to its own Compose project bound to 127.0.0.1, superuser password rotated, no signs of intrusion. Still recommended: Hetzner Cloud Firewall (inbound 22/80/443).
 - **Backups:** nightly `pg_dump` of every database in `db` (there were none before), 14-day retention on the server; copy off-site (Hetzner Storage Box) and **test a restore** once a month.
-- Data minimisation: only fields listed above; no birthdays, no parent data (parents are anonymous: a code and a device id).
+- Data minimisation: only fields listed above; no birthdays. Parents use the app anonymously (a code and a device id);
+  since D73 the parents' **numbers** and "who is" are copied from HolliHop for the homework alerts (12.5), and a
+  parent who links the Telegram bot gives it their number (43.4): never their names, emails or birthdays.
 - **Legal note:** Uzbekistan's personal-data law requires citizens' personal data to be stored in Uzbekistan. Hosting in Germany was chosen knowingly (HolliHop itself is hosted abroad too). Revisit if the business needs to be compliant.
 
 ## 17. API outline (v1)
@@ -2076,6 +2104,13 @@ assignment's results show them per student (summed) and per question (across the
 question. Never the words.
 
 ### 34.6 The API
+A course's homework mistake (43.1) is explained by `POST …/lessons/{id}/homework/mistakes/{item}/mako` (the
+courses' paths): one explanation, full mode (the exercise is final), grounded on the exercise, the book's answer,
+what the student typed and the lesson's worked exercises of its set; one typed message of the allowance, kept as a
+thread (`tutor_threads.course`, `course_item`; `question_id` null) and given again free. Requests for the same
+exercise at the same time share one call and its result; the call goes on when the student leaves, and a request
+waits 50 seconds for it at most (a later answer is kept for the next time). A refusal is never kept or counted.
+
 `GET /v1/me/tutor` (available, today's allowance), `GET /v1/me/tutor/questions/{id}?assessment_id=` (open: mode,
 tools, hints opened, earlier conversations), `POST …/questions/{id}/hints {assessment_id, n}`, `POST
 /v1/me/tutor/messages` (server-sent events: `thread`, `delta`, `done`, `error`), `GET /v1/me/tutor/threads/{id}`,
@@ -2225,6 +2260,8 @@ Enrolled students only (`403 enrolled_only`). `/support` in the web app:
   ratings without names.
 
 ### 36.5 The API
+(Since D73: each teacher has one support teacher, attached in the support teacher's page; the homework check, 43.)
+
 Students: `GET /v1/me/support`, `POST /v1/me/support/requests`, `POST …/requests/{id}/cancel`, `POST
 …/requests/{id}/rating`. Support teachers: `GET /v1/teacher/support`, `PUT …/profile`, `PUT …/hours`, `POST …/sessions`,
 `PUT …/sessions/{id}`, `POST …/sessions/{id}/done`, `POST …/sessions/{id}/cancel`, `POST …/requests/{id}/cancel`, `PUT
@@ -2699,7 +2736,7 @@ what changes). Everything is on until switched off. It concerns pushes only: the
 |---|---|
 | Student | `homework` (work from a teacher and its deadlines), `exams` (mid-term and final), `support`, `rating`, `classes` (a class starts soon), `reminders` (the streak), `news` (a new mock test, a competition), `arena`, `arena_chat` |
 | Teacher | `teaching` (ratings due, re-checks, support requests), `arena`, `arena_chat` |
-| Parent | `attendance`, `rating`, `exams`, `office` |
+| Parent | `attendance`, `homework` (the support teacher marked the homework not done, 43.4), `rating`, `exams`, `office` |
 
 A student's and a teacher's settings follow the account; a parent's are their phone's, for one child
 (`/v1/parent/notification-settings`).
@@ -2751,8 +2788,10 @@ And what parents are told (39.6), written only for a child whose code some phone
 | "Yangi baho: Math A" | with the student's own notification of a new rating (29), in its transaction |
 | "Imtihon natijasi: Mid-term exam, Math" | when a term exam's results are published (35) |
 | "Ofis javob berdi", with the answer | when the office handles a report: to the phone that wrote it alone |
+| "Ali: uy vazifasi bajarilmagan" (homework not done), with the group and the day | when the support teacher finishes a check that marked the child not done (43.4); kind `homework`, the parent's category `homework` |
 
-All of a parent's wording, in Uzbek with Russian and English beside it, is in `internal/push/parents.go`.
+All of a parent's wording, in Uzbek with Russian and English beside it, is in `internal/push/parents.go`, but the
+homework alert's (the app's notice, the SMS and the bot), which is in `internal/homework/texts.go`.
 
 ### 39.9 The Arena: telling a player who is away
 
@@ -3333,5 +3372,160 @@ foundation_flow_actions (id, group_id, course, action start|done|extra_stop|undo
 The tables keep their `foundation_` names. Down removes the new tables and every other course's rows.
 
 ### 42.8 Next
-The homework rule and the support teacher's check (workflow plan step 2), then support teachers, weekly ratings
-and the parent app.
+The homework rule and the support teacher's check are section 43 (workflow plan step 2); then support teachers'
+accounts and booking, weekly ratings and the parent app.
+
+Since D73 a lesson's progress (the map, the lesson, the teacher's table) also has `homework`: the core homework by
+the homework rule (43.1).
+
+## 43. The homework rule, the support teacher's check, parent alerts (D73)
+
+The owner's decisions are the curriculum repository's `docs/workflow-plan.md` (sections 4, 5 and 7: step 2).
+Built in `internal/foundation` (the rule), `internal/tutor` (Mako on a course's exercise), `internal/people` and
+`internal/sync` (the parents' numbers, 12.5), `internal/homework` (attachments, the check, the alerts),
+`internal/parentbot` (the parents' Telegram bot); migrations 00085 to 00087.
+
+### 43.1 Homework done in the app
+- A lesson's core homework is **done in the app** (`homework.done_in_app`) when every exercise is final, every
+  **mistake** is **revised** and **three similar problems are right** for each mistake.
+- A **mistake** is a core homework exercise whose **first** final result (over the student's core homework
+  attempts of the lesson) is wrong after its two tries. A self-checked exercise is never one (it has no tries), nor
+  can a later attempt, once the answer was shown, undo a mistake.
+- **Revised**: its solution opened (`POST …/homework/mistakes/{item}/solution`: the exercise with its answer and
+  what was typed, and the lesson's worked examples and "your turn" exercises of the same set with their hints and
+  solutions) **and** gone over with Mako (`…/mako`, 34.6). Mako is required only where he is: an enrolled student
+  while he is set up (`mako_required`); a free account, or Mako off, revises by the solution alone. So it does when
+  the student **asked and he couldn't answer** (out of reach, declined, or the school's day used up: 200 with
+  `explanation` null and `unavailable`; the mistake is `asked`, `foundation_revisions.asked_at`). The student's
+  **own daily limit** doesn't count as asked: `429 tutor_limit` with `error.next_at`, the next midnight. An
+  explanation costs one message, and homework mistakes are explained up to `TUTOR_DAILY_LIMIT` messages a day and
+  never fewer than 50, more than any lesson's core homework has (34 at most), so one homework waits a day at most.
+- **Similar problems** (`…/similar`): each an attempt of kind **`homework_similar`** (one exercise, place
+  `<lesson>/<mistake>`, own pace, checked by `…/attempts/{id}/items/{item}/check`, no XP), one at a time until three
+  are right. Similar: an exercise of the **same set** (so the same topic), never one the course names anywhere (the
+  reserved exercises of 41.8), never harder. In order (the rule is one function, `chooseSimilar`; the owner may
+  still change it): (1) an **unseen** one (in no attempt of the student's nor an extra stop of their groups) of the
+  **same difficulty**; (2) an unseen **easier** one, the nearest difficulty first; (3) one the student answered
+  **wrong** as a similar problem of **any** mistake of the set and never right since, the one tried longest ago
+  first; (4) none: the mistake is **exhausted** and counts as done once revised
+  (`foundation_revisions.exhausted_at`), so nobody is stuck. While all that is left is in another open practice
+  (usually another mistake's similar problem) it isn't exhausted: `409 similar_open` names that attempt. Three
+  right: `409 similar_done`.
+- `GET …/lessons/{id}/homework` (the courses' and Foundation paths): the progress (`final`/`total`, `mistakes`,
+  `revised`, `similar_done`, `similar_right` per mistake, `exhausted` (the mistakes that ran out before three), `done_in_app`, `mako_required`) and each mistake (typed,
+  solution opened, explained, asked, similar right/tried/needed, exhausted, done, the similar problem open), with the
+  mistakes' exercises and answers. The map's and lesson's `progress.homework` and the teacher's table's
+  `lessons[].homework` carry the progress. The student's own work: whatever the lesson's lock now.
+- Tables: `foundation_revisions` (student, course, lesson, item: solution opened, explained and its tutor thread,
+  asked, exhausted); the attempts' kinds gain `homework_similar` (00086 NOT VALID, 00087 validates).
+
+### 43.2 Support teachers attached to teachers
+- `support_attachments`: each teacher has **at most one** support teacher; a support teacher (of 36.1) serves
+  several. The panel (the support right, a support teacher of the admin's branches; a branch admin attaches only a
+  teacher of their branches' groups): `GET|POST /v1/admin/support/teachers/{id}/attached {teacher_id}`, `DELETE
+  …/attached/{teacher}`, `GET /v1/admin/support/attach-candidates?q=`.
+- **No clashes**: attaching is refused (`409 lesson_clash`, `error.overlaps`: weekdays, both lessons' teacher, group
+  and start) when a lesson of the teacher's groups starts **less than 15 minutes** from a lesson of another teacher
+  already attached, on a weekday both have, while both schedule items run (`schedule_items`); the same group, and
+  online lessons (no check in a classroom), never clash. `409 support_attached`: the teacher has another support
+  teacher (detach there first).
+- After each successful HolliHop sync the worker looks again (`ScanClashes`): a clash a schedule change made is
+  kept (`support_clashes`) and told **once** to the managers (the admins' chat, `alert.Notifier`, with a link to the
+  panel), and again when a new overlap joins it (another pair of groups, or another weekday: `told`); one gone is
+  resolved. `GET /v1/admin/support/clashes`: open ones, then those resolved in 30 days (the
+  panel's Support → Clashes).
+
+### 43.3 The check
+- The worker lays out the day's checks every two minutes (and after an attach or detach): one per **lesson day**
+  (`lesson_days`) of a group, not online, whose teachers that day include one with a support teacher (who works and
+  is on), for that support teacher. A check nothing was marked in follows the schedule and the attachments (one
+  whose group has no support teacher any more goes). One with marks keeps its times and its marks, and goes to the
+  support teacher attached now.
+- **Only while attached**: a support teacher marks, takes back, finishes and reads only the checks of teachers they
+  serve now, while they work and are on; otherwise `404` and the check isn't in their list.
+- It **opens** 15 minutes before the lesson's start and can be marked until the day ends; then, unfinished, it is
+  **closed** without alerts (`status`: open, finished, closed).
+- It **covers** the homework given since the group's previous **finished** check, by the **school's days**
+  (Tashkent): the app's homework of the **lessons** the group's flow started or set from the day of that check
+  (`covers_from`, a date) until the day **before** this one (the first check: the last lesson started before it),
+  and paper or PDF homework the app doesn't know about. A lesson started on a lesson day is that day's, whether
+  the teacher pressed Start before, during or after it: its homework is for the next one, and is checked once. For
+  a student who joined the group later, the lessons started before they joined are left out.
+- Only the students on the group's list **now** are counted (`marked`, `not_done`), are `last`, and have their
+  parents told; the group's teachers still see the mark of one who left.
+- Support teachers (`403 not_support_teacher` otherwise), the phone app's swipe cards: `GET
+  /v1/teacher/homework-checks?day=` (their checks, by time, with counts and `can_mark_now`), `GET …/{id}` (each
+  student enrolled that day: name, photo, the app's homework of the lessons covered by 43.1 with `done_in_app` (null
+  when there is none to do; a lesson taught outside the app owes nothing), the mark; `last`: the last mark's
+  student), `PUT …/{id}/marks/{client_id} {done}`, `POST …/{id}/take-back {client_id}` (the last mark only:
+  `409 mark_changed`, `409 nothing_to_take_back`), `POST …/{id}/finish {confirm?}` (with students not marked:
+  `409 students_unmarked` with `error.unmarked`, unless `confirm`). `409 check_not_open` before it opens,
+  `409 check_closed` after. Only the check's support teacher marks; the panel reads.
+- The group's teachers: `GET /v1/teacher/groups/{id}/homework-checks` (60 days, each student's mark and who made
+  it). The student: `GET /v1/me/homework-checks`. The panel (read only, the support right): `GET
+  /v1/admin/homework/checks?day=&office_id=`, `GET …/checks/{id}` (Support → Homework checks).
+- Tables: `homework_checks` (group, day, support teacher, the day's teachers, starts and ends, covers_from, status,
+  finished_at; one per group and day), `homework_marks` (check, student, done, by, when, order).
+
+### 43.4 Parent alerts
+- **When a check is finished**, for each student marked **not done**, **once per check**. A check is one lesson of
+  one group, so a student with a Math and an English lesson the same day has two checks, and their parents can get
+  **two alerts** that day, each naming its group:
+  - an **SMS** to each of the student's parents' numbers that is Uzbek (a foreign one is `skipped`), through the
+    SMS gateway (`SMS_PROVIDER=playmobile`), a message kind of its own (not the codes'): its text, or with
+    `PLAYMOBILE_PARENT_TEMPLATE_ID` that template with the variables `name`, `group` and `date`; in
+    `PARENT_SMS_LANG` (uz, ru or both); only with `PARENT_SMS=on`, which needs `playmobile` (or `log` in
+    development): its client tells a refusal from an unclear result; the message id is the alert's, the same on a
+    retry;
+  - a **Telegram** message from the **parents' bot** to each chat linked with one of those numbers;
+  - the **app's** notice (39.6, kind `homework`) to the phones that hold the child's code.
+- Each is a row of `homework_alerts` (check, student, channel `sms`/`telegram`/`app`/`none`, target, status
+  `pending`/`sending`/`sent`/`failed`/`skipped`/`unknown`, tries, error), unique per check, student, channel and
+  target. The worker claims and sends them one at a time, every 30 seconds.
+- **Never twice.** Only a **clear refusal** is tried again (a minute, then five minutes later, three tries in all):
+  no connection was made, the gateway or Telegram answered with a refusal (not 408, 502 or 504, nor any 5xx of
+  Telegram). When it isn't clear whether the message went (a timeout, a lost connection, a worker killed while
+  sending) the alert is **`unknown`** and never sent again. A worker that is stopped finishes and records the one
+  it is sending first. A chat that blocked the bot is unlinked.
+- **Sending hours**: SMS and the bot's messages go only from **08:00 to 22:00** Tashkent time (`SendFrom`,
+  `SendUntil` in `internal/homework`); a check finished later is sent at 08:00. An alert not sent **24 hours** after
+  its check was finished is `skipped` ("too late"). Just before sending, the number must still be one of the
+  student's parents' (12.5), or the chat still linked with one; else `skipped`. The app's push has its own quiet
+  hours (39).
+- The log: `GET /v1/admin/homework/alerts?day=&office_id=` (numbers with their last two digits only;
+  Support → Parent alerts).
+- **The bot** (`makonbook parents-bot`, `TELEGRAM_PARENTS_TOKEN`): `/start` greets in Uzbek with a button to share
+  one's own contact and one for Russian (`/lang` switches); a shared contact that is the sender's own is looked up
+  in the parents' numbers of active students: found, the chat is linked (`parent_bot_chats`: chat, phone, language)
+  and the children named; not found, the parent is asked to have the office add the number. Until a parent links,
+  they get SMS only. `/stop` unlinks. Private chats only; numbers never in the log.
+- **The words** (drafts for the owner, one place: `internal/homework/texts.go`), the child's first name, the group
+  and the date:
+  - SMS, Uzbek: "SAT MAKON: Ali 24-dekabr kungi Math 1 darsiga uy vazifasini bajarmagan. Iltimos, unga yordam
+    bering." Russian: "SAT MAKON: Ali не сделал(а) домашнее задание к уроку Math 1 24 декабря. Пожалуйста,
+    поддержите ребёнка."
+  - The bot, Uzbek: "Uy vazifasi bajarilmagan. Ali 24-dekabr kungi Math 1 darsiga uy vazifasini bajarmagan.
+    Iltimos, unga yordam bering va vazifani birga ko‘rib chiqing." Russian: "Домашнее задание не выполнено. Ali не
+    сделал(а) домашнее задание к уроку Math 1 24 декабря. Пожалуйста, поддержите ребёнка и посмотрите задание
+    вместе."
+  - The app: "Ali: uy vazifasi bajarilmagan" / "Ali: домашнее задание не выполнено", the group and the day.
+
+### 43.5 Tables (migrations 00085: the new tables; 00086: the changes of live ones, NOT VALID; 00087 validates)
+```
+foundation_attempts   kind + homework_similar
+tutor_threads         question_id nullable, + course, course_item (one or the other)
+foundation_revisions  (student, course, lesson_id, item_id) solution_opened_at, explained_at, asked_at, thread_id,
+                       exhausted_at
+support_attachments   (teacher_id PK → teachers, support_teacher_id → support_teachers, attached_by, attached_at)
+support_clashes       (id, support_teacher_id, teacher_a < teacher_b, detail jsonb, told, found_at, alerted_at, resolved_at)
+homework_checks       (id uuid, group_id, day, support_teacher_id, teacher_ids, starts_at, ends_at, covers_from, status,
+                       finished_at) UNIQUE (group_id, day)
+homework_marks        (check_id, student_client_id) done, marked_by, marked_at, seq
+parent_contacts       (student_client_id, phone) who_is, position, use_by_system
+parent_contacts_read  (student_client_id) agents, numbers, valid, read_at
+parent_bot_chats      (chat_id) phone, lang, linked_at;  parent_bot_state (the bot's update offset)
+homework_alerts       (id, check_id, student, channel, target, status, tries, error, next_at, sent_at)
+                       UNIQUE (check_id, student, channel, target)
+data_quality_issues   kind + parent_phone_missing, parent_phone_shared;  notifications kind + homework
+```
+Down removes them all (and the rows of the new kinds).

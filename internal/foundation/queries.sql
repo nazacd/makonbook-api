@@ -365,3 +365,46 @@ WHERE a.action = 'set' AND a.needs_review
   AND (@all_offices::bool OR g.office_id = ANY (@office_ids::int[]))
 ORDER BY a.created_at DESC, a.id DESC
 LIMIT 500;
+
+-- Homework done in the app (spec 43.1) ----------------------------------------
+
+-- A student's revisions of their homework mistakes in a course.
+-- name: StudentRevisions :many
+SELECT * FROM foundation_revisions WHERE student_client_id = @student_client_id AND course = @course;
+
+-- name: StudentsRevisions :many
+SELECT * FROM foundation_revisions WHERE student_client_id = ANY (@ids::int[]) AND course = @course;
+
+-- name: OpenSolution :one
+INSERT INTO foundation_revisions (student_client_id, course, lesson_id, item_id, solution_opened_at)
+VALUES (@student_client_id, @course, @lesson_id, @item_id, now())
+ON CONFLICT (student_client_id, course, lesson_id, item_id)
+DO UPDATE SET solution_opened_at = coalesce(foundation_revisions.solution_opened_at, now())
+RETURNING *;
+
+-- name: SaveExplanation :one
+INSERT INTO foundation_revisions (student_client_id, course, lesson_id, item_id, explained_at, thread_id)
+VALUES (@student_client_id, @course, @lesson_id, @item_id, now(), @thread_id)
+ON CONFLICT (student_client_id, course, lesson_id, item_id)
+DO UPDATE SET explained_at = coalesce(foundation_revisions.explained_at, now()),
+              thread_id = coalesce(foundation_revisions.thread_id, EXCLUDED.thread_id)
+RETURNING *;
+
+-- The student asked Mako, who couldn't answer: the solution is the revision.
+-- name: SaveAsked :one
+INSERT INTO foundation_revisions (student_client_id, course, lesson_id, item_id, asked_at)
+VALUES (@student_client_id, @course, @lesson_id, @item_id, now())
+ON CONFLICT (student_client_id, course, lesson_id, item_id)
+DO UPDATE SET asked_at = coalesce(foundation_revisions.asked_at, now())
+RETURNING *;
+
+-- name: SimilarExhausted :one
+INSERT INTO foundation_revisions (student_client_id, course, lesson_id, item_id, exhausted_at)
+VALUES (@student_client_id, @course, @lesson_id, @item_id, now())
+ON CONFLICT (student_client_id, course, lesson_id, item_id)
+DO UPDATE SET exhausted_at = coalesce(foundation_revisions.exhausted_at, now())
+RETURNING *;
+
+-- The exercises of a set (similar problems).
+-- name: SetItemIDs :many
+SELECT item_id FROM foundation_items WHERE version = @version AND set_id = @set_id ORDER BY item_id;

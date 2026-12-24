@@ -16,6 +16,8 @@ import (
 	"net/url"
 	"strings"
 	"time"
+
+	"github.com/nazacd/makonbook-api/internal/platform/delivery"
 )
 
 // Bot talks to the Bot API as one bot.
@@ -82,6 +84,37 @@ type Message struct {
 	// nothing answers the topic's first message, which names the topic.
 	ReplyToMessage    *Message    `json:"reply_to_message"`
 	ForumTopicCreated *ForumTopic `json:"forum_topic_created"`
+	// Contact: a phone number shared with the bot (the parents' bot asks
+	// for the sender's own with a button).
+	Contact *Contact `json:"contact"`
+}
+
+// Contact is a shared contact: its number (digits, sometimes with "+") and
+// the Telegram account it is, when it is one (the sender's own: UserID is
+// the sender's id).
+type Contact struct {
+	PhoneNumber string `json:"phone_number"`
+	FirstName   string `json:"first_name"`
+	UserID      int64  `json:"user_id"`
+}
+
+// ReplyKeyboard is a keyboard in place of the phone's own, under the chat;
+// a button may ask for the user's own number (RequestContact).
+type ReplyKeyboard struct {
+	Keyboard        [][]KeyButton `json:"keyboard"`
+	ResizeKeyboard  bool          `json:"resize_keyboard"`
+	OneTimeKeyboard bool          `json:"one_time_keyboard"`
+}
+
+// KeyButton is a button of a reply keyboard.
+type KeyButton struct {
+	Text           string `json:"text"`
+	RequestContact bool   `json:"request_contact,omitempty"`
+}
+
+// RemoveKeyboard takes a reply keyboard away.
+type RemoveKeyboard struct {
+	RemoveKeyboard bool `json:"remove_keyboard"`
 }
 
 // Document is a file sent as a file.
@@ -272,6 +305,17 @@ func (b *Bot) SendMessage(ctx context.Context, chatID int64, text string, replyT
 	return m, b.call(ctx, "sendMessage", p, &m)
 }
 
+// SendText posts text (Telegram's HTML) to a chat with a reply markup (a
+// ReplyKeyboard, RemoveKeyboard, or nil for none).
+func (b *Bot) SendText(ctx context.Context, chatID int64, text string, markup any) (Message, error) {
+	p := map[string]any{"chat_id": chatID, "text": text, "parse_mode": "HTML", "link_preview_options": map[string]bool{"is_disabled": true}}
+	if markup != nil {
+		p["reply_markup"] = markup
+	}
+	var m Message
+	return m, b.call(ctx, "sendMessage", p, &m)
+}
+
 // EditMessage replaces a message's text and buttons (nil kb: no buttons).
 func (b *Bot) EditMessage(ctx context.Context, chatID, messageID int64, text string, kb Keyboard) error {
 	if kb == nil {
@@ -376,13 +420,17 @@ func (b *Bot) post(ctx context.Context, method, contentType string, body io.Read
 		return nil, errors.New("telegram: build request")
 	}
 	req.Header.Set("Content-Type", contentType)
-	resp, err := b.http.Do(req)
+	resp, err := delivery.Do(b.http, req)
 	if err != nil {
+		wrap := func(err error) error { return err }
+		if delivery.IsNotSent(err) {
+			wrap = delivery.NotSent
+		}
 		var ue *url.Error
 		if errors.As(err, &ue) {
 			err = ue.Err // the URL holds the token
 		}
-		return nil, fmt.Errorf("telegram %s: %w", method, err)
+		return nil, wrap(fmt.Errorf("telegram %s: %w", method, err))
 	}
 	defer func() { _ = resp.Body.Close() }()
 	var env struct {
@@ -398,7 +446,11 @@ func (b *Bot) post(ctx context.Context, method, contentType string, body io.Read
 		return nil, fmt.Errorf("telegram %s: status %d, unreadable answer", method, resp.StatusCode)
 	}
 	if !env.OK {
-		return nil, &Error{Code: env.ErrorCode, Description: env.Description, RetryAfter: time.Duration(env.Parameters.RetryAfter) * time.Second}
+		terr := &Error{Code: env.ErrorCode, Description: env.Description, RetryAfter: time.Duration(env.Parameters.RetryAfter) * time.Second}
+		if env.ErrorCode >= 400 && env.ErrorCode < 500 {
+			return nil, delivery.NotSent(terr) // Telegram refused it
+		}
+		return nil, terr
 	}
 	return env.Result, nil
 }

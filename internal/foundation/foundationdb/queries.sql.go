@@ -1609,6 +1609,43 @@ func (q *Queries) OpenAttempt(ctx context.Context, arg OpenAttemptParams) (Found
 	return i, err
 }
 
+const openSolution = `-- name: OpenSolution :one
+INSERT INTO foundation_revisions (student_client_id, course, lesson_id, item_id, solution_opened_at)
+VALUES ($1, $2, $3, $4, now())
+ON CONFLICT (student_client_id, course, lesson_id, item_id)
+DO UPDATE SET solution_opened_at = coalesce(foundation_revisions.solution_opened_at, now())
+RETURNING student_client_id, course, lesson_id, item_id, solution_opened_at, explained_at, asked_at, thread_id, exhausted_at
+`
+
+type OpenSolutionParams struct {
+	StudentClientID int32
+	Course          string
+	LessonID        string
+	ItemID          string
+}
+
+func (q *Queries) OpenSolution(ctx context.Context, arg OpenSolutionParams) (FoundationRevision, error) {
+	row := q.db.QueryRow(ctx, openSolution,
+		arg.StudentClientID,
+		arg.Course,
+		arg.LessonID,
+		arg.ItemID,
+	)
+	var i FoundationRevision
+	err := row.Scan(
+		&i.StudentClientID,
+		&i.Course,
+		&i.LessonID,
+		&i.ItemID,
+		&i.SolutionOpenedAt,
+		&i.ExplainedAt,
+		&i.AskedAt,
+		&i.ThreadID,
+		&i.ExhaustedAt,
+	)
+	return i, err
+}
+
 const openTestItems = `-- name: OpenTestItems :many
 SELECT DISTINCT unnest(item_ids)::text AS item_id FROM foundation_attempts
 WHERE student_client_id = $1 AND course = $2 AND finished_at IS NULL
@@ -1786,6 +1823,44 @@ func (q *Queries) Roster(ctx context.Context, arg RosterParams) ([]RosterRow, er
 	return items, nil
 }
 
+const saveAsked = `-- name: SaveAsked :one
+INSERT INTO foundation_revisions (student_client_id, course, lesson_id, item_id, asked_at)
+VALUES ($1, $2, $3, $4, now())
+ON CONFLICT (student_client_id, course, lesson_id, item_id)
+DO UPDATE SET asked_at = coalesce(foundation_revisions.asked_at, now())
+RETURNING student_client_id, course, lesson_id, item_id, solution_opened_at, explained_at, asked_at, thread_id, exhausted_at
+`
+
+type SaveAskedParams struct {
+	StudentClientID int32
+	Course          string
+	LessonID        string
+	ItemID          string
+}
+
+// The student asked Mako, who couldn't answer: the solution is the revision.
+func (q *Queries) SaveAsked(ctx context.Context, arg SaveAskedParams) (FoundationRevision, error) {
+	row := q.db.QueryRow(ctx, saveAsked,
+		arg.StudentClientID,
+		arg.Course,
+		arg.LessonID,
+		arg.ItemID,
+	)
+	var i FoundationRevision
+	err := row.Scan(
+		&i.StudentClientID,
+		&i.Course,
+		&i.LessonID,
+		&i.ItemID,
+		&i.SolutionOpenedAt,
+		&i.ExplainedAt,
+		&i.AskedAt,
+		&i.ThreadID,
+		&i.ExhaustedAt,
+	)
+	return i, err
+}
+
 const saveAttempt = `-- name: SaveAttempt :exec
 UPDATE foundation_attempts SET state = $1, updated_at = now() WHERE id = $2
 `
@@ -1798,6 +1873,46 @@ type SaveAttemptParams struct {
 func (q *Queries) SaveAttempt(ctx context.Context, arg SaveAttemptParams) error {
 	_, err := q.db.Exec(ctx, saveAttempt, arg.State, arg.ID)
 	return err
+}
+
+const saveExplanation = `-- name: SaveExplanation :one
+INSERT INTO foundation_revisions (student_client_id, course, lesson_id, item_id, explained_at, thread_id)
+VALUES ($1, $2, $3, $4, now(), $5)
+ON CONFLICT (student_client_id, course, lesson_id, item_id)
+DO UPDATE SET explained_at = coalesce(foundation_revisions.explained_at, now()),
+              thread_id = coalesce(foundation_revisions.thread_id, EXCLUDED.thread_id)
+RETURNING student_client_id, course, lesson_id, item_id, solution_opened_at, explained_at, asked_at, thread_id, exhausted_at
+`
+
+type SaveExplanationParams struct {
+	StudentClientID int32
+	Course          string
+	LessonID        string
+	ItemID          string
+	ThreadID        pgtype.UUID
+}
+
+func (q *Queries) SaveExplanation(ctx context.Context, arg SaveExplanationParams) (FoundationRevision, error) {
+	row := q.db.QueryRow(ctx, saveExplanation,
+		arg.StudentClientID,
+		arg.Course,
+		arg.LessonID,
+		arg.ItemID,
+		arg.ThreadID,
+	)
+	var i FoundationRevision
+	err := row.Scan(
+		&i.StudentClientID,
+		&i.Course,
+		&i.LessonID,
+		&i.ItemID,
+		&i.SolutionOpenedAt,
+		&i.ExplainedAt,
+		&i.AskedAt,
+		&i.ThreadID,
+		&i.ExhaustedAt,
+	)
+	return i, err
 }
 
 const seedFlow = `-- name: SeedFlow :exec
@@ -1896,6 +2011,36 @@ func (q *Queries) SetDue(ctx context.Context, arg SetDueParams) (FoundationDueDa
 	return i, err
 }
 
+const setItemIDs = `-- name: SetItemIDs :many
+SELECT item_id FROM foundation_items WHERE version = $1 AND set_id = $2 ORDER BY item_id
+`
+
+type SetItemIDsParams struct {
+	Version int32
+	SetID   string
+}
+
+// The exercises of a set (similar problems).
+func (q *Queries) SetItemIDs(ctx context.Context, arg SetItemIDsParams) ([]string, error) {
+	rows, err := q.db.Query(ctx, setItemIDs, arg.Version, arg.SetID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var item_id string
+		if err := rows.Scan(&item_id); err != nil {
+			return nil, err
+		}
+		items = append(items, item_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const sets = `-- name: Sets :many
 SELECT set_id, data FROM foundation_sets WHERE version = $1 AND set_id = ANY ($2::text[])
 ORDER BY set_id
@@ -1929,6 +2074,43 @@ func (q *Queries) Sets(ctx context.Context, arg SetsParams) ([]SetsRow, error) {
 		return nil, err
 	}
 	return items, nil
+}
+
+const similarExhausted = `-- name: SimilarExhausted :one
+INSERT INTO foundation_revisions (student_client_id, course, lesson_id, item_id, exhausted_at)
+VALUES ($1, $2, $3, $4, now())
+ON CONFLICT (student_client_id, course, lesson_id, item_id)
+DO UPDATE SET exhausted_at = coalesce(foundation_revisions.exhausted_at, now())
+RETURNING student_client_id, course, lesson_id, item_id, solution_opened_at, explained_at, asked_at, thread_id, exhausted_at
+`
+
+type SimilarExhaustedParams struct {
+	StudentClientID int32
+	Course          string
+	LessonID        string
+	ItemID          string
+}
+
+func (q *Queries) SimilarExhausted(ctx context.Context, arg SimilarExhaustedParams) (FoundationRevision, error) {
+	row := q.db.QueryRow(ctx, similarExhausted,
+		arg.StudentClientID,
+		arg.Course,
+		arg.LessonID,
+		arg.ItemID,
+	)
+	var i FoundationRevision
+	err := row.Scan(
+		&i.StudentClientID,
+		&i.Course,
+		&i.LessonID,
+		&i.ItemID,
+		&i.SolutionOpenedAt,
+		&i.ExplainedAt,
+		&i.AskedAt,
+		&i.ThreadID,
+		&i.ExhaustedAt,
+	)
+	return i, err
 }
 
 const studentAnswers = `-- name: StudentAnswers :many
@@ -2094,6 +2276,48 @@ func (q *Queries) StudentGroups(ctx context.Context, arg StudentGroupsParams) ([
 	return items, nil
 }
 
+const studentRevisions = `-- name: StudentRevisions :many
+
+SELECT student_client_id, course, lesson_id, item_id, solution_opened_at, explained_at, asked_at, thread_id, exhausted_at FROM foundation_revisions WHERE student_client_id = $1 AND course = $2
+`
+
+type StudentRevisionsParams struct {
+	StudentClientID int32
+	Course          string
+}
+
+// Homework done in the app (spec 43.1) ----------------------------------------
+// A student's revisions of their homework mistakes in a course.
+func (q *Queries) StudentRevisions(ctx context.Context, arg StudentRevisionsParams) ([]FoundationRevision, error) {
+	rows, err := q.db.Query(ctx, studentRevisions, arg.StudentClientID, arg.Course)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []FoundationRevision
+	for rows.Next() {
+		var i FoundationRevision
+		if err := rows.Scan(
+			&i.StudentClientID,
+			&i.Course,
+			&i.LessonID,
+			&i.ItemID,
+			&i.SolutionOpenedAt,
+			&i.ExplainedAt,
+			&i.AskedAt,
+			&i.ThreadID,
+			&i.ExhaustedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const studentsAttempts = `-- name: StudentsAttempts :many
 SELECT id, student_client_id, course, place, kind, version, item_ids, state, pass, deadline_at, due_id, started_at, updated_at, finished_at, late, correct, total, percent, passed FROM foundation_attempts
 WHERE student_client_id = ANY ($1::int[]) AND course = $2
@@ -2135,6 +2359,45 @@ func (q *Queries) StudentsAttempts(ctx context.Context, arg StudentsAttemptsPara
 			&i.Total,
 			&i.Percent,
 			&i.Passed,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const studentsRevisions = `-- name: StudentsRevisions :many
+SELECT student_client_id, course, lesson_id, item_id, solution_opened_at, explained_at, asked_at, thread_id, exhausted_at FROM foundation_revisions WHERE student_client_id = ANY ($1::int[]) AND course = $2
+`
+
+type StudentsRevisionsParams struct {
+	Ids    []int32
+	Course string
+}
+
+func (q *Queries) StudentsRevisions(ctx context.Context, arg StudentsRevisionsParams) ([]FoundationRevision, error) {
+	rows, err := q.db.Query(ctx, studentsRevisions, arg.Ids, arg.Course)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []FoundationRevision
+	for rows.Next() {
+		var i FoundationRevision
+		if err := rows.Scan(
+			&i.StudentClientID,
+			&i.Course,
+			&i.LessonID,
+			&i.ItemID,
+			&i.SolutionOpenedAt,
+			&i.ExplainedAt,
+			&i.AskedAt,
+			&i.ThreadID,
+			&i.ExhaustedAt,
 		); err != nil {
 			return nil, err
 		}

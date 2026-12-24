@@ -205,6 +205,61 @@ func (b *UpsertOfficesBatchResults) Close() error {
 	return b.br.Close()
 }
 
+const upsertParentReads = `-- name: UpsertParentReads :batchexec
+INSERT INTO parent_contacts_read (student_client_id, agents, numbers, valid) VALUES ($1, $2, $3, $4)
+ON CONFLICT (student_client_id) DO UPDATE
+SET agents = EXCLUDED.agents, numbers = EXCLUDED.numbers, valid = EXCLUDED.valid, read_at = now()
+`
+
+type UpsertParentReadsBatchResults struct {
+	br     pgx.BatchResults
+	tot    int
+	closed bool
+}
+
+type UpsertParentReadsParams struct {
+	StudentClientID int32
+	Agents          int16
+	Numbers         int16
+	Valid           int16
+}
+
+func (q *Queries) UpsertParentReads(ctx context.Context, arg []UpsertParentReadsParams) *UpsertParentReadsBatchResults {
+	batch := &pgx.Batch{}
+	for _, a := range arg {
+		vals := []interface{}{
+			a.StudentClientID,
+			a.Agents,
+			a.Numbers,
+			a.Valid,
+		}
+		batch.Queue(upsertParentReads, vals...)
+	}
+	br := q.db.SendBatch(ctx, batch)
+	return &UpsertParentReadsBatchResults{br, len(arg), false}
+}
+
+func (b *UpsertParentReadsBatchResults) Exec(f func(int, error)) {
+	defer b.br.Close()
+	for t := 0; t < b.tot; t++ {
+		if b.closed {
+			if f != nil {
+				f(t, ErrBatchAlreadyClosed)
+			}
+			continue
+		}
+		_, err := b.br.Exec()
+		if f != nil {
+			f(t, err)
+		}
+	}
+}
+
+func (b *UpsertParentReadsBatchResults) Close() error {
+	b.closed = true
+	return b.br.Close()
+}
+
 const upsertStudents = `-- name: UpsertStudents :batchexec
 INSERT INTO students (client_id, hh_student_id, first_name, last_name, phone_raw, hh_status_id, office_ids)
 VALUES ($1, $2, $3, $4, $5, $6, $7)

@@ -15,6 +15,14 @@ WHERE id < @id AND status <> 'running'
 ORDER BY id DESC
 LIMIT 1;
 
+-- The statistics of the last run of a mode before this one that succeeded;
+-- used to tell a trouble with the parents' numbers once.
+-- name: PreviousRunStats :one
+SELECT coalesce(stats, '{}')::jsonb AS stats FROM sync_runs
+WHERE id < @id AND mode = @mode AND status = 'succeeded'
+ORDER BY id DESC
+LIMIT 1;
+
 -- name: LastSuccessfulFullRun :one
 SELECT coalesce(max(started_at), '-infinity'::timestamptz)::timestamptz
 FROM sync_runs

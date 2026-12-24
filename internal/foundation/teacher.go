@@ -197,6 +197,8 @@ type StudentLesson struct {
 	Passed       bool    `json:"level_check_passed"`
 	Tries        int     `json:"level_check_tries"`
 	HomeworkCore Count   `json:"homework_core"`
+	// Homework is the core homework by the homework rule (spec 43.1).
+	Homework HomeworkProgress `json:"homework"`
 	// TaughtOutside: the group was taught it outside the app: the student
 	// owes nothing there (never missing), whatever their own state.
 	TaughtOutside bool `json:"taught_outside"`
@@ -301,15 +303,29 @@ func (s *Service) Group(ctx context.Context, who Who, groupID int32, course stri
 	if err != nil {
 		return nil, err
 	}
+	ids := make([]int32, len(roster))
+	for i, r := range roster {
+		ids[i] = r.ClientID
+	}
+	revs, err := q.StudentsRevisions(ctx, foundationdb.StudentsRevisionsParams{Ids: ids, Course: course})
+	if err != nil {
+		return nil, err
+	}
+	revsOf := map[int32][]foundationdb.FoundationRevision{}
+	for _, r := range revs {
+		revsOf[r.StudentClientID] = append(revsOf[r.StudentClientID], r)
+	}
+	mako := s.makoOn()
 	for _, r := range roster {
 		st := computeStanding(lc, attempts[r.ClientID], gt, false, dues, stops)
+		st.setRevisions(revsOf[r.ClientID], mako)
 		row := GroupStudent{ClientID: r.ClientID, FirstName: r.FirstName, LastName: r.LastName, DoneLessons: st.doneCount(),
 			Lessons: []StudentLesson{}, ExtraStops: map[string]StudentStopCell{}, Checkpoints: map[string]CheckCell{}, Tests: map[string]CheckCell{}}
 		for _, l := range lc.route.Lessons {
 			lp := st.lessons[l.ID]
 			state, lock := st.state(l.ID)
 			cell := StudentLesson{State: state, LevelCheck: lp.LevelCheck.Best, Passed: lp.LevelCheck.Passed,
-				Tries: lp.LevelCheck.Tries, HomeworkCore: lp.HomeworkCore, TaughtOutside: st.taughtOutside(l.ID)}
+				Tries: lp.LevelCheck.Tries, HomeworkCore: lp.HomeworkCore, Homework: lp.Homework, TaughtOutside: st.taughtOutside(l.ID)}
 			if lock != "" {
 				cell.Lock = &lock
 			}

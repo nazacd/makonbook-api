@@ -41,6 +41,12 @@ const (
 	CodeFlowChanged      = "flow_changed"
 	CodePositionRetired  = "position_retired"
 	CodeReasonRequired   = "reason_required"
+	// The homework rule (spec 43.1).
+	CodeSimilarDone      = "similar_done"
+	CodeSimilarOpen      = "similar_open"
+	CodeTutorLimit       = "tutor_limit"
+	CodeTutorBusy        = "tutor_busy"
+	CodeTutorUnavailable = "tutor_unavailable"
 )
 
 // Handler is the apps' course API (spec 41, 42).
@@ -72,6 +78,11 @@ func (h *Handler) Register(mux *http.ServeMux) {
 		mux.HandleFunc("GET "+me+"/lessons/{lesson}", h.requireContent(h.lesson))
 		mux.HandleFunc("GET "+me+"/lessons/{lesson}/items/{item}/reveal", h.requireContent(h.reveal))
 		mux.HandleFunc("GET "+me+"/extra-stops/{stop}", h.requireContent(h.extraStop))
+		// The homework rule (spec 43.1): a lesson's mistakes, revised.
+		mux.HandleFunc("GET "+me+"/lessons/{lesson}/homework", h.requireContent(h.homework))
+		mux.HandleFunc("POST "+me+"/lessons/{lesson}/homework/mistakes/{item}/solution", h.requireContent(h.solution))
+		mux.HandleFunc("POST "+me+"/lessons/{lesson}/homework/mistakes/{item}/mako", h.requireContent(h.mako))
+		mux.HandleFunc("POST "+me+"/lessons/{lesson}/homework/mistakes/{item}/similar", h.requireContent(h.similar))
 		mux.HandleFunc("GET "+teacher+"/lessons/{lesson}", h.require(h.teacherLesson))
 		// Practice and marking (spec 41.7–41.9, 42.5).
 		mux.HandleFunc("POST "+me+"/preview", h.requireContent(h.preview))
@@ -159,6 +170,49 @@ func (h *Handler) extraStop(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, r, http.StatusOK, x)
 }
 
+// The homework rule (spec 43.1) ----------------------------------------------
+
+func (h *Handler) homework(w http.ResponseWriter, r *http.Request) {
+	x, err := h.svc.Homework(r.Context(), who(r), courseOf(r), r.PathValue("lesson"))
+	if err != nil {
+		h.fail(w, r, "homework", err)
+		return
+	}
+	httpx.WriteJSON(w, r, http.StatusOK, x)
+}
+
+func (h *Handler) solution(w http.ResponseWriter, r *http.Request) {
+	x, err := h.svc.OpenSolution(r.Context(), who(r), courseOf(r), r.PathValue("lesson"), r.PathValue("item"))
+	if err != nil {
+		h.fail(w, r, "homework solution", err)
+		return
+	}
+	httpx.WriteJSON(w, r, http.StatusOK, x)
+}
+
+// makoAnswerFor is how long the Mako endpoint may take: he can be slow, and
+// the server cuts other answers at 30 seconds.
+const makoAnswerFor = 58 * time.Second
+
+func (h *Handler) mako(w http.ResponseWriter, r *http.Request) {
+	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(makoAnswerFor))
+	x, err := h.svc.Explain(r.Context(), who(r), courseOf(r), r.PathValue("lesson"), r.PathValue("item"))
+	if err != nil {
+		h.fail(w, r, "homework mako", err)
+		return
+	}
+	httpx.WriteJSON(w, r, http.StatusOK, x)
+}
+
+func (h *Handler) similar(w http.ResponseWriter, r *http.Request) {
+	x, err := h.svc.Similar(r.Context(), who(r), courseOf(r), r.PathValue("lesson"), r.PathValue("item"))
+	if err != nil {
+		h.fail(w, r, "homework similar", err)
+		return
+	}
+	httpx.WriteJSON(w, r, http.StatusOK, x)
+}
+
 // teacherLesson is a lesson with the teacher's notes and every answer:
 // teachers only.
 func (h *Handler) teacherLesson(w http.ResponseWriter, r *http.Request) {
@@ -178,6 +232,8 @@ func (h *Handler) teacherLesson(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) fail(w http.ResponseWriter, r *http.Request, what string, err error) {
 	var locked *LockedError
 	var answer *AnswerError
+	var openSimilar *SimilarOpenError
+	var limit *TutorLimitError
 	conflict := func(code string) { httpx.WriteError(w, r, http.StatusConflict, code, err.Error()) }
 	switch {
 	case errors.Is(err, ErrNotFound):
@@ -246,6 +302,21 @@ func (h *Handler) fail(w http.ResponseWriter, r *http.Request, what string, err 
 		conflict(CodeSelfItem)
 	case errors.Is(err, ErrNotSelfItem):
 		conflict(CodeNotSelfItem)
+	case errors.Is(err, ErrSimilarDone):
+		conflict(CodeSimilarDone)
+	case errors.As(err, &openSimilar):
+		httpx.WriteJSON(w, r, http.StatusConflict, map[string]any{"error": map[string]any{
+			"code": CodeSimilarOpen, "message": openSimilar.Error(), "attempt_id": openSimilar.Attempt, "kind": openSimilar.Kind,
+			"place": openSimilar.Place, "request_id": httpx.RequestID(r.Context())}})
+	case errors.As(err, &limit):
+		w.Header().Set("Retry-After", strconv.Itoa(max(int(time.Until(limit.Next).Seconds()), 1)))
+		httpx.WriteJSON(w, r, http.StatusTooManyRequests, map[string]any{"error": map[string]any{
+			"code": CodeTutorLimit, "message": limit.Error() + "; you can go on from " + limit.Next.Format("2 January, 15:04"),
+			"next_at": limit.Next, "request_id": httpx.RequestID(r.Context())}})
+	case errors.Is(err, ErrTutorUnavailable):
+		// The fixed text: what went wrong at the provider is for the log only.
+		slog.WarnContext(r.Context(), "foundation: "+what, "err", err)
+		httpx.WriteError(w, r, http.StatusServiceUnavailable, CodeTutorUnavailable, ErrTutorUnavailable.Error())
 	default:
 		slog.ErrorContext(r.Context(), "foundation: "+what, "err", err)
 		httpx.WriteError(w, r, http.StatusInternalServerError, httpx.CodeInternal, "something went wrong")

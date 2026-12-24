@@ -537,6 +537,13 @@ export const ru: Dict = {
     other: '{n} попытки',
   },
   'Nothing needs a person. 🎉': 'Ничего не требует внимания. 🎉',
+
+  // Students without a parent's number (Issues, spec 12.5).
+  'No parent’s number': 'Нет номера родителя',
+  'Parents’ numbers to fix': 'Номера родителей, которые нужно исправить',
+  'Parents without a number get no SMS or Telegram message when the support teacher marks homework not done, and neither does a number on more than 5 students. Put each parent’s own mobile number in the student’s contact persons in HolliHop.': 'Родители без номера не получат SMS и сообщение в Telegram, когда преподаватель поддержки отметит домашнее задание как не сделанное; не получит и номер, указанный больше чем у 5 учеников. Укажите собственный мобильный номер каждого родителя в контактных лицах ученика в HolliHop.',
+  'One parent’s number on many students': 'Один номер родителя у многих учеников',
+  'Every student has a parent’s number.': 'У всех учеников есть номер родителя.',
 };
 
 export const uz: Dict = {
@@ -1040,4 +1047,11 @@ export const uz: Dict = {
   'queued {when}': '{when} dan beri navbatda',
   '{n} attempt': '{n} ta urinish',
   'Nothing needs a person. 🎉': 'Hech narsa eʼtibor talab qilmaydi. 🎉',
+
+  // Students without a parent's number (Issues, spec 12.5).
+  'No parent’s number': 'Ota-ona raqami yoʻq',
+  'Parents’ numbers to fix': 'Tuzatish kerak boʻlgan ota-ona raqamlari',
+  'Parents without a number get no SMS or Telegram message when the support teacher marks homework not done, and neither does a number on more than 5 students. Put each parent’s own mobile number in the student’s contact persons in HolliHop.': 'Qoʻshimcha yordam oʻqituvchisi uy vazifasini bajarilmagan deb belgilaganda, raqami yoʻq ota-onalarga SMS ham, Telegram xabari ham bormaydi; 5 tadan ortiq oʻquvchida turgan raqamga ham bormaydi. HolliHopʼda oʻquvchining kontakt shaxslariga har bir ota-onaning oʻz mobil raqamini yozing.',
+  'One parent’s number on many students': 'Koʻp oʻquvchida bitta ota-ona raqami',
+  'Every student has a parent’s number.': 'Barcha oʻquvchilarning ota-ona raqami bor.',
 };

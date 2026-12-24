@@ -1,0 +1,346 @@
+-- The homework check and the parent alerts (spec 43).
+
+-- Support teachers attached to teachers (43.2) ---------------------------------
+
+-- name: SupportTeacher :one
+SELECT st.teacher_id, st.office_id, st.active,
+       coalesce(t.first_name_custom, t.first_name)::text AS first_name,
+       coalesce(t.last_name_custom, t.last_name)::text AS last_name,
+       (t.deactivated_at IS NULL AND NOT t.fired)::bool AS employed
+FROM support_teachers st JOIN teachers t ON t.id = st.teacher_id
+WHERE st.teacher_id = @teacher_id;
+
+-- name: Teacher :one
+SELECT id, coalesce(first_name_custom, first_name)::text AS first_name, coalesce(last_name_custom, last_name)::text AS last_name,
+       (deactivated_at IS NULL AND NOT fired)::bool AS employed
+FROM teachers WHERE id = @id;
+
+-- The branches of the groups a teacher teaches now.
+-- name: TeacherOffices :many
+SELECT DISTINCT coalesce(g.office_id, 0)::int AS office_id
+FROM schedule_items s JOIN groups g ON g.id = s.group_id AND g.removed_at IS NULL
+WHERE @teacher_id::int = ANY (s.teacher_ids) AND g.office_id IS NOT NULL
+  AND (s.end_date IS NULL OR s.end_date >= @today::date);
+
+-- The teachers a support teacher serves.
+-- name: Attached :many
+SELECT a.teacher_id, coalesce(t.first_name_custom, t.first_name)::text AS first_name,
+       coalesce(t.last_name_custom, t.last_name)::text AS last_name, a.attached_by, a.attached_at,
+       (t.deactivated_at IS NULL AND NOT t.fired)::bool AS employed
+FROM support_attachments a JOIN teachers t ON t.id = a.teacher_id
+WHERE a.support_teacher_id = @support_teacher_id
+ORDER BY last_name, first_name, a.teacher_id;
+
+-- name: SupportOf :one
+SELECT a.support_teacher_id, coalesce(t.first_name_custom, t.first_name)::text AS first_name,
+       coalesce(t.last_name_custom, t.last_name)::text AS last_name
+FROM support_attachments a JOIN teachers t ON t.id = a.support_teacher_id
+WHERE a.teacher_id = @teacher_id;
+
+-- name: Attach :execrows
+INSERT INTO support_attachments (teacher_id, support_teacher_id, attached_by) VALUES (@teacher_id, @support_teacher_id, @attached_by)
+ON CONFLICT (teacher_id) DO NOTHING;
+
+-- name: Detach :execrows
+DELETE FROM support_attachments WHERE teacher_id = @teacher_id AND support_teacher_id = @support_teacher_id;
+
+-- Every attachment of a support teacher who still works and is on.
+-- name: LiveAttachments :many
+SELECT a.teacher_id, a.support_teacher_id
+FROM support_attachments a
+JOIN support_teachers st ON st.teacher_id = a.support_teacher_id AND st.active
+JOIN teachers t ON t.id = a.support_teacher_id AND t.deactivated_at IS NULL AND NOT t.fired
+ORDER BY a.support_teacher_id, a.teacher_id;
+
+-- The schedule slots of teachers (current and later), for the clash check.
+-- name: Slots :many
+SELECT s.id, s.group_id, g.name AS group_name, g.learning_type, coalesce(o.name, '')::text AS office,
+       s.weekdays, s.begin_time, s.begin_date, s.end_date, s.teacher_ids
+FROM schedule_items s
+JOIN groups g ON g.id = s.group_id AND g.removed_at IS NULL
+LEFT JOIN offices o ON o.id = g.office_id
+WHERE s.teacher_ids && @teacher_ids::int[] AND (s.end_date IS NULL OR s.end_date >= @today::date)
+ORDER BY s.id;
+
+-- name: TeacherNames :many
+SELECT id, coalesce(first_name_custom, first_name)::text AS first_name, coalesce(last_name_custom, last_name)::text AS last_name
+FROM teachers WHERE id = ANY (@ids::int[]);
+
+-- The teachers an admin may attach: working, teaching a group of the
+-- admin's branches now, by name.
+-- name: AttachCandidates :many
+SELECT t.id, coalesce(t.first_name_custom, t.first_name)::text AS first_name,
+       coalesce(t.last_name_custom, t.last_name)::text AS last_name,
+       coalesce(a.support_teacher_id, 0)::int AS support_teacher_id
+FROM teachers t
+LEFT JOIN support_attachments a ON a.teacher_id = t.id
+WHERE t.deactivated_at IS NULL AND NOT t.fired
+  AND EXISTS (SELECT 1 FROM schedule_items s JOIN groups g ON g.id = s.group_id AND g.removed_at IS NULL
+              WHERE t.id = ANY (s.teacher_ids) AND (s.end_date IS NULL OR s.end_date >= @today::date)
+                AND (@all_offices::bool OR g.office_id = ANY (@office_ids::int[])))
+  AND (@query::text = '' OR (t.first_name || ' ' || t.last_name) ILIKE '%' || @query::text || '%'
+       OR (t.last_name || ' ' || t.first_name) ILIKE '%' || @query::text || '%')
+ORDER BY last_name, first_name
+LIMIT 50;
+
+-- Clashes (43.2) -----------------------------------------------------------------
+
+-- name: OpenClashes :many
+SELECT * FROM support_clashes WHERE resolved_at IS NULL ORDER BY id;
+
+-- name: UpsertClash :one
+INSERT INTO support_clashes (support_teacher_id, teacher_a, teacher_b, detail)
+VALUES (@support_teacher_id, @teacher_a, @teacher_b, @detail)
+ON CONFLICT (support_teacher_id, teacher_a, teacher_b) WHERE resolved_at IS NULL
+DO UPDATE SET detail = EXCLUDED.detail
+RETURNING *;
+
+-- name: ResolveClashes :exec
+UPDATE support_clashes SET resolved_at = now() WHERE id = ANY (@ids::bigint[]);
+
+-- What the managers have been told of a clash (alerted: just now).
+-- name: ClashTold :exec
+UPDATE support_clashes SET told = @told::text[], alerted_at = CASE WHEN @alerted::bool THEN now() ELSE alerted_at END WHERE id = @id;
+
+-- The clashes of the admin's branches' support teachers: open ones, and those
+-- resolved in the last 30 days.
+-- name: AdminClashes :many
+SELECT c.*, st.office_id, o.name AS office_name
+FROM support_clashes c
+JOIN support_teachers st ON st.teacher_id = c.support_teacher_id
+JOIN offices o ON o.id = st.office_id
+WHERE (@all_offices::bool OR st.office_id = ANY (@office_ids::int[]))
+  AND (c.resolved_at IS NULL OR c.resolved_at > now() - interval '30 days')
+ORDER BY (c.resolved_at IS NULL) DESC, c.found_at DESC;
+
+-- The checks (43.3) ----------------------------------------------------------------
+
+-- A day's lessons, with their times and teachers.
+-- name: DayLessons :many
+SELECT d.group_id, g.learning_type, coalesce(o.name, '')::text AS office,
+       min(s.begin_time)::time AS begin_time, max(s.end_time)::time AS end_time,
+       (SELECT coalesce(array_agg(DISTINCT x ORDER BY x), '{}')
+          FROM schedule_items s2, unnest(s2.teacher_ids) x
+         WHERE s2.group_id = d.group_id AND s2.id = ANY (d.schedule_item_ids))::int[] AS teacher_ids
+FROM lesson_days d
+JOIN groups g ON g.id = d.group_id AND g.removed_at IS NULL
+LEFT JOIN offices o ON o.id = g.office_id
+JOIN schedule_items s ON s.group_id = d.group_id AND s.id = ANY (d.schedule_item_ids)
+WHERE d.date = @day::date
+GROUP BY d.group_id, g.learning_type, o.name, d.schedule_item_ids
+ORDER BY d.group_id;
+
+-- Checks are planned one at a time (the worker's and an attach's never cross).
+-- name: LockPlan :exec
+SELECT pg_advisory_xact_lock(@key::bigint);
+
+-- A day's check of a group: an open one follows the schedule and the
+-- attachments; once something is marked it keeps its times and its marks,
+-- but goes to the support teacher attached now.
+-- name: PlanCheck :exec
+INSERT INTO homework_checks (group_id, day, support_teacher_id, teacher_ids, starts_at, ends_at, covers_from)
+VALUES (@group_id, @day, @support_teacher_id, @teacher_ids, @starts_at, @ends_at,
+        (SELECT max(p.day) FROM homework_checks p WHERE p.group_id = @group_id AND p.day < @day AND p.status = 'finished'))
+ON CONFLICT (group_id, day) DO UPDATE
+SET support_teacher_id = EXCLUDED.support_teacher_id, teacher_ids = EXCLUDED.teacher_ids,
+    starts_at = CASE WHEN EXISTS (SELECT 1 FROM homework_marks m WHERE m.check_id = homework_checks.id)
+                     THEN homework_checks.starts_at ELSE EXCLUDED.starts_at END,
+    ends_at = CASE WHEN EXISTS (SELECT 1 FROM homework_marks m WHERE m.check_id = homework_checks.id)
+                   THEN homework_checks.ends_at ELSE EXCLUDED.ends_at END,
+    covers_from = EXCLUDED.covers_from
+WHERE homework_checks.status = 'open';
+
+-- A day's open checks nothing was marked in, whose group has no support
+-- teacher now (or no lesson): they go.
+-- name: DropUnplanned :execrows
+DELETE FROM homework_checks c
+WHERE c.day = @day::date AND c.status = 'open' AND NOT (c.group_id = ANY (@planned::int[]))
+  AND NOT EXISTS (SELECT 1 FROM homework_marks m WHERE m.check_id = c.id);
+
+-- Checks left open after their day are closed, without alerts.
+-- name: CloseOld :execrows
+UPDATE homework_checks SET status = 'closed' WHERE status = 'open' AND day < @today::date;
+
+-- name: GetCheck :one
+SELECT c.*, g.name AS group_name, coalesce(g.office_id, 0)::int AS office_id, coalesce(o.name, '')::text AS office_name
+FROM homework_checks c JOIN groups g ON g.id = c.group_id LEFT JOIN offices o ON o.id = g.office_id
+WHERE c.id = @id;
+
+-- name: LockCheck :one
+SELECT * FROM homework_checks WHERE id = @id FOR UPDATE;
+
+-- Whether a support teacher (who works and is on) is attached now to one of
+-- the teachers (a check's).
+-- name: Serves :one
+SELECT EXISTS (
+    SELECT 1 FROM support_attachments a
+    JOIN support_teachers st ON st.teacher_id = a.support_teacher_id AND st.active
+    JOIN teachers t ON t.id = a.support_teacher_id AND t.deactivated_at IS NULL AND NOT t.fired
+    WHERE a.support_teacher_id = @support_teacher_id AND a.teacher_id = ANY (@teacher_ids::int[]));
+
+-- A support teacher's checks of a day, those of teachers they serve now.
+-- name: SupportChecks :many
+SELECT c.*, g.name AS group_name, coalesce(o.name, '')::text AS office_name
+FROM homework_checks c JOIN groups g ON g.id = c.group_id LEFT JOIN offices o ON o.id = g.office_id
+WHERE c.support_teacher_id = @support_teacher_id AND c.day = @day::date
+  AND EXISTS (SELECT 1 FROM support_attachments a
+              JOIN support_teachers st ON st.teacher_id = a.support_teacher_id AND st.active
+              JOIN teachers t ON t.id = a.support_teacher_id AND t.deactivated_at IS NULL AND NOT t.fired
+              WHERE a.support_teacher_id = c.support_teacher_id AND a.teacher_id = ANY (c.teacher_ids))
+ORDER BY c.starts_at, g.name;
+
+-- The students of a group on a day (HolliHop's names: staff work from
+-- HolliHop, spec 21.6), with their photo and the day they joined the group
+-- (null: not known, taken as always).
+-- name: RosterOn :many
+SELECT st.client_id, st.first_name, st.last_name, cr.photo_id,
+       (CASE WHEN bool_or(e.begin_date IS NULL) THEN NULL ELSE min(e.begin_date) END)::date AS joined
+FROM enrollments e
+JOIN students st ON st.client_id = e.student_client_id AND st.deactivated_at IS NULL
+LEFT JOIN credentials cr ON cr.person_kind = 'student' AND cr.person_id = st.client_id
+WHERE e.group_id = @group_id
+  AND (e.begin_date IS NULL OR e.begin_date <= @day::date)
+  AND (e.end_date IS NULL OR e.end_date >= @day::date)
+  AND (e.weekdays = 0 OR e.weekdays & (1 << (extract(isodow FROM @day::date)::int - 1)) <> 0)
+GROUP BY st.client_id, st.first_name, st.last_name, cr.photo_id
+ORDER BY st.last_name, st.first_name, st.client_id;
+
+-- name: CheckMarks :many
+SELECT m.*, st.first_name, st.last_name, coalesce(t.first_name_custom, t.first_name)::text AS by_first_name, coalesce(t.last_name_custom, t.last_name)::text AS by_last_name
+FROM homework_marks m JOIN teachers t ON t.id = m.marked_by JOIN students st ON st.client_id = m.student_client_id
+WHERE m.check_id = ANY (@ids::uuid[])
+ORDER BY m.seq;
+
+-- name: SetMark :exec
+INSERT INTO homework_marks (check_id, student_client_id, done, marked_by) VALUES (@check_id, @student_client_id, @done, @marked_by)
+ON CONFLICT (check_id, student_client_id) DO UPDATE
+SET done = EXCLUDED.done, marked_by = EXCLUDED.marked_by, marked_at = now(),
+    seq = nextval(pg_get_serial_sequence('homework_marks', 'seq'));
+
+-- The last mark of a student of students (the check's list now).
+-- name: LastMark :one
+SELECT * FROM homework_marks WHERE check_id = @check_id AND student_client_id = ANY (@students::int[]) ORDER BY seq DESC LIMIT 1;
+
+-- name: DeleteMark :execrows
+DELETE FROM homework_marks WHERE check_id = @check_id AND student_client_id = @student_client_id;
+
+-- name: FinishCheck :exec
+UPDATE homework_checks SET status = 'finished', finished_at = @now WHERE id = @id;
+
+-- Whether a teacher teaches a group now.
+-- name: TeachesGroup :one
+SELECT EXISTS (
+    SELECT 1 FROM schedule_items s JOIN groups g ON g.id = s.group_id
+    WHERE s.group_id = @group_id AND g.removed_at IS NULL AND @teacher_id::int = ANY (s.teacher_ids)
+      AND (s.end_date IS NULL OR s.end_date >= @today::date));
+
+-- A group's checks between two days, newest first.
+-- name: GroupChecks :many
+SELECT c.*, g.name AS group_name, coalesce(o.name, '')::text AS office_name
+FROM homework_checks c JOIN groups g ON g.id = c.group_id LEFT JOIN offices o ON o.id = g.office_id
+WHERE c.group_id = @group_id AND c.day BETWEEN @from_day::date AND @to_day::date
+ORDER BY c.day DESC;
+
+-- A student's marks, newest first.
+-- name: StudentMarks :many
+SELECT c.id AS check_id, c.day, c.status, c.group_id, g.name AS group_name, m.done, m.marked_at,
+       coalesce(t.first_name_custom, t.first_name)::text AS by_first_name, coalesce(t.last_name_custom, t.last_name)::text AS by_last_name
+FROM homework_marks m
+JOIN homework_checks c ON c.id = m.check_id
+JOIN groups g ON g.id = c.group_id
+JOIN teachers t ON t.id = m.marked_by
+WHERE m.student_client_id = @student_client_id AND c.day >= @since::date AND c.status <> 'open'
+ORDER BY c.day DESC, g.name;
+
+-- The admin panel's checks of a day in the admin's branches.
+-- name: AdminChecks :many
+SELECT c.*, g.name AS group_name, coalesce(g.office_id, 0)::int AS office_id, coalesce(o.name, '')::text AS office_name,
+       coalesce(t.first_name_custom, t.first_name)::text AS support_first_name,
+       coalesce(t.last_name_custom, t.last_name)::text AS support_last_name
+FROM homework_checks c
+JOIN groups g ON g.id = c.group_id
+LEFT JOIN offices o ON o.id = g.office_id
+JOIN teachers t ON t.id = c.support_teacher_id
+WHERE c.day = @day::date AND (@all_offices::bool OR g.office_id = ANY (@office_ids::int[]))
+  AND (sqlc.narg('office_id')::int IS NULL OR g.office_id = sqlc.narg('office_id'))
+ORDER BY c.starts_at, g.name;
+
+-- Parent alerts (43.4) -------------------------------------------------------------
+
+-- A student's parents' numbers, each with how many active students have it.
+-- name: ParentPhones :many
+SELECT p.phone,
+       (SELECT count(*) FROM parent_contacts x JOIN students s ON s.client_id = x.student_client_id AND s.deactivated_at IS NULL
+        WHERE x.phone = p.phone)::int AS students
+FROM parent_contacts p WHERE p.student_client_id = @student_client_id ORDER BY p.position, p.phone;
+
+-- name: LinkedChats :many
+SELECT chat_id FROM parent_bot_chats WHERE phone = ANY (@phones::text[]) AND linked_at IS NOT NULL ORDER BY chat_id;
+
+-- name: InsertAlert :exec
+INSERT INTO homework_alerts (check_id, student_client_id, channel, target, status, error, sent_at, next_at)
+VALUES (@check_id, @student_client_id, @channel, @target, @status, @error, sqlc.narg('sent_at'), @next_at)
+ON CONFLICT (check_id, student_client_id, channel, target) DO NOTHING;
+
+-- An alert claimed whose worker never told how it ended (stopped mid-send):
+-- it may have arrived, so it isn't sent again.
+-- name: LoseAlerts :execrows
+UPDATE homework_alerts SET status = 'unknown', error = 'the worker stopped while sending: it may have arrived'
+WHERE status = 'sending' AND next_at <= @now::timestamptz;
+
+-- Alerts of checks finished too long ago are not sent any more.
+-- name: ExpireAlerts :execrows
+UPDATE homework_alerts a SET status = 'skipped', error = @error
+FROM homework_checks c
+WHERE c.id = a.check_id AND a.status = 'pending' AND c.finished_at <= @finished_before::timestamptz;
+
+-- The next alert due, claimed until lease (another worker skips it). still:
+-- the number is still a parent's of the student (or the chat still linked
+-- with one), the student still active, the number not on too many students.
+-- name: ClaimAlert :one
+UPDATE homework_alerts a
+SET status = 'sending', next_at = @lease::timestamptz, tries = a.tries + 1
+FROM homework_checks c, groups g, students s
+WHERE a.id = (SELECT x.id FROM homework_alerts x WHERE x.status = 'pending' AND x.next_at <= @now::timestamptz
+              ORDER BY x.next_at, x.id LIMIT 1 FOR UPDATE SKIP LOCKED)
+  AND c.id = a.check_id AND g.id = c.group_id AND s.client_id = a.student_client_id
+RETURNING a.id, a.channel, a.target, a.tries, a.student_client_id, s.first_name, g.name AS group_name, c.day,
+          coalesce((SELECT b.lang FROM parent_bot_chats b WHERE a.channel = 'telegram' AND b.chat_id::text = a.target), 'uz')::text AS lang,
+          (s.deactivated_at IS NULL AND EXISTS (
+              SELECT 1 FROM parent_contacts p
+              WHERE p.student_client_id = a.student_client_id
+                AND (SELECT count(*) FROM parent_contacts y JOIN students ys ON ys.client_id = y.student_client_id AND ys.deactivated_at IS NULL
+                     WHERE y.phone = p.phone) <= @max_students::int
+                AND CASE WHEN a.channel = 'telegram'
+                         THEN EXISTS (SELECT 1 FROM parent_bot_chats b WHERE b.chat_id::text = a.target AND b.phone = p.phone AND b.linked_at IS NOT NULL)
+                         ELSE p.phone = a.target END))::bool AS still;
+
+-- name: AlertSent :exec
+UPDATE homework_alerts SET status = 'sent', sent_at = @now::timestamptz, error = '' WHERE id = @id;
+
+-- name: AlertRetry :exec
+UPDATE homework_alerts SET status = 'pending', error = @error, next_at = @next_at WHERE id = @id;
+
+-- How an alert that wasn't sent ended: failed, skipped or unknown.
+-- name: AlertEnded :exec
+UPDATE homework_alerts SET status = @status, error = @error WHERE id = @id;
+
+-- name: UnlinkChat :exec
+DELETE FROM parent_bot_chats WHERE chat_id = @chat_id;
+
+-- A check's alerts by status.
+-- name: CheckAlertCounts :many
+SELECT channel, status, count(*)::int AS n FROM homework_alerts WHERE check_id = @check_id GROUP BY channel, status ORDER BY channel, status;
+
+-- The admin panel's alert log of a day (the checks' day) in the admin's branches.
+-- name: AdminAlerts :many
+SELECT a.id, a.check_id, a.student_client_id, a.channel, a.target, a.status, a.tries, a.error, a.created_at, a.sent_at,
+       s.first_name, s.last_name, c.day, c.group_id, g.name AS group_name, coalesce(g.office_id, 0)::int AS office_id, coalesce(o.name, '')::text AS office_name
+FROM homework_alerts a
+JOIN homework_checks c ON c.id = a.check_id
+JOIN groups g ON g.id = c.group_id
+LEFT JOIN offices o ON o.id = g.office_id
+JOIN students s ON s.client_id = a.student_client_id
+WHERE c.day = @day::date AND (@all_offices::bool OR g.office_id = ANY (@office_ids::int[]))
+  AND (sqlc.narg('office_id')::int IS NULL OR g.office_id = sqlc.narg('office_id'))
+ORDER BY g.name, s.last_name, s.first_name, a.channel, a.id;

@@ -486,3 +486,56 @@ WHERE person_kind = @person_kind AND person_id = @person_id AND kind = @kind AND
 -- name: SelfStudentByPhone :one
 SELECT client_id FROM students
 WHERE source = 'self' AND login_phone = @phone AND deactivated_at IS NULL;
+
+-- Parents' numbers (spec 12.5) ----------------------------------------------------
+
+-- The numbers of students who left, and that they were read, go: the sync
+-- brings them back with the student.
+-- name: ForgetInactiveParents :execrows
+WITH gone AS (
+    DELETE FROM parent_contacts_read r USING students s
+    WHERE s.client_id = r.student_client_id AND s.deactivated_at IS NOT NULL
+)
+DELETE FROM parent_contacts p USING students s
+WHERE s.client_id = p.student_client_id AND s.deactivated_at IS NOT NULL;
+
+-- name: ActiveStudentIDs :many
+SELECT client_id FROM students WHERE deactivated_at IS NULL;
+
+-- name: ParentContactCounts :many
+SELECT student_client_id, count(*)::int AS n FROM parent_contacts GROUP BY student_client_id;
+
+-- name: ClearParentContacts :exec
+DELETE FROM parent_contacts WHERE student_client_id = ANY (@ids::int[]);
+
+-- name: InsertParentContacts :copyfrom
+INSERT INTO parent_contacts (student_client_id, phone, who_is, position, use_by_system)
+VALUES (@student_client_id, @phone, @who_is, @position, @use_by_system);
+
+-- name: UpsertParentReads :batchexec
+INSERT INTO parent_contacts_read (student_client_id, agents, numbers, valid) VALUES (@student_client_id, @agents, @numbers, @valid)
+ON CONFLICT (student_client_id) DO UPDATE
+SET agents = EXCLUDED.agents, numbers = EXCLUDED.numbers, valid = EXCLUDED.valid, read_at = now();
+
+-- Active HolliHop students whose contact persons were read and give no
+-- valid number.
+-- name: StudentsWithoutParentPhone :many
+SELECT r.student_client_id, r.agents, r.numbers
+FROM parent_contacts_read r
+JOIN students s ON s.client_id = r.student_client_id AND s.deactivated_at IS NULL AND s.client_id > 0
+WHERE r.valid = 0
+ORDER BY r.student_client_id;
+
+-- Active students with a parent's number that is on more than max_students
+-- active students.
+-- name: SharedParentPhones :many
+WITH shared AS (
+    SELECT p.phone, count(*)::int AS students
+    FROM parent_contacts p JOIN students s ON s.client_id = p.student_client_id AND s.deactivated_at IS NULL
+    GROUP BY p.phone HAVING count(*) > @max_students::int
+)
+SELECT p.student_client_id, p.phone, shared.students
+FROM parent_contacts p
+JOIN shared ON shared.phone = p.phone
+JOIN students s ON s.client_id = p.student_client_id AND s.deactivated_at IS NULL
+ORDER BY p.student_client_id, p.position;

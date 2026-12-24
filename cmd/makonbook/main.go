@@ -16,6 +16,7 @@
 //	makonbook review-bot                 the teachers' Telegram group review
 //	makonbook results import|rematch     the teachers' SAT results (see resultsUsage)
 //	makonbook results-bot                the results group's collector
+//	makonbook parents-bot                the parents' Telegram bot (homework alerts)
 //	makonbook demo [remove]              the store reviewers' demo account (see demoUsage)
 package main
 
@@ -45,6 +46,7 @@ import (
 	"github.com/nazacd/makonbook-api/internal/foundation"
 	"github.com/nazacd/makonbook-api/internal/gamification"
 	"github.com/nazacd/makonbook-api/internal/hollihop"
+	"github.com/nazacd/makonbook-api/internal/homework"
 	"github.com/nazacd/makonbook-api/internal/lessons"
 	"github.com/nazacd/makonbook-api/internal/moderation"
 	"github.com/nazacd/makonbook-api/internal/parents"
@@ -59,6 +61,7 @@ import (
 	"github.com/nazacd/makonbook-api/internal/platform/postgres"
 	"github.com/nazacd/makonbook-api/internal/platform/r2"
 	"github.com/nazacd/makonbook-api/internal/platform/render"
+	"github.com/nazacd/makonbook-api/internal/platform/telegram"
 	"github.com/nazacd/makonbook-api/internal/platform/typeset"
 	"github.com/nazacd/makonbook-api/internal/practice"
 	"github.com/nazacd/makonbook-api/internal/push"
@@ -79,6 +82,8 @@ commands:
                             the mass-change guard blocked, once you've checked it is real
   review-bot                run the teachers' Telegram group review (TELEGRAM_REVIEW_TOKEN,
                             TELEGRAM_REVIEW_CHAT_ID, RENDERER_URL)
+  parents-bot               run the parents' Telegram bot: parents link their number for the
+                            homework alerts (TELEGRAM_PARENTS_TOKEN)
   migrate up|down|status    manage database migrations
   healthcheck               exit 0 if the local API answers /readyz (for Docker)
   reset-password student|teacher <id>
@@ -163,6 +168,8 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout,
 		return runResults(ctx, cfg, args, stdout)
 	case "results-bot":
 		return resultsBot(ctx, cfg, log)
+	case "parents-bot":
+		return parentsBot(ctx, cfg, log)
 	case "sms":
 		return runSMS(ctx, cfg, args, log, stdout)
 	case "push":
@@ -179,7 +186,7 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout,
 // typo gets the usage text rather than a "DATABASE_URL is required" error.
 func validArgs(args []string) bool {
 	switch {
-	case len(args) == 1 && (args[0] == "serve" || args[0] == "worker" || args[0] == "review-bot" || args[0] == "results-bot"):
+	case len(args) == 1 && (args[0] == "serve" || args[0] == "worker" || args[0] == "review-bot" || args[0] == "results-bot" || args[0] == "parents-bot"):
 		return true
 	case len(args) == 2 && args[0] == "migrate":
 		return args[1] == "up" || args[1] == "down" || args[1] == "status"
@@ -337,6 +344,12 @@ func serve(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 	if deps.SMS == nil {
 		log.Info("SMS_PROVIDER not set: no sign-up or password reset by SMS")
 	}
+	// The homework check's parent alerts (spec 43.4): the app always; SMS
+	// with PARENT_SMS=on; the bot with its token.
+	deps.HomeworkChannels = homework.Channels{SMS: cfg.ParentSMS && deps.SMS != nil, Telegram: cfg.TelegramParentsToken != ""}
+	if !deps.HomeworkChannels.SMS {
+		log.Info("PARENT_SMS not on: homework alerts go without SMS")
+	}
 	switch cfg.SMTPHost {
 	case "":
 		log.Info("SMTP_HOST not set: sign-up can't start with an email")
@@ -372,6 +385,28 @@ func newRunner(cfg config.Config, pool *pgxpool.Pool, log *slog.Logger) *hhsync.
 		Guard:    hhsync.DefaultGuard,
 		Log:      log,
 	}
+}
+
+// homeworkService is the homework check as the worker runs it (spec 43):
+// the managers told of clashes, the alerts sent by SMS (PARENT_SMS=on) and
+// by the parents' bot (TELEGRAM_PARENTS_TOKEN).
+func homeworkService(cfg config.Config, pool *pgxpool.Pool, log *slog.Logger) *homework.Service {
+	var notifier alert.Notifier = alert.Log{Logger: log}
+	if cfg.TelegramBotToken != "" {
+		notifier = alert.NewTelegram(cfg.TelegramBotToken, cfg.TelegramAlertChatID)
+	}
+	adminURL := ""
+	if cfg.AdminHost != "" {
+		adminURL = "https://" + cfg.AdminHost
+	}
+	svc := homework.NewService(pool, cfg.Location, log).WithNotifier(notifier, adminURL)
+	if sender := smsSender(cfg, log); cfg.ParentSMS && sender != nil {
+		svc.WithSMS(sender, cfg.PlayMobileParentTemplate, cfg.ParentSMSLang)
+	}
+	if cfg.TelegramParentsToken != "" {
+		svc.WithTelegram(telegram.New(cfg.TelegramParentsToken))
+	}
+	return svc
 }
 
 func worker(ctx context.Context, cfg config.Config, log *slog.Logger) error {
@@ -448,6 +483,21 @@ func worker(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 			}
 		}
 	}()
+	// The homework checks of the day, closed after it, and the parent
+	// alerts sent (spec 43); the support teachers' clashes after each sync.
+	hw := homeworkService(cfg, pool, log)
+	hwCtx, stopHW := context.WithCancel(ctx)
+	hwDone := make(chan struct{})
+	go func() {
+		defer close(hwDone)
+		hw.Loop(hwCtx, 30*time.Second)
+	}()
+	// An alert being sent when the worker stops is sent and recorded first,
+	// before the pool closes (compose gives the worker the time).
+	defer func() {
+		stopHW()
+		<-hwDone
+	}()
 	// Exams' scheduled publications and the students' reminders (spec 35).
 	go exams.NewService(pool, cfg.Location, log).Loop(ctx, 5*time.Minute, log)
 	// The test library's imports and PDFs (spec 40.5).
@@ -508,7 +558,15 @@ func worker(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 	} else {
 		log.Warn("R2_UPLOADS_* not set: practice tests aren't published")
 	}
-	return newRunner(cfg, pool, log).Loop(ctx, cfg.SyncInterval, cfg.SyncFullAt)
+	runner := newRunner(cfg, pool, log)
+	runner.AfterRun = func(ctx context.Context) {
+		if n, err := hw.ScanClashes(ctx); err != nil && ctx.Err() == nil {
+			log.Error("homework: support teachers' clashes", "err", err)
+		} else if n > 0 {
+			log.Info("homework: new clashes told", "clashes", n)
+		}
+	}
+	return runner.Loop(ctx, cfg.SyncInterval, cfg.SyncFullAt)
 }
 
 // examTests is the test library with the uploads bucket for its files, SAT
@@ -554,6 +612,10 @@ func syncOnce(ctx context.Context, cfg config.Config, log *slog.Logger, mode hhs
 // summary is the human-facing part of a report: counts, not id lists.
 func summary(r hhsync.Report) map[string]any {
 	p := r.People
+	parentPhones := map[string]any{"kept": p.ParentPhones, "dropped": p.ParentPhonesDropped, "students_without_the_field": p.ParentsNotSent}
+	if r.Parents != "" {
+		parentPhones["warning"] = r.Parents
+	}
 	return map[string]any{
 		"run_id":   r.RunID,
 		"mode":     r.Mode,
@@ -573,6 +635,7 @@ func summary(r hhsync.Report) map[string]any {
 		"groups":          map[string]int{"total": p.Groups, "removed": p.GroupsRemoved, "schedule_items": p.ScheduleItems},
 		"enrollments":     p.Enrollments,
 		"login_phones":    p.LoginPhones,
+		"parent_phones":   parentPhones,
 		"open_issues":     p.Issues,
 		"issues_resolved": p.IssuesResolved,
 	}

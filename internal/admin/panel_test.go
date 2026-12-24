@@ -54,12 +54,14 @@ func TestPanelScope(t *testing.T) {
 		t.Errorf("bad date: %d", status)
 	}
 
+	// The students' problems twice: their own number, and no parent's
+	// number in HolliHop (spec 12.5).
 	_, body, _ = e.do("GET", "/v1/admin/data-quality", novza, nil, false)
-	if got := names(body, "issues", "last_name"); !slices.Equal(got, []string{"Karimov", "Tursunov"}) {
+	if got := names(body, "issues", "last_name"); !slices.Equal(got, []string{"Karimov", "Karimov", "Tursunov"}) {
 		t.Errorf("novza's issues: %v", got)
 	}
 	_, body, _ = e.do("GET", "/v1/admin/data-quality", boss, nil, false)
-	if got := names(body, "issues", "last_name"); !slices.Equal(got, []string{"Karimov", "Saidova", "Tursunov"}) {
+	if got := names(body, "issues", "last_name"); !slices.Equal(got, []string{"Karimov", "Karimov", "Saidova", "Saidova", "Tursunov"}) {
 		t.Errorf("boss's issues: %v", got)
 	}
 

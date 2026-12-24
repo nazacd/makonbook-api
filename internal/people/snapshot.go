@@ -36,6 +36,9 @@ type Snapshot struct {
 	// so a stored student missing from it has left HolliHop. Incremental
 	// pulls only contain students that changed.
 	StudentsComplete bool
+	// AllowMassChange lets the run drop many parents' numbers at once (see
+	// applyParents); an admin said the change is real.
+	AllowMassChange bool
 }
 
 type Office struct {
@@ -81,6 +84,23 @@ type Student struct {
 	PhoneRaw    string
 	StatusID    int32 // 0 = HolliHop sent none
 	OfficeIDs   []int32
+	// Parents are HolliHop's contact persons of the student (its Agents):
+	// their numbers as typed and who they are (spec 12.5).
+	Parents []Parent
+	// ParentsNotSent: HolliHop's answer had no contact persons field for the
+	// student: nothing is known of their parents, so what is kept stays.
+	ParentsNotSent bool
+}
+
+// Parent is a student's contact person in HolliHop: only the numbers and
+// "who is" (mother, father…, free text), never names or emails.
+type Parent struct {
+	WhoIs  string
+	Mobile string
+	Phone  string
+	// MobileBySystem is HolliHop's "the system may write to this mobile"
+	// (UseMobileBySystem; nil: not said). Kept, not used yet.
+	MobileBySystem *bool
 }
 
 type Enrollment struct {

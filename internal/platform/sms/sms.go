@@ -21,14 +21,26 @@ import (
 	"strings"
 	gosync "sync"
 	"time"
+
+	"github.com/nazacd/makonbook-api/internal/platform/delivery"
 )
 
-// Message is a code's SMS: Text is the whole message with the code in it;
-// Code is the code alone, for a gateway that puts it into a template it has
-// approved (PlayMobile with a template id).
-type Message struct{ Text, Code string }
+// Message is an SMS. A code's (spec 21): Text is the whole message with the
+// code in it; Code is the code alone, for a gateway that puts it into a
+// template it has approved (PlayMobile with a template id). Any other kind
+// (the parents' homework alerts, spec 43.4) has no Code: Text, or with
+// Template a PlayMobile template of its own and its Vars. ID, when set, is
+// the gateway's message id (the same on a retry of the same alert).
+type Message struct {
+	Text, Code string
+	Template   string
+	Vars       map[string]string
+	ID         string
+}
 
-// Sender sends one message to an E.164 phone number.
+// Sender sends one message to an E.164 phone number. PlayMobile's error is a
+// delivery.NotSent one when the message surely wasn't sent; any other leaves
+// that open.
 type Sender interface {
 	Send(ctx context.Context, phone string, m Message) error
 }
@@ -180,7 +192,8 @@ const PlayMobileURL = "https://send.smsxabar.uz/broker-api/send"
 // the code in its Variable; without one it sends the text from Originator,
 // and the text must be the one PlayMobile approved, exactly. Recipients are
 // Uzbek numbers as 998XXXXXXXXX. A 2xx with a short text ("Request is
-// received") means the gateway took it.
+// received") means the gateway took it. Nothing says that the gateway drops
+// a repeated message-id, so an unclear result must not be tried again.
 type PlayMobile struct {
 	URL             string // PlayMobileURL when empty
 	Login, Password string
@@ -193,19 +206,26 @@ type PlayMobile struct {
 func (p *PlayMobile) Send(ctx context.Context, phone string, m Message) error {
 	recipient := strings.TrimPrefix(phone, "+")
 	if len(recipient) != 12 || !strings.HasPrefix(recipient, "998") || strings.Trim(recipient, "0123456789") != "" {
-		return errors.New("playmobile: the recipient isn't an Uzbek number")
+		return delivery.NotSent(errors.New("playmobile: the recipient isn't an Uzbek number"))
 	}
 	id := make([]byte, 9)
 	_, _ = rand.Read(id)
 	item := map[string]any{"recipient": recipient, "message-id": "mb" + hex.EncodeToString(id)} // 20 characters, as the old app's
-	if p.TemplateID != "" {
+	if m.ID != "" {
+		item["message-id"] = m.ID
+	}
+	switch {
+	case m.Template != "": // another kind's own template
+		item["template-id"] = m.Template
+		item["variables"] = m.Vars
+	case m.Code != "" && p.TemplateID != "":
 		variable := p.Variable
 		if variable == "" {
 			variable = "code"
 		}
 		item["template-id"] = p.TemplateID
 		item["variables"] = map[string]string{variable: m.Code}
-	} else {
+	default:
 		item["sms"] = map[string]any{"originator": p.Originator, "content": map[string]string{"text": m.Text}}
 	}
 	var body bytes.Buffer
@@ -229,22 +249,28 @@ func (p *PlayMobile) Send(ctx context.Context, phone string, m Message) error {
 	if client == nil {
 		client = &http.Client{Timeout: 15 * time.Second}
 	}
-	resp, err := client.Do(req)
+	resp, err := delivery.Do(client, req)
 	if err != nil {
+		if delivery.IsNotSent(err) {
+			return delivery.NotSent(fmt.Errorf("playmobile: %w", short(err)))
+		}
 		return fmt.Errorf("playmobile: %w", short(err))
 	}
 	defer func() { _ = resp.Body.Close() }()
 	answer, err := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
-	if err != nil {
-		return fmt.Errorf("playmobile: %w", err)
-	}
 	switch {
 	case resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden:
-		return fmt.Errorf("playmobile: status %d: the login or password was rejected", resp.StatusCode)
+		return delivery.NotSent(fmt.Errorf("playmobile: status %d: the login or password was rejected", resp.StatusCode))
 	case resp.StatusCode/100 != 2:
-		return fmt.Errorf("playmobile: status %d: %s", resp.StatusCode, message(answer))
+		serr := fmt.Errorf("playmobile: status %d: %s", resp.StatusCode, message(answer))
+		if delivery.Refused(resp.StatusCode) {
+			return delivery.NotSent(serr)
+		}
+		return serr
+	case err != nil:
+		return fmt.Errorf("playmobile: %w", err)
 	case strings.Contains(strings.ToLower(string(answer)), "reject"):
-		return fmt.Errorf("playmobile: %s", message(answer))
+		return delivery.NotSent(fmt.Errorf("playmobile: %s", message(answer)))
 	}
 	return nil
 }
