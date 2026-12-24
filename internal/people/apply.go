@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -32,9 +33,13 @@ type Result struct {
 	DeactivatedStudents  []int32 `json:"deactivated_students"`
 	ReactivatedStudents  []int32 `json:"reactivated_students"`
 
-	LoginPhones    int            `json:"login_phones"`
-	Issues         map[string]int `json:"issues"` // open issues by kind
-	IssuesResolved int            `json:"issues_resolved"`
+	LoginPhones int `json:"login_phones"`
+	// ParentPhones: the valid parents' numbers kept of the students read in
+	// this run; ParentPhonesDropped those that weren't valid mobile numbers.
+	ParentPhones        int            `json:"parent_phones"`
+	ParentPhonesDropped int            `json:"parent_phones_dropped"`
+	Issues              map[string]int `json:"issues"` // open issues by kind
+	IssuesResolved      int            `json:"issues_resolved"`
 
 	// Linked are self-registered accounts that became HolliHop students in
 	// this run (spec 21). The caller moves what other features keep under
@@ -86,6 +91,14 @@ func Apply(ctx context.Context, tx pgx.Tx, s Snapshot) (Result, error) {
 	if err := linkSelfAccounts(ctx, q, plan, fresh, &res); err != nil {
 		return res, err
 	}
+	if err := applyParents(ctx, q, s, studentIDs, &res); err != nil {
+		return res, err
+	}
+	parentIssues, err := parentPhoneIssues(ctx, q)
+	if err != nil {
+		return res, err
+	}
+	plan.issues = append(plan.issues, parentIssues...)
 	if err := applyEnrollments(ctx, q, s, studentIDs, &res); err != nil {
 		return res, err
 	}
@@ -422,6 +435,91 @@ func applyLoginPhones(ctx context.Context, q *peopledb.Queries, plan loginPlan, 
 		return fmt.Errorf("upsert issues: %w", err)
 	}
 	return nil
+}
+
+// applyParents keeps the parents' numbers of every stored student the run
+// read (spec 12.5): each valid mobile number of their contact persons
+// (Mobile, then Phone), in E.164, once, with who the person is; invalid ones
+// are dropped and counted. A student the run didn't read (an incremental
+// run's unchanged ones) keeps what was kept.
+func applyParents(ctx context.Context, q *peopledb.Queries, s Snapshot, stored map[int32]bool, res *Result) error {
+	var ids []int32
+	var rows []peopledb.InsertParentContactsParams
+	var reads []peopledb.UpsertParentReadsParams
+	for _, st := range s.Students {
+		if !stored[st.ClientID] {
+			continue
+		}
+		ids = append(ids, st.ClientID)
+		seen := map[string]bool{}
+		numbers := 0
+		for _, p := range st.Parents {
+			for _, raw := range []string{p.Mobile, p.Phone} {
+				if strings.TrimSpace(raw) == "" {
+					continue
+				}
+				numbers++
+				e164, ok := NormalizeMobile(raw)
+				if !ok {
+					res.ParentPhonesDropped++
+					continue
+				}
+				if seen[e164] {
+					continue
+				}
+				seen[e164] = true
+				rows = append(rows, peopledb.InsertParentContactsParams{StudentClientID: st.ClientID, Phone: e164,
+					WhoIs: clip(strings.TrimSpace(p.WhoIs), 60), Position: int16(min(len(seen), 99))}) //nolint:gosec // small
+			}
+		}
+		reads = append(reads, peopledb.UpsertParentReadsParams{StudentClientID: st.ClientID, Agents: int16(min(len(st.Parents), 99)), //nolint:gosec // small
+			Numbers: int16(min(numbers, 99)), Valid: int16(min(len(seen), 99))}) //nolint:gosec // small
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	if err := q.ClearParentContacts(ctx, ids); err != nil {
+		return fmt.Errorf("clear parents' numbers: %w", err)
+	}
+	if len(rows) > 0 {
+		if _, err := q.InsertParentContacts(ctx, rows); err != nil {
+			return fmt.Errorf("parents' numbers: %w", err)
+		}
+	}
+	if err := execBatch(len(reads), func() batchResults { return q.UpsertParentReads(ctx, reads) }); err != nil {
+		return fmt.Errorf("parents read: %w", err)
+	}
+	res.ParentPhones = len(rows)
+	return nil
+}
+
+// parentPhoneIssues are the active students HolliHop gives no valid parent's
+// number (the admins' HolliHop issues).
+func parentPhoneIssues(ctx context.Context, q *peopledb.Queries) ([]Issue, error) {
+	rows, err := q.StudentsWithoutParentPhone(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("students without a parent's number: %w", err)
+	}
+	out := make([]Issue, 0, len(rows))
+	for _, r := range rows {
+		detail := "no parent's number in HolliHop (contact persons: none)"
+		switch {
+		case r.Agents > 0 && r.Numbers == 0:
+			detail = fmt.Sprintf("no parent's number in HolliHop (%d contact person(s), no number)", r.Agents)
+		case r.Numbers > 0:
+			detail = fmt.Sprintf("the parents' numbers in HolliHop aren't valid mobile numbers (%d)", r.Numbers)
+		}
+		out = append(out, Issue{Person: PersonKey{KindStudent, r.StudentClientID}, Kind: IssueParentPhone, Detail: detail})
+	}
+	return out, nil
+}
+
+// clip cuts s to n runes.
+func clip(s string, n int) string {
+	if r := []rune(s); len(r) > n {
+		return string(r[:n])
+	}
+	return s
 }
 
 type batchResults interface {

@@ -45,6 +45,41 @@ func (q *Queries) InsertEnrollments(ctx context.Context, arg []InsertEnrollments
 	return q.db.CopyFrom(ctx, []string{"enrollments"}, []string{"group_id", "student_client_id", "begin_date", "end_date", "weekdays"}, &iteratorForInsertEnrollments{rows: arg})
 }
 
+// iteratorForInsertParentContacts implements pgx.CopyFromSource.
+type iteratorForInsertParentContacts struct {
+	rows                 []InsertParentContactsParams
+	skippedFirstNextCall bool
+}
+
+func (r *iteratorForInsertParentContacts) Next() bool {
+	if len(r.rows) == 0 {
+		return false
+	}
+	if !r.skippedFirstNextCall {
+		r.skippedFirstNextCall = true
+		return true
+	}
+	r.rows = r.rows[1:]
+	return len(r.rows) > 0
+}
+
+func (r iteratorForInsertParentContacts) Values() ([]interface{}, error) {
+	return []interface{}{
+		r.rows[0].StudentClientID,
+		r.rows[0].Phone,
+		r.rows[0].WhoIs,
+		r.rows[0].Position,
+	}, nil
+}
+
+func (r iteratorForInsertParentContacts) Err() error {
+	return nil
+}
+
+func (q *Queries) InsertParentContacts(ctx context.Context, arg []InsertParentContactsParams) (int64, error) {
+	return q.db.CopyFrom(ctx, []string{"parent_contacts"}, []string{"student_client_id", "phone", "who_is", "position"}, &iteratorForInsertParentContacts{rows: arg})
+}
+
 // iteratorForInsertScheduleItems implements pgx.CopyFromSource.
 type iteratorForInsertScheduleItems struct {
 	rows                 []InsertScheduleItemsParams

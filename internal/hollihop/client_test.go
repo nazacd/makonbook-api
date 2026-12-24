@@ -369,3 +369,24 @@ func TestCheckLogin(t *testing.T) {
 		t.Error("error leaks the auth key")
 	}
 }
+
+// A student's contact persons: only the numbers and "who is" are read (spec
+// 12.5); names, emails and the rest are never decoded. Invented data.
+func TestGetStudentsReadsAgentsNumbersOnly(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"Now":"2026-12-24T10:00:00","Students":[{"ClientId":7,"Agents":[
+			{"FirstName":"Ona","LastName":"Example","MiddleName":"","WhoIs":"Onasi","Mobile":"+998900000001","Phone":"",
+			 "EMail":"ona@example.com","UseMobileBySystem":true,"IsCustomer":true,"Birthday":"1980-01-01"}]}]}`))
+	}))
+	defer srv.Close()
+	students, _, err := New(srv.URL, testKey).GetStudents(t.Context(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(students) != 1 || len(students[0].Agents) != 1 {
+		t.Fatalf("students: %+v", students)
+	}
+	if a := students[0].Agents[0]; a != (Agent{WhoIs: "Onasi", Mobile: "+998900000001"}) {
+		t.Errorf("agent: %+v", a)
+	}
+}

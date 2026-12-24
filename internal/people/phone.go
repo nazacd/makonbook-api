@@ -22,6 +22,9 @@ const (
 	// IssueSelfAccount: the person's number is a self-registered account's
 	// (spec 21), and the sync doesn't merge the two (see linkSelfAccounts).
 	IssueSelfAccount = "self_account_conflict"
+	// IssueParentPhone: HolliHop gives an active student no valid parent's
+	// number (spec 12.5): their parents can't be told by SMS or the bot.
+	IssueParentPhone = "parent_phone_missing"
 )
 
 // Student sources, as stored in students.source.
@@ -45,6 +48,25 @@ func NormalizePhone(raw string) (e164 string, ok bool) {
 		return "", false
 	}
 	return phonenumbers.Format(num, phonenumbers.E164), true
+}
+
+// NormalizeMobile is NormalizePhone for a number that must take an SMS: a
+// mobile number (or one libphonenumber can't tell from a fixed line), never
+// a fixed line.
+func NormalizeMobile(raw string) (string, bool) {
+	e164, ok := NormalizePhone(raw)
+	if !ok {
+		return "", false
+	}
+	num, err := phonenumbers.Parse(e164, "UZ")
+	if err != nil {
+		return "", false
+	}
+	switch phonenumbers.GetNumberType(num) {
+	case phonenumbers.MOBILE, phonenumbers.FIXED_LINE_OR_MOBILE:
+		return e164, true
+	}
+	return "", false
 }
 
 // PersonPhone is an active person's HolliHop mobile number.

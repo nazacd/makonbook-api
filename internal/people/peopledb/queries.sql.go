@@ -11,6 +11,17 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const clearParentContacts = `-- name: ClearParentContacts :exec
+
+DELETE FROM parent_contacts WHERE student_client_id = ANY ($1::int[])
+`
+
+// Parents' numbers (spec 12.5) ----------------------------------------------------
+func (q *Queries) ClearParentContacts(ctx context.Context, ids []int32) error {
+	_, err := q.db.Exec(ctx, clearParentContacts, ids)
+	return err
+}
+
 const clearStudentLoginPhones = `-- name: ClearStudentLoginPhones :exec
 
 UPDATE students s
@@ -485,6 +496,13 @@ type InsertEnrollmentsParams struct {
 	BeginDate       pgtype.Date
 	EndDate         pgtype.Date
 	Weekdays        int16
+}
+
+type InsertParentContactsParams struct {
+	StudentClientID int32
+	Phone           string
+	WhoIs           string
+	Position        int16
 }
 
 type InsertScheduleItemsParams struct {
@@ -1423,6 +1441,42 @@ func (q *Queries) StudentGroups(ctx context.Context, arg StudentGroupsParams) ([
 			&i.LearningType,
 			&i.Office,
 		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const studentsWithoutParentPhone = `-- name: StudentsWithoutParentPhone :many
+SELECT r.student_client_id, r.agents, r.numbers
+FROM parent_contacts_read r
+JOIN students s ON s.client_id = r.student_client_id AND s.deactivated_at IS NULL AND s.client_id > 0
+WHERE r.valid = 0
+ORDER BY r.student_client_id
+`
+
+type StudentsWithoutParentPhoneRow struct {
+	StudentClientID int32
+	Agents          int16
+	Numbers         int16
+}
+
+// Active HolliHop students whose contact persons were read and give no
+// valid number.
+func (q *Queries) StudentsWithoutParentPhone(ctx context.Context) ([]StudentsWithoutParentPhoneRow, error) {
+	rows, err := q.db.Query(ctx, studentsWithoutParentPhone)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []StudentsWithoutParentPhoneRow
+	for rows.Next() {
+		var i StudentsWithoutParentPhoneRow
+		if err := rows.Scan(&i.StudentClientID, &i.Agents, &i.Numbers); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

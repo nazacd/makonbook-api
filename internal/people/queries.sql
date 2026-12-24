@@ -486,3 +486,25 @@ WHERE person_kind = @person_kind AND person_id = @person_id AND kind = @kind AND
 -- name: SelfStudentByPhone :one
 SELECT client_id FROM students
 WHERE source = 'self' AND login_phone = @phone AND deactivated_at IS NULL;
+
+-- Parents' numbers (spec 12.5) ----------------------------------------------------
+
+-- name: ClearParentContacts :exec
+DELETE FROM parent_contacts WHERE student_client_id = ANY (@ids::int[]);
+
+-- name: InsertParentContacts :copyfrom
+INSERT INTO parent_contacts (student_client_id, phone, who_is, position) VALUES (@student_client_id, @phone, @who_is, @position);
+
+-- name: UpsertParentReads :batchexec
+INSERT INTO parent_contacts_read (student_client_id, agents, numbers, valid) VALUES (@student_client_id, @agents, @numbers, @valid)
+ON CONFLICT (student_client_id) DO UPDATE
+SET agents = EXCLUDED.agents, numbers = EXCLUDED.numbers, valid = EXCLUDED.valid, read_at = now();
+
+-- Active HolliHop students whose contact persons were read and give no
+-- valid number.
+-- name: StudentsWithoutParentPhone :many
+SELECT r.student_client_id, r.agents, r.numbers
+FROM parent_contacts_read r
+JOIN students s ON s.client_id = r.student_client_id AND s.deactivated_at IS NULL AND s.client_id > 0
+WHERE r.valid = 0
+ORDER BY r.student_client_id;

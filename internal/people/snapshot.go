@@ -81,6 +81,17 @@ type Student struct {
 	PhoneRaw    string
 	StatusID    int32 // 0 = HolliHop sent none
 	OfficeIDs   []int32
+	// Parents are HolliHop's contact persons of the student (its Agents):
+	// their numbers as typed and who they are (spec 12.5).
+	Parents []Parent
+}
+
+// Parent is a student's contact person in HolliHop: only the numbers and
+// "who is" (mother, father…, free text), never names or emails.
+type Parent struct {
+	WhoIs  string
+	Mobile string
+	Phone  string
 }
 
 type Enrollment struct {

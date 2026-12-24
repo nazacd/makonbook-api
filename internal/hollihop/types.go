@@ -1,9 +1,12 @@
 package hollihop
 
 // Only the fields MakonBook uses are decoded; everything else HolliHop sends
-// (emails, birthdays, parents, notes…) is ignored on purpose (spec 16, data
-// minimisation). The cards' dates and where a student heard of the school
-// are for the school's statistics (spec 38), never shown per person.
+// (emails, birthdays, notes, the parents' names and emails…) is ignored on
+// purpose (spec 16, data minimisation). Of a student's contact persons
+// (parents), only their numbers and "who is" are read, for the homework
+// alerts (spec 12.5; the owner's agreement, 24 December). The cards' dates
+// and where a student heard of the school are for the school's statistics
+// (spec 38), never shown per person.
 //
 // Dates come as "2006-01-02" and times as "15:04"; absent dates mean
 // "open-ended" and are decoded as "". Ids are int32 to match the database;
@@ -62,6 +65,18 @@ type Student struct {
 	Updated       string   `json:"Updated"`
 	AdSource      string   `json:"AdSource"` // how they heard of the school, as typed
 	LearningTypes []string `json:"LearningTypes"`
+	// Agents are the student's contact persons (parents), in HolliHop's
+	// order.
+	Agents []Agent `json:"Agents"`
+}
+
+// Agent is a contact person of a student in GetStudents (HolliHop also
+// sends their names, email, birthday, work and whether they pay: never
+// decoded). WhoIs is free text: "Мама", "Otasi"…
+type Agent struct {
+	WhoIs  string `json:"WhoIs"`
+	Mobile string `json:"Mobile"`
+	Phone  string `json:"Phone"`
 }
 
 type Office struct {

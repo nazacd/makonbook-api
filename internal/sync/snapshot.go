@@ -77,6 +77,10 @@ func buildSnapshot(f fetched, today time.Time) (s people.Snapshot, skipped []str
 			addOffice(o.ID, o.Name, "")
 			officeIDs = append(officeIDs, o.ID)
 		}
+		var parents []people.Parent
+		for _, a := range st.Agents {
+			parents = append(parents, people.Parent{WhoIs: a.WhoIs, Mobile: a.Mobile, Phone: a.Phone})
+		}
 		s.Students = append(s.Students, people.Student{
 			ClientID:    st.ClientID,
 			HHStudentID: st.ID,
@@ -85,6 +89,7 @@ func buildSnapshot(f fetched, today time.Time) (s people.Snapshot, skipped []str
 			PhoneRaw:    strings.TrimSpace(st.Mobile),
 			StatusID:    st.StatusID,
 			OfficeIDs:   officeIDs,
+			Parents:     parents,
 		})
 	}
 
