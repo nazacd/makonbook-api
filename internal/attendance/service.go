@@ -126,6 +126,13 @@ func (s *Service) WithXP(award func(context.Context, gamification.Event)) *Servi
 	return s
 }
 
+// WithClock makes the service read the time from now instead of the wall
+// clock, so a caller (a test) can pin the moment attendance is taken.
+func (s *Service) WithClock(now func() time.Time) *Service {
+	s.now = now
+	return s
+}
+
 func NewService(pool *pgxpool.Pool, lessonsSvc *lessons.Service) *Service {
 	return &Service{pool: pool, lessons: lessonsSvc, now: time.Now}
 }

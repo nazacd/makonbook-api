@@ -275,8 +275,11 @@ func TestTeacher(t *testing.T) {
 	ctx := t.Context()
 	publish(t, pool, "DAY1")
 	publish(t, pool, "DAY2")
-	now := time.Now()
-	y, m, d := now.In(tashkent).Date()
+	// Noon today in Tashkent, pinned for the whole test: read from the wall
+	// clock, a run that started just before midnight found the all-day demo
+	// lesson over by the time attendance opened.
+	y, m, d := time.Now().In(tashkent).Date()
+	now := time.Date(y, m, d, 12, 0, 0, 0, tashkent)
 	today := time.Date(y, m, d, 0, 0, 0, 0, time.UTC)
 	res, err := service(pool).Setup(ctx, password, now)
 	if err != nil || res.TeacherUsername != demo.TeacherUsername {
@@ -308,7 +311,7 @@ func TestTeacher(t *testing.T) {
 		t.Fatalf("today's lessons: %+v", todays)
 	}
 
-	att := attendance.NewService(pool, lessonsSvc)
+	att := attendance.NewService(pool, lessonsSvc).WithClock(func() time.Time { return now })
 	sess, err := att.Open(ctx, demo.TeacherID, -3, today)
 	if err != nil || len(sess.Marks) != 8 {
 		t.Fatalf("open attendance: %+v %v", sess, err)
