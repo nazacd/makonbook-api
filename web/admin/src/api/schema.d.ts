@@ -1973,8 +1973,8 @@ export interface paths {
          *     many exercises its review, fresh set and new level check have, whether it is open, the
          *     student's progress and attempts in it. Its practice starts as attempts of kinds
          *     `stop_review`, `stop_fresh` and `stop_level_check` with `place` its id. Passing its level
-         *     check passes the lesson's when it is of full size (not short) and every exercise was new to
-         *     the student; a retake swaps its exercises as the lesson's level check retakes do.
+         *     check passes the lesson's when it has at least two thirds of the lesson's exercises
+         *     (`counts_for_lesson`) and every exercise was new to the student; a retake swaps its exercises as the lesson's level check retakes do.
          */
         get: operations["myFoundationExtraStop"];
         put?: never;
@@ -2591,8 +2591,8 @@ export interface paths {
          *     many exercises its review, fresh set and new level check have, whether it is open, the
          *     student's progress and attempts in it. Its practice starts as attempts of kinds
          *     `stop_review`, `stop_fresh` and `stop_level_check` with `place` its id. Passing its level
-         *     check passes the lesson's when it is of full size (not short) and every exercise was new to
-         *     the student; a retake swaps its exercises as the lesson's level check retakes do.
+         *     check passes the lesson's when it has at least two thirds of the lesson's exercises
+         *     (`counts_for_lesson`) and every exercise was new to the student; a retake swaps its exercises as the lesson's level check retakes do.
          */
         get: operations["myCourseExtraStop"];
         put?: never;
@@ -10318,6 +10318,12 @@ export interface components {
             short: ("review" | "fresh" | "level_check")[];
             /** @description What short means */
             notes: string[];
+            /** @description Its level check counts for the lesson's level check (passed with the lesson's pass mark, every exercise new to the student): it has at least `level_check_needed` exercises. Otherwise it is practice only */
+            counts_for_lesson: boolean;
+            /** @description Its level check's exercises */
+            level_check_size: number;
+            /** @description Two thirds of the lesson's level check exercises, rounded up (10 → 7) */
+            level_check_needed: number;
             /** @description The teacher's view. By review exercise */
             missed?: {
                 [key: string]: {
@@ -10355,6 +10361,12 @@ export interface components {
             fresh: number;
             level_check: number;
             pass_percent: number;
+            /** @description Its level check counts for the lesson's level check (passed with the lesson's pass mark, every exercise new to the student): it has at least `level_check_needed` exercises. Otherwise it is practice only */
+            counts_for_lesson: boolean;
+            /** @description Its level check's exercises */
+            level_check_size: number;
+            /** @description Two thirds of the lesson's level check exercises, rounded up (10 → 7) */
+            level_check_needed: number;
             progress: components["schemas"]["FoundationExtraStopProgress"] | null;
             attempts: components["schemas"]["FoundationAttemptBrief"][];
         };
@@ -12504,10 +12516,10 @@ export interface components {
                  * @description Stable machine-readable code.
                  * @enum {string}
                  */
-                code: "not_found" | "internal" | "unavailable" | "bad_request" | "unauthorized" | "forbidden" | "rate_limited" | "invalid_credentials" | "account_locked" | "password_change_required" | "wrong_password" | "weak_password" | "invalid_username" | "username_taken" | "attendance_disabled" | "too_early" | "lesson_over" | "session_closed" | "invalid_code" | "code_expired" | "not_in_roster" | "device_already_used" | "marked_absent" | "edit_window_closed" | "not_admin" | "set_by_admin" | "role_protected" | "own_access" | "fired" | "version_conflict" | "invalid_question" | "invalid_attempt" | "attempt_id_taken" | "invalid_reviews" | "invalid_parent_code" | "invalid_report" | "test_not_found" | "invalid_parked" | "report_id_taken" | "invalid_goals" | "sms_unavailable" | "invalid_phone" | "too_many_tries" | "invalid_ticket" | "invalid_profile" | "no_account" | "google_taken" | "invalid_email" | "email_taken" | "email_unavailable" | "telegram_unavailable" | "telegram_no_phone" | "phone_already_set" | "phone_required" | "photo_too_large" | "invalid_photo" | "google_unavailable" | "apple_unavailable" | "school_account" | "enrolled_only" | "invalid_onboarding" | "not_needed" | "lesson_locked" | "no_questions" | "finished" | "invalid_answers" | "invalid_assessment" | "invalid_assignment" | "assignment_closed" | "not_open" | "not_an_assessment" | "has_work" | "invalid_page" | "invalid_games" | "invalid_deck" | "too_many_decks" | "deck_too_small" | "own_deck" | "invalid_practice" | "practice_open" | "already_checked" | "not_mergeable" | "competition_locked" | "invalid_competition" | "time_up" | "already_attempted" | "not_live" | "not_checkable" | "in_match" | "invalid_arena" | "not_your_match" | "match_over" | "question_closed" | "already_answered" | "invalid_choice" | "match_not_over" | "blocked" | "not_friends" | "not_accepting" | "no_room" | "slow_down" | "yourself" | "no_cup" | "cup_full" | "cup_started" | "wrong_password" | "not_cup_creator" | "too_few_players" | "too_many_cups" | "muted" | "name_not_allowed" | "tutor_off" | "tutor_limit" | "tutor_busy" | "tutor_unavailable" | "not_remixable" | "remix_failed" | "remix_limit" | "invalid_tutor" | "invalid_push_token" | "invalid_push" | "no_course" | "marker_unavailable" | "not_markable" | "no_items" | "no_extra_practice" | "attempt_finished" | "not_own_pace" | "not_a_test" | "item_final" | "self_item" | "not_self_item" | "invalid_answer" | "students_only" | "not_foundation_group";
+                code: "not_found" | "internal" | "unavailable" | "bad_request" | "unauthorized" | "forbidden" | "rate_limited" | "invalid_credentials" | "account_locked" | "password_change_required" | "wrong_password" | "weak_password" | "invalid_username" | "username_taken" | "attendance_disabled" | "too_early" | "lesson_over" | "session_closed" | "invalid_code" | "code_expired" | "not_in_roster" | "device_already_used" | "marked_absent" | "edit_window_closed" | "not_admin" | "set_by_admin" | "role_protected" | "own_access" | "fired" | "version_conflict" | "invalid_question" | "invalid_attempt" | "attempt_id_taken" | "invalid_reviews" | "invalid_parent_code" | "invalid_report" | "test_not_found" | "invalid_parked" | "report_id_taken" | "invalid_goals" | "sms_unavailable" | "invalid_phone" | "too_many_tries" | "invalid_ticket" | "invalid_profile" | "no_account" | "google_taken" | "invalid_email" | "email_taken" | "email_unavailable" | "telegram_unavailable" | "telegram_no_phone" | "phone_already_set" | "phone_required" | "photo_too_large" | "invalid_photo" | "google_unavailable" | "apple_unavailable" | "school_account" | "enrolled_only" | "invalid_onboarding" | "not_needed" | "lesson_locked" | "no_questions" | "finished" | "invalid_answers" | "invalid_assessment" | "invalid_assignment" | "assignment_closed" | "not_open" | "not_an_assessment" | "has_work" | "invalid_page" | "invalid_games" | "invalid_deck" | "too_many_decks" | "deck_too_small" | "own_deck" | "invalid_practice" | "practice_open" | "already_checked" | "not_mergeable" | "competition_locked" | "invalid_competition" | "time_up" | "already_attempted" | "not_live" | "not_checkable" | "in_match" | "invalid_arena" | "not_your_match" | "match_over" | "question_closed" | "already_answered" | "invalid_choice" | "match_not_over" | "blocked" | "not_friends" | "not_accepting" | "no_room" | "slow_down" | "yourself" | "no_cup" | "cup_full" | "cup_started" | "wrong_password" | "not_cup_creator" | "too_few_players" | "too_many_cups" | "muted" | "name_not_allowed" | "tutor_off" | "tutor_limit" | "tutor_busy" | "tutor_unavailable" | "not_remixable" | "remix_failed" | "remix_limit" | "invalid_tutor" | "invalid_push_token" | "invalid_push" | "no_course" | "marker_unavailable" | "not_markable" | "no_items" | "no_extra_practice" | "attempt_finished" | "not_own_pace" | "not_a_test" | "item_final" | "self_item" | "not_self_item" | "invalid_answer" | "students_only" | "not_foundation_group" | "not_course_group" | "place_not_ready" | "place_not_learning" | "extra_stop_not_here" | "nothing_to_undo" | "flow_changed" | "position_retired";
                 /** @description Human-readable explanation; may change. */
                 message: string;
-                /** @description For a rejected form (`invalid_question`): what is wrong, per field (e.g. `stem`, `choices.B`). */
+                /** @description For a rejected form (`invalid_question`): what is wrong, per field (e.g. `stem`, `choices.B`). For `lesson_locked` and `enrolled_only` (the courses, spec 42.3): `lock`, why it is locked: `enrolled_only`, `not_started` (the group's teacher has not started it nor done the place before) or `previous_lesson`. */
                 fields?: {
                     [key: string]: string;
                 };

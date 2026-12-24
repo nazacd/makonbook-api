@@ -2972,8 +2972,8 @@ paths:
         many exercises its review, fresh set and new level check have, whether it is open, the
         student's progress and attempts in it. Its practice starts as attempts of kinds
         `stop_review`, `stop_fresh` and `stop_level_check` with `place` its id. Passing its level
-        check passes the lesson's when it is of full size (not short) and every exercise was new to
-        the student; a retake swaps its exercises as the lesson's level check retakes do.
+        check passes the lesson's when it has at least two thirds of the lesson's exercises
+        (`counts_for_lesson`) and every exercise was new to the student; a retake swaps its exercises as the lesson's level check retakes do.
       operationId: myFoundationExtraStop
       tags: [foundation]
       security: [{ bearer: [] }]
@@ -3864,8 +3864,8 @@ paths:
         many exercises its review, fresh set and new level check have, whether it is open, the
         student's progress and attempts in it. Its practice starts as attempts of kinds
         `stop_review`, `stop_fresh` and `stop_level_check` with `place` its id. Passing its level
-        check passes the lesson's when it is of full size (not short) and every exercise was new to
-        the student; a retake swaps its exercises as the lesson's level check retakes do.
+        check passes the lesson's when it has at least two thirds of the lesson's exercises
+        (`counts_for_lesson`) and every exercise was new to the student; a retake swaps its exercises as the lesson's level check retakes do.
       operationId: myCourseExtraStop
       tags: [courses]
       security: [{ bearer: [] }]
@@ -13264,7 +13264,7 @@ components:
         An extra stop (spec 42.5) and its exercises, chosen when it was added. The teacher's own view adds
         `missed`, `items` (with answers), `sets`, `figures` and `passages`.
       required: [id, lesson_id, lesson, lesson_title, number, group, teacher, created_at, removed_at, state, version, review,
-                 fresh, level_check, pass_percent, short, notes]
+                 fresh, level_check, pass_percent, short, notes, counts_for_lesson, level_check_size, level_check_needed]
       properties:
         id: { type: string, format: uuid }
         lesson_id: { type: string }
@@ -13283,6 +13283,9 @@ components:
         pass_percent: { type: integer }
         short: { type: array, items: { type: string, enum: [review, fresh, level_check] }, description: The parts that came out shorter than asked }
         notes: { type: array, items: { type: string }, description: What short means, in words }
+        counts_for_lesson: { type: boolean, description: "Its level check counts for the lesson's level check (passed with the lesson's pass mark, every exercise new to the student): it has at least `level_check_needed` exercises. Otherwise it is practice only" }
+        level_check_size: { type: integer, description: Its level check's exercises }
+        level_check_needed: { type: integer, description: "Two thirds of the lesson's level check exercises, rounded up (10 → 7)" }
         missed:
           type: object
           description: The teacher's view. By review exercise
@@ -13297,7 +13300,7 @@ components:
     FoundationStudentExtraStop:
       type: object
       required: [id, lesson_id, lesson, lesson_title, number, group, state, lock, group_state, review, fresh, level_check,
-                 pass_percent, progress, attempts]
+                 pass_percent, counts_for_lesson, level_check_size, level_check_needed, progress, attempts]
       properties:
         id: { type: string, format: uuid }
         lesson_id: { type: string }
@@ -13312,6 +13315,9 @@ components:
         fresh: { type: integer }
         level_check: { type: integer }
         pass_percent: { type: integer }
+        counts_for_lesson: { type: boolean, description: "Its level check counts for the lesson's level check (passed with the lesson's pass mark, every exercise new to the student): it has at least `level_check_needed` exercises. Otherwise it is practice only" }
+        level_check_size: { type: integer, description: Its level check's exercises }
+        level_check_needed: { type: integer, description: "Two thirds of the lesson's level check exercises, rounded up (10 → 7)" }
         progress: { oneOf: [{ $ref: "#/components/schemas/FoundationExtraStopProgress" }, { type: "null" }] }
         attempts: { type: array, items: { $ref: "#/components/schemas/FoundationAttemptBrief" } }
     CourseSummary:
@@ -15647,13 +15653,20 @@ components:
                 - invalid_answer
                 - students_only
                 - not_foundation_group
+                - not_course_group
+                - place_not_ready
+                - place_not_learning
+                - extra_stop_not_here
+                - nothing_to_undo
+                - flow_changed
+                - position_retired
             message:
               type: string
               description: Human-readable explanation; may change.
             fields:
               type: object
               additionalProperties: { type: string }
-              description: "For a rejected form (`invalid_question`): what is wrong, per field (e.g. `stem`, `choices.B`)."
+              description: "For a rejected form (`invalid_question`): what is wrong, per field (e.g. `stem`, `choices.B`). For `lesson_locked` and `enrolled_only` (the courses, spec 42.3): `lock`, why it is locked: `enrolled_only`, `not_started` (the group's teacher has not started it nor done the place before) or `previous_lesson`."
             request_id:
               type: string
 

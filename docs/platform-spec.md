@@ -3246,9 +3246,13 @@ steps). Built in `internal/foundation` (the package keeps its first course's nam
   open to them. A **retake** of its level check swaps each exercise as the lesson's retakes do (one the student
   hasn't had, of the same set and difficulty, from the free pool, never another extra stop's; none left: it
   stays). Their answers are kept under the stop's lesson. A **passed** new level check **passes the lesson's**
-  level check (so the lesson is done once its core homework is) only when it is **of full size** (not `short`,
-  as many exercises as the lesson's) and **every exercise was new** to the student (in no earlier attempt of
-  theirs); otherwise it is practice, and the extra stop itself is still done. XP as a
+  level check (so the lesson is done once its core homework is), with the lesson's pass mark, only when it has
+  **at least two thirds** of the lesson's level check exercises (rounded up: 10 → 7; a full one has them all) and
+  **every exercise was new** to the student (in no earlier attempt of theirs); otherwise it is practice, and the
+  extra stop itself is still done (owner, 24 December). The student's and the teacher's extra stop say it:
+  `counts_for_lesson`, `level_check_size`, `level_check_needed`; a short one that doesn't count says so in
+  `notes`. A locked lesson's `403 lesson_locked` (or `enrolled_only`) carries `fields.lock`: `not_started`,
+  `previous_lesson` or `enrolled_only`. XP as a
   lesson's practice (spec 41.9; keys `foundation:<kind>:<stop id>`; another course's XP keys start with its id,
   `math-pre-sat-v2:<kind>:<place>`, and its graduation is `graduation:<course id>`). An extra stop is done for a student when its
   level check is passed (without one: when what it has is finished).

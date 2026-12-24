@@ -27,7 +27,8 @@ import (
 //  3. level check: for each of the lesson's level check exercises, one such
 //     exercise of the same set and difficulty, with the lesson's pass mark. A
 //     retake swaps them like the lesson's; it passes the lesson's level check
-//     only when it is not short and every item is new to the student.
+//     only when it has at least two thirds of the lesson's exercises and every
+//     item is new to the student.
 //
 // The level check is chosen first, then the fresh set from what is left.
 // When a pool runs short the stop takes fewer, and says so (short).
@@ -37,6 +38,29 @@ const (
 	reviewMax = 8
 	freshMax  = 12
 )
+
+// countsNeeded is how many exercises an extra stop's level check needs to
+// count for the lesson's level check: two thirds of the lesson's, rounded up
+// (10 → 7, 1 → 1). A smaller one is practice only.
+func countsNeeded(lesson int) int { return (2*lesson + 2) / 3 }
+
+// LevelCheckCount says whether an extra stop's level check counts for the
+// lesson's (passed, with the lesson's pass mark, its exercises all new to
+// the student): its size and the size it needs.
+type LevelCheckCount struct {
+	CountsForLesson bool `json:"counts_for_lesson"`
+	Size            int  `json:"level_check_size"`
+	Needed          int  `json:"level_check_needed"` // two thirds of the lesson's, rounded up
+}
+
+func stopCount(lc *liveCourse, x foundationdb.FoundationExtraStop) LevelCheckCount {
+	n := len(x.LevelCheck)
+	need := n
+	if _, m, ok := lc.lesson(x.LessonID); ok {
+		need = countsNeeded(len(m.Practice.LevelCheck.Items))
+	}
+	return LevelCheckCount{CountsForLesson: n > 0 && n >= need, Size: n, Needed: need}
+}
 
 // Parts of an extra stop that can come out short.
 const (
@@ -73,6 +97,7 @@ type ExtraStopView struct {
 	PassPercent int         `json:"pass_percent"`
 	Short       []string    `json:"short"` // review, fresh, level_check: fewer than asked
 	Notes       []string    `json:"notes"` // what short means, in words
+	LevelCheckCount
 	// The teacher's view.
 	Missed   map[string]Missed          `json:"missed,omitempty"` // by review exercise
 	Items    map[string]ItemView        `json:"items,omitempty"`
@@ -88,7 +113,7 @@ type Missed struct {
 }
 
 // stopNotes says what came out short.
-func stopNotes(x foundationdb.FoundationExtraStop) []string {
+func stopNotes(lc *liveCourse, x foundationdb.FoundationExtraStop) []string {
 	out := []string{}
 	for _, s := range x.Short {
 		switch s {
@@ -100,6 +125,9 @@ func stopNotes(x foundationdb.FoundationExtraStop) []string {
 			out = append(out, fmt.Sprintf("Only %d unused exercises were left in the lesson's sets for the fresh set (of %d).", len(x.Fresh), freshMax))
 		case ShortLevelCheck:
 			out = append(out, fmt.Sprintf("Only %d unseen exercises of the level check's sets and difficulties were left for the new level check.", len(x.LevelCheck)))
+			if c := stopCount(lc, x); !c.CountsForLesson {
+				out = append(out, fmt.Sprintf("It needs %d to count for the lesson's level check, so it is practice only.", c.Needed))
+			}
 		}
 	}
 	return out
@@ -109,7 +137,7 @@ func stopView(lc *liveCourse, f *flow, g GroupHead, x foundationdb.FoundationExt
 	id := uuidString(x.ID)
 	v := ExtraStopView{ID: id, LessonID: x.LessonID, Group: g, Teacher: teacherRef(x.TeacherID, names), CreatedAt: x.CreatedAt.Time,
 		State: FlowNotYet, Version: x.Version, Review: nonNil(x.Review), Fresh: nonNil(x.Fresh), LevelCheck: nonNil(x.LevelCheck),
-		PassPercent: percent(float64(x.Pass)), Short: nonNil(x.Short), Notes: stopNotes(x)}
+		PassPercent: percent(float64(x.Pass)), Short: nonNil(x.Short), Notes: stopNotes(lc, x), LevelCheckCount: stopCount(lc, x)}
 	if l, _, ok := lc.lesson(x.LessonID); ok {
 		v.Lesson, v.LessonTitle = l.Number, l.Title
 	}
@@ -389,21 +417,22 @@ func (s *Service) ExtraStop(ctx context.Context, who Who, groupID int32, course,
 // StudentExtraStop is an extra stop as its student sees it: what it holds,
 // whether it is open, their progress and attempts in it.
 type StudentExtraStop struct {
-	ID          string             `json:"id"`
-	LessonID    string             `json:"lesson_id"`
-	Lesson      int                `json:"lesson"`
-	LessonTitle string             `json:"lesson_title"`
-	Number      *int               `json:"number"`
-	Group       GroupHead          `json:"group"`
-	State       string             `json:"state"` // open, locked, done
-	Lock        *string            `json:"lock"`
-	GroupState  string             `json:"group_state"` // not_yet, learning, done
-	Review      int                `json:"review"`      // exercises
-	Fresh       int                `json:"fresh"`
-	LevelCheck  int                `json:"level_check"`
-	PassPercent int                `json:"pass_percent"`
-	Progress    *ExtraStopProgress `json:"progress"`
-	Attempts    []AttemptBrief     `json:"attempts"`
+	ID          string    `json:"id"`
+	LessonID    string    `json:"lesson_id"`
+	Lesson      int       `json:"lesson"`
+	LessonTitle string    `json:"lesson_title"`
+	Number      *int      `json:"number"`
+	Group       GroupHead `json:"group"`
+	State       string    `json:"state"` // open, locked, done
+	Lock        *string   `json:"lock"`
+	GroupState  string    `json:"group_state"` // not_yet, learning, done
+	Review      int       `json:"review"`      // exercises
+	Fresh       int       `json:"fresh"`
+	LevelCheck  int       `json:"level_check"`
+	PassPercent int       `json:"pass_percent"`
+	LevelCheckCount
+	Progress *ExtraStopProgress `json:"progress"`
+	Attempts []AttemptBrief     `json:"attempts"`
 }
 
 // StudentStop is an extra stop of one of the student's groups (404 for any
@@ -426,7 +455,7 @@ func (s *Service) StudentStop(ctx context.Context, who Who, course, stopID strin
 		return nil, err
 	}
 	out := &StudentExtraStop{ID: stopID, LessonID: x.LessonID, Group: GroupHead{ID: g.ID, Name: g.Name}, GroupState: st.gate.state[stopID],
-		Review: len(x.Review), Fresh: len(x.Fresh), LevelCheck: len(x.LevelCheck), PassPercent: percent(float64(x.Pass)),
+		Review: len(x.Review), Fresh: len(x.Fresh), LevelCheck: len(x.LevelCheck), PassPercent: percent(float64(x.Pass)), LevelCheckCount: stopCount(lc, x),
 		Progress: st.stopProgress[stopID], Attempts: []AttemptBrief{}}
 	if l, _, ok := lc.lesson(x.LessonID); ok {
 		out.Lesson, out.LessonTitle = l.Number, l.Title

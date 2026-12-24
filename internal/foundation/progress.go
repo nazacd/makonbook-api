@@ -429,12 +429,13 @@ func computeStanding(lc *liveCourse, attempts []attempt, gt *gate, registered bo
 			if a.Kind == KindStopLevelCheck {
 				levelCheck(&sp.LevelCheck, a)
 				// A new level check of the lesson passes the lesson's when it is
-				// passed, of full size (not short, as many items as the
-				// lesson's) and every item was new to the student.
+				// passed (the lesson's pass mark), has at least two thirds of
+				// the lesson's exercises (countsNeeded) and every item was new
+				// to the student.
 				x := st.extraStops[a.Place]
 				_, m, ok := lc.lesson(x.LessonID)
 				if lp := st.lessons[x.LessonID]; lp != nil && ok && a.finished() && a.Passed.Valid && a.Passed.Bool && fresh &&
-					!slices.Contains(x.Short, ShortLevelCheck) && len(a.ItemIds) >= len(m.Practice.LevelCheck.Items) {
+					len(a.ItemIds) >= countsNeeded(len(m.Practice.LevelCheck.Items)) {
 					lp.LevelCheck.Passed = true
 				}
 			}

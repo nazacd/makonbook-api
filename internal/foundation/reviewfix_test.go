@@ -20,12 +20,12 @@ import (
 // schedule's end, reads that don't write, lessons inserted by a new version,
 // the migration's defaults.
 
-// poolItem adds an exercise of lesson 1's set to its free pool: n + n.
-func poolItem(p *Package, n int, difficulty string) string {
+// poolItem adds an easy exercise of lesson 1's set to its free pool: n + n.
+func poolItem(p *Package, n int) string {
 	id := fmt.Sprintf("B1-01-%04d", n)
 	fast := fmt.Sprint(2 * n)
 	p.Items[id] = Item{
-		ItemStudent: ItemStudent{ID: id, Set: "B1-01-S01", Number: n, Page: 1, Difficulty: difficulty, Check: "auto",
+		ItemStudent: ItemStudent{ID: id, Set: "B1-01-S01", Number: n, Page: 1, Difficulty: "easy", Check: "auto",
 			Problem: fmt.Sprintf(`\(%d + %d\)`, n, n), Lesson: "l-1", Step: 1, Form: "value", Input: &Input{Parts: []InputPart{{Kind: "number"}}}},
 		Answer: fmt.Sprintf(`\(%d\)`, 2*n), Sym: json.RawMessage(fmt.Sprintf(`{"task":"value","answer":"%d"}`, 2*n)), Fast: []*string{&fast},
 	}
@@ -36,7 +36,7 @@ func poolItem(p *Package, n int, difficulty string) string {
 func bigPool() *Package {
 	p := fixture()
 	for n := 110; n < 130; n++ {
-		poolItem(p, n, "easy")
+		poolItem(p, n)
 	}
 	p.Hash = strings.Repeat("5", 64)
 	return p
@@ -184,7 +184,7 @@ func TestStopLevelCheckRepeatOrShort(t *testing.T) {
 	})
 	t.Run("short", func(t *testing.T) {
 		p := fixture()
-		p.Lessons[0].Practice.LevelCheck.Items = append(p.Lessons[0].Practice.LevelCheck.Items, poolItem(p, 120, "easy"))
+		p.Lessons[0].Practice.LevelCheck.Items = append(p.Lessons[0].Practice.LevelCheck.Items, poolItem(p, 120))
 		p.Lessons[0].Practice.LevelCheck.Pass = 0.5
 		it := p.Items["B1-01-0102"]
 		it.Difficulty = "medium"
@@ -205,7 +205,64 @@ func TestStopLevelCheckRepeatOrShort(t *testing.T) {
 		if l := lesson1(e, one); l["extra_stops"].([]any)[0].(map[string]any)["state"] != StateDone {
 			t.Errorf("the extra stop itself is done: %v", l["extra_stops"])
 		}
+		if x["counts_for_lesson"] != false || x["level_check_size"] != 1.0 || x["level_check_needed"] != 2.0 {
+			t.Errorf("the teacher sees it is practice only: %v", x)
+		}
+		r := e.do(http.MethodGet, "/v1/me/foundation/extra-stops/"+x["id"].(string), one, "")
+		if r.body["counts_for_lesson"] != false || r.body["level_check_needed"] != 2.0 {
+			t.Errorf("the student sees it is practice only: %s", r.raw)
+		}
 	})
+	// Two thirds of the lesson's (2 of 3, rounded up) counts, with the
+	// lesson's pass mark.
+	t.Run("two thirds", func(t *testing.T) {
+		p := fixture()
+		p.Lessons[0].Practice.LevelCheck.Items = append(p.Lessons[0].Practice.LevelCheck.Items, poolItem(p, 120), poolItem(p, 121))
+		poolItem(p, 122)
+		it := p.Items["B1-01-0102"]
+		it.Difficulty = "medium"
+		p.Items["B1-01-0102"] = it
+		e := flowEnvWith(t, p)
+		one := e.login("+998902000001", "0001", true)
+		teacher := e.login("+998901000010", "0010", true)
+		x := e.startStop(teacher)
+		if len(strs(x["level_check"])) != 2 || !slices.Contains(strs(x["short"]), ShortLevelCheck) ||
+			x["counts_for_lesson"] != true || x["level_check_needed"] != 2.0 || x["level_check_size"] != 2.0 {
+			t.Fatalf("a level check of two thirds: %v", x)
+		}
+		lc := e.attemptOf(one, KindStopLevelCheck, x["id"].(string))
+		wrongOne := ids2(lc)[0]
+		if r := e.submitAll(one, lc, func(id string) string {
+			if id == wrongOne {
+				return "1"
+			}
+			return right(id)
+		}); r.body["result"].(map[string]any)["passed"] != false {
+			t.Fatalf("half right is below the pass mark: %s", r.raw)
+		}
+		if lessonPassed(e, one) {
+			t.Error("a failed level check passed the lesson's")
+		}
+		// The retake swaps what it can; nothing is left, so it repeats: practice.
+		e.submitAll(one, e.attemptOf(one, KindStopLevelCheck, x["id"].(string)), right)
+		if lessonPassed(e, one) {
+			t.Error("a retake of items already seen passed the lesson's")
+		}
+		// Another student, all right the first time: it counts.
+		two := e.login("+998902000002", "0002", true)
+		e.submitAll(two, e.attemptOf(two, KindStopLevelCheck, x["id"].(string)), right)
+		if !lessonPassed(e, two) {
+			t.Error("a passed level check of two thirds of the lesson's counts")
+		}
+	})
+}
+
+func TestCountsNeeded(t *testing.T) {
+	for n, want := range map[int]int{1: 1, 2: 2, 3: 2, 4: 3, 9: 6, 10: 7, 12: 8} {
+		if got := countsNeeded(n); got != want {
+			t.Errorf("countsNeeded(%d) = %d, want %d", n, got, want)
+		}
+	}
 }
 
 // 3. Extra practice and level check retakes never draw an exercise of the

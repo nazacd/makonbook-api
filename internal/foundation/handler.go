@@ -188,7 +188,8 @@ func (h *Handler) fail(w http.ResponseWriter, r *http.Request, what string, err 
 		if locked.Lock == LockEnrolledOnly {
 			code = CodeEnrolledOnly
 		}
-		httpx.WriteError(w, r, http.StatusForbidden, code, err.Error())
+		// fields.lock says why: enrolled_only, not_started or previous_lesson.
+		httpx.WriteFieldErrors(w, r, http.StatusForbidden, code, err.Error(), map[string]string{"lock": locked.Lock})
 	case errors.As(err, &answer):
 		httpx.WriteFieldErrors(w, r, http.StatusUnprocessableEntity, CodeInvalidAnswer, err.Error(), answer.Fields)
 	case errors.Is(err, ErrTooManyMarks), errors.Is(err, ErrTooManyPreviews):
