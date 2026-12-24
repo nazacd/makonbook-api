@@ -92,3 +92,111 @@ func lowest(num, den string) bool {
 	}
 	return new(big.Int).GCD(nil, nil, n, d).Cmp(big.NewInt(1)) == 0
 }
+
+// Multiple choice and grid-in (spec 42.2) are marked here, never by the
+// marker: a multiple choice answer is one of the choices' letters (any case,
+// spaces around it ignored), right when it is the key; a grid-in answer is a
+// number (an integer, a decimal with a point or a comma, digits on either side
+// of it or both, or a fraction of integers, with a leading minus), right when
+// it equals one of the accepted answers exactly. Anything else can't be read
+// and uses no try.
+
+var gridPattern = regexp.MustCompile(`^-?(\d+(\.\d*)?|\.\d+|\d+/\d+)$`)
+
+// gridNumber reads a grid-in answer as an exact number.
+func gridNumber(text string) (*big.Rat, bool) {
+	s := strings.NewReplacer("−", "-", "–", "-", " ", "").Replace(strings.TrimSpace(text))
+	s = strings.ReplaceAll(s, ",", ".")
+	if !gridPattern.MatchString(s) {
+		return nil, false
+	}
+	if num, den, ok := strings.Cut(strings.TrimPrefix(s, "-"), "/"); ok {
+		d, ok2 := new(big.Int).SetString(den, 10)
+		n, ok1 := new(big.Int).SetString(num, 10)
+		if !ok1 || !ok2 || d.Sign() == 0 {
+			return nil, false
+		}
+		r := new(big.Rat).SetFrac(n, d)
+		if strings.HasPrefix(s, "-") {
+			r.Neg(r)
+		}
+		return r, true
+	}
+	s = strings.TrimSuffix(s, ".")
+	if strings.HasPrefix(s, ".") || strings.HasPrefix(s, "-.") {
+		s = strings.Replace(s, ".", "0.", 1)
+	}
+	return new(big.Rat).SetString(s)
+}
+
+// Messages of an answer marked in Go that can't be read.
+const (
+	chooseMessage = "Choose one of the letters."
+	gridMessage   = "Type a number: an integer, a decimal or a fraction like 3/4."
+)
+
+// goMark marks a multiple choice or grid-in item, or says it isn't one.
+func goMark(it markItem, parts []string) (marker.Mark, bool) {
+	kind := it.goMarked()
+	if kind == "" || len(parts) != 1 {
+		return marker.Mark{}, false
+	}
+	text := strings.TrimSpace(parts[0])
+	var p marker.Part
+	switch kind {
+	case KindMCQ:
+		letter := strings.ToUpper(text)
+		known := false
+		for _, c := range it.Choices {
+			if strings.EqualFold(c.Letter, letter) {
+				known, letter = true, c.Letter
+			}
+		}
+		switch {
+		case !known:
+			p = marker.Part{Result: marker.Unreadable, Message: chooseMessage}
+		case letter == it.key:
+			p = marker.Part{Result: marker.Right, Read: letter}
+		default:
+			p = marker.Part{Result: marker.Wrong, Read: letter}
+		}
+	case KindGridIn:
+		v, ok := gridNumber(text)
+		if !ok {
+			p = marker.Part{Result: marker.Unreadable, Message: gridMessage}
+			break
+		}
+		p = marker.Part{Result: marker.Wrong, Read: ratLatex(v)}
+		for _, a := range it.accepted {
+			if w, ok := gridNumber(a); ok && w.Cmp(v) == 0 {
+				p.Result = marker.Right
+			}
+		}
+	}
+	return marker.Mark{Result: p.Result, Parts: []marker.Part{p}, Fast: true}, true
+}
+
+// goRead is the live preview of a grid-in answer: the number as read.
+func goRead(text string) marker.Reading {
+	v, ok := gridNumber(text)
+	if !ok {
+		msg := gridMessage
+		return marker.Reading{Message: &msg}
+	}
+	read := ratLatex(v)
+	return marker.Reading{Read: &read}
+}
+
+// ratLatex writes an exact number as LaTeX (without \( \)): 3, -7/2 as
+// -\frac{7}{2}.
+func ratLatex(v *big.Rat) string {
+	read := v.RatString()
+	if num, den, frac := strings.Cut(read, "/"); frac {
+		sign := ""
+		if strings.HasPrefix(num, "-") {
+			sign, num = "-", num[1:]
+		}
+		read = sign + `\frac{` + num + "}{" + den + "}"
+	}
+	return read
+}

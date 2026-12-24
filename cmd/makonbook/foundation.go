@@ -15,13 +15,15 @@ import (
 
 const foundationUsage = `
   foundation import <package.json> [--dry-run] [--min-status final|review|draft] [--allow-dirty]
-                            load the Foundation course (spec 41) from the course package that the
-                            private curriculum repository's tools/export_course.py writes (never
-                            committed). Everything is checked first and nothing is stored unless
-                            all of it passes; a changed package becomes a new version, live at once.
-                            --dry-run only checks. Lessons below --min-status (default final) and a
-                            package made from uncommitted changes (--allow-dirty) are refused
-  foundation status         the imported versions, the live one first
+                            load a course (spec 41, 42: Foundation, Pre-SAT or Advanced, Math or
+                            English, by the package's course.subject and course.level) from the
+                            course package that the private curriculum repository's
+                            tools/export_course.py writes (never committed). Everything is checked
+                            first and nothing is stored unless all of it passes; a changed package
+                            becomes a new version of its course, live at once. --dry-run only
+                            checks. Lessons below --min-status (default final) and a package made
+                            from uncommitted changes (--allow-dirty) are refused
+  foundation status         every course's imported versions, the live one first
 `
 
 func validFoundationArgs(args []string) bool {
@@ -83,8 +85,9 @@ func runFoundation(ctx context.Context, cfg config.Config, args []string, stdout
 			if problems := pkg.Validate(opts.ImportOptions); len(problems) > 0 {
 				return &foundation.InvalidError{Problems: problems}
 			}
-			fmt.Fprintf(stdout, "The package is fine: %d lessons, %d items, %d figures, commit %s. Nothing stored (--dry-run).\n",
-				len(pkg.Lessons), len(pkg.Items), len(pkg.Figures), short(pkg.Built.Commit))
+			def, _ := pkg.Def()
+			fmt.Fprintf(stdout, "The package is fine: course %s, %d lessons, %d items, %d figures, commit %s. Nothing stored (--dry-run).\n",
+				def.ID, len(pkg.Lessons), len(pkg.Items), len(pkg.Figures), short(pkg.Built.Commit))
 			return nil
 		}
 	}
@@ -100,10 +103,10 @@ func runFoundation(ctx context.Context, cfg config.Config, args []string, stdout
 			return err
 		}
 		if done.Changed {
-			fmt.Fprintf(stdout, "Foundation: version %d, live now (%d lessons, %d items, %d figures, commit %s)\n\n",
-				done.Version, done.Lessons, done.Items, done.Figures, short(pkg.Built.Commit))
+			fmt.Fprintf(stdout, "%s: version %d, live now (%d lessons, %d items, %d figures, commit %s)\n\n",
+				done.Course, done.Version, done.Lessons, done.Items, done.Figures, short(pkg.Built.Commit))
 		} else {
-			fmt.Fprintf(stdout, "Foundation: unchanged (version %d is this package)\n\n", done.Version)
+			fmt.Fprintf(stdout, "%s: unchanged (version %d is this package)\n\n", done.Course, done.Version)
 		}
 	}
 	versions, err := svc.Versions(ctx)
@@ -111,20 +114,20 @@ func runFoundation(ctx context.Context, cfg config.Config, args []string, stdout
 		return err
 	}
 	if len(versions) == 0 {
-		fmt.Fprintln(stdout, "No Foundation course imported yet.")
+		fmt.Fprintln(stdout, "No course imported yet.")
 		return nil
 	}
 	for i, v := range versions {
 		live := ""
-		if i == 0 {
+		if i == 0 || versions[i-1].CourseID != v.CourseID {
 			live = "  live"
 		}
 		dirty := ""
 		if v.Dirty {
 			dirty = " (uncommitted changes)"
 		}
-		fmt.Fprintf(stdout, "version %d  commit %s%s  imported %s  %d lessons, %d items, %d figures%s\n",
-			v.Version, short(v.GitCommit), dirty, v.ImportedAt.Time.Format("2006-01-02 15:04"), v.Lessons, v.Items, v.Figures, live)
+		fmt.Fprintf(stdout, "%s  version %d  commit %s%s  imported %s  %d lessons, %d items, %d figures%s\n",
+			v.CourseID, v.Version, short(v.GitCommit), dirty, v.ImportedAt.Time.Format("2006-01-02 15:04"), v.Lessons, v.Items, v.Figures, live)
 	}
 	return nil
 }

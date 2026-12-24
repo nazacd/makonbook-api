@@ -4,32 +4,36 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/nazacd/makonbook-api/internal/foundation/foundationdb"
 	"github.com/nazacd/makonbook-api/internal/people"
 )
 
-// What teachers see of their groups (spec 41.10–41.11): the group's place,
+// What teachers see of their groups (spec 41.11, 42.3): the group's flow,
 // its progress table, a student's work (read only: nobody changes a
-// student's work, D62), Today's lesson and due dates.
+// student's work, D62), Today's lessons and due dates.
 
 // Errors of the teachers' side.
 var (
 	ErrTeachersOnly       = errors.New("only teachers see this")
 	ErrNotYourGroup       = errors.New("you don't teach this group")
-	ErrNotFoundationGroup = errors.New("this group does not study the Foundation course")
+	ErrNotFoundationGroup = errors.New("this group does not study this course")
+	// ErrPositionRetired: the one-tap position (41.10) gave way to the
+	// lesson flow (42.3).
+	ErrPositionRetired = errors.New("the group's lesson is set by the lesson flow now: start learning a lesson, confirm it done")
 )
 
-// teacherGroup checks that who teaches a Foundation group and returns it.
-func (s *Service) teacherGroup(ctx context.Context, q *foundationdb.Queries, who Who, groupID int32) (foundationdb.GroupInfoRow, error) {
+// teacherGroup checks that who teaches a group of the course and returns it.
+func (s *Service) teacherGroup(ctx context.Context, q *foundationdb.Queries, who Who, groupID int32, course string) (foundationdb.GroupInfoRow, error) {
 	if who.Kind != people.KindTeacher {
 		return foundationdb.GroupInfoRow{}, ErrTeachersOnly
+	}
+	if _, ok := CourseByID(course); !ok {
+		return foundationdb.GroupInfoRow{}, ErrNotFound
 	}
 	g, err := q.GroupInfo(ctx, groupID)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -45,7 +49,7 @@ func (s *Service) teacherGroup(ctx context.Context, q *foundationdb.Queries, who
 	if !ok {
 		return g, ErrNotYourGroup
 	}
-	if !isFoundationGroup(g.Discipline, g.Level) {
+	if !courseGroup(g.Discipline, g.Level, course) {
 		return g, ErrNotFoundationGroup
 	}
 	return g, nil
@@ -57,16 +61,53 @@ type GroupHead struct {
 	Name string `json:"name"`
 }
 
-// GroupView is a Foundation group's page for its teachers.
+// Position is where a group is (what Today shows, "Today: lesson 7"): the
+// lesson of the place learning, else of the next place to start (the last
+// lesson once everything is done).
+type Position struct {
+	Lesson      int     `json:"lesson"` // 0 for a course without lessons
+	LessonID    string  `json:"lesson_id"`
+	Title       string  `json:"title"`
+	Place       *string `json:"place"`       // the place learning; null when none is
+	PlaceTitle  *string `json:"place_title"` // its title ("Extra stop 1 after lesson 6")
+	LessonToday bool    `json:"lesson_today"`
+}
+
+// position lays a group's flow out as its position.
+func (s *Service) position(ctx context.Context, q *foundationdb.Queries, lc *liveCourse, groupID int32, f *flow) (Position, error) {
+	var p Position
+	cals, err := calendars(ctx, q, []int32{groupID})
+	if err != nil {
+		return p, err
+	}
+	p.LessonToday = cals[groupID].lesson(s.today())
+	i := f.current()
+	if i >= 0 {
+		p.Place, p.PlaceTitle = &f.places[i].ID, &f.places[i].Title
+	} else {
+		i = min(f.frontier(), len(f.places)-1)
+	}
+	if i < 0 {
+		return p, nil
+	}
+	l, _, _ := lc.lesson(f.places[i].LessonID)
+	p.Lesson, p.LessonID, p.Title = l.Number, l.ID, l.Title
+	return p, nil
+}
+
+// GroupView is a group's page in a course for its teachers.
 type GroupView struct {
-	Group    GroupHead      `json:"group"`
-	Version  int32          `json:"version"`
-	Position Position       `json:"position"`
-	Lessons  []GroupLesson  `json:"lessons"`
-	Units    []GroupUnit    `json:"units"`
-	Tests    []GroupTest    `json:"tests"`
-	Students []GroupStudent `json:"students"`
-	DueDates []DueDateView  `json:"due_dates"`
+	Group      GroupHead       `json:"group"`
+	Course     string          `json:"course"`
+	Version    int32           `json:"version"`
+	Position   Position        `json:"position"`
+	Flow       *FlowView       `json:"flow"`
+	ExtraStops []ExtraStopView `json:"extra_stops"` // in the flow's order (removed ones left out)
+	Lessons    []GroupLesson   `json:"lessons"`
+	Units      []GroupUnit     `json:"units"`
+	Tests      []GroupTest     `json:"tests"`
+	Students   []GroupStudent  `json:"students"`
+	DueDates   []DueDateView   `json:"due_dates"`
 }
 
 // GroupLesson is a column of the table.
@@ -77,6 +118,7 @@ type GroupLesson struct {
 	Unit                  string `json:"unit"`
 	LevelCheckPassPercent int    `json:"level_check_pass_percent"`
 	HomeworkCore          int    `json:"homework_core"`
+	GroupState            string `json:"group_state"` // the flow's: not_yet, learning, done
 }
 
 // GroupUnit is a unit and its checkpoint.
@@ -97,15 +139,16 @@ type GroupTest struct {
 }
 
 // GroupStudent is a row of the table: a student's standing in every lesson
-// (in course order), checkpoint and month test.
+// (in course order), extra stop, checkpoint and month test.
 type GroupStudent struct {
-	ClientID    int32                `json:"client_id"`
-	FirstName   string               `json:"first_name"`
-	LastName    string               `json:"last_name"`
-	DoneLessons int                  `json:"done_lessons"`
-	Lessons     []StudentLesson      `json:"lessons"`
-	Checkpoints map[string]CheckCell `json:"checkpoints"` // by unit id
-	Tests       map[string]CheckCell `json:"tests"`       // by test id
+	ClientID    int32                      `json:"client_id"`
+	FirstName   string                     `json:"first_name"`
+	LastName    string                     `json:"last_name"`
+	DoneLessons int                        `json:"done_lessons"`
+	Lessons     []StudentLesson            `json:"lessons"`
+	ExtraStops  map[string]StudentStopCell `json:"extra_stops"` // by extra stop id
+	Checkpoints map[string]CheckCell       `json:"checkpoints"` // by unit id
+	Tests       map[string]CheckCell       `json:"tests"`       // by test id
 }
 
 // StudentLesson is a cell of the table.
@@ -118,6 +161,14 @@ type StudentLesson struct {
 	HomeworkCore Count   `json:"homework_core"`
 }
 
+// StudentStopCell is a student's extra stop in the table.
+type StudentStopCell struct {
+	State      string                    `json:"state"`
+	Lock       *string                   `json:"lock"`
+	Practice   map[string]PracticeStatus `json:"practice"` // stop_review, stop_fresh, stop_level_check
+	LevelCheck LevelCheckProgress        `json:"level_check"`
+}
+
 // CheckCell is a student's checkpoint or month test.
 type CheckCell struct {
 	Best   *int `json:"best"`
@@ -125,8 +176,8 @@ type CheckCell struct {
 	Tries  int  `json:"tries"`
 }
 
-// rosterAttempts reads the attempts of a group's students.
-func rosterAttempts(ctx context.Context, q *foundationdb.Queries, roster []foundationdb.RosterRow) (map[int32][]attempt, error) {
+// rosterAttempts reads the attempts of a group's students in a course.
+func rosterAttempts(ctx context.Context, q *foundationdb.Queries, course string, roster []foundationdb.RosterRow) (map[int32][]attempt, error) {
 	ids := make([]int32, len(roster))
 	for i, r := range roster {
 		ids[i] = r.ClientID
@@ -135,7 +186,7 @@ func rosterAttempts(ctx context.Context, q *foundationdb.Queries, roster []found
 	if len(ids) == 0 {
 		return out, nil
 	}
-	rows, err := q.StudentsAttempts(ctx, foundationdb.StudentsAttemptsParams{Ids: ids, Course: CourseID})
+	rows, err := q.StudentsAttempts(ctx, foundationdb.StudentsAttemptsParams{Ids: ids, Course: course})
 	if err != nil {
 		return nil, err
 	}
@@ -149,18 +200,22 @@ func rosterAttempts(ctx context.Context, q *foundationdb.Queries, roster []found
 	return out, nil
 }
 
-// Group is a group's place, its progress table and its due dates.
-func (s *Service) Group(ctx context.Context, who Who, groupID int32) (*GroupView, error) {
+// Group is a group's flow, its progress table and its due dates.
+func (s *Service) Group(ctx context.Context, who Who, groupID int32, course string) (*GroupView, error) {
 	q := foundationdb.New(s.pool)
-	g, err := s.teacherGroup(ctx, q, who, groupID)
+	g, err := s.teacherGroup(ctx, q, who, groupID, course)
 	if err != nil {
 		return nil, err
 	}
-	lc, err := s.live(ctx)
+	lc, err := s.live(ctx, course)
 	if err != nil {
 		return nil, err
 	}
-	pos, err := s.position(ctx, q, g, lc)
+	f, names, err := s.groupFlow(ctx, lc, g)
+	if err != nil {
+		return nil, err
+	}
+	pos, err := s.position(ctx, q, lc, groupID, f)
 	if err != nil {
 		return nil, err
 	}
@@ -168,20 +223,28 @@ func (s *Service) Group(ctx context.Context, who Who, groupID int32) (*GroupView
 	if err != nil {
 		return nil, err
 	}
-	attempts, err := rosterAttempts(ctx, q, roster)
+	attempts, err := rosterAttempts(ctx, q, course, roster)
 	if err != nil {
 		return nil, err
 	}
-	dues, err := q.GroupDues(ctx, foundationdb.GroupDuesParams{GroupIds: []int32{groupID}, Course: CourseID})
+	dues, err := q.GroupDues(ctx, foundationdb.GroupDuesParams{GroupIds: []int32{groupID}, Course: course})
 	if err != nil {
 		return nil, err
 	}
-	v := &GroupView{Group: GroupHead{ID: g.ID, Name: g.Name}, Version: lc.version, Position: pos,
-		Lessons: []GroupLesson{}, Units: []GroupUnit{}, Tests: []GroupTest{}, Students: []GroupStudent{}, DueDates: []DueDateView{}}
+	head := GroupHead{ID: g.ID, Name: g.Name}
+	v := &GroupView{Group: head, Course: course, Version: lc.version, Position: pos, Flow: f.view(lc, head, names, s.loc),
+		ExtraStops: []ExtraStopView{}, Lessons: []GroupLesson{}, Units: []GroupUnit{}, Tests: []GroupTest{}, Students: []GroupStudent{},
+		DueDates: []DueDateView{}}
+	gt := gateOf([]*flow{f})
+	for _, p := range f.places {
+		if p.Kind == PlaceExtraStop {
+			v.ExtraStops = append(v.ExtraStops, stopView(lc, f, head, f.stops[p.ID], names))
+		}
+	}
 	for _, l := range lc.route.Lessons {
 		m := lc.metas[l.ID]
 		v.Lessons = append(v.Lessons, GroupLesson{ID: l.ID, Number: l.Number, Title: l.Title, Unit: l.Unit,
-			LevelCheckPassPercent: percent(m.Practice.LevelCheck.Pass), HomeworkCore: len(m.Practice.HomeworkCore)})
+			LevelCheckPassPercent: percent(m.Practice.LevelCheck.Pass), HomeworkCore: len(m.Practice.HomeworkCore), GroupState: gt.state[l.ID]})
 	}
 	for _, u := range lc.route.Units {
 		v.Units = append(v.Units, GroupUnit{ID: u.ID, Number: u.Number, Title: u.Title, Lessons: u.Lessons, PassPercent: percent(u.Checkpoint.Pass)})
@@ -189,10 +252,18 @@ func (s *Service) Group(ctx context.Context, who Who, groupID int32) (*GroupView
 	for _, t := range lc.route.Tests {
 		v.Tests = append(v.Tests, GroupTest{ID: t.ID, Month: t.Month, AfterLesson: t.AfterLesson, PassPercent: percent(t.Pass)})
 	}
+	var all []attempt
+	for _, as := range attempts {
+		all = append(all, as...)
+	}
+	stops, err := extraStopsOf(ctx, q, []*flow{f}, all)
+	if err != nil {
+		return nil, err
+	}
 	for _, r := range roster {
-		st := computeStanding(lc, attempts[r.ClientID], pos.Lesson, false, dues)
+		st := computeStanding(lc, attempts[r.ClientID], gt, false, dues, stops)
 		row := GroupStudent{ClientID: r.ClientID, FirstName: r.FirstName, LastName: r.LastName, DoneLessons: st.doneCount(),
-			Lessons: []StudentLesson{}, Checkpoints: map[string]CheckCell{}, Tests: map[string]CheckCell{}}
+			Lessons: []StudentLesson{}, ExtraStops: map[string]StudentStopCell{}, Checkpoints: map[string]CheckCell{}, Tests: map[string]CheckCell{}}
 		for _, l := range lc.route.Lessons {
 			lp := st.lessons[l.ID]
 			state, lock := st.state(l.ID)
@@ -202,6 +273,15 @@ func (s *Service) Group(ctx context.Context, who Who, groupID int32) (*GroupView
 				cell.Lock = &lock
 			}
 			row.Lessons = append(row.Lessons, cell)
+		}
+		for _, x := range v.ExtraStops {
+			sp := st.stopProgress[x.ID]
+			state, lock := st.stopState(x.ID)
+			cell := StudentStopCell{State: state, Practice: sp.Practice, LevelCheck: sp.LevelCheck}
+			if lock != "" {
+				cell.Lock = &lock
+			}
+			row.ExtraStops[x.ID] = cell
 		}
 		for id, c := range st.checkpoints {
 			row.Checkpoints[id] = CheckCell{Best: c.Best, Passed: c.Passed, Tries: c.Tries}
@@ -217,45 +297,21 @@ func (s *Service) Group(ctx context.Context, who Who, groupID int32) (*GroupView
 	return v, nil
 }
 
-// SetPosition is a teacher's "Today: lesson N" for a group: a new anchor.
-func (s *Service) SetPosition(ctx context.Context, who Who, groupID int32, lesson int) (*Position, error) {
-	q := foundationdb.New(s.pool)
-	g, err := s.teacherGroup(ctx, q, who, groupID)
-	if err != nil {
-		return nil, err
-	}
-	lc, err := s.live(ctx)
-	if err != nil {
-		return nil, err
-	}
-	if lesson < 1 || lesson > len(lc.route.Lessons) {
-		return nil, &AnswerError{Fields: map[string]string{"lesson": fmt.Sprintf("a lesson number from 1 to %d", len(lc.route.Lessons))}}
-	}
-	if err := q.SetPosition(ctx, foundationdb.SetPositionParams{GroupID: groupID, Course: CourseID, Lesson: int16(lesson), //nolint:gosec // checked
-		Since: date(s.today()), TeacherID: pgtype.Int4{Int32: who.ID, Valid: true}}); err != nil {
-		return nil, err
-	}
-	p, err := s.position(ctx, q, g, lc)
-	if err != nil {
-		return nil, err
-	}
-	return &p, nil
-}
-
-// TodayGroup is a teacher's Foundation group with a lesson today, and the
-// lesson it is at.
+// TodayGroup is a teacher's group of a course with a lesson today, and
+// where it is.
 type TodayGroup struct {
 	Group    GroupHead `json:"group"`
+	Course   string    `json:"course"`
 	Position Position  `json:"position"`
 }
 
-// Today lists who's Foundation groups with a lesson today, each with its
-// lesson: what the teacher's Today screen shows ("Today: lesson 7").
-func (s *Service) Today(ctx context.Context, who Who) ([]TodayGroup, error) {
+// Today lists who's groups of a course with a lesson today (spec 29.7),
+// each with where it is: what the teacher's Today screen shows.
+func (s *Service) Today(ctx context.Context, who Who, course string) ([]TodayGroup, error) {
 	if who.Kind != people.KindTeacher {
 		return nil, ErrTeachersOnly
 	}
-	lc, err := s.live(ctx)
+	lc, err := s.live(ctx, course)
 	if err != nil {
 		return nil, err
 	}
@@ -266,18 +322,23 @@ func (s *Service) Today(ctx context.Context, who Who) ([]TodayGroup, error) {
 	}
 	out := []TodayGroup{}
 	for _, r := range rows {
-		if !isFoundationGroup(r.Discipline, r.Level) {
+		if !courseGroup(r.Discipline, r.Level, course) {
 			continue
 		}
 		g, err := q.GroupInfo(ctx, r.ID)
 		if err != nil {
 			return nil, err
 		}
-		p, err := s.position(ctx, q, g, lc)
+		f, _, err := s.groupFlow(ctx, lc, g)
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, TodayGroup{Group: GroupHead{ID: r.ID, Name: r.Name}, Position: p})
+		p, err := s.position(ctx, q, lc, r.ID, f)
+		if err != nil {
+			return nil, err
+		}
+		p.LessonToday = true
+		out = append(out, TodayGroup{Group: GroupHead{ID: r.ID, Name: r.Name}, Course: course, Position: p})
 	}
 	return out, nil
 }
@@ -291,6 +352,7 @@ type StudentWork struct {
 	Items    map[string]ItemView        `json:"items"` // every item named, with its answer
 	Sets     map[string]json.RawMessage `json:"sets"`
 	Figures  map[string]string          `json:"figures"`
+	Passages map[string]json.RawMessage `json:"passages"`
 }
 
 // GroupStudentHead names a student.
@@ -326,10 +388,10 @@ type AnswerLog struct {
 // maxAnswerLog is how many of a student's latest answers a teacher sees.
 const maxAnswerLog = 500
 
-// Student is one student's work, for a teacher of their group.
-func (s *Service) Student(ctx context.Context, who Who, groupID, studentID int32) (*StudentWork, error) {
+// Student is one student's work in a course, for a teacher of their group.
+func (s *Service) Student(ctx context.Context, who Who, groupID int32, course string, studentID int32) (*StudentWork, error) {
 	q := foundationdb.New(s.pool)
-	if _, err := s.teacherGroup(ctx, q, who, groupID); err != nil {
+	if _, err := s.teacherGroup(ctx, q, who, groupID, course); err != nil {
 		return nil, err
 	}
 	roster, err := q.Roster(ctx, foundationdb.RosterParams{GroupID: groupID, Today: date(s.today())})
@@ -340,21 +402,21 @@ func (s *Service) Student(ctx context.Context, who Who, groupID, studentID int32
 	if i < 0 {
 		return nil, ErrNotFound
 	}
-	lc, err := s.live(ctx)
+	lc, err := s.live(ctx, course)
 	if err != nil {
 		return nil, err
 	}
-	rows, err := q.StudentAttempts(ctx, foundationdb.StudentAttemptsParams{StudentClientID: studentID, Course: CourseID})
+	rows, err := q.StudentAttempts(ctx, foundationdb.StudentAttemptsParams{StudentClientID: studentID, Course: course})
 	if err != nil {
 		return nil, err
 	}
-	logs, err := q.StudentAnswers(ctx, foundationdb.StudentAnswersParams{StudentClientID: studentID, Course: CourseID, MaxRows: maxAnswerLog})
+	logs, err := q.StudentAnswers(ctx, foundationdb.StudentAnswersParams{StudentClientID: studentID, Course: course, MaxRows: maxAnswerLog})
 	if err != nil {
 		return nil, err
 	}
 	w := &StudentWork{Student: GroupStudentHead{ClientID: studentID, FirstName: roster[i].FirstName, LastName: roster[i].LastName},
 		Attempts: []TeacherAttempt{}, Answers: []AnswerLog{}, Items: map[string]ItemView{},
-		Sets: map[string]json.RawMessage{}, Figures: map[string]string{}}
+		Sets: map[string]json.RawMessage{}, Figures: map[string]string{}, Passages: map[string]json.RawMessage{}}
 	var ids []string
 	for _, r := range rows {
 		a, err := decodeAttempt(r)
@@ -395,18 +457,20 @@ func (s *Service) Student(ctx context.Context, who Who, groupID, studentID int32
 	if err != nil {
 		return nil, err
 	}
-	var setIDs, figures []string
+	var setIDs, figures, passages []string
 	for id, it := range items {
 		ans := it.answer
 		w.Items[id] = ItemView{ItemStudent: it.ItemStudent, ItemAnswer: &ans, Note: it.note}
 		setIDs = append(setIDs, it.Set)
-		for _, f := range []string{it.Figure, ans.AnswerFigure} {
-			if f != "" {
-				figures = append(figures, f)
-			}
+		figures = append(figures, itemFigures(it.ItemStudent, &ans)...)
+		if it.Passage != "" {
+			passages = append(passages, it.Passage)
 		}
 	}
 	if err := s.fillSetsFigures(ctx, q, lc.version, setIDs, figures, w.Sets, w.Figures); err != nil {
+		return nil, err
+	}
+	if err := fillPassages(ctx, q, lc.version, passages, w.Passages); err != nil {
 		return nil, err
 	}
 	return w, nil

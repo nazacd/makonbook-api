@@ -93,3 +93,31 @@ func fixture() *Package {
 	p.Course.Exercises = len(p.Items)
 	return p
 }
+
+// preSAT is a second made-up course, Pre-SAT Math, from the same lessons
+// (its own version and ids in the API), with a multiple choice exercise
+// about a reading passage and a grid-in exercise in lesson 1's extra
+// homework (both marked in Go).
+func preSAT() *Package {
+	p := fixture()
+	p.Hash = strings.Repeat("4", 64)
+	p.Course.ID, p.Course.Level, p.Course.Title = "m-p", "pre-sat", "Pre-SAT Math"
+	p.Passages = map[string]json.RawMessage{
+		"P-01": json.RawMessage(`{"id":"P-01","title":"A walk","text":"Ann walks 3 km each day."}`),
+	}
+	p.Items["B1-01-0201"] = Item{
+		ItemStudent: ItemStudent{ID: "B1-01-0201", Set: "B1-01-S01", Number: 201, Page: 2, Difficulty: "easy", Check: "auto",
+			Problem: "How far does Ann walk in two days?", Lesson: "l-1", Step: 1, Passage: "P-01",
+			Input:   &Input{Parts: []InputPart{{Kind: KindMCQ}}},
+			Choices: []Choice{{Letter: "A", Text: `\(3\) km`}, {Letter: "B", Text: `\(5\) km`}, {Letter: "C", Text: `\(6\) km`}}},
+		Answer: "C", Key: "C",
+	}
+	p.Items["B1-01-0202"] = Item{
+		ItemStudent: ItemStudent{ID: "B1-01-0202", Set: "B1-01-S01", Number: 202, Page: 2, Difficulty: "easy", Check: "auto",
+			Problem: `Solve \(2x = 7\).`, Lesson: "l-1", Step: 1, Input: &Input{Parts: []InputPart{{Kind: KindGridIn}}}},
+		Answer: `\(\frac{7}{2}\)`, Accepted: []string{"7/2", "3.5"},
+	}
+	p.Lessons[0].Practice.HomeworkExtra = append(p.Lessons[0].Practice.HomeworkExtra, "B1-01-0201", "B1-01-0202")
+	p.Course.Exercises = len(p.Items)
+	return p
+}

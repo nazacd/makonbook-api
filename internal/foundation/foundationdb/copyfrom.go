@@ -73,6 +73,8 @@ func (r iteratorForInsertItems) Values() ([]interface{}, error) {
 		r.rows[0].Note,
 		r.rows[0].Sym,
 		r.rows[0].Fast,
+		r.rows[0].ChoiceKey,
+		r.rows[0].Accepted,
 	}, nil
 }
 
@@ -81,7 +83,7 @@ func (r iteratorForInsertItems) Err() error {
 }
 
 func (q *Queries) InsertItems(ctx context.Context, arg []InsertItemsParams) (int64, error) {
-	return q.db.CopyFrom(ctx, []string{"foundation_items"}, []string{"version", "item_id", "set_id", "lesson_id", "step", "student", "reveal", "note", "sym", "fast"}, &iteratorForInsertItems{rows: arg})
+	return q.db.CopyFrom(ctx, []string{"foundation_items"}, []string{"version", "item_id", "set_id", "lesson_id", "step", "student", "reveal", "note", "sym", "fast", "choice_key", "accepted"}, &iteratorForInsertItems{rows: arg})
 }
 
 // iteratorForInsertLessons implements pgx.CopyFromSource.
@@ -121,6 +123,40 @@ func (r iteratorForInsertLessons) Err() error {
 
 func (q *Queries) InsertLessons(ctx context.Context, arg []InsertLessonsParams) (int64, error) {
 	return q.db.CopyFrom(ctx, []string{"foundation_lessons"}, []string{"version", "lesson_id", "number", "status", "meta", "content", "reveal", "teacher"}, &iteratorForInsertLessons{rows: arg})
+}
+
+// iteratorForInsertPassages implements pgx.CopyFromSource.
+type iteratorForInsertPassages struct {
+	rows                 []InsertPassagesParams
+	skippedFirstNextCall bool
+}
+
+func (r *iteratorForInsertPassages) Next() bool {
+	if len(r.rows) == 0 {
+		return false
+	}
+	if !r.skippedFirstNextCall {
+		r.skippedFirstNextCall = true
+		return true
+	}
+	r.rows = r.rows[1:]
+	return len(r.rows) > 0
+}
+
+func (r iteratorForInsertPassages) Values() ([]interface{}, error) {
+	return []interface{}{
+		r.rows[0].Version,
+		r.rows[0].PassageID,
+		r.rows[0].Data,
+	}, nil
+}
+
+func (r iteratorForInsertPassages) Err() error {
+	return nil
+}
+
+func (q *Queries) InsertPassages(ctx context.Context, arg []InsertPassagesParams) (int64, error) {
+	return q.db.CopyFrom(ctx, []string{"foundation_passages"}, []string{"version", "passage_id", "data"}, &iteratorForInsertPassages{rows: arg})
 }
 
 // iteratorForInsertSets implements pgx.CopyFromSource.

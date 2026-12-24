@@ -49,6 +49,7 @@ const (
 	RightPractice        Right = "practice"         // practice tests, questions, competitions, exam variants
 	RightReports         Right = "reports"          // students' issue reports on questions
 	RightArena           Right = "arena"            // Arena moderation
+	RightCourses         Right = "courses"          // the courses' flows and delays (spec 42.6)
 	RightAccess          Right = "access"           // who may use the panel
 )
 
@@ -56,7 +57,7 @@ const (
 var AllRights = []Right{
 	RightSchool, RightResults, RightResultsSettings, RightActivity, RightAttendance, RightHolliHop, RightMergeAccounts,
 	RightRating, RightExams, RightSupport, RightSupportLessons, RightSupportTopics, RightParents, RightPractice,
-	RightReports, RightArena, RightAccess,
+	RightReports, RightArena, RightCourses, RightAccess,
 }
 
 var roleRights = map[Role][]Right{
@@ -67,9 +68,9 @@ var roleRights = map[Role][]Right{
 	RoleManager: {
 		RightSchool, RightResults, RightResultsSettings, RightActivity, RightAttendance, RightHolliHop, RightMergeAccounts,
 		RightRating, RightSupport, RightSupportLessons, RightSupportTopics, RightParents, RightPractice, RightReports,
-		RightAccess,
+		RightCourses, RightAccess,
 	},
-	RoleAdmin:     {RightAttendance, RightHolliHop, RightSupport, RightSupportLessons, RightParents},
+	RoleAdmin:     {RightAttendance, RightHolliHop, RightSupport, RightSupportLessons, RightParents, RightCourses},
 	RoleMethodist: {RightPractice, RightReports, RightSupport, RightSupportTopics},
 	RoleExaminer:  {RightExams},
 }

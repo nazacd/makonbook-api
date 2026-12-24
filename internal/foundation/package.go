@@ -1,8 +1,10 @@
-// Package foundation is the Foundation Math course (spec 41, D62): 36
-// lessons in 12 units, each lesson written as steps of blocks with worked
-// examples, "your turn" exercises, class work, homework, a level check, a
-// stop checkpoint per unit and a month test per month. The course comes from
-// SAT MAKON's private curriculum repository as one course package
+// Package foundation is the school's course model (spec 41, 42; D62, D63,
+// D72), named after its first course, Foundation Math: lessons in units,
+// each lesson written as steps of blocks with worked examples, "your turn"
+// exercises, class work, homework, a level check, a stop checkpoint per unit
+// and a month test per month, and the lesson flow its teachers drive. Every
+// course (Foundation, Pre-SAT, Advanced; Math and English) comes from SAT
+// MAKON's private curriculum repository as one course package
 // (satmakon.package/1) and is loaded with `makonbook foundation import`. It
 // is never committed: the repository is public and the content is not.
 package foundation
@@ -19,8 +21,10 @@ import (
 // repository's tools/export_course.py (docs/package-schema.md there).
 const PackageSchema = "satmakon.package/1"
 
-// CourseID is the course's id in the API; the old Foundation roadmap is
-// "math-foundation" (spec 22) and shares lesson ids with this one.
+// CourseID is the Foundation course's id in the API; the old Foundation
+// roadmap is "math-foundation" (spec 22) and shares lesson ids with this
+// one. The /v1/me/foundation… and teachers' …/foundation… paths are this
+// course's (spec 42.4).
 const CourseID = "math-foundation-v2"
 
 // OldCourseID is the old Foundation roadmap's id (spec 22). This course
@@ -46,7 +50,14 @@ type Package struct {
 	Items     map[string]Item            `json:"items"`
 	Figures   map[string]string          `json:"figures"`
 	Macros    map[string]string          `json:"macros"`
+	// Passages are the reading passages exercises name (passage), by id:
+	// {id, title?, text, text_ru?}. Optional.
+	Passages map[string]json.RawMessage `json:"passages,omitempty"`
 }
+
+// Def is the package's course in the registry (course.subject and
+// course.level), if it is one.
+func (p *Package) Def() (CourseDef, bool) { return Course(p.Course.Subject, p.Course.Level) }
 
 // Built says where a package comes from.
 type Built struct {
@@ -175,6 +186,10 @@ type Item struct {
 	// ("-3/4") or null: the API's fast path marks such a part itself.
 	// Server only, like Sym; absent in packages made before marking.
 	Fast []*string `json:"fast,omitempty"`
+	// Key is a multiple choice exercise's right letter; Accepted a grid-in
+	// exercise's accepted answers (numbers, compared exactly). Server only.
+	Key      string   `json:"key,omitempty"`
+	Accepted []string `json:"accepted,omitempty"`
 }
 
 // ItemStudent is the exercise as printed: what a student may see.
@@ -197,6 +212,18 @@ type ItemStudent struct {
 	// marking: such an item cannot be practised.
 	Form  string `json:"form,omitempty"`
 	Input *Input `json:"input,omitempty"`
+	// Choices are a multiple choice exercise's options, in order; Passage
+	// names the reading passage the exercise is about (Package.Passages).
+	Choices []Choice `json:"choices,omitempty"`
+	Passage string   `json:"passage,omitempty"`
+}
+
+// Choice is an option of a multiple choice exercise: its letter (A, B…)
+// and its text (LaTeX in \( \) as everywhere), with a figure if it has one.
+type Choice struct {
+	Letter string `json:"letter"`
+	Text   string `json:"text"`
+	Figure string `json:"figure,omitempty"`
 }
 
 // Input is an item's answer fields: one part per machine check
@@ -218,11 +245,20 @@ type InputPart struct {
 var Forms = []string{"value", "expand", "factor", "reduce", "simplify", "solutions", "interval", "pairs", "line", "free"}
 
 // InputKinds are the kinds of answer field.
-var InputKinds = []string{"number", "expression", "solutions", "interval", "pairs", "values", "line", "points", "sign", "yesno", "self"}
+var InputKinds = []string{"number", "expression", "solutions", "interval", "pairs", "values", "line", "points", "sign", "yesno", "self",
+	KindMCQ, KindGridIn}
 
 // KindSelf is the field of an item a person marks (check: teacher): the
 // student compares with the answer and says whether they got it.
 const KindSelf = "self"
+
+// KindMCQ is a multiple choice exercise's field (one letter of its
+// choices); KindGridIn a grid-in's (one number: an integer, a decimal or a
+// fraction). Both are marked in Go, never by the marker (spec 42.2).
+const (
+	KindMCQ    = "mcq"
+	KindGridIn = "grid_in"
+)
 
 // ItemAnswer is an item's answer: shown with the answer.
 type ItemAnswer struct {
@@ -282,6 +318,10 @@ func (p *Package) Validate(opts ImportOptions) []string {
 	minRank := slices.Index(Statuses, opts.MinStatus)
 	if minRank < 0 {
 		bad("unknown lowest status %q", opts.MinStatus)
+	}
+	if _, ok := p.Def(); !ok {
+		bad("course: subject %q and level %q are not a course of the school (subjects %s; levels %s)",
+			p.Course.Subject, p.Course.Level, strings.Join(Subjects, ", "), strings.Join(Levels, ", "))
 	}
 	if len(p.Lessons) == 0 || len(p.Units) == 0 {
 		bad("no lessons or no units")
@@ -414,13 +454,29 @@ func (p *Package) Validate(opts ImportOptions) []string {
 		if _, ok := p.Sets[it.Set]; !ok {
 			bad("item %s: set %s is not in the package", id, it.Set)
 		}
-		for _, f := range []string{it.Figure, it.AnswerFigure} {
+		figs := []string{it.Figure, it.AnswerFigure}
+		for _, c := range it.Choices {
+			figs = append(figs, c.Figure)
+		}
+		for _, f := range figs {
 			if _, ok := p.Figures[f]; f != "" && !ok {
 				bad("item %s: figure %s is not in the package", id, f)
 			}
 		}
+		if _, ok := p.Passages[it.Passage]; it.Passage != "" && !ok {
+			bad("item %s: passage %s is not in the package", id, it.Passage)
+		}
 		for _, problem := range it.answerProblems() {
 			bad("item %s: %s", id, problem)
+		}
+	}
+	for id, raw := range p.Passages {
+		var ps struct {
+			ID   string `json:"id"`
+			Text string `json:"text"`
+		}
+		if json.Unmarshal(raw, &ps) != nil || ps.ID != id || strings.TrimSpace(ps.Text) == "" {
+			bad("passage %s: not an object with its id and a text", id)
 		}
 	}
 	for id, raw := range p.Sets {
@@ -450,9 +506,15 @@ func (it Item) answerProblems() []string {
 		if len(it.Fast) > 0 {
 			out = append(out, "fast without input")
 		}
+		if len(it.Choices) > 0 || it.Key != "" || len(it.Accepted) > 0 {
+			out = append(out, "choices, key or accepted without input")
+		}
 		return out
 	}
 	parts := it.Input.Parts
+	if goKind := it.goMarked(); goKind != "" || len(it.Choices) > 0 || it.Key != "" || len(it.Accepted) > 0 {
+		return append(out, it.goProblems(goKind)...)
+	}
 	if want := it.checks(); len(parts) != want {
 		out = append(out, fmt.Sprintf("input has %d part(s), the machine check %d", len(parts), want))
 	}
@@ -490,6 +552,69 @@ func (it Item) answerProblems() []string {
 	return out
 }
 
+// goMarked is the kind of an item marked in Go (mcq or grid_in), or "".
+func (it ItemStudent) goMarked() string {
+	if it.Input != nil {
+		for _, p := range it.Input.Parts {
+			if p.Kind == KindMCQ || p.Kind == KindGridIn {
+				return p.Kind
+			}
+		}
+	}
+	return ""
+}
+
+// goProblems checks a multiple choice or grid-in item: one field; a
+// multiple choice one has two or more choices with distinct letters and a
+// key among them; a grid-in one has accepted numbers. Neither is marked by a
+// person nor has a machine check or fast values.
+func (it Item) goProblems(kind string) []string {
+	var out []string
+	if len(it.Input.Parts) != 1 {
+		out = append(out, "a multiple choice or grid-in item has exactly one input part")
+	}
+	if it.Check == "teacher" {
+		out = append(out, "a multiple choice or grid-in item is marked by the machine")
+	}
+	if (len(it.Sym) > 0 && string(it.Sym) != "null") || len(it.Fast) > 0 {
+		out = append(out, "a multiple choice or grid-in item has no sym or fast")
+	}
+	switch kind {
+	case KindMCQ:
+		letters := map[string]bool{}
+		for _, c := range it.Choices {
+			if c.Letter == "" || len(c.Letter) > 2 || letters[c.Letter] || strings.TrimSpace(c.Text) == "" && c.Figure == "" {
+				out = append(out, fmt.Sprintf("choice %q: a letter (once) and a text or figure", c.Letter))
+			}
+			letters[c.Letter] = true
+		}
+		if len(it.Choices) < 2 {
+			out = append(out, "a multiple choice item needs two choices or more")
+		}
+		if !letters[it.Key] {
+			out = append(out, fmt.Sprintf("key %q is not one of the choices' letters", it.Key))
+		}
+		if len(it.Accepted) > 0 {
+			out = append(out, "accepted on a multiple choice item")
+		}
+	case KindGridIn:
+		if len(it.Accepted) == 0 {
+			out = append(out, "a grid-in item needs its accepted answers")
+		}
+		for _, a := range it.Accepted {
+			if _, ok := gridNumber(a); !ok {
+				out = append(out, fmt.Sprintf("accepted %q is not a number", a))
+			}
+		}
+		if len(it.Choices) > 0 || it.Key != "" {
+			out = append(out, "choices or key on a grid-in item")
+		}
+	default:
+		out = append(out, "choices, key or accepted without an mcq or grid_in input")
+	}
+	return out
+}
+
 // checks is how many machine checks an item has: a list of sym checks, one
 // check, or (no sym) one.
 func (it Item) checks() int {
@@ -503,7 +628,7 @@ func (it Item) checks() int {
 // Markable says whether an item can be practised: it has answer fields (a
 // package made before marking has none).
 func (it ItemStudent) Markable() bool {
-	return it.Input != nil && len(it.Input.Parts) > 0 && (it.Form != "" || it.Input.Parts[0].Kind == KindSelf)
+	return it.Input != nil && len(it.Input.Parts) > 0 && (it.Form != "" || it.Input.Parts[0].Kind == KindSelf || it.goMarked() != "")
 }
 
 // figureRefs lists the src of every figure block in a lesson's content.

@@ -25,6 +25,16 @@ import (
 var kindTitles = map[string]string{
 	KindWarmUp: "warm-up", KindClasswork: "class work", KindHomeworkCore: "homework",
 	KindHomeworkExtra: "extra homework", KindLevelCheck: "level check", KindExtraPractice: "extra practice",
+	KindStopReview: "extra stop review", KindStopFresh: "extra stop practice", KindStopLevelCheck: "extra stop level check",
+}
+
+// xpKey is an XP event's key: "foundation:…" for the Foundation course (as
+// since its start), "<course>:…" for every other.
+func xpKey(course, rest string) string {
+	if course == CourseID {
+		return "foundation:" + rest
+	}
+	return course + ":" + rest
 }
 
 // award gives the XP of a finished attempt and returns how much it added
@@ -34,7 +44,7 @@ func (s *Service) award(ctx context.Context, who Who, a attempt) int {
 	if s.xp == nil || !a.finished() {
 		return 0
 	}
-	lc, err := s.live(ctx)
+	lc, err := s.live(ctx, a.Course)
 	if err != nil {
 		slog.ErrorContext(ctx, "foundation: xp", "err", err)
 		return 0
@@ -43,37 +53,41 @@ func (s *Service) award(ctx context.Context, who Who, a attempt) int {
 	correct, total, pct := int(a.Correct.Int16), int(a.Total.Int16), int(a.Percent.Int16)
 	at := a.FinishedAt.Time
 	amount, title := gamification.AssessmentXP+correct, ""
+	name := "Foundation"
+	if a.Course != CourseID {
+		name = lc.route.Course.Title
+	}
 	switch a.Kind {
 	case KindCheckpoint:
-		title = "Foundation: checkpoint"
+		title = name + ": checkpoint"
 		if u, ok := lc.unit(a.Place); ok {
-			title = fmt.Sprintf("Foundation: checkpoint, %s", u.Title)
+			title = fmt.Sprintf("%s: checkpoint, %s", name, u.Title)
 		}
 	case KindMonthTest:
 		amount = gamification.AttemptXP + correct
-		title = "Foundation: month test"
+		title = name + ": month test"
 		if t, ok := lc.test(a.Place); ok {
-			title = fmt.Sprintf("Foundation: month %d test", t.Month)
+			title = fmt.Sprintf("%s: month %d test", name, t.Month)
 		}
 	default:
-		title = "Foundation: " + kindTitles[a.Kind]
+		title = name + ": " + kindTitles[a.Kind]
 		if l, _, ok := lc.lesson(a.Place); ok {
-			title = fmt.Sprintf("Foundation: lesson %d %s", l.Number, kindTitles[a.Kind])
+			title = fmt.Sprintf("%s: lesson %d %s", name, l.Number, kindTitles[a.Kind])
 		}
 	}
-	earned += s.xp(ctx, gamification.Event{Student: a.StudentClientID, Key: fmt.Sprintf("foundation:%s:%s", a.Kind, a.Place), Kind: "foundation",
+	earned += s.xp(ctx, gamification.Event{Student: a.StudentClientID, Key: xpKey(a.Course, a.Kind+":"+a.Place), Kind: "foundation",
 		Title: title, Amount: int32(amount), HappenedAt: at, Right: int32(correct), Finished: true, Percent: &pct, Questions: total}) //nolint:gosec // small counts
-	if a.Kind == KindLevelCheck && a.Passed.Valid && a.Passed.Bool {
-		earned += s.xp(ctx, gamification.Event{Student: a.StudentClientID, Key: "foundation:level_check_passed:" + a.Place, Kind: "foundation",
+	if (a.Kind == KindLevelCheck || a.Kind == KindStopLevelCheck) && a.Passed.Valid && a.Passed.Bool {
+		earned += s.xp(ctx, gamification.Event{Student: a.StudentClientID, Key: xpKey(a.Course, "level_check_passed:"+a.Place), Kind: "foundation",
 			Title: title + " passed", Amount: gamification.LevelCheckPass, HappenedAt: at})
 	}
 	if a.DueID.Valid {
 		if d, err := foundationdb.New(s.pool).GetDue(ctx, a.DueID); err == nil && !at.After(d.DueAt.Time) {
-			earned += s.xp(ctx, gamification.Event{Student: a.StudentClientID, Key: "foundation:on_time:" + uuidString(d.ID), Kind: "foundation",
+			earned += s.xp(ctx, gamification.Event{Student: a.StudentClientID, Key: xpKey(a.Course, "on_time:"+uuidString(d.ID)), Kind: "foundation",
 				Title: title + " on time", Amount: gamification.OnTimeXP, HappenedAt: at})
 		}
 	}
-	if a.Kind != KindLevelCheck && a.Kind != KindHomeworkCore {
+	if a.Kind != KindLevelCheck && a.Kind != KindHomeworkCore && a.Kind != KindStopLevelCheck {
 		return int(earned)
 	}
 	st, err := s.standing(ctx, who, lc)
@@ -82,7 +96,7 @@ func (s *Service) award(ctx context.Context, who Who, a attempt) int {
 		return int(earned)
 	}
 	if n := len(lc.route.Lessons); n > 0 && st.doneCount() == n {
-		earned += s.xp(ctx, gamification.GraduationEvent(a.StudentClientID, CourseID, lc.route.Course.Title, at))
+		earned += s.xp(ctx, gamification.GraduationEvent(a.StudentClientID, a.Course, lc.route.Course.Title, at))
 	}
 	return int(earned)
 }
