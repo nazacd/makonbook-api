@@ -362,15 +362,25 @@ func TestRoles(t *testing.T) {
 	// What each role may never do.
 	for role, nots := range map[Role][]Right{
 		RoleManager:   {RightExams, RightArena},
-		RoleAdmin:     {RightSchool, RightResults, RightActivity, RightRating, RightExams, RightSupportTopics, RightPractice, RightReports, RightArena, RightAccess},
+		RoleAdmin:     {RightSchool, RightResults, RightActivity, RightRating, RightExams, RightSupportTopics, RightPractice, RightReports, RightArena, RightCourseReviews, RightAccess},
 		RoleMethodist: {RightSchool, RightResults, RightAttendance, RightHolliHop, RightRating, RightExams, RightSupportLessons, RightParents, RightArena, RightCourses, RightAccess},
-		RoleExaminer:  {RightSchool, RightResults, RightAttendance, RightHolliHop, RightRating, RightSupport, RightParents, RightPractice, RightReports, RightArena, RightCourses, RightAccess},
+		RoleExaminer:  {RightSchool, RightResults, RightAttendance, RightHolliHop, RightRating, RightSupport, RightParents, RightPractice, RightReports, RightArena, RightCourses, RightCourseReviews, RightAccess},
 	} {
 		for _, r := range nots {
 			if role.Has(r) {
 				t.Errorf("%s has %s", role, r)
 			}
 		}
+	}
+	// Large lesson changes are reviewed by managers and methodists (the CEO and
+	// the IT moderator have every right); branch admins see the delays only.
+	for role, want := range map[Role]bool{RoleCEO: true, RoleIT: true, RoleManager: true, RoleMethodist: true, RoleAdmin: false, RoleExaminer: false} {
+		if role.Has(RightCourseReviews) != want {
+			t.Errorf("%s course_reviews: %v", role, !want)
+		}
+	}
+	if !RoleAdmin.Has(RightCourses) || RoleMethodist.Has(RightCourses) {
+		t.Error("the delays: admins yes, methodists no")
 	}
 	// Who gives whom.
 	for _, tc := range []struct {

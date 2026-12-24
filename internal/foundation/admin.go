@@ -330,15 +330,17 @@ func (s *Service) AdminCourses(ctx context.Context) ([]AdminCourse, error) {
 	return out, nil
 }
 
-// RegisterAdmin adds the admin panel's routes, guarded by need (the courses
-// right): an admin sees their branches' groups only.
-func (h *Handler) RegisterAdmin(mux *http.ServeMux, need func(http.HandlerFunc) http.HandlerFunc) {
+// RegisterAdmin adds the admin panel's routes: need guards the delays (the
+// courses right: an admin sees their branches' groups only), reviews the
+// large lesson changes' review and undo (the course_reviews right: managers
+// and methodists, the CEO and the IT moderator).
+func (h *Handler) RegisterAdmin(mux *http.ServeMux, need, reviews func(http.HandlerFunc) http.HandlerFunc) {
 	mux.HandleFunc("GET /v1/admin/courses", need(h.adminCourses))
 	mux.HandleFunc("GET /v1/admin/courses/groups", need(h.adminDelays))
 	mux.HandleFunc("GET /v1/admin/courses/groups/{id}", need(h.adminDelay))
-	mux.HandleFunc("GET /v1/admin/courses/reviews", need(h.adminJumps))
-	mux.HandleFunc("POST /v1/admin/courses/reviews/{id}/review", need(h.adminReviewJump))
-	mux.HandleFunc("POST /v1/admin/courses/reviews/{id}/undo", need(h.adminUndoJump))
+	mux.HandleFunc("GET /v1/admin/courses/reviews", reviews(h.adminJumps))
+	mux.HandleFunc("POST /v1/admin/courses/reviews/{id}/review", reviews(h.adminReviewJump))
+	mux.HandleFunc("POST /v1/admin/courses/reviews/{id}/undo", reviews(h.adminUndoJump))
 }
 
 func (h *Handler) adminJumps(w http.ResponseWriter, r *http.Request) {

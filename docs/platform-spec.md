@@ -658,6 +658,7 @@ Each person on the access list has one role. The server keeps the rights of each
 | `reports` | Students' issue reports (9.6) |
 | `arena` | The Arena's moderation (32, 33) |
 | `courses` | The courses' flows and delays (42.6) |
+| `course_reviews` | Reviewing and undoing large lesson changes (42.6) |
 | `access` | The access list and its history |
 
 | Role | Rights | Branches | Panel |
@@ -665,8 +666,8 @@ Each person on the access list has one role. The server keeps the rights of each
 | CEO | all | all | Opens on the school overview; SAT results, Who uses it and Admins in the sidebar; the rest under More |
 | IT moderator | all | all | Everything in the sidebar |
 | Manager | all but `exams` and `arena` | all | Figures, attendance, HolliHop, the rating, support, Courses and Admins; parents, practice, competitions and reports under More |
-| Admin | `attendance`, `hollihop`, `support`, `support_lessons`, `parents`, `courses` | their own | Attendance, HolliHop, Support, Parents, Courses |
-| Methodist | `practice`, `reports`, `support`, `support_topics` | all | Practice tests, competitions, reports, support teachers and topics |
+| Admin | `attendance`, `hollihop`, `support`, `support_lessons`, `parents`, `courses` | their own | Attendance, HolliHop, Support, Parents, Courses (Delays) |
+| Methodist | `practice`, `reports`, `support`, `support_topics`, `course_reviews` | all | Practice tests, competitions, reports, support teachers and topics, Courses (Reviews) |
 | Examiner | `exams` | all | No sidebar: a top bar with To do, Exams, Re-checks and Term grades |
 
 The sidebar lists **areas**; an area's other pages are **tabs** over the page (Attendance: Lessons, Teacher corrections; HolliHop: Writes, Issues; Rating: Missed ratings, Lesson calendars, Rules; Exams: Exams, Term grades; Support: Teachers, Lessons, Topics; Practice tests: Tests, Questions to fix; SAT results: Statistics, Certificates, Settings). **More** folds the areas a role uses rarely; it stays open once opened (per browser) and opens by itself on a page under it.
@@ -3309,7 +3310,9 @@ steps). Built in `internal/foundation` (the package keeps its first course's nam
   manager's undo, logged as theirs, `by_admin`; only while it is the group's last action, else `409 flow_changed`).
   An undone jump (by its teacher or a manager) leaves the review: not in the default list, its log entry no longer
   `needs_review`, not reviewable; its record stays in the jump history with `undone_at`.
-  The `courses` right, as the page. The panel's **Courses → Reviews** tab.
+  The **`course_reviews`** right (13.1: managers and methodists; the CEO and the IT moderator have every right);
+  branch admins keep the Delays page and the groups' pages but not the reviews (`403`). The panel's **Courses →
+  Reviews** tab, hidden without it.
 
 ### 42.7 Tables (migration 00082)
 ```

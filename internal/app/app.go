@@ -237,7 +237,8 @@ func Handler(d Deps) http.Handler {
 	adminHandler.Register(mux)
 	ratingHandler.RegisterAdmin(mux, adminHandler.Need(admin.RightRating), adminHandler.Need(admin.RightExams))
 	if courses != nil {
-		courses.RegisterAdmin(mux, adminHandler.Need(admin.RightCourses)) // the flows and delays (spec 42.6)
+		// The flows and delays (spec 42.6); large lesson changes' review apart.
+		courses.RegisterAdmin(mux, adminHandler.Need(admin.RightCourses), adminHandler.Need(admin.RightCourseReviews))
 	}
 	// Mid-term and final exams (spec 35): their results become term grades.
 	examsHandler := exams.NewHandler(exams.NewService(d.Pool, d.Location, d.Log), authHandler.Require)

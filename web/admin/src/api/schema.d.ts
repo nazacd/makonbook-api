@@ -7870,7 +7870,8 @@ export interface paths {
          * @description The changes of 3 lessons or more (forward or back) after a group's setup, in the admin's branches, newest
          *     first: waiting for review (neither reviewed nor undone: an undone jump, by its teacher or a manager, leaves
          *     the review), or (`all=true`) every one, undone ones with `undone_at`. Each with the group, branch, teacher, from, to, the
-         *     jump, the reason, the ends before and after, the review and an undo. The `courses` right.
+         *     jump, the reason, the ends before and after, the review and an undo. The `course_reviews` right (managers,
+         *     methodists, the CEO and the IT moderator); branch admins see the delays but not this (403).
          */
         get: operations["adminCourseReviews"];
         put?: never;
@@ -7890,7 +7891,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Mark a large lesson change reviewed */
+        /**
+         * Mark a large lesson change reviewed
+         * @description The `course_reviews` right.
+         */
         post: operations["adminCourseReviewJump"];
         delete?: never;
         options?: never;
@@ -7910,8 +7914,8 @@ export interface paths {
         /**
          * Undo a large lesson change
          * @description A manager's undo: the group back exactly where it was before the change. Only while the change is the group's
-         *     last action (`409 flow_changed` once it has moved on). The undo is logged as the admin's (`by_admin`), and the
-         *     change marked reviewed by them.
+         *     last action (`409 flow_changed` once it has moved on). The undo is logged as the admin's (`by_admin`); undone,
+         *     the change leaves the review. The `course_reviews` right.
          */
         post: operations["adminCourseUndoJump"];
         delete?: never;
@@ -8232,7 +8236,7 @@ export interface components {
          * @description What the panel lets someone see or do; every admin route needs one (else 403 `forbidden`).
          * @enum {string}
          */
-        AdminRight: "school" | "results" | "results_settings" | "activity" | "attendance" | "hollihop" | "merge_accounts" | "rating" | "exams" | "support" | "support_lessons" | "support_topics" | "parents" | "practice" | "reports" | "arena" | "courses" | "access";
+        AdminRight: "school" | "results" | "results_settings" | "activity" | "attendance" | "hollihop" | "merge_accounts" | "rating" | "exams" | "support" | "support_lessons" | "support_topics" | "parents" | "practice" | "reports" | "arena" | "courses" | "course_reviews" | "access";
         PracticeTestSummary: {
             /** @description The bank's test id, e.g. DAY12 */
             code: string;

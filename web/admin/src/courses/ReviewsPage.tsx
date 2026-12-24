@@ -5,6 +5,7 @@ import { Link } from 'react-router';
 import { describe } from '../api/client';
 import { useCourseReviews, useJumpAction, useMe, type Jump } from '../api/hooks';
 import { Empty, ErrorNotice, Loading, Notice, PageIcon, useOfficeParam, OfficeSelect } from '../components/ui';
+import { can } from '../lib/nav';
 import { t, tn } from '../i18n';
 import { dateTime, plainDate } from '../lib/dates';
 
@@ -83,7 +84,7 @@ export function ReviewsPage() {
                   <tr key={j.id}>
                     <td className="small nowrap">{dateTime(j.at)}</td>
                     <td>
-                      <Link to={`/courses/groups/${j.group.id}`}>{j.group.name}</Link>
+                      {me && can(me, 'courses') ? <Link to={`/courses/groups/${j.group.id}`}>{j.group.name}</Link> : j.group.name}
                       <div className="faint small">{j.office?.name}</div>
                     </td>
                     <td className="small">{j.teacher ?? t('Someone')}</td>
