@@ -305,7 +305,9 @@ func (s *Service) setMark(ctx context.Context, id pgtype.UUID, clientID int32, s
 		if err != nil {
 			return fmt.Errorf("load mark: %w", err)
 		}
-		if mark.State == state {
+		// The same mark again changes nothing, except on one the closing set:
+		// then a person confirms it, and an absence's parents are told (spec 43).
+		if mark.State == state && mark.Source.String != "auto" {
 			return nil
 		}
 		if actor.Kind == ActorTeacher && mark.Source.String == ActorAdmin {

@@ -363,6 +363,34 @@ func TestParentsToTellByHand(t *testing.T) {
 	}
 }
 
+// After Finish with nobody scanned, all are absent by the closing. A teacher
+// who confirms one has said so by hand: the parents are told (spec 43.4).
+func TestConfirmAbsentAfterFinish(t *testing.T) {
+	e := setup(t)
+	teacher := e.signIn("+998901000010", "0010")
+	e.clock = at("13:50")
+	_, session := e.do("POST", "/v1/attendance/sessions", teacher, map[string]any{"group_id": 100, "date": "2026-10-12"})
+	path := "/v1/attendance/sessions/" + session["id"].(string)
+	if _, body := e.do("POST", path+"/finish", teacher, nil); body["parents_to_tell"] != 0.0 {
+		t.Fatalf("finished: %v to tell", body["parents_to_tell"])
+	}
+	e.clock = at("13:55")
+	for range 2 { // the second time changes nothing
+		if _, body := e.do("PUT", path+"/marks/1", teacher, map[string]string{"state": "absent"}); body["parents_to_tell"] != 1.0 {
+			t.Errorf("confirmed: %v to tell", body["parents_to_tell"])
+		}
+	}
+	var source string
+	var changes int
+	if err := e.pool.QueryRow(t.Context(), `SELECT (SELECT source FROM attendance_marks WHERE student_client_id = 1),
+		(SELECT count(*) FROM attendance_audit WHERE student_client_id = 1 AND actor_kind = 'teacher')`).Scan(&source, &changes); err != nil {
+		t.Fatal(err)
+	}
+	if source != "teacher" || changes != 1 {
+		t.Errorf("source %s, %d changes by the teacher", source, changes)
+	}
+}
+
 // When a finished attendance looks not taken (spec 43.4).
 func TestDoubt(t *testing.T) {
 	for _, c := range []struct {

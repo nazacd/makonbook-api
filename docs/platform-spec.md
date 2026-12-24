@@ -3514,7 +3514,7 @@ Two kinds (`homework_alerts.kind`), by the same machinery:
 - **An attendance that doesn't look taken** (`attendance.Doubt`): nobody is present or late, however it was closed; or it
   closed by itself and more than half of the students are absent. Then the absences of students **nobody marked** (pending
   until the finish) are not told: the log has a `skipped` line for each with the reason. A student a teacher or an admin
-  **marked absent by hand is always told**, also alone in the group or with the whole group absent. When a mark is changed
+  **marked absent by hand is always told**, also alone in the group or with the whole group absent. Choosing "Absent" for a student the closing marked absent counts as by hand. When a mark is changed
   later, the same rules look at the marks as they are then (within the 24 hours): the lines go and the absences are told,
   or new lines say why not (`absence_held`); nobody is told twice.
 - The student must **still be in the group**, both when an alert is written and when it is sent: on the group's list on the
