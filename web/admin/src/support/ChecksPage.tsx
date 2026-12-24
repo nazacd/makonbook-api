@@ -53,7 +53,7 @@ export function SupportChecksPage() {
             <PageIcon icon={ClipboardCheck} />
             {t('Homework checks')}
           </h1>
-          <p className="muted">{t('At the start of each lesson, the teacher’s support teacher marks every student’s homework done or not done in the phone app. When they finish, the parents of those not done are told.')}</p>
+          <p className="muted">{t('At the start of each lesson, the teacher’s support teacher marks every student’s homework done or not done in the phone app. When they finish, the parents of those not done are told, unless the student was absent.')}</p>
         </div>
       </div>
       <div className="toolbar">
@@ -180,8 +180,9 @@ export function SupportCheckPage() {
                     {ranOut(s.app) && <div className="faint">{ranOut(s.app)}</div>}
                   </td>
                   <td className="small">
+                    {s.attendance === 'absent' && <span className="chip plain">{t('Absent|alert')}</span>}{' '}
                     {s.mark === null ? (
-                      <span className="faint">{t('Not marked')}</span>
+                      s.attendance !== 'absent' && <span className="faint">{t('Not marked')}</span>
                     ) : (
                       <>
                         <span className={`chip ${s.mark.done ? 'success' : 'danger'}`}>{s.mark.done ? t('Done') : t('Not done')}</span>{' '}

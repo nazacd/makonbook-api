@@ -59,6 +59,12 @@ func TestExplainCourseItem(t *testing.T) {
 	}
 	// Out of the day's messages: tutor_limit, nothing asked.
 	item.Item = "B1-01-0005"
+	if next, err := w.s.CourseNextAt(ctx, who); err != nil || next == nil || !next.Equal(w.s.NextDay()) {
+		t.Errorf("at the limit, again at %v (%v)", next, err)
+	}
+	if next, err := w.s.CourseNextAt(ctx, Who{Student: 12}); err != nil || next != nil {
+		t.Errorf("another student, again at %v (%v)", next, err)
+	}
 	if _, _, err := w.s.ExplainCourseItem(ctx, who, item); !errors.Is(err, ErrLimit) || w.b.replies != 1 {
 		t.Errorf("past the limit: %v (%d replies)", err, w.b.replies)
 	}
@@ -89,7 +95,8 @@ func (b *slowBrain) Reply(ctx context.Context, r ReplyRequest, onText func(strin
 }
 
 // Two taps at once share one call and count once, and the student going away
-// doesn't stop it; a refusal isn't kept as an explanation (review L6).
+// doesn't stop it (review L6). A refusal is remembered: asked again it is the
+// same, without a call, and counted once (review N5).
 func TestExplainOnce(t *testing.T) {
 	w := newWorld(t)
 	b := &slowBrain{brain: w.b, gate: make(chan struct{})}
@@ -140,11 +147,21 @@ func TestExplainOnce(t *testing.T) {
 
 	b.refuse = true
 	item.Item = "B1-01-0005"
-	if _, _, err := w.s.ExplainCourseItem(t.Context(), who, item); !errors.Is(err, ErrUnavailable) {
-		t.Errorf("a refusal: %v", err)
+	for i := range 3 {
+		if _, text, err := w.s.ExplainCourseItem(t.Context(), who, item); !errors.Is(err, ErrUnavailable) || text != "" {
+			t.Errorf("a refusal, time %d: %q %v", i+1, text, err)
+		}
+		b.refuse = false // a new call would be answered
 	}
-	b.refuse = false
-	if _, text, err := w.s.ExplainCourseItem(t.Context(), who, item); err != nil || text == refusedText {
-		t.Errorf("after a refusal: %q %v", text, err)
+	if left, _ := w.s.Left(t.Context(), who); w.b.replies != 2 || left != w.s.DailyLimit-2 {
+		t.Errorf("the refusal: %d calls in all, %d left of %d", w.b.replies, left, w.s.DailyLimit)
+	}
+	// Even with the day's messages used up, it is his answer, not the limit.
+	w.s.DailyLimit = 1
+	if _, err := w.pool.Exec(t.Context(), `INSERT INTO tutor_messages (thread_id, role, body, counted) SELECT $1::uuid, 'student', 'x', true FROM generate_series(1, $2::int)`, ids[0], CourseDaily); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := w.s.ExplainCourseItem(t.Context(), who, item); !errors.Is(err, ErrUnavailable) {
+		t.Errorf("the refusal past the limit: %v", err)
 	}
 }

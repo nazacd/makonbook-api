@@ -78,6 +78,16 @@ func disciplineSubject(d string) Subject {
 	return ""
 }
 
+// GroupSubject is a group's subject for whoever has no more than the group:
+// what its name says, else its discipline (often wrong, see above); "" when
+// neither says one, or one says both.
+func GroupSubject(name, discipline string) Subject {
+	if n := strings.ToUpper(name); reMath.MatchString(n) || reEnglish.MatchString(n) {
+		return nameSubject(name)
+	}
+	return nameSubject(discipline)
+}
+
 // Groups is HolliHop's groups, and each teacher's usual subject learned from
 // the groups whose names say theirs.
 type Groups struct {

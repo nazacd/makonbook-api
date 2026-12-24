@@ -11,17 +11,131 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const absenceChannelOff = `-- name: AbsenceChannelOff :exec
+DELETE FROM absence_channels WHERE channel = $1
+`
+
+func (q *Queries) AbsenceChannelOff(ctx context.Context, channel string) error {
+	_, err := q.db.Exec(ctx, absenceChannelOff, channel)
+	return err
+}
+
+const absenceChannelOn = `-- name: AbsenceChannelOn :one
+
+INSERT INTO absence_channels (channel, on_since) VALUES ($1, $2::timestamptz)
+ON CONFLICT (channel) DO UPDATE SET on_since = absence_channels.on_since
+RETURNING on_since
+`
+
+type AbsenceChannelOnParams struct {
+	Channel string
+	Now     pgtype.Timestamptz
+}
+
+// Absences (43.4) --------------------------------------------------------------------
+// A channel found on keeps the time it was first found so.
+func (q *Queries) AbsenceChannelOn(ctx context.Context, arg AbsenceChannelOnParams) (pgtype.Timestamptz, error) {
+	row := q.db.QueryRow(ctx, absenceChannelOn, arg.Channel, arg.Now)
+	var on_since pgtype.Timestamptz
+	err := row.Scan(&on_since)
+	return on_since, err
+}
+
+const absenceLessons = `-- name: AbsenceLessons :many
+SELECT s.id, s.group_id, s.date, s.ends_at, g.name AS group_name, g.discipline
+FROM attendance_sessions s JOIN groups g ON g.id = s.group_id
+WHERE s.group_id > 0 AND s.finished_at IS NOT NULL
+  AND s.ends_at <= $1::timestamptz AND s.ends_at > $2::timestamptz
+  AND NOT EXISTS (SELECT 1 FROM absence_lessons l WHERE l.session_id = s.id)
+  AND (s.finished_by IS DISTINCT FROM 'auto'
+       OR EXISTS (SELECT 1 FROM attendance_marks m WHERE m.session_id = s.id AND m.source IN ('scan', 'teacher', 'admin')))
+ORDER BY s.ends_at, s.id
+`
+
+type AbsenceLessonsParams struct {
+	EndedBefore pgtype.Timestamptz
+	EndedAfter  pgtype.Timestamptz
+}
+
+type AbsenceLessonsRow struct {
+	ID         pgtype.UUID
+	GroupID    int32
+	Date       pgtype.Date
+	EndsAt     pgtype.Timestamptz
+	GroupName  string
+	Discipline string
+}
+
+// Lessons that ended long enough ago with their attendance finished, whose
+// absences weren't told yet. Not one the worker finished with nobody scanned
+// or marked by a teacher: attendance was opened there, never taken.
+func (q *Queries) AbsenceLessons(ctx context.Context, arg AbsenceLessonsParams) ([]AbsenceLessonsRow, error) {
+	rows, err := q.db.Query(ctx, absenceLessons, arg.EndedBefore, arg.EndedAfter)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []AbsenceLessonsRow
+	for rows.Next() {
+		var i AbsenceLessonsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.GroupID,
+			&i.Date,
+			&i.EndsAt,
+			&i.GroupName,
+			&i.Discipline,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const absentStudents = `-- name: AbsentStudents :many
+SELECT m.student_client_id
+FROM attendance_marks m JOIN students s ON s.client_id = m.student_client_id AND s.deactivated_at IS NULL
+WHERE m.session_id = $1 AND m.state = 'absent'
+ORDER BY m.student_client_id
+`
+
+func (q *Queries) AbsentStudents(ctx context.Context, sessionID pgtype.UUID) ([]int32, error) {
+	rows, err := q.db.Query(ctx, absentStudents, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []int32
+	for rows.Next() {
+		var student_client_id int32
+		if err := rows.Scan(&student_client_id); err != nil {
+			return nil, err
+		}
+		items = append(items, student_client_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const adminAlerts = `-- name: AdminAlerts :many
-SELECT a.id, a.check_id, a.student_client_id, a.channel, a.target, a.status, a.tries, a.error, a.created_at, a.sent_at,
-       s.first_name, s.last_name, c.day, c.group_id, g.name AS group_name, coalesce(g.office_id, 0)::int AS office_id, coalesce(o.name, '')::text AS office_name
+SELECT a.id, a.kind, a.check_id, a.session_id, a.student_client_id, a.channel, a.target, a.status, a.tries, a.error, a.created_at, a.sent_at,
+       s.first_name, s.last_name, coalesce(c.day, se.date)::date AS day, g.id AS group_id, g.name AS group_name,
+       coalesce(g.office_id, 0)::int AS office_id, coalesce(o.name, '')::text AS office_name
 FROM homework_alerts a
-JOIN homework_checks c ON c.id = a.check_id
-JOIN groups g ON g.id = c.group_id
+LEFT JOIN homework_checks c ON c.id = a.check_id
+LEFT JOIN attendance_sessions se ON se.id = a.session_id
+JOIN groups g ON g.id = coalesce(c.group_id, se.group_id)
 LEFT JOIN offices o ON o.id = g.office_id
 JOIN students s ON s.client_id = a.student_client_id
-WHERE c.day = $1::date AND ($2::bool OR g.office_id = ANY ($3::int[]))
+WHERE coalesce(c.day, se.date) = $1::date AND ($2::bool OR g.office_id = ANY ($3::int[]))
   AND ($4::int IS NULL OR g.office_id = $4)
-ORDER BY g.name, s.last_name, s.first_name, a.channel, a.id
+ORDER BY g.name, s.last_name, s.first_name, a.kind, a.channel, a.id
 `
 
 type AdminAlertsParams struct {
@@ -33,7 +147,9 @@ type AdminAlertsParams struct {
 
 type AdminAlertsRow struct {
 	ID              int64
+	Kind            string
 	CheckID         pgtype.UUID
+	SessionID       pgtype.UUID
 	StudentClientID int32
 	Channel         string
 	Target          string
@@ -51,7 +167,7 @@ type AdminAlertsRow struct {
 	OfficeName      string
 }
 
-// The admin panel's alert log of a day (the checks' day) in the admin's branches.
+// The admin panel's alert log of a day (the lessons' day) in the admin's branches.
 func (q *Queries) AdminAlerts(ctx context.Context, arg AdminAlertsParams) ([]AdminAlertsRow, error) {
 	rows, err := q.db.Query(ctx, adminAlerts,
 		arg.Day,
@@ -68,7 +184,9 @@ func (q *Queries) AdminAlerts(ctx context.Context, arg AdminAlertsParams) ([]Adm
 		var i AdminAlertsRow
 		if err := rows.Scan(
 			&i.ID,
+			&i.Kind,
 			&i.CheckID,
+			&i.SessionID,
 			&i.StudentClientID,
 			&i.Channel,
 			&i.Target,
@@ -241,7 +359,7 @@ func (q *Queries) AdminClashes(ctx context.Context, arg AdminClashesParams) ([]A
 }
 
 const alertEnded = `-- name: AlertEnded :exec
-UPDATE homework_alerts SET status = $1, error = $2 WHERE id = $3
+UPDATE homework_alerts SET status = $1, error = $2, to_report = $1::text IN ('failed', 'unknown') WHERE id = $3
 `
 
 type AlertEndedParams struct {
@@ -283,6 +401,53 @@ type AlertSentParams struct {
 func (q *Queries) AlertSent(ctx context.Context, arg AlertSentParams) error {
 	_, err := q.db.Exec(ctx, alertSent, arg.Now, arg.ID)
 	return err
+}
+
+const alertsReported = `-- name: AlertsReported :exec
+UPDATE homework_alerts SET to_report = false WHERE id = ANY ($1::bigint[])
+`
+
+func (q *Queries) AlertsReported(ctx context.Context, ids []int64) error {
+	_, err := q.db.Exec(ctx, alertsReported, ids)
+	return err
+}
+
+const alertsToReport = `-- name: AlertsToReport :many
+SELECT id, kind, channel, status, error FROM homework_alerts WHERE to_report ORDER BY id
+`
+
+type AlertsToReportRow struct {
+	ID      int64
+	Kind    string
+	Channel string
+	Status  string
+	Error   string
+}
+
+func (q *Queries) AlertsToReport(ctx context.Context) ([]AlertsToReportRow, error) {
+	rows, err := q.db.Query(ctx, alertsToReport)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []AlertsToReportRow
+	for rows.Next() {
+		var i AlertsToReportRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Kind,
+			&i.Channel,
+			&i.Status,
+			&i.Error,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const attach = `-- name: Attach :execrows
@@ -412,6 +577,43 @@ func (q *Queries) Attached(ctx context.Context, supportTeacherID int32) ([]Attac
 	return items, nil
 }
 
+const attendanceOf = `-- name: AttendanceOf :many
+SELECT m.student_client_id, m.state
+FROM attendance_sessions s JOIN attendance_marks m ON m.session_id = s.id
+WHERE s.group_id = $1 AND s.date = $2::date AND m.state <> 'pending'
+`
+
+type AttendanceOfParams struct {
+	GroupID int32
+	Day     pgtype.Date
+}
+
+type AttendanceOfRow struct {
+	StudentClientID int32
+	State           string
+}
+
+// What the attendance of a group's lesson says so far (pending: nothing yet).
+func (q *Queries) AttendanceOf(ctx context.Context, arg AttendanceOfParams) ([]AttendanceOfRow, error) {
+	rows, err := q.db.Query(ctx, attendanceOf, arg.GroupID, arg.Day)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []AttendanceOfRow
+	for rows.Next() {
+		var i AttendanceOfRow
+		if err := rows.Scan(&i.StudentClientID, &i.State); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const checkAlertCounts = `-- name: CheckAlertCounts :many
 SELECT channel, status, count(*)::int AS n FROM homework_alerts WHERE check_id = $1 GROUP BY channel, status ORDER BY channel, status
 `
@@ -497,11 +699,17 @@ func (q *Queries) CheckMarks(ctx context.Context, ids []pgtype.UUID) ([]CheckMar
 const claimAlert = `-- name: ClaimAlert :one
 UPDATE homework_alerts a
 SET status = 'sending', next_at = $1::timestamptz, tries = a.tries + 1
-FROM homework_checks c, groups g, students s
-WHERE a.id = (SELECT x.id FROM homework_alerts x WHERE x.status = 'pending' AND x.next_at <= $2::timestamptz
-              ORDER BY x.next_at, x.id LIMIT 1 FOR UPDATE SKIP LOCKED)
-  AND c.id = a.check_id AND g.id = c.group_id AND s.client_id = a.student_client_id
-RETURNING a.id, a.channel, a.target, a.tries, a.student_client_id, s.first_name, g.name AS group_name, c.day,
+FROM (SELECT x.id, coalesce(c.group_id, se.group_id) AS group_id, coalesce(c.day, se.date) AS day
+      FROM homework_alerts x
+      LEFT JOIN homework_checks c ON c.id = x.check_id
+      LEFT JOIN attendance_sessions se ON se.id = x.session_id
+      WHERE x.status = 'pending' AND x.next_at <= $2::timestamptz
+      ORDER BY x.next_at, x.id LIMIT 1 FOR UPDATE OF x SKIP LOCKED) l,
+     groups g, students s
+WHERE a.id = l.id AND g.id = l.group_id AND s.client_id = a.student_client_id
+RETURNING a.id, a.kind, a.channel, a.target, a.tries, a.student_client_id, s.first_name, g.name AS group_name, g.discipline, l.day::date AS day,
+          coalesce((SELECT m.state FROM attendance_sessions ses JOIN attendance_marks m ON m.session_id = ses.id
+                    WHERE ses.group_id = l.group_id AND ses.date = l.day AND m.student_client_id = a.student_client_id AND m.state <> 'pending'), '')::text AS attendance,
           coalesce((SELECT b.lang FROM parent_bot_chats b WHERE a.channel = 'telegram' AND b.chat_id::text = a.target), 'uz')::text AS lang,
           (s.deactivated_at IS NULL AND EXISTS (
               SELECT 1 FROM parent_contacts p
@@ -521,13 +729,16 @@ type ClaimAlertParams struct {
 
 type ClaimAlertRow struct {
 	ID              int64
+	Kind            string
 	Channel         string
 	Target          string
 	Tries           int16
 	StudentClientID int32
 	FirstName       string
 	GroupName       string
+	Discipline      string
 	Day             pgtype.Date
+	Attendance      string
 	Lang            string
 	Still           bool
 }
@@ -535,18 +746,23 @@ type ClaimAlertRow struct {
 // The next alert due, claimed until lease (another worker skips it). still:
 // the number is still a parent's of the student (or the chat still linked
 // with one), the student still active, the number not on too many students.
+// attendance: what the lesson's attendance says of the student now (” when
+// nothing).
 func (q *Queries) ClaimAlert(ctx context.Context, arg ClaimAlertParams) (ClaimAlertRow, error) {
 	row := q.db.QueryRow(ctx, claimAlert, arg.Lease, arg.Now, arg.MaxStudents)
 	var i ClaimAlertRow
 	err := row.Scan(
 		&i.ID,
+		&i.Kind,
 		&i.Channel,
 		&i.Target,
 		&i.Tries,
 		&i.StudentClientID,
 		&i.FirstName,
 		&i.GroupName,
+		&i.Discipline,
 		&i.Day,
+		&i.Attendance,
 		&i.Lang,
 		&i.Still,
 	)
@@ -692,19 +908,23 @@ func (q *Queries) DropUnplanned(ctx context.Context, arg DropUnplannedParams) (i
 }
 
 const expireAlerts = `-- name: ExpireAlerts :execrows
-UPDATE homework_alerts a SET status = 'skipped', error = $1
-FROM homework_checks c
-WHERE c.id = a.check_id AND a.status = 'pending' AND c.finished_at <= $2::timestamptz
+UPDATE homework_alerts a
+SET status = CASE WHEN a.tries > 0 THEN 'failed' ELSE 'skipped' END, to_report = a.tries > 0,
+    error = $1::text || CASE WHEN a.tries > 0 THEN '; refused until then: ' || a.error ELSE '' END
+WHERE a.status = 'pending'
+  AND coalesce((SELECT c.finished_at FROM homework_checks c WHERE c.id = a.check_id),
+               (SELECT se.ends_at FROM attendance_sessions se WHERE se.id = a.session_id)) <= $2::timestamptz
 `
 
 type ExpireAlertsParams struct {
-	Error          string
-	FinishedBefore pgtype.Timestamptz
+	Error  string
+	Before pgtype.Timestamptz
 }
 
-// Alerts of checks finished too long ago are not sent any more.
+// Alerts of checks finished, or of lessons ended, too long ago are not sent
+// any more: failed when they were refused until then, else skipped.
 func (q *Queries) ExpireAlerts(ctx context.Context, arg ExpireAlertsParams) (int64, error) {
-	result, err := q.db.Exec(ctx, expireAlerts, arg.Error, arg.FinishedBefore)
+	result, err := q.db.Exec(ctx, expireAlerts, arg.Error, arg.Before)
 	if err != nil {
 		return 0, err
 	}
@@ -726,7 +946,7 @@ func (q *Queries) FinishCheck(ctx context.Context, arg FinishCheckParams) error 
 }
 
 const getCheck = `-- name: GetCheck :one
-SELECT c.id, c.group_id, c.day, c.support_teacher_id, c.teacher_ids, c.starts_at, c.ends_at, c.covers_from, c.status, c.finished_at, c.created_at, g.name AS group_name, coalesce(g.office_id, 0)::int AS office_id, coalesce(o.name, '')::text AS office_name
+SELECT c.id, c.group_id, c.day, c.support_teacher_id, c.teacher_ids, c.starts_at, c.ends_at, c.covers_from, c.status, c.finished_at, c.created_at, g.name AS group_name, g.discipline, coalesce(g.office_id, 0)::int AS office_id, coalesce(o.name, '')::text AS office_name
 FROM homework_checks c JOIN groups g ON g.id = c.group_id LEFT JOIN offices o ON o.id = g.office_id
 WHERE c.id = $1
 `
@@ -744,6 +964,7 @@ type GetCheckRow struct {
 	FinishedAt       pgtype.Timestamptz
 	CreatedAt        pgtype.Timestamptz
 	GroupName        string
+	Discipline       string
 	OfficeID         int32
 	OfficeName       string
 }
@@ -764,6 +985,7 @@ func (q *Queries) GetCheck(ctx context.Context, id pgtype.UUID) (GetCheckRow, er
 		&i.FinishedAt,
 		&i.CreatedAt,
 		&i.GroupName,
+		&i.Discipline,
 		&i.OfficeID,
 		&i.OfficeName,
 	)
@@ -835,13 +1057,15 @@ func (q *Queries) GroupChecks(ctx context.Context, arg GroupChecksParams) ([]Gro
 }
 
 const insertAlert = `-- name: InsertAlert :exec
-INSERT INTO homework_alerts (check_id, student_client_id, channel, target, status, error, sent_at, next_at)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-ON CONFLICT (check_id, student_client_id, channel, target) DO NOTHING
+INSERT INTO homework_alerts (kind, check_id, session_id, student_client_id, channel, target, status, error, sent_at, next_at)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+ON CONFLICT DO NOTHING
 `
 
 type InsertAlertParams struct {
+	Kind            string
 	CheckID         pgtype.UUID
+	SessionID       pgtype.UUID
 	StudentClientID int32
 	Channel         string
 	Target          string
@@ -851,9 +1075,12 @@ type InsertAlertParams struct {
 	NextAt          pgtype.Timestamptz
 }
 
+// An alert of a check (kind homework) or of a lesson's attendance (absence).
 func (q *Queries) InsertAlert(ctx context.Context, arg InsertAlertParams) error {
 	_, err := q.db.Exec(ctx, insertAlert,
+		arg.Kind,
 		arg.CheckID,
+		arg.SessionID,
 		arg.StudentClientID,
 		arg.Channel,
 		arg.Target,
@@ -980,8 +1207,21 @@ func (q *Queries) LockPlan(ctx context.Context, key int64) error {
 	return err
 }
 
+const lockReport = `-- name: LockReport :one
+SELECT told_at FROM homework_alert_reports WHERE told_at <= $1::timestamptz FOR UPDATE SKIP LOCKED
+`
+
+// The admins' chat is told of failures by one worker at a time: no row while
+// another does, or when it was told after not_after.
+func (q *Queries) LockReport(ctx context.Context, notAfter pgtype.Timestamptz) (pgtype.Timestamptz, error) {
+	row := q.db.QueryRow(ctx, lockReport, notAfter)
+	var told_at pgtype.Timestamptz
+	err := row.Scan(&told_at)
+	return told_at, err
+}
+
 const loseAlerts = `-- name: LoseAlerts :execrows
-UPDATE homework_alerts SET status = 'unknown', error = 'the worker stopped while sending: it may have arrived'
+UPDATE homework_alerts SET status = 'unknown', to_report = true, error = 'the worker stopped while sending: it may have arrived'
 WHERE status = 'sending' AND next_at <= $1::timestamptz
 `
 
@@ -1115,7 +1355,7 @@ func (q *Queries) ResolveClashes(ctx context.Context, ids []int64) error {
 
 const rosterOn = `-- name: RosterOn :many
 SELECT st.client_id, st.first_name, st.last_name, cr.photo_id,
-       (CASE WHEN bool_or(e.begin_date IS NULL) THEN NULL ELSE min(e.begin_date) END)::date AS joined
+       (CASE WHEN bool_or(e.begin_date IS NULL) THEN NULL ELSE min(coalesce(e.joined, e.begin_date)) END)::date AS joined
 FROM enrollments e
 JOIN students st ON st.client_id = e.student_client_id AND st.deactivated_at IS NULL
 LEFT JOIN credentials cr ON cr.person_kind = 'student' AND cr.person_id = st.client_id
@@ -1142,7 +1382,8 @@ type RosterOnRow struct {
 
 // The students of a group on a day (HolliHop's names: staff work from
 // HolliHop, spec 21.6), with their photo and the day they joined the group
-// (null: not known, taken as always).
+// (null: not known, taken as always); a renewed enrollment joined when the
+// first one did.
 func (q *Queries) RosterOn(ctx context.Context, arg RosterOnParams) ([]RosterOnRow, error) {
 	rows, err := q.db.Query(ctx, rosterOn, arg.GroupID, arg.Day)
 	if err != nil {
@@ -1212,6 +1453,15 @@ func (q *Queries) SetMark(ctx context.Context, arg SetMarkParams) error {
 		arg.Done,
 		arg.MarkedBy,
 	)
+	return err
+}
+
+const setReported = `-- name: SetReported :exec
+UPDATE homework_alert_reports SET told_at = $1::timestamptz
+`
+
+func (q *Queries) SetReported(ctx context.Context, now pgtype.Timestamptz) error {
+	_, err := q.db.Exec(ctx, setReported, now)
 	return err
 }
 
@@ -1455,6 +1705,24 @@ func (q *Queries) SupportTeacher(ctx context.Context, teacherID int32) (SupportT
 		&i.Employed,
 	)
 	return i, err
+}
+
+const takeAbsenceLesson = `-- name: TakeAbsenceLesson :execrows
+INSERT INTO absence_lessons (session_id, told_at) VALUES ($1, $2::timestamptz) ON CONFLICT DO NOTHING
+`
+
+type TakeAbsenceLessonParams struct {
+	SessionID pgtype.UUID
+	Now       pgtype.Timestamptz
+}
+
+// 0 rows: another worker told it.
+func (q *Queries) TakeAbsenceLesson(ctx context.Context, arg TakeAbsenceLessonParams) (int64, error) {
+	result, err := q.db.Exec(ctx, takeAbsenceLesson, arg.SessionID, arg.Now)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const teacher = `-- name: Teacher :one

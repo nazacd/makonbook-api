@@ -388,8 +388,9 @@ func newRunner(cfg config.Config, pool *pgxpool.Pool, log *slog.Logger) *hhsync.
 }
 
 // homeworkService is the homework check as the worker runs it (spec 43):
-// the managers told of clashes, the alerts sent by SMS (PARENT_SMS=on) and
-// by the parents' bot (TELEGRAM_PARENTS_TOKEN).
+// the managers told of clashes and failed alerts, the absences told, the
+// alerts sent by SMS (PARENT_SMS=on: homework; PARENT_SMS_ABSENCE=on:
+// absences) and by the parents' bot (TELEGRAM_PARENTS_TOKEN).
 func homeworkService(cfg config.Config, pool *pgxpool.Pool, log *slog.Logger) *homework.Service {
 	var notifier alert.Notifier = alert.Log{Logger: log}
 	if cfg.TelegramBotToken != "" {
@@ -400,9 +401,15 @@ func homeworkService(cfg config.Config, pool *pgxpool.Pool, log *slog.Logger) *h
 		adminURL = "https://" + cfg.AdminHost
 	}
 	svc := homework.NewService(pool, cfg.Location, log).WithNotifier(notifier, adminURL)
-	if sender := smsSender(cfg, log); cfg.ParentSMS && sender != nil {
-		svc.WithSMS(sender, cfg.PlayMobileParentTemplate, cfg.ParentSMSLang)
+	sender := smsSender(cfg, log)
+	if cfg.ParentSMS && sender != nil {
+		svc.WithSMS(homework.KindHomework, sender, cfg.PlayMobileParentTemplate, cfg.ParentSMSLang)
 	}
+	if cfg.ParentSMSAbsence && sender != nil {
+		svc.WithSMS(homework.KindAbsence, sender, cfg.PlayMobileAbsenceTemplate, cfg.ParentSMSLang)
+	}
+	svc.WithChannels(homework.Channels{SMS: cfg.ParentSMS && sender != nil, AbsenceSMS: cfg.ParentSMSAbsence && sender != nil,
+		Telegram: cfg.TelegramParentsToken != ""})
 	if cfg.TelegramParentsToken != "" {
 		svc.WithTelegram(telegram.New(cfg.TelegramParentsToken))
 	}
@@ -613,6 +620,9 @@ func syncOnce(ctx context.Context, cfg config.Config, log *slog.Logger, mode hhs
 func summary(r hhsync.Report) map[string]any {
 	p := r.People
 	parentPhones := map[string]any{"kept": p.ParentPhones, "dropped": p.ParentPhonesDropped, "students_without_the_field": p.ParentsNotSent}
+	if n := p.ParentPhonesSystem; n != nil {
+		parentPhones["allow_system_messages"] = map[string]int{"yes": n.Allowed, "no": n.NotAllowed, "not_said": n.NotSaid}
+	}
 	if r.Parents != "" {
 		parentPhones["warning"] = r.Parents
 	}

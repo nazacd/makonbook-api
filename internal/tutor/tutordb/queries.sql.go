@@ -219,6 +219,24 @@ func (q *Queries) CourseExplanation(ctx context.Context, arg CourseExplanationPa
 	return i, err
 }
 
+const courseRefused = `-- name: CourseRefused :one
+SELECT EXISTS (SELECT 1 FROM tutor_threads
+               WHERE student_client_id = $1 AND course = $2 AND course_item = $3 AND refused_at IS NOT NULL)
+`
+
+type CourseRefusedParams struct {
+	Student    int32
+	Course     pgtype.Text
+	CourseItem pgtype.Text
+}
+
+func (q *Queries) CourseRefused(ctx context.Context, arg CourseRefusedParams) (bool, error) {
+	row := q.db.QueryRow(ctx, courseRefused, arg.Student, arg.Course, arg.CourseItem)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
 const getGuide = `-- name: GetGuide :one
 
 SELECT guide, model FROM tutor_guides WHERE question_id = $1 AND version = $2
@@ -285,7 +303,7 @@ func (q *Queries) GetSeen(ctx context.Context, arg GetSeenParams) (TutorRemixSee
 }
 
 const getThread = `-- name: GetThread :one
-SELECT id, student_client_id, question_id, remix_id, assessment_id, mode, step, created_at, updated_at, course, course_item FROM tutor_threads WHERE id = $1 AND student_client_id = $2
+SELECT id, student_client_id, question_id, remix_id, assessment_id, mode, step, created_at, updated_at, course, course_item, refused_at FROM tutor_threads WHERE id = $1 AND student_client_id = $2
 `
 
 type GetThreadParams struct {
@@ -308,6 +326,7 @@ func (q *Queries) GetThread(ctx context.Context, arg GetThreadParams) (TutorThre
 		&i.UpdatedAt,
 		&i.Course,
 		&i.CourseItem,
+		&i.RefusedAt,
 	)
 	return i, err
 }
@@ -360,11 +379,31 @@ func (q *Queries) HintsOpened(ctx context.Context, arg HintsOpenedParams) (int32
 	return column_1, err
 }
 
+const insertCourseRefusal = `-- name: InsertCourseRefusal :one
+INSERT INTO tutor_threads (student_client_id, course, course_item, mode, refused_at)
+VALUES ($1, $2, $3, 'ask', now())
+RETURNING id
+`
+
+type InsertCourseRefusalParams struct {
+	Student    int32
+	Course     pgtype.Text
+	CourseItem pgtype.Text
+}
+
+// Mako declined to explain a course's exercise to the student.
+func (q *Queries) InsertCourseRefusal(ctx context.Context, arg InsertCourseRefusalParams) (pgtype.UUID, error) {
+	row := q.db.QueryRow(ctx, insertCourseRefusal, arg.Student, arg.Course, arg.CourseItem)
+	var id pgtype.UUID
+	err := row.Scan(&id)
+	return id, err
+}
+
 const insertCourseThread = `-- name: InsertCourseThread :one
 
 INSERT INTO tutor_threads (student_client_id, course, course_item, mode)
 VALUES ($1, $2, $3, 'ask')
-RETURNING id, student_client_id, question_id, remix_id, assessment_id, mode, step, created_at, updated_at, course, course_item
+RETURNING id, student_client_id, question_id, remix_id, assessment_id, mode, step, created_at, updated_at, course, course_item, refused_at
 `
 
 type InsertCourseThreadParams struct {
@@ -389,6 +428,7 @@ func (q *Queries) InsertCourseThread(ctx context.Context, arg InsertCourseThread
 		&i.UpdatedAt,
 		&i.Course,
 		&i.CourseItem,
+		&i.RefusedAt,
 	)
 	return i, err
 }
@@ -496,7 +536,7 @@ const insertThread = `-- name: InsertThread :one
 
 INSERT INTO tutor_threads (student_client_id, question_id, remix_id, assessment_id, mode)
 VALUES ($1, $2, $3, $4, $5)
-RETURNING id, student_client_id, question_id, remix_id, assessment_id, mode, step, created_at, updated_at, course, course_item
+RETURNING id, student_client_id, question_id, remix_id, assessment_id, mode, step, created_at, updated_at, course, course_item, refused_at
 `
 
 type InsertThreadParams struct {
@@ -529,6 +569,7 @@ func (q *Queries) InsertThread(ctx context.Context, arg InsertThreadParams) (Tut
 		&i.UpdatedAt,
 		&i.Course,
 		&i.CourseItem,
+		&i.RefusedAt,
 	)
 	return i, err
 }
@@ -671,7 +712,7 @@ func (q *Queries) ThreadMessages(ctx context.Context, threadID pgtype.UUID) ([]T
 }
 
 const threadsFor = `-- name: ThreadsFor :many
-SELECT t.id, t.student_client_id, t.question_id, t.remix_id, t.assessment_id, t.mode, t.step, t.created_at, t.updated_at, t.course, t.course_item, (SELECT count(*) FROM tutor_messages m WHERE m.thread_id = t.id)::int AS messages
+SELECT t.id, t.student_client_id, t.question_id, t.remix_id, t.assessment_id, t.mode, t.step, t.created_at, t.updated_at, t.course, t.course_item, t.refused_at, (SELECT count(*) FROM tutor_messages m WHERE m.thread_id = t.id)::int AS messages
 FROM tutor_threads t
 WHERE t.student_client_id = $1 AND t.question_id = $2
   AND t.remix_id IS NOT DISTINCT FROM $3::uuid
@@ -697,6 +738,7 @@ type ThreadsForRow struct {
 	UpdatedAt       pgtype.Timestamptz
 	Course          pgtype.Text
 	CourseItem      pgtype.Text
+	RefusedAt       pgtype.Timestamptz
 	Messages        int32
 }
 
@@ -722,6 +764,7 @@ func (q *Queries) ThreadsFor(ctx context.Context, arg ThreadsForParams) ([]Threa
 			&i.UpdatedAt,
 			&i.Course,
 			&i.CourseItem,
+			&i.RefusedAt,
 			&i.Messages,
 		); err != nil {
 			return nil, err

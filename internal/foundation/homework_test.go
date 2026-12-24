@@ -16,11 +16,14 @@ import (
 type fakeMako struct {
 	off   bool
 	err   error
+	next  *time.Time
 	calls atomic.Int32
 	last  ExplainRequest
 }
 
 func (f *fakeMako) On() bool { return !f.off }
+
+func (f *fakeMako) NextAt(context.Context, int32) (*time.Time, error) { return f.next, nil }
 
 func (f *fakeMako) Explain(_ context.Context, r ExplainRequest) (Explanation, error) {
 	f.calls.Add(1)
@@ -123,6 +126,9 @@ func TestHomeworkRule(t *testing.T) {
 	if r.status != http.StatusOK || len(worked) != 2 || r.body["mistake"].(map[string]any)["solution_opened"] != true {
 		t.Fatalf("the solution: %d %s", r.status, r.raw)
 	}
+	if w := worked[0].(map[string]any); w["kind"] != "example" || fmt.Sprint(w["solution"]) != `[map[do:Add the numbers. math:\(2\) why:One and one.]]` {
+		t.Errorf("the worked example: %v", w)
+	}
 	if w := worked[1].(map[string]any); w["kind"] != "try" || w["hint"] != "Count." {
 		t.Errorf("the worked try: %v", w)
 	}
@@ -131,7 +137,7 @@ func TestHomeworkRule(t *testing.T) {
 	if r.status != http.StatusOK || r.body["explanation"] == "" || r.body["mistake"].(map[string]any)["revised"] != true {
 		t.Fatalf("Mako: %d %s", r.status, r.raw)
 	}
-	if mako.last.Answer != `\(8\)` || mako.last.Grounding == "" || !slices.Equal(mako.last.Typed, []string{"9"}) || mako.last.Set != "Add." {
+	if mako.last.Answer != `\(8\)` || !strings.Contains(mako.last.Grounding, "One and one.") || !slices.Equal(mako.last.Typed, []string{"9"}) || mako.last.Set != "Add." {
 		t.Errorf("what Mako was told: %+v", mako.last)
 	}
 
@@ -172,7 +178,7 @@ func TestHomeworkRule(t *testing.T) {
 	}
 	e.answerSimilar(one, r, true)
 	r = e.do(get, hwPath, one, "")
-	if pr := r.body["progress"].(map[string]any); pr["done_in_app"] != true || pr["similar_done"] != 1.0 || pr["revised"] != 1.0 {
+	if pr := r.body["progress"].(map[string]any); pr["done_in_app"] != true || pr["similar_done"] != 1.0 || pr["revised"] != 1.0 || pr["done"] != 1.0 {
 		t.Errorf("done in the app: %s", r.raw)
 	}
 	if r := e.do(post, hwPath+"/mistakes/B1-01-0004/similar", one, ""); r.status != http.StatusConflict || r.body["error"].(map[string]any)["code"] != CodeSimilarDone {
@@ -182,6 +188,7 @@ func TestHomeworkRule(t *testing.T) {
 	if hp := lesson1(e, one)["progress"].(map[string]any)["homework"].(map[string]any); hp["done_in_app"] != true {
 		t.Errorf("the map's homework: %v", hp)
 	}
+	e.exec(`INSERT INTO lesson_days (group_id, date, minutes, schedule_item_ids) VALUES (100, '` + e.svc.today().Format(time.DateOnly) + `', 90, '{}') ON CONFLICT DO NOTHING`)
 	// What the check sees: the lesson the group started, the student's homework.
 	ch, err := e.svc.GroupHomework(e.ctx, 100, nil, e.svc.today().AddDate(0, 0, 1), []CheckStudent{{ID: 1}})
 	if err != nil || ch == nil || len(ch.Lessons) != 1 || ch.Lessons[0].ID != "l-1" || !ch.Students[1][0].Homework.DoneInApp {
@@ -267,8 +274,16 @@ func TestMakoCannotAnswer(t *testing.T) {
 
 	e, one := smallEnv(t, fixture())
 	next := time.Date(2030, 1, 2, 0, 0, 0, 0, time.UTC)
-	e.svc.WithExplainer(&fakeMako{err: &TutorLimitError{Next: next}})
+	mako := &fakeMako{err: &TutorLimitError{Next: next}}
+	e.svc.WithExplainer(mako)
 	e.wrongCore(one)
+	if r := e.do(get, hwPath, one, ""); !strings.Contains(r.raw, `"mako_next_at":null`) {
+		t.Errorf("not at the limit: %v", r.body["mako_next_at"])
+	}
+	mako.next = &next
+	if r := e.do(get, hwPath, one, ""); r.body["mako_next_at"] != "2030-01-02T00:00:00Z" {
+		t.Errorf("at the limit: %v", r.body["mako_next_at"])
+	}
 	r := e.do(post, hwPath+"/mistakes/B1-01-0004/mako", one, "")
 	er, _ := r.body["error"].(map[string]any)
 	if r.status != http.StatusTooManyRequests || er["code"] != CodeTutorLimit || er["next_at"] != "2030-01-02T00:00:00Z" {
@@ -394,6 +409,9 @@ func TestGroupHomeworkWindow(t *testing.T) {
 		}
 		return strings.Join(ids, " "), ch
 	}
+	for _, d := range []time.Time{d1, d2, d3} {
+		e.exec(`INSERT INTO lesson_days (group_id, date, minutes, schedule_item_ids) VALUES (100, '` + d.Format(time.DateOnly) + `', 90, '{}') ON CONFLICT DO NOTHING`)
+	}
 	joined := d2
 	if _, _, err := e.svc.SeedFlows(e.ctx); err != nil {
 		t.Fatal(err)
@@ -423,5 +441,78 @@ func TestGroupHomeworkWindow(t *testing.T) {
 		if got != "l-1 l-2" || len(ch.Students[1]) != 2 || len(ch.Students[2]) != 1 || ch.Students[2][0].Lesson != "l-2" {
 			t.Errorf("%s: after a missed check: %q %+v", name, got, ch.Students)
 		}
+	}
+}
+
+// Start pressed on a day without a lesson belongs to the next lesson day:
+// nobody is asked for homework not taught yet, and each lesson falls in one
+// check (review N1).
+func TestGroupHomeworkFreeDay(t *testing.T) {
+	e, _ := smallEnv(t, fixture())
+	if _, _, err := e.svc.SeedFlows(e.ctx); err != nil {
+		t.Fatal(err)
+	}
+	// Lessons on days 0, 2, 4 and 6 of the last week.
+	first := e.svc.today().AddDate(0, 0, -7)
+	day := func(n int) time.Time { return first.AddDate(0, 0, n) }
+	e.exec(`DELETE FROM lesson_days WHERE group_id = 100`)
+	lesson := func(n int) {
+		e.exec(`INSERT INTO lesson_days (group_id, date, minutes, schedule_item_ids) VALUES (100, '` + day(n).Format(time.DateOnly) + `', 90, '{}')`)
+	}
+	for n := 0; n <= 6; n += 2 {
+		lesson(n)
+	}
+	start := func(id string, n int) {
+		t.Helper()
+		d := day(n)
+		if _, err := e.svc.pool.Exec(e.ctx, `INSERT INTO foundation_flow_actions (group_id, course, action, place, teacher_id, created_at)
+			SELECT 100, course, 'start', $1, 10, $2 FROM foundation_group_flows WHERE group_id = 100`, id, time.Date(d.Year(), d.Month(), d.Day(), 20, 0, 0, 0, e.svc.loc)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	asked := func(from, on int) string {
+		t.Helper()
+		var f *time.Time
+		if from >= 0 {
+			d := day(from)
+			f = &d
+		}
+		ch, err := e.svc.GroupHomework(e.ctx, 100, f, day(on), []CheckStudent{{ID: 1}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var ids []string
+		for _, l := range ch.Lessons {
+			ids = append(ids, l.ID)
+		}
+		return strings.Join(ids, " ")
+	}
+	e.exec(`DELETE FROM foundation_flow_actions WHERE group_id = 100`)
+	start("l-1", 0)
+	start("l-2", 1) // the evening before day 2's lesson, or late for day 0's
+	if got := asked(-1, 2); got != "l-1" {
+		t.Errorf("the first check asks for %q, want l-1 (l-2 isn't taught yet)", got)
+	}
+	if got := asked(0, 2); got != "l-1" {
+		t.Errorf("day 2 asks for %q, want l-1", got)
+	}
+	if got := asked(2, 4); got != "l-2" {
+		t.Errorf("day 4 asks for %q, want l-2", got)
+	}
+	if got := asked(4, 6); got != "" {
+		t.Errorf("day 6 asks for %q again", got)
+	}
+	// Day 2's lesson is cancelled before it: l-2 waits for day 4's.
+	e.exec(`DELETE FROM lesson_days WHERE group_id = 100 AND date = '` + day(2).Format(time.DateOnly) + `'`)
+	if got := asked(0, 4); got != "l-1" {
+		t.Errorf("after the cancelled lesson, day 4 asks for %q, want l-1", got)
+	}
+	if got := asked(4, 6); got != "l-2" {
+		t.Errorf("after the cancelled lesson, day 6 asks for %q, want l-2", got)
+	}
+	// Cancelled in HolliHop afterwards, but its attendance was taken: it was.
+	e.exec(`INSERT INTO attendance_sessions (group_id, date, teacher_id, secret, starts_at, ends_at) VALUES (100, '` + day(2).Format(time.DateOnly) + `', 10, '\x00', now(), now())`)
+	if got := asked(2, 4); got != "l-2" {
+		t.Errorf("a lesson that was held: day 4 asks for %q, want l-2", got)
 	}
 }

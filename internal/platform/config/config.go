@@ -108,10 +108,14 @@ type Config struct {
 	// The homework alerts' SMS (spec 43.4), through SMS_PROVIDER: off until
 	// PARENT_SMS=on (texts approved with the gateway); ParentSMSLang uz
 	// (default), ru or both; PlayMobileParentTemplate, a Playmobile template
-	// of the alert ({name}, {group}, {date}), else the text is sent as it is.
-	ParentSMS                bool
-	ParentSMSLang            string
-	PlayMobileParentTemplate string
+	// of the alert ({name}, {subject}, {date}), else the text is sent as it is.
+	// ParentSMSAbsence (PARENT_SMS_ABSENCE=on, off by default) sends an SMS
+	// of each absence too, with a template of its own.
+	ParentSMS                 bool
+	ParentSMSAbsence          bool
+	ParentSMSLang             string
+	PlayMobileParentTemplate  string
+	PlayMobileAbsenceTemplate string
 
 	// DemoPassword is the password of the demo accounts store reviewers sign
 	// in with (internal/demo; demo.student and demo.teacher). Secret.
@@ -350,18 +354,23 @@ func Load(getenv func(string) string) (Config, error) {
 	}
 
 	cfg.TelegramParentsToken = strings.TrimSpace(getenv("TELEGRAM_PARENTS_TOKEN"))
-	switch v := strings.ToLower(strings.TrimSpace(getenv("PARENT_SMS"))); v {
-	case "", "off":
-	case "on":
-		cfg.ParentSMS = true
-	default:
-		errs = append(errs, fmt.Errorf("PARENT_SMS must be on or off, got %q", v))
+	onOff := func(name string) bool {
+		switch v := strings.ToLower(strings.TrimSpace(getenv(name))); v {
+		case "", "off":
+		case "on":
+			return true
+		default:
+			errs = append(errs, fmt.Errorf("%s must be on or off, got %q", name, v))
+		}
+		return false
 	}
+	cfg.ParentSMS, cfg.ParentSMSAbsence = onOff("PARENT_SMS"), onOff("PARENT_SMS_ABSENCE")
 	cfg.ParentSMSLang = withDefault(strings.ToLower(strings.TrimSpace(getenv("PARENT_SMS_LANG"))), "uz")
 	if cfg.ParentSMSLang != "uz" && cfg.ParentSMSLang != "ru" && cfg.ParentSMSLang != "both" {
 		errs = append(errs, fmt.Errorf("PARENT_SMS_LANG must be uz, ru or both, got %q", cfg.ParentSMSLang))
 	}
 	cfg.PlayMobileParentTemplate = strings.TrimSpace(getenv("PLAYMOBILE_PARENT_TEMPLATE_ID"))
+	cfg.PlayMobileAbsenceTemplate = strings.TrimSpace(getenv("PLAYMOBILE_ABSENCE_TEMPLATE_ID"))
 
 	cfg.TelegramBotToken = getenv("TELEGRAM_BOT_TOKEN")
 	cfg.TelegramAlertChatID = getenv("TELEGRAM_ALERT_CHAT_ID")
@@ -431,6 +440,9 @@ func Load(getenv func(string) string) (Config, error) {
 	// when it may be tried again (log: development).
 	if cfg.ParentSMS && cfg.SMSProvider != "playmobile" && cfg.SMSProvider != "log" {
 		errs = append(errs, errors.New("PARENT_SMS=on needs SMS_PROVIDER=playmobile (or log in development)"))
+	}
+	if cfg.ParentSMSAbsence && cfg.SMSProvider != "playmobile" && cfg.SMSProvider != "log" {
+		errs = append(errs, errors.New("PARENT_SMS_ABSENCE=on needs SMS_PROVIDER=playmobile (or log in development)"))
 	}
 
 	return cfg, errors.Join(errs...)

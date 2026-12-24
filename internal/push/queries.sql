@@ -388,20 +388,20 @@ WHERE st.client_id = @student
               WHERE p.student_client_id = st.client_id AND p.revoked_at IS NULL AND p.expires_at > @now::timestamptz);
 
 -- Lessons that finished a little while ago (the teacher has had time to set
--- a mark right), with who was absent or late in them, for the children
--- someone watches.
--- name: AttendanceToTell :many
-SELECT s.id, s.group_id, g.name AS group_name, s.date, m.student_client_id AS student, st.first_name, m.state
+-- a mark right), with who was late for them, for the children someone
+-- watches. (An absence is internal/homework's to tell, spec 43.4.)
+-- name: LateToTell :many
+SELECT s.id, s.group_id, g.name AS group_name, s.date, m.student_client_id AS student, st.first_name
 FROM attendance_sessions s
 JOIN groups g ON g.id = s.group_id
-JOIN attendance_marks m ON m.session_id = s.id AND m.state IN ('absent', 'late')
+JOIN attendance_marks m ON m.session_id = s.id AND m.state = 'late'
 JOIN students st ON st.client_id = m.student_client_id
 WHERE s.group_id > 0
   AND s.finished_at > @finished_after::timestamptz AND s.finished_at <= @finished_before::timestamptz
   AND EXISTS (SELECT 1 FROM parent_sessions p
               WHERE p.student_client_id = m.student_client_id AND p.revoked_at IS NULL AND p.expires_at > @now::timestamptz)
   AND NOT EXISTS (SELECT 1 FROM notifications n
-                  WHERE n.dedup_key = 'att:' || s.id::text || ':' || m.student_client_id::text || ':' || m.state)
+                  WHERE n.dedup_key = 'att:' || s.id::text || ':' || m.student_client_id::text || ':late')
 ORDER BY s.finished_at, s.id, m.student_client_id
 LIMIT 5000;
 

@@ -46,12 +46,15 @@ const (
 	// (the app's push has quiet hours of its own, spec 39).
 	SendFrom  = 8 * time.Hour
 	SendUntil = 22 * time.Hour
-	// AlertLife: an alert not sent this long after its check was finished
-	// isn't sent any more.
+	// AlertLife: an alert not sent this long after its check was finished,
+	// or its lesson ended (an absence), isn't sent any more.
 	AlertLife = 24 * time.Hour
-	// alertTries: an SMS or a Telegram message clearly refused is tried this
-	// often. One whose result isn't clear is never tried again.
-	alertTries = 3
+	// AbsenceAfter: parents are told of an absence this long after the
+	// lesson's end (and once its attendance is finished).
+	AbsenceAfter = 10 * time.Minute
+	// ReportEvery: the admins' chat is told of alerts that failed at most
+	// this often.
+	ReportEvery = time.Hour
 	// sendFor: one send may take this long; leaseFor: a claimed alert with
 	// no result after this long is given up as unknown.
 	sendFor  = 20 * time.Second
@@ -61,6 +64,11 @@ const (
 	// historyDays: what a student and a group's teachers see of the checks.
 	historyDays = 60
 )
+
+// retryGaps: an SMS or a Telegram message clearly refused is tried again
+// after these, then every last one, until the alert expires (AlertLife). One
+// whose result isn't clear is never tried again.
+var retryGaps = [...]time.Duration{time.Minute, 5 * time.Minute, 15 * time.Minute, 30 * time.Minute, time.Hour}
 
 // Errors.
 var (
@@ -112,11 +120,19 @@ type Telegram interface {
 	SendMessage(ctx context.Context, chatID int64, text string, replyTo int64, kb telegram.Keyboard) (telegram.Message, error)
 }
 
-// Channels are the alerts a finished check makes: SMS when the gateway and
-// PARENT_SMS are on, Telegram when the parents' bot has a token. The app's
-// notice is always written (for the phones that hold the child's code).
+// Channels are the alerts made: SMS of homework not done when the gateway and
+// PARENT_SMS are on, of an absence when PARENT_SMS_ABSENCE is; Telegram (both)
+// when the parents' bot has a token. The app's notice is always written (for
+// the phones that hold the child's code).
 type Channels struct {
-	SMS, Telegram bool
+	SMS, AbsenceSMS, Telegram bool
+}
+
+// smsRoute is how a kind of alert goes by SMS: the gateway, and its template
+// for the kind ("": the text as it is).
+type smsRoute struct {
+	sender   sms.Sender
+	template string
 }
 
 // Service is the homework check.
@@ -129,12 +145,11 @@ type Service struct {
 	notifier alert.Notifier
 	adminURL string
 	channels Channels
-	// Delivery (the worker): the SMS gateway, its template and language;
-	// the parents' bot.
-	sms         sms.Sender
-	smsTemplate string
-	smsLang     string
-	tg          Telegram
+	// Delivery (the worker): the SMS by alert kind, and its language; the
+	// parents' bot.
+	sms     map[string]smsRoute
+	smsLang string
+	tg      Telegram
 }
 
 // NewService is the check without the app's homework, alerts by app only
@@ -146,25 +161,28 @@ func NewService(pool *pgxpool.Pool, loc *time.Location, log *slog.Logger) *Servi
 	if loc == nil {
 		loc = time.UTC
 	}
-	return &Service{pool: pool, loc: loc, log: log, now: time.Now, smsLang: LangUz}
+	return &Service{pool: pool, loc: loc, log: log, now: time.Now, sms: map[string]smsRoute{}, smsLang: LangUz}
 }
 
 // WithApp reads the app's homework (the courses, while they are served).
 func (s *Service) WithApp(a AppHomework) *Service { s.app = a; return s }
 
-// WithNotifier tells the managers (the admins' chat) about clashes.
+// WithNotifier tells the managers (the admins' chat) about clashes, and about
+// alerts that failed.
 func (s *Service) WithNotifier(n alert.Notifier, adminURL string) *Service {
 	s.notifier, s.adminURL = n, adminURL
 	return s
 }
 
-// WithChannels says which alerts a finished check makes.
+// WithChannels says which alerts are made (in the API by a finished check, in
+// the worker by an absence).
 func (s *Service) WithChannels(c Channels) *Service { s.channels = c; return s }
 
-// WithSMS delivers SMS alerts through a gateway: with a Playmobile template
-// id, its template with the variables of SMSVars; lang uz, ru or both.
-func (s *Service) WithSMS(sender sms.Sender, template, lang string) *Service {
-	s.sms, s.smsTemplate = sender, template
+// WithSMS delivers a kind's SMS (KindHomework, KindAbsence) through a
+// gateway: with a Playmobile template id, that template with the variables of
+// SMSVars; lang uz, ru or both.
+func (s *Service) WithSMS(kind string, sender sms.Sender, template, lang string) *Service {
+	s.sms[kind] = smsRoute{sender, template}
 	if lang != "" {
 		s.smsLang = lang
 	}

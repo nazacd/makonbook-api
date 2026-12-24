@@ -35,12 +35,39 @@ func (q *Queries) ActiveStudentIDs(ctx context.Context) ([]int32, error) {
 	return items, nil
 }
 
+const addParentDrop = `-- name: AddParentDrop :exec
+WITH old AS (DELETE FROM parent_number_drops WHERE at <= now() - interval '2 days')
+INSERT INTO parent_number_drops (dropped) VALUES ($1)
+`
+
+func (q *Queries) AddParentDrop(ctx context.Context, dropped int32) error {
+	_, err := q.db.Exec(ctx, addParentDrop, dropped)
+	return err
+}
+
 const clearParentContacts = `-- name: ClearParentContacts :exec
 DELETE FROM parent_contacts WHERE student_client_id = ANY ($1::int[])
 `
 
 func (q *Queries) ClearParentContacts(ctx context.Context, ids []int32) error {
 	_, err := q.db.Exec(ctx, clearParentContacts, ids)
+	return err
+}
+
+const clearParentPhones = `-- name: ClearParentPhones :exec
+DELETE FROM parent_contacts p
+USING (SELECT unnest($1::int[]) AS student, unnest($2::text[]) AS phone) x
+WHERE p.student_client_id = x.student AND p.phone = x.phone
+`
+
+type ClearParentPhonesParams struct {
+	Students []int32
+	Phones   []string
+}
+
+// Numbers of students, by pairs.
+func (q *Queries) ClearParentPhones(ctx context.Context, arg ClearParentPhonesParams) error {
+	_, err := q.db.Exec(ctx, clearParentPhones, arg.Students, arg.Phones)
 	return err
 }
 
@@ -539,6 +566,7 @@ type InsertEnrollmentsParams struct {
 	BeginDate       pgtype.Date
 	EndDate         pgtype.Date
 	Weekdays        int16
+	Joined          pgtype.Date
 }
 
 type InsertParentContactsParams struct {
@@ -1189,6 +1217,18 @@ func (q *Queries) ParentContactCounts(ctx context.Context) ([]ParentContactCount
 	return items, nil
 }
 
+const parentDropsLastDay = `-- name: ParentDropsLastDay :one
+SELECT coalesce(sum(dropped), 0)::int FROM parent_number_drops WHERE at > now() - interval '24 hours'
+`
+
+// What the runs of the last 24 hours dropped.
+func (q *Queries) ParentDropsLastDay(ctx context.Context) (int32, error) {
+	row := q.db.QueryRow(ctx, parentDropsLastDay)
+	var column_1 int32
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const reactivateStudents = `-- name: ReactivateStudents :many
 UPDATE students
 SET deactivated_at = NULL, activated_at = now(), updated_at = now()
@@ -1599,6 +1639,41 @@ func (q *Queries) StudentsWithoutParentPhone(ctx context.Context) ([]StudentsWit
 		return nil, err
 	}
 	return items, nil
+}
+
+const systemNumberCounts = `-- name: SystemNumberCounts :one
+WITH n AS (
+    SELECT p.phone, bool_and(p.use_by_system) AS allowed
+    FROM parent_contacts p JOIN students s ON s.client_id = p.student_client_id AND s.deactivated_at IS NULL
+    WHERE $1::bool OR s.office_ids && $2::int[]
+       OR EXISTS (SELECT 1 FROM enrollments e JOIN groups g ON g.id = e.group_id
+                  WHERE e.student_client_id = s.client_id AND g.office_id = ANY ($2::int[]))
+    GROUP BY p.phone
+)
+SELECT count(*) FILTER (WHERE allowed)::int AS allowed, count(*) FILTER (WHERE NOT allowed)::int AS not_allowed,
+       count(*) FILTER (WHERE allowed IS NULL)::int AS not_said
+FROM n
+`
+
+type SystemNumberCountsParams struct {
+	AllOffices bool
+	OfficeIds  []int32
+}
+
+type SystemNumberCountsRow struct {
+	Allowed    int32
+	NotAllowed int32
+	NotSaid    int32
+}
+
+// The parents' numbers of the branches' active students (each once) by what
+// HolliHop's UseMobileBySystem says of them: allowed, not allowed (on any
+// student), not said.
+func (q *Queries) SystemNumberCounts(ctx context.Context, arg SystemNumberCountsParams) (SystemNumberCountsRow, error) {
+	row := q.db.QueryRow(ctx, systemNumberCounts, arg.AllOffices, arg.OfficeIds)
+	var i SystemNumberCountsRow
+	err := row.Scan(&i.Allowed, &i.NotAllowed, &i.NotSaid)
+	return i, err
 }
 
 const teacherGroups = `-- name: TeacherGroups :many

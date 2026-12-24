@@ -74,13 +74,17 @@ func (f *fakeTelegram) SendMessage(_ context.Context, chat int64, text string, _
 }
 
 type fakeNotifier struct {
-	mu  sync.Mutex
-	got []string
+	mu   sync.Mutex
+	got  []string
+	fail bool
 }
 
 func (f *fakeNotifier) Notify(_ context.Context, msg string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.fail {
+		return errors.New("telegram: unreachable")
+	}
 	f.got = append(f.got, msg)
 	return nil
 }
@@ -299,7 +303,7 @@ func TestCheckAndAlerts(t *testing.T) {
 	w.svc.WithApp(fakeApp{}).WithChannels(Channels{SMS: true, Telegram: true})
 	smsFake := &fakeSMS{fail: 1}
 	tg := &fakeTelegram{sent: map[int64]string{}, blocked: map[int64]bool{702: true}}
-	w.svc.WithSMS(smsFake, "", LangUz).WithTelegram(tg)
+	w.svc.WithSMS(KindHomework, smsFake, "", LangUz).WithTelegram(tg)
 	for _, tch := range []int32{10, 12, 13} {
 		if _, err := w.svc.Attach(ctx, all, "Manager", 20, tch); err != nil {
 			t.Fatal(err)
@@ -390,7 +394,7 @@ func TestCheckAndAlerts(t *testing.T) {
 	if n, err := w.svc.Deliver(ctx); err != nil || n != 1 { // the Russian chat
 		t.Fatalf("deliver: %d %v", n, err)
 	}
-	if !strings.Contains(tg.sent[701], "Sardor не сделал(а) домашнее задание к уроку <b>Foundation Math 1</b>") {
+	if !strings.Contains(tg.sent[701], "Sardor не сделал(а) домашнее задание к уроку <b>математики</b> (группа Foundation Math 1)") {
 		t.Errorf("the bot's message: %q", tg.sent[701])
 	}
 	var linked int
@@ -403,7 +407,7 @@ func TestCheckAndAlerts(t *testing.T) {
 		t.Fatalf("the SMS again: %d %v %v", n, err, smsFake.sent)
 	}
 	want := "+998933000001|hw" + strings.Repeat("0", 17)
-	if got := smsFake.sent[0]; !strings.HasPrefix(got, want[:len(want)-1]) || !strings.Contains(got, "SAT MAKON: Sardor "+DayUz(w.now)+" kungi Foundation Math 1 darsiga uy vazifasini bajarmagan") {
+	if got := smsFake.sent[0]; !strings.HasPrefix(got, want[:len(want)-1]) || !strings.Contains(got, "SAT MAKON: Sardor "+DayUz(w.now)+" kungi matematika darsiga uy vazifasini bajarmagan. Iltimos, nazorat qiling.") {
 		t.Errorf("the SMS: %q", got)
 	}
 	w.now = w.now.Add(10 * time.Minute)

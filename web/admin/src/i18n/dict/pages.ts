@@ -541,6 +541,7 @@ export const ru: Dict = {
   // Students without a parent's number (Issues, spec 12.5).
   'No parent’s number': 'Нет номера родителя',
   'Parents’ numbers to fix': 'Номера родителей, которые нужно исправить',
+  'HolliHop’s “the system may use this mobile”: yes for {yes} parents’ numbers, no for {no}, not said for {unsaid}. For now messages go to all of them.': 'Отметка HolliHop «система может писать на этот номер»: да у {yes} номеров родителей, нет у {no}, не указано у {unsaid}. Пока сообщения уходят на все номера.',
   'Parents without a number get no SMS or Telegram message when the support teacher marks homework not done, and neither does a number on more than 5 students. Put each parent’s own mobile number in the student’s contact persons in HolliHop.': 'Родители без номера не получат SMS и сообщение в Telegram, когда преподаватель поддержки отметит домашнее задание как не сделанное; не получит и номер, указанный больше чем у 5 учеников. Укажите собственный мобильный номер каждого родителя в контактных лицах ученика в HolliHop.',
   'One parent’s number on many students': 'Один номер родителя у многих учеников',
   'Every student has a parent’s number.': 'У всех учеников есть номер родителя.',
@@ -1051,6 +1052,7 @@ export const uz: Dict = {
   // Students without a parent's number (Issues, spec 12.5).
   'No parent’s number': 'Ota-ona raqami yoʻq',
   'Parents’ numbers to fix': 'Tuzatish kerak boʻlgan ota-ona raqamlari',
+  'HolliHop’s “the system may use this mobile”: yes for {yes} parents’ numbers, no for {no}, not said for {unsaid}. For now messages go to all of them.': 'HolliHopʼdagi “tizim shu raqamga yozishi mumkin” belgisi: {yes} ta ota-ona raqamida ha, {no} tasida yoʻq, {unsaid} tasida koʻrsatilmagan. Hozircha xabarlar hammasiga yuboriladi.',
   'Parents without a number get no SMS or Telegram message when the support teacher marks homework not done, and neither does a number on more than 5 students. Put each parent’s own mobile number in the student’s contact persons in HolliHop.': 'Qoʻshimcha yordam oʻqituvchisi uy vazifasini bajarilmagan deb belgilaganda, raqami yoʻq ota-onalarga SMS ham, Telegram xabari ham bormaydi; 5 tadan ortiq oʻquvchida turgan raqamga ham bormaydi. HolliHopʼda oʻquvchining kontakt shaxslariga har bir ota-onaning oʻz mobil raqamini yozing.',
   'One parent’s number on many students': 'Koʻp oʻquvchida bitta ota-ona raqami',
   'Every student has a parent’s number.': 'Barcha oʻquvchilarning ota-ona raqami bor.',

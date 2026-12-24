@@ -143,8 +143,8 @@ WHERE client_id = @self_id AND source = 'self';
 DELETE FROM enrollments WHERE student_client_id > 0;
 
 -- name: InsertEnrollments :copyfrom
-INSERT INTO enrollments (group_id, student_client_id, begin_date, end_date, weekdays)
-VALUES (@group_id, @student_client_id, @begin_date, @end_date, @weekdays);
+INSERT INTO enrollments (group_id, student_client_id, begin_date, end_date, weekdays, joined)
+VALUES (@group_id, @student_client_id, @begin_date, @end_date, @weekdays, @joined);
 
 -- name: ListActivePhones :many
 SELECT 'student'::text AS person_kind, client_id AS person_id, phone_raw, first_name, last_name
@@ -505,6 +505,20 @@ SELECT client_id FROM students WHERE deactivated_at IS NULL;
 -- name: ParentContactCounts :many
 SELECT student_client_id, count(*)::int AS n FROM parent_contacts GROUP BY student_client_id;
 
+-- Numbers of students, by pairs.
+-- name: ClearParentPhones :exec
+DELETE FROM parent_contacts p
+USING (SELECT unnest(@students::int[]) AS student, unnest(@phones::text[]) AS phone) x
+WHERE p.student_client_id = x.student AND p.phone = x.phone;
+
+-- What the runs of the last 24 hours dropped.
+-- name: ParentDropsLastDay :one
+SELECT coalesce(sum(dropped), 0)::int FROM parent_number_drops WHERE at > now() - interval '24 hours';
+
+-- name: AddParentDrop :exec
+WITH old AS (DELETE FROM parent_number_drops WHERE at <= now() - interval '2 days')
+INSERT INTO parent_number_drops (dropped) VALUES (@dropped);
+
 -- name: ClearParentContacts :exec
 DELETE FROM parent_contacts WHERE student_client_id = ANY (@ids::int[]);
 
@@ -539,3 +553,19 @@ FROM parent_contacts p
 JOIN shared ON shared.phone = p.phone
 JOIN students s ON s.client_id = p.student_client_id AND s.deactivated_at IS NULL
 ORDER BY p.student_client_id, p.position;
+
+-- The parents' numbers of the branches' active students (each once) by what
+-- HolliHop's UseMobileBySystem says of them: allowed, not allowed (on any
+-- student), not said.
+-- name: SystemNumberCounts :one
+WITH n AS (
+    SELECT p.phone, bool_and(p.use_by_system) AS allowed
+    FROM parent_contacts p JOIN students s ON s.client_id = p.student_client_id AND s.deactivated_at IS NULL
+    WHERE @all_offices::bool OR s.office_ids && @office_ids::int[]
+       OR EXISTS (SELECT 1 FROM enrollments e JOIN groups g ON g.id = e.group_id
+                  WHERE e.student_client_id = s.client_id AND g.office_id = ANY (@office_ids::int[]))
+    GROUP BY p.phone
+)
+SELECT count(*) FILTER (WHERE allowed)::int AS allowed, count(*) FILTER (WHERE NOT allowed)::int AS not_allowed,
+       count(*) FILTER (WHERE allowed IS NULL)::int AS not_said
+FROM n;

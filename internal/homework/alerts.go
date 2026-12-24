@@ -18,20 +18,30 @@ import (
 	"github.com/nazacd/makonbook-api/internal/platform/sms"
 	"github.com/nazacd/makonbook-api/internal/platform/telegram"
 	"github.com/nazacd/makonbook-api/internal/push"
+	"github.com/nazacd/makonbook-api/internal/satresults"
 )
 
-// The parent alerts (spec 43.4). When a support teacher finishes a check,
-// the parents of each student marked not done are told, once per check (a
-// group's lesson day): an SMS to each of the student's valid Uzbek parents'
-// numbers, a message from the parents' bot to each chat linked with one of
-// those numbers, and the app's notice to the phones that hold the child's
-// code. A student in two groups with a lesson the same day (Math and
-// English) has two checks, so their parents may get two alerts. Each is a
-// row of homework_alerts (the admin panel's log); the worker sends the SMS
-// and the bot's messages in the sending hours (SendFrom to SendUntil),
-// within AlertLife of the check. Only a clear refusal is tried again
-// (alertTries); when it isn't clear whether a message went, the alert is
-// "unknown" and never sent again: better one too few than two.
+// The parent alerts (spec 43.4), of two kinds. When a support teacher
+// finishes a check, the parents of each student marked not done are told,
+// once per check (a group's lesson day), but not of one the attendance marks
+// absent; and after each lesson the parents of those absent are (absences.go).
+// Each tells by SMS to each of the student's valid Uzbek parents' numbers, by
+// the parents' bot to each chat linked with one of those numbers, and by the
+// app's notice to the phones that hold the child's code. A student in two
+// groups with a lesson the same day (Math and English) may get their parents
+// two alerts, each naming its subject. Each is a row of homework_alerts (the
+// admin panel's log); the worker sends the SMS and the bot's messages in the
+// sending hours (SendFrom to SendUntil), within AlertLife of the check or of
+// the lesson's end. Only a clear refusal is tried again (retryGaps); when it
+// isn't clear whether a message went, the alert is "unknown" and never sent
+// again: better one too few than two. The admins' chat is told of those that
+// failed or ended unknown (report.go).
+
+// The kinds of alert.
+const (
+	KindHomework = "homework"
+	KindAbsence  = "absence"
+)
 
 // Alert channels and statuses.
 const (
@@ -42,15 +52,32 @@ const (
 	AlertPending = "pending"
 	AlertSending = "sending" // a worker has it now
 	AlertSent    = "sent"
-	AlertFailed  = "failed"  // refused each time
+	AlertFailed  = "failed"  // refused until it expired, or for good
 	AlertSkipped = "skipped" // not to be sent (error says why)
 	AlertUnknown = "unknown" // it may have arrived: not sent again
 )
 
+// StateAbsent is the attendance's mark of a student who wasn't there.
+const StateAbsent = "absent"
+
+// whyAbsent: a homework alert of a student who wasn't at the lesson.
+const whyAbsent = "the student was absent from the lesson"
+
+// about is what an alert is about: a check, or a lesson's attendance.
+type about struct {
+	kind     string
+	check    pgtype.UUID // homework
+	session  pgtype.UUID // absence
+	lesson   Lesson
+	channels Channels // SMS and Telegram: whether to tell so
+	notice   push.Notice
+}
+
 // alertParents writes the alerts of a check being finished, in its
-// transaction, for the marks of the students on the list (roster).
+// transaction, for the marks of the students on the list (roster) whom the
+// attendance doesn't mark absent.
 func (s *Service) alertParents(ctx context.Context, tx pgx.Tx, c homeworkdb.HomeworkCheck,
-	roster []homeworkdb.RosterOnRow, marks []homeworkdb.CheckMarksRow) error {
+	roster []homeworkdb.RosterOnRow, marks []homeworkdb.CheckMarksRow, attendance map[int32]string) error {
 	q := homeworkdb.New(tx)
 	g, err := q.GetCheck(ctx, c.ID)
 	if err != nil {
@@ -60,85 +87,105 @@ func (s *Service) alertParents(ctx context.Context, tx pgx.Tx, c homeworkdb.Home
 	for _, r := range roster {
 		on[r.ClientID] = true
 	}
-	now := s.now()
-	due := ts(s.sendAt(now))
-	add := func(student int32, channel, target, status, why string) error {
-		p := homeworkdb.InsertAlertParams{CheckID: c.ID, StudentClientID: student, Channel: channel, Target: target, Status: status, Error: why, NextAt: due}
-		if status == AlertSent {
-			p.SentAt = ts(now)
-		}
-		return q.InsertAlert(ctx, p)
-	}
+	a := about{kind: KindHomework, check: c.ID, channels: s.channels,
+		lesson: Lesson{Group: g.GroupName, Subject: satresults.GroupSubject(g.GroupName, g.Discipline), Day: c.Day.Time},
+		notice: push.Notice{Kind: "homework", Link: "/parent/homework", Dedup: "homework:" + uuidString(c.ID)}}
 	for _, m := range marks {
 		if m.Done || !on[m.StudentClientID] {
 			continue
 		}
-		numbers, err := q.ParentPhones(ctx, m.StudentClientID)
+		if attendance[m.StudentClientID] == StateAbsent {
+			// One line in the log says why nobody was told.
+			err = s.addAlert(ctx, q, a, m.StudentClientID, ChannelApp, "app", AlertSkipped, whyAbsent)
+		} else {
+			err = s.tellParents(ctx, tx, a, m.StudentClientID)
+		}
 		if err != nil {
-			return err
-		}
-		if s.channels.SMS {
-			if len(numbers) == 0 {
-				if err := add(m.StudentClientID, ChannelSMS, "", AlertSkipped, "no parent's number in HolliHop"); err != nil {
-					return err
-				}
-			}
-			for _, p := range numbers {
-				status, why := AlertPending, ""
-				switch {
-				case p.Students > people.ParentPhoneMax:
-					status, why = AlertSkipped, fmt.Sprintf("the number is on %d students: not a parent's", p.Students)
-				case !strings.HasPrefix(p.Phone, "+998"):
-					status, why = AlertSkipped, "not an Uzbek number: no SMS"
-				}
-				if err := add(m.StudentClientID, ChannelSMS, p.Phone, status, why); err != nil {
-					return err
-				}
-			}
-		}
-		var phones []string
-		for _, p := range numbers {
-			if p.Students <= people.ParentPhoneMax {
-				phones = append(phones, p.Phone)
-			}
-		}
-		if s.channels.Telegram && len(phones) > 0 {
-			chats, err := q.LinkedChats(ctx, phones)
-			if err != nil {
-				return err
-			}
-			for _, chat := range chats {
-				if err := add(m.StudentClientID, ChannelTelegram, strconv.FormatInt(chat, 10), AlertPending, ""); err != nil {
-					return err
-				}
-			}
-		}
-		wrote, err := push.TellParents(ctx, tx, now, m.StudentClientID, push.Notice{Kind: "homework", Link: "/parent/homework",
-			Dedup: "homework:" + uuidString(c.ID) + ":" + strconv.Itoa(int(m.StudentClientID))},
-			func(child string) (uz, ru, en push.Text) {
-				ut, ub, rt, rb, et, eb := AppTexts(child, g.GroupName, c.Day.Time)
-				return push.Text{Title: ut, Body: ub}, push.Text{Title: rt, Body: rb}, push.Text{Title: et, Body: eb}
-			})
-		if err != nil {
-			return err
-		}
-		status, why := AlertSent, ""
-		if !wrote {
-			status, why = AlertSkipped, "no phone holds the child's parent code"
-		}
-		if err := add(m.StudentClientID, ChannelApp, "app", status, why); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
+// addAlert writes an alert's row; one already there (the same event, student
+// and target) stays as it is.
+func (s *Service) addAlert(ctx context.Context, q *homeworkdb.Queries, a about, student int32, channel, target, status, why string) error {
+	now := s.now()
+	p := homeworkdb.InsertAlertParams{Kind: a.kind, CheckID: a.check, SessionID: a.session, StudentClientID: student,
+		Channel: channel, Target: target, Status: status, Error: why, NextAt: ts(s.sendAt(now))}
+	if status == AlertSent {
+		p.SentAt = ts(now)
+	}
+	return q.InsertAlert(ctx, p)
+}
+
+// tellParents writes a student's alerts of an event: the SMS and the bot's
+// messages for the worker to send, and the app's notice, told at once.
+func (s *Service) tellParents(ctx context.Context, tx pgx.Tx, a about, student int32) error {
+	q := homeworkdb.New(tx)
+	numbers, err := q.ParentPhones(ctx, student)
+	if err != nil {
+		return err
+	}
+	if a.channels.SMS {
+		if len(numbers) == 0 {
+			if err := s.addAlert(ctx, q, a, student, ChannelSMS, "", AlertSkipped, "no parent's number in HolliHop"); err != nil {
+				return err
+			}
+		}
+		for _, p := range numbers {
+			status, why := AlertPending, ""
+			switch {
+			case p.Students > people.ParentPhoneMax:
+				status, why = AlertSkipped, fmt.Sprintf("the number is on %d students: not a parent's", p.Students)
+			case !strings.HasPrefix(p.Phone, "+998"):
+				status, why = AlertSkipped, "not an Uzbek number: no SMS"
+			}
+			if err := s.addAlert(ctx, q, a, student, ChannelSMS, p.Phone, status, why); err != nil {
+				return err
+			}
+		}
+	}
+	var phones []string
+	for _, p := range numbers {
+		if p.Students <= people.ParentPhoneMax {
+			phones = append(phones, p.Phone)
+		}
+	}
+	if a.channels.Telegram && len(phones) > 0 {
+		chats, err := q.LinkedChats(ctx, phones)
+		if err != nil {
+			return err
+		}
+		for _, chat := range chats {
+			if err := s.addAlert(ctx, q, a, student, ChannelTelegram, strconv.FormatInt(chat, 10), AlertPending, ""); err != nil {
+				return err
+			}
+		}
+	}
+	n := a.notice
+	n.Dedup += ":" + strconv.Itoa(int(student))
+	if a.kind == KindAbsence {
+		n.Dedup += ":" + StateAbsent
+	}
+	wrote, err := push.TellParents(ctx, tx, s.now(), student, n,
+		func(child string) (uz, ru, en push.Text) { return AppTexts(a.kind, child, a.lesson) })
+	if err != nil {
+		return err
+	}
+	if !wrote {
+		return s.addAlert(ctx, q, a, student, ChannelApp, "app", AlertSkipped, "no phone holds the child's parent code")
+	}
+	return s.addAlert(ctx, q, a, student, ChannelApp, "app", AlertSent, "")
+}
+
 // Deliver sends the alerts due now (the worker, every half minute), one at a
 // time, only in the sending hours: an SMS through the gateway, a message
 // through the parents' bot. Alerts too old are skipped, and so is one whose
-// number is no longer the student's or whose chat is no longer linked. A
-// clear refusal (delivery.IsNotSent) is tried again a minute, then five
-// minutes later; after alertTries it stays failed. Any other error leaves
+// number is no longer the student's, whose chat is no longer linked, or that
+// the attendance now belies (homework of an absent student, an absence set
+// right). A clear refusal (delivery.IsNotSent) is tried again with growing
+// gaps until the alert is too old, and then failed. Any other error leaves
 // open whether the message went: unknown, never tried again. Stopping ctx
 // stops before the next alert, never in the middle of one. It returns how
 // many were sent.
@@ -150,7 +197,7 @@ func (s *Service) Deliver(ctx context.Context) (int, error) {
 	} else if n > 0 {
 		s.log.Warn("homework: alerts whose sending was cut off: not sent again", "alerts", n)
 	}
-	if _, err := q.ExpireAlerts(ctx, homeworkdb.ExpireAlertsParams{Error: "too late: the check was finished more than a day ago", FinishedBefore: ts(now.Add(-AlertLife))}); err != nil {
+	if _, err := q.ExpireAlerts(ctx, homeworkdb.ExpireAlertsParams{Error: "too late: more than a day after the check was finished or the lesson ended", Before: ts(now.Add(-AlertLife))}); err != nil {
 		return 0, err
 	}
 	sent := 0
@@ -184,9 +231,14 @@ func (s *Service) deliverNext(ctx context.Context, q *homeworkdb.Queries, now ti
 		return false, false, err
 	}
 	var retryIn time.Duration
-	if !a.Still {
+	switch {
+	case !a.Still:
 		err = errGone
-	} else {
+	case a.Kind == KindHomework && a.Attendance == StateAbsent:
+		err = errAbsent
+	case a.Kind == KindAbsence && a.Attendance != StateAbsent:
+		err = errThere
+	default:
 		sctx, cancel := context.WithTimeout(ctx, sendFor)
 		retryIn, err = s.send(sctx, a)
 		cancel()
@@ -200,7 +252,7 @@ func (s *Service) deliverNext(ctx context.Context, q *homeworkdb.Queries, now ti
 	end := func(status string) error {
 		return q.AlertEnded(rctx, homeworkdb.AlertEndedParams{ID: a.ID, Status: status, Error: why})
 	}
-	if errors.Is(err, errGone) {
+	if errors.Is(err, errGone) || errors.Is(err, errAbsent) || errors.Is(err, errThere) {
 		return false, true, end(AlertSkipped)
 	}
 	s.log.Warn("homework: an alert wasn't sent", "alert", a.ID, "channel", a.Channel, "try", a.Tries, "err", err)
@@ -208,36 +260,39 @@ func (s *Service) deliverNext(ctx context.Context, q *homeworkdb.Queries, now ti
 	case !delivery.IsNotSent(err):
 		why = clip("it may have arrived, so it isn't sent again: "+err.Error(), 300)
 		return false, true, end(AlertUnknown)
-	case retryIn < 0 || int(a.Tries) >= alertTries:
+	case retryIn < 0:
 		return false, true, end(AlertFailed)
 	}
 	if retryIn == 0 {
-		retryIn = time.Minute
-		if a.Tries > 1 {
-			retryIn = 5 * time.Minute
-		}
+		retryIn = retryGaps[min(max(int(a.Tries), 1), len(retryGaps))-1]
 	}
 	return false, true, q.AlertRetry(rctx, homeworkdb.AlertRetryParams{ID: a.ID, Error: why, NextAt: ts(s.sendAt(s.now().Add(retryIn)))})
 }
 
-// errGone: nobody to send to any more.
-var errGone = errors.New("the number is no longer the student's parent's, or the chat is no longer linked")
+// Why an alert isn't sent any more: nobody to send to; a homework alert of a
+// student who turned out absent; an absence that was corrected.
+var (
+	errGone   = errors.New("the number is no longer the student's parent's, or the chat is no longer linked")
+	errAbsent = errors.New(whyAbsent)
+	errThere  = errors.New("the attendance no longer says absent")
+)
 
 // send sends one alert; its error is a delivery.NotSent one when the alert
 // surely wasn't sent. retryIn says when to try again then (0: the usual
 // wait, negative: never).
 func (s *Service) send(ctx context.Context, a homeworkdb.ClaimAlertRow) (time.Duration, error) {
-	day := a.Day.Time
+	l := Lesson{Group: a.GroupName, Subject: satresults.GroupSubject(a.GroupName, a.Discipline), Day: a.Day.Time}
 	switch a.Channel {
 	case ChannelSMS:
-		if s.sms == nil {
-			return -1, delivery.NotSent(errors.New("SMS isn't set up on the worker (PARENT_SMS, SMS_PROVIDER)"))
+		via, ok := s.sms[a.Kind]
+		if !ok {
+			return -1, delivery.NotSent(errors.New("SMS isn't set up on the worker (PARENT_SMS, PARENT_SMS_ABSENCE, SMS_PROVIDER)"))
 		}
-		m := sms.Message{Text: SMSText(s.smsLang, a.FirstName, a.GroupName, day), ID: fmt.Sprintf("hw%018d", a.ID)}
-		if s.smsTemplate != "" {
-			m.Template, m.Vars = s.smsTemplate, SMSVars(s.smsLang, a.FirstName, a.GroupName, day)
+		m := sms.Message{Text: SMSText(a.Kind, s.smsLang, a.FirstName, l), ID: fmt.Sprintf("hw%018d", a.ID)}
+		if via.template != "" {
+			m.Template, m.Vars = via.template, SMSVars(s.smsLang, a.FirstName, l)
 		}
-		return 0, s.sms.Send(ctx, a.Target, m)
+		return 0, via.sender.Send(ctx, a.Target, m)
 	case ChannelTelegram:
 		if s.tg == nil {
 			return -1, delivery.NotSent(errors.New("the parents' bot isn't set up on the worker (TELEGRAM_PARENTS_TOKEN)"))
@@ -246,7 +301,7 @@ func (s *Service) send(ctx context.Context, a homeworkdb.ClaimAlertRow) (time.Du
 		if err != nil {
 			return -1, delivery.NotSent(errors.New("not a chat"))
 		}
-		_, err = s.tg.SendMessage(ctx, chat, TelegramText(a.Lang, a.FirstName, a.GroupName, day), 0, nil)
+		_, err = s.tg.SendMessage(ctx, chat, TelegramText(a.Kind, a.Lang, a.FirstName, l), 0, nil)
 		var te *telegram.Error
 		if errors.As(err, &te) {
 			switch {
@@ -272,9 +327,9 @@ func clip(s string, n int) string {
 	return s
 }
 
-// Loop plans the day's checks (and closes old ones) every two minutes and
-// sends the alerts due every every, until ctx ends; an alert being sent then
-// is finished first, so wait for Loop to return before the pool closes.
+// Loop plans the day's checks (and closes old ones) every two minutes and,
+// every every, tells the absences of the lessons over, sends the alerts due
+// and tells the admins of failures, until ctx ends; an alert being sent then is finished first, so wait for Loop to return before the pool closes.
 func (s *Service) Loop(ctx context.Context, every time.Duration) {
 	var planned time.Time
 	for {
@@ -284,10 +339,18 @@ func (s *Service) Loop(ctx context.Context, every time.Duration) {
 			}
 			planned = s.now()
 		}
+		if n, err := s.Absences(ctx); err != nil && ctx.Err() == nil {
+			s.log.Error("homework: the absences", "err", err)
+		} else if n > 0 {
+			s.log.Info("homework: absences told", "students", n)
+		}
 		if n, err := s.Deliver(ctx); err != nil && ctx.Err() == nil {
 			s.log.Error("homework: send the alerts", "err", err)
 		} else if n > 0 {
 			s.log.Info("homework: alerts sent", "alerts", n)
+		}
+		if err := s.Report(ctx); err != nil && ctx.Err() == nil {
+			s.log.Error("homework: tell the admins of failed alerts", "err", err)
 		}
 		select {
 		case <-ctx.Done():
@@ -302,22 +365,26 @@ func (s *Service) Loop(ctx context.Context, every time.Duration) {
 // AlertView is an alert in the panel's log. A number shows its last digits
 // only.
 type AlertView struct {
-	ID       int64      `json:"id"`
-	CheckID  string     `json:"check_id"`
-	Day      string     `json:"day"`
-	Group    Group      `json:"group"`
-	Student  Person     `json:"student"`
-	Channel  string     `json:"channel"` // sms, telegram, app
-	Target   string     `json:"target"`  // "+998 •• ••• •• 67", "chat", "app", ""
-	Status   string     `json:"status"`  // pending, sending, sent, failed, skipped, unknown
-	Tries    int        `json:"tries"`
-	Error    string     `json:"error"`
-	Created  time.Time  `json:"created_at"`
-	SentAt   *time.Time `json:"sent_at"`
-	OfficeID int32      `json:"office_id"`
+	ID   int64  `json:"id"`
+	Kind string `json:"kind"` // homework, absence
+	// CheckID is a homework alert's check ("" for an absence), SessionID an
+	// absence's attendance session (null for homework).
+	CheckID   string     `json:"check_id"`
+	SessionID *string    `json:"session_id"`
+	Day       string     `json:"day"`
+	Group     Group      `json:"group"`
+	Student   Person     `json:"student"`
+	Channel   string     `json:"channel"` // sms, telegram, app
+	Target    string     `json:"target"`  // "+998 •• ••• •• 67", "chat", "app", ""
+	Status    string     `json:"status"`  // pending, sending, sent, failed, skipped, unknown
+	Tries     int        `json:"tries"`
+	Error     string     `json:"error"`
+	Created   time.Time  `json:"created_at"`
+	SentAt    *time.Time `json:"sent_at"`
+	OfficeID  int32      `json:"office_id"`
 }
 
-// Alerts is the log of a day's alerts (the checks' day) of the admin's
+// Alerts is the log of a day's alerts (their lessons' day) of the admin's
 // branches.
 func (s *Service) Alerts(ctx context.Context, sc scope.Offices, day time.Time, office *int32) ([]AlertView, error) {
 	if day.IsZero() {
@@ -340,7 +407,16 @@ func (s *Service) Alerts(ctx context.Context, sc scope.Offices, day time.Time, o
 		case ChannelTelegram:
 			target = "chat"
 		}
-		out = append(out, AlertView{ID: r.ID, CheckID: uuidString(r.CheckID), Day: dayString(r.Day), Group: Group{ID: r.GroupID, Name: r.GroupName, Office: r.OfficeName},
+		var check string
+		var session *string
+		if r.CheckID.Valid {
+			check = uuidString(r.CheckID)
+		}
+		if r.SessionID.Valid {
+			id := uuidString(r.SessionID)
+			session = &id
+		}
+		out = append(out, AlertView{ID: r.ID, Kind: r.Kind, CheckID: check, SessionID: session, Day: dayString(r.Day), Group: Group{ID: r.GroupID, Name: r.GroupName, Office: r.OfficeName},
 			Student: Person{r.StudentClientID, name(r.FirstName, r.LastName)}, Channel: r.Channel, Target: target, Status: r.Status,
 			Tries: int(r.Tries), Error: r.Error, Created: r.CreatedAt.Time, SentAt: timep(r.SentAt), OfficeID: r.OfficeID})
 	}

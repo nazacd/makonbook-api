@@ -6,14 +6,20 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
+
+	"golang.org/x/text/unicode/norm"
+
+	"github.com/nazacd/makonbook-api/internal/push"
+	"github.com/nazacd/makonbook-api/internal/satresults"
 )
 
-// Every word the parents are told about homework (spec 43.4), in one place:
-// the SMS, the parents' Telegram bot and the app's notice, in Uzbek (Latin)
-// and Russian (and English for the app's list). Drafts for the owner to
-// approve. The SMS keeps to plain ASCII letters in Uzbek (an apostrophe,
-// not ‘), so an Uzbek SMS is one GSM-7 message; a Russian one is Cyrillic
-// (UCS-2, about two messages).
+// Every word the parents are told of homework not done and of an absence
+// (spec 43.4), in one place: the SMS, the parents' Telegram bot and the app's
+// notice, in Uzbek (Latin) and Russian (and English for the app's list). An
+// Uzbek SMS keeps to plain ASCII (an apostrophe, not ‘) and to 160
+// characters, whatever the names, so it is one GSM-7 message; a Russian one
+// is Cyrillic (UCS-2, about two messages).
 
 // Languages of the SMS (PARENT_SMS_LANG) and of the bot.
 const (
@@ -39,19 +45,76 @@ func properName(s string) string {
 	return string(r[0]) + strings.ToLower(string(r[1:]))
 }
 
+// Lesson is the lesson an alert is about.
+type Lesson struct {
+	Group   string
+	Subject satresults.Subject // "" when the group doesn't say: its name stands for it
+	Day     time.Time
+}
+
+// subjects are what each language calls a subject, in a sentence
+// ("matematika darsi", "урок математики") and alone.
+var subjects = map[satresults.Subject]struct{ uz, ru, uzTitle, ruTitle, en string }{
+	satresults.Math:    {"matematika", "математики", "Matematika", "Математика", "Math"},
+	satresults.English: {"ingliz tili", "английского языка", "Ingliz tili", "Английский язык", "English"},
+}
+
+// named says the lesson in a sentence, in Uzbek and Russian: by its subject
+// (said), else by its group's name.
+func (l Lesson) named() (uz, ru string, said bool) {
+	if s, ok := subjects[l.Subject]; ok {
+		return s.uz, s.ru, true
+	}
+	return l.Group, l.Group, false
+}
+
 // SMS ------------------------------------------------------------------------
 
-// SMSUz and SMSRu: the child's first name, the group, the date.
+// The SMS by kind: the child's first name, the date and the lesson (its
+// subject, else its group) in Uzbek; the name, the lesson and the date in
+// Russian.
 const (
-	SMSUz = "SAT MAKON: %s %s kungi %s darsiga uy vazifasini bajarmagan. Iltimos, unga yordam bering."
-	SMSRu = "SAT MAKON: %s не сделал(а) домашнее задание к уроку %s %s. Пожалуйста, поддержите ребёнка."
+	HomeworkSMSUz = "SAT MAKON: %s %s kungi %s darsiga uy vazifasini bajarmagan. Iltimos, nazorat qiling."
+	HomeworkSMSRu = "SAT MAKON: %s не сделал(а) домашнее задание к уроку %s %s. Пожалуйста, проконтролируйте."
+	AbsenceSMSUz  = "SAT MAKON: %s %s kuni %s darsiga kelmadi. Iltimos, nazorat qiling."
+	AbsenceSMSRu  = "SAT MAKON: %s не был(а) на уроке %s %s. Пожалуйста, проконтролируйте."
 )
 
-// SMSText is the alert's SMS in lang (uz, ru or both, Uzbek first).
-func SMSText(lang, child, group string, day time.Time) string {
+// The most characters of a name and of a group's name in an Uzbek SMS: with
+// them the longest text is within 160.
+const (
+	smsNameMax  = 30
+	smsGroupMax = 40
+)
+
+// smsVars are the child's name, the lesson and the date as an SMS in lang
+// says them.
+func smsVars(lang, child string, l Lesson) (name, lesson, day string) {
 	child = properName(child)
-	uz := fmt.Sprintf(SMSUz, child, DayUz(day), group)
-	ru := fmt.Sprintf(SMSRu, child, group, DayRu(day))
+	uz, ru, said := l.named()
+	if lang == LangRu {
+		return child, ru, DayRu(l.Day)
+	}
+	name, ok := plain(child, smsNameMax)
+	if !ok || name == "" {
+		name = "Farzandingiz" // "your child": the name has letters an SMS can't
+	}
+	if !said {
+		uz, _ = plain(l.Group, smsGroupMax)
+	}
+	return name, uz, DayUz(l.Day)
+}
+
+// SMSText is an alert's SMS in lang (uz, ru or both, Uzbek first).
+func SMSText(kind, lang, child string, l Lesson) string {
+	uzText, ruText := HomeworkSMSUz, HomeworkSMSRu
+	if kind == KindAbsence {
+		uzText, ruText = AbsenceSMSUz, AbsenceSMSRu
+	}
+	name, lesson, day := smsVars(LangUz, child, l)
+	uz := fmt.Sprintf(uzText, name, day, lesson)
+	name, lesson, day = smsVars(LangRu, child, l)
+	ru := fmt.Sprintf(ruText, name, lesson, day)
 	switch lang {
 	case LangRu:
 		return ru
@@ -61,33 +124,82 @@ func SMSText(lang, child, group string, day time.Time) string {
 	return uz
 }
 
-// SMSVars are a Playmobile template's variables (PLAYMOBILE_PARENT_TEMPLATE_ID):
-// the template approved there says the same with {name}, {group} and {date}.
-func SMSVars(lang, child, group string, day time.Time) map[string]string {
-	d := DayUz(day)
-	if lang == LangRu {
-		d = DayRu(day)
+// SMSVars are the variables of a Playmobile template of either kind
+// (PLAYMOBILE_PARENT_TEMPLATE_ID, PLAYMOBILE_ABSENCE_TEMPLATE_ID): the
+// template approved there says the same with {name}, {subject} and {date}.
+func SMSVars(lang, child string, l Lesson) map[string]string {
+	name, lesson, day := smsVars(lang, child, l)
+	return map[string]string{"name": name, "subject": lesson, "date": day}
+}
+
+// latin is the Latin of Cyrillic letters (Uzbek's and Russian's), as names
+// are written in Uzbek; apostrophes of every kind become the plain one.
+var latin = map[rune]string{
+	'а': "a", 'б': "b", 'в': "v", 'г': "g", 'д': "d", 'е': "e", 'ё': "yo", 'ж': "j", 'з': "z", 'и': "i", 'й': "y", 'к': "k",
+	'л': "l", 'м': "m", 'н': "n", 'о': "o", 'п': "p", 'р': "r", 'с': "s", 'т': "t", 'у': "u", 'ф': "f", 'х': "x", 'ц': "ts",
+	'ч': "ch", 'ш': "sh", 'щ': "sh", 'ъ': "'", 'ы': "i", 'ь': "", 'э': "e", 'ю': "yu", 'я': "ya", 'ў': "o'", 'қ': "q", 'ғ': "g'", 'ҳ': "h",
+	'‘': "'", '’': "'", 'ʻ': "'", 'ʼ': "'", '`': "'", '´': "'", '–': "-", '—': "-", 'ı': "i", '\u00a0': " ",
+}
+
+// plain is s in the characters that cost one place each in a GSM-7 SMS (the
+// ASCII ones, without the few GSM-7 escapes or lacks), cut to limit. ok is
+// false when a character had to be left out.
+func plain(s string, limit int) (out string, ok bool) {
+	ok = true
+	var b strings.Builder
+	for _, r := range norm.NFC.String(s) {
+		lower := unicode.ToLower(r)
+		if to, known := latin[lower]; known {
+			if lower != r && to != "" {
+				to = strings.ToUpper(to[:1]) + to[1:]
+			}
+			b.WriteString(to)
+			continue
+		}
+		if r > unicode.MaxASCII { // é, ö, ş: the letter without its mark
+			r = []rune(norm.NFD.String(string(r)))[0]
+		}
+		if r < ' ' || r > '~' || strings.ContainsRune("[]^`{|}~\\", r) {
+			ok = false
+			continue
+		}
+		b.WriteRune(r)
 	}
-	return map[string]string{"name": properName(child), "group": group, "date": d}
+	out = strings.Join(strings.Fields(b.String()), " ")
+	if len(out) > limit {
+		out = strings.TrimSpace(out[:limit])
+	}
+	return out, ok
 }
 
 // Telegram (Telegram's HTML) -------------------------------------------------
 
-// TelegramText is the alert in the bot's language of the chat.
-func TelegramText(lang, child, group string, day time.Time) string {
-	child, group = html.EscapeString(properName(child)), html.EscapeString(group)
-	if lang == LangRu {
-		return fmt.Sprintf("<b>Домашнее задание не выполнено</b>\n%s не сделал(а) домашнее задание к уроку <b>%s</b> %s. "+
-			"Пожалуйста, поддержите ребёнка и посмотрите задание вместе.\n\nSAT MAKON", child, group, DayRu(day))
+// TelegramText is an alert in the bot's language of the chat: the subject,
+// and the group beside it.
+func TelegramText(kind, lang, child string, l Lesson) string {
+	child, group := html.EscapeString(properName(child)), html.EscapeString(l.Group)
+	uz, ru, said := l.named()
+	uz, ru = "<b>"+html.EscapeString(uz)+"</b> darsiga", "<b>"+html.EscapeString(ru)+"</b>"
+	if said {
+		uz, ru = uz+" ("+group+" guruhi)", ru+" (группа "+group+")"
 	}
-	return fmt.Sprintf("<b>Uy vazifasi bajarilmagan</b>\n%s %s kungi <b>%s</b> darsiga uy vazifasini bajarmagan. "+
-		"Iltimos, unga yordam bering va vazifani birga ko‘rib chiqing.\n\nSAT MAKON", child, DayUz(day), group)
+	switch {
+	case kind == KindAbsence && lang == LangRu:
+		return fmt.Sprintf("<b>Пропуск урока</b>\n%s не был(а) на уроке %s %s. Пожалуйста, проконтролируйте.\n\nSAT MAKON", child, ru, DayRu(l.Day))
+	case kind == KindAbsence:
+		return fmt.Sprintf("<b>Darsga kelmadi</b>\n%s %s kuni %s kelmadi. Iltimos, nazorat qiling.\n\nSAT MAKON", child, DayUz(l.Day), uz)
+	case lang == LangRu:
+		return fmt.Sprintf("<b>Домашнее задание не выполнено</b>\n%s не сделал(а) домашнее задание к уроку %s %s. "+
+			"Пожалуйста, проконтролируйте.\n\nSAT MAKON", child, ru, DayRu(l.Day))
+	}
+	return fmt.Sprintf("<b>Uy vazifasi bajarilmagan</b>\n%s %s kungi %s uy vazifasini bajarmagan. Iltimos, nazorat qiling.\n\nSAT MAKON",
+		child, DayUz(l.Day), uz)
 }
 
 // The bot's own words, by language.
 var botWords = map[string]map[string]string{
 	LangUz: {
-		"start": "Assalomu alaykum! Bu SAT MAKON ota-onalar boti. Farzandingiz uy vazifasini bajarmagan kuni shu yerga xabar yuboramiz.\n\n" +
+		"start": "Assalomu alaykum! Bu SAT MAKON ota-onalar boti. Farzandingiz uy vazifasini bajarmasa yoki darsga kelmasa, shu yerga xabar yuboramiz.\n\n" +
 			"Boshlash uchun pastdagi tugma bilan telefon raqamingizni yuboring (o‘quv markazida yozilgan raqam).",
 		"share":     "Raqamimni yuborish",
 		"other":     "Русский язык",
@@ -98,7 +210,7 @@ var botWords = map[string]map[string]string{
 		"help":      "Raqamingizni yuborish uchun pastdagi tugmani bosing. Tilni almashtirish: /lang",
 	},
 	LangRu: {
-		"start": "Здравствуйте! Это бот SAT MAKON для родителей. Если ваш ребёнок не выполнит домашнее задание, мы напишем вам сюда.\n\n" +
+		"start": "Здравствуйте! Это бот SAT MAKON для родителей. Если ваш ребёнок не выполнит домашнее задание или пропустит урок, мы напишем вам сюда.\n\n" +
 			"Чтобы начать, отправьте свой номер телефона кнопкой ниже (номер, записанный в учебном центре).",
 		"share":     "Отправить мой номер",
 		"other":     "O‘zbek tili",
@@ -120,9 +232,21 @@ func BotWord(lang, key string) string {
 
 // App (spec 39.6) ------------------------------------------------------------
 
-// AppTexts are the app's notice: title and body in Uzbek, Russian and English.
-func AppTexts(child, group string, day time.Time) (uzTitle, uzBody, ruTitle, ruBody, enTitle, enBody string) {
-	return child + ": uy vazifasi bajarilmagan", group + ", " + DayUz(day),
-		child + ": домашнее задание не выполнено", group + ", " + DayRu(day),
-		child + " didn't do the homework", group + ", " + day.Format("2 January")
+// AppTexts are the app's notice in Uzbek, Russian and English: the child in
+// the title; the subject with the group, and the day, in the body.
+func AppTexts(kind, child string, l Lesson) (uz, ru, en push.Text) {
+	uz.Body, ru.Body, en.Body = l.Group, l.Group, l.Group
+	if s, ok := subjects[l.Subject]; ok {
+		group := " (" + l.Group + ")"
+		uz.Body, ru.Body, en.Body = s.uzTitle+group, s.ruTitle+group, s.en+group
+	}
+	uz.Body += ", " + DayUz(l.Day)
+	ru.Body += ", " + DayRu(l.Day)
+	en.Body += ", " + l.Day.Format("2 January")
+	if kind == KindAbsence {
+		uz.Title, ru.Title, en.Title = child+" darsga kelmadi", child+": пропуск урока", child+" missed a class"
+		return uz, ru, en
+	}
+	uz.Title, ru.Title, en.Title = child+": uy vazifasi bajarilmagan", child+": домашнее задание не выполнено", child+" didn't do the homework"
+	return uz, ru, en
 }

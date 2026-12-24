@@ -415,6 +415,13 @@ func TestParentsAreTold(t *testing.T) {
 	if len(parents()) != 2 {
 		t.Fatal("told twice")
 	}
+	// An absence isn't told here (internal/homework tells it, spec 43.4).
+	if _, err := r.pool.Exec(ctx, `UPDATE attendance_marks SET state = 'absent' WHERE student_client_id = 11`); err != nil {
+		t.Fatal(err)
+	}
+	if run(t, rem); len(parents()) != 2 {
+		t.Fatalf("an absence told by the reminders: %v", titlesFor(parents()))
+	}
 
 	// A rating, an exam result: only for children someone watches.
 	for _, student := range []int32{11, 13} {

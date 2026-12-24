@@ -146,6 +146,35 @@ func tally(roster []homeworkdb.RosterOnRow, marks []homeworkdb.CheckMarksRow) (m
 	return marked, notDone, last
 }
 
+// unmarked counts the students on the list with no mark who aren't absent.
+func unmarked(roster []homeworkdb.RosterOnRow, marks []homeworkdb.CheckMarksRow, attendance map[int32]string) int {
+	marked := map[int32]bool{}
+	for _, m := range marks {
+		marked[m.StudentClientID] = true
+	}
+	n := 0
+	for _, r := range roster {
+		if !marked[r.ClientID] && attendance[r.ClientID] != StateAbsent {
+			n++
+		}
+	}
+	return n
+}
+
+// attendanceOf is what the attendance of a group's lesson says so far, by
+// student: present, late or absent.
+func attendanceOf(ctx context.Context, q *homeworkdb.Queries, group int32, day pgtype.Date) (map[int32]string, error) {
+	rows, err := q.AttendanceOf(ctx, homeworkdb.AttendanceOfParams{GroupID: group, Day: day})
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[int32]string, len(rows))
+	for _, r := range rows {
+		out[r.StudentClientID] = r.State
+	}
+	return out, nil
+}
+
 // Today lists a support teacher's checks of a day (today by default) for the
 // teachers they serve now, by time.
 func (s *Service) Today(ctx context.Context, support int32, day time.Time) (*SupportDay, error) {
@@ -206,6 +235,10 @@ type Card struct {
 	PhotoURL  *string   `json:"photo_url"`
 	App       *AppState `json:"app"` // null: the group's course isn't in the app
 	Mark      *MarkView `json:"mark"`
+	// Attendance: what the lesson's attendance says so far (present, late,
+	// absent; null: nothing yet). An absent student needs no mark, and their
+	// parents are told of the absence instead.
+	Attendance *string `json:"attendance"`
 }
 
 // CheckView is a check with its students' cards.
@@ -259,6 +292,10 @@ func (s *Service) view(ctx context.Context, q *homeworkdb.Queries, c homeworkdb.
 		byStudent[m.StudentClientID] = MarkView{Done: m.Done, By: Person{m.MarkedBy, name(m.ByFirstName, m.ByLastName)}, MarkedAt: m.MarkedAt.Time}
 	}
 	v.Marked, v.NotDone, v.Last = tally(roster, marks)
+	attendance, err := attendanceOf(ctx, q, c.GroupID, c.Day)
+	if err != nil {
+		return nil, err
+	}
 	var hw *foundation.CheckHomework
 	if app && s.app != nil {
 		students := make([]foundation.CheckStudent, len(roster))
@@ -281,6 +318,9 @@ func (s *Service) view(ctx context.Context, q *homeworkdb.Queries, c homeworkdb.
 		card := Card{ClientID: r.ClientID, FirstName: r.FirstName, LastName: r.LastName, PhotoURL: photoURL(r.PhotoID)}
 		if m, ok := byStudent[r.ClientID]; ok {
 			card.Mark = &m
+		}
+		if state, ok := attendance[r.ClientID]; ok {
+			card.Attendance = &state
 		}
 		if hw != nil {
 			st := &AppState{Lessons: []LessonHomework{}}
@@ -456,8 +496,9 @@ func (s *Service) TakeBack(ctx context.Context, support int32, id string, studen
 }
 
 // Finish finishes a check and tells the parents of each student marked not
-// done (spec 43.4). With students left unmarked it wants confirm
-// (UnmarkedError otherwise): they stay unmarked, nobody is told about them,
+// done (spec 43.4), unless the attendance marks the student absent. With
+// students left unmarked it wants confirm (UnmarkedError otherwise; an absent
+// student needs no mark): they stay unmarked, nobody is told about them,
 // and the check can't be opened again.
 func (s *Service) Finish(ctx context.Context, support int32, id string, confirm bool) (*CheckView, error) {
 	uid, ok := parseUUID(id)
@@ -474,13 +515,17 @@ func (s *Service) Finish(ctx context.Context, support int32, id string, confirm 
 		if err != nil {
 			return err
 		}
-		if marked, _, _ := tally(roster, marks); marked < len(roster) && !confirm {
-			return &UnmarkedError{Unmarked: len(roster) - marked}
+		attendance, err := attendanceOf(ctx, q, c.GroupID, c.Day)
+		if err != nil {
+			return err
+		}
+		if n := unmarked(roster, marks, attendance); n > 0 && !confirm {
+			return &UnmarkedError{Unmarked: n}
 		}
 		if err := q.FinishCheck(ctx, homeworkdb.FinishCheckParams{ID: c.ID, Now: ts(s.now())}); err != nil {
 			return err
 		}
-		return s.alertParents(ctx, tx, c, roster, marks)
+		return s.alertParents(ctx, tx, c, roster, marks, attendance)
 	})
 	if err != nil {
 		return nil, err

@@ -143,6 +143,16 @@ INSERT INTO tutor_threads (student_client_id, course, course_item, mode)
 VALUES (@student, @course, @course_item, 'ask')
 RETURNING *;
 
+-- Mako declined to explain a course's exercise to the student.
+-- name: InsertCourseRefusal :one
+INSERT INTO tutor_threads (student_client_id, course, course_item, mode, refused_at)
+VALUES (@student, @course, @course_item, 'ask', now())
+RETURNING id;
+
+-- name: CourseRefused :one
+SELECT EXISTS (SELECT 1 FROM tutor_threads
+               WHERE student_client_id = @student AND course = @course AND course_item = @course_item AND refused_at IS NOT NULL);
+
 -- The student's kept explanation of a course's exercise: its thread's last
 -- Mako message.
 -- name: CourseExplanation :one

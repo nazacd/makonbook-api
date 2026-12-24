@@ -8,6 +8,16 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+type AbsenceChannel struct {
+	Channel string
+	OnSince pgtype.Timestamptz
+}
+
+type AbsenceLesson struct {
+	SessionID pgtype.UUID
+	ToldAt    pgtype.Timestamptz
+}
+
 type ActivityDay struct {
 	PersonKind  string
 	PersonID    int32
@@ -415,6 +425,7 @@ type Enrollment struct {
 	BeginDate       pgtype.Date
 	EndDate         pgtype.Date
 	Weekdays        int16
+	Joined          pgtype.Date
 }
 
 type Exam struct {
@@ -857,6 +868,14 @@ type HomeworkAlert struct {
 	NextAt          pgtype.Timestamptz
 	CreatedAt       pgtype.Timestamptz
 	SentAt          pgtype.Timestamptz
+	Kind            string
+	SessionID       pgtype.UUID
+	ToReport        bool
+}
+
+type HomeworkAlertReport struct {
+	One    bool
+	ToldAt pgtype.Timestamptz
 }
 
 type HomeworkCheck struct {
@@ -1045,6 +1064,17 @@ type ParentInboxRead struct {
 	StudentClientID int32
 	DeviceID        string
 	ReadUpto        int64
+}
+
+type ParentNumberDrop struct {
+	ID      int64
+	At      pgtype.Timestamptz
+	Dropped int32
+}
+
+type ParentNumberTrouble struct {
+	Trouble string
+	ToldAt  pgtype.Timestamptz
 }
 
 type ParentReport struct {
@@ -1847,6 +1877,7 @@ type TutorThread struct {
 	UpdatedAt       pgtype.Timestamptz
 	Course          pgtype.Text
 	CourseItem      pgtype.Text
+	RefusedAt       pgtype.Timestamptz
 }
 
 type University struct {

@@ -19,8 +19,9 @@ import (
 // English beside it, and each phone gets its own language. Every notice names
 // the child: a phone may hold several.
 //
-// All of a parent's wording is here, in one place, for whoever reads Uzbek
-// and Russian to check.
+// A parent's wording is here, in one place, for whoever reads Uzbek and
+// Russian to check; the homework's and an absence's, told by SMS too, is in
+// internal/homework/texts.go.
 
 var monthsUz = [...]string{"yanvar", "fevral", "mart", "aprel", "may", "iyun", "iyul", "avgust", "sentabr", "oktabr", "noyabr", "dekabr"}
 var monthsRu = [...]string{"января", "февраля", "марта", "апреля", "мая", "июня", "июля", "августа", "сентября", "октября", "ноября", "декабря"}
@@ -71,11 +72,12 @@ func properName(s string) string {
 	return string(r) + strings.ToLower(s[size:])
 }
 
-// parentsAttendance tells parents that a child was absent from a lesson, or
-// late for it: a little after the lesson was closed, so that a mark the
-// teacher sets right at once is not told wrong.
-func (r *Reminders) parentsAttendance(ctx context.Context, now time.Time) (int, error) {
-	rows, err := pushdb.New(r.Pool).AttendanceToTell(ctx, pushdb.AttendanceToTellParams{
+// parentsLate tells parents that a child was late for a lesson: a little
+// after the lesson was closed, so that a mark the teacher sets right at once
+// is not told wrong. (An absence is told after the lesson's end, by SMS and
+// the parents' bot too: internal/homework, spec 43.4.)
+func (r *Reminders) parentsLate(ctx context.Context, now time.Time) (int, error) {
+	rows, err := pushdb.New(r.Pool).LateToTell(ctx, pushdb.LateToTellParams{
 		FinishedAfter: ts(now.Add(-attendanceWithin)), FinishedBefore: ts(now.Add(-attendanceAfter)), Now: ts(now)})
 	if err != nil {
 		return 0, err
@@ -85,16 +87,11 @@ func (r *Reminders) parentsAttendance(ctx context.Context, now time.Time) (int, 
 		uzDay, ruDay, enDay := dayIn(a.Date.Time)
 		wrote, err := tellParents(ctx, r.Pool, now, a.Student, Notice{Kind: "attendance",
 			Link:  "/parent/attendance/" + strconv.Itoa(int(a.GroupID)),
-			Dedup: "att:" + uuidText(a.ID) + ":" + strconv.Itoa(int(a.Student)) + ":" + a.State,
+			Dedup: "att:" + uuidText(a.ID) + ":" + strconv.Itoa(int(a.Student)) + ":late",
 		}, func(name string) (uz, ru, en Text) {
-			if a.State == "late" {
-				return Text{Title: name + " darsga kechikdi", Body: a.GroupName + ", " + uzDay},
-					Text{Title: name + ": опоздание на урок", Body: a.GroupName + ", " + ruDay},
-					Text{Title: name + " was late for class", Body: a.GroupName + ", " + enDay}
-			}
-			return Text{Title: name + " darsga kelmadi", Body: a.GroupName + ", " + uzDay},
-				Text{Title: name + ": пропуск урока", Body: a.GroupName + ", " + ruDay},
-				Text{Title: name + " missed a class", Body: a.GroupName + ", " + enDay}
+			return Text{Title: name + " darsga kechikdi", Body: a.GroupName + ", " + uzDay},
+				Text{Title: name + ": опоздание на урок", Body: a.GroupName + ", " + ruDay},
+				Text{Title: name + " was late for class", Body: a.GroupName + ", " + enDay}
 		})
 		if err != nil {
 			return n, err

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/nazacd/makonbook-api/internal/foundation/foundationdb"
 	"github.com/nazacd/makonbook-api/internal/people"
@@ -82,6 +83,9 @@ func (e *SimilarOpenError) Is(target error) bool { return target == ErrSimilarOp
 // ErrEnrolledOnly (or anything else, a 500).
 type Explainer interface {
 	On() bool
+	// NextAt is when the student may ask again, their day's messages used
+	// up; nil when they may ask now.
+	NextAt(ctx context.Context, student int32) (*time.Time, error)
 	Explain(ctx context.Context, r ExplainRequest) (Explanation, error)
 }
 
@@ -121,6 +125,7 @@ type HomeworkProgress struct {
 	Mistakes    int `json:"mistakes"`
 	Revised     int `json:"revised"`      // solution opened, and explained (or asked and Mako couldn't, or Mako not needed)
 	SimilarDone int `json:"similar_done"` // three similar right, or none left
+	Done        int `json:"done"`         // both: mistakes done with
 	// SimilarRight: per mistake, the similar problems right so far.
 	SimilarRight map[string]int `json:"similar_right"`
 	// Exhausted: the mistakes no similar problem is left for, short of
@@ -210,6 +215,9 @@ func (st *standing) homework(lessonID string) HomeworkProgress {
 		if m.SimilarRight >= SimilarNeeded || m.Exhausted {
 			hp.SimilarDone++
 		}
+		if m.Done {
+			hp.Done++
+		}
 		if m.Exhausted && m.SimilarRight < SimilarNeeded {
 			hp.Exhausted = append(hp.Exhausted, id)
 		}
@@ -233,15 +241,18 @@ func (st *standing) setRevisions(revs []foundationdb.FoundationRevision, makoReq
 
 // HomeworkView is a lesson's homework revision for its student.
 type HomeworkView struct {
-	Course   string                     `json:"course"`
-	Lesson   string                     `json:"lesson"`
-	Version  int32                      `json:"version"`
-	Progress HomeworkProgress           `json:"progress"`
-	Mistakes []Mistake                  `json:"mistakes"`
-	Items    map[string]ItemView        `json:"items"` // the mistakes' exercises, with their answers
-	Sets     map[string]json.RawMessage `json:"sets"`
-	Figures  map[string]string          `json:"figures"`
-	Passages map[string]json.RawMessage `json:"passages"`
+	Course   string           `json:"course"`
+	Lesson   string           `json:"lesson"`
+	Version  int32            `json:"version"`
+	Progress HomeworkProgress `json:"progress"`
+	Mistakes []Mistake        `json:"mistakes"`
+	// MakoNextAt: the student's own daily limit is used up, and when they
+	// can ask Mako again; null when they can now (or Mako isn't for them).
+	MakoNextAt *time.Time                 `json:"mako_next_at"`
+	Items      map[string]ItemView        `json:"items"` // the mistakes' exercises, with their answers
+	Sets       map[string]json.RawMessage `json:"sets"`
+	Figures    map[string]string          `json:"figures"`
+	Passages   map[string]json.RawMessage `json:"passages"`
 }
 
 // revision reads a student's standing in a course for the revision of a
@@ -276,6 +287,11 @@ func (s *Service) Homework(ctx context.Context, who Who, course, lessonID string
 	ids := st.mistakeItems(lessonID)
 	for _, id := range ids {
 		v.Mistakes = append(v.Mistakes, st.mistake(lessonID, id))
+	}
+	if st.makoRequired {
+		if v.MakoNextAt, err = s.explainer.NextAt(ctx, who.ID); err != nil {
+			return nil, err
+		}
 	}
 	if err := s.fillItems(ctx, foundationdb.New(s.pool), lc.version, ids, v.Items, v.Sets, v.Figures, v.Passages); err != nil {
 		return nil, err
@@ -328,7 +344,7 @@ func (s *Service) mistakeOf(ctx context.Context, who Who, course, lessonID, item
 }
 
 // Worked is one of the lesson's exercises of a mistake's set, with what the
-// lesson gives with it: a worked example (its answer) or a "your turn"
+// lesson gives with it: a worked example (its lines) or a "your turn"
 // exercise (its hint and solution).
 type Worked struct {
 	Item     ItemView        `json:"item"`
@@ -377,6 +393,10 @@ func (s *Service) worked(ctx context.Context, q *foundationdb.Queries, lc *liveC
 			return nil, fmt.Errorf("lesson %s: %w", lessonID, err)
 		}
 	}
+	lines, err := exampleLines(row.Content)
+	if err != nil {
+		return nil, fmt.Errorf("lesson %s: %w", lessonID, err)
+	}
 	items, err := s.loadItems(ctx, q, lc.version, append(slices.Clone(examples), tries...))
 	if err != nil {
 		return nil, err
@@ -392,6 +412,9 @@ func (s *Service) worked(ctx context.Context, q *foundationdb.Queries, lc *liveC
 		if r, ok := reveal[id]; ok {
 			w.Hint, w.Solution = r.Hint, r.Solution
 		}
+		if kind == "example" {
+			w.Solution = lines[id]
+		}
 		out = append(out, w)
 	}
 	for _, id := range examples {
@@ -399,6 +422,37 @@ func (s *Service) worked(ctx context.Context, q *foundationdb.Queries, lc *liveC
 	}
 	for _, id := range tries {
 		add(id, "try")
+	}
+	return out, nil
+}
+
+// exampleLines are the lines (do, math, why) of a lesson's worked examples,
+// by exercise.
+func exampleLines(content json.RawMessage) (map[string]json.RawMessage, error) {
+	var c struct {
+		Steps []struct {
+			Blocks []struct {
+				Type  string            `json:"type"`
+				Item  string            `json:"item"`
+				Lines []json.RawMessage `json:"lines"`
+			} `json:"blocks"`
+		} `json:"steps"`
+	}
+	if err := json.Unmarshal(content, &c); err != nil {
+		return nil, err
+	}
+	out := map[string]json.RawMessage{}
+	for _, s := range c.Steps {
+		for _, b := range s.Blocks {
+			if b.Type != "example" || b.Item == "" || len(b.Lines) == 0 {
+				continue
+			}
+			raw, err := json.Marshal(b.Lines)
+			if err != nil {
+				return nil, err
+			}
+			out[b.Item] = raw
+		}
 	}
 	return out, nil
 }
@@ -801,13 +855,56 @@ type CheckHomework struct {
 	Students map[int32][]StudentHomework `json:"-"`
 }
 
+// lessonDays are a group's lesson days, in order.
+type lessonDays []time.Time
+
+// onOrAfter is the first lesson day on or after d; d+100 years when none is
+// known.
+func (l lessonDays) onOrAfter(d time.Time) time.Time {
+	i, _ := slices.BinarySearchFunc(l, d, time.Time.Compare)
+	if i == len(l) {
+		return d.AddDate(100, 0, 0)
+	}
+	return l[i]
+}
+
+// lessonDays reads the group's lesson days from its flow's first action until
+// day, with the two checks' own (from, day): a check is of a lesson.
+func (s *Service) lessonDays(ctx context.Context, q *foundationdb.Queries, group int32, f *flow, from *time.Time, day time.Time) (lessonDays, error) {
+	first := day
+	for _, a := range f.actions {
+		if d := s.dayOf(a.CreatedAt.Time); d.Before(first) {
+			first = d
+		}
+	}
+	rows, err := q.GroupLessonDays(ctx, foundationdb.GroupLessonDaysParams{GroupID: group,
+		FromDay: pgtype.Date{Time: first, Valid: true}, ToDay: pgtype.Date{Time: day, Valid: true}})
+	if err != nil {
+		return nil, err
+	}
+	out := lessonDays{day}
+	if from != nil {
+		out = append(out, *from)
+	}
+	for _, r := range rows {
+		out = append(out, r.Time)
+	}
+	slices.SortFunc(out, time.Time.Compare)
+	return out, nil
+}
+
 // GroupHomework reads the app homework a group's check covers: the lessons
-// its flow started or set from the day from (the previous check's; nil: only
-// the last lesson started before) until the day before day (the check's),
-// for the students given, each from the day they joined. Days are the
-// school's (as midnight UTC): a lesson started on a lesson day is that day's
-// lesson, whether the teacher pressed Start before, during or after it, and
-// its homework is checked at the next one.
+// taught from the day from (the previous check's; nil: only the last one
+// before) until the day before day (the check's), for the students given, each
+// from the day they joined. Days are the school's (as midnight UTC). A lesson
+// the flow started or set is taught on the group's first lesson day on or
+// after that day: the same day whether the teacher pressed Start before,
+// during or after it; the next one when they pressed it on a day without a
+// lesson. So homework is never asked for before its lesson, and each lesson
+// falls in one check: one started late (taught on Monday, pressed on Tuesday)
+// is checked one lesson later. The lesson days are the schedule's as planned
+// now (GroupLessonDays): when one is cancelled or moved, a start waits for the
+// next that stays.
 func (s *Service) GroupHomework(ctx context.Context, groupID int32, from *time.Time, day time.Time, students []CheckStudent) (*CheckHomework, error) {
 	q := foundationdb.New(s.pool)
 	g, err := q.GroupInfo(ctx, groupID)
@@ -834,12 +931,16 @@ func (s *Service) GroupHomework(ctx context.Context, groupID int32, from *time.T
 	}
 	var lessons []string
 	latest := ""
-	started := map[string]time.Time{} // the last day it was started or set
+	taught := map[string]time.Time{} // the day it was (last) taught
+	days, err := s.lessonDays(ctx, q, groupID, f, from, day)
+	if err != nil {
+		return nil, err
+	}
 	for _, a := range f.actions {
 		if a.Action != ActionStart && a.Action != ActionSet {
 			continue
 		}
-		on := s.dayOf(a.CreatedAt.Time)
+		on := days.onOrAfter(s.dayOf(a.CreatedAt.Time))
 		if !on.Before(day) || (from != nil && on.Before(*from)) {
 			continue
 		}
@@ -852,7 +953,7 @@ func (s *Service) GroupHomework(ctx context.Context, groupID int32, from *time.T
 		if !slices.Contains(lessons, a.Place) {
 			lessons = append(lessons, a.Place)
 		}
-		latest, started[a.Place] = a.Place, on
+		latest, taught[a.Place] = a.Place, on
 	}
 	if from == nil && len(lessons) > 1 {
 		lessons = []string{latest}
@@ -889,7 +990,7 @@ func (s *Service) GroupHomework(ctx context.Context, groupID int32, from *time.T
 		st := computeStanding(lc, attempts[id], gt, false, nil, nil)
 		st.setRevisions(byStudent[id], mako)
 		for _, l := range lessons {
-			if student.Joined != nil && started[l].Before(*student.Joined) {
+			if student.Joined != nil && taught[l].Before(*student.Joined) {
 				continue // given before they came
 			}
 			out.Students[id] = append(out.Students[id], StudentHomework{Lesson: l, TaughtOutside: st.taughtOutside(l), Homework: st.lessons[l].Homework})

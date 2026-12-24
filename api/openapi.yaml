@@ -8734,6 +8734,9 @@ paths:
         `issues`: people who can't sign in until their phone is fixed —
         students by their branches or their groups' branches, teachers by the
         branches they teach in.
+        `parent_numbers`: the parents' numbers of the branches' active students, each counted once, by
+        HolliHop's `UseMobileBySystem` (whether the system may write to that mobile). Nothing depends
+        on it yet: every number is written to (spec 12.5).
       operationId: adminDataQuality
       tags: [admin]
       security: [{ adminCookie: [] }]
@@ -8746,10 +8749,17 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [groups, issues]
+                required: [groups, issues, parent_numbers]
                 properties:
                   groups: { type: array, items: { $ref: "#/components/schemas/GroupIssue" } }
                   issues: { type: array, items: { $ref: "#/components/schemas/DataQualityIssue" } }
+                  parent_numbers:
+                    type: object
+                    required: [allowed, not_allowed, not_said]
+                    properties:
+                      allowed: { type: integer }
+                      not_allowed: { type: integer, description: "Not allowed on any of the number's students" }
+                      not_said: { type: integer }
         "400": { $ref: "#/components/responses/Error" }
         "401": { $ref: "#/components/responses/Error" }
 
@@ -11547,11 +11557,12 @@ paths:
     get:
       summary: The parent alerts' log of a day
       description: |
-        Spec 43.4. Every alert of the day's checks: channel, target (a number shows its last two
-        digits only), status, tries and the last error. `pending` waits (for the sending hours or a
-        new try after a refusal), `sending` is being sent, `failed` was refused each time, `skipped`
-        isn't to be sent (too late, no longer the student's number, …), and `unknown` may have
-        arrived (no clear answer), so it is never sent again.
+        Spec 43.4. Every alert of the day's lessons, homework not done and absences (`kind`): channel,
+        target (a number shows its last two digits only), status, tries and the last error. `pending`
+        waits (for the sending hours or a new try after a refusal), `sending` is being sent, `failed`
+        was refused until it was too late or for good, `skipped` isn't to be sent (too late, no longer
+        the student's number, the attendance says otherwise now, …), and `unknown` may have arrived
+        (no clear answer), so it is never sent again.
       operationId: adminHomeworkAlerts
       tags: [admin]
       security: [{ adminCookie: [] }]
@@ -11590,18 +11601,19 @@ components:
     FoundationHomeworkProgress:
       type: object
       description: "A lesson's core homework by the homework rule (spec 43.1)"
-      required: [final, total, mistakes, revised, similar_done, similar_right, exhausted, done_in_app, mako_required]
+      required: [final, total, mistakes, revised, similar_done, done, similar_right, exhausted, done_in_app, mako_required]
       properties:
         final: { type: integer }
         total: { type: integer }
         mistakes: { type: integer, description: Exercises that ended wrong after their tries }
         revised: { type: integer, description: Mistakes whose solution was opened and Mako went over (or was asked and couldn't, or isn't required) }
         similar_done: { type: integer, description: Mistakes with three similar problems right, or none left }
+        done: { type: integer, description: "Mistakes completely done: revised, and their similar problems done (mistakes - done are left)" }
         similar_right: { type: object, additionalProperties: { type: integer }, description: By mistake, similar problems right so far }
         exhausted: { type: array, items: { type: string }, description: "The mistakes no similar problem is left for before three were right (they count in similar_done; similar_right says how many were)" }
         done_in_app: { type: boolean, description: Every exercise final and every mistake done }
         mako_required: { type: boolean, description: "Mako's explanation is part of a revision (an enrolled student, Mako set up)" }
-      examples: [{ final: 6, total: 6, mistakes: 1, revised: 1, similar_done: 0, similar_right: { "B1-01-0004": 2 }, exhausted: [], done_in_app: false, mako_required: true }]
+      examples: [{ final: 6, total: 6, mistakes: 1, revised: 1, similar_done: 0, done: 0, similar_right: { "B1-01-0004": 2 }, exhausted: [], done_in_app: false, mako_required: true }]
     FoundationMistake:
       type: object
       required: [item, parts, solution_opened, explained, asked, revised, similar_right, similar_needed, similar_tried, exhausted, done, attempt_id]
@@ -11620,13 +11632,14 @@ components:
         attempt_id: { type: [string, "null"], format: uuid, description: The similar problem open now }
     FoundationHomework:
       type: object
-      required: [course, lesson, version, progress, mistakes, items, sets, figures, passages]
+      required: [course, lesson, version, progress, mistakes, mako_next_at, items, sets, figures, passages]
       properties:
         course: { type: string }
         lesson: { type: string }
         version: { type: integer }
         progress: { $ref: "#/components/schemas/FoundationHomeworkProgress" }
         mistakes: { type: array, items: { $ref: "#/components/schemas/FoundationMistake" } }
+        mako_next_at: { type: [string, "null"], format: date-time, description: "The student's own messages of the day are used up: when they can ask Mako again (an explanation already given still opens); null when they can now, or Mako isn't for them" }
         items: { type: object, additionalProperties: { $ref: "#/components/schemas/FoundationItem" }, description: The mistakes' exercises, with their answers }
         sets: { type: object, additionalProperties: true }
         figures: { type: object, additionalProperties: { type: string } }
@@ -11638,7 +11651,7 @@ components:
         item: { $ref: "#/components/schemas/FoundationItem" }
         kind: { type: string, enum: [example, try] }
         hint: { type: [string, "null"] }
-        solution: { description: "A \"your turn\" exercise's solution blocks (as the reveal gives them); null for a worked example" }
+        solution: { description: "A \"your turn\" exercise's solution blocks (as the reveal gives them), or a worked example's lines ({do, math, why}, each optional, as the lesson's content gives them); null when there are none" }
     FoundationMistakeSolution:
       type: object
       required: [item, parts, worked, sets, figures, passages, mistake]
@@ -11674,9 +11687,10 @@ components:
       type: object
       required: [id, name, office]
       properties: { id: { type: integer }, name: { type: string }, office: { type: string } }
-    HomeworkCheckSummary:
+    HomeworkCheckInfo:
       type: object
-      required: [id, group, day, starts_at, ends_at, opens_at, status, covers_from, finished_at, students, marked, not_done, can_mark_now]
+      description: A check without its students
+      required: [id, group, day, starts_at, ends_at, opens_at, status, covers_from, finished_at, marked, not_done, can_mark_now]
       properties:
         id: { type: string, format: uuid }
         group: { $ref: "#/components/schemas/HomeworkGroup" }
@@ -11687,11 +11701,17 @@ components:
         status: { type: string, enum: [open, finished, closed], description: "closed: left unfinished after its day (nobody told)" }
         covers_from: { type: [string, "null"], format: date, description: "The day of the group's previous finished check: the lessons started from that day until the day before this check; null for the first (the last lesson started before)" }
         finished_at: { type: [string, "null"], format: date-time }
-        students: { type: integer }
         marked: { type: integer }
         not_done: { type: integer }
         can_mark_now: { type: boolean }
         support_teacher: { $ref: "#/components/schemas/HomeworkPerson" }
+    HomeworkCheckSummary:
+      allOf:
+        - $ref: "#/components/schemas/HomeworkCheckInfo"
+        - type: object
+          required: [students]
+          properties:
+            students: { type: integer, description: How many students }
     HomeworkCheckDay:
       type: object
       required: [day, checks]
@@ -11725,7 +11745,7 @@ components:
         done_in_app: { type: [boolean, "null"], description: "Every lesson's homework done in the app (those taught outside aside); null: nothing to do in the app" }
     HomeworkCard:
       type: object
-      required: [client_id, first_name, last_name, photo_url, app, mark]
+      required: [client_id, first_name, last_name, photo_url, app, mark, attendance]
       properties:
         client_id: { type: integer }
         first_name: { type: string }
@@ -11733,6 +11753,13 @@ components:
         photo_url: { type: [string, "null"] }
         app: { oneOf: [{ $ref: "#/components/schemas/HomeworkAppState" }, { type: "null" }], description: "null: the group's course isn't in the app" }
         mark: { oneOf: [{ $ref: "#/components/schemas/HomeworkMark" }, { type: "null" }] }
+        attendance:
+          type: [string, "null"]
+          enum: [present, late, absent, null]
+          description: |
+            What the lesson's attendance says so far (null: nothing yet, or no attendance). A student
+            who is absent needs no mark (Finish doesn't count them as unmarked) and their parents get
+            no homework alert, but one of the absence after the lesson.
     HomeworkAlertCount:
       type: object
       required: [channel, status, count]
@@ -11764,7 +11791,7 @@ components:
         last: { type: [integer, "null"] }
     HomeworkGroupCheck:
       allOf:
-        - $ref: "#/components/schemas/HomeworkCheckSummary"
+        - $ref: "#/components/schemas/HomeworkCheckInfo"
         - type: object
           required: [students]
           properties:
@@ -11790,11 +11817,13 @@ components:
         marked_at: { type: string, format: date-time }
     HomeworkAlert:
       type: object
-      required: [id, check_id, day, group, student, channel, target, status, tries, error, created_at, sent_at, office_id]
+      required: [id, kind, check_id, session_id, day, group, student, channel, target, status, tries, error, created_at, sent_at, office_id]
       properties:
         id: { type: integer }
-        check_id: { type: string, format: uuid }
-        day: { type: string, format: date }
+        kind: { type: string, enum: [homework, absence], description: "homework: marked not done in a check; absence: absent from a lesson" }
+        check_id: { type: string, description: "A homework alert's check (a UUID); empty for an absence" }
+        session_id: { type: [string, "null"], format: uuid, description: "An absence's attendance session; null for homework" }
+        day: { type: string, format: date, description: The lesson's day }
         group: { $ref: "#/components/schemas/HomeworkGroup" }
         student: { $ref: "#/components/schemas/HomeworkPerson" }
         channel: { type: string, enum: [sms, telegram, app, none] }
@@ -16221,7 +16250,7 @@ components:
       required: [id, kind, title, body, link, created_at, read]
       properties:
         id: { type: integer }
-        kind: { type: string, enum: [attendance, homework, rating, exam, office], description: "attendance: the child was absent or late; homework: the support teacher marked the child's homework not done (link /parent/homework); rating: a teacher rated a lesson; exam: a term exam's results; office: the office answered this phone's report. More may come." }
+        kind: { type: string, enum: [attendance, homework, rating, exam, office], description: "attendance: the child was absent (told 10 minutes after the lesson's end) or late; homework: the support teacher marked the child's homework not done (link /parent/homework); rating: a teacher rated a lesson; exam: a term exam's results; office: the office answered this phone's report. More may come." }
         title: { type: string }
         body: { type: string }
         link: { type: [string, "null"], description: "Where the phone app opens it: /parent/attendance/{groupId}, /parent/rating, /parent/report" }

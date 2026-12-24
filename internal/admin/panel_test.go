@@ -65,6 +65,10 @@ func TestPanelScope(t *testing.T) {
 		t.Errorf("boss's issues: %v", got)
 	}
 
+	if n, _ := body["parent_numbers"].(map[string]any); n["allowed"] != 0.0 || n["not_allowed"] != 0.0 || n["not_said"] != 0.0 {
+		t.Errorf("the parents' numbers: %v", body["parent_numbers"])
+	}
+
 	if status, body, _ := e.do("GET", "/v1/admin/hollihop/writes", novza, nil, false); status != 200 || body["writing_enabled"] != false {
 		t.Errorf("writes: %d %v", status, body)
 	}
