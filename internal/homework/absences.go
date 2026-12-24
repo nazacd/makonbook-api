@@ -18,9 +18,10 @@ import (
 // group, AbsenceAfter the latest of its end, the moment its attendance was
 // finished and the last change of any of its marks (so never while the lesson
 // runs, nor while a teacher is filling in what they forgot), and at most
-// AlertLife after its end. Nobody is told when the attendance doesn't look
-// taken (attendance.Doubt): the panel's log says why, and the next change of a
-// mark has the lesson looked at again as it is then. A lesson that was told is
+// AlertLife after its end. When the attendance doesn't look taken
+// (attendance.Doubt), only those a teacher or an admin marked absent are told:
+// the panel's log says why of the others, and the next change of a mark has
+// them looked at again as the lesson is then. A lesson that was told is
 // done with: a later correction tells nothing more, but one before an SMS or a
 // bot message goes stops it (Deliver). An SMS or a bot message is only for
 // lessons that ended after its channel was turned on. It returns how many
@@ -44,7 +45,10 @@ func (s *Service) Absences(ctx context.Context) (int, error) {
 	var errs []error
 	for _, l := range lessons {
 		after := func(since *time.Time) bool { return since != nil && !l.EndsAt.Time.Before(*since) }
-		doubt := attendance.Doubt(int(l.There), int(l.Absent), l.ByItself)
+		doubt := ""
+		if l.Unmarked > 0 {
+			doubt = attendance.Doubt(int(l.There), int(l.Absent), l.ByItself)
+		}
 		n := 0
 		err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 			q := homeworkdb.New(tx)
@@ -55,29 +59,30 @@ func (s *Service) Absences(ctx context.Context) (int, error) {
 			a := about{kind: KindAbsence, session: l.ID, channels: Channels{SMS: after(smsSince), Telegram: after(tgSince)},
 				lesson: Lesson{Group: l.GroupName, Subject: subject, Day: l.Date.Time},
 				notice: push.Notice{Kind: "attendance", Link: "/parent/attendance/" + strconv.Itoa(int(l.GroupID)), Dedup: "att:" + uuidString(l.ID)}}
-			if doubt != "" {
-				err = q.HoldAbsences(ctx, homeworkdb.HoldAbsencesParams{SessionID: l.ID, MarksAt: l.MarksAt, Why: doubt})
-			} else {
-				var took int64
-				if took, err = q.TakeAbsenceLesson(ctx, homeworkdb.TakeAbsenceLessonParams{SessionID: l.ID, Now: ts(now)}); err == nil && took == 0 {
+			if doubt == "" {
+				if took, err := q.TakeAbsenceLesson(ctx, homeworkdb.TakeAbsenceLessonParams{SessionID: l.ID, Now: ts(now)}); err != nil {
+					return err
+				} else if took == 0 {
 					return nil // another worker told it
 				}
 			}
-			if err != nil {
-				return err
-			}
 			if err := q.ClearHeld(ctx, l.ID); err != nil {
 				return err
+			}
+			if doubt != "" {
+				if err := q.HoldAbsences(ctx, homeworkdb.HoldAbsencesParams{SessionID: l.ID, MarksAt: l.MarksAt, Why: doubt}); err != nil {
+					return err
+				}
 			}
 			students, err := q.AbsentStudents(ctx, homeworkdb.AbsentStudentsParams{SessionID: l.ID, Today: date(s.today())})
 			if err != nil {
 				return err
 			}
 			for _, st := range students {
-				if doubt != "" {
-					err = s.addAlert(ctx, q, a, st, ChannelApp, "app", AlertSkipped, doubt)
+				if doubt != "" && !st.ByHand {
+					err = s.addAlert(ctx, q, a, st.StudentClientID, ChannelApp, "app", AlertSkipped, doubt)
 				} else {
-					err = s.tellParents(ctx, tx, a, st)
+					err = s.tellParents(ctx, tx, a, st.StudentClientID)
 					n++
 				}
 				if err != nil {

@@ -391,6 +391,8 @@ func TestAbsentHomework(t *testing.T) {
 		t.Fatalf("an absent student needs no mark: %v", err)
 	}
 
+	w.exec(`UPDATE attendance_sessions SET finished_at = ends_at, finished_by = 'teacher'`)
+	w.at(15, 41)
 	again := func(marked string) string { // a new check, 1 marked not done with attendance marked
 		w.exec(`DELETE FROM homework_alerts`)
 		w.exec(`DELETE FROM homework_marks`)

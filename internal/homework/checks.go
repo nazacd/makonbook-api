@@ -725,7 +725,8 @@ type ParentCheck struct {
 }
 
 // ParentChecks are a child's marks in the finished checks of the last 60 days,
-// newest first.
+// newest first: as the alerts (presence), not those of a lesson the child was
+// absent from, nor before it is decided whether they were.
 func (s *Service) ParentChecks(ctx context.Context, student int32) ([]ParentCheck, error) {
 	q := homeworkdb.New(s.pool)
 	rows, err := q.ParentChecks(ctx, homeworkdb.ParentChecksParams{StudentClientID: student,
@@ -735,6 +736,13 @@ func (s *Service) ParentChecks(ctx context.Context, student int32) ([]ParentChec
 	}
 	out := make([]ParentCheck, 0, len(rows))
 	for _, r := range rows {
+		at, err := s.presence(ctx, q, r.GroupID, r.Day, r.EndsAt.Time, student)
+		if err != nil {
+			return nil, err
+		}
+		if at == notKnown || at == wasAbsent {
+			continue
+		}
 		c := ParentCheck{ID: uuidString(r.ID), Day: dayString(r.Day), Group: Group{ID: r.GroupID, Name: r.GroupName, Office: r.OfficeName},
 			Done: r.Done, Lessons: []foundation.CheckLesson{}}
 		subject, err := s.subject(ctx, q, r.GroupID, r.GroupName)

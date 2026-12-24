@@ -276,7 +276,7 @@ func TestAttendanceFlow(t *testing.T) {
 	mark := func(client, state string) (int, map[string]any) {
 		return e.do("PUT", "/v1/attendance/sessions/"+id+"/marks/"+client, teacher, map[string]string{"state": state})
 	}
-	if status, body := mark("4", "absent"); status != 200 || states(body)[4] != "absent" {
+	if status, body := mark("4", "absent"); status != 200 || states(body)[4] != "absent" || body["parents_to_tell"] != 2.0 {
 		t.Errorf("mark absent: %d %v", status, body)
 	}
 	if status, body := e.scan(s4, session, Window(e.clock), "phone-4"); status != 409 || code(body) != "marked_absent" {
@@ -342,6 +342,24 @@ func TestAttendanceFlow(t *testing.T) {
 	}
 	if students != 2 || teachers != 3 || system != 1 {
 		t.Errorf("audit: %d by students, %d by teachers, %d by system", students, teachers, system)
+	}
+}
+
+// With nobody there, only the parents of those marked absent by hand would be
+// told (spec 43.4).
+func TestParentsToTellByHand(t *testing.T) {
+	e := setup(t)
+	teacher := e.signIn("+998901000010", "0010")
+	e.clock = at("13:50")
+	_, session := e.do("POST", "/v1/attendance/sessions", teacher, map[string]any{"group_id": 100, "date": "2026-10-12"})
+	path := "/v1/attendance/sessions/" + session["id"].(string)
+	for i, client := range []string{"1", "2", "4", "5"} {
+		if _, body := e.do("PUT", path+"/marks/"+client, teacher, map[string]string{"state": "absent"}); body["parents_to_tell"] != float64(i+1) {
+			t.Errorf("%d marked absent: %v to tell", i+1, body["parents_to_tell"])
+		}
+	}
+	if _, body := e.do("POST", path+"/finish", teacher, nil); body["parents_to_tell"] != 4.0 {
+		t.Errorf("finished: %v to tell", body["parents_to_tell"])
 	}
 }
 

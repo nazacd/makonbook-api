@@ -4748,7 +4748,10 @@ export interface paths {
          * The child's homework checks
          * @description Spec 43.3. The finished checks of the last 60 days in which the child was marked, newest first:
          *     done or not done, and the course lessons checked. A check still open, one closed unfinished and
-         *     one the child has no mark in are left out; who marked isn't told.
+         *     one the child has no mark in are left out, and so is one of a lesson the child was absent from
+         *     (their parents are told of the absence), or one whose attendance may still say so: it shows at once
+         *     when the child is present or late, else once the attendance is settled, or 30 minutes after the
+         *     lesson's end. Who marked isn't told.
          */
         get: operations["parentHomeworkChecks"];
         put?: never;
@@ -8362,8 +8365,8 @@ export interface paths {
          *     SMS to each Uzbek parent's number (with `PARENT_SMS=on`), a message from the parents' bot to
          *     each linked chat, and the app's notice to the phones holding the child's code; once per
          *     check, so a student with Math and English lessons can have two. At once for a student the attendance
-         *     marks present or late; for one it says nothing of yet, once it does or is finished, or 30 minutes after
-         *     the lesson's end; not for one marked absent. SMS and bot messages go
+         *     marks present or late; for one it says nothing of, 30 minutes after the lesson's end; not for one
+         *     absent, once that is settled (10 minutes without a change). SMS and bot messages go
          *     between 08:00 and 22:00, within a day. `alerts` counts them by channel and status.
          */
         post: operations["supportHomeworkFinish"];
@@ -8554,7 +8557,7 @@ export interface paths {
          *     waits (for the sending hours or a new try after a refusal), `sending` is being sent, `failed`
          *     was refused until it was too late or for good, `skipped` isn't to be sent (too late, no longer
          *     the student's number, no longer in the group, the attendance says otherwise now, or an absence of an attendance that
-         *     doesn't look taken: nobody there, or closed by itself with more than half absent), and `unknown` may have arrived
+         *     doesn't look taken, of a student nobody marked: nobody there, or closed by itself with more than half absent), and `unknown` may have arrived
          *     (no clear answer), so it is never sent again.
          */
         get: operations["adminHomeworkAlerts"];
@@ -13638,7 +13641,7 @@ export interface components {
              * @description Teacher corrections allowed until then
              */
             editable_until: string;
-            /** @description Spec 43.4. How many students' parents would be told "absent" if the teacher finished it now (those marked absent and those pending); of a finished one, by its marks as they are. 0 when nobody is present or late (nobody is told then), or when it closed by itself with more than half absent. */
+            /** @description Spec 43.4. How many students' parents would be told "absent" if the teacher finished it now (those marked absent and those pending); of a finished one, by its marks as they are. When nobody is present or late, or it closed by itself with more than half absent, only those a teacher or an admin marked absent. */
             parents_to_tell: number;
             qr?: components["schemas"]["AttendanceQR"];
             counts: {

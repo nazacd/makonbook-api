@@ -1097,7 +1097,7 @@ one alert to the Telegram chat with the networks they came from. If that alert
 comes, look at `docker compose logs api | grep parent/login`. A code can't be
 changed yet; ask for that if a code leaks.
 
-## Homework checks and parent alerts (migrations 00085 to 00091; spec 43)
+## Homework checks and parent alerts (migrations 00085 to 00092; spec 43)
 
 **What it does.** The admin panel (Support → a support teacher → *Teachers
 they serve*) attaches teachers to a support teacher. On each lesson day of
@@ -1108,9 +1108,10 @@ not done are told by **SMS** (PlayMobile), by the **parents' Telegram bot**
 and in the **app**. After **every** lesson with attendance taken, in any group, the
 parents of the students absent are told the same ways, 10 minutes after the
 latest of the lesson's end, its attendance being finished and the last change of its
-marks (never more than 24 hours after the lesson's end). Nobody is told when the
-attendance doesn't look taken: nobody present, or closed by itself with more than half
-absent; the alerts' log says so. Homework is told once the attendance says the
+marks (never more than 24 hours after the lesson's end). When the
+attendance doesn't look taken (nobody present, or closed by itself with more than half
+absent), only the parents of students the teacher marked absent by hand are told; the
+alerts' log says so. Homework is told once the attendance says the
 student is there, or 30 minutes after the lesson's end without one. The panel shows the day's checks, the alerts' log and the
 clashes (Support → Homework checks, Parent alerts, Clashes). Parents'
 numbers come from HolliHop's contact persons with the sync; students without
@@ -1122,7 +1123,7 @@ one are listed in HolliHop → Issues.
    `stop_grace_period: 75s` (as in `deploy/docker-compose.yml`): a message being
    sent when the worker stops is then finished and recorded, not lost track of.
 1. `docker compose pull && docker compose run --rm api migrate up && docker
-   compose up -d` (00085 to 00091): **`up -d` only after `migrate up`
+   compose up -d` (00085 to 00092): **`up -d` only after `migrate up`
    succeeded** (the `&&`), because the new API and worker don't start with
    migrations missing, while the old ones keep working. Not during a sync (every
    15 minutes; the nightly full one takes longer) nor a backup. Each migration
@@ -1150,7 +1151,14 @@ one are listed in HolliHop → Issues.
 
    Without it a slow explanation ends as "504 Gateway Time-out" in the phone app;
    asking again shows the one he made meanwhile.
-2. The parents' bot: create a bot with @BotFather (name it for parents, for
+2. **First the teachers' phone app.** Leave `TELEGRAM_PARENTS_TOKEN` empty and
+   `PARENT_SMS_ABSENCE=off` until the teachers have the version of the phone app
+   that shows, before Finish, how many parents would be told of an absence
+   (`parents_to_tell`). Without it a teacher who presses Finish with one student of
+   fifteen scanned tells 14 parents and doesn't know it. The token turns on
+   absences and homework by the bot together. `PARENT_SMS` (homework only)
+   needn't wait.
+   Then the parents' bot: create a bot with @BotFather (name it for parents, for
    example "SAT MAKON Ota-onalar"), put its token in `.env` as
    `TELEGRAM_PARENTS_TOKEN=…`, and add the `parents-bot` service of
    `deploy/docker-compose.yml` to the server's compose file. `docker compose up
@@ -1183,7 +1191,7 @@ looks for its homework check), and sends nothing more. So undo the migrations
 
 ```bash
 docker compose stop worker parents-bot api
-for i in 1 2 3 4; do docker compose run --rm api migrate down; done   # 00091, 00090, 00089, 00088
+for i in 1 2 3 4 5; do docker compose run --rm api migrate down; done   # 00092, 00091, 00090, 00089, 00088
 ```
 
 Then set the previous `sha-…` in `.env` and `docker compose up -d`. This is for going

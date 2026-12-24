@@ -97,7 +97,7 @@ func (s *Service) subject(ctx context.Context, q *homeworkdb.Queries, group int3
 
 // alertParents has the parents of a check's students marked not done (those
 // on the list, roster) told, in the transaction that finishes it: at once when
-// the attendance says the student is there, else once it does (tellWaiting).
+// the attendance says the student is there, else once that is decided (tellWaiting).
 func (s *Service) alertParents(ctx context.Context, tx pgx.Tx, c homeworkdb.HomeworkCheck,
 	roster []homeworkdb.RosterOnRow, marks []homeworkdb.CheckMarksRow) error {
 	q := homeworkdb.New(tx)
@@ -134,9 +134,8 @@ func (s *Service) Waiting(ctx context.Context) error {
 }
 
 // tellWaiting tells the parents of a check's students who needn't wait any
-// more: there (present or late), or still not marked when the attendance is
-// finished, or AttendanceNever after the lesson's end without it. Those absent
-// get no homework alert: one line in the log says why.
+// more, as presence decides. Those absent get no homework alert: one line in
+// the log says why.
 func (s *Service) tellWaiting(ctx context.Context, tx pgx.Tx, check pgtype.UUID) error {
 	q := homeworkdb.New(tx)
 	rows, err := q.LockWaits(ctx, homeworkdb.LockWaitsParams{CheckID: check, Today: date(s.today())})
@@ -152,16 +151,20 @@ func (s *Service) tellWaiting(ctx context.Context, tx pgx.Tx, check pgtype.UUID)
 		lesson: Lesson{Group: first.GroupName, Subject: subject, Day: first.Day.Time},
 		notice: push.Notice{Kind: "homework", Link: "/parent/homework", Dedup: "homework:" + uuidString(check)}}
 	for _, w := range rows {
+		at, err := s.presence(ctx, q, first.GroupID, first.Day, first.EndsAt.Time, w.StudentClientID)
+		if err != nil {
+			return err
+		}
 		why := ""
 		switch {
-		case w.Attendance == StateAbsent:
+		case at == wasAbsent:
 			why = whyAbsent
 		case !now.Before(w.FinishedAt.Time.Add(AlertLife)):
 			why = whyLate
 		case !w.InGroup:
 			why = errLeft.Error()
-		case w.Attendance == "" && !w.Closed && now.Before(w.EndsAt.Time.Add(AttendanceNever)):
-			continue // may still be marked absent
+		case at == notKnown:
+			continue
 		}
 		if why != "" {
 			err = s.addAlert(ctx, q, a, w.StudentClientID, ChannelApp, "app", AlertSkipped, why)
@@ -302,14 +305,25 @@ func (s *Service) deliverNext(ctx context.Context, q *homeworkdb.Queries, now ti
 	if err != nil {
 		return false, false, err
 	}
+	at := wasThere
+	if a.Kind == KindHomework {
+		if at, err = s.presence(dbctx, q, a.GroupID, a.Day, a.EndsAt.Time, a.StudentClientID); err != nil {
+			at = notKnown // looked at again
+			s.log.Error("homework: whether a student was at the lesson", "alert", a.ID, "err", err)
+		}
+	}
 	var retryIn time.Duration
 	switch {
 	case !a.Still:
 		err = errGone
 	case !a.InGroup:
 		err = errLeft
-	case a.Kind == KindHomework && a.Attendance == StateAbsent:
+	case at == wasAbsent:
 		err = errAbsent
+	case at == notKnown: // marked absent since, and that may be set right
+		pctx, cancel := context.WithTimeout(ctx, sendFor)
+		defer cancel()
+		return false, true, q.AlertPostponed(pctx, homeworkdb.AlertPostponedParams{ID: a.ID, NextAt: ts(now.Add(time.Minute))})
 	case a.Kind == KindAbsence && a.Attendance != StateAbsent:
 		err = errThere
 	default:

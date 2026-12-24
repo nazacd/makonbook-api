@@ -85,7 +85,7 @@ func TestDoubtfulAttendance(t *testing.T) {
 		marks    map[int32]string
 		told     int
 	}{
-		{"closed by the teacher, nobody there", "teacher", map[int32]string{1: StateAbsent, 2: StateAbsent, 3: StateAbsent}, 0},
+		{"closed by the teacher, nobody there", "teacher", map[int32]string{1: "auto", 2: "auto", 3: "auto"}, 0},
 		{"closed by itself, one of three there", "auto", map[int32]string{1: "auto", 2: "auto", 3: "present"}, 0},
 		{"closed by the teacher, one of three there", "teacher", map[int32]string{1: StateAbsent, 2: StateAbsent, 3: "present"}, 2},
 		{"closed by itself, two of three there", "auto", map[int32]string{1: "auto", 2: "late", 3: "present"}, 1},
@@ -170,6 +170,8 @@ func TestHomeworkWaits(t *testing.T) {
 	w.at(15, 20)
 	w.correct(1, StateAbsent)
 	w.exec(`UPDATE attendance_sessions SET finished_at = ends_at, finished_by = 'teacher'`)
+	quiet(w, sms, "marked absent, and that may be set right")
+	w.at(15, 40)
 	pass(w)
 	if status, why := func() (s, e string) {
 		_ = w.pool.QueryRow(t.Context(), `SELECT status, error FROM homework_alerts WHERE kind = 'homework'`).Scan(&s, &e)
@@ -184,6 +186,140 @@ func TestHomeworkWaits(t *testing.T) {
 	quiet(w, sms, "29 minutes after the lesson")
 	w.at(16, 0)
 	sent(w, sms, "30 minutes after the lesson, no attendance")
+}
+
+// Homework is dropped as absent only when the absence itself is settled: not in
+// the quiet minutes, nor when the attendance doesn't look taken (U1).
+func TestHomeworkOfTheDoubtful(t *testing.T) {
+	setup := func(finished, by string, marks map[int32]string) (*world, *fakeSMS) {
+		w, id := attached(t) // the lesson ends at 15:30
+		sms := &fakeSMS{}
+		w.svc.WithChannels(Channels{SMS: true}).WithSMS(KindHomework, sms, "", LangUz)
+		w.at(14, 20)
+		w.mark(20, id, 1, false)
+		w.mark(20, id, 2, true)
+		if _, err := w.svc.Finish(t.Context(), 20, id, false); err != nil {
+			t.Fatal(err)
+		}
+		w.session(100, 10, "14:00", "15:30", finished, by, marks)
+		return w, sms
+	}
+	pass := func(w *world, h, m int) {
+		t.Helper()
+		w.at(h, m)
+		if err := w.svc.Waiting(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		w.pass()
+	}
+
+	w, sms := setup("15:45", "auto", map[int32]string{1: "auto", 2: "auto"})
+	if pass(w, 15, 59); len(sms.sent) != 0 || w.count(`SELECT count(*) FROM homework_waits`) != 1 {
+		t.Errorf("nobody taken, 29 minutes after: %v", sms.sent)
+	}
+	if pass(w, 16, 0); len(sms.sent) != 1 {
+		t.Errorf("nobody taken, 30 minutes after: %v", sms.sent)
+	}
+
+	w, sms = setup("15:29", "teacher", map[int32]string{1: "auto", 2: "present"})
+	pass(w, 15, 32)
+	w.correct(1, "present")
+	if pass(w, 15, 33); len(sms.sent) != 1 {
+		t.Errorf("set right in the quiet minutes: %v", sms.sent)
+	}
+
+	// Waiting for the gateway when a slip marks them absent, then set right.
+	w, sms = setup("15:29", "teacher", map[int32]string{1: "present", 2: "present"})
+	w.at(15, 31)
+	if err := w.svc.Waiting(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	w.correct(1, StateAbsent)
+	pass(w, 15, 32)
+	if status, _ := w.alert(ChannelSMS); status != AlertPending || len(sms.sent) != 0 || w.count(`SELECT count(*) FROM homework_alerts WHERE tries <> 0`) != 0 {
+		t.Errorf("marked absent before the sending: %s %v", status, sms.sent)
+	}
+	w.correct(1, "late")
+	if pass(w, 15, 34); len(sms.sent) != 1 {
+		t.Errorf("set right before the sending: %v", sms.sent)
+	}
+}
+
+// Students a teacher marked absent are told, whatever the attendance looks
+// like; the others of a doubtful one are not, and once it is set right nobody
+// is told twice (U4).
+func TestMarkedAbsentByHand(t *testing.T) {
+	for name, marks := range map[string]map[int32]string{
+		"the only student": {1: StateAbsent}, "the whole group": {1: StateAbsent, 2: StateAbsent, 3: StateAbsent}} {
+		for _, by := range []string{"teacher", "auto"} {
+			w, sms := absences(t)
+			w.session(100, 10, "14:00", "15:30", "15:45", by, marks)
+			w.at(15, 55)
+			if told, _ := w.pass(); told != len(marks) || len(sms.sent) != len(marks) || w.count(heldRows) != 0 {
+				t.Errorf("%s, closed by %s: told %d, %v", name, by, told, sms.sent)
+			}
+		}
+	}
+
+	w, sms := absences(t)
+	w.session(100, 10, "14:00", "15:30", "15:45", "auto", map[int32]string{1: StateAbsent, 2: "auto", 3: "auto"})
+	w.at(15, 55)
+	if told, _ := w.pass(); told != 1 || len(sms.sent) != 1 || !strings.HasPrefix(sms.sent[0], "+998933000001|") || w.count(heldRows) != 2 {
+		t.Fatalf("one by hand: told %d, %v, %d held", told, sms.sent, w.count(heldRows))
+	}
+	w.at(17, 0)
+	w.correct(2, "present")
+	w.at(17, 10)
+	if told, _ := w.pass(); told != 0 || len(sms.sent) != 1 || w.count(heldRows) != 1 {
+		t.Errorf("still in doubt: told %d, %v, %d held", told, sms.sent, w.count(heldRows))
+	}
+	w.at(17, 20)
+	w.correct(3, StateAbsent)
+	w.at(17, 30)
+	if told, _ := w.pass(); told != 1 || len(sms.sent) != 2 || !strings.HasPrefix(sms.sent[1], "+998933000003|") || w.count(heldRows) != 0 {
+		t.Errorf("set right: told %d, %v, %d held", told, sms.sent, w.count(heldRows))
+	}
+}
+
+// The parents' list follows the alerts: not a lesson the child was absent
+// from, nor before that is decided (U2).
+func TestParentListPresence(t *testing.T) {
+	w, id := attached(t)
+	session := w.session(100, 10, "14:00", "15:30", "", "", map[int32]string{1: "pending", 2: "present"})
+	w.at(14, 20)
+	w.mark(20, id, 1, false)
+	w.mark(20, id, 2, true)
+	if _, err := w.svc.Finish(t.Context(), 20, id, false); err != nil {
+		t.Fatal(err)
+	}
+	has := func(when string, student int32, want int) {
+		t.Helper()
+		if l, err := w.svc.ParentChecks(t.Context(), student); err != nil || len(l) != want {
+			t.Errorf("%s: %+v %v", when, l, err)
+		}
+	}
+	has("at the lesson", 2, 1)
+	has("not scanned yet", 1, 0)
+	w.at(15, 30)
+	w.exec(`UPDATE attendance_sessions SET finished_at = ends_at, finished_by = 'teacher'`)
+	w.correct(1, StateAbsent)
+	has("just marked absent", 1, 0)
+	w.at(17, 0)
+	has("absent", 1, 0)
+	w.correct(2, StateAbsent)
+	w.at(17, 10)
+	has("absent, homework done", 2, 0)
+	w.correct(1, "late")
+	has("set right", 1, 1)
+	w.exec(`UPDATE attendance_marks SET state = 'absent', source = 'auto', updated_at = '` + w.now.Format(time.RFC3339) + `' WHERE session_id = '` + session + `'`)
+	has("nobody there, just now", 1, 0)
+	w.at(17, 20)
+	has("nobody there", 1, 1)
+	w.exec(`DELETE FROM attendance_sessions`)
+	w.at(15, 59)
+	has("no attendance, 29 minutes after", 1, 0)
+	w.at(16, 0)
+	has("no attendance, 30 minutes after", 1, 1)
 }
 
 // A student who left the group before the message goes is not told of (T5).
@@ -233,6 +369,18 @@ func TestLeftBeforeSending(t *testing.T) {
 	if w.pass(); len(sms.sent) != 1 {
 		t.Errorf("renewed: %v", sms.sent)
 	}
+
+	// Renewed overnight, and the sync took the ended row away (U3).
+	w, sms = absences(t)
+	w.session(100, 10, "20:00", "21:50", "21:50", "teacher", map[int32]string{1: StateAbsent, 2: "present"})
+	w.at(22, 5)
+	w.pass()
+	today := w.svc.today()
+	w.exec(`UPDATE enrollments SET begin_date = '` + today.AddDate(0, 0, 1).Format(time.DateOnly) + `', end_date = NULL, joined = '` + today.AddDate(0, -1, 0).Format(time.DateOnly) + `' WHERE student_client_id = 1`)
+	w.now = w.now.Add(10 * time.Hour)
+	if w.pass(); len(sms.sent) != 1 {
+		t.Errorf("renewed overnight: %v", sms.sent)
+	}
 }
 
 // The app was told already (by the worker before a deploy): the log doesn't
@@ -256,7 +404,7 @@ func TestOldWorkerBesideNewAPI(t *testing.T) {
 	w, id := attached(t)
 	w.svc.WithChannels(Channels{SMS: true, AbsenceSMS: true, Telegram: true})
 	w.exec(`INSERT INTO parent_bot_chats (chat_id, phone, lang, linked_at) VALUES (701, '+998933000001', 'uz', now())`)
-	w.session(100, 10, "14:00", "15:30", "14:01", "teacher", map[int32]string{1: "pending", 2: "present"})
+	w.session(100, 10, "14:00", "15:30", "14:01", "teacher", map[int32]string{1: "present", 2: "present"})
 	w.finished(id)
 	if n := w.count(`SELECT count(*) FROM homework_alerts WHERE status = 'pending'`); n != 2 {
 		t.Fatalf("%d alerts to send", n)

@@ -93,6 +93,7 @@ func TestParentChecks(t *testing.T) {
 		t.Errorf("a check not finished: %d %s", status, raw)
 	}
 	w.mark(20, id, 2, true)
+	w.there(id)
 	if _, err := w.svc.Finish(t.Context(), 20, id, false); err != nil {
 		t.Fatal(err)
 	}
@@ -138,7 +139,7 @@ func TestParentChecks(t *testing.T) {
 		t.Errorf("not marked: %+v", list)
 	}
 	for days, want := range map[int]int{60: 1, 61: 0} {
-		w.exec(`UPDATE homework_checks SET day = '` + today.AddDate(0, 0, -days).Format(time.DateOnly) + `'`)
+		w.exec(`UPDATE homework_checks SET day = '` + today.AddDate(0, 0, -days).Format(time.DateOnly) + `', ends_at = ends_at - interval '1 day'`)
 		if _, list, _ := get("two", ""); len(list) != want {
 			t.Errorf("%d days ago: %+v", days, list)
 		}

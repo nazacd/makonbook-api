@@ -235,7 +235,7 @@ full|incremental` runs one by hand.
 5. Server validates and records the scan.
 6. Teacher taps **Finish** (or it auto-finishes at lesson end + 15 min). Results are queued for HolliHop. The session's
    `parents_to_tell` is how many students' parents would be told of an absence were it finished now (43.4), for the
-   button to say so; 0 when nobody is present or late.
+   button to say so; while nobody is present or late, only those marked absent by hand.
 
 ### 8.2 QR token
 - `window = floor(unix_time / 10)`; `sig = base64url_nopad(HMAC-SHA256(session_secret, "<session_id>:<window>"))[:16]`, session id as a lowercase UUID string (exact format: `api/openapi.yaml`, `AttendanceQR`).
@@ -3393,7 +3393,7 @@ the homework rule (43.1).
 The owner's decisions are the curriculum repository's `docs/workflow-plan.md` (sections 4, 5 and 7: step 2).
 Built in `internal/foundation` (the rule), `internal/tutor` (Mako on a course's exercise), `internal/people` and
 `internal/sync` (the parents' numbers, 12.5), `internal/homework` (attachments, the check, the alerts),
-`internal/parentbot` (the parents' Telegram bot); migrations 00085 to 00091.
+`internal/parentbot` (the parents' Telegram bot); migrations 00085 to 00092.
 
 ### 43.1 Homework done in the app
 - A lesson's core homework is **done in the app** (`homework.done_in_app`) when every exercise is final, every
@@ -3485,18 +3485,24 @@ Built in `internal/foundation` (the rule), `internal/tutor` (Mako on a course's 
 - The group's teachers: `GET /v1/teacher/groups/{id}/homework-checks` (60 days, each student's mark, who made
   it, and `attendance` as on the card). The student: `GET /v1/me/homework-checks`. Their parents: `GET
   /v1/parent/homework-checks` (the session's child only; finished checks of the last 60 days the child has a mark in:
-  day, group, subject, done or not, the course lessons it covered since the child joined; not who marked). The panel (read only, the support right): `GET
+  day, group, subject, done or not, the course lessons it covered since the child joined; not who marked; by the alerts' rule, 43.4, not of a lesson the child was absent from, nor before
+  that is decided). The panel (read only, the support right): `GET
   /v1/admin/homework/checks?day=&office_id=`, `GET …/checks/{id}` (Support → Homework checks).
 - Tables: `homework_checks` (group, day, support teacher, the day's teachers, starts and ends, covers_from, status,
   finished_at; one per group and day), `homework_marks` (check, student, done, by, when, order).
 
 ### 43.4 Parent alerts
 Two kinds (`homework_alerts.kind`), by the same machinery:
-- **`homework`**: when a check is finished, for each student marked **not done**, **once per check**, when the lesson's
-  **attendance** says they are there (present or late): at once. For a student still pending, or while attendance isn't
-  opened, it **waits** (`homework_waits`; the app's notice too) until it says so or is finished; if it never is, it is
-  told **30 minutes** (`AttendanceNever`) after the lesson's end. **Absent: not told** (one line in the log says so),
-  looked at again just before sending.
+- **`homework`**: when a check is finished, for each student marked **not done**, **once per check**, unless they were
+  absent. One rule decides that (`presence` in `internal/homework`), for the alerts, again just before sending, and for
+  the parents' list (43.3):
+  - present or late: there, at once;
+  - absent: absent only when **the absence itself is settled**, that is, the attendance is finished, nothing changed for 10
+    minutes, and the doubt rule below doesn't hold the student back. Then nothing is told of the homework (one line in the
+    log says so). Until then it **waits** (`homework_waits`; the app's notice too), so a student set right in time gets
+    the homework alert;
+  - pending, no attendance, or held back by the doubt rule: the attendance says nothing, and the homework is told **30
+    minutes** (`AttendanceNever`) after the lesson's end.
 - **`absence`**: for each student absent from a lesson, in **every** group with attendance taken (a support teacher or
   not), **10 minutes** (`AbsenceAfter`) **after the latest of the lesson's end, the moment its attendance was finished and
   the last change of any of its marks**, so a teacher filling in a forgotten attendance has 10 quiet minutes after the
@@ -3505,12 +3511,14 @@ Two kinds (`homework_alerts.kind`), by the same machinery:
   more; one made before an SMS or a bot message goes stops it, and messages still waiting (for the morning, a new try)
   wait 10 minutes more after any change of the lesson's marks. Nothing is told more than 24 hours after the lesson's
   end, however late the attendance was finished.
-- **An attendance that doesn't look taken tells no absence** (`attendance.Doubt`): nobody is present or late, however it
-  was closed; or it closed by itself and more than half of the students are absent. The log has a `skipped` line for each
-  absent student with the reason. When a mark is changed later, the same rules look at the marks as they are then (within
-  the 24 hours): the lines go and the absences are told, or new lines say why not (`absence_held`).
+- **An attendance that doesn't look taken** (`attendance.Doubt`): nobody is present or late, however it was closed; or it
+  closed by itself and more than half of the students are absent. Then the absences of students **nobody marked** (pending
+  until the finish) are not told: the log has a `skipped` line for each with the reason. A student a teacher or an admin
+  **marked absent by hand is always told**, also alone in the group or with the whole group absent. When a mark is changed
+  later, the same rules look at the marks as they are then (within the 24 hours): the lines go and the absences are told,
+  or new lines say why not (`absence_held`); nobody is told twice.
 - The student must **still be in the group**, both when an alert is written and when it is sent: on the group's list on the
-  lesson's day and enrolled today or later (`still_in_group`; a renewal counts).
+  lesson's day and enrolled today or later (`still_in_group`; a renewal counts, by the day the stay began, `joined`).
 - A lesson is one of one group, so a student with a Math and an English lesson the same day can bring their parents
   **two alerts** that day: each says its **subject**. The subject is what the group's **name** says
   (`satresults.GroupSubject`; math or English), else that of the **course its teachers follow in the app** (the last one
@@ -3566,7 +3574,7 @@ Two kinds (`homework_alerts.kind`), by the same machinery:
   - The app: "Ali: uy vazifasi bajarilmagan" / "Ali: домашнее задание не выполнено", "Ali darsga kelmadi" / "Ali: пропуск
     урока"; under it "Matematika (Math 1), 24-dekabr".
 
-### 43.5 Tables (migrations 00085: the new tables; 00086: the changes of live ones, NOT VALID; 00087 validates; 00088 to 00091: absences, the reports and the guard; `tutor_threads.refused_at`; `enrollments.joined`; what waits)
+### 43.5 Tables (migrations 00085: the new tables; 00086: the changes of live ones, NOT VALID; 00087 validates; 00088 to 00092: absences, the reports and the guard; `tutor_threads.refused_at`; `enrollments.joined`; what waits)
 ```
 foundation_attempts   kind + homework_similar
 tutor_threads         question_id nullable, + course, course_item (one or the other), refused_at

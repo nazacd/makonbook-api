@@ -88,9 +88,10 @@ const (
 	doubtMost   = "the attendance closed by itself with more than half of the group absent: it may not have been taken to the end"
 )
 
-// Doubt says why a finished attendance doesn't look taken, so that no parent
-// is told of an absence ("": it does): nobody was there, or it closed by
-// itself and most are absent.
+// Doubt says why a finished attendance doesn't look taken ("": it does):
+// nobody was there, or it closed by itself and most are absent. The parents of
+// students nobody marked (pending until the finish) aren't told of an absence
+// then; one that a teacher or an admin marked is always told.
 func Doubt(there, absent int, byItself bool) string {
 	switch {
 	case there == 0 && absent > 0:
@@ -537,10 +538,14 @@ func (s *Service) get(ctx context.Context, id pgtype.UUID) (Session, error) {
 	} else {
 		out.QR = &QR{Secret: encodeSecret(row.Secret), WindowSeconds: WindowSeconds, ServerTime: now}
 	}
-	toTell := 0
+	byHand, unmarked := 0, 0 // absent, whose parents would be told
 	for _, m := range marks {
 		if m.InGroup && (m.State == StateAbsent || m.State == StatePending) {
-			toTell++
+			if s := m.Source.String; m.State == StateAbsent && (s == "teacher" || s == ActorAdmin) {
+				byHand++
+			} else {
+				unmarked++
+			}
 		}
 		mark := Mark{ClientID: m.StudentClientID, FirstName: m.FirstName, LastName: m.LastName, State: m.State}
 		if m.Source.Valid {
@@ -565,8 +570,11 @@ func (s *Service) get(ctx context.Context, id pgtype.UUID) (Session, error) {
 		}
 	}
 	// Group ids below zero are the demo's: nobody is told.
-	if c := out.Counts; row.GroupID > 0 && Doubt(c.Present+c.Late, c.Absent+c.Pending, row.FinishedBy.String == "auto") == "" {
-		out.ParentsToTell = toTell
+	if c := out.Counts; row.GroupID > 0 {
+		out.ParentsToTell = byHand
+		if Doubt(c.Present+c.Late, c.Absent+c.Pending, row.FinishedBy.String == "auto") == "" {
+			out.ParentsToTell += unmarked
+		}
 	}
 	return out, nil
 }
