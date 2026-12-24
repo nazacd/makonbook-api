@@ -94,6 +94,7 @@ enrol).
 | D69 | **The latest score has the points** (37.7): when a student has more than one score in a subject, the points are the **latest** sitting's, and every earlier sitting's points are cancelled, as long as the student was still in the subject's group, or had left it two months or less before that latest test (else the later sitting earns nothing and cancels nothing). The earlier sittings keep counting in the statistics, with no points, and **keep their bonus** (each sitting pays in full, D66). Each certificate shows the student's **score history**, so their improvements can be followed; a section of score improvements may be built on it later. Replaces "a student's best score in a subject counts, once". | 2026-12-20, the product owner. |
 | D70 | **Improvements and Self-studies** (37.8): the Certificates list gains two tabs beside its statuses. **Improvements** are the students HolliHop knows with more than one counted certificate, a row each: their sittings, the first and latest score and the change, the biggest rise first, opening to every sitting. **Self-studies** are the counted certificates with a subject that earns no points because the student studied for it on their own: they had left our group more than two months before the test, or we taught them a month or less (37.4), whatever the score; a score under the points table, or points that went to a later score, isn't self-study. The list is filtered by **teacher**: a certificate is any teacher's credited on it, in either subject, a split's share included; a student in Improvements is any teacher's credited with one of their sittings. And it is settled that a later sitting taken over two months after the student left takes no points from the earlier ones (D69). | 2026-12-21, the product owner. |
 | D71 | **The admin panel in three languages** (13.3): English, Russian and **Uzbek in the Latin script**. It opens in the **browser's language** (Russian, Uzbek or English, whichever the browser prefers first; English otherwise), and EN, RU, UZ changes it, **kept in the browser**, not on the server. Everything the panel itself writes is translated; **what the API writes stays in English for now** (its errors, the credits' reasons, Claude's reasons), to translate in a later step. | 2026-12-21, the product owner. |
+| D72 | **One course model, the teacher-driven lesson flow, extra stops and delays** (section 42): the Foundation course's model becomes **every** course's (Foundation, Pre-SAT, Advanced; Math and English), each a package with its own versions, served side by side under `/v1/me/courses/{course}…`; the course's id is `<subject>-<level>-v2`, so the live Foundation course keeps `math-foundation-v2` and its paths. Multiple choice and grid-in exercises are marked in Go; exercises may name a reading passage. **The teacher drives the group**: a lesson (or extra stop) is not yet, learning or done for the group; a teacher starts the next one once every place before it is done, confirms it done (their approval is enough), adds **extra stops** (no limit; the API builds them: the most missed exercises, a fresh set, a new level check) or undoes the last action. This replaces the count from attendance (41.10) and the one-tap position. A group's student may start a place once the teacher has started it or marked the one before done; students without a group go in order. A student who has not passed a lesson's level check keeps going with the group (proposal, to confirm). Managers see each group's **delay** (its extra stops), planned and expected end in the admin panel. | 2026-12-24, the product owner (the curriculum repository's `docs/workflow-plan.md`, sections 1–3). |
 | D44 | **Competitions** (section 26): editors make them in the admin panel from bank topics or reserved questions; strict (one attempt, the server's clock, answers hidden until the end); open to free accounts; prizes only as a line of text for now. | 2026-11-14. |
 | D43 | **The question bank** (section 22.8): every answer to a bank question is kept (`question_answers`) for solved counts and analytics; practice sets as a timed rush or at one's own pace with each question checked; analytics and the bank open to every student with a phone, no paid tier. | 2026-11-13. |
 | D42 | **Vocabulary, social** (section 11.4–11.6): word games (Pairs, Unscramble, Fill the gap) whose results are kept on the server and shown to teachers; a monthly **leaderboard** of everyone (names shortened) for all students, and of their own groups for enrolled students only; **students make decks**, private or shared with everyone, moderated by teachers and by students' reports. | 2026-11-11. |
@@ -656,14 +657,15 @@ Each person on the access list has one role. The server keeps the rights of each
 | `practice` | Practice tests, the question editor, competitions, tests kept for exams |
 | `reports` | Students' issue reports (9.6) |
 | `arena` | The Arena's moderation (32, 33) |
+| `courses` | The courses' flows and delays (42.6) |
 | `access` | The access list and its history |
 
 | Role | Rights | Branches | Panel |
 |---|---|---|---|
 | CEO | all | all | Opens on the school overview; SAT results, Who uses it and Admins in the sidebar; the rest under More |
 | IT moderator | all | all | Everything in the sidebar |
-| Manager | all but `exams` and `arena` | all | Figures, attendance, HolliHop, the rating, support and Admins; parents, practice, competitions and reports under More |
-| Admin | `attendance`, `hollihop`, `support`, `support_lessons`, `parents` | their own | Attendance, HolliHop, Support, Parents |
+| Manager | all but `exams` and `arena` | all | Figures, attendance, HolliHop, the rating, support, Courses and Admins; parents, practice, competitions and reports under More |
+| Admin | `attendance`, `hollihop`, `support`, `support_lessons`, `parents`, `courses` | their own | Attendance, HolliHop, Support, Parents, Courses |
 | Methodist | `practice`, `reports`, `support`, `support_topics` | all | Practice tests, competitions, reports, support teachers and topics |
 | Examiner | `exams` | all | No sidebar: a top bar with To do, Exams, Re-checks and Term grades |
 
@@ -2895,6 +2897,10 @@ decimal) and, from it, a **letter and points** on a scale the office sets. Four 
 
 ## 41. The Foundation course (being built; D62, D63)
 
+> Since D72 this model is **every course's** (section 42): what follows holds for each course, under its own id and
+> paths; the Foundation course keeps the paths named here. Who opens what (41.4) and the group's position (41.10)
+> are replaced by the lesson flow (42.3).
+
 SAT MAKON's new Foundation Math course: the three Foundation workbooks rebuilt as 36 lessons in 12 units, with
 every exercise of the books (7,415) checked by computer algebra. It is written in the private repository
 `nazacd/satmakon-curriculum` (its `docs/integration-plan.md` is the plan of this work) and is **never committed
@@ -2952,10 +2958,10 @@ same lesson ids (`m-f-01-01` …), so progress must never be keyed by lesson id 
   solution, every exercise's answer and the notes on exercises.
 - Nothing of the content is in this repository: tests use a made-up package (`internal/foundation/fixture_test.go`).
 
-### 41.4 Who opens what (D62, D63)
-- A lesson is `done`, `open` or `locked` for a student (41.9). Lesson 1 is open; another opens when the lesson
-  before is done, or, for a student of a Foundation group (a group whose discipline or level reads as
-  `math-foundation`, 22.2), when the group has reached it in class (41.10); otherwise `lock: previous_lesson`.
+### 41.4 Who opens what (D62, D63; replaced by 42.3)
+- A lesson is `done`, `open` or `locked` for a student (41.9). For a student of a group of the course, the group's
+  lesson flow decides (42.3: `lock: not_started`). Otherwise lesson 1 is open and another opens when the lesson
+  before is done (`lock: previous_lesson`).
 - Free (registered) students: the whole map; the first 3 lessons, strictly in order; the rest `enrolled_only`.
   Enrolled students without a Foundation group: strictly in order.
 - Teachers: every lesson, no progress. A locked lesson, its "your turn" reveal and checks, and its practice answer
@@ -3068,7 +3074,8 @@ rational, or null). The import checks them (known names; as many parts as `sym` 
   response, and when nothing new was earned. The backfill does not
   rebuild them yet.
 
-### 41.10 The group's position ("follow the class", D63)
+### 41.10 The group's position ("follow the class", D63; retired by 42.3)
+Kept only to seed the lesson flow once (42.3). `PUT …/position` answers `410 position_retired`.
 - `foundation_group_position` holds each Foundation group's **anchor**: on `since` the group was at `lesson`. The
   group's lesson today is the anchor's lesson plus its **held** lesson days from `since` to yesterday (at most the
   last lesson): a lesson day (29.7) is held when attendance was taken for it, in the app (a session) or in HolliHop
@@ -3082,15 +3089,14 @@ rational, or null). The import checks them (known names; as many parts as `sym` 
 ### 41.11 Teachers
 Every current teacher of the group (`TeachesGroup`, as 23) of a Foundation group (`409 not_foundation_group`
 otherwise; `403` for anyone else):
-- `GET /v1/teacher/groups/{id}/foundation`: the position (lesson, anchor, held, counted by attendance or schedule,
-  a lesson today), the progress table (every student enrolled now × lesson: state, level check best and passed,
+- `GET /v1/teacher/groups/{id}/foundation`: the position (42.3) and the flow, the extra stops, the progress table (every student enrolled now × lesson: state, level check best and passed,
   core homework final/total; checkpoints and month tests best), and the due dates with who finished by them.
 - `GET /v1/teacher/groups/{id}/foundation/students/{client_id}`: that student's attempts with every exercise's
   state, their latest 500 answers ("your turn", checks, self-checks, tests) and the exercises with answers. Read
   only: there is no endpoint to change a student's work (D62).
 - `GET /v1/teacher/foundation/today`: the teacher's Foundation groups with a lesson day today, each with its
-  position, for Today's "Today: lesson N" and its one-tap change (a small endpoint beside `/v1/teacher/lessons`,
-  which stays as it is).
+  position (42.3), for Today's "Today: lesson N" (a small endpoint beside `/v1/teacher/lessons`, which stays as it
+  is).
 - **Due dates**: `POST /v1/teacher/groups/{id}/foundation/due-dates {kind, place, due_at}` for a lesson's core
   homework, a unit's checkpoint or a month test (one per group and thing; again moves it), `DELETE
   …/due-dates/{id}`. The group's students get a notification (kind `assignment`, "Due: …", link `/foundation`, once
@@ -3120,3 +3126,144 @@ result, read, message), `seconds`.
 ### 41.13 Next
 1. The gamification backfill for the course's XP.
 2. The phone (the curriculum's integration plan, phase 4).
+
+## 42. One course model, the lesson flow, extra stops (D72)
+
+The owner's decisions are the curriculum repository's `docs/workflow-plan.md` (sections 1–3; 4–7 are later
+steps). Built in `internal/foundation` (the package keeps its first course's name), migration 00082.
+
+### 42.1 Courses
+- Every course is a package of section 41.1, imported with the same command (`makonbook foundation import`): its
+  `course.subject` (`math`, `english`) and `course.level` (`foundation`, `pre-sat`, `advanced`) choose the course,
+  whose API id is **`<subject>-<level>-v2`** (`internal/foundation/course.go`). The Foundation package says `math`,
+  `foundation`: it stays **`math-foundation-v2`** with every row it has (in production since 17 December). The
+  package's own `course.id` (`m-f`) is kept in the route only.
+- `foundation_versions.course_id` says whose a version is; versions stay **one sequence** across courses, each
+  course's latest is live, the same package again changes nothing. Lessons, items, sets, figures and passages
+  belong to a version; attempts, answers, due dates and flows carry the course. A course replaces the **old
+  roadmap** of its subject and level (`<subject>-<level>`, spec 22) while it is live: `roadmap.WithHidden` gets
+  every live course's old id (41.5's rule, for each).
+- **Whose course**: a student's groups (now) whose discipline or level reads as its subject and level
+  (`roadmap.GroupCourse`, 22.2), or a free account's onboarding choice of the old roadmap; `yours` per course.
+
+### 42.2 Item types (package fields)
+- `items[id].input.parts[0].kind: mcq` with **`choices`** (student: `[{letter, text, figure?}]`, two or more,
+  distinct letters) and **`key`** (server: the right letter, one of them). The answer is one letter, any case;
+  the key is right, another letter wrong, anything else `unreadable` ("Choose one of the letters.", no try used).
+- `kind: grid_in` with **`accepted`** (server: one or more numbers: integers, decimals, fractions). The answer is
+  a number (an integer, a decimal with a point or a comma, digits on either side or both, a fraction of integers,
+  a leading minus), right when it **equals** one of the accepted exactly (as rationals: `3.5` = `7/2` = `14/4`);
+  anything else `unreadable`. The preview reads it in Go.
+- Both have one part, no `sym`, no `fast`, no `form` needed, and `check: auto`; they are marked in Go
+  (`fast: true` on the answer), never by the marker. Kept in `foundation_items.choice_key` and `accepted`.
+- **Passages**: the package's `passages: {id: {id, title?, text, text_ru?}}` and an item's `passage: <id>`. The
+  lesson, attempt, teacher's student work and extra stop answers carry `passages` (by id) beside `sets`.
+- The import checks all of it (known kinds, one part, letters and key, numbers, the passage named, no choices or
+  key or accepted elsewhere). The curriculum's exporter will write them.
+
+### 42.3 The lesson flow
+- A group's **places** in a course, in order: each lesson, followed by the **extra stops** its teachers added
+  after it. Each place is **not yet**, **learning** or **done** for the group, with who moved it and when. Kept as
+  actions (`foundation_flow_actions`: start, done, extra_stop, undo; never changed); the state is their replay.
+- Any current teacher of the group (`TeachesGroup`):
+  - **start learning** a place: the first place not done, when nothing is learning (`409 place_not_ready`);
+  - **confirm done** the place learning: the teacher's approval is enough (`409 place_not_learning`);
+  - **add an extra stop** after the place learning, or after the last done one when the next has not started
+    (`409 extra_stop_not_here`): it belongs to that place's lesson and goes after the extra stops already there,
+    not yet. No limit;
+  - **undo** the last start, done or extra stop added: a start back to not yet, a done back to learning, an extra
+    stop out of the flow (its students' work stays theirs); `action` may name the one meant (`409 flow_changed`);
+    `409 nothing_to_undo`.
+  Each request names the place the teacher saw (`place`, `after`), so a second tap or another teacher's action in
+  between is refused. A start and an extra stop tell the group's students (enrolled now) a notification (kind
+  `assignment`, once per action) linking `/foundation/lessons/<id>` or `/foundation/extra-stops/<id>` (another
+  course: `/courses/<course>/…`).
+- **Students of a group** of the course: a place opens when the teacher has started it, **or** has marked the place
+  before it done (they may start early); otherwise `lock: not_started`. The map's lessons carry `group_state` and
+  the group's `extra_stops`; `group_lesson` is the furthest lesson started. A student in several groups of a course
+  opens what any of them opens. **Students without a group**: in order by their own done (41.4). Free accounts:
+  the first 3 lessons, as before.
+- A student who has not passed a lesson's level check when the group goes on **keeps going**: nothing blocks them;
+  the lesson stays not done for them and its level check open (workflow plan 8.1, built as proposed).
+- **Seed**: the first time a group's flow is needed (its page, its students' map, Today, the delays) a row is made
+  in `foundation_group_flows`. A group with an anchor of the old count (41.10), or a Foundation group whose
+  schedule began before the migration (`foundation_flow_cutover`), is seeded **once** from the old count: the
+  lessons before its lesson started and done, that lesson started, all `by_migration` (undoable like a
+  teacher's); its course start is the anchor's day less the lessons before the anchor's, on its lesson days. Any
+  other group, and every other course's, starts with nothing started.
+- The old one tap `PUT …/position` answers **`410 position_retired`** (to a teacher of the group).
+- Endpoints (each also under `/v1/teacher/groups/{id}/foundation/…` for the Foundation course):
+  `GET …/courses/{course}/flow`, `POST …/flow/start {place}`, `POST …/flow/done {place}`,
+  `POST …/flow/extra-stops {after}`, `POST …/flow/undo {action?}`. The group's page (`GET …/courses/{course}`) holds
+  the flow, the position (the lesson of the place learning, else of the next to start), the extra stops and each
+  student's cell for each.
+
+### 42.4 Paths
+- `GET /v1/me/courses`: the live courses, math first, then by level, with `yours`, the group, `group_lesson`,
+  `done_lessons`, `free_lessons` and `web_path` (`/foundation`, else `/courses/<id>`).
+- Every path of section 41 under a course: `/v1/me/courses/{course}` (the map), `…/lessons/{id}`,
+  `…/lessons/{id}/items/{item}/reveal` and `…/check`, `…/preview`, `…/attempts`, `…/attempts/{id}` and its
+  `items/{item}/check`, `…/self`, `…/answers`, `…/submit`, `…/extra-stops/{id}`;
+  `/v1/teacher/courses/{course}/lessons/{id}` and `…/today`; `/v1/teacher/groups/{id}/courses/{course}` and its
+  `students/{client_id}`, `due-dates`, `due-dates/{id}`, `position`, `flow…`, `extra-stops/{id}`. An unknown course
+  is `404 not_found`, one not imported `404 no_course`; a group of another course `409 not_course_group`
+  (`not_foundation_group` on the Foundation paths). An attempt answers only on its own course's paths.
+- The **Foundation paths stay**: `/v1/me/foundation…`, `/v1/teacher/foundation/…`,
+  `/v1/teacher/groups/{id}/foundation…` are `math-foundation-v2`'s, the same answers (the released phone app and the
+  web use them).
+
+### 42.5 Extra stops
+- An extra stop belongs to a lesson and a group (`foundation_extra_stops`). Its exercises are **chosen by the API
+  when it is added**, from the live version, and kept (its `version`), so it never changes:
+  1. **review**: the lesson's exercises the group's students (enrolled now) got **wrong** most often in its class
+     work, homework (core, extra), level check and earlier extra stops: by how many students, then how many wrong
+     answers; at most **8**; markable, not self-checked. Own pace: each shows its answer once final.
+  2. **fresh set**: exercises of the lesson's **free pool** (41.8: its sets' exercises the course names nowhere)
+     that none of the group's students has had in any attempt and no earlier extra stop of the group took, a set
+     at a time in turn; at most **12**.
+  3. **level check**: for each of the lesson's level check exercises, one such exercise of the **same set and
+     difficulty**; the lesson's pass mark. Chosen before the fresh set.
+  When a pool runs short it takes fewer: `short` names the part (`review` when nothing was missed, `fresh`,
+  `level_check`) and `notes` says it in words. An empty level check can't start (`409 no_items`).
+- Students practise it as attempts of kinds **`stop_review`**, **`stop_fresh`** (own pace) and
+  **`stop_level_check`** (a test, untimed, retaken with the same exercises), `place` the extra stop's id; only a
+  student of its group, when it is open to them. Their answers are kept under the stop's lesson. A **passed** new
+  level check **passes the lesson's** level check (so the lesson is done once its core homework is). XP as a
+  lesson's practice (spec 41.9; keys `foundation:<kind>:<stop id>`; another course's XP keys start with its id,
+  `math-pre-sat-v2:<kind>:<place>`, and its graduation is `graduation:<course id>`). An extra stop is done for a student when its
+  level check is passed (without one: when what it has is finished).
+- `GET /v1/me/courses/{course}/extra-stops/{id}`: the student's view (counts, state, progress, attempts);
+  `GET /v1/teacher/groups/{id}/courses/{course}/extra-stops/{stop}`: every exercise with its answer and how often
+  the group missed each review exercise. The teacher's progress table has each student's cell per extra stop.
+
+### 42.6 Delays (admin panel)
+- Per group of a live course (not removed, with a schedule running): the **course start** (the first place
+  started, or the seed's estimate); the **planned end**: the course's lessons laid one a lesson day (29.7: the
+  schedule's weekdays between its dates, with the admins' cancelled and added days) from the start, the start
+  counting when it is one; the **expected end**: the places not done (extra stops included) laid one a lesson day
+  from today (from tomorrow when a place was finished today and the next not started), or the day of the last done
+  once all are; the **delay**: the extra stops, in lessons; `late_days`: expected less planned.
+- `GET /v1/admin/courses` (the live courses), `GET /v1/admin/courses/groups?course=&office_id=` (the groups by
+  branch and name: course, teachers, the place it is at, lessons and places done, extra stops, delay, start,
+  planned and expected end), `GET /v1/admin/courses/groups/{id}` (that, the flow with its log, the extra stops,
+  removed ones too). The **`courses`** right (13.1): managers, the CEO and the IT moderator see all; admins their
+  branches. The panel's **Courses → Delays** page and a group's page.
+
+### 42.7 Tables (migration 00082)
+```
+foundation_versions     + course_id (the API's course id; existing versions math-foundation-v2)
+foundation_items        + choice_key, accepted text[] (server only)
+foundation_passages     (version, passage_id, data jsonb)  PK (version, passage_id)
+foundation_attempts     kind + stop_review, stop_fresh, stop_level_check
+foundation_flow_cutover (since): when the flow replaced the old count
+foundation_group_flows  (group_id → groups, course, seeded_lesson, started_on, created_at)  PK (group_id, course)
+foundation_extra_stops  (id uuid, group_id, course, lesson_id, version → foundation_versions, review, fresh,
+                         level_check text[], pass, short text[], teacher_id, created_at, removed_at)
+foundation_flow_actions (id, group_id, course, action start|done|extra_stop|undo, place, undoes → an action
+                         (unique), teacher_id, by_migration, created_at)
+```
+The tables keep their `foundation_` names. Down removes the new tables and every other course's rows.
+
+### 42.8 Next
+The homework rule and the support teacher's check (workflow plan step 2), then support teachers, weekly ratings
+and the parent app.
