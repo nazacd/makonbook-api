@@ -7,6 +7,7 @@
 #   makonbook-api-worker  HolliHop sync (makonbook worker)
 #   makonbook-review-bot  the teachers' Telegram group review (makonbook review-bot)
 #   makonbook-results-bot the results group's collector (makonbook results-bot)
+#   makonbook-parents-bot the parents' Telegram bot (makonbook parents-bot)
 # and a headless Chrome that draws question pictures:
 #   makonbook-renderer    reached only by the API, on the internal `render`
 #                         network (no internet), at ws://makonbook-renderer:9222
@@ -119,6 +120,15 @@ services:
     container_name: makonbook-results-bot
     command: ["results-bot"]
     mem_limit: 192m
+
+  # The parents' Telegram bot (spec 43.4): parents share their number to get
+  # the homework alerts there. Off until TELEGRAM_PARENTS_TOKEN is set. The
+  # worker sends the alerts with the same token.
+  parents-bot:
+    <<: *common
+    container_name: makonbook-parents-bot
+    command: ["parents-bot"]
+    mem_limit: 96m
 
   # Question pictures (spec 9.4): the API opens a page with everything inline
   # and takes a picture, one at a time. Pinned; update on purpose.

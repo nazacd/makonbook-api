@@ -1097,6 +1097,46 @@ one alert to the Telegram chat with the networks they came from. If that alert
 comes, look at `docker compose logs api | grep parent/login`. A code can't be
 changed yet; ask for that if a code leaks.
 
+## Homework checks and parent alerts (migrations 00085, 00086; spec 43)
+
+**What it does.** The admin panel (Support → a support teacher → *Teachers
+they serve*) attaches teachers to a support teacher. On each lesson day of
+those teachers' groups the worker lays out a **homework check** for the
+support teacher, who marks every student done or not done in the phone app
+from the lesson's start and finishes it; the parents of the students marked
+not done are told by **SMS** (PlayMobile), by the **parents' Telegram bot**
+and in the **app**. The panel shows the day's checks, the alerts' log and the
+clashes (Support → Homework checks, Parent alerts, Clashes). Parents'
+numbers come from HolliHop's contact persons with the sync; students without
+one are listed in HolliHop → Issues.
+
+**Deploy.**
+
+1. `docker compose pull && docker compose run --rm api migrate up` (00085 and
+   00086), then `docker compose up -d`. The next sync (within 15 minutes)
+   copies the parents' numbers; the nightly full sync reads every student's.
+2. The parents' bot: create a bot with @BotFather (name it for parents, for
+   example "SAT MAKON Ota-onalar"), put its token in `.env` as
+   `TELEGRAM_PARENTS_TOKEN=…`, and add the `parents-bot` service of
+   `deploy/docker-compose.yml` to the server's compose file. `docker compose up
+   -d`; `docker compose logs parents-bot` says "parents bot started" with its
+   username. Give parents the link `https://t.me/<username>`. The worker and
+   the API need the same token (they send the alerts and know there is a bot).
+3. The SMS: ask PlayMobile to approve the alert's text (the drafts are in
+   `internal/homework/texts.go`, `SMSUz` and `SMSRu`), or a template with the
+   variables `name`, `group` and `date` (then `PLAYMOBILE_PARENT_TEMPLATE_ID=`
+   its id). Until then leave `PARENT_SMS=off`: alerts go by the bot and the app
+   only. Then `PARENT_SMS=on` (and `PARENT_SMS_LANG=uz`, `ru` or `both`) and
+   `docker compose up -d`. It uses the same `SMS_PROVIDER=playmobile` account
+   as the sign-in codes.
+4. Attach the first support teachers' teachers in the panel. Checks appear for
+   lessons from then on (the worker plans the day's every two minutes).
+
+**When something is wrong.** Support → Parent alerts shows each alert's status
+and error (an SMS failure is tried three times, a minute and five minutes
+apart; a chat that blocked the bot is unlinked). `docker compose logs worker |
+grep homework` shows the sending; numbers are never written to the log.
+
 ## Push notifications (migration 00073; spec 39)
 
 What the app's notification list holds (new homework, exam times and results,
