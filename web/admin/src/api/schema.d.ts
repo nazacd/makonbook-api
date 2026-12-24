@@ -7868,7 +7868,8 @@ export interface paths {
         /**
          * Large lesson changes to review
          * @description The changes of 3 lessons or more (forward or back) after a group's setup, in the admin's branches, newest
-         *     first: waiting for review, or (`all=true`) every one. Each with the group, branch, teacher, from, to, the
+         *     first: waiting for review (neither reviewed nor undone: an undone jump, by its teacher or a manager, leaves
+         *     the review), or (`all=true`) every one, undone ones with `undone_at`. Each with the group, branch, teacher, from, to, the
          *     jump, the reason, the ends before and after, the review and an undo. The `courses` right.
          */
         get: operations["adminCourseReviews"];
@@ -10507,6 +10508,7 @@ export interface components {
             /** @description Planned and expected end and late days before (no start) */
             before: components["schemas"]["FoundationSnapshot"];
             after: components["schemas"]["FoundationSnapshot"];
+            /** @description Awaits a manager's review: a large jump, not undone */
             needs_review: boolean;
             /** Format: date-time */
             reviewed_at: string | null;
@@ -10528,7 +10530,18 @@ export interface components {
             places: components["schemas"]["FoundationPlace"][];
             /** @description The place learning */
             current: string | null;
-            /** @description "Where is your group?": whether the group was set up (a set, or a teacher's own start or done), and the lesson to offer (where the flow is: the seed's guess, else lesson 1) */
+            /** @description Where the group is now: the place learning, else the next to start (`not_yet`), the last once everything is done; null for a course without places. Read this, not `setup.suggested`, for "now" */
+            at: {
+                id: string;
+                /** @enum {string} */
+                kind: "lesson" | "extra_stop";
+                lesson_id: string;
+                /** @description Its lesson's number */
+                lesson: number;
+                title: string;
+                state: components["schemas"]["FoundationFlowState"];
+            } | null;
+            /** @description "Where is your group?": whether the group was set up (a set, or a teacher's own start or done), and the setup's guess to offer (the seed's lesson, else lesson 1); where the group is now is `at` */
             setup: {
                 done: boolean;
                 suggested: string;
@@ -29843,7 +29856,7 @@ export interface operations {
             401: components["responses"]["Error"];
             403: components["responses"]["Error"];
             404: components["responses"]["Error"];
-            /** @description `flow_changed`: reviewed already */
+            /** @description `flow_changed`: reviewed already, or undone */
             409: {
                 headers: {
                     [name: string]: unknown;

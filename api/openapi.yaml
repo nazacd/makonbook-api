@@ -10787,7 +10787,8 @@ paths:
       summary: Large lesson changes to review
       description: |
         The changes of 3 lessons or more (forward or back) after a group's setup, in the admin's branches, newest
-        first: waiting for review, or (`all=true`) every one. Each with the group, branch, teacher, from, to, the
+        first: waiting for review (neither reviewed nor undone: an undone jump, by its teacher or a manager, leaves
+        the review), or (`all=true`) every one, undone ones with `undone_at`. Each with the group, branch, teacher, from, to, the
         jump, the reason, the ends before and after, the review and an undo. The `courses` right.
       operationId: adminCourseReviews
       tags: [admin]
@@ -10822,7 +10823,7 @@ paths:
         "403": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
         "409":
-          description: "`flow_changed`: reviewed already"
+          description: "`flow_changed`: reviewed already, or undone"
           content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
 
   /v1/admin/courses/reviews/{id}/undo:
@@ -13526,7 +13527,7 @@ components:
         reason: { type: [string, "null"] }
         before: { $ref: "#/components/schemas/FoundationSnapshot", description: "Planned and expected end and late days before (no start)" }
         after: { $ref: "#/components/schemas/FoundationSnapshot" }
-        needs_review: { type: boolean }
+        needs_review: { type: boolean, description: "Awaits a manager's review: a large jump, not undone" }
         reviewed_at: { type: [string, "null"], format: date-time }
         reviewed_by: { type: [string, "null"] }
         undone_at: { type: [string, "null"], format: date-time }
@@ -13537,15 +13538,26 @@ components:
     FoundationFlow:
       type: object
       description: A group's lesson flow in a course (spec 42.3)
-      required: [group, course, places, current, setup, next, started_on, seeded_lesson, log]
+      required: [group, course, places, current, at, setup, next, started_on, seeded_lesson, log]
       properties:
         group: { $ref: "#/components/schemas/FoundationGroupHead" }
         course: { type: string }
         places: { type: array, items: { $ref: "#/components/schemas/FoundationPlace" } }
         current: { type: [string, "null"], description: The place learning }
+        at:
+          type: ["object", "null"]
+          description: "Where the group is now: the place learning, else the next to start (`not_yet`), the last once everything is done; null for a course without places. Read this, not `setup.suggested`, for \"now\""
+          required: [id, kind, lesson_id, lesson, title, state]
+          properties:
+            id: { type: string }
+            kind: { type: string, enum: [lesson, extra_stop] }
+            lesson_id: { type: string }
+            lesson: { type: integer, description: Its lesson's number }
+            title: { type: string }
+            state: { $ref: "#/components/schemas/FoundationFlowState" }
         setup:
           type: object
-          description: '"Where is your group?": whether the group was set up (a set, or a teacher''s own start or done), and the lesson to offer (where the flow is: the seed''s guess, else lesson 1)'
+          description: '"Where is your group?": whether the group was set up (a set, or a teacher''s own start or done), and the setup''s guess to offer (the seed''s lesson, else lesson 1); where the group is now is `at`'
           required: [done, suggested, lesson, title]
           properties:
             done: { type: boolean }

@@ -307,7 +307,7 @@ func jumpOf(a foundationdb.FoundationFlowAction, title func(string) string, teac
 	}
 	if undone.Valid {
 		t := undone.Time
-		j.UndoneAt = &t
+		j.UndoneAt, j.NeedsReview = &t, false // undone: no longer awaits review
 	}
 	return j
 }
@@ -407,14 +407,14 @@ func (s *Service) ReviewJump(ctx context.Context, sc scope.Offices, id int64, by
 		return err
 	}
 	if n == 0 {
-		return ErrFlowChanged // reviewed already
+		return ErrFlowChanged // reviewed already, or undone
 	}
 	return nil
 }
 
 // UndoJump is a manager's undo of a large jump: only while it is the group's
 // last action (ErrFlowChanged once the group has moved on). The undo is the
-// admin's, and the jump is marked reviewed by them.
+// admin's; undone, the jump leaves the review.
 func (s *Service) UndoJump(ctx context.Context, sc scope.Offices, id int64, by string) error {
 	a, err := s.jumpInScope(ctx, sc, id)
 	if err != nil {
@@ -442,11 +442,8 @@ func (s *Service) UndoJump(ctx context.Context, sc scope.Offices, id int64, by s
 		if last := f.lastAction(); last == nil || last.ID != id {
 			return ErrFlowChanged
 		}
-		if _, err := q.InsertAdminUndo(ctx, foundationdb.InsertAdminUndoParams{GroupID: a.GroupID, Course: a.Course, Place: a.Place,
-			Undoes: pgtype.Int8{Int64: id, Valid: true}, ByAdmin: pgtype.Text{String: by, Valid: true}}); err != nil {
-			return err
-		}
-		_, err = q.ReviewAction(ctx, foundationdb.ReviewActionParams{ID: id, ReviewedBy: pgtype.Text{String: by + " (undone)", Valid: true}})
-		return err
+		_, err = q.InsertAdminUndo(ctx, foundationdb.InsertAdminUndoParams{GroupID: a.GroupID, Course: a.Course, Place: a.Place,
+			Undoes: pgtype.Int8{Int64: id, Valid: true}, ByAdmin: pgtype.Text{String: by, Valid: true}})
+		return err // undone, it leaves the review (its record stays, undone_at)
 	})
 }

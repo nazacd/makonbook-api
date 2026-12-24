@@ -346,9 +346,11 @@ RETURNING *;
 -- name: GetAction :one
 SELECT * FROM foundation_flow_actions WHERE id = @id;
 
+-- An undone jump is not reviewed: it left the review.
 -- name: ReviewAction :execrows
-UPDATE foundation_flow_actions SET reviewed_at = now(), reviewed_by = @reviewed_by
-WHERE id = @id AND needs_review AND reviewed_at IS NULL;
+UPDATE foundation_flow_actions a SET reviewed_at = now(), reviewed_by = @reviewed_by
+WHERE a.id = @id AND a.needs_review AND a.reviewed_at IS NULL
+  AND NOT EXISTS (SELECT 1 FROM foundation_flow_actions u WHERE u.undoes = a.id);
 
 -- The large jumps waiting for review, and (with every) those reviewed too,
 -- newest first.
@@ -358,7 +360,8 @@ SELECT a.*, g.name AS group_name, g.office_id, coalesce(o.name, '')::text AS off
        (SELECT u.created_at FROM foundation_flow_actions u WHERE u.undoes = a.id)::timestamptz AS undone_at
 FROM foundation_flow_actions a JOIN groups g ON g.id = a.group_id LEFT JOIN offices o ON o.id = g.office_id
 LEFT JOIN teachers t ON t.id = a.teacher_id
-WHERE a.action = 'set' AND a.needs_review AND (@every::bool OR a.reviewed_at IS NULL)
+WHERE a.action = 'set' AND a.needs_review
+  AND (@every::bool OR (a.reviewed_at IS NULL AND NOT EXISTS (SELECT 1 FROM foundation_flow_actions u WHERE u.undoes = a.id)))
   AND (@all_offices::bool OR g.office_id = ANY (@office_ids::int[]))
 ORDER BY a.created_at DESC, a.id DESC
 LIMIT 500;

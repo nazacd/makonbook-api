@@ -119,13 +119,24 @@ type FlowLogEntry struct {
 }
 
 // FlowSetup is the "Where is your group?" setup: whether the group's lesson
-// was set (a set, or a teacher's own start or done), and the lesson to offer
-// (where the flow is: the seed's guess, else lesson 1).
+// was set (a set, or a teacher's own start or done), and the setup's guess
+// to offer: the seed's lesson, else lesson 1 (where the group is now is the
+// flow's at).
 type FlowSetup struct {
 	Done      bool   `json:"done"`
 	Suggested string `json:"suggested"` // a lesson id
 	Lesson    int    `json:"lesson"`
 	Title     string `json:"title"`
+}
+
+// FlowAt is the place a group is at.
+type FlowAt struct {
+	ID       string `json:"id"`
+	Kind     string `json:"kind"` // lesson or extra_stop
+	LessonID string `json:"lesson_id"`
+	Lesson   int    `json:"lesson"` // its lesson's number
+	Title    string `json:"title"`
+	State    string `json:"state"` // learning, or not_yet (the next to start), or done (all done)
 }
 
 // FlowNext is what each action would apply to now (null: it can't).
@@ -138,10 +149,13 @@ type FlowNext struct {
 
 // FlowView is a group's flow in a course.
 type FlowView struct {
-	Group        GroupHead      `json:"group"`
-	Course       string         `json:"course"`
-	Places       []Place        `json:"places"`
-	Current      *string        `json:"current"` // the place learning
+	Group   GroupHead `json:"group"`
+	Course  string    `json:"course"`
+	Places  []Place   `json:"places"`
+	Current *string   `json:"current"` // the place learning
+	// At is the place the group is at now: the place learning, else the next
+	// to start (the last once everything is done); null for no places.
+	At           *FlowAt        `json:"at"`
 	Setup        FlowSetup      `json:"setup"`
 	Next         FlowNext       `json:"next"`
 	StartedOn    *string        `json:"started_on"`    // the course start, a date: the first place started, or the seed's
@@ -406,7 +420,9 @@ func (f *flow) logEntry(lc *liveCourse, a foundationdb.FoundationFlowAction, nam
 		e.ByAdmin = &a.ByAdmin.String
 	}
 	if a.Action == ActionSet {
-		e.Setup, e.NeedsReview = a.Setup, a.NeedsReview
+		e.Setup = a.Setup
+		_, undone := f.undone[a.ID]
+		e.NeedsReview = a.NeedsReview && !undone // an undone jump left the review
 		if a.FromPlace.Valid {
 			from, title := a.FromPlace.String, f.placeTitle(lc, a.FromPlace.String)
 			e.From, e.FromTitle = &from, &title
@@ -457,10 +473,17 @@ func (f *flow) view(lc *liveCourse, g GroupHead, names map[int32]string, loc *ti
 		v.SeededLesson = &n
 	}
 	v.Setup.Done = f.setUp()
+	guess := 0 // the setup's guess: the seed's lesson, else lesson 1
+	if f.row.SeededLesson.Valid {
+		guess = int(f.row.SeededLesson.Int16) - 1
+	}
+	if guess >= 0 && guess < len(lc.route.Lessons) {
+		l := lc.route.Lessons[guess]
+		v.Setup.Suggested, v.Setup.Lesson, v.Setup.Title = l.ID, l.Number, l.Title
+	}
 	if i := f.at(); i >= 0 {
-		if l, _, ok := lc.lesson(f.places[i].LessonID); ok {
-			v.Setup.Suggested, v.Setup.Lesson, v.Setup.Title = l.ID, l.Number, l.Title
-		}
+		p := f.places[i]
+		v.At = &FlowAt{ID: p.ID, Kind: p.Kind, LessonID: p.LessonID, Lesson: p.Lesson, Title: p.Title, State: p.State}
 	}
 	for i := len(f.actions) - 1; i >= 0; i-- {
 		v.Log = append(v.Log, f.logEntry(lc, f.actions[i], names))

@@ -56,6 +56,10 @@ func TestSetupAndLessonChanges(t *testing.T) {
 	r = set(`{"lesson":"l-3"}`)
 	fl := r.body["flow"].(map[string]any)
 	ps := places(reply{body: fl})
+	if at := fl["at"].(map[string]any); at["id"] != "l-3" || at["kind"] != PlaceLesson || at["lesson"] != 3.0 || at["state"] != FlowLearning ||
+		fl["setup"].(map[string]any)["suggested"] != "l-1" {
+		t.Errorf("where the group is, and the setup's guess: %v %v", fl["at"], fl["setup"])
+	}
 	if r.status != http.StatusOK || fl["current"] != "l-3" || ps["l-1"]["done"].(map[string]any)["outside"] != true || ps["l-2"]["state"] != FlowDone ||
 		fl["setup"].(map[string]any)["done"] != true || fl["log"].([]any)[0].(map[string]any)["setup"] != true {
 		t.Fatalf("the setup: %d %s", r.status, r.raw)
@@ -162,8 +166,44 @@ func TestSetupAndLessonChanges(t *testing.T) {
 	e.do(post, flowPath+"/undo", teacher, `{"action":`+undo+`}`) // the done of lesson 1
 	r = e.do(get, flowPath, teacher, "")
 	undo = num(r.body["next"].(map[string]any)["undo"].(map[string]any)["id"])
-	r = e.do(post, flowPath+"/undo", teacher, `{"action":`+undo+`}`) // the jump back
+	r = e.do(post, flowPath+"/undo", teacher, `{"action":`+undo+`}`) // the jump back (reviewed already)
 	if ps := places(r); r.body["current"] != "l-4" || ps["l-3"]["done"].(map[string]any)["outside"] != true || ps["l-1"]["done"].(map[string]any)["outside"] != true {
 		t.Errorf("undo restores the state before the jump: %s", r.raw)
 	}
+
+	// A large jump the teacher undoes leaves the review: not listed, its log
+	// entry no longer awaits review, its record kept (undone).
+	set(`{"lesson":"l-1","reason":"Once more."}`)
+	if j, _ := e.svc.Jumps(e.ctx, all, false); len(j) != 1 {
+		t.Fatalf("a new jump to review: %+v", j)
+	}
+	r = e.do(get, flowPath, teacher, "")
+	undo = num(r.body["next"].(map[string]any)["undo"].(map[string]any)["id"])
+	r = e.do(post, flowPath+"/undo", teacher, `{"action":`+undo+`}`)
+	if j, _ := e.svc.Jumps(e.ctx, all, false); len(j) != 0 {
+		t.Errorf("an undone jump still awaits review: %+v", j)
+	}
+	for _, x := range r.body["log"].([]any) {
+		if a := x.(map[string]any); a["id"] == r.body["log"].([]any)[1].(map[string]any)["id"] && (a["needs_review"] != false || a["undone_at"] == nil) {
+			t.Errorf("the undone jump's log entry: %v", a)
+		}
+	}
+	if err := e.svc.ReviewJump(e.ctx, all, jumpsAll(t, e)[0].ID, "Manager M"); !errors.Is(err, ErrFlowChanged) {
+		t.Errorf("review an undone jump: %v", err)
+	}
+	if j := jumpsAll(t, e); j[0].UndoneAt == nil || j[0].NeedsReview {
+		t.Errorf("the undone jump's record: %+v", j[0])
+	}
+	if r.body["at"].(map[string]any)["id"] != "l-4" {
+		t.Errorf("back at lesson 4: %v", r.body["at"])
+	}
+}
+
+func jumpsAll(t *testing.T, e *env) []Jump {
+	t.Helper()
+	j, err := e.svc.Jumps(e.ctx, scope.Offices{All: true}, true)
+	if err != nil || len(j) == 0 {
+		t.Fatalf("every jump: %+v %v", j, err)
+	}
+	return j
 }

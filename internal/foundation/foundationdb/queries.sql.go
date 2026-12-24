@@ -1132,7 +1132,8 @@ SELECT a.id, a.group_id, a.course, a.action, a.place, a.undoes, a.teacher_id, a.
        (SELECT u.created_at FROM foundation_flow_actions u WHERE u.undoes = a.id)::timestamptz AS undone_at
 FROM foundation_flow_actions a JOIN groups g ON g.id = a.group_id LEFT JOIN offices o ON o.id = g.office_id
 LEFT JOIN teachers t ON t.id = a.teacher_id
-WHERE a.action = 'set' AND a.needs_review AND ($1::bool OR a.reviewed_at IS NULL)
+WHERE a.action = 'set' AND a.needs_review
+  AND ($1::bool OR (a.reviewed_at IS NULL AND NOT EXISTS (SELECT 1 FROM foundation_flow_actions u WHERE u.undoes = a.id)))
   AND ($2::bool OR g.office_id = ANY ($3::int[]))
 ORDER BY a.created_at DESC, a.id DESC
 LIMIT 500
@@ -1723,8 +1724,9 @@ func (q *Queries) RemoveExtraStop(ctx context.Context, id pgtype.UUID) error {
 }
 
 const reviewAction = `-- name: ReviewAction :execrows
-UPDATE foundation_flow_actions SET reviewed_at = now(), reviewed_by = $1
-WHERE id = $2 AND needs_review AND reviewed_at IS NULL
+UPDATE foundation_flow_actions a SET reviewed_at = now(), reviewed_by = $1
+WHERE a.id = $2 AND a.needs_review AND a.reviewed_at IS NULL
+  AND NOT EXISTS (SELECT 1 FROM foundation_flow_actions u WHERE u.undoes = a.id)
 `
 
 type ReviewActionParams struct {
@@ -1732,6 +1734,7 @@ type ReviewActionParams struct {
 	ID         int64
 }
 
+// An undone jump is not reviewed: it left the review.
 func (q *Queries) ReviewAction(ctx context.Context, arg ReviewActionParams) (int64, error) {
 	result, err := q.db.Exec(ctx, reviewAction, arg.ReviewedBy, arg.ID)
 	if err != nil {

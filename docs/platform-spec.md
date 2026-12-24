@@ -3181,8 +3181,9 @@ steps). Built in `internal/foundation` (the package keeps its first course's nam
 - **Setting the group's lesson** (owner, 24 December): `POST …/flow/lesson {lesson, reason?}`, and its dry run
   `POST …/flow/lesson/preview`.
   - **"Where is your group?"**: a teacher of the group sets the group's current lesson once at rollout
-    (`flow.setup`: `done` until the group was set up by a set or a teacher's own start or done; `suggested` the
-    lesson the flow is at: the seed's guess, else lesson 1). Any size, no reason, no review. New groups the same
+    (`flow.setup`: `done` once the group was set up by a set or a teacher's own start or done; `suggested` the
+    setup's guess: the seed's lesson, else lesson 1). Where the group is now is `flow.at` (`{id, kind, lesson_id,
+    lesson, title, state}`: the place learning, else the next to start). Any size, no reason, no review. New groups the same
     (lesson 1 by default).
   - A set makes the places before the lesson **done, taught outside the app** (`done.outside`, a mark apart from a
     teacher's done) when they were not, the lesson learning, and the places after it not yet: an extra stop after a
@@ -3306,6 +3307,8 @@ steps). Built in `internal/foundation` (the package keeps its first course's nam
 - **Reviews**: `GET /v1/admin/courses/reviews[?all=true]` (the large jumps waiting for review in the admin's
   branches, or every one), `POST …/reviews/{id}/review` (marked reviewed by the admin), `POST …/reviews/{id}/undo` (a
   manager's undo, logged as theirs, `by_admin`; only while it is the group's last action, else `409 flow_changed`).
+  An undone jump (by its teacher or a manager) leaves the review: not in the default list, its log entry no longer
+  `needs_review`, not reviewable; its record stays in the jump history with `undone_at`.
   The `courses` right, as the page. The panel's **Courses → Reviews** tab.
 
 ### 42.7 Tables (migration 00082)
