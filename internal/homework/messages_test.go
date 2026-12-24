@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nazacd/makonbook-api/internal/homework/homeworkdb"
 	"github.com/nazacd/makonbook-api/internal/satresults"
 )
 
@@ -68,18 +69,40 @@ func TestSMSFits(t *testing.T) {
 	}
 }
 
-func TestGroupSubject(t *testing.T) {
-	for _, c := range []struct {
-		name, discipline string
-		want             satresults.Subject
-	}{
-		{"Foundation Math 1", "", satresults.Math}, {"B12", "PRE SAT ENG", satresults.English}, {"B12", "ADV MATH", satresults.Math},
-		{"English 3", "PRE SAT MATH", satresults.English}, // the discipline is often wrong
-		{"Math + English", "PRE SAT MATH", ""}, {"B12", "MATH AND ENGLISH", ""}, {"IELTS 7", "IELTS", ""},
-	} {
-		if got := satresults.GroupSubject(c.name, c.discipline); got != c.want {
-			t.Errorf("%q, %q: %q, want %q", c.name, c.discipline, got, c.want)
+// The subject is what the group's name says, else the course its teachers
+// follow in the app, else none: never HolliHop's discipline (review T3).
+func TestSubject(t *testing.T) {
+	ctx := t.Context()
+	w, id := attached(t)
+	q := homeworkdb.New(w.pool)
+	is := func(name string, want satresults.Subject) {
+		t.Helper()
+		if got, err := w.svc.subject(ctx, q, 100, name); err != nil || got != want {
+			t.Errorf("%q: %q %v, want %q", name, got, err, want)
 		}
+	}
+	w.exec(`UPDATE groups SET name = 'B12', discipline = 'ADV MATH' WHERE id = 100`)
+	is("Foundation Math 1", satresults.Math)
+	is("English 3", satresults.English)
+	is("Math + English", "")
+	is("B12", "")
+	action := func(sql string) {
+		w.exec(`INSERT INTO foundation_group_flows (group_id, course) VALUES (100, 'math-foundation-v2'), (100, 'english-pre-sat-v2') ON CONFLICT DO NOTHING`)
+		w.exec(`INSERT INTO foundation_flow_actions (group_id, course, action, place, by_migration, undoes) VALUES ` + sql)
+	}
+	action(`(100, 'math-foundation-v2', 'start', 'l-1', true, NULL)`) // carried over by the discipline
+	is("B12", "")
+	action(`(100, 'english-pre-sat-v2', 'start', 'l-1', false, NULL)`)
+	is("B12", satresults.English)
+	is("Math + English", "")
+	w.exec(`INSERT INTO foundation_flow_actions (group_id, course, action, place, undoes) SELECT 100, course, 'undo', place, id FROM foundation_flow_actions WHERE course = 'english-pre-sat-v2'`)
+	is("B12", "")
+
+	sms := &fakeSMS{}
+	w.svc.WithChannels(Channels{SMS: true}).WithSMS(KindHomework, sms, "", LangUz)
+	w.finished(id)
+	if _, err := w.svc.Deliver(ctx); err != nil || len(sms.sent) != 1 || !strings.Contains(sms.sent[0], " kungi B12 darsiga ") {
+		t.Errorf("the text: %v %v", sms.sent, err)
 	}
 }
 
@@ -107,16 +130,28 @@ func (w *world) session(group int32, teacher int32, from, to, finished, by strin
 		VALUES ($1, $2, $3, '\x00', $4, $5, $6, $7) RETURNING id::text`, group, day, teacher, at(from), at(to), at(finished), finishedBy).Scan(&id); err != nil {
 		w.t.Fatal(err)
 	}
+	changed := at(from)
+	if finished != "" {
+		changed = at(finished)
+	}
 	for student, state := range states {
 		source := "teacher"
 		if state == "auto" {
 			state, source = StateAbsent, "auto"
 		}
-		if _, err := w.pool.Exec(w.t.Context(), `INSERT INTO attendance_marks (session_id, student_client_id, state, source) VALUES ($1, $2, $3, $4)`, id, student, state, source); err != nil {
+		if _, err := w.pool.Exec(w.t.Context(), `INSERT INTO attendance_marks (session_id, student_client_id, state, source, updated_at) VALUES ($1, $2, $3, $4, $5)`, id, student, state, source, changed); err != nil {
 			w.t.Fatal(err)
 		}
 	}
 	return id
+}
+
+// correct is a teacher's correction of a mark, now.
+func (w *world) correct(student int32, state string) {
+	w.t.Helper()
+	if _, err := w.pool.Exec(w.t.Context(), `UPDATE attendance_marks SET state = $2, source = 'teacher', updated_at = $3 WHERE student_client_id = $1`, student, state, w.now); err != nil {
+		w.t.Fatal(err)
+	}
 }
 
 func (w *world) at(h, m int) {
@@ -240,7 +275,7 @@ func TestAbsenceWhen(t *testing.T) {
 	w.svc.WithChannels(Channels{AbsenceSMS: true}).WithSMS(KindAbsence, sms, "", LangUz)
 	w.at(13, 0)
 	w.pass()
-	w.session(100, 10, "14:00", "15:30", "15:30", "teacher", map[int32]string{1: StateAbsent})
+	w.session(100, 10, "14:00", "15:30", "15:30", "teacher", map[int32]string{1: StateAbsent, 2: "present"})
 	w.exec(`UPDATE attendance_sessions SET finished_at = ends_at + interval '23 hours 50 minutes'`)
 	w.at(15, 30)
 	w.now = w.now.Add(24 * time.Hour)
@@ -260,7 +295,7 @@ func TestAbsenceNotTold(t *testing.T) {
 		w.pass()
 		return w, sms
 	}
-	absent := map[int32]string{1: StateAbsent}
+	absent := map[int32]string{1: StateAbsent, 2: "present"}
 
 	w, _ := setup() // not finished; then finished by itself
 	w.session(100, 10, "14:00", "15:30", "", "", map[int32]string{1: "pending", 2: "present"})
@@ -293,7 +328,7 @@ func TestAbsenceNotTold(t *testing.T) {
 	w, _ = setup() // nobody scanned, nobody marked: the teacher forgot
 	w.session(100, 10, "14:00", "15:30", "15:45", "auto", map[int32]string{1: "auto", 2: "auto"})
 	w.at(16, 5)
-	if told, _ := w.pass(); told != 0 || w.count(`SELECT count(*) FROM homework_alerts`) != 0 {
+	if told, _ := w.pass(); told != 0 || w.count(`SELECT count(*) FROM homework_alerts WHERE status <> 'skipped'`) != 0 {
 		t.Errorf("a lesson without attendance was told")
 	}
 
@@ -302,7 +337,7 @@ func TestAbsenceNotTold(t *testing.T) {
 	w.at(14, 0)
 	w.pass()
 	w.session(100, 10, "14:00", "15:30", "15:30", "teacher", absent)
-	w.session(300, 12, "14:00", "15:50", "15:50", "teacher", map[int32]string{3: StateAbsent})
+	w.session(300, 12, "14:00", "15:50", "15:50", "teacher", map[int32]string{3: StateAbsent, 2: "present"})
 	w.exec(`INSERT INTO parent_contacts (student_client_id, phone, position) VALUES (3, '+998933000003', 1)`)
 	w.svc.WithChannels(Channels{AbsenceSMS: true})
 	w.at(15, 35) // turned on between the two lessons' ends
@@ -342,6 +377,15 @@ func TestAbsentHomework(t *testing.T) {
 	w.exec(`UPDATE attendance_marks SET state = 'absent' WHERE student_client_id = 1`)
 	if one, _ := cards(); one == nil || *one != StateAbsent {
 		t.Errorf("the absent student's card: %v", one)
+	}
+	gc, err := w.svc.GroupChecks(ctx, 10, 100) // the group's teachers see it too
+	if err != nil || len(gc) != 1 || len(gc[0].Students) != 2 {
+		t.Fatalf("the group's: %+v %v", gc, err)
+	}
+	for _, st := range gc[0].Students {
+		if want := map[int32]string{1: StateAbsent, 2: "present"}[st.ClientID]; st.Attendance == nil || *st.Attendance != want {
+			t.Errorf("student %d to the group's teachers: %v, want %s", st.ClientID, st.Attendance, want)
+		}
 	}
 	if _, err := w.svc.Finish(ctx, 20, id, false); err != nil {
 		t.Fatalf("an absent student needs no mark: %v", err)

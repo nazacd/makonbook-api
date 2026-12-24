@@ -233,7 +233,9 @@ full|incremental` runs one by hand.
 3. Teacher's screen shows a QR that **rotates every 10 s**, plus a live list "18 / 22 present" (polls every 3 s).
 4. Student scans in the app (or with the system camera — QR is a deep link `makonbook://att/<session>/<window>/<sig>` that opens the app).
 5. Server validates and records the scan.
-6. Teacher taps **Finish** (or it auto-finishes at lesson end + 15 min). Results are queued for HolliHop.
+6. Teacher taps **Finish** (or it auto-finishes at lesson end + 15 min). Results are queued for HolliHop. The session's
+   `parents_to_tell` is how many students' parents would be told of an absence were it finished now (43.4), for the
+   button to say so; 0 when nobody is present or late.
 
 ### 8.2 QR token
 - `window = floor(unix_time / 10)`; `sig = base64url_nopad(HMAC-SHA256(session_secret, "<session_id>:<window>"))[:16]`, session id as a lowercase UUID string (exact format: `api/openapi.yaml`, `AttendanceQR`).
@@ -604,6 +606,7 @@ the rest of the app stays English.
 - `GET /v1/parent/child`: the child and their groups, as in `/v1/me` (schedule, rooms, teachers).
 - `GET /v1/parent/attendance`: the table the student sees (`/v1/me/attendance`).
 - `GET /v1/parent/rating?month=`: the child's month of teachers' ratings and their term grades (29.11, 30).
+- `GET /v1/parent/homework-checks`: the child's homework marks of the last 60 days' finished checks (43.3).
 - The app: the next class, a card per group with its schedule and attendance (one tap: every lesson), the
   child switcher, the language, add or remove a child. A student can still sign in on a parent's phone (a
   shared phone); signed out, the phone goes back to the parent's screens.
@@ -2790,7 +2793,7 @@ And what parents are told (39.6), written only for a child whose code some phone
 
 | What | When |
 |---|---|
-| "Ali darsga kelmadi" (absent), with the subject, the group and the day | 10 minutes after the lesson's end or the moment its attendance was finished, whichever is later, with the SMS and the bot's message (43.4) |
+| "Ali darsga kelmadi" (absent), with the subject, the group and the day | 10 minutes after the lesson's end or the moment its attendance was finished, or its marks last changed, whichever is latest, with the SMS and the bot's message; nobody when the attendance doesn't look taken (43.4) |
 | "Ali darsga kechikdi" (late), with the group and the day | 10 minutes after the lesson's attendance was closed (a mark the teacher sets right at once is not told wrong), for lessons closed in the last 6 hours |
 | "Yangi baho: Math A" | with the student's own notification of a new rating (29), in its transaction |
 | "Imtihon natijasi: Mid-term exam, Math" | when a term exam's results are published (35) |
@@ -3390,7 +3393,7 @@ the homework rule (43.1).
 The owner's decisions are the curriculum repository's `docs/workflow-plan.md` (sections 4, 5 and 7: step 2).
 Built in `internal/foundation` (the rule), `internal/tutor` (Mako on a course's exercise), `internal/people` and
 `internal/sync` (the parents' numbers, 12.5), `internal/homework` (attachments, the check, the alerts),
-`internal/parentbot` (the parents' Telegram bot); migrations 00085 to 00090.
+`internal/parentbot` (the parents' Telegram bot); migrations 00085 to 00091.
 
 ### 43.1 Homework done in the app
 - A lesson's core homework is **done in the app** (`homework.done_in_app`) when every exercise is final, every
@@ -3471,7 +3474,7 @@ Built in `internal/foundation` (the rule), `internal/tutor` (Mako on a course's 
 - Only the students on the group's list **now** are counted (`marked`, `not_done`), are `last`, and have their
   parents told; the group's teachers still see the mark of one who left.
 - Support teachers (`403 not_support_teacher` otherwise), the phone app's swipe cards: `GET
-  /v1/teacher/homework-checks?day=` (their checks, by time, with counts and `can_mark_now`), `GET …/{id}` (each
+  /v1/teacher/homework-checks?day=` (their checks, by time, with the teachers, the room, counts and `can_mark_now`), `GET …/{id}` (each
   student enrolled that day: name, photo, the app's homework of the lessons covered by 43.1 with `done_in_app` (null
   when there is none to do; a lesson taught outside the app owes nothing), the mark; `last`: the last mark's
   student), `PUT …/{id}/marks/{client_id} {done}`, `POST …/{id}/take-back {client_id}` (the last mark only:
@@ -3479,27 +3482,40 @@ Built in `internal/foundation` (the rule), `internal/tutor` (Mako on a course's 
   `409 students_unmarked` with `error.unmarked`, unless `confirm`; a student the attendance marks **absent** needs no
   mark: they aren't counted; each card carries `attendance`, present, late, absent or null). `409 check_not_open` before it opens,
   `409 check_closed` after. Only the check's support teacher marks; the panel reads.
-- The group's teachers: `GET /v1/teacher/groups/{id}/homework-checks` (60 days, each student's mark and who made
-  it). The student: `GET /v1/me/homework-checks`. The panel (read only, the support right): `GET
+- The group's teachers: `GET /v1/teacher/groups/{id}/homework-checks` (60 days, each student's mark, who made
+  it, and `attendance` as on the card). The student: `GET /v1/me/homework-checks`. Their parents: `GET
+  /v1/parent/homework-checks` (the session's child only; finished checks of the last 60 days the child has a mark in:
+  day, group, subject, done or not, the course lessons it covered since the child joined; not who marked). The panel (read only, the support right): `GET
   /v1/admin/homework/checks?day=&office_id=`, `GET …/checks/{id}` (Support → Homework checks).
 - Tables: `homework_checks` (group, day, support teacher, the day's teachers, starts and ends, covers_from, status,
   finished_at; one per group and day), `homework_marks` (check, student, done, by, when, order).
 
 ### 43.4 Parent alerts
 Two kinds (`homework_alerts.kind`), by the same machinery:
-- **`homework`**: when a check is finished, for each student marked **not done**, **once per check**; not for a
-  student the lesson's **attendance marks absent** (looked at when the check is finished, where the log keeps one
-  line saying so, and again just before sending).
+- **`homework`**: when a check is finished, for each student marked **not done**, **once per check**, when the lesson's
+  **attendance** says they are there (present or late): at once. For a student still pending, or while attendance isn't
+  opened, it **waits** (`homework_waits`; the app's notice too) until it says so or is finished; if it never is, it is
+  told **30 minutes** (`AttendanceNever`) after the lesson's end. **Absent: not told** (one line in the log says so),
+  looked at again just before sending.
 - **`absence`**: for each student absent from a lesson, in **every** group with attendance taken (a support teacher or
-  not), **10 minutes** (`AbsenceAfter`) **after the later of the lesson's end and the moment its attendance was finished**, so
-  a teacher who finishes late has as long to correct a mark; by SMS, bot and app alike. Never while
-  the lesson runs, even when the teacher closed the attendance early. **Once per student and lesson**: the lesson is
-  taken once (`absence_lessons`), and a later correction tells nothing more; one made before an SMS or a bot message
-  goes stops it. Attendance that closed by itself with nobody scanned and nobody marked by a teacher was opened, not
-  taken: nobody is told. Nothing is told more than 24 hours after the lesson's end, however late the attendance was finished.
+  not), **10 minutes** (`AbsenceAfter`) **after the latest of the lesson's end, the moment its attendance was finished and
+  the last change of any of its marks**, so a teacher filling in a forgotten attendance has 10 quiet minutes after the
+  last mark; by SMS, bot and app alike. Never while the lesson runs, even when the teacher closed the attendance early.
+  **Once per student and lesson**: the lesson is taken once (`absence_lessons`), and a later correction tells nothing
+  more; one made before an SMS or a bot message goes stops it, and messages still waiting (for the morning, a new try)
+  wait 10 minutes more after any change of the lesson's marks. Nothing is told more than 24 hours after the lesson's
+  end, however late the attendance was finished.
+- **An attendance that doesn't look taken tells no absence** (`attendance.Doubt`): nobody is present or late, however it
+  was closed; or it closed by itself and more than half of the students are absent. The log has a `skipped` line for each
+  absent student with the reason. When a mark is changed later, the same rules look at the marks as they are then (within
+  the 24 hours): the lines go and the absences are told, or new lines say why not (`absence_held`).
+- The student must **still be in the group**, both when an alert is written and when it is sent: on the group's list on the
+  lesson's day and enrolled today or later (`still_in_group`; a renewal counts).
 - A lesson is one of one group, so a student with a Math and an English lesson the same day can bring their parents
-  **two alerts** that day: each says its **subject**. The subject is what the group's name says, else its HolliHop
-  discipline (`satresults.GroupSubject`; math or English); when neither says one, the group's name stands in its place.
+  **two alerts** that day: each says its **subject**. The subject is what the group's **name** says
+  (`satresults.GroupSubject`; math or English), else that of the **course its teachers follow in the app** (the last one
+  they started a lesson of); when neither says one, or the name says both, the group's name stands in its place. Never
+  HolliHop's discipline, which is often wrong.
 - Each tells:
   - an **SMS** to each of the student's parents' numbers that is Uzbek (a foreign one is `skipped`), through the
     SMS gateway (`SMS_PROVIDER=playmobile`), in `PARENT_SMS_LANG` (uz, the default; ru or both): its text, or a
@@ -3526,7 +3542,7 @@ Two kinds (`homework_alerts.kind`), by the same machinery:
 - **Sending hours**: SMS and the bot's messages go only from **08:00 to 22:00** Tashkent time (`SendFrom`,
   `SendUntil` in `internal/homework`); one due later is sent at 08:00. An alert not sent **24 hours** after
   its check was finished or its lesson ended is `skipped` ("too late"), or `failed` when it was refused until then. Just
-  before sending, the number must still be one of the student's parents' (12.5), or the chat still linked with one, and
+  before sending, the student must still be in the group, the number must still be one of the student's parents' (12.5), or the chat still linked with one, and
   the attendance must still say so (absent for an absence, not absent for homework); else `skipped`. The app's push
   has its own quiet hours (39).
 - The log: `GET /v1/admin/homework/alerts?day=&office_id=` (both kinds, by the lesson's day; numbers with their last two
@@ -3550,7 +3566,7 @@ Two kinds (`homework_alerts.kind`), by the same machinery:
   - The app: "Ali: uy vazifasi bajarilmagan" / "Ali: домашнее задание не выполнено", "Ali darsga kelmadi" / "Ali: пропуск
     урока"; under it "Matematika (Math 1), 24-dekabr".
 
-### 43.5 Tables (migrations 00085: the new tables; 00086: the changes of live ones, NOT VALID; 00087 validates; 00088 to 00090: absences, the reports and the guard; `tutor_threads.refused_at`; `enrollments.joined`)
+### 43.5 Tables (migrations 00085: the new tables; 00086: the changes of live ones, NOT VALID; 00087 validates; 00088 to 00091: absences, the reports and the guard; `tutor_threads.refused_at`; `enrollments.joined`; what waits)
 ```
 foundation_attempts   kind + homework_similar
 tutor_threads         question_id nullable, + course, course_item (one or the other), refused_at
@@ -3568,6 +3584,7 @@ homework_alerts       (id, kind, check_id or session_id, student, channel, targe
                        sent_at, to_report) UNIQUE (check_id, …) and (session_id, student, channel, target)
 homework_alert_reports (told_at; one row)
 absence_lessons       (session_id) told_at;  absence_channels (channel: sms, telegram) on_since
+absence_held          (session_id) marks_at, why;  homework_waits (check_id, student_client_id)
 parent_number_drops   (id, at, dropped);  parent_number_troubles (trouble: not_sent, held) told_at
 enrollments           + joined
 data_quality_issues   kind + parent_phone_missing, parent_phone_shared;  notifications kind + homework

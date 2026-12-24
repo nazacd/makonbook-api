@@ -41,14 +41,27 @@ func (w *world) mark(support int32, id string, student int32, done bool) {
 	}
 }
 
-// finished: student 1 not done, student 2 done, finished at now.
+// finished: student 1 not done, student 2 done, both at the lesson, finished
+// at now.
 func (w *world) finished(id string) {
 	w.t.Helper()
+	w.there(id)
 	w.mark(20, id, 1, false)
 	w.mark(20, id, 2, true)
 	if _, err := w.svc.Finish(w.t.Context(), 20, id, false); err != nil {
 		w.t.Fatal(err)
 	}
+}
+
+// there has the attendance of a check's lesson, unless it is written, say that
+// students 1 and 2 are at it.
+func (w *world) there(check string) {
+	w.t.Helper()
+	w.exec(`INSERT INTO attendance_sessions (group_id, date, teacher_id, secret, starts_at, ends_at)
+		SELECT group_id, day, 10, '\\x00', starts_at, ends_at FROM homework_checks WHERE id = '` + check + `' ON CONFLICT DO NOTHING`)
+	w.exec(`INSERT INTO attendance_marks (session_id, student_client_id, state, source)
+		SELECT s.id, n, 'present', 'scan' FROM attendance_sessions s JOIN homework_checks c ON c.group_id = s.group_id AND c.day = s.date, generate_series(1, 2) n
+		WHERE c.id = '` + check + `' ON CONFLICT DO NOTHING`)
 }
 
 // alert reads student 1's SMS to their Uzbek number.

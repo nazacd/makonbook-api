@@ -123,6 +123,9 @@ func NewService(db lessondb.DBTX, location *time.Location) *Service {
 	return &Service{q: lessondb.New(db), location: location}
 }
 
+// Location is the school's time zone.
+func (s *Service) Location() *time.Location { return s.location }
+
 // TeacherLessons lists a teacher's lessons on day (a calendar date, midnight
 // UTC), earliest first.
 func (s *Service) TeacherLessons(ctx context.Context, teacherID int32, day time.Time) ([]Lesson, error) {

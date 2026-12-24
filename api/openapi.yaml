@@ -6602,6 +6602,28 @@ paths:
         "401": { $ref: "#/components/responses/Error" }
         "422": { $ref: "#/components/responses/Error" }
 
+  /v1/parent/homework-checks:
+    get:
+      summary: The child's homework checks
+      description: |
+        Spec 43.3. The finished checks of the last 60 days in which the child was marked, newest first:
+        done or not done, and the course lessons checked. A check still open, one closed unfinished and
+        one the child has no mark in are left out; who marked isn't told.
+      operationId: parentHomeworkChecks
+      tags: [parents]
+      security: [{ parent: [] }]
+      responses:
+        "200":
+          description: The checks
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [checks]
+                properties:
+                  checks: { type: array, items: { $ref: "#/components/schemas/ParentHomeworkCheck" } }
+        "401": { $ref: "#/components/responses/Error" }
+
   /v1/parent/reports:
     get:
       summary: This phone's reports about the child, newest first
@@ -11341,7 +11363,9 @@ paths:
         told about them) and the check can't be opened again. For each student marked not done: an
         SMS to each Uzbek parent's number (with `PARENT_SMS=on`), a message from the parents' bot to
         each linked chat, and the app's notice to the phones holding the child's code; once per
-        check, so a student with Math and English lessons can have two. SMS and bot messages go
+        check, so a student with Math and English lessons can have two. At once for a student the attendance
+        marks present or late; for one it says nothing of yet, once it does or is finished, or 30 minutes after
+        the lesson's end; not for one marked absent. SMS and bot messages go
         between 08:00 and 22:00, within a day. `alerts` counts them by channel and status.
       operationId: supportHomeworkFinish
       tags: [support]
@@ -11561,7 +11585,8 @@ paths:
         target (a number shows its last two digits only), status, tries and the last error. `pending`
         waits (for the sending hours or a new try after a refusal), `sending` is being sent, `failed`
         was refused until it was too late or for good, `skipped` isn't to be sent (too late, no longer
-        the student's number, the attendance says otherwise now, …), and `unknown` may have arrived
+        the student's number, no longer in the group, the attendance says otherwise now, or an absence of an attendance that
+        doesn't look taken: nobody there, or closed by itself with more than half absent), and `unknown` may have arrived
         (no clear answer), so it is never sent again.
       operationId: adminHomeworkAlerts
       tags: [admin]
@@ -11690,7 +11715,7 @@ components:
     HomeworkCheckInfo:
       type: object
       description: A check without its students
-      required: [id, group, day, starts_at, ends_at, opens_at, status, covers_from, finished_at, marked, not_done, can_mark_now]
+      required: [id, group, day, starts_at, ends_at, opens_at, status, covers_from, finished_at, marked, not_done, can_mark_now, teachers, room]
       properties:
         id: { type: string, format: uuid }
         group: { $ref: "#/components/schemas/HomeworkGroup" }
@@ -11705,6 +11730,8 @@ components:
         not_done: { type: integer }
         can_mark_now: { type: boolean }
         support_teacher: { $ref: "#/components/schemas/HomeworkPerson" }
+        teachers: { type: array, items: { $ref: "#/components/schemas/HomeworkPerson" }, description: The lesson's teachers }
+        room: { type: string, examples: ["4"], description: "Where the schedule has the lesson; empty when it names no room" }
     HomeworkCheckSummary:
       allOf:
         - $ref: "#/components/schemas/HomeworkCheckInfo"
@@ -11771,9 +11798,8 @@ components:
       allOf:
         - $ref: "#/components/schemas/HomeworkCheckSummary"
         - type: object
-          required: [teachers, course, lessons, cards, last, alerts]
+          required: [course, lessons, cards, last, alerts]
           properties:
-            teachers: { type: array, items: { $ref: "#/components/schemas/HomeworkPerson" } }
             course: { type: [string, "null"], examples: [math-foundation-v2] }
             lessons: { type: array, items: { $ref: "#/components/schemas/HomeworkCheckLesson" }, description: The lessons whose app homework it covers }
             cards: { type: array, items: { $ref: "#/components/schemas/HomeworkCard" } }
@@ -11799,12 +11825,23 @@ components:
               type: array
               items:
                 type: object
-                required: [client_id, first_name, last_name, mark]
+                required: [client_id, first_name, last_name, mark, attendance]
                 properties:
                   client_id: { type: integer }
                   first_name: { type: string }
                   last_name: { type: string }
                   mark: { oneOf: [{ $ref: "#/components/schemas/HomeworkMark" }, { type: "null" }] }
+                  attendance: { type: [string, "null"], enum: [present, late, absent, null], description: "What the lesson's attendance says, as on the support teacher's card (null: nothing); an absent student needs no mark" }
+    ParentHomeworkCheck:
+      type: object
+      required: [id, day, group, subject, done, lessons]
+      properties:
+        id: { type: string, format: uuid }
+        day: { type: string, format: date, description: "The day of the lesson the homework was checked at" }
+        group: { $ref: "#/components/schemas/HomeworkGroup" }
+        subject: { type: [string, "null"], enum: [math, english, null], description: "As the parents' messages name it; null when the group says neither" }
+        done: { type: boolean, description: "The support teacher's mark: done, or not done" }
+        lessons: { type: array, items: { $ref: "#/components/schemas/HomeworkCheckLesson" }, description: "The course lessons whose homework was checked, without those taught before the child joined; empty when the group's course isn't in the app" }
     HomeworkMyMark:
       type: object
       required: [check_id, day, group, done, by, marked_at]
@@ -16250,7 +16287,7 @@ components:
       required: [id, kind, title, body, link, created_at, read]
       properties:
         id: { type: integer }
-        kind: { type: string, enum: [attendance, homework, rating, exam, office], description: "attendance: the child was absent (told 10 minutes after the lesson's end or after its attendance was finished, whichever is later) or late; homework: the support teacher marked the child's homework not done (link /parent/homework); rating: a teacher rated a lesson; exam: a term exam's results; office: the office answered this phone's report. More may come." }
+        kind: { type: string, enum: [attendance, homework, rating, exam, office], description: "attendance: the child was absent (told 10 minutes after the lesson's end or after its attendance was finished or its marks last changed, whichever is latest) or late; homework: the support teacher marked the child's homework not done (link /parent/homework); rating: a teacher rated a lesson; exam: a term exam's results; office: the office answered this phone's report. More may come." }
         title: { type: string }
         body: { type: string }
         link: { type: [string, "null"], description: "Where the phone app opens it: /parent/attendance/{groupId}, /parent/rating, /parent/report" }
@@ -16620,7 +16657,7 @@ components:
 
     AttendanceSession:
       type: object
-      required: [id, group_id, group_name, date, starts_at, ends_at, late_after, opened_at, finished_at, status, editable_until, counts, marks]
+      required: [id, group_id, group_name, date, starts_at, ends_at, late_after, opened_at, finished_at, status, editable_until, counts, marks, parents_to_tell]
       properties:
         id: { type: string, format: uuid }
         group_id: { type: integer }
@@ -16633,6 +16670,12 @@ components:
         finished_at: { type: [string, "null"], format: date-time }
         status: { type: string, enum: [open, finished] }
         editable_until: { type: string, format: date-time, description: Teacher corrections allowed until then }
+        parents_to_tell:
+          type: integer
+          description: >-
+            Spec 43.4. How many students' parents would be told "absent" if the teacher finished it now (those marked
+            absent and those pending); of a finished one, by its marks as they are. 0 when nobody is present or late
+            (nobody is told then), or when it closed by itself with more than half absent.
         qr: { $ref: "#/components/schemas/AttendanceQR" }
         counts:
           type: object

@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/nazacd/makonbook-api/internal/foundation"
 	"github.com/nazacd/makonbook-api/internal/homework/homeworkdb"
 	"github.com/nazacd/makonbook-api/internal/people"
 	"github.com/nazacd/makonbook-api/internal/platform/delivery"
@@ -63,6 +64,9 @@ const StateAbsent = "absent"
 // whyAbsent: a homework alert of a student who wasn't at the lesson.
 const whyAbsent = "the student was absent from the lesson"
 
+// whyLate: an alert that waited too long.
+const whyLate = "too late: more than a day after the check was finished or the lesson ended"
+
 // about is what an alert is about: a check, or a lesson's attendance.
 type about struct {
 	kind     string
@@ -73,34 +77,101 @@ type about struct {
 	notice   push.Notice
 }
 
-// alertParents writes the alerts of a check being finished, in its
-// transaction, for the marks of the students on the list (roster) whom the
-// attendance doesn't mark absent.
-func (s *Service) alertParents(ctx context.Context, tx pgx.Tx, c homeworkdb.HomeworkCheck,
-	roster []homeworkdb.RosterOnRow, marks []homeworkdb.CheckMarksRow, attendance map[int32]string) error {
-	q := homeworkdb.New(tx)
-	g, err := q.GetCheck(ctx, c.ID)
-	if err != nil {
-		return err
+// subject is what a group is taught, for its parents: what its name says, else
+// the course its teachers follow in the app; "" when neither says one (its
+// name stands in the text then).
+func (s *Service) subject(ctx context.Context, q *homeworkdb.Queries, group int32, name string) (satresults.Subject, error) {
+	if subject, said := satresults.GroupSubject(name); said {
+		return subject, nil
 	}
+	id, err := q.GroupCourse(ctx, group)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	course, _ := foundation.CourseByID(id)
+	return satresults.Subject(course.Subject), nil
+}
+
+// alertParents has the parents of a check's students marked not done (those
+// on the list, roster) told, in the transaction that finishes it: at once when
+// the attendance says the student is there, else once it does (tellWaiting).
+func (s *Service) alertParents(ctx context.Context, tx pgx.Tx, c homeworkdb.HomeworkCheck,
+	roster []homeworkdb.RosterOnRow, marks []homeworkdb.CheckMarksRow) error {
+	q := homeworkdb.New(tx)
 	on := map[int32]bool{}
 	for _, r := range roster {
 		on[r.ClientID] = true
 	}
-	a := about{kind: KindHomework, check: c.ID, channels: s.channels,
-		lesson: Lesson{Group: g.GroupName, Subject: satresults.GroupSubject(g.GroupName, g.Discipline), Day: c.Day.Time},
-		notice: push.Notice{Kind: "homework", Link: "/parent/homework", Dedup: "homework:" + uuidString(c.ID)}}
 	for _, m := range marks {
 		if m.Done || !on[m.StudentClientID] {
 			continue
 		}
-		if attendance[m.StudentClientID] == StateAbsent {
-			// One line in the log says why nobody was told.
-			err = s.addAlert(ctx, q, a, m.StudentClientID, ChannelApp, "app", AlertSkipped, whyAbsent)
+		if err := q.InsertWait(ctx, homeworkdb.InsertWaitParams{CheckID: c.ID, StudentClientID: m.StudentClientID}); err != nil {
+			return err
+		}
+	}
+	return s.tellWaiting(ctx, tx, c.ID)
+}
+
+// Waiting tells the parents of students marked not done whose attendance was
+// waited for (the worker, every half minute).
+func (s *Service) Waiting(ctx context.Context) error {
+	now := s.now()
+	ids, err := homeworkdb.New(s.pool).ChecksToTell(ctx, homeworkdb.ChecksToTellParams{Never: ts(now.Add(-AttendanceNever)), TooOld: ts(now.Add(-AlertLife))})
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for _, id := range ids {
+		if err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error { return s.tellWaiting(ctx, tx, id) }); err != nil {
+			errs = append(errs, fmt.Errorf("the check %s: %w", uuidString(id), err))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// tellWaiting tells the parents of a check's students who needn't wait any
+// more: there (present or late), or still not marked when the attendance is
+// finished, or AttendanceNever after the lesson's end without it. Those absent
+// get no homework alert: one line in the log says why.
+func (s *Service) tellWaiting(ctx context.Context, tx pgx.Tx, check pgtype.UUID) error {
+	q := homeworkdb.New(tx)
+	rows, err := q.LockWaits(ctx, homeworkdb.LockWaitsParams{CheckID: check, Today: date(s.today())})
+	if err != nil || len(rows) == 0 {
+		return err
+	}
+	now, first := s.now(), rows[0]
+	subject, err := s.subject(ctx, q, first.GroupID, first.GroupName)
+	if err != nil {
+		return err
+	}
+	a := about{kind: KindHomework, check: check, channels: s.channels,
+		lesson: Lesson{Group: first.GroupName, Subject: subject, Day: first.Day.Time},
+		notice: push.Notice{Kind: "homework", Link: "/parent/homework", Dedup: "homework:" + uuidString(check)}}
+	for _, w := range rows {
+		why := ""
+		switch {
+		case w.Attendance == StateAbsent:
+			why = whyAbsent
+		case !now.Before(w.FinishedAt.Time.Add(AlertLife)):
+			why = whyLate
+		case !w.InGroup:
+			why = errLeft.Error()
+		case w.Attendance == "" && !w.Closed && now.Before(w.EndsAt.Time.Add(AttendanceNever)):
+			continue // may still be marked absent
+		}
+		if why != "" {
+			err = s.addAlert(ctx, q, a, w.StudentClientID, ChannelApp, "app", AlertSkipped, why)
 		} else {
-			err = s.tellParents(ctx, tx, a, m.StudentClientID)
+			err = s.tellParents(ctx, tx, a, w.StudentClientID)
 		}
 		if err != nil {
+			return err
+		}
+		if err := q.DeleteWait(ctx, homeworkdb.DeleteWaitParams{CheckID: check, StudentClientID: w.StudentClientID}); err != nil {
 			return err
 		}
 	}
@@ -174,7 +245,7 @@ func (s *Service) tellParents(ctx context.Context, tx pgx.Tx, a about, student i
 		return err
 	}
 	if !wrote {
-		return s.addAlert(ctx, q, a, student, ChannelApp, "app", AlertSkipped, "no phone holds the child's parent code")
+		return s.addAlert(ctx, q, a, student, ChannelApp, "app", AlertSkipped, "already told, or no phone holds the child's parent code")
 	}
 	return s.addAlert(ctx, q, a, student, ChannelApp, "app", AlertSent, "")
 }
@@ -184,7 +255,7 @@ func (s *Service) tellParents(ctx context.Context, tx pgx.Tx, a about, student i
 // through the parents' bot. Alerts too old are skipped, and so is one whose
 // number is no longer the student's, whose chat is no longer linked, or that
 // the attendance now belies (homework of an absent student, an absence set
-// right). A clear refusal (delivery.IsNotSent) is tried again with growing
+// right, a student who left the group). A clear refusal (delivery.IsNotSent) is tried again with growing
 // gaps until the alert is too old, and then failed. Any other error leaves
 // open whether the message went: unknown, never tried again. Stopping ctx
 // stops before the next alert, never in the middle of one. It returns how
@@ -197,7 +268,7 @@ func (s *Service) Deliver(ctx context.Context) (int, error) {
 	} else if n > 0 {
 		s.log.Warn("homework: alerts whose sending was cut off: not sent again", "alerts", n)
 	}
-	if _, err := q.ExpireAlerts(ctx, homeworkdb.ExpireAlertsParams{Error: "too late: more than a day after the check was finished or the lesson ended", Before: ts(now.Add(-AlertLife))}); err != nil {
+	if _, err := q.ExpireAlerts(ctx, homeworkdb.ExpireAlertsParams{Error: whyLate, Before: ts(now.Add(-AlertLife))}); err != nil {
 		return 0, err
 	}
 	sent := 0
@@ -223,7 +294,8 @@ func (s *Service) Deliver(ctx context.Context) (int, error) {
 func (s *Service) deliverNext(ctx context.Context, q *homeworkdb.Queries, now time.Time) (sent, more bool, err error) {
 	dbctx, cancel := context.WithTimeout(ctx, sendFor)
 	defer cancel()
-	a, err := q.ClaimAlert(dbctx, homeworkdb.ClaimAlertParams{Lease: ts(now.Add(leaseFor)), Now: ts(now), MaxStudents: people.ParentPhoneMax})
+	a, err := q.ClaimAlert(dbctx, homeworkdb.ClaimAlertParams{Lease: ts(now.Add(leaseFor)), Now: ts(now), MaxStudents: people.ParentPhoneMax,
+		Quiet: ts(now.Add(-AbsenceAfter)), Today: date(s.today())})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, false, nil
 	}
@@ -234,6 +306,8 @@ func (s *Service) deliverNext(ctx context.Context, q *homeworkdb.Queries, now ti
 	switch {
 	case !a.Still:
 		err = errGone
+	case !a.InGroup:
+		err = errLeft
 	case a.Kind == KindHomework && a.Attendance == StateAbsent:
 		err = errAbsent
 	case a.Kind == KindAbsence && a.Attendance != StateAbsent:
@@ -252,7 +326,7 @@ func (s *Service) deliverNext(ctx context.Context, q *homeworkdb.Queries, now ti
 	end := func(status string) error {
 		return q.AlertEnded(rctx, homeworkdb.AlertEndedParams{ID: a.ID, Status: status, Error: why})
 	}
-	if errors.Is(err, errGone) || errors.Is(err, errAbsent) || errors.Is(err, errThere) {
+	if errors.Is(err, errGone) || errors.Is(err, errLeft) || errors.Is(err, errAbsent) || errors.Is(err, errThere) {
 		return false, true, end(AlertSkipped)
 	}
 	s.log.Warn("homework: an alert wasn't sent", "alert", a.ID, "channel", a.Channel, "try", a.Tries, "err", err)
@@ -273,6 +347,7 @@ func (s *Service) deliverNext(ctx context.Context, q *homeworkdb.Queries, now ti
 // student who turned out absent; an absence that was corrected.
 var (
 	errGone   = errors.New("the number is no longer the student's parent's, or the chat is no longer linked")
+	errLeft   = errors.New("the student is no longer in the group")
 	errAbsent = errors.New(whyAbsent)
 	errThere  = errors.New("the attendance no longer says absent")
 )
@@ -281,7 +356,11 @@ var (
 // surely wasn't sent. retryIn says when to try again then (0: the usual
 // wait, negative: never).
 func (s *Service) send(ctx context.Context, a homeworkdb.ClaimAlertRow) (time.Duration, error) {
-	l := Lesson{Group: a.GroupName, Subject: satresults.GroupSubject(a.GroupName, a.Discipline), Day: a.Day.Time}
+	subject, err := s.subject(ctx, homeworkdb.New(s.pool), a.GroupID, a.GroupName)
+	if err != nil {
+		return 0, delivery.NotSent(fmt.Errorf("the group's subject: %w", err)) // nothing sent yet: tried again
+	}
+	l := Lesson{Group: a.GroupName, Subject: subject, Day: a.Day.Time}
 	switch a.Channel {
 	case ChannelSMS:
 		via, ok := s.sms[a.Kind]
@@ -328,8 +407,10 @@ func clip(s string, n int) string {
 }
 
 // Loop plans the day's checks (and closes old ones) every two minutes and,
-// every every, tells the absences of the lessons over, sends the alerts due
-// and tells the admins of failures, until ctx ends; an alert being sent then is finished first, so wait for Loop to return before the pool closes.
+// every every, tells the absences of the lessons over and the homework that
+// waited for the attendance, sends the alerts due and tells the admins of
+// failures, until ctx ends; an alert being sent then is finished first, so
+// wait for Loop to return before the pool closes.
 func (s *Service) Loop(ctx context.Context, every time.Duration) {
 	var planned time.Time
 	for {
@@ -343,6 +424,9 @@ func (s *Service) Loop(ctx context.Context, every time.Duration) {
 			s.log.Error("homework: the absences", "err", err)
 		} else if n > 0 {
 			s.log.Info("homework: absences told", "students", n)
+		}
+		if err := s.Waiting(ctx); err != nil && ctx.Err() == nil {
+			s.log.Error("homework: the alerts that waited for the attendance", "err", err)
 		}
 		if n, err := s.Deliver(ctx); err != nil && ctx.Err() == nil {
 			s.log.Error("homework: send the alerts", "err", err)

@@ -42,6 +42,12 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/me/homework-checks", h.require(h.mine))
 }
 
+// RegisterParent adds the parents' route: require gives a live parent
+// session's child (internal/parents).
+func (h *Handler) RegisterParent(mux *http.ServeMux, require func(func(w http.ResponseWriter, r *http.Request, child int32)) http.HandlerFunc) {
+	mux.HandleFunc("GET /v1/parent/homework-checks", require(h.parent))
+}
+
 // RegisterAdmin adds the panel's routes, behind the support right.
 func (h *Handler) RegisterAdmin(mux *http.ServeMux, support func(http.HandlerFunc) http.HandlerFunc) {
 	mux.HandleFunc("GET /v1/admin/support/teachers/{id}/attached", support(h.adminAttached))
@@ -238,6 +244,15 @@ func (h *Handler) mine(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	httpx.WriteJSON(w, r, http.StatusOK, map[string]any{"marks": out})
+}
+
+func (h *Handler) parent(w http.ResponseWriter, r *http.Request, child int32) {
+	out, err := h.svc.ParentChecks(r.Context(), child)
+	if err != nil {
+		h.fail(w, r, "a child's checks", err)
+		return
+	}
+	httpx.WriteJSON(w, r, http.StatusOK, map[string]any{"checks": out})
 }
 
 // The admin panel ---------------------------------------------------------------------

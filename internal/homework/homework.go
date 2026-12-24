@@ -50,8 +50,13 @@ const (
 	// or its lesson ended (an absence), isn't sent any more.
 	AlertLife = 24 * time.Hour
 	// AbsenceAfter: parents are told of an absence this long after the
-	// later of the lesson's end and the moment its attendance was finished.
+	// latest of the lesson's end, the moment its attendance was finished and
+	// the last change of any of its marks.
 	AbsenceAfter = 10 * time.Minute
+	// AttendanceNever: homework not done of a student the attendance says
+	// nothing of is told this long after the lesson's end, when the
+	// attendance still isn't finished.
+	AttendanceNever = 30 * time.Minute
 	// ReportEvery: the admins' chat is told of alerts that failed at most
 	// this often.
 	ReportEvery = time.Hour

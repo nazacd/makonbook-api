@@ -13,6 +13,12 @@ type AbsenceChannel struct {
 	OnSince pgtype.Timestamptz
 }
 
+type AbsenceHeld struct {
+	SessionID pgtype.UUID
+	MarksAt   pgtype.Timestamptz
+	Why       string
+}
+
 type AbsenceLesson struct {
 	SessionID pgtype.UUID
 	ToldAt    pgtype.Timestamptz
@@ -899,6 +905,11 @@ type HomeworkMark struct {
 	MarkedBy        int32
 	MarkedAt        pgtype.Timestamptz
 	Seq             int64
+}
+
+type HomeworkWait struct {
+	CheckID         pgtype.UUID
+	StudentClientID int32
 }
 
 type LessonDay struct {

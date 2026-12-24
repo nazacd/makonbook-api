@@ -236,8 +236,14 @@ func TestAttendanceFlow(t *testing.T) {
 	// Scans: on time, repeated, from a phone that already checked someone in.
 	e.clock = at("13:55")
 	w := Window(e.clock)
+	if session["parents_to_tell"] != 0.0 { // nobody there yet: finished now, it would tell nobody
+		t.Errorf("parents to tell with nobody there = %v", session["parents_to_tell"])
+	}
 	if status, body := e.scan(s1, session, w, "phone-1"); status != 200 || body["state"] != "present" || body["already"] != false {
 		t.Errorf("scan: %d %v", status, body)
+	}
+	if _, body := e.do("GET", "/v1/attendance/sessions/"+session["id"].(string), teacher, nil); body["parents_to_tell"] != 3.0 {
+		t.Errorf("parents to tell with one there = %v", body["parents_to_tell"])
 	}
 	if status, body := e.scan(s1, session, w, "phone-1"); status != 200 || body["already"] != true {
 		t.Errorf("rescan: %d %v", status, body)
@@ -305,6 +311,9 @@ func TestAttendanceFlow(t *testing.T) {
 	if got := states(done); got[1] != "present" || got[2] != "late" || got[4] != "present" || got[5] != "absent" {
 		t.Errorf("final marks = %v", got)
 	}
+	if done["parents_to_tell"] != 1.0 {
+		t.Errorf("parents to tell of a finished one = %v", done["parents_to_tell"])
+	}
 	counts := done["counts"].(map[string]any)
 	if counts["present"] != 2.0 || counts["late"] != 1.0 || counts["absent"] != 1.0 || counts["pending"] != 0.0 {
 		t.Errorf("counts = %v", counts)
@@ -333,6 +342,22 @@ func TestAttendanceFlow(t *testing.T) {
 	}
 	if students != 2 || teachers != 3 || system != 1 {
 		t.Errorf("audit: %d by students, %d by teachers, %d by system", students, teachers, system)
+	}
+}
+
+// When a finished attendance looks not taken (spec 43.4).
+func TestDoubt(t *testing.T) {
+	for _, c := range []struct {
+		there, absent int
+		byItself      bool
+		want          string
+	}{
+		{0, 3, false, doubtNobody}, {0, 3, true, doubtNobody}, {1, 2, true, doubtMost}, {1, 2, false, ""},
+		{1, 1, true, ""}, {2, 1, true, ""}, {3, 0, true, ""}, {0, 0, true, ""},
+	} {
+		if got := Doubt(c.there, c.absent, c.byItself); got != c.want {
+			t.Errorf("%+v: %q", c, got)
+		}
 	}
 }
 

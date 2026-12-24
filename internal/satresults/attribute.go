@@ -78,14 +78,12 @@ func disciplineSubject(d string) Subject {
 	return ""
 }
 
-// GroupSubject is a group's subject for whoever has no more than the group:
-// what its name says, else its discipline (often wrong, see above); "" when
-// neither says one, or one says both.
-func GroupSubject(name, discipline string) Subject {
-	if n := strings.ToUpper(name); reMath.MatchString(n) || reEnglish.MatchString(n) {
-		return nameSubject(name)
-	}
-	return nameSubject(discipline)
+// GroupSubject is the subject a group's name says; said is false when the
+// name speaks of neither. Never HolliHop's discipline (often wrong, see
+// above): this one is told to parents. "" with said: the name says both.
+func GroupSubject(name string) (subject Subject, said bool) {
+	n := strings.ToUpper(name)
+	return nameSubject(name), reMath.MatchString(n) || reEnglish.MatchString(n)
 }
 
 // Groups is HolliHop's groups, and each teacher's usual subject learned from

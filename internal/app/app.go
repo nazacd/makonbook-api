@@ -269,6 +269,9 @@ func Handler(d Deps) http.Handler {
 	}
 	homeworkHandler := homework.NewHandler(homeworkSvc, authHandler.Require, supportSvc.IsSupportTeacher)
 	homeworkHandler.Register(mux)
+	homeworkHandler.RegisterParent(mux, func(next func(http.ResponseWriter, *http.Request, int32)) http.HandlerFunc {
+		return parentsHandler.Require(func(w http.ResponseWriter, r *http.Request, s parents.Session) { next(w, r, s.Student) })
+	})
 	homeworkHandler.RegisterAdmin(mux, adminHandler.Need(admin.RightSupport))
 	seen.RegisterAdmin(mux, adminHandler.Need(admin.RightActivity))
 	// Teachers' SAT results (spec 37): the certificates the results bot

@@ -33,8 +33,10 @@ JOIN teachers t ON t.id = s.teacher_id
 WHERE s.id = @id;
 
 -- name: SessionMarks :many
-SELECT m.student_client_id, m.state, m.source, m.scanned_at, st.first_name, st.last_name
+SELECT m.student_client_id, m.state, m.source, m.scanned_at, st.first_name, st.last_name,
+       still_in_group(m.student_client_id, s.group_id, s.date, @today::date)::bool AS in_group
 FROM attendance_marks m
+JOIN attendance_sessions s ON s.id = m.session_id
 JOIN students st ON st.client_id = m.student_client_id
 WHERE m.session_id = @session_id
 ORDER BY st.last_name, st.first_name, m.student_client_id;

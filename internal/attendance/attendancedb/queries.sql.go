@@ -787,12 +787,19 @@ func (q *Queries) SessionHistory(ctx context.Context, sessionID pgtype.UUID) ([]
 }
 
 const sessionMarks = `-- name: SessionMarks :many
-SELECT m.student_client_id, m.state, m.source, m.scanned_at, st.first_name, st.last_name
+SELECT m.student_client_id, m.state, m.source, m.scanned_at, st.first_name, st.last_name,
+       still_in_group(m.student_client_id, s.group_id, s.date, $1::date)::bool AS in_group
 FROM attendance_marks m
+JOIN attendance_sessions s ON s.id = m.session_id
 JOIN students st ON st.client_id = m.student_client_id
-WHERE m.session_id = $1
+WHERE m.session_id = $2
 ORDER BY st.last_name, st.first_name, m.student_client_id
 `
+
+type SessionMarksParams struct {
+	Today     pgtype.Date
+	SessionID pgtype.UUID
+}
 
 type SessionMarksRow struct {
 	StudentClientID int32
@@ -801,10 +808,11 @@ type SessionMarksRow struct {
 	ScannedAt       pgtype.Timestamptz
 	FirstName       string
 	LastName        string
+	InGroup         bool
 }
 
-func (q *Queries) SessionMarks(ctx context.Context, sessionID pgtype.UUID) ([]SessionMarksRow, error) {
-	rows, err := q.db.Query(ctx, sessionMarks, sessionID)
+func (q *Queries) SessionMarks(ctx context.Context, arg SessionMarksParams) ([]SessionMarksRow, error) {
+	rows, err := q.db.Query(ctx, sessionMarks, arg.Today, arg.SessionID)
 	if err != nil {
 		return nil, err
 	}
@@ -819,6 +827,7 @@ func (q *Queries) SessionMarks(ctx context.Context, sessionID pgtype.UUID) ([]Se
 			&i.ScannedAt,
 			&i.FirstName,
 			&i.LastName,
+			&i.InGroup,
 		); err != nil {
 			return nil, err
 		}

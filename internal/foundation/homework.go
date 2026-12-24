@@ -830,6 +830,8 @@ type CheckLesson struct {
 	ID     string `json:"id"`
 	Number int    `json:"number"`
 	Title  string `json:"title"`
+	// Taught is the lesson day the group was (last) taught it.
+	Taught time.Time `json:"-"`
 }
 
 // StudentHomework is a student's app homework of one lesson a check covers.
@@ -961,7 +963,7 @@ func (s *Service) GroupHomework(ctx context.Context, groupID int32, from *time.T
 	out := &CheckHomework{Course: lc.id, Lessons: []CheckLesson{}, Students: map[int32][]StudentHomework{}}
 	for _, id := range lessons {
 		l, _, _ := lc.lesson(id)
-		out.Lessons = append(out.Lessons, CheckLesson{ID: id, Number: l.Number, Title: l.Title})
+		out.Lessons = append(out.Lessons, CheckLesson{ID: id, Number: l.Number, Title: l.Title, Taught: taught[id]})
 	}
 	if len(lessons) == 0 || len(students) == 0 {
 		return out, nil

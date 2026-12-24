@@ -200,7 +200,11 @@ export function SupportCheckPage() {
         <div className="panel">
           <h2>{t('Parents told')}</h2>
           {c.alerts.length === 0 ? (
-            <Empty>{t('Everyone did their homework: nobody was told.')}</Empty>
+            <Empty>
+              {c.cards.some((s) => s.mark?.done === false)
+                ? t('Nobody was told yet: the alerts wait for the lesson’s attendance.')
+                : t('Everyone did their homework: nobody was told.')}
+            </Empty>
           ) : (
             <div className="toolbar" style={{ gap: 14 }}>
               {c.alerts.map((a) => (

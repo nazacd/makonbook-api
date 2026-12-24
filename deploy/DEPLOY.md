@@ -1097,7 +1097,7 @@ one alert to the Telegram chat with the networks they came from. If that alert
 comes, look at `docker compose logs api | grep parent/login`. A code can't be
 changed yet; ask for that if a code leaks.
 
-## Homework checks and parent alerts (migrations 00085 to 00090; spec 43)
+## Homework checks and parent alerts (migrations 00085 to 00091; spec 43)
 
 **What it does.** The admin panel (Support → a support teacher → *Teachers
 they serve*) attaches teachers to a support teacher. On each lesson day of
@@ -1107,8 +1107,11 @@ from the lesson's start and finishes it; the parents of the students marked
 not done are told by **SMS** (PlayMobile), by the **parents' Telegram bot**
 and in the **app**. After **every** lesson with attendance taken, in any group, the
 parents of the students absent are told the same ways, 10 minutes after the
-lesson's end or after its attendance was finished, whichever is later (never more
-than 24 hours after the lesson's end). The panel shows the day's checks, the alerts' log and the
+latest of the lesson's end, its attendance being finished and the last change of its
+marks (never more than 24 hours after the lesson's end). Nobody is told when the
+attendance doesn't look taken: nobody present, or closed by itself with more than half
+absent; the alerts' log says so. Homework is told once the attendance says the
+student is there, or 30 minutes after the lesson's end without one. The panel shows the day's checks, the alerts' log and the
 clashes (Support → Homework checks, Parent alerts, Clashes). Parents'
 numbers come from HolliHop's contact persons with the sync; students without
 one are listed in HolliHop → Issues.
@@ -1119,7 +1122,7 @@ one are listed in HolliHop → Issues.
    `stop_grace_period: 75s` (as in `deploy/docker-compose.yml`): a message being
    sent when the worker stops is then finished and recorded, not lost track of.
 1. `docker compose pull && docker compose run --rm api migrate up && docker
-   compose up -d` (00085 to 00090): **`up -d` only after `migrate up`
+   compose up -d` (00085 to 00091): **`up -d` only after `migrate up`
    succeeded** (the `&&`), because the new API and worker don't start with
    migrations missing, while the old ones keep working. Not during a sync (every
    15 minutes; the nightly full one takes longer) nor a backup. Each migration
@@ -1127,8 +1130,26 @@ one are listed in HolliHop → Issues.
    due to lock timeout" instead of making the apps wait: nothing of that one is
    applied, those before it are (`migrate up` doesn't say so then); run the same
    command again a minute later until it succeeds. While 00086 waits, the
-   notifications' lists wait with it, at most those 5 seconds. The next sync (within 15 minutes)
+   notifications' lists wait with it, at most those 5 seconds; while 00090 waits, everything that
+   reads `enrollments` (lessons, groups, sign-in) does. The old API and worker work on beside the new
+   schema, and the old worker can send what the new API writes: a homework alert is
+   as before, one that waits for the attendance is in a table it doesn't read, and
+   absences are written by the new worker only, which starts when the old one has
+   stopped (one `worker` container: don't scale it). The next sync (within 15 minutes)
    copies the parents' numbers; the nightly full sync reads every student's.
+   Then **nginx**: `deploy/nginx-api.conf` has a new location for Mako's
+   explanation of a homework mistake (`…/mako`), which may take 58 seconds: it
+   waits 75 instead of 60. Copy that `location` block into the api.makonbook.uz
+   `listen 443` server of `/opt/sat-makon/makonbook/nginx/default.conf` (step 4:
+   write the file in place), just above its `location / {`, and reload:
+
+   ```bash
+   docker exec makonbook-nginx grep -c "homework/mistakes" /etc/nginx/conf.d/default.conf   # expect 1 or more
+   docker exec makonbook-nginx nginx -t && docker exec makonbook-nginx nginx -s reload
+   ```
+
+   Without it a slow explanation ends as "504 Gateway Time-out" in the phone app;
+   asking again shows the one he made meanwhile.
 2. The parents' bot: create a bot with @BotFather (name it for parents, for
    example "SAT MAKON Ota-onalar"), put its token in `.env` as
    `TELEGRAM_PARENTS_TOKEN=…`, and add the `parents-bot` service of
@@ -1139,7 +1160,7 @@ one are listed in HolliHop → Issues.
 3. The SMS: ask PlayMobile to approve the two texts (in
    `internal/homework/texts.go`, `HomeworkSMSUz` and `AbsenceSMSUz`), or a
    template of each with the variables `name`, `subject` ("matematika", "ingliz
-   tili", or the group's name) and `date` (then `PLAYMOBILE_PARENT_TEMPLATE_ID=`
+   tili", or the group's name when neither it nor the course the group follows says one) and `date` (then `PLAYMOBILE_PARENT_TEMPLATE_ID=`
    and `PLAYMOBILE_ABSENCE_TEMPLATE_ID=` their ids). Until then leave `PARENT_SMS=off`: alerts go by the bot and the app
    only. Then `PARENT_SMS=on` (and `PARENT_SMS_LANG=uz`, `ru` or `both`) and
    `docker compose up -d`. It uses the same `SMS_PROVIDER=playmobile` account
@@ -1155,6 +1176,20 @@ one are listed in HolliHop → Issues.
    say, to decide whether it should be.
 5. Attach the first support teachers' teachers in the panel. Checks appear for
    lessons from then on (the worker plans the day's every two minutes).
+
+**Roll back.** The worker before these migrations stops at an absence alert (it
+looks for its homework check), and sends nothing more. So undo the migrations
+**before** the image goes back, with the new image still set in `.env`:
+
+```bash
+docker compose stop worker parents-bot api
+for i in 1 2 3 4; do docker compose run --rm api migrate down; done   # 00091, 00090, 00089, 00088
+```
+
+Then set the previous `sha-…` in `.env` and `docker compose up -d`. This is for going
+back to an image with 00087; look at `migrate status` first, and run only the downs
+of the migrations the older image doesn't have. It deletes the absences' log and
+what waited (homework not told yet stays untold); homework alerts, checks and links stay.
 
 **When something is wrong.** Support → Parent alerts shows each alert's status
 and error. SMS and bot messages go from 08:00 to 22:00 (a check finished later:

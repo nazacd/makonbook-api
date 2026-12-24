@@ -161,6 +161,14 @@ func code(body map[string]any) string {
 	return c
 }
 
+// inRoom puts a schedule in a classroom.
+func inRoom(room string, items []people.ScheduleItem) []people.ScheduleItem {
+	for i := range items {
+		items[i].Classroom = room
+	}
+	return items
+}
+
 // newWorld: groups 100 (teacher 10, 14:00, students 1 and 2), 200 (teacher
 // 11, 14:10: clashes with 10), 300 (teacher 12, 16:00) and 400 (teacher 13,
 // online), every day; support teachers 20 and 21 of branch 3. Student 1's
@@ -183,7 +191,7 @@ func newWorld(t *testing.T) *world {
 	if _, err := people.Apply(ctx, tx, people.Snapshot{
 		Today: today, StudentsComplete: true, Offices: []people.Office{{ID: 3, Name: "NOVZA"}, {ID: 4, Name: "ONLINE"}},
 		Groups: []people.Group{
-			{ID: 100, Name: "Foundation Math 1", Discipline: "FOUNDATION MATH", LearningType: "GROUP", OfficeID: 3, Schedule: item(1, 14*time.Hour, 10)},
+			{ID: 100, Name: "Foundation Math 1", Discipline: "FOUNDATION MATH", LearningType: "GROUP", OfficeID: 3, Schedule: inRoom("4", item(1, 14*time.Hour, 10))},
 			{ID: 200, Name: "Pre SAT Math 2", Discipline: "PRE SAT MATH", LearningType: "GROUP", OfficeID: 3, Schedule: item(2, 14*time.Hour+10*time.Minute, 11)},
 			{ID: 300, Name: "English 3", Discipline: "PRE SAT ENG", LearningType: "GROUP", OfficeID: 3, Schedule: item(3, 16*time.Hour, 12)},
 			{ID: 400, Name: "Online 4", Discipline: "PRE SAT ENG", LearningType: "ONLINE", OfficeID: 4, Schedule: item(4, 14*time.Hour, 13)},
@@ -363,7 +371,8 @@ func TestCheckAndAlerts(t *testing.T) {
 		t.Errorf("a student of another group: %d", s)
 	}
 	w.do(put, "/v1/teacher/homework-checks/"+id+"/marks/2", support, `{"done":true}`)
-	// Finish: student 1's parents are told.
+	// Finish: student 1, at the lesson, has their parents told.
+	w.there(id)
 	s, body, raw := w.do(post, "/v1/teacher/homework-checks/"+id+"/finish", support, "")
 	if s != http.StatusOK || body["status"] != StatusFinished {
 		t.Fatalf("finish: %d %s", s, raw)
