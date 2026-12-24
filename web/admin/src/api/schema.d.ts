@@ -8027,10 +8027,794 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/me/foundation/lessons/{lessonId}/homework": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * A lesson's homework by the homework rule, with its mistakes
+         * @description Spec 43.1. The core homework is done in the app when every exercise is final, every
+         *     mistake (an exercise that ended wrong after its two tries; self-checked ones never) is
+         *     revised (its solution opened and, while Mako is there for the student, explained by him)
+         *     and three similar problems are right for each mistake. Students only; the student's own
+         *     work, whatever the lesson's lock now.
+         */
+        get: operations["myFoundationHomework"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/me/foundation/lessons/{lessonId}/homework/mistakes/{itemId}/solution": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Open a mistake's solution
+         * @description Spec 43.1. The exercise with its answer and what the student typed, and the lesson's
+         *     worked examples and "your turn" exercises of the same set (with their hints and
+         *     solutions). Opening it counts towards the mistake's revision.
+         */
+        post: operations["myFoundationMistakeSolution"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/me/foundation/lessons/{lessonId}/homework/mistakes/{itemId}/mako": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Mako goes over a mistake
+         * @description Spec 43.1, 34. One explanation of the exercise, grounded on it, its answer, what the
+         *     student typed and the lesson's worked exercises of its set. It costs one typed message of
+         *     the day's allowance; asked again, the kept explanation comes back, free. Enrolled
+         *     students only.
+         */
+        post: operations["myFoundationMistakeMako"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/me/foundation/lessons/{lessonId}/homework/mistakes/{itemId}/similar": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * The mistake's next similar problem
+         * @description Spec 43.1. The similar problem open now, else a new one: an unseen exercise of the same set
+         *     and difficulty that the course names nowhere and no extra stop of the student's groups
+         *     holds; when none is left, one the student answered wrong before (tried longest ago first);
+         *     with none of those either, no problem and the mistake is `exhausted` (it counts as done
+         *     once revised). Each is an attempt of kind `homework_similar` (place `<lesson>/<item>`, one
+         *     exercise) checked with `…/attempts/{attemptId}/items/{itemId}/check`; no XP.
+         */
+        post: operations["myFoundationMistakeSimilar"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/me/courses/{course}/lessons/{lessonId}/homework": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * A lesson's homework by the homework rule, with its mistakes
+         * @description Spec 43.1. The core homework is done in the app when every exercise is final, every
+         *     mistake (an exercise that ended wrong after its two tries; self-checked ones never) is
+         *     revised (its solution opened and, while Mako is there for the student, explained by him)
+         *     and three similar problems are right for each mistake. Students only; the student's own
+         *     work, whatever the lesson's lock now.
+         */
+        get: operations["myCourseHomework"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/me/courses/{course}/lessons/{lessonId}/homework/mistakes/{itemId}/solution": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Open a mistake's solution
+         * @description Spec 43.1. The exercise with its answer and what the student typed, and the lesson's
+         *     worked examples and "your turn" exercises of the same set (with their hints and
+         *     solutions). Opening it counts towards the mistake's revision.
+         */
+        post: operations["myCourseMistakeSolution"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/me/courses/{course}/lessons/{lessonId}/homework/mistakes/{itemId}/mako": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Mako goes over a mistake
+         * @description Spec 43.1, 34. One explanation of the exercise, grounded on it, its answer, what the
+         *     student typed and the lesson's worked exercises of its set. It costs one typed message of
+         *     the day's allowance; asked again, the kept explanation comes back, free. Enrolled
+         *     students only.
+         */
+        post: operations["myCourseMistakeMako"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/me/courses/{course}/lessons/{lessonId}/homework/mistakes/{itemId}/similar": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * The mistake's next similar problem
+         * @description Spec 43.1. The similar problem open now, else a new one: an unseen exercise of the same set
+         *     and difficulty that the course names nowhere and no extra stop of the student's groups
+         *     holds; when none is left, one the student answered wrong before (tried longest ago first);
+         *     with none of those either, no problem and the mistake is `exhausted` (it counts as done
+         *     once revised). Each is an attempt of kind `homework_similar` (place `<lesson>/<item>`, one
+         *     exercise) checked with `…/attempts/{attemptId}/items/{itemId}/check`; no XP.
+         */
+        post: operations["myCourseMistakeSimilar"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/teacher/homework-checks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * A support teacher's homework checks of a day
+         * @description Spec 43.3. The checks of the lessons of the support teacher's teachers' groups on a day
+         *     (today by default), by time: one per group and lesson day, open from 15 minutes before
+         *     the lesson until the day ends. 403 `not_support_teacher` for the other teachers.
+         */
+        get: operations["supportHomeworkChecks"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/teacher/homework-checks/{checkId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * A check with its students' cards
+         * @description Spec 43.3. Each student enrolled in the group that day: name, photo, the app's homework of
+         *     the lessons the check covers (by the homework rule; null when the group's course isn't in
+         *     the app) and the mark. `last` is the student of the last mark (what take back takes back).
+         */
+        get: operations["supportHomeworkCheck"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/teacher/homework-checks/{checkId}/marks/{clientId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Mark a student done or not done (a swipe)
+         * @description Spec 43.3. Only the check's support teacher, while it is open (from 15 minutes before the
+         *     lesson, on its day): 409 `check_not_open` before, 409 `check_closed` once finished or after
+         *     its day. Marking again replaces the mark (and makes it the last).
+         */
+        put: operations["supportHomeworkMark"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/teacher/homework-checks/{checkId}/take-back": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Take back the last mark (the return button)
+         * @description Spec 43.3. `client_id` names the last mark's student (the check's `last`), so a second tap
+         *     never takes back a second mark: 409 `mark_changed` otherwise, 409 `nothing_to_take_back`
+         *     when nothing is marked.
+         */
+        post: operations["supportHomeworkTakeBack"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/teacher/homework-checks/{checkId}/finish": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Finish a check (the parents of those not done are told)
+         * @description Spec 43.3, 43.4. Students left unmarked stay unmarked (nobody is told). For each student
+         *     marked not done: an SMS to each Uzbek parent's number (with `PARENT_SMS=on`), a message from
+         *     the parents' bot to each linked chat, and the app's notice to the phones holding the
+         *     child's code; once per check. `alerts` counts them by channel and status.
+         */
+        post: operations["supportHomeworkFinish"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/teacher/groups/{id}/homework-checks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * A group's homework checks, for its teachers
+         * @description Spec 43.3. The last 60 days, newest first, each student's mark (done or not, by whom). 403 for anyone but a teacher of the group.
+         */
+        get: operations["teacherGroupHomeworkChecks"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/me/homework-checks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The student's homework marks
+         * @description Spec 43.3. The marks of the last 60 days' finished or closed checks, newest first.
+         */
+        get: operations["myHomeworkChecks"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/support/teachers/{id}/attached": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The teachers a support teacher serves
+         * @description Spec 43.2. The support right; a support teacher of the admin's branches.
+         */
+        get: operations["adminSupportAttached"];
+        put?: never;
+        /**
+         * Attach a teacher to a support teacher
+         * @description Spec 43.2. A teacher has at most one support teacher (409 `support_attached`: detach them
+         *     there first); a support teacher serves several, but never two whose lessons start less than
+         *     15 minutes apart on the same weekday (409 `lesson_clash`, with `error.overlaps`, each
+         *     `{weekdays, a, b}` with the teacher, the group and the start). Online lessons never clash.
+         *     409 `support_not_available`: the support teacher is off or gone. A branch admin only a
+         *     teacher of their branches' groups (422 `invalid_homework_check`).
+         */
+        post: operations["adminSupportAttach"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/support/teachers/{id}/attached/{teacherId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Detach a teacher from a support teacher
+         * @description Spec 43.2. Today's checks nothing was marked in go with it.
+         */
+        delete: operations["adminSupportDetach"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/support/attach-candidates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Teachers an admin may attach to a support teacher
+         * @description Spec 43.2. Working teachers of a group of the admin's branches, by name (50 at most), with their support teacher now.
+         */
+        get: operations["adminSupportAttachCandidates"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/support/clashes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Support teachers whose teachers' lessons clash
+         * @description Spec 43.2. Found after each HolliHop sync (a schedule change); the managers are told once in
+         *     the admins' chat. Open ones first, then those resolved in the last 30 days.
+         */
+        get: operations["adminSupportClashes"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/homework/checks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * A day's homework checks of the admin's branches
+         * @description Spec 43.3. Read only (the support right); unfinished ones show as `open` (today) or `closed` (after their day).
+         */
+        get: operations["adminHomeworkChecks"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/homework/checks/{checkId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** A homework check with its cards, read only */
+        get: operations["adminHomeworkCheck"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/homework/alerts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The parent alerts' log of a day
+         * @description Spec 43.4. Every alert of the day's checks: channel, target (a number shows its last two
+         *     digits only), status (`pending`, `sent`, `failed`, `skipped`), tries and the last error.
+         */
+        get: operations["adminHomeworkAlerts"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /**
+         * @description A lesson's core homework by the homework rule (spec 43.1)
+         * @example {
+         *       "final": 6,
+         *       "total": 6,
+         *       "mistakes": 1,
+         *       "revised": 1,
+         *       "similar_done": 0,
+         *       "similar_right": {
+         *         "B1-01-0004": 2
+         *       },
+         *       "done_in_app": false,
+         *       "mako_required": true
+         *     }
+         */
+        FoundationHomeworkProgress: {
+            final: number;
+            total: number;
+            /** @description Exercises that ended wrong after their tries */
+            mistakes: number;
+            /** @description Mistakes whose solution was opened and Mako went over (or Mako isn't required) */
+            revised: number;
+            /** @description Mistakes with three similar problems right */
+            similar_done: number;
+            /** @description By mistake */
+            similar_right: {
+                [key: string]: number;
+            };
+            /** @description Every exercise final and every mistake done */
+            done_in_app: boolean;
+            /** @description Mako's explanation is part of a revision (an enrolled student, Mako set up) */
+            mako_required: boolean;
+        };
+        FoundationMistake: {
+            /** @example B1-01-0004 */
+            item: string;
+            /** @description What the student typed last */
+            parts: string[];
+            solution_opened: boolean;
+            explained: boolean;
+            revised: boolean;
+            similar_right: number;
+            /** @example 3 */
+            similar_needed: number;
+            similar_tried: number;
+            /** @description No similar problem was left: done once revised */
+            exhausted: boolean;
+            done: boolean;
+            /**
+             * Format: uuid
+             * @description The similar problem open now
+             */
+            attempt_id: string | null;
+        };
+        FoundationHomework: {
+            course: string;
+            lesson: string;
+            version: number;
+            progress: components["schemas"]["FoundationHomeworkProgress"];
+            mistakes: components["schemas"]["FoundationMistake"][];
+            /** @description The mistakes' exercises */
+            items: {
+                [key: string]: components["schemas"]["FoundationItem"];
+            };
+            sets: {
+                [key: string]: unknown;
+            };
+            figures: {
+                [key: string]: string;
+            };
+            passages: {
+                [key: string]: unknown;
+            };
+        };
+        FoundationWorked: {
+            item: components["schemas"]["FoundationItem"];
+            /** @enum {string} */
+            kind: "example" | "try";
+            hint: string | null;
+            /** @description A "your turn" exercise's solution blocks (as the reveal gives them); null for a worked example */
+            solution: unknown;
+        };
+        FoundationMistakeSolution: {
+            item: components["schemas"]["FoundationItem"];
+            parts: string[];
+            worked: components["schemas"]["FoundationWorked"][];
+            sets: {
+                [key: string]: unknown;
+            };
+            figures: {
+                [key: string]: string;
+            };
+            passages: {
+                [key: string]: unknown;
+            };
+            mistake: components["schemas"]["FoundationMistake"];
+        };
+        FoundationExplained: {
+            /** @description Mako's words, maths in LaTeX delimiters */
+            explanation: string;
+            /** @description The kept conversation (GET /v1/me/tutor/threads/{id}) */
+            thread_id: string;
+            mistake: components["schemas"]["FoundationMistake"];
+        };
+        FoundationSimilarProblem: {
+            /** @description The similar problem (kind homework_similar, one exercise); null when the mistake is exhausted */
+            attempt: components["schemas"]["FoundationAttempt"] | null;
+            mistake: components["schemas"]["FoundationMistake"];
+        };
+        HomeworkPerson: {
+            id: number;
+            /** @example Gulnora Example */
+            name: string;
+        };
+        HomeworkGroup: {
+            id: number;
+            name: string;
+            office: string;
+        };
+        HomeworkCheckSummary: {
+            /** Format: uuid */
+            id: string;
+            group: components["schemas"]["HomeworkGroup"];
+            /** Format: date */
+            day: string;
+            /** Format: date-time */
+            starts_at: string;
+            /** Format: date-time */
+            ends_at: string;
+            /**
+             * Format: date-time
+             * @description 15 minutes before the lesson
+             */
+            opens_at: string;
+            /**
+             * @description closed: left unfinished after its day (nobody told)
+             * @enum {string}
+             */
+            status: "open" | "finished" | "closed";
+            /**
+             * Format: date-time
+             * @description The group's previous finished check's start: the homework given since then; null for the first
+             */
+            covers_from: string | null;
+            /** Format: date-time */
+            finished_at: string | null;
+            students: number;
+            marked: number;
+            not_done: number;
+            can_mark_now: boolean;
+            support_teacher?: components["schemas"]["HomeworkPerson"];
+        };
+        HomeworkCheckDay: {
+            /** Format: date */
+            day: string;
+            checks: components["schemas"]["HomeworkCheckSummary"][];
+        };
+        HomeworkMark: {
+            done: boolean;
+            by: components["schemas"]["HomeworkPerson"];
+            /** Format: date-time */
+            marked_at: string;
+        };
+        HomeworkCheckLesson: {
+            id: string;
+            number: number;
+            title: string;
+        };
+        HomeworkAppState: {
+            lessons: {
+                lesson: components["schemas"]["HomeworkCheckLesson"];
+                /** @description Taught outside the app (nothing owed) */
+                taught_outside: boolean;
+                homework: components["schemas"]["FoundationHomeworkProgress"];
+            }[];
+            /** @description Every lesson's homework done in the app (those taught outside aside); null: nothing to do in the app */
+            done_in_app: boolean | null;
+        };
+        HomeworkCard: {
+            client_id: number;
+            first_name: string;
+            last_name: string;
+            photo_url: string | null;
+            /** @description null: the group's course isn't in the app */
+            app: components["schemas"]["HomeworkAppState"] | null;
+            mark: components["schemas"]["HomeworkMark"] | null;
+        };
+        HomeworkAlertCount: {
+            /** @enum {string} */
+            channel: "sms" | "telegram" | "app" | "none";
+            /** @enum {string} */
+            status: "pending" | "sent" | "failed" | "skipped";
+            count: number;
+        };
+        HomeworkCheck: components["schemas"]["HomeworkCheckSummary"] & {
+            teachers: components["schemas"]["HomeworkPerson"][];
+            /** @example math-foundation-v2 */
+            course: string | null;
+            /** @description The lessons whose app homework it covers */
+            lessons: components["schemas"]["HomeworkCheckLesson"][];
+            cards: components["schemas"]["HomeworkCard"][];
+            /** @description The student of the last mark */
+            last: number | null;
+            alerts: components["schemas"]["HomeworkAlertCount"][];
+        };
+        HomeworkMarkResult: {
+            client_id: number;
+            mark: components["schemas"]["HomeworkMark"] | null;
+            students: number;
+            marked: number;
+            not_done: number;
+            last: number | null;
+        };
+        HomeworkGroupCheck: components["schemas"]["HomeworkCheckSummary"] & {
+            students: {
+                client_id: number;
+                first_name: string;
+                last_name: string;
+                mark: components["schemas"]["HomeworkMark"] | null;
+            }[];
+        };
+        HomeworkMyMark: {
+            /** Format: uuid */
+            check_id: string;
+            /** Format: date */
+            day: string;
+            group: components["schemas"]["HomeworkGroup"];
+            done: boolean;
+            /** @description The support teacher */
+            by: string;
+            /** Format: date-time */
+            marked_at: string;
+        };
+        HomeworkAlert: {
+            id: number;
+            /** Format: uuid */
+            check_id: string;
+            /** Format: date */
+            day: string;
+            group: components["schemas"]["HomeworkGroup"];
+            student: components["schemas"]["HomeworkPerson"];
+            /** @enum {string} */
+            channel: "sms" | "telegram" | "app" | "none";
+            /** @description A number with only its last two digits (`+998 •• ••• •• 67`), `chat`, `app`, or empty */
+            target: string;
+            /** @enum {string} */
+            status: "pending" | "sent" | "failed" | "skipped";
+            tries: number;
+            error: string;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            sent_at: string | null;
+            office_id: number;
+        };
+        SupportAttachedList: {
+            teachers: {
+                teacher: components["schemas"]["HomeworkPerson"];
+                employed: boolean;
+                attached_by: string;
+                /** Format: date-time */
+                attached_at: string;
+            }[];
+        };
+        SupportAttachCandidate: {
+            teacher: components["schemas"]["HomeworkPerson"];
+            /** @description Their support teacher now */
+            support_teacher_id: number | null;
+        };
+        SupportSlot: {
+            teacher: components["schemas"]["HomeworkPerson"];
+            group: components["schemas"]["HomeworkGroup"];
+            /** @example 14:00 */
+            starts: string;
+        };
+        SupportOverlap: {
+            /** @example Mon, Wed */
+            weekdays: string;
+            a: components["schemas"]["SupportSlot"];
+            b: components["schemas"]["SupportSlot"];
+        };
+        SupportClash: {
+            id: number;
+            support_teacher: components["schemas"]["HomeworkPerson"];
+            office: string;
+            teachers: components["schemas"]["HomeworkPerson"][];
+            overlaps: components["schemas"]["SupportOverlap"][];
+            /** Format: date-time */
+            found_at: string;
+            /**
+             * Format: date-time
+             * @description When the managers were told
+             */
+            alerted_at: string | null;
+            /** Format: date-time */
+            resolved_at: string | null;
+        };
         AdminLesson: components["schemas"]["Lesson"] & {
             /** @description Opened within 30 days and nobody has attended yet; an empty list is expected. */
             new_group: boolean;
@@ -8156,10 +8940,10 @@ export interface components {
             /** @description As typed in HolliHop */
             phone: string;
             /**
-             * @description self_account_conflict: the number is a self-registered account's, which the sync merges only with a new HolliHop student
+             * @description self_account_conflict: the number is a self-registered account's, which the sync merges only with a new HolliHop student; parent_phone_missing: HolliHop gives an active student no valid parent's mobile number (spec 12.5), so their parents get no SMS or bot message
              * @enum {string}
              */
-            kind: "phone_missing" | "phone_invalid" | "phone_duplicate" | "self_account_conflict";
+            kind: "phone_missing" | "phone_invalid" | "phone_duplicate" | "self_account_conflict" | "parent_phone_missing";
             detail: string;
             /** Format: date-time */
             since: string;
@@ -10111,10 +10895,10 @@ export interface components {
             }[];
         };
         /**
-         * @description A practice: a lesson's, a unit's checkpoint, a month test, an extra stop's (`stop_review` and `stop_fresh` at one's own pace, `stop_level_check` a test)
+         * @description A practice: a lesson's, a unit's checkpoint, a month test, an extra stop's (`stop_review` and `stop_fresh` at one's own pace, `stop_level_check` a test), a homework mistake's similar problem (`homework_similar`, started by `…/homework/mistakes/{itemId}/similar` only, never by `POST …/attempts`)
          * @enum {string}
          */
-        FoundationKind: "warm_up" | "classwork" | "homework_core" | "homework_extra" | "level_check" | "extra_practice" | "checkpoint" | "month_test" | "stop_review" | "stop_fresh" | "stop_level_check";
+        FoundationKind: "warm_up" | "classwork" | "homework_core" | "homework_extra" | "level_check" | "extra_practice" | "checkpoint" | "month_test" | "stop_review" | "stop_fresh" | "stop_level_check" | "homework_similar";
         FoundationParts: {
             /**
              * @description One string per answer part
@@ -10286,6 +11070,7 @@ export interface components {
          *     (`best` ≥ the pass mark) and every core homework exercise is final.
          */
         FoundationLessonProgress: {
+            homework: components["schemas"]["FoundationHomeworkProgress"];
             level_check: components["schemas"]["FoundationLevelCheckProgress"];
             homework_core: {
                 final: number;
@@ -10794,6 +11579,7 @@ export interface components {
                 done_lessons: number;
                 /** @description In the order of `lessons` */
                 lessons: {
+                    homework: components["schemas"]["FoundationHomeworkProgress"];
                     /** @enum {string} */
                     state: "open" | "locked" | "done";
                     lock: components["schemas"]["FoundationLock"];
@@ -12285,7 +13071,8 @@ export interface components {
         Notification: {
             id: number;
             /**
-             * @description assignment: work from a teacher, or its deadline (spec 23); rating:
+             * @description homework (a parent's): the support teacher marked the child's homework not done (spec 43.4);
+             *     assignment: work from a teacher, or its deadline (spec 23); rating:
              *     a teacher rated a lesson (spec 29); exam: a mid-term or final exam,
              *     its time, results or a re-check (spec 35); support: a support
              *     lesson or request (spec 36); arena: a friend request or a cup
@@ -12295,7 +13082,7 @@ export interface components {
              *     plain icon: more may come.
              * @enum {string}
              */
-            kind: "assignment" | "rating" | "exam" | "support" | "arena" | "practice" | "competition" | "reminder" | "attendance" | "office";
+            kind: "assignment" | "rating" | "exam" | "support" | "arena" | "practice" | "competition" | "reminder" | "attendance" | "office" | "homework";
             title: string;
             body: string;
             /** @description A path in the web app, e.g. /homework */
@@ -12309,10 +13096,10 @@ export interface components {
         ParentNotification: {
             id: number;
             /**
-             * @description attendance: the child was absent or late; rating: a teacher rated a lesson; exam: a term exam's results; office: the office answered this phone's report. More may come.
+             * @description attendance: the child was absent or late; homework: the support teacher marked the child's homework not done (link /parent/homework); rating: a teacher rated a lesson; exam: a term exam's results; office: the office answered this phone's report. More may come.
              * @enum {string}
              */
-            kind: "attendance" | "rating" | "exam" | "office";
+            kind: "attendance" | "homework" | "rating" | "exam" | "office";
             title: string;
             body: string;
             /** @description Where the phone app opens it: /parent/attendance/{groupId}, /parent/rating, /parent/report */
@@ -12353,7 +13140,7 @@ export interface components {
              * @description The person's categories, in the order to list them. A student's:
              *     homework, exams, support, rating, classes, reminders, news, arena,
              *     arena_chat; a teacher's: teaching, arena, arena_chat; a parent's:
-             *     attendance, rating, exams, office.
+             *     attendance, homework, rating, exams, office.
              */
             categories: {
                 id: string;
@@ -24355,7 +25142,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description The parent's categories (attendance, rating, exams, office) */
+            /** @description The parent's categories (attendance, homework, rating, exams, office) */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -30094,6 +30881,793 @@ export interface operations {
             401: components["responses"]["Error"];
             403: components["responses"]["Error"];
             404: components["responses"]["Error"];
+            422: components["responses"]["Error"];
+        };
+    };
+    myFoundationHomework: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                lessonId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The homework and its mistakes, with their exercises and answers */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FoundationHomework"];
+                };
+            };
+            401: components["responses"]["Error"];
+            /** @description `students_only`; `phone_required` */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description No such lesson; `no_course` */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    myFoundationMistakeSolution: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                lessonId: string;
+                itemId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The solution */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FoundationMistakeSolution"];
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            /** @description Not one of the lesson's mistakes */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    myFoundationMistakeMako: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                lessonId: string;
+                itemId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The explanation */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FoundationExplained"];
+                };
+            };
+            401: components["responses"]["Error"];
+            /** @description `enrolled_only`: a free account (Mako isn't needed then); `students_only` */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not one of the lesson's mistakes */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description `tutor_limit`: the student's typed messages are used up today; `tutor_busy`: the school's */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description `tutor_unavailable`: Mako isn't set up or can't be reached (then he isn't required: `mako_required` false) */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    myFoundationMistakeSimilar: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                lessonId: string;
+                itemId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The similar problem (or none) and the mistake */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FoundationSimilarProblem"];
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            /** @description Not one of the lesson's mistakes */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description `similar_done`: three similar problems are right already */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    myCourseHomework: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description A course's id: `<subject>-<level>-v2` (`math-foundation-v2`, `english-pre-sat-v2`). 404 `not_found` for any other; `no_course` before its import. */
+                course: components["parameters"]["CourseID"];
+                lessonId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The homework and its mistakes, with their exercises and answers */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FoundationHomework"];
+                };
+            };
+            401: components["responses"]["Error"];
+            /** @description `students_only`; `phone_required` */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description No such lesson; `no_course` */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    myCourseMistakeSolution: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description A course's id: `<subject>-<level>-v2` (`math-foundation-v2`, `english-pre-sat-v2`). 404 `not_found` for any other; `no_course` before its import. */
+                course: components["parameters"]["CourseID"];
+                lessonId: string;
+                itemId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The solution */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FoundationMistakeSolution"];
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            /** @description Not one of the lesson's mistakes */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    myCourseMistakeMako: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description A course's id: `<subject>-<level>-v2` (`math-foundation-v2`, `english-pre-sat-v2`). 404 `not_found` for any other; `no_course` before its import. */
+                course: components["parameters"]["CourseID"];
+                lessonId: string;
+                itemId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The explanation */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FoundationExplained"];
+                };
+            };
+            401: components["responses"]["Error"];
+            /** @description `enrolled_only`: a free account (Mako isn't needed then); `students_only` */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not one of the lesson's mistakes */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description `tutor_limit`: the student's typed messages are used up today; `tutor_busy`: the school's */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description `tutor_unavailable`: Mako isn't set up or can't be reached (then he isn't required: `mako_required` false) */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    myCourseMistakeSimilar: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description A course's id: `<subject>-<level>-v2` (`math-foundation-v2`, `english-pre-sat-v2`). 404 `not_found` for any other; `no_course` before its import. */
+                course: components["parameters"]["CourseID"];
+                lessonId: string;
+                itemId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The similar problem (or none) and the mistake */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FoundationSimilarProblem"];
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            /** @description Not one of the lesson's mistakes */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description `similar_done`: three similar problems are right already */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    supportHomeworkChecks: {
+        parameters: {
+            query?: {
+                /** @description YYYY-MM-DD; today by default */
+                day?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The checks */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HomeworkCheckDay"];
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            422: components["responses"]["Error"];
+        };
+    };
+    supportHomeworkCheck: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                checkId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The check */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HomeworkCheck"];
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    supportHomeworkMark: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                checkId: string;
+                clientId: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    done: boolean;
+                };
+            };
+        };
+        responses: {
+            /** @description The mark and the check's counts */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HomeworkMarkResult"];
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            /** @description Not the support teacher's check, or the student isn't in it */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            409: components["responses"]["Error"];
+            422: components["responses"]["Error"];
+        };
+    };
+    supportHomeworkTakeBack: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                checkId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    client_id: number;
+                };
+            };
+        };
+        responses: {
+            /** @description The student's mark gone, and the check's counts */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HomeworkMarkResult"];
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+            422: components["responses"]["Error"];
+        };
+    };
+    supportHomeworkFinish: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                checkId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The finished check */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HomeworkCheck"];
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+        };
+    };
+    teacherGroupHomeworkChecks: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The checks */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        checks: components["schemas"]["HomeworkGroupCheck"][];
+                    };
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+        };
+    };
+    myHomeworkChecks: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The marks */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        marks: components["schemas"]["HomeworkMyMark"][];
+                    };
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+        };
+    };
+    adminSupportAttached: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The teachers */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SupportAttachedList"];
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    adminSupportAttach: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Any value. Proves the request comes from the admin panel's own page. */
+                "X-MakonBook-Admin": components["parameters"]["AdminCSRF"];
+            };
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    teacher_id: number;
+                };
+            };
+        };
+        responses: {
+            /** @description The teachers now */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SupportAttachedList"];
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+            422: components["responses"]["Error"];
+        };
+    };
+    adminSupportDetach: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Any value. Proves the request comes from the admin panel's own page. */
+                "X-MakonBook-Admin": components["parameters"]["AdminCSRF"];
+            };
+            path: {
+                id: number;
+                teacherId: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The teachers now */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SupportAttachedList"];
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    adminSupportAttachCandidates: {
+        parameters: {
+            query?: {
+                q?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The teachers */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        teachers: components["schemas"]["SupportAttachCandidate"][];
+                    };
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+        };
+    };
+    adminSupportClashes: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The clashes */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        clashes: components["schemas"]["SupportClash"][];
+                    };
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+        };
+    };
+    adminHomeworkChecks: {
+        parameters: {
+            query?: {
+                day?: string;
+                office_id?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The checks */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        checks: components["schemas"]["HomeworkCheckSummary"][];
+                    };
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            422: components["responses"]["Error"];
+        };
+    };
+    adminHomeworkCheck: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                checkId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The check */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HomeworkCheck"];
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    adminHomeworkAlerts: {
+        parameters: {
+            query?: {
+                day?: string;
+                office_id?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The alerts */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        alerts: components["schemas"]["HomeworkAlert"][];
+                    };
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
             422: components["responses"]["Error"];
         };
     };
