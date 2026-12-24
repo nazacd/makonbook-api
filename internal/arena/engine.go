@@ -73,8 +73,9 @@ type Engine struct {
 	cupNudge chan struct{}
 	cupTold  map[string]bool // cups whose players were told it starts soon (under cupMu)
 
-	ctx  context.Context // the process's; set by Run
-	done chan struct{}
+	ctx     context.Context // the process's; set by Run
+	resumed chan struct{}   // closed once Run has taken up the matches that were playing
+	done    chan struct{}
 
 	mu      sync.Mutex
 	matches map[string]*live
@@ -94,7 +95,7 @@ func NewEngine(pool *pgxpool.Pool, bank Bank, loc *time.Location, log *slog.Logg
 	}
 	return &Engine{
 		pool: pool, bank: bank, log: log, loc: loc, now: time.Now, t: DefaultTiming, hasher: auth.NewHasher(),
-		ctx: context.Background(), done: make(chan struct{}), cupNudge: make(chan struct{}, 1),
+		ctx: context.Background(), resumed: make(chan struct{}), done: make(chan struct{}), cupNudge: make(chan struct{}, 1),
 		matches: map[string]*live{}, conns: map[int64]map[*conn]struct{}{}, watch: map[string]map[*conn]struct{}{},
 		gone: map[int64]time.Time{}, queue: map[int64]*ticket{}, inMatch: map[int64]string{}, playing: map[string]bool{},
 		rooms: map[string]*room{},
@@ -121,6 +122,7 @@ func (e *Engine) Run(ctx context.Context) {
 	if err := e.recover(ctx); err != nil && ctx.Err() == nil {
 		e.log.Error("arena: resume matches", "err", err)
 	}
+	close(e.resumed)
 	go e.cupLoop(ctx)
 	t := time.NewTicker(e.t.QueueTick)
 	defer t.Stop()

@@ -168,6 +168,13 @@ func (e *Engine) Start(ctx context.Context, spec MatchSpec) (*live, error) {
 	if err := spec.check(); err != nil {
 		return nil, err
 	}
+	// Not before the matches that were playing are taken up again: recover
+	// would take this one for one of them, delete its answers and call it off.
+	select {
+	case <-e.resumed:
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
 	l := &live{
 		e: e, subject: spec.Subject, format: spec.Format, kind: spec.Kind, questions: spec.Questions, seconds: spec.Seconds,
 		bestOf: spec.BestOf, topics: spec.Topics, public: spec.Public, createdAt: e.now(),
