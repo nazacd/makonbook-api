@@ -129,6 +129,9 @@ type LessonProgress struct {
 	// HomeworkDueAt: a teacher of the student's group set a due date for
 	// the core homework.
 	HomeworkDueAt *time.Time `json:"homework_due_at"`
+	// Homework is the core homework by the homework rule (spec 43.1):
+	// mistakes revised, three similar problems right each.
+	Homework HomeworkProgress `json:"homework"`
 }
 
 // LevelCheckProgress is how the level checks of a lesson went.
@@ -191,6 +194,14 @@ type standing struct {
 	// by id; stopProgress the student's standing in each.
 	extraStops   map[string]foundationdb.FoundationExtraStop
 	stopProgress map[string]*ExtraStopProgress
+	// The homework rule (spec 43.1): each core homework exercise's first
+	// final state, by lesson; the similar problems' attempts, by place
+	// (lesson/mistake); the revisions, by the same; whether Mako's
+	// explanation is needed.
+	coreFirst    map[string]map[string]*itemState
+	similar      map[string][]attempt
+	revisions    map[string]foundationdb.FoundationRevision
+	makoRequired bool
 }
 
 // gate is what a student's groups open: a place started by a teacher, or
@@ -313,6 +324,11 @@ func (s *Service) standing(ctx context.Context, who Who, lc *liveCourse) (*stand
 	}
 	st := computeStanding(lc, attempts, gateOf(fl), who.Registered, dues, stops)
 	st.yours, st.group = yours, group
+	revs, err := q.StudentRevisions(ctx, foundationdb.StudentRevisionsParams{StudentClientID: who.ID, Course: lc.id})
+	if err != nil {
+		return nil, err
+	}
+	st.setRevisions(revs, !who.Registered && s.makoOn())
 	return st, nil
 }
 
@@ -351,7 +367,8 @@ func computeStanding(lc *liveCourse, attempts []attempt, gt *gate, registered bo
 	st := &standing{registered: registered, gate: gt, lc: lc, attempts: attempts,
 		lessons: map[string]*LessonProgress{}, done: map[string]bool{}, checkpoints: map[string]*CheckProgress{},
 		tests: map[string]*CheckProgress{}, dues: map[string]foundationdb.FoundationDueDate{},
-		extraStops: stops, stopProgress: map[string]*ExtraStopProgress{}}
+		extraStops: stops, stopProgress: map[string]*ExtraStopProgress{},
+		coreFirst: map[string]map[string]*itemState{}, similar: map[string][]attempt{}}
 	if st.extraStops == nil {
 		st.extraStops = map[string]foundationdb.FoundationExtraStop{}
 	}
@@ -426,6 +443,9 @@ func computeStanding(lc *liveCourse, attempts []attempt, gt *gate, registered bo
 			cp = st.checkpoints[a.Place]
 		case KindMonthTest:
 			cp = st.tests[a.Place]
+		case KindHomeworkSimilar:
+			st.similar[a.Place] = append(st.similar[a.Place], a)
+			continue
 		case KindStopReview, KindStopFresh, KindStopLevelCheck:
 			sp := st.stopProgress[a.Place]
 			if sp == nil {
@@ -459,9 +479,15 @@ func computeStanding(lc *liveCourse, attempts []attempt, gt *gate, registered bo
 				if coreFinal[a.Place] == nil {
 					coreFinal[a.Place] = map[string]bool{}
 				}
+				if st.coreFirst[a.Place] == nil {
+					st.coreFirst[a.Place] = map[string]*itemState{}
+				}
 				for id, x := range a.items {
 					if x.Final {
 						coreFinal[a.Place][id] = true
+						if st.coreFirst[a.Place][id] == nil {
+							st.coreFirst[a.Place][id] = x
+						}
 					}
 				}
 			}
@@ -506,6 +532,7 @@ func computeStanding(lc *liveCourse, attempts []attempt, gt *gate, registered bo
 	for _, t := range lc.route.Tests {
 		st.tests[t.ID].Open = st.open(t.AfterLesson)
 	}
+	st.setRevisions(nil, false)
 	return st
 }
 

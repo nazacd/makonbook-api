@@ -41,6 +41,11 @@ const (
 	CodeFlowChanged      = "flow_changed"
 	CodePositionRetired  = "position_retired"
 	CodeReasonRequired   = "reason_required"
+	// The homework rule (spec 43.1).
+	CodeSimilarDone      = "similar_done"
+	CodeTutorLimit       = "tutor_limit"
+	CodeTutorBusy        = "tutor_busy"
+	CodeTutorUnavailable = "tutor_unavailable"
 )
 
 // Handler is the apps' course API (spec 41, 42).
@@ -72,6 +77,11 @@ func (h *Handler) Register(mux *http.ServeMux) {
 		mux.HandleFunc("GET "+me+"/lessons/{lesson}", h.requireContent(h.lesson))
 		mux.HandleFunc("GET "+me+"/lessons/{lesson}/items/{item}/reveal", h.requireContent(h.reveal))
 		mux.HandleFunc("GET "+me+"/extra-stops/{stop}", h.requireContent(h.extraStop))
+		// The homework rule (spec 43.1): a lesson's mistakes, revised.
+		mux.HandleFunc("GET "+me+"/lessons/{lesson}/homework", h.requireContent(h.homework))
+		mux.HandleFunc("POST "+me+"/lessons/{lesson}/homework/mistakes/{item}/solution", h.requireContent(h.solution))
+		mux.HandleFunc("POST "+me+"/lessons/{lesson}/homework/mistakes/{item}/mako", h.requireContent(h.mako))
+		mux.HandleFunc("POST "+me+"/lessons/{lesson}/homework/mistakes/{item}/similar", h.requireContent(h.similar))
 		mux.HandleFunc("GET "+teacher+"/lessons/{lesson}", h.require(h.teacherLesson))
 		// Practice and marking (spec 41.7–41.9, 42.5).
 		mux.HandleFunc("POST "+me+"/preview", h.requireContent(h.preview))
@@ -154,6 +164,44 @@ func (h *Handler) extraStop(w http.ResponseWriter, r *http.Request) {
 	x, err := h.svc.StudentStop(r.Context(), who(r), courseOf(r), r.PathValue("stop"))
 	if err != nil {
 		h.fail(w, r, "extra stop", err)
+		return
+	}
+	httpx.WriteJSON(w, r, http.StatusOK, x)
+}
+
+// The homework rule (spec 43.1) ----------------------------------------------
+
+func (h *Handler) homework(w http.ResponseWriter, r *http.Request) {
+	x, err := h.svc.Homework(r.Context(), who(r), courseOf(r), r.PathValue("lesson"))
+	if err != nil {
+		h.fail(w, r, "homework", err)
+		return
+	}
+	httpx.WriteJSON(w, r, http.StatusOK, x)
+}
+
+func (h *Handler) solution(w http.ResponseWriter, r *http.Request) {
+	x, err := h.svc.OpenSolution(r.Context(), who(r), courseOf(r), r.PathValue("lesson"), r.PathValue("item"))
+	if err != nil {
+		h.fail(w, r, "homework solution", err)
+		return
+	}
+	httpx.WriteJSON(w, r, http.StatusOK, x)
+}
+
+func (h *Handler) mako(w http.ResponseWriter, r *http.Request) {
+	x, err := h.svc.Explain(r.Context(), who(r), courseOf(r), r.PathValue("lesson"), r.PathValue("item"))
+	if err != nil {
+		h.fail(w, r, "homework mako", err)
+		return
+	}
+	httpx.WriteJSON(w, r, http.StatusOK, x)
+}
+
+func (h *Handler) similar(w http.ResponseWriter, r *http.Request) {
+	x, err := h.svc.Similar(r.Context(), who(r), courseOf(r), r.PathValue("lesson"), r.PathValue("item"))
+	if err != nil {
+		h.fail(w, r, "homework similar", err)
 		return
 	}
 	httpx.WriteJSON(w, r, http.StatusOK, x)
@@ -246,6 +294,15 @@ func (h *Handler) fail(w http.ResponseWriter, r *http.Request, what string, err 
 		conflict(CodeSelfItem)
 	case errors.Is(err, ErrNotSelfItem):
 		conflict(CodeNotSelfItem)
+	case errors.Is(err, ErrSimilarDone):
+		conflict(CodeSimilarDone)
+	case errors.Is(err, ErrTutorLimit):
+		httpx.WriteError(w, r, http.StatusTooManyRequests, CodeTutorLimit, err.Error())
+	case errors.Is(err, ErrTutorBusy):
+		httpx.WriteError(w, r, http.StatusTooManyRequests, CodeTutorBusy, err.Error())
+	case errors.Is(err, ErrTutorUnavailable):
+		slog.WarnContext(r.Context(), "foundation: "+what, "err", err)
+		httpx.WriteError(w, r, http.StatusServiceUnavailable, CodeTutorUnavailable, err.Error())
 	default:
 		slog.ErrorContext(r.Context(), "foundation: "+what, "err", err)
 		httpx.WriteError(w, r, http.StatusInternalServerError, httpx.CodeInternal, "something went wrong")

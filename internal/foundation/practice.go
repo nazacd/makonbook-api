@@ -1040,6 +1040,9 @@ func (s *Service) answerLesson(ctx context.Context, q *foundationdb.Queries, a a
 	switch {
 	case a.Kind == KindCheckpoint || a.Kind == KindMonthTest:
 		return pgtype.Text{}, nil
+	case a.Kind == KindHomeworkSimilar:
+		lesson, _, _ := strings.Cut(a.Place, "/")
+		return pgtype.Text{String: lesson, Valid: true}, nil
 	case slices.Contains(StopKinds, a.Kind):
 		id, ok := parseUUID(a.Place)
 		if !ok {

@@ -135,3 +135,20 @@ SELECT * FROM tutor_remix_seen WHERE student_client_id = @student AND remix_id =
 -- name: AnswerRemix :exec
 UPDATE tutor_remix_seen SET answer = @answer, correct = @correct
 WHERE student_client_id = @student AND remix_id = @remix_id AND answer IS NULL;
+
+-- A course's exercise (spec 43.1: a homework mistake) ---------------------------
+
+-- name: InsertCourseThread :one
+INSERT INTO tutor_threads (student_client_id, course, course_item, mode)
+VALUES (@student, @course, @course_item, 'ask')
+RETURNING *;
+
+-- The student's kept explanation of a course's exercise: its thread's last
+-- Mako message.
+-- name: CourseExplanation :one
+SELECT t.id AS thread_id, m.body
+FROM tutor_threads t
+JOIN tutor_messages m ON m.thread_id = t.id AND m.role = 'mako'
+WHERE t.student_client_id = @student AND t.course = @course AND t.course_item = @course_item
+ORDER BY m.id DESC
+LIMIT 1;

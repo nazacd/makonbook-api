@@ -718,6 +718,17 @@ type FoundationPassage struct {
 	Data      []byte
 }
 
+type FoundationRevision struct {
+	StudentClientID  int32
+	Course           string
+	LessonID         string
+	ItemID           string
+	SolutionOpenedAt pgtype.Timestamptz
+	ExplainedAt      pgtype.Timestamptz
+	ThreadID         pgtype.UUID
+	ExhaustedAt      pgtype.Timestamptz
+}
+
 type FoundationSet struct {
 	Version int32
 	SetID   string
@@ -831,6 +842,43 @@ type HollihopOutbox struct {
 	LastError       pgtype.Text
 	CreatedAt       pgtype.Timestamptz
 	DoneAt          pgtype.Timestamptz
+}
+
+type HomeworkAlert struct {
+	ID              int64
+	CheckID         pgtype.UUID
+	StudentClientID int32
+	Channel         string
+	Target          string
+	Status          string
+	Tries           int16
+	Error           string
+	NextAt          pgtype.Timestamptz
+	CreatedAt       pgtype.Timestamptz
+	SentAt          pgtype.Timestamptz
+}
+
+type HomeworkCheck struct {
+	ID               pgtype.UUID
+	GroupID          int32
+	Day              pgtype.Date
+	SupportTeacherID int32
+	TeacherIds       []int32
+	StartsAt         pgtype.Timestamptz
+	EndsAt           pgtype.Timestamptz
+	CoversFrom       pgtype.Timestamptz
+	Status           string
+	FinishedAt       pgtype.Timestamptz
+	CreatedAt        pgtype.Timestamptz
+}
+
+type HomeworkMark struct {
+	CheckID         pgtype.UUID
+	StudentClientID int32
+	Done            bool
+	MarkedBy        int32
+	MarkedAt        pgtype.Timestamptz
+	Seq             int64
 }
 
 type LessonDay struct {
@@ -956,10 +1004,39 @@ type Onboarding struct {
 	UpdatedAt       pgtype.Timestamptz
 }
 
+type ParentBotChat struct {
+	ChatID    int64
+	Phone     pgtype.Text
+	Lang      string
+	LinkedAt  pgtype.Timestamptz
+	UpdatedAt pgtype.Timestamptz
+}
+
+type ParentBotState struct {
+	ID           bool
+	UpdateOffset int64
+}
+
 type ParentCode struct {
 	StudentClientID int32
 	Code            string
 	CreatedAt       pgtype.Timestamptz
+}
+
+type ParentContact struct {
+	StudentClientID int32
+	Phone           string
+	WhoIs           string
+	Position        int16
+	UpdatedAt       pgtype.Timestamptz
+}
+
+type ParentContactsRead struct {
+	StudentClientID int32
+	Agents          int16
+	Numbers         int16
+	Valid           int16
+	ReadAt          pgtype.Timestamptz
 }
 
 type ParentInboxRead struct {
@@ -1538,6 +1615,24 @@ type StudentSavedUniversity struct {
 	SavedAt         pgtype.Timestamptz
 }
 
+type SupportAttachment struct {
+	TeacherID        int32
+	SupportTeacherID int32
+	AttachedBy       string
+	AttachedAt       pgtype.Timestamptz
+}
+
+type SupportClash struct {
+	ID               int64
+	SupportTeacherID int32
+	TeacherA         int32
+	TeacherB         int32
+	Detail           []byte
+	FoundAt          pgtype.Timestamptz
+	AlertedAt        pgtype.Timestamptz
+	ResolvedAt       pgtype.Timestamptz
+}
+
 type SupportHour struct {
 	ID        int64
 	TeacherID int32
@@ -1747,6 +1842,8 @@ type TutorThread struct {
 	Step            int16
 	CreatedAt       pgtype.Timestamptz
 	UpdatedAt       pgtype.Timestamptz
+	Course          pgtype.Text
+	CourseItem      pgtype.Text
 }
 
 type University struct {

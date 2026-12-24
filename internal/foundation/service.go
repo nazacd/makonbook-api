@@ -44,6 +44,8 @@ type Service struct {
 	now      func() time.Time
 	notifier alert.Notifier // the admins' chat: large jumps (WithNotifier); nil: nobody
 	adminURL string
+	// explainer is Mako on homework mistakes (WithExplainer); nil: off.
+	explainer Explainer
 	// limiter counts each person's checks that reach the marker
 	// (MarkerCallsPerMinute), previews their previews (PreviewsPerMinute).
 	limiter, previews *ratelimit.Limiter
