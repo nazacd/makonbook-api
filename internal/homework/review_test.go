@@ -41,14 +41,27 @@ func (w *world) mark(support int32, id string, student int32, done bool) {
 	}
 }
 
-// finished: student 1 not done, student 2 done, finished at now.
+// finished: student 1 not done, student 2 done, both at the lesson, finished
+// at now.
 func (w *world) finished(id string) {
 	w.t.Helper()
+	w.there(id)
 	w.mark(20, id, 1, false)
 	w.mark(20, id, 2, true)
 	if _, err := w.svc.Finish(w.t.Context(), 20, id, false); err != nil {
 		w.t.Fatal(err)
 	}
+}
+
+// there has the attendance of a check's lesson, unless it is written, say that
+// students 1 and 2 are at it.
+func (w *world) there(check string) {
+	w.t.Helper()
+	w.exec(`INSERT INTO attendance_sessions (group_id, date, teacher_id, secret, starts_at, ends_at)
+		SELECT group_id, day, 10, '\\x00', starts_at, ends_at FROM homework_checks WHERE id = '` + check + `' ON CONFLICT DO NOTHING`)
+	w.exec(`INSERT INTO attendance_marks (session_id, student_client_id, state, source)
+		SELECT s.id, n, 'present', 'scan' FROM attendance_sessions s JOIN homework_checks c ON c.group_id = s.group_id AND c.day = s.date, generate_series(1, 2) n
+		WHERE c.id = '` + check + `' ON CONFLICT DO NOTHING`)
 }
 
 // alert reads student 1's SMS to their Uzbek number.
@@ -110,7 +123,8 @@ func TestLiveAttachment(t *testing.T) {
 	}
 }
 
-// A result that isn't clear is never tried again; a refusal is (review M2).
+// A result that isn't clear is never tried again; a refusal is, with growing
+// gaps, until the alert expires (review M2, N4).
 func TestUnclearIsNotRetried(t *testing.T) {
 	ctx := t.Context()
 	for _, c := range []struct {
@@ -126,16 +140,26 @@ func TestUnclearIsNotRetried(t *testing.T) {
 		sms := &fakeSMS{err: c.err}
 		calls := 0
 		sms.hook = func() { calls++ }
-		w.svc.WithChannels(Channels{SMS: true}).WithSMS(sms, "", LangUz)
+		w.svc.WithChannels(Channels{SMS: true}).WithSMS(KindHomework, sms, "", LangUz)
 		w.finished(id)
-		for range 5 {
+		var at []time.Duration
+		began := w.now
+		for w.now.Sub(began) < 25*time.Hour {
+			n := calls
 			if _, err := w.svc.Deliver(ctx); err != nil {
 				t.Fatal(err)
 			}
-			w.now = w.now.Add(15 * time.Minute)
+			if calls > n {
+				at = append(at, w.now.Sub(began))
+			}
+			w.now = w.now.Add(time.Minute)
 		}
 		status, why := w.alert(ChannelSMS)
-		want := map[string]int{AlertUnknown: 1, AlertFailed: alertTries}[c.want]
+		// 14:05 to 21:51 the first day (1, 6, 21 and 51 minutes, then hourly), 08:00 to 14:00 the next.
+		want := map[string]int{AlertUnknown: 1, AlertFailed: 5 + 7 + 7}[c.want]
+		if c.want == AlertFailed && !slices.Equal(at[:5], []time.Duration{0, time.Minute, 6 * time.Minute, 21 * time.Minute, 51 * time.Minute}) {
+			t.Errorf("%s: tried at %v", c.name, at)
+		}
 		if status != c.want || calls != want || why == "" {
 			t.Errorf("%s: %s after %d sends (%s), want %s after %d", c.name, status, calls, why, c.want, want)
 		}
@@ -195,7 +219,7 @@ func TestShutdownWhileSending(t *testing.T) {
 	w, id := attached(t)
 	ctx, cancel := context.WithCancel(t.Context())
 	sms := &fakeSMS{hook: cancel} // the worker is stopped in the middle of the send
-	w.svc.WithChannels(Channels{SMS: true}).WithSMS(sms, "", LangUz)
+	w.svc.WithChannels(Channels{SMS: true}).WithSMS(KindHomework, sms, "", LangUz)
 	w.finished(id)
 	if n, err := w.svc.Deliver(ctx); err != nil || n != 1 || len(sms.sent) != 1 {
 		t.Fatalf("stopped mid-send: %d %v %v", n, err, sms.sent)
@@ -219,7 +243,7 @@ func TestSendingHours(t *testing.T) {
 	ctx := t.Context()
 	w, id := attached(t)
 	sms := &fakeSMS{}
-	w.svc.WithChannels(Channels{SMS: true}).WithSMS(sms, "", LangUz)
+	w.svc.WithChannels(Channels{SMS: true}).WithSMS(KindHomework, sms, "", LangUz)
 	y, m, d := w.now.Date()
 	at := func(day, h, mi int) time.Time { return time.Date(y, m, d+day, h, mi, 0, 0, w.tz) }
 	w.mark(20, id, 1, false)
@@ -239,7 +263,7 @@ func TestSendingHours(t *testing.T) {
 		t.Errorf("at 08:00: %d %v", n, err)
 	}
 	// The worker was away for a day: too late.
-	w.exec(`UPDATE homework_alerts SET status = 'pending', sent_at = NULL WHERE channel = 'sms' AND status = 'sent'`)
+	w.exec(`UPDATE homework_alerts SET status = 'pending', tries = 0, sent_at = NULL WHERE channel = 'sms' AND status = 'sent'`)
 	w.now = at(1, 22, 30).Add(-31 * time.Minute) // 21:59, in time still
 	w.exec(`UPDATE homework_checks SET finished_at = finished_at - interval '1 hour' WHERE status = 'finished'`)
 	if n, err := w.svc.Deliver(ctx); err != nil || n != 0 || len(sms.sent) != 1 {
@@ -256,7 +280,7 @@ func TestStillTheParent(t *testing.T) {
 	ctx := t.Context()
 	w, id := attached(t)
 	sms, tg := &fakeSMS{}, &fakeTelegram{sent: map[int64]string{}}
-	w.svc.WithChannels(Channels{SMS: true, Telegram: true}).WithSMS(sms, "", LangUz).WithTelegram(tg)
+	w.svc.WithChannels(Channels{SMS: true, Telegram: true}).WithSMS(KindHomework, sms, "", LangUz).WithTelegram(tg)
 	w.exec(`INSERT INTO parent_bot_chats (chat_id, phone, lang, linked_at) VALUES (701, '+998933000001', 'uz', now())`)
 	w.finished(id)
 	w.exec(`DELETE FROM parent_contacts WHERE phone = '+998933000001'`) // HolliHop's sync, between
@@ -353,7 +377,7 @@ func TestSharedNumber(t *testing.T) {
 	ctx := t.Context()
 	w, id := attached(t)
 	sms := &fakeSMS{}
-	w.svc.WithChannels(Channels{SMS: true, Telegram: true}).WithSMS(sms, "", LangUz)
+	w.svc.WithChannels(Channels{SMS: true, Telegram: true}).WithSMS(KindHomework, sms, "", LangUz)
 	w.exec(`INSERT INTO parent_bot_chats (chat_id, phone, lang, linked_at) VALUES (701, '+998933000001', 'uz', now())`)
 	w.exec(`INSERT INTO students (client_id, hh_student_id, first_name, last_name, phone_raw, office_ids) SELECT n, n, 'S', 'S', '', '{3}' FROM generate_series(50, 54) n`)
 	w.exec(`INSERT INTO parent_contacts (student_client_id, phone, position) SELECT n, '+998933000001', 1 FROM generate_series(50, 54) n`)
@@ -377,13 +401,14 @@ func TestWhatTheCheckAsks(t *testing.T) {
 	app := &recordingApp{}
 	w.svc.WithApp(app)
 	today := w.svc.today()
-	w.exec(`UPDATE enrollments SET begin_date = '` + today.AddDate(0, 0, -1).Format(time.DateOnly) + `' WHERE student_client_id = 2 AND group_id = 100`)
+	renewed := today.AddDate(0, 0, -1) // the enrollment began today, a renewal of one from yesterday on
+	w.exec(`UPDATE enrollments SET begin_date = '` + today.Format(time.DateOnly) + `', joined = '` + renewed.Format(time.DateOnly) + `' WHERE student_client_id = 2 AND group_id = 100`)
 	c, err := w.svc.Check(t.Context(), 20, id)
 	if err != nil || c.CoversFrom != nil || app.from != nil || !app.day.Equal(today) {
 		t.Fatalf("the first check: %+v %v, asked %v %v", c, err, app.from, app.day)
 	}
 	i := slices.IndexFunc(app.students, func(s foundation.CheckStudent) bool { return s.ID == 2 })
-	if len(app.students) != 2 || app.students[i].Joined == nil || !app.students[i].Joined.Equal(today.AddDate(0, 0, -1)) || app.students[1-i].Joined != nil {
+	if len(app.students) != 2 || app.students[i].Joined == nil || !app.students[i].Joined.Equal(renewed) || app.students[1-i].Joined != nil {
 		t.Errorf("the students: %+v", app.students)
 	}
 	w.finished(id)

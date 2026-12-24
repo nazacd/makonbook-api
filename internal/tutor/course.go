@@ -63,11 +63,29 @@ type explaining struct {
 // NextDay is when the day's allowance starts again.
 func (s *Service) NextDay() time.Time { return s.midnight().AddDate(0, 0, 1) }
 
+// courseLimit is a student's messages a day before an explanation is refused.
+func (s *Service) courseLimit() int { return max(s.DailyLimit, CourseDaily) }
+
+// CourseNextAt is when a student whose day's messages are used up may ask for
+// an explanation again; nil when they may now.
+func (s *Service) CourseNextAt(ctx context.Context, who Who) (*time.Time, error) {
+	if who.Unlimited {
+		return nil, nil //nolint:nilnil // no limit reached
+	}
+	n, err := tutordb.New(s.pool).CountedSince(ctx, tutordb.CountedSinceParams{Student: who.Student, Since: ts(s.midnight())})
+	if err != nil || int(n) < s.courseLimit() {
+		return nil, err
+	}
+	next := s.NextDay()
+	return &next, nil
+}
+
 // ExplainCourseItem explains a course's exercise to a student once: the kept
 // explanation when there is one (free), else a model's (one typed message).
 // Requests for the same one at the same time share one call and its result,
-// and a caller who goes away doesn't stop it. The model declining, or taking
-// longer than explainWait, is ErrUnavailable.
+// and a caller who goes away doesn't stop it. The model declining (remembered:
+// asked again, the same without a call; one typed message), or taking longer
+// than explainWait, is ErrUnavailable.
 func (s *Service) ExplainCourseItem(ctx context.Context, who Who, c CourseItem) (threadID, explanation string, err error) {
 	if !who.Enrolled {
 		return "", "", ErrNotEnrolled
@@ -109,6 +127,23 @@ func (s *Service) ExplainCourseItem(ctx context.Context, who Who, c CourseItem) 
 	}
 }
 
+// errDeclined: the model gave no explanation, now or before.
+var errDeclined = fmt.Errorf("%w: the model gave no explanation", ErrUnavailable)
+
+// keepRefusal remembers that the model declined: a thread with the student's
+// request (one typed message of the day) and no answer.
+func (s *Service) keepRefusal(ctx context.Context, who Who, c CourseItem) error {
+	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		db := tutordb.New(tx)
+		thread, err := db.InsertCourseRefusal(ctx, tutordb.InsertCourseRefusalParams{Student: who.Student, Course: text(c.Course), CourseItem: text(c.Item)})
+		if err != nil {
+			return err
+		}
+		_, err = db.InsertMessage(ctx, tutordb.InsertMessageParams{ThreadID: thread, Role: "student", Body: explainAsk, Counted: !who.Unlimited})
+		return err
+	})
+}
+
 func (s *Service) explainCourseItem(ctx context.Context, who Who, c CourseItem) (threadID, explanation string, err error) {
 	db := tutordb.New(s.pool)
 	kept, err := db.CourseExplanation(ctx, tutordb.CourseExplanationParams{Student: who.Student, Course: text(c.Course), CourseItem: text(c.Item)})
@@ -118,7 +153,13 @@ func (s *Service) explainCourseItem(ctx context.Context, who Who, c CourseItem) 
 	if !errors.Is(err, pgx.ErrNoRows) {
 		return "", "", err
 	}
-	if err := s.spendUpTo(ctx, who, 1, max(s.DailyLimit, CourseDaily)); err != nil {
+	// He declined before: the same answer, and no call for it.
+	if refused, err := db.CourseRefused(ctx, tutordb.CourseRefusedParams{Student: who.Student, Course: text(c.Course), CourseItem: text(c.Item)}); err != nil {
+		return "", "", err
+	} else if refused {
+		return "", "", errDeclined
+	}
+	if err := s.spendUpTo(ctx, who, 1, s.courseLimit()); err != nil {
 		return "", "", err
 	}
 	key := c.Answer
@@ -139,8 +180,11 @@ func (s *Service) explainCourseItem(ctx context.Context, who Who, c CourseItem) 
 	if err != nil {
 		return "", "", err
 	}
-	if reply.Refused || strings.TrimSpace(reply.Text) == "" { // not an explanation: not kept, not counted
-		return "", "", fmt.Errorf("%w: the model gave no explanation", ErrUnavailable)
+	if reply.Refused || strings.TrimSpace(reply.Text) == "" { // not an explanation: remembered, and counted once
+		if err := s.keepRefusal(ctx, who, c); err != nil {
+			return "", "", err
+		}
+		return "", "", errDeclined
 	}
 	thread, err := db.InsertCourseThread(ctx, tutordb.InsertCourseThreadParams{Student: who.Student, Course: text(c.Course), CourseItem: text(c.Item)})
 	if err != nil {

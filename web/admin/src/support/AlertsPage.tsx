@@ -3,16 +3,19 @@ import { Link } from 'react-router';
 
 import { useHomeworkAlerts } from '../api/hooks';
 import { Empty, ErrorNotice, Loading, OfficeSelect, PageIcon, useOfficeParam } from '../components/ui';
-import { t } from '../i18n';
+import { msg, t } from '../i18n';
 import { clock } from '../lib/dates';
 import { alertStatus, channelName, useDayParam } from './ChecksPage';
 
 // The parent alerts' log (spec 43.4): for each student marked not done in a
-// finished check, an SMS to each parent's number, a message from the
+// finished check, and each absent from a lesson that ended, an SMS to each parent's number, a message from the
 // parents' bot to each linked chat, and the app's notice. A number shows
 // its last digits only.
 
 const TONE: Record<string, string> = { pending: 'accent', sending: 'accent', sent: 'success', failed: 'danger', skipped: 'plain', unknown: 'warning' };
+
+const KIND: Record<string, string> = { homework: msg('Homework not done'), absence: msg('Absent|alert') };
+const kindName = (k: string) => (KIND[k] ? t(KIND[k]) : k);
 
 export function SupportAlertsPage() {
   const [day, setDay] = useDayParam();
@@ -27,7 +30,7 @@ export function SupportAlertsPage() {
             <PageIcon icon={BellRing} />
             {t('Parent alerts')}
           </h1>
-          <p className="muted">{t('What the parents of students whose homework was marked not done were sent, by SMS, by the parents’ Telegram bot and in the app. Messages go between 08:00 and 22:00, within a day. A refused one is tried three times; one that may have arrived is never sent again.')}</p>
+          <p className="muted">{t('What parents were sent, by SMS, by the parents’ Telegram bot and in the app: when homework was marked not done, and 10 minutes after a lesson their child was absent from. Messages go between 08:00 and 22:00, within a day. A refused one is tried again until then; one that may have arrived is never sent again.')}</p>
         </div>
       </div>
       <div className="toolbar">
@@ -48,6 +51,7 @@ export function SupportAlertsPage() {
                 <tr>
                   <th>{t('Student')}</th>
                   <th>{t('Group')}</th>
+                  <th>{t('About|alert')}</th>
                   <th>{t('Channel')}</th>
                   <th>{t('To|recipient')}</th>
                   <th>{t('Status')}</th>
@@ -59,8 +63,9 @@ export function SupportAlertsPage() {
                   <tr key={a.id}>
                     <td>{a.student.name}</td>
                     <td className="small">
-                      <Link to={`/support/checks/${a.check_id}`}>{a.group.name}</Link>
+                      <Link to={a.session_id ? `/sessions/${a.session_id}` : `/support/checks/${a.check_id}`}>{a.group.name}</Link>
                     </td>
+                    <td className="small">{kindName(a.kind)}</td>
                     <td className="small">{channelName(a.channel)}</td>
                     {/* i18n-ignore: a masked number or a channel's target */}
                     <td className="small tabular nowrap">{a.channel === 'telegram' ? t('A linked chat') : a.channel === 'app' ? t('Phones with the code') : a.target}</td>

@@ -166,6 +166,20 @@ SELECT c.*, g.name AS group_name, coalesce(g.office_id, 0)::int AS office_id, co
 FROM homework_checks c JOIN groups g ON g.id = c.group_id LEFT JOIN offices o ON o.id = g.office_id
 WHERE c.id = @id;
 
+-- The course a group's teachers started lessons of last (never what the old
+-- progress was carried over to, by HolliHop's discipline).
+-- name: GroupCourse :one
+SELECT a.course FROM foundation_flow_actions a
+WHERE a.group_id = @group_id AND a.action IN ('start', 'set') AND NOT a.by_migration
+  AND NOT EXISTS (SELECT 1 FROM foundation_flow_actions u WHERE u.undoes = a.id)
+ORDER BY a.id DESC LIMIT 1;
+
+-- What the attendance of a group's lesson says so far (pending: nothing yet).
+-- name: AttendanceOf :many
+SELECT m.student_client_id, m.state
+FROM attendance_sessions s JOIN attendance_marks m ON m.session_id = s.id
+WHERE s.group_id = @group_id AND s.date = @day::date AND m.state <> 'pending';
+
 -- name: LockCheck :one
 SELECT * FROM homework_checks WHERE id = @id FOR UPDATE;
 
@@ -191,10 +205,11 @@ ORDER BY c.starts_at, g.name;
 
 -- The students of a group on a day (HolliHop's names: staff work from
 -- HolliHop, spec 21.6), with their photo and the day they joined the group
--- (null: not known, taken as always).
+-- (null: not known, taken as always); a renewed enrollment joined when the
+-- first one did.
 -- name: RosterOn :many
 SELECT st.client_id, st.first_name, st.last_name, cr.photo_id,
-       (CASE WHEN bool_or(e.begin_date IS NULL) THEN NULL ELSE min(e.begin_date) END)::date AS joined
+       (CASE WHEN bool_or(e.begin_date IS NULL) THEN NULL ELSE min(coalesce(e.joined, e.begin_date)) END)::date AS joined
 FROM enrollments e
 JOIN students st ON st.client_id = e.student_client_id AND st.deactivated_at IS NULL
 LEFT JOIN credentials cr ON cr.person_kind = 'student' AND cr.person_id = st.client_id
@@ -252,6 +267,31 @@ JOIN teachers t ON t.id = m.marked_by
 WHERE m.student_client_id = @student_client_id AND c.day >= @since::date AND c.status <> 'open'
 ORDER BY c.day DESC, g.name;
 
+-- Checks' teachers and room (the lesson's rooms on the schedule; '' when it
+-- names none).
+-- name: CheckPlaces :many
+SELECT c.id, c.teacher_ids,
+       coalesce((SELECT string_agg(DISTINCT s.classroom, ', ') FROM lesson_days d
+                 JOIN schedule_items s ON s.group_id = d.group_id AND s.id = ANY (d.schedule_item_ids)
+                 WHERE d.group_id = c.group_id AND d.date = c.day AND s.classroom <> ''), '')::text AS room
+FROM homework_checks c WHERE c.id = ANY (@ids::uuid[]);
+
+-- A student's marks in finished checks, newest first, for their parents: with
+-- the day they joined the group as RosterOn has it, and nothing of who marked.
+-- name: ParentChecks :many
+SELECT c.id, c.day, c.ends_at, c.covers_from, c.group_id, g.name AS group_name, coalesce(o.name, '')::text AS office_name, m.done,
+       (SELECT CASE WHEN bool_or(e.begin_date IS NULL) THEN NULL ELSE min(coalesce(e.joined, e.begin_date)) END
+          FROM enrollments e
+         WHERE e.group_id = c.group_id AND e.student_client_id = m.student_client_id
+           AND (e.begin_date IS NULL OR e.begin_date <= c.day) AND (e.end_date IS NULL OR e.end_date >= c.day)
+           AND (e.weekdays = 0 OR e.weekdays & (1 << (extract(isodow FROM c.day)::int - 1)) <> 0))::date AS joined
+FROM homework_marks m
+JOIN homework_checks c ON c.id = m.check_id
+JOIN groups g ON g.id = c.group_id
+LEFT JOIN offices o ON o.id = g.office_id
+WHERE m.student_client_id = @student_client_id AND c.day >= @since::date AND c.status = 'finished'
+ORDER BY c.day DESC, c.starts_at DESC, c.id;
+
 -- The admin panel's checks of a day in the admin's branches.
 -- name: AdminChecks :many
 SELECT c.*, g.name AS group_name, coalesce(g.office_id, 0)::int AS office_id, coalesce(o.name, '')::text AS office_name,
@@ -277,34 +317,93 @@ FROM parent_contacts p WHERE p.student_client_id = @student_client_id ORDER BY p
 -- name: LinkedChats :many
 SELECT chat_id FROM parent_bot_chats WHERE phone = ANY (@phones::text[]) AND linked_at IS NOT NULL ORDER BY chat_id;
 
+-- An alert of a check (kind homework) or of a lesson's attendance (absence).
 -- name: InsertAlert :exec
-INSERT INTO homework_alerts (check_id, student_client_id, channel, target, status, error, sent_at, next_at)
-VALUES (@check_id, @student_client_id, @channel, @target, @status, @error, sqlc.narg('sent_at'), @next_at)
-ON CONFLICT (check_id, student_client_id, channel, target) DO NOTHING;
+INSERT INTO homework_alerts (kind, check_id, session_id, student_client_id, channel, target, status, error, sent_at, next_at)
+VALUES (@kind, @check_id, @session_id, @student_client_id, @channel, @target, @status, @error, sqlc.narg('sent_at'), @next_at)
+ON CONFLICT DO NOTHING;
+
+-- Students marked not done whose parents wait to be told.
+-- name: InsertWait :exec
+INSERT INTO homework_waits (check_id, student_client_id) VALUES (@check_id, @student_client_id) ON CONFLICT DO NOTHING;
+
+-- The checks with a student who needn't wait any more (of one check alone with
+-- check_id): the attendance says whether they were there or is finished, it
+-- never came (the lesson ended before never), or the check was finished too
+-- long ago.
+-- name: ChecksToTell :many
+SELECT DISTINCT w.check_id
+FROM homework_waits w JOIN homework_checks c ON c.id = w.check_id
+LEFT JOIN attendance_sessions se ON se.group_id = c.group_id AND se.date = c.day
+LEFT JOIN attendance_marks m ON m.session_id = se.id AND m.student_client_id = w.student_client_id
+WHERE se.finished_at IS NOT NULL OR m.state <> 'pending' OR c.ends_at <= @never::timestamptz OR c.finished_at <= @too_old::timestamptz;
+
+-- A check's students who wait, taken by one worker.
+-- name: LockWaits :many
+SELECT w.student_client_id, c.group_id, c.day, c.ends_at, c.finished_at, g.name AS group_name,
+       still_in_group(w.student_client_id, c.group_id, c.day, @today::date)::bool AS in_group
+FROM homework_waits w JOIN homework_checks c ON c.id = w.check_id JOIN groups g ON g.id = c.group_id
+WHERE w.check_id = @check_id
+ORDER BY w.student_client_id
+FOR UPDATE OF w SKIP LOCKED;
+
+-- What a lesson's attendance says of a student (presence.go decides): their
+-- mark ('' when they have none), whether anybody set it, whether the
+-- attendance is finished and by itself, since when the marks are as they are,
+-- and how many are there and absent. No row: no attendance.
+-- name: Sight :one
+SELECT coalesce(m.state, '')::text AS state, coalesce(m.source IN ('teacher', 'admin'), false)::bool AS by_hand,
+       (s.finished_at IS NOT NULL)::bool AS finished, coalesce(s.finished_by = 'auto', false)::bool AS by_itself,
+       greatest(s.ends_at, s.finished_at, x.marks_at)::timestamptz AS since, x.there::int AS there, x.absent::int AS absent
+FROM attendance_sessions s
+JOIN LATERAL (SELECT max(y.updated_at) AS marks_at,
+                     count(*) FILTER (WHERE y.state IN ('present', 'late')) AS there,
+                     count(*) FILTER (WHERE y.state = 'absent') AS absent
+              FROM attendance_marks y WHERE y.session_id = s.id) x ON true
+LEFT JOIN attendance_marks m ON m.session_id = s.id AND m.student_client_id = @student_client_id
+WHERE s.group_id = @group_id AND s.date = @day;
+
+-- name: DeleteWait :exec
+DELETE FROM homework_waits WHERE check_id = @check_id AND student_client_id = @student_client_id;
 
 -- An alert claimed whose worker never told how it ended (stopped mid-send):
 -- it may have arrived, so it isn't sent again.
 -- name: LoseAlerts :execrows
-UPDATE homework_alerts SET status = 'unknown', error = 'the worker stopped while sending: it may have arrived'
+UPDATE homework_alerts SET status = 'unknown', to_report = true, error = 'the worker stopped while sending: it may have arrived'
 WHERE status = 'sending' AND next_at <= @now::timestamptz;
 
--- Alerts of checks finished too long ago are not sent any more.
+-- Alerts of checks finished, or of lessons ended, too long ago are not sent
+-- any more: failed when they were refused until then, else skipped.
 -- name: ExpireAlerts :execrows
-UPDATE homework_alerts a SET status = 'skipped', error = @error
-FROM homework_checks c
-WHERE c.id = a.check_id AND a.status = 'pending' AND c.finished_at <= @finished_before::timestamptz;
+UPDATE homework_alerts a
+SET status = CASE WHEN a.tries > 0 THEN 'failed' ELSE 'skipped' END, to_report = a.tries > 0,
+    error = @error::text || CASE WHEN a.tries > 0 THEN '; refused until then: ' || a.error ELSE '' END
+WHERE a.status = 'pending'
+  AND coalesce((SELECT c.finished_at FROM homework_checks c WHERE c.id = a.check_id),
+               (SELECT se.ends_at FROM attendance_sessions se WHERE se.id = a.session_id)) <= @before::timestamptz;
 
 -- The next alert due, claimed until lease (another worker skips it). still:
 -- the number is still a parent's of the student (or the chat still linked
 -- with one), the student still active, the number not on too many students.
+-- attendance: what the lesson's attendance says of the student now ('' when
+-- nothing). in_group: they haven't left the group. An absence waits while the
+-- lesson's marks are being corrected (one changed after quiet).
 -- name: ClaimAlert :one
 UPDATE homework_alerts a
 SET status = 'sending', next_at = @lease::timestamptz, tries = a.tries + 1
-FROM homework_checks c, groups g, students s
-WHERE a.id = (SELECT x.id FROM homework_alerts x WHERE x.status = 'pending' AND x.next_at <= @now::timestamptz
-              ORDER BY x.next_at, x.id LIMIT 1 FOR UPDATE SKIP LOCKED)
-  AND c.id = a.check_id AND g.id = c.group_id AND s.client_id = a.student_client_id
-RETURNING a.id, a.channel, a.target, a.tries, a.student_client_id, s.first_name, g.name AS group_name, c.day,
+FROM (SELECT x.id, coalesce(c.group_id, se.group_id) AS group_id, coalesce(c.day, se.date) AS day, coalesce(c.ends_at, se.ends_at) AS ends_at
+      FROM homework_alerts x
+      LEFT JOIN homework_checks c ON c.id = x.check_id
+      LEFT JOIN attendance_sessions se ON se.id = x.session_id
+      WHERE x.status = 'pending' AND x.next_at <= @now::timestamptz
+        AND NOT EXISTS (SELECT 1 FROM attendance_marks q WHERE q.session_id = x.session_id AND q.updated_at > @quiet::timestamptz)
+      ORDER BY x.next_at, x.id LIMIT 1 FOR UPDATE OF x SKIP LOCKED) l,
+     groups g, students s
+WHERE a.id = l.id AND g.id = l.group_id AND s.client_id = a.student_client_id
+RETURNING a.id, a.kind, a.channel, a.target, a.tries, a.student_client_id, s.first_name, l.group_id::int AS group_id, g.name AS group_name, l.day::date AS day, l.ends_at::timestamptz AS ends_at,
+          still_in_group(a.student_client_id, l.group_id, l.day, @today::date)::bool AS in_group,
+          coalesce((SELECT m.state FROM attendance_sessions ses JOIN attendance_marks m ON m.session_id = ses.id
+                    WHERE ses.group_id = l.group_id AND ses.date = l.day AND m.student_client_id = a.student_client_id AND m.state <> 'pending'), '')::text AS attendance,
           coalesce((SELECT b.lang FROM parent_bot_chats b WHERE a.channel = 'telegram' AND b.chat_id::text = a.target), 'uz')::text AS lang,
           (s.deactivated_at IS NULL AND EXISTS (
               SELECT 1 FROM parent_contacts p
@@ -321,9 +420,27 @@ UPDATE homework_alerts SET status = 'sent', sent_at = @now::timestamptz, error =
 -- name: AlertRetry :exec
 UPDATE homework_alerts SET status = 'pending', error = @error, next_at = @next_at WHERE id = @id;
 
+-- An alert claimed too early: not a try.
+-- name: AlertPostponed :exec
+UPDATE homework_alerts SET status = 'pending', tries = tries - 1, next_at = @next_at WHERE id = @id;
+
 -- How an alert that wasn't sent ended: failed, skipped or unknown.
 -- name: AlertEnded :exec
-UPDATE homework_alerts SET status = @status, error = @error WHERE id = @id;
+UPDATE homework_alerts SET status = @status, error = @error, to_report = @status::text IN ('failed', 'unknown') WHERE id = @id;
+
+-- The admins' chat is told of failures by one worker at a time: no row while
+-- another does, or when it was told after not_after.
+-- name: LockReport :one
+SELECT told_at FROM homework_alert_reports WHERE told_at <= @not_after::timestamptz FOR UPDATE SKIP LOCKED;
+
+-- name: AlertsToReport :many
+SELECT id, kind, channel, status, error FROM homework_alerts WHERE to_report ORDER BY id;
+
+-- name: AlertsReported :exec
+UPDATE homework_alerts SET to_report = false WHERE id = ANY (@ids::bigint[]);
+
+-- name: SetReported :exec
+UPDATE homework_alert_reports SET told_at = @now::timestamptz;
 
 -- name: UnlinkChat :exec
 DELETE FROM parent_bot_chats WHERE chat_id = @chat_id;
@@ -332,15 +449,69 @@ DELETE FROM parent_bot_chats WHERE chat_id = @chat_id;
 -- name: CheckAlertCounts :many
 SELECT channel, status, count(*)::int AS n FROM homework_alerts WHERE check_id = @check_id GROUP BY channel, status ORDER BY channel, status;
 
--- The admin panel's alert log of a day (the checks' day) in the admin's branches.
+-- The admin panel's alert log of a day (the lessons' day) in the admin's branches.
 -- name: AdminAlerts :many
-SELECT a.id, a.check_id, a.student_client_id, a.channel, a.target, a.status, a.tries, a.error, a.created_at, a.sent_at,
-       s.first_name, s.last_name, c.day, c.group_id, g.name AS group_name, coalesce(g.office_id, 0)::int AS office_id, coalesce(o.name, '')::text AS office_name
+SELECT a.id, a.kind, a.check_id, a.session_id, a.student_client_id, a.channel, a.target, a.status, a.tries, a.error, a.created_at, a.sent_at,
+       s.first_name, s.last_name, coalesce(c.day, se.date)::date AS day, g.id AS group_id, g.name AS group_name,
+       coalesce(g.office_id, 0)::int AS office_id, coalesce(o.name, '')::text AS office_name
 FROM homework_alerts a
-JOIN homework_checks c ON c.id = a.check_id
-JOIN groups g ON g.id = c.group_id
+LEFT JOIN homework_checks c ON c.id = a.check_id
+LEFT JOIN attendance_sessions se ON se.id = a.session_id
+JOIN groups g ON g.id = coalesce(c.group_id, se.group_id)
 LEFT JOIN offices o ON o.id = g.office_id
 JOIN students s ON s.client_id = a.student_client_id
-WHERE c.day = @day::date AND (@all_offices::bool OR g.office_id = ANY (@office_ids::int[]))
+WHERE coalesce(c.day, se.date) = @day::date AND (@all_offices::bool OR g.office_id = ANY (@office_ids::int[]))
   AND (sqlc.narg('office_id')::int IS NULL OR g.office_id = sqlc.narg('office_id'))
-ORDER BY g.name, s.last_name, s.first_name, a.channel, a.id;
+ORDER BY g.name, s.last_name, s.first_name, a.kind, a.channel, a.id;
+
+-- Absences (43.4) --------------------------------------------------------------------
+
+-- A channel found on keeps the time it was first found so.
+-- name: AbsenceChannelOn :one
+INSERT INTO absence_channels (channel, on_since) VALUES (@channel, @now::timestamptz)
+ON CONFLICT (channel) DO UPDATE SET on_since = absence_channels.on_since
+RETURNING on_since;
+
+-- name: AbsenceChannelOff :exec
+DELETE FROM absence_channels WHERE channel = @channel;
+
+-- Lessons that ended, whose attendance was finished and whose marks last
+-- changed long enough ago (before), whose absences weren't told yet, nor held
+-- back with the marks as they are.
+-- name: AbsenceLessons :many
+SELECT s.id, s.group_id, s.date, s.ends_at, (s.finished_by = 'auto')::bool AS by_itself, g.name AS group_name,
+       m.marks_at::timestamptz AS marks_at, m.there::int AS there, m.absent::int AS absent, m.unmarked::int AS unmarked
+FROM attendance_sessions s JOIN groups g ON g.id = s.group_id
+JOIN LATERAL (SELECT coalesce(max(x.updated_at), '-infinity') AS marks_at,
+                     count(*) FILTER (WHERE x.state IN ('present', 'late')) AS there,
+                     count(*) FILTER (WHERE x.state = 'absent') AS absent,
+                     count(*) FILTER (WHERE x.state = 'absent' AND x.source IS DISTINCT FROM 'teacher' AND x.source IS DISTINCT FROM 'admin') AS unmarked
+              FROM attendance_marks x WHERE x.session_id = s.id) m ON true
+WHERE s.group_id > 0 AND s.finished_at IS NOT NULL
+  AND greatest(s.ends_at, s.finished_at, m.marks_at) <= @before::timestamptz AND s.ends_at > @ended_after::timestamptz
+  AND NOT EXISTS (SELECT 1 FROM absence_lessons l WHERE l.session_id = s.id)
+  AND NOT EXISTS (SELECT 1 FROM absence_held h WHERE h.session_id = s.id AND h.marks_at = m.marks_at)
+ORDER BY s.ends_at, s.id;
+
+-- name: HoldAbsences :exec
+INSERT INTO absence_held (session_id, marks_at, why) VALUES (@session_id, @marks_at, @why)
+ON CONFLICT (session_id) DO UPDATE SET marks_at = EXCLUDED.marks_at, why = EXCLUDED.why;
+
+-- The log's lines of students held back until now (before HoldAbsences).
+-- name: ClearHeld :exec
+DELETE FROM homework_alerts a USING absence_held h
+WHERE a.session_id = @session_id AND h.session_id = a.session_id AND a.status = 'skipped' AND a.error = h.why;
+
+-- 0 rows: another worker told it.
+-- name: TakeAbsenceLesson :execrows
+INSERT INTO absence_lessons (session_id, told_at) VALUES (@session_id, @now::timestamptz) ON CONFLICT DO NOTHING;
+
+-- A lesson's absent students not told about yet (some may have been while the
+-- others were held back). by_hand: a teacher or an admin marked them.
+-- name: AbsentStudents :many
+SELECT m.student_client_id, coalesce(m.source IN ('teacher', 'admin'), false)::bool AS by_hand
+FROM attendance_marks m JOIN attendance_sessions se ON se.id = m.session_id
+WHERE m.session_id = @session_id AND m.state = 'absent' AND still_in_group(m.student_client_id, se.group_id, se.date, @today::date)
+  AND NOT EXISTS (SELECT 1 FROM homework_alerts a WHERE a.session_id = m.session_id AND a.student_client_id = m.student_client_id)
+ORDER BY m.student_client_id
+FOR SHARE OF m;

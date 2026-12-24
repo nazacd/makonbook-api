@@ -11,6 +11,16 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const clearTroubles = `-- name: ClearTroubles :exec
+DELETE FROM parent_number_troubles WHERE trouble <> $1::text
+`
+
+// Troubles a full run didn't have are over.
+func (q *Queries) ClearTroubles(ctx context.Context, but string) error {
+	_, err := q.db.Exec(ctx, clearTroubles, but)
+	return err
+}
+
 const createRun = `-- name: CreateRun :one
 INSERT INTO sync_runs (mode, status) VALUES ($1, 'running')
 RETURNING id
@@ -70,27 +80,6 @@ func (q *Queries) LastSuccessfulFullRun(ctx context.Context) (pgtype.Timestamptz
 	return column_1, err
 }
 
-const previousRunStats = `-- name: PreviousRunStats :one
-SELECT coalesce(stats, '{}')::jsonb AS stats FROM sync_runs
-WHERE id < $1 AND mode = $2 AND status = 'succeeded'
-ORDER BY id DESC
-LIMIT 1
-`
-
-type PreviousRunStatsParams struct {
-	ID   int64
-	Mode string
-}
-
-// The statistics of the last run of a mode before this one that succeeded;
-// used to tell a trouble with the parents' numbers once.
-func (q *Queries) PreviousRunStats(ctx context.Context, arg PreviousRunStatsParams) ([]byte, error) {
-	row := q.db.QueryRow(ctx, previousRunStats, arg.ID, arg.Mode)
-	var stats []byte
-	err := row.Scan(&stats)
-	return stats, err
-}
-
 const previousRunStatus = `-- name: PreviousRunStatus :one
 SELECT status FROM sync_runs
 WHERE id < $1 AND status <> 'running'
@@ -107,6 +96,21 @@ func (q *Queries) PreviousRunStatus(ctx context.Context, id int64) (string, erro
 	return status, err
 }
 
+const saveTroubleTold = `-- name: SaveTroubleTold :exec
+INSERT INTO parent_number_troubles (trouble, told_at) VALUES ($1, $2::timestamptz)
+ON CONFLICT (trouble) DO UPDATE SET told_at = EXCLUDED.told_at
+`
+
+type SaveTroubleToldParams struct {
+	Trouble string
+	Now     pgtype.Timestamptz
+}
+
+func (q *Queries) SaveTroubleTold(ctx context.Context, arg SaveTroubleToldParams) error {
+	_, err := q.db.Exec(ctx, saveTroubleTold, arg.Trouble, arg.Now)
+	return err
+}
+
 const setCursor = `-- name: SetCursor :exec
 INSERT INTO sync_cursors (name, value) VALUES ($1, $2)
 ON CONFLICT (name) DO UPDATE SET value = EXCLUDED.value, updated_at = now()
@@ -120,6 +124,19 @@ type SetCursorParams struct {
 func (q *Queries) SetCursor(ctx context.Context, arg SetCursorParams) error {
 	_, err := q.db.Exec(ctx, setCursor, arg.Name, arg.Value)
 	return err
+}
+
+const troubleTold = `-- name: TroubleTold :one
+SELECT told_at FROM parent_number_troubles WHERE trouble = $1
+`
+
+// When the admins were last told of a trouble with the parents' numbers that
+// still holds.
+func (q *Queries) TroubleTold(ctx context.Context, trouble string) (pgtype.Timestamptz, error) {
+	row := q.db.QueryRow(ctx, troubleTold, trouble)
+	var told_at pgtype.Timestamptz
+	err := row.Scan(&told_at)
+	return told_at, err
 }
 
 const tryLock = `-- name: TryLock :one

@@ -42,7 +42,7 @@ const (
 	// A window is this wide, so a reminder is told once however the passes
 	// fall (the pass runs more often than this).
 	window = 15 * time.Minute
-	// A parent is told of an absence this long after the lesson was closed, and not of lessons closed longer ago than this.
+	// A parent is told that a child was late this long after the lesson was closed, and not of lessons closed longer ago than this.
 	attendanceAfter, attendanceWithin = 10 * time.Minute, 6 * time.Hour
 	// News (a new test, a competition) is told for this long after it was published, to those who used the platform in the last weeks.
 	newsWithin, activeWithin = 24 * time.Hour, 45 * 24 * time.Hour
@@ -86,7 +86,7 @@ func (r *Reminders) RunOnce(ctx context.Context) (int, error) {
 		{"support lessons", r.support},
 		{"streaks", r.streaks},
 		{"competitions", r.competitions},
-		{"parents: attendance", r.parentsAttendance},
+		{"parents: late", r.parentsLate},
 		{"exams scheduled", r.examsScheduled},
 		{"new tests", r.newTests},
 		{"competitions announced", r.competitionsAnnounced},

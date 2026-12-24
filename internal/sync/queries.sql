@@ -15,13 +15,18 @@ WHERE id < @id AND status <> 'running'
 ORDER BY id DESC
 LIMIT 1;
 
--- The statistics of the last run of a mode before this one that succeeded;
--- used to tell a trouble with the parents' numbers once.
--- name: PreviousRunStats :one
-SELECT coalesce(stats, '{}')::jsonb AS stats FROM sync_runs
-WHERE id < @id AND mode = @mode AND status = 'succeeded'
-ORDER BY id DESC
-LIMIT 1;
+-- When the admins were last told of a trouble with the parents' numbers that
+-- still holds.
+-- name: TroubleTold :one
+SELECT told_at FROM parent_number_troubles WHERE trouble = @trouble;
+
+-- name: SaveTroubleTold :exec
+INSERT INTO parent_number_troubles (trouble, told_at) VALUES (@trouble, @now::timestamptz)
+ON CONFLICT (trouble) DO UPDATE SET told_at = EXCLUDED.told_at;
+
+-- Troubles a full run didn't have are over.
+-- name: ClearTroubles :exec
+DELETE FROM parent_number_troubles WHERE trouble <> @but::text;
 
 -- name: LastSuccessfulFullRun :one
 SELECT coalesce(max(started_at), '-infinity'::timestamptz)::timestamptz

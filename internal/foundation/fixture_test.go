@@ -60,7 +60,7 @@ func fixture() *Package {
 			id := fmt.Sprintf("l-%d", num)
 			ex, try := item(id, 1), item(id, 1)
 			content := fmt.Sprintf(`{"relations":"identities","intro":{"title":"Hello","body":["Start."]},"vocabulary":[],`+
-				`"steps":[{"blocks":[{"type":"example","item":%q,"lines":[]},{"type":"try","items":[{"item":%q}]}]}],`+
+				`"steps":[{"blocks":[{"type":"example","item":%q,"lines":[{"do":"Add the numbers.","math":"\\(2\\)","why":"One and one."}]},{"type":"try","items":[{"item":%q}]}]}],`+
 				`"summary":{"rules":[],"points":["Done."]}}`, ex, try)
 			if num == 1 {
 				content = strings.Replace(content, `"blocks":[`, `"blocks":[{"type":"figure","src":"figures/lessons/l-1-a.svg","alt":"A"},`, 1)

@@ -3,6 +3,7 @@ package people
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -40,11 +41,14 @@ type Result struct {
 	ParentPhonesDropped int `json:"parent_phones_dropped"`
 	// ParentsNotSent: students HolliHop sent without the contact persons
 	// field; ParentPhonesKept: set when the run would have dropped too many
-	// of the stored numbers, so it changed none.
-	ParentsNotSent   int            `json:"parents_not_sent,omitempty"`
-	ParentPhonesKept *ParentsKept   `json:"parent_phones_kept,omitempty"`
-	Issues           map[string]int `json:"issues"` // open issues by kind
-	IssuesResolved   int            `json:"issues_resolved"`
+	// of the stored numbers, so it dropped none.
+	ParentsNotSent   int          `json:"parents_not_sent,omitempty"`
+	ParentPhonesKept *ParentsKept `json:"parent_phones_kept,omitempty"`
+	// ParentPhonesSystem: what HolliHop says of system messages to all the
+	// stored numbers of active students' parents, after this run.
+	ParentPhonesSystem *SystemNumbers `json:"parent_phones_system,omitempty"`
+	Issues             map[string]int `json:"issues"` // open issues by kind
+	IssuesResolved     int            `json:"issues_resolved"`
 
 	// Linked are self-registered accounts that became HolliHop students in
 	// this run (spec 21). The caller moves what other features keep under
@@ -52,11 +56,24 @@ type Result struct {
 	Linked []Link `json:"linked,omitempty"`
 }
 
-// ParentsKept says why a run left the parents' numbers as they were: of the
-// Stored numbers it would have dropped WouldDrop.
+// SystemNumbers counts parents' numbers (each once) by HolliHop's
+// UseMobileBySystem, "the system may write to this mobile": Allowed, not
+// allowed (on any of their students), and not said (a number of the contact
+// person's Phone field has no such mark). Every one of them is written to:
+// the counts are for deciding whether to heed the mark (spec 12.5).
+type SystemNumbers struct {
+	Allowed    int `json:"allowed"`
+	NotAllowed int `json:"not_allowed"`
+	NotSaid    int `json:"not_said"`
+}
+
+// ParentsKept says why a run dropped no parents' number: of the Stored ones
+// it would have dropped WouldDrop, after DroppedLastDay by the runs of the
+// last 24 hours. What it added and changed went in.
 type ParentsKept struct {
-	Stored    int `json:"stored"`
-	WouldDrop int `json:"would_drop"`
+	Stored         int `json:"stored"`
+	WouldDrop      int `json:"would_drop"`
+	DroppedLastDay int `json:"dropped_last_day"`
 }
 
 // Link is a self-registered student re-keyed to their HolliHop ClientId.
@@ -117,6 +134,11 @@ func Apply(ctx context.Context, tx pgx.Tx, s Snapshot) (Result, error) {
 	if err := applyLoginPhones(ctx, q, plan, &res); err != nil {
 		return res, err
 	}
+	n, err := q.SystemNumberCounts(ctx, peopledb.SystemNumberCountsParams{AllOffices: true, OfficeIds: []int32{}})
+	if err != nil {
+		return res, fmt.Errorf("count parents' numbers: %w", err)
+	}
+	res.ParentPhonesSystem = &SystemNumbers{int(n.Allowed), int(n.NotAllowed), int(n.NotSaid)}
 	return res, nil
 }
 
@@ -337,14 +359,56 @@ func linkSelfAccounts(ctx context.Context, q *peopledb.Queries, plan loginPlan, 
 // applyEnrollments replaces all enrollments with the current and future ones
 // of stored students. HolliHop returns the whole history, and leaves
 // enrollments of departed students open, so filtering here matters (spec 4.4).
+// renewalGap: an enrollment that begins up to this many days after another of
+// the same student in the same group ended renews it.
+const renewalGap = 14
+
+// SinceStart is the joined day of a student enrolled from the group's start.
+var SinceStart = time.Date(1970, 1, 1, 0, 0, 0, 0, time.UTC)
+
+// joinedDays gives, for each enrollment (ended ones too), the day the student
+// joined the group without a real break since: the first day of the overlapping
+// and renewed enrollments it goes on from.
+func joinedDays(all []Enrollment) []time.Time {
+	type key struct{ group, student int32 }
+	of := map[key][]int{}
+	for i, e := range all {
+		k := key{e.GroupID, e.StudentClientID}
+		of[k] = append(of[k], i)
+	}
+	out := make([]time.Time, len(all))
+	for _, list := range of {
+		slices.SortStableFunc(list, func(a, b int) int { return all[a].BeginDate.Compare(all[b].BeginDate) })
+		var joined, until time.Time // until: the last day so far; open: no end
+		open := false
+		for n, i := range list {
+			e := all[i]
+			if n == 0 || (!open && e.BeginDate.After(until.AddDate(0, 0, renewalGap+1))) {
+				joined, until = e.BeginDate, e.EndDate
+				if joined.IsZero() {
+					joined = SinceStart
+				}
+			}
+			if e.EndDate.IsZero() {
+				open = true
+			} else if e.EndDate.After(until) {
+				until = e.EndDate
+			}
+			out[i] = joined
+		}
+	}
+	return out
+}
+
 func applyEnrollments(ctx context.Context, q *peopledb.Queries, s Snapshot, students map[int32]bool, res *Result) error {
 	groups := make(map[int32]bool, len(s.Groups))
 	for _, g := range s.Groups {
 		groups[g.ID] = true
 	}
 
+	joined := joinedDays(s.Enrollments)
 	var rows []peopledb.InsertEnrollmentsParams
-	for _, e := range s.Enrollments {
+	for i, e := range s.Enrollments {
 		if !e.EndDate.IsZero() && e.EndDate.Before(s.Today) {
 			continue
 		}
@@ -357,6 +421,7 @@ func applyEnrollments(ctx context.Context, q *peopledb.Queries, s Snapshot, stud
 			BeginDate:       date(e.BeginDate),
 			EndDate:         date(e.EndDate),
 			Weekdays:        e.Weekdays,
+			Joined:          date(joined[i]),
 		})
 	}
 
@@ -449,8 +514,9 @@ func applyLoginPhones(ctx context.Context, q *peopledb.Queries, plan loginPlan, 
 	return nil
 }
 
-// The parents' guard: a run that would drop more than parentDropRatio of the
-// stored numbers (and at least parentDropMin of them) keeps the old ones.
+// The parents' guard: when a run would drop more than parentDropRatio of the
+// stored numbers (and at least parentDropMin of them), counted with what the
+// runs of the last 24 hours dropped, it drops none.
 const (
 	parentDropRatio = 0.20
 	parentDropMin   = 10
@@ -463,8 +529,10 @@ const (
 // run's unchanged ones), or whose contact persons HolliHop didn't send,
 // keeps what was kept, and their issue. A student sent twice counts once.
 // The numbers of students who left go. A run that would drop many of the
-// stored numbers at once changes none (a bad answer, not hundreds of
-// parents without a phone), unless an admin allowed it.
+// stored numbers, alone or after the last day's runs, drops none (a bad
+// answer, not hundreds of parents without a phone), unless an admin allowed
+// it: a student who would be left with fewer keeps the old ones beside the
+// new; everyone else's go in as read.
 func applyParents(ctx context.Context, q *peopledb.Queries, s Snapshot, res *Result) error {
 	if _, err := q.ForgetInactiveParents(ctx); err != nil {
 		return fmt.Errorf("forget the numbers of students who left: %w", err)
@@ -487,7 +555,8 @@ func applyParents(ctx context.Context, q *peopledb.Queries, s Snapshot, res *Res
 	var rows []peopledb.InsertParentContactsParams
 	var reads []peopledb.UpsertParentReadsParams
 	handled := map[int32]bool{}
-	replaced, dropped := 0, 0 // stored numbers of the students read; invalid ones
+	drop, dropped := 0, 0     // stored numbers that would go; invalid ones sent
+	fewer := map[int32]bool{} // the students they would go from
 	for _, st := range s.Students {
 		if st.ParentsNotSent {
 			res.ParentsNotSent++
@@ -498,7 +567,6 @@ func applyParents(ctx context.Context, q *peopledb.Queries, s Snapshot, res *Res
 		}
 		handled[st.ClientID] = true
 		ids = append(ids, st.ClientID)
-		replaced += stored[st.ClientID]
 		seen := map[string]bool{}
 		numbers := 0
 		for _, p := range st.Parents {
@@ -524,15 +592,40 @@ func applyParents(ctx context.Context, q *peopledb.Queries, s Snapshot, res *Res
 				rows = append(rows, row)
 			}
 		}
+		if n := stored[st.ClientID] - len(seen); n > 0 {
+			drop += n
+			fewer[st.ClientID] = true
+		}
 		reads = append(reads, peopledb.UpsertParentReadsParams{StudentClientID: st.ClientID, Agents: int16(min(len(st.Parents), 99)), //nolint:gosec // small
 			Numbers: int16(min(numbers, 99)), Valid: int16(min(len(seen), 99))}) //nolint:gosec // small
 	}
 	if len(ids) == 0 {
 		return nil
 	}
-	if drop := replaced - len(rows); !s.AllowMassChange && drop >= parentDropMin && float64(drop) > float64(before)*parentDropRatio {
-		res.ParentPhonesKept = &ParentsKept{Stored: before, WouldDrop: drop}
-		return nil
+	if drop > 0 && !s.AllowMassChange {
+		lately, err := q.ParentDropsLastDay(ctx)
+		if err != nil {
+			return fmt.Errorf("the parents' numbers dropped lately: %w", err)
+		}
+		if all := drop + int(lately); all >= parentDropMin && float64(all) > float64(before+int(lately))*parentDropRatio {
+			res.ParentPhonesKept = &ParentsKept{Stored: before, WouldDrop: drop, DroppedLastDay: int(lately)}
+			// Those students keep what is stored (and their issue); the
+			// numbers read come in beside it.
+			var students []int32
+			var phones []string
+			for _, r := range rows {
+				if fewer[r.StudentClientID] {
+					students, phones = append(students, r.StudentClientID), append(phones, r.Phone)
+				}
+			}
+			if err := q.ClearParentPhones(ctx, peopledb.ClearParentPhonesParams{Students: nonNil(students), Phones: nonNil(phones)}); err != nil {
+				return fmt.Errorf("clear parents' numbers: %w", err)
+			}
+			ids = slices.DeleteFunc(ids, func(id int32) bool { return fewer[id] })
+			reads = slices.DeleteFunc(reads, func(r peopledb.UpsertParentReadsParams) bool { return fewer[r.StudentClientID] })
+		} else if err := q.AddParentDrop(ctx, int32(drop)); err != nil { //nolint:gosec // small
+			return fmt.Errorf("record the parents' numbers dropped: %w", err)
+		}
 	}
 	if err := q.ClearParentContacts(ctx, ids); err != nil {
 		return fmt.Errorf("clear parents' numbers: %w", err)

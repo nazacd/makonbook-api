@@ -408,3 +408,12 @@ RETURNING *;
 -- The exercises of a set (similar problems).
 -- name: SetItemIDs :many
 SELECT item_id FROM foundation_items WHERE version = @version AND set_id = @set_id ORDER BY item_id;
+
+-- The days a group had or has a lesson between two dates: the schedule as it
+-- is planned, and each day a lesson surely was (its attendance was opened, or
+-- its homework checked), even if HolliHop no longer has it.
+-- name: GroupLessonDays :many
+SELECT d.date AS day FROM lesson_days d WHERE d.group_id = @group_id AND d.date BETWEEN @from_day::date AND @to_day::date
+UNION SELECT s.date FROM attendance_sessions s WHERE s.group_id = @group_id AND s.date BETWEEN @from_day::date AND @to_day::date
+UNION SELECT c.day FROM homework_checks c WHERE c.group_id = @group_id AND c.day BETWEEN @from_day::date AND @to_day::date
+ORDER BY 1;

@@ -600,6 +600,42 @@ func (q *Queries) GroupInfo(ctx context.Context, id int32) (GroupInfoRow, error)
 	return i, err
 }
 
+const groupLessonDays = `-- name: GroupLessonDays :many
+SELECT d.date AS day FROM lesson_days d WHERE d.group_id = $1 AND d.date BETWEEN $2::date AND $3::date
+UNION SELECT s.date FROM attendance_sessions s WHERE s.group_id = $1 AND s.date BETWEEN $2::date AND $3::date
+UNION SELECT c.day FROM homework_checks c WHERE c.group_id = $1 AND c.day BETWEEN $2::date AND $3::date
+ORDER BY 1
+`
+
+type GroupLessonDaysParams struct {
+	GroupID int32
+	FromDay pgtype.Date
+	ToDay   pgtype.Date
+}
+
+// The days a group had or has a lesson between two dates: the schedule as it
+// is planned, and each day a lesson surely was (its attendance was opened, or
+// its homework checked), even if HolliHop no longer has it.
+func (q *Queries) GroupLessonDays(ctx context.Context, arg GroupLessonDaysParams) ([]pgtype.Date, error) {
+	rows, err := q.db.Query(ctx, groupLessonDays, arg.GroupID, arg.FromDay, arg.ToDay)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []pgtype.Date
+	for rows.Next() {
+		var day pgtype.Date
+		if err := rows.Scan(&day); err != nil {
+			return nil, err
+		}
+		items = append(items, day)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const groupSlots = `-- name: GroupSlots :many
 SELECT group_id, weekdays, begin_date, end_date FROM schedule_items WHERE group_id = ANY ($1::int[])
 ORDER BY group_id, id

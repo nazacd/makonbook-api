@@ -150,69 +150,6 @@ func (q *Queries) AssignmentsOpened(ctx context.Context, arg AssignmentsOpenedPa
 	return items, nil
 }
 
-const attendanceToTell = `-- name: AttendanceToTell :many
-SELECT s.id, s.group_id, g.name AS group_name, s.date, m.student_client_id AS student, st.first_name, m.state
-FROM attendance_sessions s
-JOIN groups g ON g.id = s.group_id
-JOIN attendance_marks m ON m.session_id = s.id AND m.state IN ('absent', 'late')
-JOIN students st ON st.client_id = m.student_client_id
-WHERE s.group_id > 0
-  AND s.finished_at > $1::timestamptz AND s.finished_at <= $2::timestamptz
-  AND EXISTS (SELECT 1 FROM parent_sessions p
-              WHERE p.student_client_id = m.student_client_id AND p.revoked_at IS NULL AND p.expires_at > $3::timestamptz)
-  AND NOT EXISTS (SELECT 1 FROM notifications n
-                  WHERE n.dedup_key = 'att:' || s.id::text || ':' || m.student_client_id::text || ':' || m.state)
-ORDER BY s.finished_at, s.id, m.student_client_id
-LIMIT 5000
-`
-
-type AttendanceToTellParams struct {
-	FinishedAfter  pgtype.Timestamptz
-	FinishedBefore pgtype.Timestamptz
-	Now            pgtype.Timestamptz
-}
-
-type AttendanceToTellRow struct {
-	ID        pgtype.UUID
-	GroupID   int32
-	GroupName string
-	Date      pgtype.Date
-	Student   int32
-	FirstName string
-	State     string
-}
-
-// Lessons that finished a little while ago (the teacher has had time to set
-// a mark right), with who was absent or late in them, for the children
-// someone watches.
-func (q *Queries) AttendanceToTell(ctx context.Context, arg AttendanceToTellParams) ([]AttendanceToTellRow, error) {
-	rows, err := q.db.Query(ctx, attendanceToTell, arg.FinishedAfter, arg.FinishedBefore, arg.Now)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []AttendanceToTellRow
-	for rows.Next() {
-		var i AttendanceToTellRow
-		if err := rows.Scan(
-			&i.ID,
-			&i.GroupID,
-			&i.GroupName,
-			&i.Date,
-			&i.Student,
-			&i.FirstName,
-			&i.State,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const claimDeliveries = `-- name: ClaimDeliveries :many
 UPDATE push_deliveries o SET next_attempt_at = $1::timestamptz, attempts = o.attempts + 1
 WHERE o.id IN (
@@ -905,6 +842,67 @@ func (q *Queries) InsertNotification(ctx context.Context, arg InsertNotification
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const lateToTell = `-- name: LateToTell :many
+SELECT s.id, s.group_id, g.name AS group_name, s.date, m.student_client_id AS student, st.first_name
+FROM attendance_sessions s
+JOIN groups g ON g.id = s.group_id
+JOIN attendance_marks m ON m.session_id = s.id AND m.state = 'late'
+JOIN students st ON st.client_id = m.student_client_id
+WHERE s.group_id > 0
+  AND s.finished_at > $1::timestamptz AND s.finished_at <= $2::timestamptz
+  AND EXISTS (SELECT 1 FROM parent_sessions p
+              WHERE p.student_client_id = m.student_client_id AND p.revoked_at IS NULL AND p.expires_at > $3::timestamptz)
+  AND NOT EXISTS (SELECT 1 FROM notifications n
+                  WHERE n.dedup_key = 'att:' || s.id::text || ':' || m.student_client_id::text || ':late')
+ORDER BY s.finished_at, s.id, m.student_client_id
+LIMIT 5000
+`
+
+type LateToTellParams struct {
+	FinishedAfter  pgtype.Timestamptz
+	FinishedBefore pgtype.Timestamptz
+	Now            pgtype.Timestamptz
+}
+
+type LateToTellRow struct {
+	ID        pgtype.UUID
+	GroupID   int32
+	GroupName string
+	Date      pgtype.Date
+	Student   int32
+	FirstName string
+}
+
+// Lessons that finished a little while ago (the teacher has had time to set
+// a mark right), with who was late for them, for the children someone
+// watches. (An absence is internal/homework's to tell, spec 43.4.)
+func (q *Queries) LateToTell(ctx context.Context, arg LateToTellParams) ([]LateToTellRow, error) {
+	rows, err := q.db.Query(ctx, lateToTell, arg.FinishedAfter, arg.FinishedBefore, arg.Now)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []LateToTellRow
+	for rows.Next() {
+		var i LateToTellRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.GroupID,
+			&i.GroupName,
+			&i.Date,
+			&i.Student,
+			&i.FirstName,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const markSent = `-- name: MarkSent :exec

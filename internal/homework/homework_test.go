@@ -74,13 +74,17 @@ func (f *fakeTelegram) SendMessage(_ context.Context, chat int64, text string, _
 }
 
 type fakeNotifier struct {
-	mu  sync.Mutex
-	got []string
+	mu   sync.Mutex
+	got  []string
+	fail bool
 }
 
 func (f *fakeNotifier) Notify(_ context.Context, msg string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.fail {
+		return errors.New("telegram: unreachable")
+	}
 	f.got = append(f.got, msg)
 	return nil
 }
@@ -157,6 +161,14 @@ func code(body map[string]any) string {
 	return c
 }
 
+// inRoom puts a schedule in a classroom.
+func inRoom(room string, items []people.ScheduleItem) []people.ScheduleItem {
+	for i := range items {
+		items[i].Classroom = room
+	}
+	return items
+}
+
 // newWorld: groups 100 (teacher 10, 14:00, students 1 and 2), 200 (teacher
 // 11, 14:10: clashes with 10), 300 (teacher 12, 16:00) and 400 (teacher 13,
 // online), every day; support teachers 20 and 21 of branch 3. Student 1's
@@ -179,7 +191,7 @@ func newWorld(t *testing.T) *world {
 	if _, err := people.Apply(ctx, tx, people.Snapshot{
 		Today: today, StudentsComplete: true, Offices: []people.Office{{ID: 3, Name: "NOVZA"}, {ID: 4, Name: "ONLINE"}},
 		Groups: []people.Group{
-			{ID: 100, Name: "Foundation Math 1", Discipline: "FOUNDATION MATH", LearningType: "GROUP", OfficeID: 3, Schedule: item(1, 14*time.Hour, 10)},
+			{ID: 100, Name: "Foundation Math 1", Discipline: "FOUNDATION MATH", LearningType: "GROUP", OfficeID: 3, Schedule: inRoom("4", item(1, 14*time.Hour, 10))},
 			{ID: 200, Name: "Pre SAT Math 2", Discipline: "PRE SAT MATH", LearningType: "GROUP", OfficeID: 3, Schedule: item(2, 14*time.Hour+10*time.Minute, 11)},
 			{ID: 300, Name: "English 3", Discipline: "PRE SAT ENG", LearningType: "GROUP", OfficeID: 3, Schedule: item(3, 16*time.Hour, 12)},
 			{ID: 400, Name: "Online 4", Discipline: "PRE SAT ENG", LearningType: "ONLINE", OfficeID: 4, Schedule: item(4, 14*time.Hour, 13)},
@@ -299,7 +311,7 @@ func TestCheckAndAlerts(t *testing.T) {
 	w.svc.WithApp(fakeApp{}).WithChannels(Channels{SMS: true, Telegram: true})
 	smsFake := &fakeSMS{fail: 1}
 	tg := &fakeTelegram{sent: map[int64]string{}, blocked: map[int64]bool{702: true}}
-	w.svc.WithSMS(smsFake, "", LangUz).WithTelegram(tg)
+	w.svc.WithSMS(KindHomework, smsFake, "", LangUz).WithTelegram(tg)
 	for _, tch := range []int32{10, 12, 13} {
 		if _, err := w.svc.Attach(ctx, all, "Manager", 20, tch); err != nil {
 			t.Fatal(err)
@@ -359,7 +371,8 @@ func TestCheckAndAlerts(t *testing.T) {
 		t.Errorf("a student of another group: %d", s)
 	}
 	w.do(put, "/v1/teacher/homework-checks/"+id+"/marks/2", support, `{"done":true}`)
-	// Finish: student 1's parents are told.
+	// Finish: student 1, at the lesson, has their parents told.
+	w.there(id)
 	s, body, raw := w.do(post, "/v1/teacher/homework-checks/"+id+"/finish", support, "")
 	if s != http.StatusOK || body["status"] != StatusFinished {
 		t.Fatalf("finish: %d %s", s, raw)
@@ -390,7 +403,7 @@ func TestCheckAndAlerts(t *testing.T) {
 	if n, err := w.svc.Deliver(ctx); err != nil || n != 1 { // the Russian chat
 		t.Fatalf("deliver: %d %v", n, err)
 	}
-	if !strings.Contains(tg.sent[701], "Sardor не сделал(а) домашнее задание к уроку <b>Foundation Math 1</b>") {
+	if !strings.Contains(tg.sent[701], "Sardor не сделал(а) домашнее задание к уроку <b>математики</b> (группа Foundation Math 1)") {
 		t.Errorf("the bot's message: %q", tg.sent[701])
 	}
 	var linked int
@@ -403,7 +416,7 @@ func TestCheckAndAlerts(t *testing.T) {
 		t.Fatalf("the SMS again: %d %v %v", n, err, smsFake.sent)
 	}
 	want := "+998933000001|hw" + strings.Repeat("0", 17)
-	if got := smsFake.sent[0]; !strings.HasPrefix(got, want[:len(want)-1]) || !strings.Contains(got, "SAT MAKON: Sardor "+DayUz(w.now)+" kungi Foundation Math 1 darsiga uy vazifasini bajarmagan") {
+	if got := smsFake.sent[0]; !strings.HasPrefix(got, want[:len(want)-1]) || !strings.Contains(got, "SAT MAKON: Sardor "+DayUz(w.now)+" kungi matematika darsiga uy vazifasini bajarmagan. Iltimos, nazorat qiling.") {
 		t.Errorf("the SMS: %q", got)
 	}
 	w.now = w.now.Add(10 * time.Minute)

@@ -58,6 +58,7 @@ export function IssuesPage() {
   // A student without a parent's number signs in all the same: their own list.
   const people = all.filter((i) => !i.kind.startsWith('parent_phone'));
   const parents = all.filter((i) => i.kind.startsWith('parent_phone'));
+  const numbers = data.data?.parent_numbers;
   const canMerge = !!useMe().data?.rights.includes('merge_accounts');
   const merge = useMergeWebAccount();
   type Issue = (typeof people)[number];
@@ -223,6 +224,15 @@ export function IssuesPage() {
               <p className="small muted" style={{ margin: '4px 0 0' }}>
                 {t('Parents without a number get no SMS or Telegram message when the support teacher marks homework not done, and neither does a number on more than 5 students. Put each parent’s own mobile number in the student’s contact persons in HolliHop.')}
               </p>
+              {numbers && (
+                <p className="small" style={{ margin: '4px 0 0' }}>
+                  {t('HolliHop’s “the system may use this mobile”: yes for {yes} parents’ numbers, no for {no}, not said for {unsaid}. For now messages go to all of them.', {
+                    yes: numbers.allowed,
+                    no: numbers.not_allowed,
+                    unsaid: numbers.not_said,
+                  })}
+                </p>
+              )}
             </div>
             <div className="table-wrap">
               <table>

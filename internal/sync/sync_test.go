@@ -154,9 +154,15 @@ func (f *fakeSource) GetStudents(_ context.Context, since string) ([]hollihop.St
 	return f.students, f.now, nil
 }
 
-type fakeNotifier struct{ msgs []string }
+type fakeNotifier struct {
+	msgs []string
+	fail bool
+}
 
 func (n *fakeNotifier) Notify(_ context.Context, msg string) error {
+	if n.fail {
+		return errors.New("telegram: unreachable")
+	}
 	n.msgs = append(n.msgs, msg)
 	return nil
 }
@@ -426,7 +432,8 @@ func TestRunMirrorsAttendanceRecords(t *testing.T) {
 
 // The parents' numbers (review H1): HolliHop sending no contact persons at
 // all, or far fewer numbers, leaves the stored ones alone and is told to the
-// admins once, until it is well again.
+// admins once, again a week later while it holds, and anew once it was well
+// (N3).
 func TestParentsTrouble(t *testing.T) {
 	pool := testdb.New(t)
 	src, notes := newFixture(30), &fakeNotifier{}
@@ -480,6 +487,25 @@ func TestParentsTrouble(t *testing.T) {
 	}
 	if len(notes.msgs) != 2 || !strings.Contains(notes.msgs[1], "--allow-mass-change") {
 		t.Errorf("told once: %q", notes.msgs)
+	}
+	told := `UPDATE parent_number_troubles SET told_at = told_at - interval '1 day' * $1`
+	for _, step := range []struct{ days, msgs int }{{6, 2}, {1, 3}, {0, 3}} {
+		if _, err := pool.Exec(t.Context(), told, step.days); err != nil {
+			t.Fatal(err)
+		}
+		if run(Options{}); len(notes.msgs) != step.msgs {
+			t.Errorf("%d days more: %d messages, want %d", step.days, len(notes.msgs), step.msgs)
+		}
+	}
+	// A message that failed is sent with the next run.
+	if _, err := pool.Exec(t.Context(), told, 7); err != nil {
+		t.Fatal(err)
+	}
+	notes.fail = true
+	run(Options{})
+	notes.fail = false
+	if run(Options{}); len(notes.msgs) != 4 {
+		t.Errorf("after a message that failed: %d messages", len(notes.msgs))
 	}
 	if run(Options{AllowMassChange: true}); stored() != 0 {
 		t.Errorf("allowed: %d stored", stored())

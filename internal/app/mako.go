@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/nazacd/makonbook-api/internal/demo"
 	"github.com/nazacd/makonbook-api/internal/foundation"
@@ -16,6 +17,10 @@ import (
 type courseMako struct{ t *tutor.Service }
 
 func (m courseMako) On() bool { return m.t.On() }
+
+func (m courseMako) NextAt(ctx context.Context, student int32) (*time.Time, error) {
+	return m.t.CourseNextAt(ctx, tutor.Who{Student: student, Unlimited: student == demo.StudentID})
+}
 
 func (m courseMako) Explain(ctx context.Context, r foundation.ExplainRequest) (foundation.Explanation, error) {
 	who := tutor.Who{Student: r.Student, Enrolled: !r.Registered, Unlimited: r.Student == demo.StudentID}

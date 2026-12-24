@@ -253,6 +253,8 @@ func (h *Handler) retryWrite(w http.ResponseWriter, r *http.Request) {
 type dataQualityResponse struct {
 	Groups []lessons.GroupIssue `json:"groups"` // groups to fix in HolliHop
 	Issues []people.OpenIssue   `json:"issues"` // people who can't sign in
+	// ParentNumbers: whether HolliHop lets the system write to the parents.
+	ParentNumbers people.SystemNumbers `json:"parent_numbers"`
 }
 
 // dataQuality is what admins should fix in HolliHop: groups (no teacher,
@@ -274,7 +276,12 @@ func (h *Handler) dataQuality(w http.ResponseWriter, r *http.Request) {
 		h.internal(w, r, "data quality", err)
 		return
 	}
-	httpx.WriteJSON(w, r, http.StatusOK, dataQualityResponse{Groups: groups, Issues: issues})
+	numbers, err := h.panel.People.SystemNumbers(r.Context(), sc)
+	if err != nil {
+		h.internal(w, r, "parents' numbers", err)
+		return
+	}
+	httpx.WriteJSON(w, r, http.StatusOK, dataQualityResponse{Groups: groups, Issues: issues, ParentNumbers: numbers})
 }
 
 // CodeNotMergeable: the accounts of a self_account_conflict issue changed

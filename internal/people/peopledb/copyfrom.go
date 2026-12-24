@@ -34,6 +34,7 @@ func (r iteratorForInsertEnrollments) Values() ([]interface{}, error) {
 		r.rows[0].BeginDate,
 		r.rows[0].EndDate,
 		r.rows[0].Weekdays,
+		r.rows[0].Joined,
 	}, nil
 }
 
@@ -42,7 +43,7 @@ func (r iteratorForInsertEnrollments) Err() error {
 }
 
 func (q *Queries) InsertEnrollments(ctx context.Context, arg []InsertEnrollmentsParams) (int64, error) {
-	return q.db.CopyFrom(ctx, []string{"enrollments"}, []string{"group_id", "student_client_id", "begin_date", "end_date", "weekdays"}, &iteratorForInsertEnrollments{rows: arg})
+	return q.db.CopyFrom(ctx, []string{"enrollments"}, []string{"group_id", "student_client_id", "begin_date", "end_date", "weekdays", "joined"}, &iteratorForInsertEnrollments{rows: arg})
 }
 
 // iteratorForInsertParentContacts implements pgx.CopyFromSource.

@@ -77,6 +77,29 @@ type Session struct {
 	QR            *QR        `json:"qr,omitempty"` // only while open
 	Counts        Counts     `json:"counts"`
 	Marks         []Mark     `json:"marks"`
+	// ParentsToTell is how many students' parents would be told of an
+	// absence, were it finished now (finished: with the marks as they are).
+	ParentsToTell int `json:"parents_to_tell"`
+}
+
+// Why the absences of a lesson aren't told to parents (spec 43.4).
+const (
+	doubtNobody = "nobody is marked present or late: the attendance may not have been taken"
+	doubtMost   = "the attendance closed by itself with more than half of the group absent: it may not have been taken to the end"
+)
+
+// Doubt says why a finished attendance doesn't look taken ("": it does):
+// nobody was there, or it closed by itself and most are absent. The parents of
+// students nobody marked (pending until the finish) aren't told of an absence
+// then; one that a teacher or an admin marked is always told.
+func Doubt(there, absent int, byItself bool) string {
+	switch {
+	case there == 0 && absent > 0:
+		return doubtNobody
+	case byItself && absent > there:
+		return doubtMost
+	}
+	return ""
 }
 
 // QR is what the teacher's device needs to draw codes (see token.go).
@@ -282,7 +305,9 @@ func (s *Service) setMark(ctx context.Context, id pgtype.UUID, clientID int32, s
 		if err != nil {
 			return fmt.Errorf("load mark: %w", err)
 		}
-		if mark.State == state {
+		// The same mark again changes nothing, except on one the closing set:
+		// then a person confirms it, and an absence's parents are told (spec 43).
+		if mark.State == state && mark.Source.String != "auto" {
 			return nil
 		}
 		if actor.Kind == ActorTeacher && mark.Source.String == ActorAdmin {
@@ -489,7 +514,9 @@ func (s *Service) get(ctx context.Context, id pgtype.UUID) (Session, error) {
 			return Session{}, fmt.Errorf("load session: %w", err)
 		}
 	}
-	marks, err := q.SessionMarks(ctx, id)
+	local := now.In(s.lessons.Location())
+	marks, err := q.SessionMarks(ctx, attendancedb.SessionMarksParams{SessionID: id,
+		Today: date(time.Date(local.Year(), local.Month(), local.Day(), 0, 0, 0, 0, time.UTC))})
 	if err != nil {
 		return Session{}, fmt.Errorf("load marks: %w", err)
 	}
@@ -513,7 +540,15 @@ func (s *Service) get(ctx context.Context, id pgtype.UUID) (Session, error) {
 	} else {
 		out.QR = &QR{Secret: encodeSecret(row.Secret), WindowSeconds: WindowSeconds, ServerTime: now}
 	}
+	byHand, unmarked := 0, 0 // absent, whose parents would be told
 	for _, m := range marks {
+		if m.InGroup && (m.State == StateAbsent || m.State == StatePending) {
+			if s := m.Source.String; m.State == StateAbsent && (s == "teacher" || s == ActorAdmin) {
+				byHand++
+			} else {
+				unmarked++
+			}
+		}
 		mark := Mark{ClientID: m.StudentClientID, FirstName: m.FirstName, LastName: m.LastName, State: m.State}
 		if m.Source.Valid {
 			src := m.Source.String
@@ -534,6 +569,13 @@ func (s *Service) get(ctx context.Context, id pgtype.UUID) (Session, error) {
 			out.Counts.Absent++
 		default:
 			out.Counts.Pending++
+		}
+	}
+	// Group ids below zero are the demo's: nobody is told.
+	if c := out.Counts; row.GroupID > 0 {
+		out.ParentsToTell = byHand
+		if Doubt(c.Present+c.Late, c.Absent+c.Pending, row.FinishedBy.String == "auto") == "" {
+			out.ParentsToTell += unmarked
 		}
 	}
 	return out, nil

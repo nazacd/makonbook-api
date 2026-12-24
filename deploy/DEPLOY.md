@@ -1097,7 +1097,7 @@ one alert to the Telegram chat with the networks they came from. If that alert
 comes, look at `docker compose logs api | grep parent/login`. A code can't be
 changed yet; ask for that if a code leaks.
 
-## Homework checks and parent alerts (migrations 00085, 00086; spec 43)
+## Homework checks and parent alerts (migrations 00085 to 00092; spec 43)
 
 **What it does.** The admin panel (Support → a support teacher → *Teachers
 they serve*) attaches teachers to a support teacher. On each lesson day of
@@ -1105,7 +1105,14 @@ those teachers' groups the worker lays out a **homework check** for the
 support teacher, who marks every student done or not done in the phone app
 from the lesson's start and finishes it; the parents of the students marked
 not done are told by **SMS** (PlayMobile), by the **parents' Telegram bot**
-and in the **app**. The panel shows the day's checks, the alerts' log and the
+and in the **app**. After **every** lesson with attendance taken, in any group, the
+parents of the students absent are told the same ways, 10 minutes after the
+latest of the lesson's end, its attendance being finished and the last change of its
+marks (never more than 24 hours after the lesson's end). When the
+attendance doesn't look taken (nobody present, or closed by itself with more than half
+absent), only the parents of students the teacher marked absent by hand are told; the
+alerts' log says so. Homework is told once the attendance says the
+student is there, or 30 minutes after the lesson's end without one. The panel shows the day's checks, the alerts' log and the
 clashes (Support → Homework checks, Parent alerts, Clashes). Parents'
 numbers come from HolliHop's contact persons with the sync; students without
 one are listed in HolliHop → Issues.
@@ -1115,38 +1122,96 @@ one are listed in HolliHop → Issues.
 0. In the server's compose file give the `worker` service
    `stop_grace_period: 75s` (as in `deploy/docker-compose.yml`): a message being
    sent when the worker stops is then finished and recorded, not lost track of.
-1. `docker compose pull && docker compose run --rm api migrate up` (00085, 00086
-   and 00087), then `docker compose up -d`. Each waits at most 5 seconds for a
-   lock (a sync holds one while it writes) and then gives up with "canceling
-   statement due to lock timeout" instead of making the apps wait: nothing of
-   that migration is applied, run `migrate up` again a minute later. The next sync (within 15 minutes)
+1. `docker compose pull && docker compose run --rm api migrate up && docker
+   compose up -d` (00085 to 00092): **`up -d` only after `migrate up`
+   succeeded** (the `&&`), because the new API and worker don't start with
+   migrations missing, while the old ones keep working. Not during a sync (every
+   15 minutes; the nightly full one takes longer) nor a backup. Each migration
+   waits at most 5 seconds for a lock and then gives up with "canceling statement
+   due to lock timeout" instead of making the apps wait: nothing of that one is
+   applied, those before it are (`migrate up` doesn't say so then); run the same
+   command again a minute later until it succeeds. While 00086 waits, the
+   notifications' lists wait with it, at most those 5 seconds; while 00090 waits, everything that
+   reads `enrollments` (lessons, groups, sign-in) does. The old API and worker work on beside the new
+   schema, and the old worker can send what the new API writes: a homework alert is
+   as before, one that waits for the attendance is in a table it doesn't read, and
+   absences are written by the new worker only, which starts when the old one has
+   stopped (one `worker` container: don't scale it). The next sync (within 15 minutes)
    copies the parents' numbers; the nightly full sync reads every student's.
-2. The parents' bot: create a bot with @BotFather (name it for parents, for
+   Then **nginx**: `deploy/nginx-api.conf` has a new location for Mako's
+   explanation of a homework mistake (`…/mako`), which may take 58 seconds: it
+   waits 75 instead of 60. Copy that `location` block into the api.makonbook.uz
+   `listen 443` server of `/opt/sat-makon/makonbook/nginx/default.conf` (step 4:
+   write the file in place), just above its `location / {`, and reload:
+
+   ```bash
+   docker exec makonbook-nginx grep -c "homework/mistakes" /etc/nginx/conf.d/default.conf   # expect 1 or more
+   docker exec makonbook-nginx nginx -t && docker exec makonbook-nginx nginx -s reload
+   ```
+
+   Without it a slow explanation ends as "504 Gateway Time-out" in the phone app;
+   asking again shows the one he made meanwhile.
+2. **First the teachers' phone app.** Leave `TELEGRAM_PARENTS_TOKEN` empty and
+   `PARENT_SMS_ABSENCE=off` until the teachers have the version of the phone app
+   that shows, before Finish, how many parents would be told of an absence
+   (`parents_to_tell`). Without it a teacher who presses Finish with one student of
+   fifteen scanned tells 14 parents and doesn't know it. The token turns on
+   absences and homework by the bot together. `PARENT_SMS` (homework only)
+   needn't wait.
+   Then the parents' bot: create a bot with @BotFather (name it for parents, for
    example "SAT MAKON Ota-onalar"), put its token in `.env` as
    `TELEGRAM_PARENTS_TOKEN=…`, and add the `parents-bot` service of
    `deploy/docker-compose.yml` to the server's compose file. `docker compose up
    -d`; `docker compose logs parents-bot` says "parents bot started" with its
    username. Give parents the link `https://t.me/<username>`. The worker and
    the API need the same token (they send the alerts and know there is a bot).
-3. The SMS: ask PlayMobile to approve the alert's text (the drafts are in
-   `internal/homework/texts.go`, `SMSUz` and `SMSRu`), or a template with the
-   variables `name`, `group` and `date` (then `PLAYMOBILE_PARENT_TEMPLATE_ID=`
-   its id). Until then leave `PARENT_SMS=off`: alerts go by the bot and the app
+3. The SMS: ask PlayMobile to approve the two texts (in
+   `internal/homework/texts.go`, `HomeworkSMSUz` and `AbsenceSMSUz`), or a
+   template of each with the variables `name`, `subject` ("matematika", "ingliz
+   tili", or the group's name when neither it nor the course the group follows says one) and `date` (then `PLAYMOBILE_PARENT_TEMPLATE_ID=`
+   and `PLAYMOBILE_ABSENCE_TEMPLATE_ID=` their ids). Until then leave `PARENT_SMS=off`: alerts go by the bot and the app
    only. Then `PARENT_SMS=on` (and `PARENT_SMS_LANG=uz`, `ru` or `both`) and
    `docker compose up -d`. It uses the same `SMS_PROVIDER=playmobile` account
    as the sign-in codes; with another gateway the services don't start.
-4. Attach the first support teachers' teachers in the panel. Checks appear for
+   Absences by SMS have a **switch of their own**, `PARENT_SMS_ABSENCE=on` (off by
+   default: one SMS per absent student and parent's number after every lesson,
+   so look at a week's absences first). Only lessons that end after the worker
+   started with it on are told by SMS; the same for the bot and its token. By the
+   bot and in the app absences are told without a switch.
+4. HolliHop's "the system may use this mobile" isn't heeded: messages go to all
+   the parents' numbers. The panel's HolliHop → Issues, and `makonbook sync`'s
+   summary (`allow_system_messages`), say how many allow it, don't, or don't
+   say, to decide whether it should be.
+5. Attach the first support teachers' teachers in the panel. Checks appear for
    lessons from then on (the worker plans the day's every two minutes).
+
+**Roll back.** The worker before these migrations stops at an absence alert (it
+looks for its homework check), and sends nothing more. So undo the migrations
+**before** the image goes back, with the new image still set in `.env`:
+
+```bash
+docker compose stop worker parents-bot api
+for i in 1 2 3 4 5; do docker compose run --rm api migrate down; done   # 00092, 00091, 00090, 00089, 00088
+```
+
+Then set the previous `sha-…` in `.env` and `docker compose up -d`. This is for going
+back to an image with 00087; look at `migrate status` first, and run only the downs
+of the migrations the older image doesn't have. It deletes the absences' log and
+what waited (homework not told yet stays untold); homework alerts, checks and links stay.
 
 **When something is wrong.** Support → Parent alerts shows each alert's status
 and error. SMS and bot messages go from 08:00 to 22:00 (a check finished later:
-at 08:00), and not later than 24 hours after the check. A refused one is tried
-three times, a minute and five minutes apart; one with no clear answer (a
+at 08:00), and not later than 24 hours after the check or the lesson's end. A refused one is tried
+again after 1, 5, 15 and 30 minutes and then every hour until then; one with no clear answer (a
 timeout) is "Unclear, not sent again", because it may have arrived; a chat that
-blocked the bot is unlinked. The sync tells the admins' chat once when HolliHop
-sends no contact persons at all, or when a run would drop more than 20 percent
-of the parents' numbers: the stored ones are kept until it is well again, or
-until `makonbook sync full --allow-mass-change` says the change is real. `docker compose logs worker |
+blocked the bot is unlinked. The admins' chat is told of the alerts that failed or
+stayed unclear, once an hour at most, with counts and reasons. The sync tells it
+when HolliHop sends no contact persons at all, or when the runs of a day would
+drop more than 20 percent of the parents' numbers, and again every week while
+that holds: no number is dropped (new and changed ones still go in) until it is
+well again, or until `makonbook sync full --allow-mass-change` says the change is
+real (that flag lifts the sync's other mass-change guard too: look at what the
+run would do first). `docker compose logs worker |
 grep homework` shows the sending; numbers are never written to the log.
 
 ## Push notifications (migration 00073; spec 39)

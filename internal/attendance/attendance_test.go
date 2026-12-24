@@ -236,8 +236,14 @@ func TestAttendanceFlow(t *testing.T) {
 	// Scans: on time, repeated, from a phone that already checked someone in.
 	e.clock = at("13:55")
 	w := Window(e.clock)
+	if session["parents_to_tell"] != 0.0 { // nobody there yet: finished now, it would tell nobody
+		t.Errorf("parents to tell with nobody there = %v", session["parents_to_tell"])
+	}
 	if status, body := e.scan(s1, session, w, "phone-1"); status != 200 || body["state"] != "present" || body["already"] != false {
 		t.Errorf("scan: %d %v", status, body)
+	}
+	if _, body := e.do("GET", "/v1/attendance/sessions/"+session["id"].(string), teacher, nil); body["parents_to_tell"] != 3.0 {
+		t.Errorf("parents to tell with one there = %v", body["parents_to_tell"])
 	}
 	if status, body := e.scan(s1, session, w, "phone-1"); status != 200 || body["already"] != true {
 		t.Errorf("rescan: %d %v", status, body)
@@ -270,7 +276,7 @@ func TestAttendanceFlow(t *testing.T) {
 	mark := func(client, state string) (int, map[string]any) {
 		return e.do("PUT", "/v1/attendance/sessions/"+id+"/marks/"+client, teacher, map[string]string{"state": state})
 	}
-	if status, body := mark("4", "absent"); status != 200 || states(body)[4] != "absent" {
+	if status, body := mark("4", "absent"); status != 200 || states(body)[4] != "absent" || body["parents_to_tell"] != 2.0 {
 		t.Errorf("mark absent: %d %v", status, body)
 	}
 	if status, body := e.scan(s4, session, Window(e.clock), "phone-4"); status != 409 || code(body) != "marked_absent" {
@@ -305,6 +311,9 @@ func TestAttendanceFlow(t *testing.T) {
 	if got := states(done); got[1] != "present" || got[2] != "late" || got[4] != "present" || got[5] != "absent" {
 		t.Errorf("final marks = %v", got)
 	}
+	if done["parents_to_tell"] != 1.0 {
+		t.Errorf("parents to tell of a finished one = %v", done["parents_to_tell"])
+	}
 	counts := done["counts"].(map[string]any)
 	if counts["present"] != 2.0 || counts["late"] != 1.0 || counts["absent"] != 1.0 || counts["pending"] != 0.0 {
 		t.Errorf("counts = %v", counts)
@@ -333,6 +342,68 @@ func TestAttendanceFlow(t *testing.T) {
 	}
 	if students != 2 || teachers != 3 || system != 1 {
 		t.Errorf("audit: %d by students, %d by teachers, %d by system", students, teachers, system)
+	}
+}
+
+// With nobody there, only the parents of those marked absent by hand would be
+// told (spec 43.4).
+func TestParentsToTellByHand(t *testing.T) {
+	e := setup(t)
+	teacher := e.signIn("+998901000010", "0010")
+	e.clock = at("13:50")
+	_, session := e.do("POST", "/v1/attendance/sessions", teacher, map[string]any{"group_id": 100, "date": "2026-10-12"})
+	path := "/v1/attendance/sessions/" + session["id"].(string)
+	for i, client := range []string{"1", "2", "4", "5"} {
+		if _, body := e.do("PUT", path+"/marks/"+client, teacher, map[string]string{"state": "absent"}); body["parents_to_tell"] != float64(i+1) {
+			t.Errorf("%d marked absent: %v to tell", i+1, body["parents_to_tell"])
+		}
+	}
+	if _, body := e.do("POST", path+"/finish", teacher, nil); body["parents_to_tell"] != 4.0 {
+		t.Errorf("finished: %v to tell", body["parents_to_tell"])
+	}
+}
+
+// After Finish with nobody scanned, all are absent by the closing. A teacher
+// who confirms one has said so by hand: the parents are told (spec 43.4).
+func TestConfirmAbsentAfterFinish(t *testing.T) {
+	e := setup(t)
+	teacher := e.signIn("+998901000010", "0010")
+	e.clock = at("13:50")
+	_, session := e.do("POST", "/v1/attendance/sessions", teacher, map[string]any{"group_id": 100, "date": "2026-10-12"})
+	path := "/v1/attendance/sessions/" + session["id"].(string)
+	if _, body := e.do("POST", path+"/finish", teacher, nil); body["parents_to_tell"] != 0.0 {
+		t.Fatalf("finished: %v to tell", body["parents_to_tell"])
+	}
+	e.clock = at("13:55")
+	for range 2 { // the second time changes nothing
+		if _, body := e.do("PUT", path+"/marks/1", teacher, map[string]string{"state": "absent"}); body["parents_to_tell"] != 1.0 {
+			t.Errorf("confirmed: %v to tell", body["parents_to_tell"])
+		}
+	}
+	var source string
+	var changes int
+	if err := e.pool.QueryRow(t.Context(), `SELECT (SELECT source FROM attendance_marks WHERE student_client_id = 1),
+		(SELECT count(*) FROM attendance_audit WHERE student_client_id = 1 AND actor_kind = 'teacher')`).Scan(&source, &changes); err != nil {
+		t.Fatal(err)
+	}
+	if source != "teacher" || changes != 1 {
+		t.Errorf("source %s, %d changes by the teacher", source, changes)
+	}
+}
+
+// When a finished attendance looks not taken (spec 43.4).
+func TestDoubt(t *testing.T) {
+	for _, c := range []struct {
+		there, absent int
+		byItself      bool
+		want          string
+	}{
+		{0, 3, false, doubtNobody}, {0, 3, true, doubtNobody}, {1, 2, true, doubtMost}, {1, 2, false, ""},
+		{1, 1, true, ""}, {2, 1, true, ""}, {3, 0, true, ""}, {0, 0, true, ""},
+	} {
+		if got := Doubt(c.there, c.absent, c.byItself); got != c.want {
+			t.Errorf("%+v: %q", c, got)
+		}
 	}
 }
 

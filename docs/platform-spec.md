@@ -233,7 +233,9 @@ full|incremental` runs one by hand.
 3. Teacher's screen shows a QR that **rotates every 10 s**, plus a live list "18 / 22 present" (polls every 3 s).
 4. Student scans in the app (or with the system camera — QR is a deep link `makonbook://att/<session>/<window>/<sig>` that opens the app).
 5. Server validates and records the scan.
-6. Teacher taps **Finish** (or it auto-finishes at lesson end + 15 min). Results are queued for HolliHop.
+6. Teacher taps **Finish** (or it auto-finishes at lesson end + 15 min). Results are queued for HolliHop. The session's
+   `parents_to_tell` is how many students' parents would be told of an absence were it finished now (43.4), for the
+   button to say so; while nobody is present or late, only those marked absent by hand.
 
 ### 8.2 QR token
 - `window = floor(unix_time / 10)`; `sig = base64url_nopad(HMAC-SHA256(session_secret, "<session_id>:<window>"))[:16]`, session id as a lowercase UUID string (exact format: `api/openapi.yaml`, `AttendanceQR`).
@@ -604,6 +606,7 @@ the rest of the app stays English.
 - `GET /v1/parent/child`: the child and their groups, as in `/v1/me` (schedule, rooms, teachers).
 - `GET /v1/parent/attendance`: the table the student sees (`/v1/me/attendance`).
 - `GET /v1/parent/rating?month=`: the child's month of teachers' ratings and their term grades (29.11, 30).
+- `GET /v1/parent/homework-checks`: the child's homework marks of the last 60 days' finished checks (43.3).
 - The app: the next class, a card per group with its schedule and attendance (one tap: every lesson), the
   child switcher, the language, add or remove a child. A student can still sign in on a parent's phone (a
   shared phone); signed out, the phone goes back to the parent's screens.
@@ -624,13 +627,19 @@ the rest of the app stays English.
   number (libphonenumber, as 5; a fixed line can't take an SMS) is kept once; the others are dropped and counted
   (`parent_phones` in the sync's report). A student the run read is replaced whole; an incremental run's unchanged
   students keep theirs (HolliHop's `lastUpdatedFrom` counts contact changes). HolliHop's `UseMobileBySystem` is
-  kept for the mobile (`use_by_system`) and not used yet.
+  kept for the mobile (`use_by_system`) and not used yet: messages go to every number. For deciding, the panel's
+  HolliHop issues (`parent_numbers` of `GET /v1/admin/data-quality`, by branch) and `makonbook sync`'s summary
+  (`allow_system_messages`) count the numbers it allows, doesn't allow and doesn't say of (each number once; a contact
+  person's `Phone` has no such mark).
 - **Not sent isn't empty.** A student HolliHop sends **without the `Agents` field** (or null) keeps what is stored,
   and their issue stays as it was; the sync's report counts them (`parents_not_sent`). A full run where **no**
   student has the field says so (`parents` in the report, a warning in `makonbook sync`'s summary). A run that would
-  drop **more than 20 percent** of the stored numbers (and at least 10) changes none of them
-  (`parent_phones_kept`), unless run with `--allow-mass-change`. Either trouble is told to the admins' chat
-  **once**, until a run of the same mode is well again.
+  drop **more than 20 percent** of the stored numbers (and at least 10), counted together with what the runs of the
+  **last 24 hours** dropped (`parent_number_drops`), drops **none** (`parent_phones_kept`), unless run with
+  `--allow-mass-change`. Only the deletions are held back: added and changed numbers go in (a student who would be left
+  with fewer numbers keeps the old ones beside the new). Either trouble is told to the admins' chat when it starts and
+  **every week** while it holds, until a full run is well again (`parent_number_troubles`); a message that failed is
+  sent with the next run.
 - A number on **more than 5 active students** is a filler, not a parent's: nothing is sent to it, the bot doesn't
   link it, and each of those students is an issue `parent_phone_shared` (the number masked).
 - The numbers of a student who is **no longer active** are deleted with the next sync; a returning student gets
@@ -2784,14 +2793,15 @@ And what parents are told (39.6), written only for a child whose code some phone
 
 | What | When |
 |---|---|
-| "Ali darsga kelmadi" / "Ali darsga kechikdi" (absent, late), with the group and the day | 10 minutes after the lesson's attendance was closed (a mark the teacher sets right at once is not told wrong), for lessons closed in the last 6 hours |
+| "Ali darsga kelmadi" (absent), with the subject, the group and the day | 10 minutes after the lesson's end or the moment its attendance was finished, or its marks last changed, whichever is latest, with the SMS and the bot's message; nobody when the attendance doesn't look taken (43.4) |
+| "Ali darsga kechikdi" (late), with the group and the day | 10 minutes after the lesson's attendance was closed (a mark the teacher sets right at once is not told wrong), for lessons closed in the last 6 hours |
 | "Yangi baho: Math A" | with the student's own notification of a new rating (29), in its transaction |
 | "Imtihon natijasi: Mid-term exam, Math" | when a term exam's results are published (35) |
 | "Ofis javob berdi", with the answer | when the office handles a report: to the phone that wrote it alone |
-| "Ali: uy vazifasi bajarilmagan" (homework not done), with the group and the day | when the support teacher finishes a check that marked the child not done (43.4); kind `homework`, the parent's category `homework` |
+| "Ali: uy vazifasi bajarilmagan" (homework not done), with the subject, the group and the day | when the support teacher finishes a check that marked the child not done, unless they were absent (43.4); kind `homework`, the parent's category `homework` |
 
 All of a parent's wording, in Uzbek with Russian and English beside it, is in `internal/push/parents.go`, but the
-homework alert's (the app's notice, the SMS and the bot), which is in `internal/homework/texts.go`.
+homework's and an absence's (the app's notice, the SMS and the bot), which is in `internal/homework/texts.go`.
 
 ### 39.9 The Arena: telling a player who is away
 
@@ -3383,7 +3393,7 @@ the homework rule (43.1).
 The owner's decisions are the curriculum repository's `docs/workflow-plan.md` (sections 4, 5 and 7: step 2).
 Built in `internal/foundation` (the rule), `internal/tutor` (Mako on a course's exercise), `internal/people` and
 `internal/sync` (the parents' numbers, 12.5), `internal/homework` (attachments, the check, the alerts),
-`internal/parentbot` (the parents' Telegram bot); migrations 00085 to 00087.
+`internal/parentbot` (the parents' Telegram bot); migrations 00085 to 00092.
 
 ### 43.1 Homework done in the app
 - A lesson's core homework is **done in the app** (`homework.done_in_app`) when every exercise is final, every
@@ -3392,14 +3402,15 @@ Built in `internal/foundation` (the rule), `internal/tutor` (Mako on a course's 
   attempts of the lesson) is wrong after its two tries. A self-checked exercise is never one (it has no tries), nor
   can a later attempt, once the answer was shown, undo a mistake.
 - **Revised**: its solution opened (`POST …/homework/mistakes/{item}/solution`: the exercise with its answer and
-  what was typed, and the lesson's worked examples and "your turn" exercises of the same set with their hints and
+  what was typed, and the lesson's worked examples (their lines) and "your turn" exercises of the same set with their hints and
   solutions) **and** gone over with Mako (`…/mako`, 34.6). Mako is required only where he is: an enrolled student
   while he is set up (`mako_required`); a free account, or Mako off, revises by the solution alone. So it does when
   the student **asked and he couldn't answer** (out of reach, declined, or the school's day used up: 200 with
   `explanation` null and `unavailable`; the mistake is `asked`, `foundation_revisions.asked_at`). The student's
   **own daily limit** doesn't count as asked: `429 tutor_limit` with `error.next_at`, the next midnight. An
-  explanation costs one message, and homework mistakes are explained up to `TUTOR_DAILY_LIMIT` messages a day and
-  never fewer than 50, more than any lesson's core homework has (34 at most), so one homework waits a day at most.
+  explanation costs one message, and so does a refusal, once: Mako declining is remembered
+  (`tutor_threads.refused_at`), and asking again gets the same answer with no call. Homework mistakes are explained up
+  to `TUTOR_DAILY_LIMIT` messages a day and never fewer than 50, more than any lesson's core homework has (34 at most), so one homework waits a day at most.
 - **Similar problems** (`…/similar`): each an attempt of kind **`homework_similar`** (one exercise, place
   `<lesson>/<mistake>`, own pace, checked by `…/attempts/{id}/items/{item}/check`, no XP), one at a time until three
   are right. Similar: an exercise of the **same set** (so the same topic), never one the course names anywhere (the
@@ -3412,7 +3423,9 @@ Built in `internal/foundation` (the rule), `internal/tutor` (Mako on a course's 
   (usually another mistake's similar problem) it isn't exhausted: `409 similar_open` names that attempt. Three
   right: `409 similar_done`.
 - `GET …/lessons/{id}/homework` (the courses' and Foundation paths): the progress (`final`/`total`, `mistakes`,
-  `revised`, `similar_done`, `similar_right` per mistake, `exhausted` (the mistakes that ran out before three), `done_in_app`, `mako_required`) and each mistake (typed,
+  `revised`, `similar_done`, `done` (mistakes with both), `similar_right` per mistake, `exhausted` (the mistakes that
+  ran out before three), `done_in_app`, `mako_required`), `mako_next_at` (when Mako can be asked again, the student's
+  own daily limit used up; else null) and each mistake (typed,
   solution opened, explained, asked, similar right/tried/needed, exhausted, done, the similar problem open), with the
   mistakes' exercises and answers. The map's and lesson's `progress.homework` and the teacher's table's
   `lessons[].homework` carry the progress. The student's own work: whatever the lesson's lock now.
@@ -3447,73 +3460,124 @@ Built in `internal/foundation` (the rule), `internal/tutor` (Mako on a course's 
   **closed** without alerts (`status`: open, finished, closed).
 - It **covers** the homework given since the group's previous **finished** check, by the **school's days**
   (Tashkent): the app's homework of the **lessons** the group's flow started or set from the day of that check
-  (`covers_from`, a date) until the day **before** this one (the first check: the last lesson started before it),
-  and paper or PDF homework the app doesn't know about. A lesson started on a lesson day is that day's, whether
-  the teacher pressed Start before, during or after it: its homework is for the next one, and is checked once. For
-  a student who joined the group later, the lessons started before they joined are left out.
+  (`covers_from`, a date) until the day **before** this one (the first check: the last lesson taught before it),
+  and paper or PDF homework the app doesn't know about. A started lesson **belongs to the group's first lesson day on
+  or after** the day Start was pressed: that same day whether it was pressed before, during or after the lesson; the
+  next one when pressed on a day without a lesson. So nobody is asked for homework not taught yet, and each lesson is
+  asked for exactly once; one taught on Monday and started only on Tuesday is asked for one lesson later. The lesson
+  days are the schedule as planned (`lesson_days`), with every day a lesson surely was (its attendance was opened, or
+  its homework checked). When a lesson is **cancelled**, there is no check that day and a start waits for the next
+  lesson day that stays; when it is **moved**, the start goes with it.
+- For a student who **joined** the group later, the lessons taught before they joined are left out. A renewed enrollment is
+  no new student: enrollments of the same group that overlap, or follow within **14 days** (`renewalGap`), are one
+  stay, from the first one's day (`enrollments.joined`, worked out by the sync from HolliHop's whole history).
 - Only the students on the group's list **now** are counted (`marked`, `not_done`), are `last`, and have their
   parents told; the group's teachers still see the mark of one who left.
 - Support teachers (`403 not_support_teacher` otherwise), the phone app's swipe cards: `GET
-  /v1/teacher/homework-checks?day=` (their checks, by time, with counts and `can_mark_now`), `GET …/{id}` (each
+  /v1/teacher/homework-checks?day=` (their checks, by time, with the teachers, the room, counts and `can_mark_now`), `GET …/{id}` (each
   student enrolled that day: name, photo, the app's homework of the lessons covered by 43.1 with `done_in_app` (null
   when there is none to do; a lesson taught outside the app owes nothing), the mark; `last`: the last mark's
   student), `PUT …/{id}/marks/{client_id} {done}`, `POST …/{id}/take-back {client_id}` (the last mark only:
   `409 mark_changed`, `409 nothing_to_take_back`), `POST …/{id}/finish {confirm?}` (with students not marked:
-  `409 students_unmarked` with `error.unmarked`, unless `confirm`). `409 check_not_open` before it opens,
+  `409 students_unmarked` with `error.unmarked`, unless `confirm`; a student the attendance marks **absent** needs no
+  mark: they aren't counted; each card carries `attendance`, present, late, absent or null). `409 check_not_open` before it opens,
   `409 check_closed` after. Only the check's support teacher marks; the panel reads.
-- The group's teachers: `GET /v1/teacher/groups/{id}/homework-checks` (60 days, each student's mark and who made
-  it). The student: `GET /v1/me/homework-checks`. The panel (read only, the support right): `GET
+- The group's teachers: `GET /v1/teacher/groups/{id}/homework-checks` (60 days, each student's mark, who made
+  it, and `attendance` as on the card). The student: `GET /v1/me/homework-checks`. Their parents: `GET
+  /v1/parent/homework-checks` (the session's child only; finished checks of the last 60 days the child has a mark in:
+  day, group, subject, done or not, the course lessons it covered since the child joined; not who marked; by the alerts' rule, 43.4, not of a lesson the child was absent from, nor before
+  that is decided). The panel (read only, the support right): `GET
   /v1/admin/homework/checks?day=&office_id=`, `GET …/checks/{id}` (Support → Homework checks).
 - Tables: `homework_checks` (group, day, support teacher, the day's teachers, starts and ends, covers_from, status,
   finished_at; one per group and day), `homework_marks` (check, student, done, by, when, order).
 
 ### 43.4 Parent alerts
-- **When a check is finished**, for each student marked **not done**, **once per check**. A check is one lesson of
-  one group, so a student with a Math and an English lesson the same day has two checks, and their parents can get
-  **two alerts** that day, each naming its group:
+Two kinds (`homework_alerts.kind`), by the same machinery:
+- **`homework`**: when a check is finished, for each student marked **not done**, **once per check**, unless they were
+  absent. One rule decides that (`presence` in `internal/homework`), for the alerts, again just before sending, and for
+  the parents' list (43.3):
+  - present or late: there, at once;
+  - absent: absent only when **the absence itself is settled**, that is, the attendance is finished, nothing changed for 10
+    minutes, and the doubt rule below doesn't hold the student back. Then nothing is told of the homework (one line in the
+    log says so). Until then it **waits** (`homework_waits`; the app's notice too), so a student set right in time gets
+    the homework alert;
+  - pending, no attendance, or held back by the doubt rule: the attendance says nothing, and the homework is told **30
+    minutes** (`AttendanceNever`) after the lesson's end.
+- **`absence`**: for each student absent from a lesson, in **every** group with attendance taken (a support teacher or
+  not), **10 minutes** (`AbsenceAfter`) **after the latest of the lesson's end, the moment its attendance was finished and
+  the last change of any of its marks**, so a teacher filling in a forgotten attendance has 10 quiet minutes after the
+  last mark; by SMS, bot and app alike. Never while the lesson runs, even when the teacher closed the attendance early.
+  **Once per student and lesson**: the lesson is taken once (`absence_lessons`), and a later correction tells nothing
+  more; one made before an SMS or a bot message goes stops it, and messages still waiting (for the morning, a new try)
+  wait 10 minutes more after any change of the lesson's marks. Nothing is told more than 24 hours after the lesson's
+  end, however late the attendance was finished.
+- **An attendance that doesn't look taken** (`attendance.Doubt`): nobody is present or late, however it was closed; or it
+  closed by itself and more than half of the students are absent. Then the absences of students **nobody marked** (pending
+  until the finish) are not told: the log has a `skipped` line for each with the reason. A student a teacher or an admin
+  **marked absent by hand is always told**, also alone in the group or with the whole group absent. Choosing "Absent" for a student the closing marked absent counts as by hand. When a mark is changed
+  later, the same rules look at the marks as they are then (within the 24 hours): the lines go and the absences are told,
+  or new lines say why not (`absence_held`); nobody is told twice.
+- The student must **still be in the group**, both when an alert is written and when it is sent: on the group's list on the
+  lesson's day and enrolled today or later (`still_in_group`; a renewal counts, by the day the stay began, `joined`).
+- A lesson is one of one group, so a student with a Math and an English lesson the same day can bring their parents
+  **two alerts** that day: each says its **subject**. The subject is what the group's **name** says
+  (`satresults.GroupSubject`; math or English), else that of the **course its teachers follow in the app** (the last one
+  they started a lesson of); when neither says one, or the name says both, the group's name stands in its place. Never
+  HolliHop's discipline, which is often wrong.
+- Each tells:
   - an **SMS** to each of the student's parents' numbers that is Uzbek (a foreign one is `skipped`), through the
-    SMS gateway (`SMS_PROVIDER=playmobile`), a message kind of its own (not the codes'): its text, or with
-    `PLAYMOBILE_PARENT_TEMPLATE_ID` that template with the variables `name`, `group` and `date`; in
-    `PARENT_SMS_LANG` (uz, ru or both); only with `PARENT_SMS=on`, which needs `playmobile` (or `log` in
+    SMS gateway (`SMS_PROVIDER=playmobile`), in `PARENT_SMS_LANG` (uz, the default; ru or both): its text, or a
+    Playmobile template with the variables `name`, `subject` and `date` (`group` is no longer one). A switch and a
+    template for each kind: `PARENT_SMS=on` with `PLAYMOBILE_PARENT_TEMPLATE_ID`, `PARENT_SMS_ABSENCE=on` (off by
+    default: it sends many more) with `PLAYMOBILE_ABSENCE_TEMPLATE_ID`. Both need `playmobile` (or `log` in
     development): its client tells a refusal from an unclear result; the message id is the alert's, the same on a
     retry;
   - a **Telegram** message from the **parents' bot** to each chat linked with one of those numbers;
-  - the **app's** notice (39.6, kind `homework`) to the phones that hold the child's code.
-- Each is a row of `homework_alerts` (check, student, channel `sms`/`telegram`/`app`/`none`, target, status
-  `pending`/`sending`/`sent`/`failed`/`skipped`/`unknown`, tries, error), unique per check, student, channel and
-  target. The worker claims and sends them one at a time, every 30 seconds.
-- **Never twice.** Only a **clear refusal** is tried again (a minute, then five minutes later, three tries in all):
-  no connection was made, the gateway or Telegram answered with a refusal (not 408, 502 or 504, nor any 5xx of
-  Telegram). When it isn't clear whether the message went (a timeout, a lost connection, a worker killed while
-  sending) the alert is **`unknown`** and never sent again. A worker that is stopped finishes and records the one
-  it is sending first. A chat that blocked the bot is unlinked.
+  - the **app's** notice (39.6, kind `homework` or `attendance`) to the phones that hold the child's code.
+- **From when**: absences go by SMS only for lessons that ended after `PARENT_SMS_ABSENCE` was turned on, and by the bot
+  after it had a token: the worker writes when it first finds each on (`absence_channels`) and forgets it when off.
+- Each is a row of `homework_alerts` (kind, check or attendance session, student, channel
+  `sms`/`telegram`/`app`/`none`, target, status `pending`/`sending`/`sent`/`failed`/`skipped`/`unknown`, tries, error),
+  unique per check or session, student, channel and target. The worker claims and sends them one at a time, every 30
+  seconds.
+- **Never twice.** Only a **clear refusal** is tried again, after 1, 5, 15 and 30 minutes and then every hour, until
+  the alert is too old (below): no connection was made, the gateway or Telegram answered with a refusal (not 408, 502
+  or 504, nor any 5xx of Telegram). When it isn't clear whether the message went (a timeout, a lost connection, a worker
+  killed while sending) the alert is **`unknown`** and never sent again. A worker that is stopped finishes and records
+  the one it is sending first. A chat that blocked the bot is unlinked.
+- **Failures are told**: alerts that ended `failed` or `unknown` go to the admins' chat, at most **once an hour**
+  (`ReportEvery`): how many of each kind and channel, and the reasons, with no name and no number.
 - **Sending hours**: SMS and the bot's messages go only from **08:00 to 22:00** Tashkent time (`SendFrom`,
-  `SendUntil` in `internal/homework`); a check finished later is sent at 08:00. An alert not sent **24 hours** after
-  its check was finished is `skipped` ("too late"). Just before sending, the number must still be one of the
-  student's parents' (12.5), or the chat still linked with one; else `skipped`. The app's push has its own quiet
-  hours (39).
-- The log: `GET /v1/admin/homework/alerts?day=&office_id=` (numbers with their last two digits only;
-  Support → Parent alerts).
+  `SendUntil` in `internal/homework`); one due later is sent at 08:00. An alert not sent **24 hours** after
+  its check was finished or its lesson ended is `skipped` ("too late"), or `failed` when it was refused until then. Just
+  before sending, the student must still be in the group, the number must still be one of the student's parents' (12.5), or the chat still linked with one, and
+  the attendance must still say so (absent for an absence, not absent for homework); else `skipped`. The app's push
+  has its own quiet hours (39).
+- The log: `GET /v1/admin/homework/alerts?day=&office_id=` (both kinds, by the lesson's day; numbers with their last two
+  digits only; Support → Parent alerts).
 - **The bot** (`makonbook parents-bot`, `TELEGRAM_PARENTS_TOKEN`): `/start` greets in Uzbek with a button to share
   one's own contact and one for Russian (`/lang` switches); a shared contact that is the sender's own is looked up
   in the parents' numbers of active students: found, the chat is linked (`parent_bot_chats`: chat, phone, language)
   and the children named; not found, the parent is asked to have the office add the number. Until a parent links,
   they get SMS only. `/stop` unlinks. Private chats only; numbers never in the log.
-- **The words** (drafts for the owner, one place: `internal/homework/texts.go`), the child's first name, the group
-  and the date:
-  - SMS, Uzbek: "SAT MAKON: Ali 24-dekabr kungi Math 1 darsiga uy vazifasini bajarmagan. Iltimos, unga yordam
-    bering." Russian: "SAT MAKON: Ali не сделал(а) домашнее задание к уроку Math 1 24 декабря. Пожалуйста,
-    поддержите ребёнка."
-  - The bot, Uzbek: "Uy vazifasi bajarilmagan. Ali 24-dekabr kungi Math 1 darsiga uy vazifasini bajarmagan.
-    Iltimos, unga yordam bering va vazifani birga ko‘rib chiqing." Russian: "Домашнее задание не выполнено. Ali не
-    сделал(а) домашнее задание к уроку Math 1 24 декабря. Пожалуйста, поддержите ребёнка и посмотрите задание
-    вместе."
-  - The app: "Ali: uy vazifasi bajarilmagan" / "Ali: домашнее задание не выполнено", the group and the day.
+- **The words** (the owner's; one place: `internal/homework/texts.go`), the child's first name, the subject and the
+  date. An Uzbek SMS is always **one GSM-7 message**: plain ASCII, at most 160 characters; Cyrillic names are written in
+  Latin, a name is cut at 30 characters and a group's at 40, and a name an SMS can't write is "Farzandingiz".
+  - SMS, homework: "SAT MAKON: Ali 24-dekabr kungi matematika darsiga uy vazifasini bajarmagan. Iltimos, nazorat
+    qiling." ("… ingliz tili darsiga …"). Russian: "SAT MAKON: Ali не сделал(а) домашнее задание к уроку математики 24
+    декабря. Пожалуйста, проконтролируйте." ("… английского языка …").
+  - SMS, absence: "SAT MAKON: Ali 24-dekabr kuni matematika darsiga kelmadi. Iltimos, nazorat qiling." Russian: "SAT
+    MAKON: Ali не был(а) на уроке математики 24 декабря. Пожалуйста, проконтролируйте."
+  - The bot says the same under a title ("Uy vazifasi bajarilmagan", "Darsga kelmadi"; "Домашнее задание не
+    выполнено", "Пропуск урока"), with the group beside the subject: "… matematika darsiga (Math 1 guruhi) …", "…
+    математики (группа Math 1) …".
+  - The app: "Ali: uy vazifasi bajarilmagan" / "Ali: домашнее задание не выполнено", "Ali darsga kelmadi" / "Ali: пропуск
+    урока"; under it "Matematika (Math 1), 24-dekabr".
 
-### 43.5 Tables (migrations 00085: the new tables; 00086: the changes of live ones, NOT VALID; 00087 validates)
+### 43.5 Tables (migrations 00085: the new tables; 00086: the changes of live ones, NOT VALID; 00087 validates; 00088 to 00092: absences, the reports and the guard; `tutor_threads.refused_at`; `enrollments.joined`; what waits)
 ```
 foundation_attempts   kind + homework_similar
-tutor_threads         question_id nullable, + course, course_item (one or the other)
+tutor_threads         question_id nullable, + course, course_item (one or the other), refused_at
 foundation_revisions  (student, course, lesson_id, item_id) solution_opened_at, explained_at, asked_at, thread_id,
                        exhausted_at
 support_attachments   (teacher_id PK → teachers, support_teacher_id → support_teachers, attached_by, attached_at)
@@ -3524,8 +3588,13 @@ homework_marks        (check_id, student_client_id) done, marked_by, marked_at, 
 parent_contacts       (student_client_id, phone) who_is, position, use_by_system
 parent_contacts_read  (student_client_id) agents, numbers, valid, read_at
 parent_bot_chats      (chat_id) phone, lang, linked_at;  parent_bot_state (the bot's update offset)
-homework_alerts       (id, check_id, student, channel, target, status, tries, error, next_at, sent_at)
-                       UNIQUE (check_id, student, channel, target)
+homework_alerts       (id, kind, check_id or session_id, student, channel, target, status, tries, error, next_at,
+                       sent_at, to_report) UNIQUE (check_id, …) and (session_id, student, channel, target)
+homework_alert_reports (told_at; one row)
+absence_lessons       (session_id) told_at;  absence_channels (channel: sms, telegram) on_since
+absence_held          (session_id) marks_at, why;  homework_waits (check_id, student_client_id)
+parent_number_drops   (id, at, dropped);  parent_number_troubles (trouble: not_sent, held) told_at
+enrollments           + joined
 data_quality_issues   kind + parent_phone_missing, parent_phone_shared;  notifications kind + homework
 ```
 Down removes them all (and the rows of the new kinds).

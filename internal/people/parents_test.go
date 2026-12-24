@@ -4,8 +4,10 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/nazacd/makonbook-api/internal/people"
+	"github.com/nazacd/makonbook-api/internal/platform/scope"
 	"github.com/nazacd/makonbook-api/internal/platform/testdb"
 )
 
@@ -131,7 +133,7 @@ func TestParentsGuard(t *testing.T) {
 		s.Students[i].Parents = nil
 	}
 	res := apply(t, pool, s)
-	if k := res.ParentPhonesKept; k == nil || k.Stored != 32 || k.WouldDrop != 20 || scalar[int](t, pool, stored) != 32 {
+	if k := res.ParentPhonesKept; k == nil || k.Stored != 32 || k.WouldDrop != 20 || k.DroppedLastDay != 8 || scalar[int](t, pool, stored) != 32 {
 		t.Fatalf("a big drop: %+v, %d stored", k, scalar[int](t, pool, stored))
 	}
 	if n := scalar[int](t, pool, openParentIssues); n != 8 {
@@ -193,5 +195,124 @@ func TestParentNumbersKept(t *testing.T) {
 	}
 	if d := scalar[string](t, pool, `SELECT detail FROM data_quality_issues WHERE kind = 'parent_phone_shared' LIMIT 1`); strings.Contains(d, "998900000000") || !strings.Contains(d, "on 6 students") {
 		t.Errorf("the issue: %s", d)
+	}
+}
+
+// The guard holds back only the deletions: a changed number and an added one
+// go in, in the same run (review N3).
+func TestParentsGuardKeepsChanges(t *testing.T) {
+	pool := testdb.New(t)
+	s := manyStudents(40)
+	apply(t, pool, s)
+	for i := range 20 {
+		s.Students[i].Parents = nil
+	}
+	s.Students[20].Parents = []people.Parent{{Mobile: "+998909000020"}}                             // changed
+	s.Students[21].Parents = append(s.Students[21].Parents, people.Parent{Mobile: "+998909000021"}) // added
+	res := apply(t, pool, s)
+	if k := res.ParentPhonesKept; k == nil || k.WouldDrop != 20 {
+		t.Fatalf("held: %+v", k)
+	}
+	number := func(i int) string {
+		return scalar[string](t, pool, fmt.Sprintf(`SELECT coalesce(string_agg(phone, ',' ORDER BY position), '') FROM parent_contacts WHERE student_client_id = %d`, s.Students[i].ClientID))
+	}
+	if got := number(20); got != "+998909000020" {
+		t.Errorf("a changed number: %q", got)
+	}
+	if got := number(21); !strings.HasSuffix(got, ",+998909000021") {
+		t.Errorf("an added number: %q", got)
+	}
+	if number(0) == "" || scalar[int](t, pool, `SELECT count(*)::int FROM parent_contacts`) != 41 {
+		t.Errorf("a number was dropped: %q", number(0))
+	}
+	// Fewer than before, one of them new: the new one comes in beside the old.
+	s.Students[21].Parents = []people.Parent{{Mobile: "+998909000022"}}
+	apply(t, pool, s)
+	if got := strings.Count(number(21), "+"); got != 3 || !strings.Contains(number(21), "+998909000022") {
+		t.Errorf("two numbers replaced by one, held: %q", number(21))
+	}
+}
+
+// Small runs can't drain the numbers: a day's deletions count together
+// (review N3).
+func TestParentsGuardOverADay(t *testing.T) {
+	pool := testdb.New(t)
+	stored := `SELECT count(*)::int FROM parent_contacts`
+	s := manyStudents(50)
+	apply(t, pool, s)
+	run := func(from, to int) *people.ParentsKept {
+		part := s
+		part.StudentsComplete = false
+		part.Students = append([]people.Student{}, s.Students[from:to]...)
+		for i := range part.Students {
+			part.Students[i].Parents = nil
+		}
+		return apply(t, pool, part).ParentPhonesKept
+	}
+	if k := run(0, 9); k != nil || scalar[int](t, pool, stored) != 41 {
+		t.Fatalf("nine of fifty: %+v", k)
+	}
+	for i := 9; i < 45; i += 9 {
+		if k := run(i, i+9); k == nil || k.DroppedLastDay != 9 || scalar[int](t, pool, stored) != 41 {
+			t.Fatalf("nine more the same day: %+v, %d stored", k, scalar[int](t, pool, stored))
+		}
+	}
+	if _, err := pool.Exec(t.Context(), `UPDATE parent_number_drops SET at = at - interval '25 hours'`); err != nil {
+		t.Fatal(err)
+	}
+	if k := run(9, 17); k != nil || scalar[int](t, pool, stored) != 33 {
+		t.Errorf("a day later: %+v, %d stored", k, scalar[int](t, pool, stored))
+	}
+}
+
+// Since when a student is in the group: a renewed enrollment goes on from the
+// first, one after a real break starts anew (review N2).
+func TestJoined(t *testing.T) {
+	pool := testdb.New(t)
+	s := manyStudents(5)
+	day := func(n int) time.Time { return s.Today.AddDate(0, 0, n) }
+	g := s.Groups[0].ID
+	at := func(i, from, to int) people.Enrollment {
+		e := people.Enrollment{GroupID: g, StudentClientID: s.Students[i].ClientID, Weekdays: 127, BeginDate: day(from)}
+		if to < 1000 {
+			e.EndDate = day(to)
+		}
+		return e
+	}
+	start := at(4, 0, -1)
+	start.BeginDate = time.Time{} // from the group's start
+	s.Enrollments = []people.Enrollment{
+		at(0, 0, 1000), at(0, -60, -31), at(0, -30, -1), // back to back
+		at(1, 0, 1000), at(1, -60, -15), // 14 days between
+		at(2, 0, 1000), at(2, -60, -16), // 15: a break
+		at(3, -20, 1000), at(3, -40, -10), // overlapping
+		start, at(4, 0, 1000),
+	}
+	apply(t, pool, s)
+	for i, want := range []time.Time{day(-60), day(-60), day(0), day(-40), people.SinceStart} {
+		if got := scalar[time.Time](t, pool, fmt.Sprintf(`SELECT max(joined) FROM enrollments WHERE student_client_id = %d`, s.Students[i].ClientID)); !got.Equal(want) {
+			t.Errorf("student %d joined %s, want %s", i, got.Format(time.DateOnly), want.Format(time.DateOnly))
+		}
+	}
+}
+
+// How many parents' numbers HolliHop lets the system write to.
+func TestSystemNumbers(t *testing.T) {
+	pool := testdb.New(t)
+	yes, no := true, false
+	s := manyStudents(4)
+	s.Students[0].Parents = []people.Parent{{Mobile: "+998903000001", Phone: "+998903000002", MobileBySystem: &yes}}
+	s.Students[1].Parents = []people.Parent{{Mobile: "+998903000003", MobileBySystem: &no}}
+	s.Students[2].Parents = []people.Parent{{Mobile: "+998903000003", MobileBySystem: &yes}} // a sibling: counted once, not allowed
+	s.Students[3].Parents = []people.Parent{{Mobile: "+998903000004"}}
+	want := people.SystemNumbers{Allowed: 1, NotAllowed: 1, NotSaid: 2}
+	if res := apply(t, pool, s); res.ParentPhonesSystem == nil || *res.ParentPhonesSystem != want {
+		t.Errorf("the run's: %+v", res.ParentPhonesSystem)
+	}
+	if got, err := people.NewDirectory(pool).SystemNumbers(t.Context(), scope.Offices{All: true}); err != nil || got != want {
+		t.Errorf("the panel's: %+v %v", got, err)
+	}
+	if got, err := people.NewDirectory(pool).SystemNumbers(t.Context(), scope.Offices{IDs: []int32{9999}}); err != nil || got != (people.SystemNumbers{}) {
+		t.Errorf("another branch's: %+v %v", got, err)
 	}
 }

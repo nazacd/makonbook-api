@@ -4737,6 +4737,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/parent/homework-checks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The child's homework checks
+         * @description Spec 43.3. The finished checks of the last 60 days in which the child was marked, newest first:
+         *     done or not done, and the course lessons checked. A check still open, one closed unfinished and
+         *     one the child has no mark in are left out, and so is one of a lesson the child was absent from
+         *     (their parents are told of the absence), or one whose attendance may still say so: it shows at once
+         *     when the child is present or late, else once the attendance is settled, or 30 minutes after the
+         *     lesson's end. Who marked isn't told.
+         */
+        get: operations["parentHomeworkChecks"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/parent/reports": {
         parameters: {
             query?: never;
@@ -6279,6 +6304,9 @@ export interface paths {
          *     `issues`: people who can't sign in until their phone is fixed —
          *     students by their branches or their groups' branches, teachers by the
          *     branches they teach in.
+         *     `parent_numbers`: the parents' numbers of the branches' active students, each counted once, by
+         *     HolliHop's `UseMobileBySystem` (whether the system may write to that mobile). Nothing depends
+         *     on it yet: every number is written to (spec 12.5).
          */
         get: operations["adminDataQuality"];
         put?: never;
@@ -8336,7 +8364,9 @@ export interface paths {
          *     told about them) and the check can't be opened again. For each student marked not done: an
          *     SMS to each Uzbek parent's number (with `PARENT_SMS=on`), a message from the parents' bot to
          *     each linked chat, and the app's notice to the phones holding the child's code; once per
-         *     check, so a student with Math and English lessons can have two. SMS and bot messages go
+         *     check, so a student with Math and English lessons can have two. At once for a student the attendance
+         *     marks present or late; for one it says nothing of, 30 minutes after the lesson's end; not for one
+         *     absent, once that is settled (10 minutes without a change). SMS and bot messages go
          *     between 08:00 and 22:00, within a day. `alerts` counts them by channel and status.
          */
         post: operations["supportHomeworkFinish"];
@@ -8522,11 +8552,13 @@ export interface paths {
         };
         /**
          * The parent alerts' log of a day
-         * @description Spec 43.4. Every alert of the day's checks: channel, target (a number shows its last two
-         *     digits only), status, tries and the last error. `pending` waits (for the sending hours or a
-         *     new try after a refusal), `sending` is being sent, `failed` was refused each time, `skipped`
-         *     isn't to be sent (too late, no longer the student's number, …), and `unknown` may have
-         *     arrived (no clear answer), so it is never sent again.
+         * @description Spec 43.4. Every alert of the day's lessons, homework not done and absences (`kind`): channel,
+         *     target (a number shows its last two digits only), status, tries and the last error. `pending`
+         *     waits (for the sending hours or a new try after a refusal), `sending` is being sent, `failed`
+         *     was refused until it was too late or for good, `skipped` isn't to be sent (too late, no longer
+         *     the student's number, no longer in the group, the attendance says otherwise now, or an absence of an attendance that
+         *     doesn't look taken, of a student nobody marked: nobody there, or closed by itself with more than half absent), and `unknown` may have arrived
+         *     (no clear answer), so it is never sent again.
          */
         get: operations["adminHomeworkAlerts"];
         put?: never;
@@ -8549,6 +8581,7 @@ export interface components {
          *       "mistakes": 1,
          *       "revised": 1,
          *       "similar_done": 0,
+         *       "done": 0,
          *       "similar_right": {
          *         "B1-01-0004": 2
          *       },
@@ -8566,6 +8599,8 @@ export interface components {
             revised: number;
             /** @description Mistakes with three similar problems right */
             similar_done: number;
+            /** @description Mistakes completely done: revised, and their similar problems done (mistakes - done are left) */
+            done: number;
             /** @description By mistake */
             similar_right: {
                 [key: string]: number;
@@ -8606,6 +8641,11 @@ export interface components {
             version: number;
             progress: components["schemas"]["FoundationHomeworkProgress"];
             mistakes: components["schemas"]["FoundationMistake"][];
+            /**
+             * Format: date-time
+             * @description The student's own messages of the day are used up: when they can ask Mako again (an explanation already given still opens); null when they can now, or Mako isn't for them
+             */
+            mako_next_at: string | null;
             /** @description The mistakes' exercises */
             items: {
                 [key: string]: components["schemas"]["FoundationItem"];
@@ -8625,7 +8665,7 @@ export interface components {
             /** @enum {string} */
             kind: "example" | "try";
             hint: string | null;
-            /** @description A "your turn" exercise's solution blocks (as the reveal gives them); null for a worked example */
+            /** @description A "your turn" exercise's solution blocks (as the reveal gives them), or a worked example's lines ({do, math, why}, each optional, as the lesson's content gives them); null when there are none */
             solution: unknown;
         };
         FoundationMistakeSolution: {
@@ -8670,7 +8710,8 @@ export interface components {
             name: string;
             office: string;
         };
-        HomeworkCheckSummary: {
+        /** @description A check without its students */
+        HomeworkCheckInfo: {
             /** Format: uuid */
             id: string;
             group: components["schemas"]["HomeworkGroup"];
@@ -8697,11 +8738,21 @@ export interface components {
             covers_from: string | null;
             /** Format: date-time */
             finished_at: string | null;
-            students: number;
             marked: number;
             not_done: number;
             can_mark_now: boolean;
             support_teacher?: components["schemas"]["HomeworkPerson"];
+            /** @description The lesson's teachers */
+            teachers: components["schemas"]["HomeworkPerson"][];
+            /**
+             * @description Where the schedule has the lesson; empty when it names no room
+             * @example 4
+             */
+            room: string;
+        };
+        HomeworkCheckSummary: components["schemas"]["HomeworkCheckInfo"] & {
+            /** @description How many students */
+            students: number;
         };
         HomeworkCheckDay: {
             /** Format: date */
@@ -8737,6 +8788,13 @@ export interface components {
             /** @description null: the group's course isn't in the app */
             app: components["schemas"]["HomeworkAppState"] | null;
             mark: components["schemas"]["HomeworkMark"] | null;
+            /**
+             * @description What the lesson's attendance says so far (null: nothing yet, or no attendance). A student
+             *     who is absent needs no mark (Finish doesn't count them as unmarked) and their parents get
+             *     no homework alert, but one of the absence after the lesson.
+             * @enum {string|null}
+             */
+            attendance: "present" | "late" | "absent" | null;
         };
         HomeworkAlertCount: {
             /** @enum {string} */
@@ -8746,7 +8804,6 @@ export interface components {
             count: number;
         };
         HomeworkCheck: components["schemas"]["HomeworkCheckSummary"] & {
-            teachers: components["schemas"]["HomeworkPerson"][];
             /** @example math-foundation-v2 */
             course: string | null;
             /** @description The lessons whose app homework it covers */
@@ -8764,13 +8821,37 @@ export interface components {
             not_done: number;
             last: number | null;
         };
-        HomeworkGroupCheck: components["schemas"]["HomeworkCheckSummary"] & {
+        HomeworkGroupCheck: components["schemas"]["HomeworkCheckInfo"] & {
             students: {
                 client_id: number;
                 first_name: string;
                 last_name: string;
                 mark: components["schemas"]["HomeworkMark"] | null;
+                /**
+                 * @description What the lesson's attendance says, as on the support teacher's card (null: nothing); an absent student needs no mark
+                 * @enum {string|null}
+                 */
+                attendance: "present" | "late" | "absent" | null;
             }[];
+        };
+        ParentHomeworkCheck: {
+            /** Format: uuid */
+            id: string;
+            /**
+             * Format: date
+             * @description The day of the lesson the homework was checked at
+             */
+            day: string;
+            group: components["schemas"]["HomeworkGroup"];
+            /**
+             * @description As the parents' messages name it; null when the group says neither
+             * @enum {string|null}
+             */
+            subject: "math" | "english" | null;
+            /** @description The support teacher's mark: done, or not done */
+            done: boolean;
+            /** @description The course lessons whose homework was checked, without those taught before the child joined; empty when the group's course isn't in the app */
+            lessons: components["schemas"]["HomeworkCheckLesson"][];
         };
         HomeworkMyMark: {
             /** Format: uuid */
@@ -8786,9 +8867,22 @@ export interface components {
         };
         HomeworkAlert: {
             id: number;
-            /** Format: uuid */
+            /**
+             * @description homework: marked not done in a check; absence: absent from a lesson
+             * @enum {string}
+             */
+            kind: "homework" | "absence";
+            /** @description A homework alert's check (a UUID); empty for an absence */
             check_id: string;
-            /** Format: date */
+            /**
+             * Format: uuid
+             * @description An absence's attendance session; null for homework
+             */
+            session_id: string | null;
+            /**
+             * Format: date
+             * @description The lesson's day
+             */
             day: string;
             group: components["schemas"]["HomeworkGroup"];
             student: components["schemas"]["HomeworkPerson"];
@@ -13129,7 +13223,7 @@ export interface components {
         ParentNotification: {
             id: number;
             /**
-             * @description attendance: the child was absent or late; homework: the support teacher marked the child's homework not done (link /parent/homework); rating: a teacher rated a lesson; exam: a term exam's results; office: the office answered this phone's report. More may come.
+             * @description attendance: the child was absent (told 10 minutes after the lesson's end or after its attendance was finished or its marks last changed, whichever is latest) or late; homework: the support teacher marked the child's homework not done (link /parent/homework); rating: a teacher rated a lesson; exam: a term exam's results; office: the office answered this phone's report. More may come.
              * @enum {string}
              */
             kind: "attendance" | "homework" | "rating" | "exam" | "office";
@@ -13547,6 +13641,8 @@ export interface components {
              * @description Teacher corrections allowed until then
              */
             editable_until: string;
+            /** @description Spec 43.4. How many students' parents would be told "absent" if the teacher finished it now (those marked absent and those pending); of a finished one, by its marks as they are. When nobody is present or late, or it closed by itself with more than half absent, only those a teacher or an admin marked absent. */
+            parents_to_tell: number;
             qr?: components["schemas"]["AttendanceQR"];
             counts: {
                 total: number;
@@ -24989,6 +25085,29 @@ export interface operations {
             422: components["responses"]["Error"];
         };
     };
+    parentHomeworkChecks: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The checks */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        checks: components["schemas"]["ParentHomeworkCheck"][];
+                    };
+                };
+            };
+            401: components["responses"]["Error"];
+        };
+    };
     parentReports: {
         parameters: {
             query?: never;
@@ -27944,6 +28063,12 @@ export interface operations {
                     "application/json": {
                         groups: components["schemas"]["GroupIssue"][];
                         issues: components["schemas"]["DataQualityIssue"][];
+                        parent_numbers: {
+                            allowed: number;
+                            /** @description Not allowed on any of the number's students */
+                            not_allowed: number;
+                            not_said: number;
+                        };
                     };
                 };
             };

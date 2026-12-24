@@ -13,6 +13,7 @@ import (
 	"github.com/nazacd/makonbook-api/internal/homework/homeworkdb"
 	"github.com/nazacd/makonbook-api/internal/lessons"
 	"github.com/nazacd/makonbook-api/internal/platform/scope"
+	"github.com/nazacd/makonbook-api/internal/satresults"
 )
 
 // The check (spec 43.3). Each lesson day of a group whose teacher (on that
@@ -112,6 +113,39 @@ type CheckSummary struct {
 	NotDone     int     `json:"not_done"`
 	CanMarkNow  bool    `json:"can_mark_now"`
 	SupportedBy *Person `json:"support_teacher,omitempty"`
+	// Teachers are the lesson's; Room is where the schedule has it ("": not
+	// said).
+	Teachers []Person `json:"teachers"`
+	Room     string   `json:"room"`
+}
+
+// addPlaces fills in the checks' teachers and rooms.
+func (s *Service) addPlaces(ctx context.Context, q *homeworkdb.Queries, checks ...*CheckSummary) error {
+	ids := make([]pgtype.UUID, len(checks))
+	for i, c := range checks {
+		ids[i], _ = parseUUID(c.ID)
+	}
+	rows, err := q.CheckPlaces(ctx, ids)
+	if err != nil {
+		return err
+	}
+	teachers := []int32{}
+	byID := map[string]homeworkdb.CheckPlacesRow{}
+	for _, r := range rows {
+		teachers = append(teachers, r.TeacherIds...)
+		byID[uuidString(r.ID)] = r
+	}
+	names, err := s.names(ctx, q, teachers)
+	if err != nil {
+		return err
+	}
+	for _, c := range checks {
+		c.Teachers, c.Room = []Person{}, byID[c.ID].Room
+		for _, t := range byID[c.ID].TeacherIds {
+			c.Teachers = append(c.Teachers, Person{t, names[t]})
+		}
+	}
+	return nil
 }
 
 func (s *Service) canMark(status string, day, starts time.Time) bool {
@@ -146,6 +180,35 @@ func tally(roster []homeworkdb.RosterOnRow, marks []homeworkdb.CheckMarksRow) (m
 	return marked, notDone, last
 }
 
+// unmarked counts the students on the list with no mark who aren't absent.
+func unmarked(roster []homeworkdb.RosterOnRow, marks []homeworkdb.CheckMarksRow, attendance map[int32]string) int {
+	marked := map[int32]bool{}
+	for _, m := range marks {
+		marked[m.StudentClientID] = true
+	}
+	n := 0
+	for _, r := range roster {
+		if !marked[r.ClientID] && attendance[r.ClientID] != StateAbsent {
+			n++
+		}
+	}
+	return n
+}
+
+// attendanceOf is what the attendance of a group's lesson says so far, by
+// student: present, late or absent.
+func attendanceOf(ctx context.Context, q *homeworkdb.Queries, group int32, day pgtype.Date) (map[int32]string, error) {
+	rows, err := q.AttendanceOf(ctx, homeworkdb.AttendanceOfParams{GroupID: group, Day: day})
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[int32]string, len(rows))
+	for _, r := range rows {
+		out[r.StudentClientID] = r.State
+	}
+	return out, nil
+}
+
 // Today lists a support teacher's checks of a day (today by default) for the
 // teachers they serve now, by time.
 func (s *Service) Today(ctx context.Context, support int32, day time.Time) (*SupportDay, error) {
@@ -173,7 +236,19 @@ func (s *Service) Today(ctx context.Context, support int32, day time.Time) (*Sup
 			Status: r.Status, CoversFrom: dayStringp(r.CoversFrom), FinishedAt: timep(r.FinishedAt), Students: len(roster),
 			Marked: marked, NotDone: notDone, CanMarkNow: s.canMark(r.Status, r.Day.Time, r.StartsAt.Time)})
 	}
+	if err := s.addPlaces(ctx, q, pointers(out.Checks)...); err != nil {
+		return nil, err
+	}
 	return out, nil
+}
+
+// pointers are a list's elements, to change them in place.
+func pointers[T any](list []T) []*T {
+	out := make([]*T, len(list))
+	for i := range list {
+		out[i] = &list[i]
+	}
+	return out
 }
 
 // MarkView is a student's mark in a check.
@@ -206,12 +281,15 @@ type Card struct {
 	PhotoURL  *string   `json:"photo_url"`
 	App       *AppState `json:"app"` // null: the group's course isn't in the app
 	Mark      *MarkView `json:"mark"`
+	// Attendance: what the lesson's attendance says so far (present, late,
+	// absent; null: nothing yet). An absent student needs no mark, and their
+	// parents are told of the absence instead.
+	Attendance *string `json:"attendance"`
 }
 
 // CheckView is a check with its students' cards.
 type CheckView struct {
 	CheckSummary
-	Teachers []Person `json:"teachers"`
 	// Course is the group's course in the app (null: none), and Lessons the
 	// lessons whose app homework the check covers.
 	Course  *string                  `json:"course"`
@@ -242,7 +320,7 @@ func (s *Service) view(ctx context.Context, q *homeworkdb.Queries, c homeworkdb.
 	if err != nil {
 		return nil, err
 	}
-	names, err := s.names(ctx, q, append(slices.Clone(c.TeacherIds), c.SupportTeacherID))
+	names, err := s.names(ctx, q, []int32{c.SupportTeacherID})
 	if err != nil {
 		return nil, err
 	}
@@ -250,15 +328,19 @@ func (s *Service) view(ctx context.Context, q *homeworkdb.Queries, c homeworkdb.
 	v := &CheckView{CheckSummary: CheckSummary{ID: uuidString(c.ID), Group: Group{ID: c.GroupID, Name: c.GroupName, Office: c.OfficeName},
 		Day: dayString(c.Day), StartsAt: c.StartsAt.Time, EndsAt: c.EndsAt.Time, OpensAt: c.StartsAt.Time.Add(-OpensBefore), Status: c.Status,
 		CoversFrom: dayStringp(c.CoversFrom), FinishedAt: timep(c.FinishedAt), Students: len(roster), CanMarkNow: s.canMark(c.Status, c.Day.Time, c.StartsAt.Time),
-		SupportedBy: &sp}, Teachers: []Person{}, Lessons: []foundation.CheckLesson{}, Cards: []Card{}, Alerts: []AlertCount{}}
-	for _, t := range c.TeacherIds {
-		v.Teachers = append(v.Teachers, Person{t, names[t]})
+		SupportedBy: &sp}, Lessons: []foundation.CheckLesson{}, Cards: []Card{}, Alerts: []AlertCount{}}
+	if err := s.addPlaces(ctx, q, &v.CheckSummary); err != nil {
+		return nil, err
 	}
 	byStudent := map[int32]MarkView{}
 	for _, m := range marks {
 		byStudent[m.StudentClientID] = MarkView{Done: m.Done, By: Person{m.MarkedBy, name(m.ByFirstName, m.ByLastName)}, MarkedAt: m.MarkedAt.Time}
 	}
 	v.Marked, v.NotDone, v.Last = tally(roster, marks)
+	attendance, err := attendanceOf(ctx, q, c.GroupID, c.Day)
+	if err != nil {
+		return nil, err
+	}
 	var hw *foundation.CheckHomework
 	if app && s.app != nil {
 		students := make([]foundation.CheckStudent, len(roster))
@@ -281,6 +363,9 @@ func (s *Service) view(ctx context.Context, q *homeworkdb.Queries, c homeworkdb.
 		card := Card{ClientID: r.ClientID, FirstName: r.FirstName, LastName: r.LastName, PhotoURL: photoURL(r.PhotoID)}
 		if m, ok := byStudent[r.ClientID]; ok {
 			card.Mark = &m
+		}
+		if state, ok := attendance[r.ClientID]; ok {
+			card.Attendance = &state
 		}
 		if hw != nil {
 			st := &AppState{Lessons: []LessonHomework{}}
@@ -456,8 +541,9 @@ func (s *Service) TakeBack(ctx context.Context, support int32, id string, studen
 }
 
 // Finish finishes a check and tells the parents of each student marked not
-// done (spec 43.4). With students left unmarked it wants confirm
-// (UnmarkedError otherwise): they stay unmarked, nobody is told about them,
+// done (spec 43.4), once the attendance says they are there (tellWaiting). With
+// students left unmarked it wants confirm (UnmarkedError otherwise; an absent
+// student needs no mark): they stay unmarked, nobody is told about them,
 // and the check can't be opened again.
 func (s *Service) Finish(ctx context.Context, support int32, id string, confirm bool) (*CheckView, error) {
 	uid, ok := parseUUID(id)
@@ -474,8 +560,12 @@ func (s *Service) Finish(ctx context.Context, support int32, id string, confirm 
 		if err != nil {
 			return err
 		}
-		if marked, _, _ := tally(roster, marks); marked < len(roster) && !confirm {
-			return &UnmarkedError{Unmarked: len(roster) - marked}
+		attendance, err := attendanceOf(ctx, q, c.GroupID, c.Day)
+		if err != nil {
+			return err
+		}
+		if n := unmarked(roster, marks, attendance); n > 0 && !confirm {
+			return &UnmarkedError{Unmarked: n}
 		}
 		if err := q.FinishCheck(ctx, homeworkdb.FinishCheckParams{ID: c.ID, Now: ts(s.now())}); err != nil {
 			return err
@@ -496,6 +586,8 @@ type StudentMark struct {
 	FirstName string    `json:"first_name"`
 	LastName  string    `json:"last_name"`
 	Mark      *MarkView `json:"mark"` // null: not marked
+	// Attendance: as on the support teacher's card.
+	Attendance *string `json:"attendance"`
 }
 
 // GroupCheck is a check of a group as its teachers see it.
@@ -553,6 +645,10 @@ func (s *Service) GroupChecks(ctx context.Context, teacher, groupID int32) ([]Gr
 		gc := GroupCheck{CheckSummary: CheckSummary{ID: uuidString(r.ID), Group: Group{ID: r.GroupID, Name: r.GroupName, Office: r.OfficeName},
 			Day: dayString(r.Day), StartsAt: r.StartsAt.Time, EndsAt: r.EndsAt.Time, OpensAt: r.StartsAt.Time.Add(-OpensBefore), Status: r.Status,
 			CoversFrom: dayStringp(r.CoversFrom), FinishedAt: timep(r.FinishedAt), Students: len(roster), SupportedBy: &sp}, Students: []StudentMark{}}
+		attendance, err := attendanceOf(ctx, q, r.GroupID, r.Day)
+		if err != nil {
+			return nil, err
+		}
 		seen := map[int32]bool{}
 		for _, st := range roster {
 			sm := StudentMark{ClientID: st.ClientID, FirstName: st.FirstName, LastName: st.LastName}
@@ -568,8 +664,20 @@ func (s *Service) GroupChecks(ctx context.Context, teacher, groupID int32) ([]Gr
 				gc.Students = append(gc.Students, StudentMark{ClientID: m.StudentClientID, FirstName: m.FirstName, LastName: m.LastName, Mark: &mv})
 			}
 		}
+		for i := range gc.Students {
+			if state, ok := attendance[gc.Students[i].ClientID]; ok {
+				gc.Students[i].Attendance = &state
+			}
+		}
 		gc.Marked, gc.NotDone, _ = tally(roster, marksOf[r.ID.Bytes])
 		out = append(out, gc)
+	}
+	sums := make([]*CheckSummary, len(out))
+	for i := range out {
+		sums[i] = &out[i].CheckSummary
+	}
+	if err := s.addPlaces(ctx, q, sums...); err != nil {
+		return nil, err
 	}
 	return out, nil
 }
@@ -596,6 +704,69 @@ func (s *Service) StudentMarks(ctx context.Context, student int32) ([]MyMark, er
 	for _, r := range rows {
 		out = append(out, MyMark{CheckID: uuidString(r.CheckID), Day: dayString(r.Day), Group: Group{ID: r.GroupID, Name: r.GroupName},
 			Done: r.Done, By: name(r.ByFirstName, r.ByLastName), At: r.MarkedAt.Time})
+	}
+	return out, nil
+}
+
+// ParentCheck is a finished check of a child's homework as their parents see
+// it: nothing of who marked it, nor of anyone else.
+type ParentCheck struct {
+	ID    string `json:"id"`
+	Day   string `json:"day"`
+	Group Group  `json:"group"`
+	// Subject is math or english, as the alerts name it; null when the group
+	// says neither.
+	Subject *satresults.Subject `json:"subject"`
+	Done    bool                `json:"done"`
+	// Lessons are the course's lessons whose homework the check covered,
+	// those taught before the child joined left out; empty when the group's
+	// course isn't in the app.
+	Lessons []foundation.CheckLesson `json:"lessons"`
+}
+
+// ParentChecks are a child's marks in the finished checks of the last 60 days,
+// newest first: as the alerts (presence), not those of a lesson the child was
+// absent from, nor before it is decided whether they were.
+func (s *Service) ParentChecks(ctx context.Context, student int32) ([]ParentCheck, error) {
+	q := homeworkdb.New(s.pool)
+	rows, err := q.ParentChecks(ctx, homeworkdb.ParentChecksParams{StudentClientID: student,
+		Since: date(s.today().AddDate(0, 0, -historyDays))})
+	if err != nil {
+		return nil, err
+	}
+	out := make([]ParentCheck, 0, len(rows))
+	for _, r := range rows {
+		at, err := s.presence(ctx, q, r.GroupID, r.Day, r.EndsAt.Time, student)
+		if err != nil {
+			return nil, err
+		}
+		if at == notKnown || at == wasAbsent {
+			continue
+		}
+		c := ParentCheck{ID: uuidString(r.ID), Day: dayString(r.Day), Group: Group{ID: r.GroupID, Name: r.GroupName, Office: r.OfficeName},
+			Done: r.Done, Lessons: []foundation.CheckLesson{}}
+		subject, err := s.subject(ctx, q, r.GroupID, r.GroupName)
+		if err != nil {
+			return nil, err
+		}
+		if subject != "" {
+			c.Subject = &subject
+		}
+		if s.app != nil {
+			hw, err := s.app.GroupHomework(ctx, r.GroupID, dayp(r.CoversFrom), r.Day.Time, nil)
+			if err != nil {
+				return nil, err
+			}
+			if hw != nil {
+				joined := dayp(r.Joined)
+				for _, l := range hw.Lessons {
+					if joined == nil || !l.Taught.Before(*joined) {
+						c.Lessons = append(c.Lessons, l)
+					}
+				}
+			}
+		}
+		out = append(out, c)
 	}
 	return out, nil
 }
@@ -633,6 +804,9 @@ func (s *Service) AdminChecks(ctx context.Context, sc scope.Offices, day time.Ti
 			Day: dayString(r.Day), StartsAt: r.StartsAt.Time, EndsAt: r.EndsAt.Time, OpensAt: r.StartsAt.Time.Add(-OpensBefore), Status: r.Status,
 			CoversFrom: dayStringp(r.CoversFrom), FinishedAt: timep(r.FinishedAt), Students: len(roster), Marked: marked,
 			NotDone: notDone, SupportedBy: &sp})
+	}
+	if err := s.addPlaces(ctx, q, pointers(out)...); err != nil {
+		return nil, err
 	}
 	return out, nil
 }

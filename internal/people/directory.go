@@ -445,6 +445,16 @@ func (d *Directory) OpenIssues(ctx context.Context, offices scope.Offices) ([]Op
 	return out, nil
 }
 
+// SystemNumbers counts the parents' numbers of the given branches' students
+// by whether HolliHop lets the system write to them (spec 12.5).
+func (d *Directory) SystemNumbers(ctx context.Context, offices scope.Offices) (SystemNumbers, error) {
+	n, err := d.q.SystemNumberCounts(ctx, peopledb.SystemNumberCountsParams{AllOffices: offices.All, OfficeIds: offices.List()})
+	if err != nil {
+		return SystemNumbers{}, fmt.Errorf("count parents' numbers: %w", err)
+	}
+	return SystemNumbers{int(n.Allowed), int(n.NotAllowed), int(n.NotSaid)}, nil
+}
+
 // SelfStudentByPhone is the registered (self-made) account that logs in with
 // phone (E.164); ErrNotFound if none.
 func (d *Directory) SelfStudentByPhone(ctx context.Context, phone string) (int32, error) {
