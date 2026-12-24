@@ -25,7 +25,22 @@ const (
 	// IssueParentPhone: HolliHop gives an active student no valid parent's
 	// number (spec 12.5): their parents can't be told by SMS or the bot.
 	IssueParentPhone = "parent_phone_missing"
+	// IssueParentShared: a parent's number is on more than ParentPhoneMax
+	// active students: a filler number, not a parent's. Nothing is sent to
+	// it and it can't be linked with the parents' bot.
+	IssueParentShared = "parent_phone_shared"
 )
+
+// ParentPhoneMax is on how many active students a parent's number may be.
+const ParentPhoneMax = 5
+
+// MaskPhone shows a number's country code and last two digits.
+func MaskPhone(phone string) string {
+	if len(phone) < 6 {
+		return ""
+	}
+	return phone[:4] + " •• ••• •• " + phone[len(phone)-2:]
+}
 
 // Student sources, as stored in students.source.
 const (

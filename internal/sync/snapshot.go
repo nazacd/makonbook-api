@@ -78,18 +78,25 @@ func buildSnapshot(f fetched, today time.Time) (s people.Snapshot, skipped []str
 			officeIDs = append(officeIDs, o.ID)
 		}
 		var parents []people.Parent
-		for _, a := range st.Agents {
-			parents = append(parents, people.Parent{WhoIs: a.WhoIs, Mobile: a.Mobile, Phone: a.Phone})
+		if st.Agents != nil {
+			for _, a := range *st.Agents {
+				p := people.Parent{WhoIs: a.WhoIs, Mobile: a.Mobile, Phone: a.Phone}
+				if a.UseMobileBySystem.Valid {
+					p.MobileBySystem = &a.UseMobileBySystem.Bool
+				}
+				parents = append(parents, p)
+			}
 		}
 		s.Students = append(s.Students, people.Student{
-			ClientID:    st.ClientID,
-			HHStudentID: st.ID,
-			FirstName:   strings.TrimSpace(st.FirstName),
-			LastName:    strings.TrimSpace(st.LastName),
-			PhoneRaw:    strings.TrimSpace(st.Mobile),
-			StatusID:    st.StatusID,
-			OfficeIDs:   officeIDs,
-			Parents:     parents,
+			ClientID:       st.ClientID,
+			HHStudentID:    st.ID,
+			FirstName:      strings.TrimSpace(st.FirstName),
+			LastName:       strings.TrimSpace(st.LastName),
+			PhoneRaw:       strings.TrimSpace(st.Mobile),
+			StatusID:       st.StatusID,
+			OfficeIDs:      officeIDs,
+			Parents:        parents,
+			ParentsNotSent: st.Agents == nil,
 		})
 	}
 

@@ -123,6 +123,10 @@ type Report struct {
 	People      people.Result `json:"people"`
 	MassChange  bool          `json:"mass_change_allowed,omitempty"`
 	StudentsNow string        `json:"students_cursor,omitempty"`
+	// Parents is the trouble with the parents' numbers of a full run in
+	// words ("" when there is none): HolliHop sent no contact persons at
+	// all, or far fewer numbers than are stored.
+	Parents string `json:"parents,omitempty"`
 }
 
 type FetchCounts struct {
@@ -186,6 +190,7 @@ func (r *Runner) Run(ctx context.Context, mode Mode, opts Options) (Report, erro
 
 	rep.Duration = r.now().Sub(start)
 	rep.Status = StatusSucceeded
+	rep.Parents = parentsTrouble(rep)
 	errText := ""
 	switch {
 	case errors.Is(runErr, ErrBlocked):
@@ -199,7 +204,48 @@ func (r *Runner) Run(ctx context.Context, mode Mode, opts Options) (Report, erro
 		r.Log.Error("record sync run result", slog.Int64("run_id", runID), slog.Any("err", err))
 	}
 	r.alertOnChange(bg, q, rep, errText)
+	r.alertParents(bg, q, rep)
 	return rep, runErr
+}
+
+// parentsTrouble says what is wrong with the parents' numbers of a run.
+func parentsTrouble(rep Report) string {
+	p := rep.People
+	switch {
+	case rep.Mode == ModeFull && rep.Fetched.Students > 0 && p.ParentsNotSent == rep.Fetched.Students:
+		return fmt.Sprintf("HolliHop sent no contact persons (the Agents field) for any of the %d students: the parents' numbers can't be read, and the stored ones stay as they are",
+			rep.Fetched.Students)
+	case p.ParentPhonesKept != nil:
+		return fmt.Sprintf("this run would have dropped %d of the %d stored parents' numbers, so it changed none of them",
+			p.ParentPhonesKept.WouldDrop, p.ParentPhonesKept.Stored)
+	}
+	return ""
+}
+
+// alertParents tells the admins about a trouble with the parents' numbers
+// once: not again while the runs of the same mode before this one had one.
+func (r *Runner) alertParents(ctx context.Context, q *syncdb.Queries, rep Report) {
+	if rep.Status != StatusSucceeded || rep.Parents == "" {
+		return
+	}
+	r.Log.Warn("sync: the parents' numbers", slog.Int64("run_id", rep.RunID), slog.String("trouble", rep.Parents))
+	raw, err := q.PreviousRunStats(ctx, syncdb.PreviousRunStatsParams{ID: rep.RunID, Mode: string(rep.Mode)})
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		r.Log.Warn("read the previous sync's statistics", slog.Any("err", err))
+	}
+	var prev Report
+	if len(raw) > 0 && json.Unmarshal(raw, &prev) == nil && prev.Parents != "" {
+		return
+	}
+	msg := fmt.Sprintf("MakonBook sync (run %d, %s): %s.", rep.RunID, rep.Mode, rep.Parents)
+	if rep.People.ParentPhonesKept != nil {
+		msg += " If this is a real change in HolliHop, re-run with: makonbook sync full --allow-mass-change"
+	} else {
+		msg += " Check that the API key may read contact persons. Until then the homework alerts use the stored numbers."
+	}
+	if err := r.Notifier.Notify(ctx, msg); err != nil {
+		r.Log.Warn("send sync alert", slog.Any("err", err))
+	}
 }
 
 func (r *Runner) run(ctx context.Context, rep *Report, since string, opts Options) error {
@@ -251,7 +297,7 @@ func (r *Runner) run(ctx context.Context, rep *Report, since string, opts Option
 	}
 
 	snap, skipped := buildSnapshot(f, today)
-	snap.StudentsComplete = rep.Mode == ModeFull
+	snap.StudentsComplete, snap.AllowMassChange = rep.Mode == ModeFull, opts.AllowMassChange
 	skipped = append(skipped, daySkips...)
 	skipped = append(skipped, recordSkips...)
 	rep.Skipped = skipped

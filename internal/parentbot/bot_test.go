@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nazacd/makonbook-api/internal/parentbot/parentbotdb"
 	"github.com/nazacd/makonbook-api/internal/people"
 	"github.com/nazacd/makonbook-api/internal/platform/telegram"
 	"github.com/nazacd/makonbook-api/internal/platform/testdb"
@@ -112,6 +113,10 @@ func TestBot(t *testing.T) {
 	if err := pool.QueryRow(ctx, `SELECT phone, lang FROM parent_bot_chats WHERE chat_id = 55 AND linked_at IS NOT NULL`).Scan(&phone, &lang); err != nil ||
 		phone != "+998933000001" || lang != "ru" {
 		t.Errorf("the chat: %q %q %v", phone, lang, err)
+	}
+	// A number on many students is nobody's parent's (review L7).
+	if kids, err := parentbotdb.New(pool).Children(ctx, parentbotdb.ChildrenParams{Phone: "+998933000001", MaxStudents: 1}); err != nil || len(kids) != 0 {
+		t.Errorf("a shared number links: %v %v", kids, err)
 	}
 	poll() // the offset is kept: nothing is answered twice
 	if len(tg.said) != 5 {

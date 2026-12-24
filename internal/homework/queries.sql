@@ -98,8 +98,9 @@ RETURNING *;
 -- name: ResolveClashes :exec
 UPDATE support_clashes SET resolved_at = now() WHERE id = ANY (@ids::bigint[]);
 
--- name: ClashesAlerted :exec
-UPDATE support_clashes SET alerted_at = now() WHERE id = ANY (@ids::bigint[]);
+-- What the managers have been told of a clash (alerted: just now).
+-- name: ClashTold :exec
+UPDATE support_clashes SET told = @told::text[], alerted_at = CASE WHEN @alerted::bool THEN now() ELSE alerted_at END WHERE id = @id;
 
 -- The clashes of the admin's branches' support teachers: open ones, and those
 -- resolved in the last 30 days.
@@ -129,15 +130,25 @@ WHERE d.date = @day::date
 GROUP BY d.group_id, g.learning_type, o.name, d.schedule_item_ids
 ORDER BY d.group_id;
 
+-- Checks are planned one at a time (the worker's and an attach's never cross).
+-- name: LockPlan :exec
+SELECT pg_advisory_xact_lock(@key::bigint);
+
+-- A day's check of a group: an open one follows the schedule and the
+-- attachments; once something is marked it keeps its times and its marks,
+-- but goes to the support teacher attached now.
 -- name: PlanCheck :exec
 INSERT INTO homework_checks (group_id, day, support_teacher_id, teacher_ids, starts_at, ends_at, covers_from)
 VALUES (@group_id, @day, @support_teacher_id, @teacher_ids, @starts_at, @ends_at,
-        (SELECT max(p.starts_at) FROM homework_checks p WHERE p.group_id = @group_id AND p.day < @day AND p.status = 'finished'))
+        (SELECT max(p.day) FROM homework_checks p WHERE p.group_id = @group_id AND p.day < @day AND p.status = 'finished'))
 ON CONFLICT (group_id, day) DO UPDATE
 SET support_teacher_id = EXCLUDED.support_teacher_id, teacher_ids = EXCLUDED.teacher_ids,
-    starts_at = EXCLUDED.starts_at, ends_at = EXCLUDED.ends_at, covers_from = EXCLUDED.covers_from
-WHERE homework_checks.status = 'open'
-  AND NOT EXISTS (SELECT 1 FROM homework_marks m WHERE m.check_id = homework_checks.id);
+    starts_at = CASE WHEN EXISTS (SELECT 1 FROM homework_marks m WHERE m.check_id = homework_checks.id)
+                     THEN homework_checks.starts_at ELSE EXCLUDED.starts_at END,
+    ends_at = CASE WHEN EXISTS (SELECT 1 FROM homework_marks m WHERE m.check_id = homework_checks.id)
+                   THEN homework_checks.ends_at ELSE EXCLUDED.ends_at END,
+    covers_from = EXCLUDED.covers_from
+WHERE homework_checks.status = 'open';
 
 -- A day's open checks nothing was marked in, whose group has no support
 -- teacher now (or no lesson): they go.
@@ -158,19 +169,32 @@ WHERE c.id = @id;
 -- name: LockCheck :one
 SELECT * FROM homework_checks WHERE id = @id FOR UPDATE;
 
--- A support teacher's checks of a day, with their counts.
+-- Whether a support teacher (who works and is on) is attached now to one of
+-- the teachers (a check's).
+-- name: Serves :one
+SELECT EXISTS (
+    SELECT 1 FROM support_attachments a
+    JOIN support_teachers st ON st.teacher_id = a.support_teacher_id AND st.active
+    JOIN teachers t ON t.id = a.support_teacher_id AND t.deactivated_at IS NULL AND NOT t.fired
+    WHERE a.support_teacher_id = @support_teacher_id AND a.teacher_id = ANY (@teacher_ids::int[]));
+
+-- A support teacher's checks of a day, those of teachers they serve now.
 -- name: SupportChecks :many
-SELECT c.*, g.name AS group_name, coalesce(o.name, '')::text AS office_name,
-       (SELECT count(*) FROM homework_marks m WHERE m.check_id = c.id)::int AS marked,
-       (SELECT count(*) FROM homework_marks m WHERE m.check_id = c.id AND NOT m.done)::int AS not_done
+SELECT c.*, g.name AS group_name, coalesce(o.name, '')::text AS office_name
 FROM homework_checks c JOIN groups g ON g.id = c.group_id LEFT JOIN offices o ON o.id = g.office_id
 WHERE c.support_teacher_id = @support_teacher_id AND c.day = @day::date
+  AND EXISTS (SELECT 1 FROM support_attachments a
+              JOIN support_teachers st ON st.teacher_id = a.support_teacher_id AND st.active
+              JOIN teachers t ON t.id = a.support_teacher_id AND t.deactivated_at IS NULL AND NOT t.fired
+              WHERE a.support_teacher_id = c.support_teacher_id AND a.teacher_id = ANY (c.teacher_ids))
 ORDER BY c.starts_at, g.name;
 
 -- The students of a group on a day (HolliHop's names: staff work from
--- HolliHop, spec 21.6), with their photo.
+-- HolliHop, spec 21.6), with their photo and the day they joined the group
+-- (null: not known, taken as always).
 -- name: RosterOn :many
-SELECT DISTINCT st.client_id, st.first_name, st.last_name, cr.photo_id
+SELECT st.client_id, st.first_name, st.last_name, cr.photo_id,
+       (CASE WHEN bool_or(e.begin_date IS NULL) THEN NULL ELSE min(e.begin_date) END)::date AS joined
 FROM enrollments e
 JOIN students st ON st.client_id = e.student_client_id AND st.deactivated_at IS NULL
 LEFT JOIN credentials cr ON cr.person_kind = 'student' AND cr.person_id = st.client_id
@@ -178,11 +202,12 @@ WHERE e.group_id = @group_id
   AND (e.begin_date IS NULL OR e.begin_date <= @day::date)
   AND (e.end_date IS NULL OR e.end_date >= @day::date)
   AND (e.weekdays = 0 OR e.weekdays & (1 << (extract(isodow FROM @day::date)::int - 1)) <> 0)
+GROUP BY st.client_id, st.first_name, st.last_name, cr.photo_id
 ORDER BY st.last_name, st.first_name, st.client_id;
 
 -- name: CheckMarks :many
-SELECT m.*, coalesce(t.first_name_custom, t.first_name)::text AS by_first_name, coalesce(t.last_name_custom, t.last_name)::text AS by_last_name
-FROM homework_marks m JOIN teachers t ON t.id = m.marked_by
+SELECT m.*, st.first_name, st.last_name, coalesce(t.first_name_custom, t.first_name)::text AS by_first_name, coalesce(t.last_name_custom, t.last_name)::text AS by_last_name
+FROM homework_marks m JOIN teachers t ON t.id = m.marked_by JOIN students st ON st.client_id = m.student_client_id
 WHERE m.check_id = ANY (@ids::uuid[])
 ORDER BY m.seq;
 
@@ -192,14 +217,15 @@ ON CONFLICT (check_id, student_client_id) DO UPDATE
 SET done = EXCLUDED.done, marked_by = EXCLUDED.marked_by, marked_at = now(),
     seq = nextval(pg_get_serial_sequence('homework_marks', 'seq'));
 
+-- The last mark of a student of students (the check's list now).
 -- name: LastMark :one
-SELECT * FROM homework_marks WHERE check_id = @check_id ORDER BY seq DESC LIMIT 1;
+SELECT * FROM homework_marks WHERE check_id = @check_id AND student_client_id = ANY (@students::int[]) ORDER BY seq DESC LIMIT 1;
 
 -- name: DeleteMark :execrows
 DELETE FROM homework_marks WHERE check_id = @check_id AND student_client_id = @student_client_id;
 
 -- name: FinishCheck :exec
-UPDATE homework_checks SET status = 'finished', finished_at = now() WHERE id = @id;
+UPDATE homework_checks SET status = 'finished', finished_at = @now WHERE id = @id;
 
 -- Whether a teacher teaches a group now.
 -- name: TeachesGroup :one
@@ -230,9 +256,7 @@ ORDER BY c.day DESC, g.name;
 -- name: AdminChecks :many
 SELECT c.*, g.name AS group_name, coalesce(g.office_id, 0)::int AS office_id, coalesce(o.name, '')::text AS office_name,
        coalesce(t.first_name_custom, t.first_name)::text AS support_first_name,
-       coalesce(t.last_name_custom, t.last_name)::text AS support_last_name,
-       (SELECT count(*) FROM homework_marks m WHERE m.check_id = c.id)::int AS marked,
-       (SELECT count(*) FROM homework_marks m WHERE m.check_id = c.id AND NOT m.done)::int AS not_done
+       coalesce(t.last_name_custom, t.last_name)::text AS support_last_name
 FROM homework_checks c
 JOIN groups g ON g.id = c.group_id
 LEFT JOIN offices o ON o.id = g.office_id
@@ -243,37 +267,63 @@ ORDER BY c.starts_at, g.name;
 
 -- Parent alerts (43.4) -------------------------------------------------------------
 
+-- A student's parents' numbers, each with how many active students have it.
 -- name: ParentPhones :many
-SELECT phone FROM parent_contacts WHERE student_client_id = @student_client_id ORDER BY position, phone;
+SELECT p.phone,
+       (SELECT count(*) FROM parent_contacts x JOIN students s ON s.client_id = x.student_client_id AND s.deactivated_at IS NULL
+        WHERE x.phone = p.phone)::int AS students
+FROM parent_contacts p WHERE p.student_client_id = @student_client_id ORDER BY p.position, p.phone;
 
 -- name: LinkedChats :many
 SELECT chat_id FROM parent_bot_chats WHERE phone = ANY (@phones::text[]) AND linked_at IS NOT NULL ORDER BY chat_id;
 
 -- name: InsertAlert :exec
-INSERT INTO homework_alerts (check_id, student_client_id, channel, target, status, error, sent_at)
-VALUES (@check_id, @student_client_id, @channel, @target, @status, @error, sqlc.narg('sent_at'))
+INSERT INTO homework_alerts (check_id, student_client_id, channel, target, status, error, sent_at, next_at)
+VALUES (@check_id, @student_client_id, @channel, @target, @status, @error, sqlc.narg('sent_at'), @next_at)
 ON CONFLICT (check_id, student_client_id, channel, target) DO NOTHING;
 
--- Alerts due now, leased for a while (another worker skips them; one
--- stopped mid-send is retried when the lease ends).
--- name: ClaimAlerts :many
+-- An alert claimed whose worker never told how it ended (stopped mid-send):
+-- it may have arrived, so it isn't sent again.
+-- name: LoseAlerts :execrows
+UPDATE homework_alerts SET status = 'unknown', error = 'the worker stopped while sending: it may have arrived'
+WHERE status = 'sending' AND next_at <= @now::timestamptz;
+
+-- Alerts of checks finished too long ago are not sent any more.
+-- name: ExpireAlerts :execrows
+UPDATE homework_alerts a SET status = 'skipped', error = @error
+FROM homework_checks c
+WHERE c.id = a.check_id AND a.status = 'pending' AND c.finished_at <= @finished_before::timestamptz;
+
+-- The next alert due, claimed until lease (another worker skips it). still:
+-- the number is still a parent's of the student (or the chat still linked
+-- with one), the student still active, the number not on too many students.
+-- name: ClaimAlert :one
 UPDATE homework_alerts a
-SET next_at = @lease::timestamptz, tries = a.tries + 1
+SET status = 'sending', next_at = @lease::timestamptz, tries = a.tries + 1
 FROM homework_checks c, groups g, students s
-WHERE a.id IN (SELECT x.id FROM homework_alerts x WHERE x.status = 'pending' AND x.next_at <= @now::timestamptz
-               ORDER BY x.next_at LIMIT @lim FOR UPDATE SKIP LOCKED)
+WHERE a.id = (SELECT x.id FROM homework_alerts x WHERE x.status = 'pending' AND x.next_at <= @now::timestamptz
+              ORDER BY x.next_at, x.id LIMIT 1 FOR UPDATE SKIP LOCKED)
   AND c.id = a.check_id AND g.id = c.group_id AND s.client_id = a.student_client_id
 RETURNING a.id, a.channel, a.target, a.tries, a.student_client_id, s.first_name, g.name AS group_name, c.day,
-          coalesce((SELECT b.lang FROM parent_bot_chats b WHERE a.channel = 'telegram' AND b.chat_id::text = a.target), 'uz')::text AS lang;
+          coalesce((SELECT b.lang FROM parent_bot_chats b WHERE a.channel = 'telegram' AND b.chat_id::text = a.target), 'uz')::text AS lang,
+          (s.deactivated_at IS NULL AND EXISTS (
+              SELECT 1 FROM parent_contacts p
+              WHERE p.student_client_id = a.student_client_id
+                AND (SELECT count(*) FROM parent_contacts y JOIN students ys ON ys.client_id = y.student_client_id AND ys.deactivated_at IS NULL
+                     WHERE y.phone = p.phone) <= @max_students::int
+                AND CASE WHEN a.channel = 'telegram'
+                         THEN EXISTS (SELECT 1 FROM parent_bot_chats b WHERE b.chat_id::text = a.target AND b.phone = p.phone AND b.linked_at IS NOT NULL)
+                         ELSE p.phone = a.target END))::bool AS still;
 
 -- name: AlertSent :exec
-UPDATE homework_alerts SET status = 'sent', sent_at = now(), error = '' WHERE id = @id;
+UPDATE homework_alerts SET status = 'sent', sent_at = @now::timestamptz, error = '' WHERE id = @id;
 
 -- name: AlertRetry :exec
-UPDATE homework_alerts SET error = @error, next_at = @next_at WHERE id = @id;
+UPDATE homework_alerts SET status = 'pending', error = @error, next_at = @next_at WHERE id = @id;
 
--- name: AlertFailed :exec
-UPDATE homework_alerts SET status = 'failed', error = @error WHERE id = @id;
+-- How an alert that wasn't sent ended: failed, skipped or unknown.
+-- name: AlertEnded :exec
+UPDATE homework_alerts SET status = @status, error = @error WHERE id = @id;
 
 -- name: UnlinkChat :exec
 DELETE FROM parent_bot_chats WHERE chat_id = @chat_id;

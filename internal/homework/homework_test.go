@@ -19,6 +19,7 @@ import (
 	"github.com/nazacd/makonbook-api/internal/foundation"
 	"github.com/nazacd/makonbook-api/internal/lessons"
 	"github.com/nazacd/makonbook-api/internal/people"
+	"github.com/nazacd/makonbook-api/internal/platform/delivery"
 	"github.com/nazacd/makonbook-api/internal/platform/httpx"
 	"github.com/nazacd/makonbook-api/internal/platform/scope"
 	"github.com/nazacd/makonbook-api/internal/platform/sms"
@@ -31,15 +32,26 @@ import (
 type fakeSMS struct {
 	mu   sync.Mutex
 	sent []string // "phone|id|text"
-	fail int      // fail this many sends first
+	fail int      // refuse this many sends first
+	err  error    // else: every send ends so
+	hook func()   // called in a send
 }
 
-func (f *fakeSMS) Send(_ context.Context, phone string, m sms.Message) error {
+func (f *fakeSMS) Send(ctx context.Context, phone string, m sms.Message) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.fail > 0 {
 		f.fail--
-		return errors.New("playmobile: status 502: try later")
+		return delivery.NotSent(errors.New("playmobile: status 503: try later"))
+	}
+	if f.hook != nil {
+		f.hook()
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if f.err != nil {
+		return f.err
 	}
 	f.sent = append(f.sent, phone+"|"+m.ID+"|"+m.Text)
 	return nil
@@ -55,7 +67,7 @@ func (f *fakeTelegram) SendMessage(_ context.Context, chat int64, text string, _
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.blocked[chat] {
-		return telegram.Message{}, &telegram.Error{Code: 403, Description: "Forbidden: bot was blocked by the user"}
+		return telegram.Message{}, delivery.NotSent(&telegram.Error{Code: 403, Description: "Forbidden: bot was blocked by the user"})
 	}
 	f.sent[chat] = text
 	return telegram.Message{}, nil
@@ -76,13 +88,14 @@ func (f *fakeNotifier) Notify(_ context.Context, msg string) error {
 // fakeApp says student 1 did the app homework of lesson 3, student 2 didn't.
 type fakeApp struct{}
 
-func (fakeApp) GroupHomework(_ context.Context, group int32, _ *time.Time, _ time.Time, students []int32) (*foundation.CheckHomework, error) {
+func (fakeApp) GroupHomework(_ context.Context, group int32, _ *time.Time, _ time.Time, students []foundation.CheckStudent) (*foundation.CheckHomework, error) {
 	if group != 100 {
 		return nil, nil
 	}
 	out := &foundation.CheckHomework{Course: "math-foundation-v2", Lessons: []foundation.CheckLesson{{ID: "l-3", Number: 3, Title: "Ratios"}},
 		Students: map[int32][]foundation.StudentHomework{}}
-	for _, id := range students {
+	for _, st := range students {
+		id := st.ID
 		out.Students[id] = []foundation.StudentHomework{{Lesson: "l-3", Homework: foundation.HomeworkProgress{Final: 5, Total: 5, DoneInApp: id == 1}}}
 	}
 	return out, nil

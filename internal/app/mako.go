@@ -25,13 +25,13 @@ func (m courseMako) Explain(ctx context.Context, r foundation.ExplainRequest) (f
 	case err == nil:
 		return foundation.Explanation{ThreadID: id, Text: text}, nil
 	case errors.Is(err, tutor.ErrLimit):
-		return foundation.Explanation{}, foundation.ErrTutorLimit
+		return foundation.Explanation{}, &foundation.TutorLimitError{Next: m.t.NextDay()}
 	case errors.Is(err, tutor.ErrBusy):
 		return foundation.Explanation{}, foundation.ErrTutorBusy
 	case errors.Is(err, tutor.ErrNotEnrolled):
 		return foundation.Explanation{}, foundation.ErrEnrolledOnly
-	case errors.Is(err, tutor.ErrUnavailable):
-		return foundation.Explanation{}, foundation.ErrTutorUnavailable
+	case ctx.Err() != nil:
+		return foundation.Explanation{}, ctx.Err() // the student left: Mako didn't fail
 	}
 	// The model out of reach: Mako isn't available just now.
 	return foundation.Explanation{}, fmt.Errorf("%w: %w", foundation.ErrTutorUnavailable, err)

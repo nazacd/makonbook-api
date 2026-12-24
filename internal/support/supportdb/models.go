@@ -725,6 +725,7 @@ type FoundationRevision struct {
 	ItemID           string
 	SolutionOpenedAt pgtype.Timestamptz
 	ExplainedAt      pgtype.Timestamptz
+	AskedAt          pgtype.Timestamptz
 	ThreadID         pgtype.UUID
 	ExhaustedAt      pgtype.Timestamptz
 }
@@ -866,7 +867,7 @@ type HomeworkCheck struct {
 	TeacherIds       []int32
 	StartsAt         pgtype.Timestamptz
 	EndsAt           pgtype.Timestamptz
-	CoversFrom       pgtype.Timestamptz
+	CoversFrom       pgtype.Date
 	Status           string
 	FinishedAt       pgtype.Timestamptz
 	CreatedAt        pgtype.Timestamptz
@@ -1028,6 +1029,7 @@ type ParentContact struct {
 	Phone           string
 	WhoIs           string
 	Position        int16
+	UseBySystem     pgtype.Bool
 	UpdatedAt       pgtype.Timestamptz
 }
 
@@ -1628,6 +1630,7 @@ type SupportClash struct {
 	TeacherA         int32
 	TeacherB         int32
 	Detail           []byte
+	Told             []string
 	FoundAt          pgtype.Timestamptz
 	AlertedAt        pgtype.Timestamptz
 	ResolvedAt       pgtype.Timestamptz

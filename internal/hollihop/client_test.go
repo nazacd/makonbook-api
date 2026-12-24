@@ -383,10 +383,29 @@ func TestGetStudentsReadsAgentsNumbersOnly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(students) != 1 || len(students[0].Agents) != 1 {
+	if len(students) != 1 || students[0].Agents == nil || len(*students[0].Agents) != 1 {
 		t.Fatalf("students: %+v", students)
 	}
-	if a := students[0].Agents[0]; a != (Agent{WhoIs: "Onasi", Mobile: "+998900000001"}) {
+	if a := (*students[0].Agents)[0]; a != (Agent{WhoIs: "Onasi", Mobile: "+998900000001", UseMobileBySystem: Flag{Bool: true, Valid: true}}) {
 		t.Errorf("agent: %+v", a)
+	}
+}
+
+// Agents absent or null isn't an empty list; an odd flag fails nothing
+// (review H1, L7).
+func TestAgentsAbsent(t *testing.T) {
+	var got []Student
+	if err := json.Unmarshal([]byte(`[{"ClientId":1},{"ClientId":2,"Agents":null},{"ClientId":3,"Agents":[]},
+		{"ClientId":4,"Agents":[{"UseMobileBySystem":false},{"UseMobileBySystem":"True"},{"UseMobileBySystem":{}},{}]}]`), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got[0].Agents != nil || got[1].Agents != nil || got[2].Agents == nil || len(*got[2].Agents) != 0 {
+		t.Errorf("absent, null, empty: %v %v %v", got[0].Agents, got[1].Agents, got[2].Agents)
+	}
+	want := []Flag{{Valid: true}, {Bool: true, Valid: true}, {}, {}}
+	for i, a := range *got[3].Agents {
+		if a.UseMobileBySystem != want[i] {
+			t.Errorf("flag %d: %+v", i, a.UseMobileBySystem)
+		}
 	}
 }

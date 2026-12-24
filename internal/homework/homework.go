@@ -41,10 +41,23 @@ const (
 	ClashWindow = 15 * time.Minute
 	// OpensBefore: a check can be marked this long before its lesson starts.
 	OpensBefore = 15 * time.Minute
-	// alertTries: an SMS or a Telegram message is tried this often.
+	// SendFrom and SendUntil: the hours of the school's day an SMS or a bot
+	// message may go to a parent; one due outside them waits for SendFrom
+	// (the app's push has quiet hours of its own, spec 39).
+	SendFrom  = 8 * time.Hour
+	SendUntil = 22 * time.Hour
+	// AlertLife: an alert not sent this long after its check was finished
+	// isn't sent any more.
+	AlertLife = 24 * time.Hour
+	// alertTries: an SMS or a Telegram message clearly refused is tried this
+	// often. One whose result isn't clear is never tried again.
 	alertTries = 3
-	// leaseFor: a claimed alert is someone's for this long.
+	// sendFor: one send may take this long; leaseFor: a claimed alert with
+	// no result after this long is given up as unknown.
+	sendFor  = 20 * time.Second
 	leaseFor = 10 * time.Minute
+	// planLock keeps two plans of the day's checks from crossing.
+	planLock int64 = 0x4d616b6f6e486d77 // "MakonHmw"
 	// historyDays: what a student and a group's teachers see of the checks.
 	historyDays = 60
 )
@@ -59,6 +72,17 @@ var (
 type StateError struct{ Code, Message string }
 
 func (e *StateError) Error() string { return e.Message }
+
+// UnmarkedError is finishing a check with students not marked, unsaid
+// (409 students_unmarked, with how many): the app asks, then confirms.
+type UnmarkedError struct{ Unmarked int }
+
+func (e *UnmarkedError) Error() string {
+	return fmt.Sprintf("%d students aren't marked yet; finish anyway?", e.Unmarked)
+}
+
+// CodeUnmarked is UnmarkedError's code.
+const CodeUnmarked = "students_unmarked"
 
 // The codes of StateError.
 const (
@@ -80,7 +104,7 @@ func (e *InputError) Error() string { return e.Message }
 // AppHomework is the app's homework of a group's students (the courses,
 // internal/foundation).
 type AppHomework interface {
-	GroupHomework(ctx context.Context, groupID int32, after *time.Time, before time.Time, students []int32) (*foundation.CheckHomework, error)
+	GroupHomework(ctx context.Context, groupID int32, from *time.Time, day time.Time, students []foundation.CheckStudent) (*foundation.CheckHomework, error)
 }
 
 // Telegram sends the parents' bot's messages (internal/platform/telegram).
@@ -193,6 +217,37 @@ func timep(t pgtype.Timestamptz) *time.Time {
 	}
 	v := t.Time
 	return &v
+}
+
+func dayp(d pgtype.Date) *time.Time {
+	if !d.Valid {
+		return nil
+	}
+	v := d.Time
+	return &v
+}
+
+func dayStringp(d pgtype.Date) *string {
+	if !d.Valid {
+		return nil
+	}
+	v := dayString(d)
+	return &v
+}
+
+// sendAt is when a message due at t may go: t in the sending hours, else the
+// next SendFrom.
+func (s *Service) sendAt(t time.Time) time.Time {
+	l := t.In(s.loc)
+	y, m, d := l.Date()
+	midnight := time.Date(y, m, d, 0, 0, 0, 0, s.loc)
+	switch since := time.Duration(l.Hour())*time.Hour + time.Duration(l.Minute())*time.Minute; {
+	case since < SendFrom:
+		return midnight.Add(SendFrom)
+	case since >= SendUntil:
+		return midnight.AddDate(0, 0, 1).Add(SendFrom)
+	}
+	return t
 }
 
 func dayString(d pgtype.Date) string { return d.Time.Format(time.DateOnly) }

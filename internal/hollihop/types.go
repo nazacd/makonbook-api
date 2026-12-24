@@ -1,5 +1,7 @@
 package hollihop
 
+import "strings"
+
 // Only the fields MakonBook uses are decoded; everything else HolliHop sends
 // (emails, birthdays, notes, the parents' names and emails…) is ignored on
 // purpose (spec 16, data minimisation). Of a student's contact persons
@@ -66,8 +68,9 @@ type Student struct {
 	AdSource      string   `json:"AdSource"` // how they heard of the school, as typed
 	LearningTypes []string `json:"LearningTypes"`
 	// Agents are the student's contact persons (parents), in HolliHop's
-	// order.
-	Agents []Agent `json:"Agents"`
+	// order; nil when HolliHop sent no Agents field at all (or null), which
+	// is not the same as sending an empty list.
+	Agents *[]Agent `json:"Agents"`
 }
 
 // Agent is a contact person of a student in GetStudents (HolliHop also
@@ -77,6 +80,26 @@ type Agent struct {
 	WhoIs  string `json:"WhoIs"`
 	Mobile string `json:"Mobile"`
 	Phone  string `json:"Phone"`
+	// UseMobileBySystem: the office lets the system write to Mobile (nil:
+	// HolliHop didn't say).
+	UseMobileBySystem Flag `json:"UseMobileBySystem"`
+}
+
+// Flag is a yes or no that may be missing. A form of it we don't know reads
+// as missing: one odd flag must not fail the whole list.
+type Flag struct{ Bool, Valid bool }
+
+// UnmarshalJSON reads true, false and their quoted forms.
+func (f *Flag) UnmarshalJSON(b []byte) error {
+	switch strings.ToLower(strings.Trim(string(b), `"`)) {
+	case "true", "1":
+		*f = Flag{Bool: true, Valid: true}
+	case "false", "0":
+		*f = Flag{Valid: true}
+	default:
+		*f = Flag{}
+	}
+	return nil
 }
 
 type Office struct {

@@ -427,8 +427,10 @@ func Load(getenv func(string) string) (Config, error) {
 
 	errs = append(errs, cfg.loadAccounts(getenv)...)
 	errs = append(errs, cfg.loadPush(getenv)...)
-	if cfg.ParentSMS && cfg.SMSProvider == "" {
-		errs = append(errs, errors.New("PARENT_SMS=on needs SMS_PROVIDER (playmobile)"))
+	// Only PlayMobile's client says when an SMS surely wasn't sent, which is
+	// when it may be tried again (log: development).
+	if cfg.ParentSMS && cfg.SMSProvider != "playmobile" && cfg.SMSProvider != "log" {
+		errs = append(errs, errors.New("PARENT_SMS=on needs SMS_PROVIDER=playmobile (or log in development)"))
 	}
 
 	return cfg, errors.Join(errs...)

@@ -10994,7 +10994,8 @@ paths:
       description: |
         Spec 43.1. The core homework is done in the app when every exercise is final, every
         mistake (an exercise that ended wrong after its two tries; self-checked ones never) is
-        revised (its solution opened and, while Mako is there for the student, explained by him)
+        revised (its solution opened and, while Mako is there for the student, explained by him,
+        or he was asked and couldn't answer)
         and three similar problems are right for each mistake. Students only; the student's own
         work, whatever the lesson's lock now.
       operationId: myFoundationHomework
@@ -11041,8 +11042,12 @@ paths:
       description: |
         Spec 43.1, 34. One explanation of the exercise, grounded on it, its answer, what the
         student typed and the lesson's worked exercises of its set. It costs one typed message of
-        the day's allowance; asked again, the kept explanation comes back, free. Enrolled
-        students only.
+        the day's allowance; asked again, the kept explanation comes back, free (two requests at
+        once share one). Enrolled students only. It may take up to a minute.
+
+        When Mako can't answer (out of reach, or the school's messages used up today) the request
+        still counts: 200 with `explanation` null and `unavailable`, the mistake is `asked`, and it
+        is revised once its solution is opened. Asked again later, he may still explain it.
       operationId: myFoundationMistakeMako
       tags: [courses]
       security: [{ bearer: [] }]
@@ -11051,7 +11056,7 @@ paths:
         - { name: itemId, in: path, required: true, schema: { type: string } }
       responses:
         "200":
-          description: The explanation
+          description: The explanation, or why there is none
           content: { application/json: { schema: { $ref: "#/components/schemas/FoundationExplained" } } }
         "401": { $ref: "#/components/responses/Error" }
         "403":
@@ -11061,18 +11066,19 @@ paths:
           description: Not one of the lesson's mistakes
           content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
         "429":
-          description: "`tutor_limit`: the student's typed messages are used up today; `tutor_busy`: the school's"
+          description: "`tutor_limit`: the student's own messages are used up today (50 at least). It doesn't count as asked; `error.next_at` (RFC 3339) says when they can go on, as does Retry-After"
           content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
         "503":
-          description: "`tutor_unavailable`: Mako isn't set up or can't be reached (then he isn't required: `mako_required` false)"
+          description: "`tutor_unavailable`: Mako isn't set up (then he isn't required: `mako_required` false)"
           content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
   /v1/me/foundation/lessons/{lessonId}/homework/mistakes/{itemId}/similar:
     post:
       summary: The mistake's next similar problem
       description: |
         Spec 43.1. The similar problem open now, else a new one: an unseen exercise of the same set
-        and difficulty that the course names nowhere and no extra stop of the student's groups
-        holds; when none is left, one the student answered wrong before (tried longest ago first);
+        that the course names nowhere and no extra stop of the student's groups holds, of the same
+        difficulty; when those run out an easier one (the nearest difficulty first, never harder);
+        then one the student answered wrong under any mistake of the set (tried longest ago first);
         with none of those either, no problem and the mistake is `exhausted` (it counts as done
         once revised). Each is an attempt of kind `homework_similar` (place `<lesson>/<item>`, one
         exercise) checked with `…/attempts/{attemptId}/items/{itemId}/check`; no XP.
@@ -11092,7 +11098,7 @@ paths:
           description: Not one of the lesson's mistakes
           content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
         "409":
-          description: "`similar_done`: three similar problems are right already"
+          description: "`similar_done`: three similar problems are right already; `similar_open`: the only ones left are in another open practice, which must be finished first (`error.attempt_id`, `error.kind`, `error.place`: usually another mistake's similar problem, place `<lesson>/<item>`)"
           content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
   /v1/me/courses/{course}/lessons/{lessonId}/homework:
     get:
@@ -11100,7 +11106,8 @@ paths:
       description: |
         Spec 43.1. The core homework is done in the app when every exercise is final, every
         mistake (an exercise that ended wrong after its two tries; self-checked ones never) is
-        revised (its solution opened and, while Mako is there for the student, explained by him)
+        revised (its solution opened and, while Mako is there for the student, explained by him,
+        or he was asked and couldn't answer)
         and three similar problems are right for each mistake. Students only; the student's own
         work, whatever the lesson's lock now.
       operationId: myCourseHomework
@@ -11149,8 +11156,12 @@ paths:
       description: |
         Spec 43.1, 34. One explanation of the exercise, grounded on it, its answer, what the
         student typed and the lesson's worked exercises of its set. It costs one typed message of
-        the day's allowance; asked again, the kept explanation comes back, free. Enrolled
-        students only.
+        the day's allowance; asked again, the kept explanation comes back, free (two requests at
+        once share one). Enrolled students only. It may take up to a minute.
+
+        When Mako can't answer (out of reach, or the school's messages used up today) the request
+        still counts: 200 with `explanation` null and `unavailable`, the mistake is `asked`, and it
+        is revised once its solution is opened. Asked again later, he may still explain it.
       operationId: myCourseMistakeMako
       tags: [courses]
       security: [{ bearer: [] }]
@@ -11160,7 +11171,7 @@ paths:
         - { name: itemId, in: path, required: true, schema: { type: string } }
       responses:
         "200":
-          description: The explanation
+          description: The explanation, or why there is none
           content: { application/json: { schema: { $ref: "#/components/schemas/FoundationExplained" } } }
         "401": { $ref: "#/components/responses/Error" }
         "403":
@@ -11170,18 +11181,19 @@ paths:
           description: Not one of the lesson's mistakes
           content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
         "429":
-          description: "`tutor_limit`: the student's typed messages are used up today; `tutor_busy`: the school's"
+          description: "`tutor_limit`: the student's own messages are used up today (50 at least). It doesn't count as asked; `error.next_at` (RFC 3339) says when they can go on, as does Retry-After"
           content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
         "503":
-          description: "`tutor_unavailable`: Mako isn't set up or can't be reached (then he isn't required: `mako_required` false)"
+          description: "`tutor_unavailable`: Mako isn't set up (then he isn't required: `mako_required` false)"
           content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
   /v1/me/courses/{course}/lessons/{lessonId}/homework/mistakes/{itemId}/similar:
     post:
       summary: The mistake's next similar problem
       description: |
         Spec 43.1. The similar problem open now, else a new one: an unseen exercise of the same set
-        and difficulty that the course names nowhere and no extra stop of the student's groups
-        holds; when none is left, one the student answered wrong before (tried longest ago first);
+        that the course names nowhere and no extra stop of the student's groups holds, of the same
+        difficulty; when those run out an easier one (the nearest difficulty first, never harder);
+        then one the student answered wrong under any mistake of the set (tried longest ago first);
         with none of those either, no problem and the mistake is `exhausted` (it counts as done
         once revised). Each is an attempt of kind `homework_similar` (place `<lesson>/<item>`, one
         exercise) checked with `…/attempts/{attemptId}/items/{itemId}/check`; no XP.
@@ -11202,7 +11214,7 @@ paths:
           description: Not one of the lesson's mistakes
           content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
         "409":
-          description: "`similar_done`: three similar problems are right already"
+          description: "`similar_done`: three similar problems are right already; `similar_open`: the only ones left are in another open practice, which must be finished first (`error.attempt_id`, `error.kind`, `error.place`: usually another mistake's similar problem, place `<lesson>/<item>`)"
           content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
   /v1/teacher/homework-checks:
     get:
@@ -11210,7 +11222,8 @@ paths:
       description: |
         Spec 43.3. The checks of the lessons of the support teacher's teachers' groups on a day
         (today by default), by time: one per group and lesson day, open from 15 minutes before
-        the lesson until the day ends. 403 `not_support_teacher` for the other teachers.
+        the lesson until the day ends. Only teachers attached to them now: a check goes to the
+        support teacher attached next, with its marks. 403 `not_support_teacher` for the other teachers.
       operationId: supportHomeworkChecks
       tags: [support]
       security: [{ bearer: [] }]
@@ -11230,6 +11243,10 @@ paths:
         Spec 43.3. Each student enrolled in the group that day: name, photo, the app's homework of
         the lessons the check covers (by the homework rule; null when the group's course isn't in
         the app) and the mark. `last` is the student of the last mark (what take back takes back).
+        The check covers the lessons started (or set) from the day of the group's previous finished
+        check (`covers_from`) until the day before this one, each student from the day they joined.
+        A student who left the group since isn't on it, nor in its counts. 404 once the support
+        teacher no longer serves the group's teacher (reload the list).
       operationId: supportHomeworkCheck
       tags: [support]
       security: [{ bearer: [] }]
@@ -11309,15 +11326,26 @@ paths:
     post:
       summary: Finish a check (the parents of those not done are told)
       description: |
-        Spec 43.3, 43.4. Students left unmarked stay unmarked (nobody is told). For each student
-        marked not done: an SMS to each Uzbek parent's number (with `PARENT_SMS=on`), a message from
-        the parents' bot to each linked chat, and the app's notice to the phones holding the
-        child's code; once per check. `alerts` counts them by channel and status.
+        Spec 43.3, 43.4. With students not marked yet: 409 `students_unmarked` with
+        `error.unmarked` (how many), unless `confirm` is true; they stay unmarked then (nobody is
+        told about them) and the check can't be opened again. For each student marked not done: an
+        SMS to each Uzbek parent's number (with `PARENT_SMS=on`), a message from the parents' bot to
+        each linked chat, and the app's notice to the phones holding the child's code; once per
+        check, so a student with Math and English lessons can have two. SMS and bot messages go
+        between 08:00 and 22:00, within a day. `alerts` counts them by channel and status.
       operationId: supportHomeworkFinish
       tags: [support]
       security: [{ bearer: [] }]
       parameters:
         - { name: checkId, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties: { confirm: { type: boolean, description: Finish with students not marked } }
+              examples: [{ confirm: true }]
       responses:
         "200":
           description: The finished check
@@ -11325,7 +11353,9 @@ paths:
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
-        "409": { $ref: "#/components/responses/Error" }
+        "409":
+          description: "`students_unmarked` (ask, then send `confirm`), `check_not_open`, `check_closed`"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
   /v1/teacher/groups/{id}/homework-checks:
     get:
       summary: A group's homework checks, for its teachers
@@ -11418,7 +11448,7 @@ paths:
   /v1/admin/support/teachers/{id}/attached/{teacherId}:
     delete:
       summary: Detach a teacher from a support teacher
-      description: Spec 43.2. Today's checks nothing was marked in go with it.
+      description: Spec 43.2. The support teacher can no longer mark or read the teacher's checks. Today's checks nothing was marked in go; one with marks waits for the support teacher attached next.
       operationId: adminSupportDetach
       tags: [admin]
       security: [{ adminCookie: [] }]
@@ -11459,7 +11489,7 @@ paths:
       summary: Support teachers whose teachers' lessons clash
       description: |
         Spec 43.2. Found after each HolliHop sync (a schedule change); the managers are told once in
-        the admins' chat. Open ones first, then those resolved in the last 30 days.
+        the admins' chat, and again when two teachers' clash gets another group or weekday. Open ones first, then those resolved in the last 30 days.
       operationId: adminSupportClashes
       tags: [admin]
       security: [{ adminCookie: [] }]
@@ -11518,7 +11548,10 @@ paths:
       summary: The parent alerts' log of a day
       description: |
         Spec 43.4. Every alert of the day's checks: channel, target (a number shows its last two
-        digits only), status (`pending`, `sent`, `failed`, `skipped`), tries and the last error.
+        digits only), status, tries and the last error. `pending` waits (for the sending hours or a
+        new try after a refusal), `sending` is being sent, `failed` was refused each time, `skipped`
+        isn't to be sent (too late, no longer the student's number, …), and `unknown` may have
+        arrived (no clear answer), so it is never sent again.
       operationId: adminHomeworkAlerts
       tags: [admin]
       security: [{ adminCookie: [] }]
@@ -11557,25 +11590,27 @@ components:
     FoundationHomeworkProgress:
       type: object
       description: "A lesson's core homework by the homework rule (spec 43.1)"
-      required: [final, total, mistakes, revised, similar_done, similar_right, done_in_app, mako_required]
+      required: [final, total, mistakes, revised, similar_done, similar_right, exhausted, done_in_app, mako_required]
       properties:
         final: { type: integer }
         total: { type: integer }
         mistakes: { type: integer, description: Exercises that ended wrong after their tries }
-        revised: { type: integer, description: Mistakes whose solution was opened and Mako went over (or Mako isn't required) }
+        revised: { type: integer, description: Mistakes whose solution was opened and Mako went over (or was asked and couldn't, or isn't required) }
         similar_done: { type: integer, description: Mistakes with three similar problems right, or none left }
         similar_right: { type: object, additionalProperties: { type: integer }, description: By mistake, similar problems right so far }
+        exhausted: { type: array, items: { type: string }, description: "The mistakes no similar problem is left for before three were right (they count in similar_done; similar_right says how many were)" }
         done_in_app: { type: boolean, description: Every exercise final and every mistake done }
         mako_required: { type: boolean, description: "Mako's explanation is part of a revision (an enrolled student, Mako set up)" }
-      examples: [{ final: 6, total: 6, mistakes: 1, revised: 1, similar_done: 0, similar_right: { "B1-01-0004": 2 }, done_in_app: false, mako_required: true }]
+      examples: [{ final: 6, total: 6, mistakes: 1, revised: 1, similar_done: 0, similar_right: { "B1-01-0004": 2 }, exhausted: [], done_in_app: false, mako_required: true }]
     FoundationMistake:
       type: object
-      required: [item, parts, solution_opened, explained, revised, similar_right, similar_needed, similar_tried, exhausted, done, attempt_id]
+      required: [item, parts, solution_opened, explained, asked, revised, similar_right, similar_needed, similar_tried, exhausted, done, attempt_id]
       properties:
         item: { type: string, examples: ["B1-01-0004"] }
         parts: { type: array, items: { type: string }, description: What the student typed last }
         solution_opened: { type: boolean }
         explained: { type: boolean }
+        asked: { type: boolean, description: "Mako was asked and couldn't answer: the solution is the revision then" }
         revised: { type: boolean }
         similar_right: { type: integer }
         similar_needed: { type: integer, examples: [3] }
@@ -11617,10 +11652,11 @@ components:
         mistake: { $ref: "#/components/schemas/FoundationMistake" }
     FoundationExplained:
       type: object
-      required: [explanation, thread_id, mistake]
+      required: [explanation, thread_id, unavailable, mistake]
       properties:
-        explanation: { type: string, description: "Mako's words, maths in LaTeX delimiters" }
-        thread_id: { type: string, description: "The kept conversation (GET /v1/me/tutor/threads/{id})" }
+        explanation: { type: [string, "null"], description: "Mako's words, maths in LaTeX delimiters; null when he couldn't answer" }
+        unavailable: { type: [string, "null"], enum: [tutor_busy, tutor_unavailable, null], description: "Why there is no explanation: the school's messages are used up today, or Mako is out of reach" }
+        thread_id: { type: [string, "null"], description: "The kept conversation (GET /v1/me/tutor/threads/{id})" }
         mistake: { $ref: "#/components/schemas/FoundationMistake" }
     FoundationSimilarProblem:
       type: object
@@ -11649,7 +11685,7 @@ components:
         ends_at: { type: string, format: date-time }
         opens_at: { type: string, format: date-time, description: 15 minutes before the lesson }
         status: { type: string, enum: [open, finished, closed], description: "closed: left unfinished after its day (nobody told)" }
-        covers_from: { type: [string, "null"], format: date-time, description: "The group's previous finished check's start: the homework given since then; null for the first" }
+        covers_from: { type: [string, "null"], format: date, description: "The day of the group's previous finished check: the lessons started from that day until the day before this check; null for the first (the last lesson started before)" }
         finished_at: { type: [string, "null"], format: date-time }
         students: { type: integer }
         marked: { type: integer }
@@ -11702,7 +11738,7 @@ components:
       required: [channel, status, count]
       properties:
         channel: { type: string, enum: [sms, telegram, app, none] }
-        status: { type: string, enum: [pending, sent, failed, skipped] }
+        status: { type: string, enum: [pending, sending, sent, failed, skipped, unknown] }
         count: { type: integer }
     HomeworkCheck:
       allOf:
@@ -11763,7 +11799,7 @@ components:
         student: { $ref: "#/components/schemas/HomeworkPerson" }
         channel: { type: string, enum: [sms, telegram, app, none] }
         target: { type: string, description: "A number with only its last two digits (`+998 •• ••• •• 67`), `chat`, `app`, or empty" }
-        status: { type: string, enum: [pending, sent, failed, skipped] }
+        status: { type: string, enum: [pending, sending, sent, failed, skipped, unknown] }
         tries: { type: integer }
         error: { type: string }
         created_at: { type: string, format: date-time }
@@ -11950,8 +11986,8 @@ components:
         phone: { type: string, description: As typed in HolliHop }
         kind:
           type: string
-          enum: [phone_missing, phone_invalid, phone_duplicate, self_account_conflict, parent_phone_missing]
-          description: "self_account_conflict: the number is a self-registered account's, which the sync merges only with a new HolliHop student; parent_phone_missing: HolliHop gives an active student no valid parent's mobile number (spec 12.5), so their parents get no SMS or bot message"
+          enum: [phone_missing, phone_invalid, phone_duplicate, self_account_conflict, parent_phone_missing, parent_phone_shared]
+          description: "self_account_conflict: the number is a self-registered account's, which the sync merges only with a new HolliHop student; parent_phone_missing: HolliHop gives an active student no valid parent's mobile number (spec 12.5), so their parents get no SMS or bot message; parent_phone_shared: a parent's number is on more than 5 active students, so nothing is sent to it and it can't be linked in the bot"
         detail: { type: string }
         since: { type: string, format: date-time }
 
@@ -16775,6 +16811,18 @@ components:
                 - tutor_busy
                 - tutor_unavailable
                 - not_remixable
+                - similar_done
+                - similar_open
+                - support_attached
+                - support_not_available
+                - lesson_clash
+                - check_not_open
+                - check_closed
+                - mark_changed
+                - nothing_to_take_back
+                - students_unmarked
+                - invalid_homework_check
+                - not_support_teacher
                 - remix_failed
                 - remix_limit
                 - invalid_tutor
@@ -16809,6 +16857,12 @@ components:
               type: object
               additionalProperties: { type: string }
               description: "For a rejected form (`invalid_question`): what is wrong, per field (e.g. `stem`, `choices.B`). For `lesson_locked` and `enrolled_only` (the courses, spec 42.3): `lock`, why it is locked: `enrolled_only`, `not_started` (the group's teacher has not started it nor done the place before) or `previous_lesson`."
+            next_at: { type: string, format: date-time, description: "`tutor_limit` on a homework mistake: when the student can go on" }
+            unmarked: { type: integer, description: "`students_unmarked`: how many" }
+            attempt_id: { type: string, format: uuid, description: "`similar_open`: the open practice to finish first" }
+            kind: { type: string, description: "`similar_open`: its kind" }
+            place: { type: string, description: "`similar_open`: its place (`<lesson>/<item>` for a similar problem)" }
+            overlaps: { type: array, items: { $ref: "#/components/schemas/SupportOverlap" }, description: "`lesson_clash`: the lessons" }
             request_id:
               type: string
 

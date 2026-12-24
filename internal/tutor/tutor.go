@@ -143,6 +143,8 @@ type Reply struct {
 	Out   int
 	// StepDone: in Solve together, the student completed the step.
 	StepDone bool
+	// Refused: the model declined; Text is a stand-in, not an answer.
+	Refused bool
 }
 
 // RemixContent is a remixed question with its key and explanation.
@@ -196,6 +198,8 @@ type Service struct {
 
 	mu     sync.Mutex
 	making map[string]chan struct{} // guides being made, by question and version
+	// explaining: course exercises being explained, by student and exercise.
+	explaining map[string]*explaining
 }
 
 // New makes Mako; a nil brain leaves him unset (503 tutor_unavailable).
@@ -207,7 +211,7 @@ func New(pool *pgxpool.Pool, bank Bank, brain Brain, loc *time.Location, log *sl
 		loc = time.UTC
 	}
 	return &Service{pool: pool, bank: bank, brain: brain, log: log, loc: loc, now: time.Now,
-		DailyLimit: 50, SchoolLimit: 6000, RemixLimit: 1, RemixDays: 15, making: map[string]chan struct{}{}}
+		DailyLimit: 50, SchoolLimit: 6000, RemixLimit: 1, RemixDays: 15, making: map[string]chan struct{}{}, explaining: map[string]*explaining{}}
 }
 
 // On says whether Mako is set up.
@@ -491,14 +495,19 @@ func (s *Service) Left(ctx context.Context, who Who) (int, error) {
 
 // spend checks a student may send a typed message now.
 func (s *Service) spend(ctx context.Context, who Who, cost int) error {
+	return s.spendUpTo(ctx, who, cost, s.DailyLimit)
+}
+
+// spendUpTo is spend with the day's allowance given.
+func (s *Service) spendUpTo(ctx context.Context, who Who, cost, limit int) error {
 	if who.Unlimited {
 		return nil
 	}
-	left, err := s.Left(ctx, who)
+	n, err := tutordb.New(s.pool).CountedSince(ctx, tutordb.CountedSinceParams{Student: who.Student, Since: ts(s.midnight())})
 	if err != nil {
 		return err
 	}
-	if left < cost {
+	if limit-int(n) < cost {
 		return ErrLimit
 	}
 	all, err := tutordb.New(s.pool).AllCountedSince(ctx, ts(s.midnight()))

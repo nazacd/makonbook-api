@@ -174,7 +174,7 @@ func newFixture(nStudents int) *fakeSource {
 	}
 	for i := int32(1); i <= int32(nStudents); i++ {
 		f.students = append(f.students, hollihop.Student{ID: 500 + i, ClientID: i, FirstName: "S", LastName: "S",
-			Mobile: fmt.Sprintf("+99890200%04d", i), StatusID: people.StatusStudying})
+			Mobile: fmt.Sprintf("+99890200%04d", i), StatusID: people.StatusStudying, Agents: &[]hollihop.Agent{}})
 		f.enrollments = append(f.enrollments, hollihop.EdUnitStudent{EdUnitID: 100, StudentClientID: i, Weekdays: 21, Status: "Normal"})
 		f.studentDays = append(f.studentDays, hollihop.EdUnitStudentDays{EdUnitID: 100, StudentClientID: i, Days: []hollihop.StudentDay{
 			{Date: "2026-10-07T00:00:00", Pass: false}, {Date: "2026-10-09", Pass: i == 1},
@@ -421,5 +421,67 @@ func TestRunMirrorsAttendanceRecords(t *testing.T) {
 	_ = pool.QueryRow(ctx, "SELECT count(*) FROM attendance_records").Scan(&stored)
 	if stored != 6 {
 		t.Errorf("records after a failed fetch: %d", stored)
+	}
+}
+
+// The parents' numbers (review H1): HolliHop sending no contact persons at
+// all, or far fewer numbers, leaves the stored ones alone and is told to the
+// admins once, until it is well again.
+func TestParentsTrouble(t *testing.T) {
+	pool := testdb.New(t)
+	src, notes := newFixture(30), &fakeNotifier{}
+	r := newRunner(pool, src, notes)
+	set := func(agents func(i int) *[]hollihop.Agent) {
+		for i := range src.students {
+			src.students[i].Agents = agents(i)
+		}
+	}
+	one := func(i int) *[]hollihop.Agent {
+		return &[]hollihop.Agent{{Mobile: fmt.Sprintf("+9989030010%02d", i)}}
+	}
+	none := func(int) *[]hollihop.Agent { return &[]hollihop.Agent{} }
+	run := func(o Options) Report {
+		t.Helper()
+		rep, err := r.Run(t.Context(), ModeFull, o)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return rep
+	}
+	stored := func() (n int) {
+		_ = pool.QueryRow(t.Context(), `SELECT count(*) FROM parent_contacts`).Scan(&n)
+		return n
+	}
+	set(one)
+	if rep := run(Options{}); rep.Parents != "" || stored() != 30 || len(notes.msgs) != 0 {
+		t.Fatalf("a good run: %q %d %q", rep.Parents, stored(), notes.msgs)
+	}
+	set(func(int) *[]hollihop.Agent { return nil })
+	for range 2 {
+		if rep := run(Options{}); !strings.Contains(rep.Parents, "Agents") || stored() != 30 {
+			t.Fatalf("no Agents field: %q, %d stored", rep.Parents, stored())
+		}
+	}
+	if len(notes.msgs) != 1 || !strings.Contains(notes.msgs[0], "30 students") {
+		t.Fatalf("told once: %q", notes.msgs)
+	}
+	var issues int
+	_ = pool.QueryRow(t.Context(), `SELECT count(*) FROM data_quality_issues WHERE kind = 'parent_phone_missing'`).Scan(&issues)
+	if issues != 0 {
+		t.Errorf("%d issues for a field that wasn't sent", issues)
+	}
+	set(one)
+	run(Options{}) // well again
+	set(none)
+	for range 2 {
+		if rep := run(Options{}); !strings.Contains(rep.Parents, "30 of the 30") || stored() != 30 {
+			t.Fatalf("empty for all: %q, %d stored", rep.Parents, stored())
+		}
+	}
+	if len(notes.msgs) != 2 || !strings.Contains(notes.msgs[1], "--allow-mass-change") {
+		t.Errorf("told once: %q", notes.msgs)
+	}
+	if run(Options{AllowMassChange: true}); stored() != 0 {
+		t.Errorf("allowed: %d stored", stored())
 	}
 }

@@ -185,7 +185,7 @@ func (c *Claude) Reply(ctx context.Context, r ReplyRequest, onText func(string))
 		}
 		if err := c.structured(ctx, p, solveSchema, &out); err != nil {
 			if errors.Is(err, errRefused) {
-				return Reply{Text: refusedText, Model: model}, nil
+				return Reply{Text: refusedText, Model: model, Refused: true}, nil
 			}
 			return Reply{}, err
 		}
@@ -197,7 +197,7 @@ func (c *Claude) Reply(ctx context.Context, r ReplyRequest, onText func(string))
 			return Reply{}, apiError(err)
 		}
 		if msg.StopReason == anthropic.BetaStopReasonRefusal {
-			return Reply{Text: refusedText, Model: model}, nil
+			return Reply{Text: refusedText, Model: model, Refused: true}, nil
 		}
 		return Reply{Text: textOf(msg), Model: model, In: int(msg.Usage.InputTokens), Out: int(msg.Usage.OutputTokens)}, nil
 	}
@@ -218,7 +218,7 @@ func (c *Claude) Reply(ctx context.Context, r ReplyRequest, onText func(string))
 		return Reply{}, apiError(err)
 	}
 	if msg.StopReason == anthropic.BetaStopReasonRefusal {
-		return Reply{Text: refusedText, Model: model}, nil
+		return Reply{Text: refusedText, Model: model, Refused: true}, nil
 	}
 	return Reply{Text: textOf(&msg), Model: model, In: int(msg.Usage.InputTokens), Out: int(msg.Usage.OutputTokens)}, nil
 }

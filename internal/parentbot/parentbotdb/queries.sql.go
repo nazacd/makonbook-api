@@ -38,8 +38,15 @@ const children = `-- name: Children :many
 SELECT st.client_id, st.first_name, st.last_name
 FROM parent_contacts p JOIN students st ON st.client_id = p.student_client_id AND st.deactivated_at IS NULL
 WHERE p.phone = $1
+  AND (SELECT count(*) FROM parent_contacts x JOIN students s ON s.client_id = x.student_client_id AND s.deactivated_at IS NULL
+       WHERE x.phone = $1) <= $2::int
 ORDER BY st.first_name, st.client_id
 `
+
+type ChildrenParams struct {
+	Phone       string
+	MaxStudents int32
+}
 
 type ChildrenRow struct {
 	ClientID  int32
@@ -47,9 +54,10 @@ type ChildrenRow struct {
 	LastName  string
 }
 
-// The active students whose parents' numbers have a phone.
-func (q *Queries) Children(ctx context.Context, phone string) ([]ChildrenRow, error) {
-	rows, err := q.db.Query(ctx, children, phone)
+// The active students whose parents' numbers have a phone (nobody when that
+// is more than max_students: a filler number, spec 12.5).
+func (q *Queries) Children(ctx context.Context, arg ChildrenParams) ([]ChildrenRow, error) {
+	rows, err := q.db.Query(ctx, children, arg.Phone, arg.MaxStudents)
 	if err != nil {
 		return nil, err
 	}

@@ -157,7 +157,7 @@ func (b *Bot) link(ctx context.Context, q *parentbotdb.Queries, m *telegram.Mess
 	var children []parentbotdb.ChildrenRow
 	if ok {
 		var err error
-		if children, err = q.Children(ctx, phone); err != nil {
+		if children, err = q.Children(ctx, parentbotdb.ChildrenParams{Phone: phone, MaxStudents: people.ParentPhoneMax}); err != nil {
 			return err
 		}
 	}

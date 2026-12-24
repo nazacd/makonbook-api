@@ -16,6 +16,8 @@ import (
 	"net/url"
 	"strings"
 	"time"
+
+	"github.com/nazacd/makonbook-api/internal/platform/delivery"
 )
 
 // Bot talks to the Bot API as one bot.
@@ -418,13 +420,17 @@ func (b *Bot) post(ctx context.Context, method, contentType string, body io.Read
 		return nil, errors.New("telegram: build request")
 	}
 	req.Header.Set("Content-Type", contentType)
-	resp, err := b.http.Do(req)
+	resp, err := delivery.Do(b.http, req)
 	if err != nil {
+		wrap := func(err error) error { return err }
+		if delivery.IsNotSent(err) {
+			wrap = delivery.NotSent
+		}
 		var ue *url.Error
 		if errors.As(err, &ue) {
 			err = ue.Err // the URL holds the token
 		}
-		return nil, fmt.Errorf("telegram %s: %w", method, err)
+		return nil, wrap(fmt.Errorf("telegram %s: %w", method, err))
 	}
 	defer func() { _ = resp.Body.Close() }()
 	var env struct {
@@ -440,7 +446,11 @@ func (b *Bot) post(ctx context.Context, method, contentType string, body io.Read
 		return nil, fmt.Errorf("telegram %s: status %d, unreadable answer", method, resp.StatusCode)
 	}
 	if !env.OK {
-		return nil, &Error{Code: env.ErrorCode, Description: env.Description, RetryAfter: time.Duration(env.Parameters.RetryAfter) * time.Second}
+		terr := &Error{Code: env.ErrorCode, Description: env.Description, RetryAfter: time.Duration(env.Parameters.RetryAfter) * time.Second}
+		if env.ErrorCode >= 400 && env.ErrorCode < 500 {
+			return nil, delivery.NotSent(terr) // Telegram refused it
+		}
+		return nil, terr
 	}
 	return env.Result, nil
 }

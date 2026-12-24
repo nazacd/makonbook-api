@@ -390,6 +390,14 @@ DO UPDATE SET explained_at = coalesce(foundation_revisions.explained_at, now()),
               thread_id = coalesce(foundation_revisions.thread_id, EXCLUDED.thread_id)
 RETURNING *;
 
+-- The student asked Mako, who couldn't answer: the solution is the revision.
+-- name: SaveAsked :one
+INSERT INTO foundation_revisions (student_client_id, course, lesson_id, item_id, asked_at)
+VALUES (@student_client_id, @course, @lesson_id, @item_id, now())
+ON CONFLICT (student_client_id, course, lesson_id, item_id)
+DO UPDATE SET asked_at = coalesce(foundation_revisions.asked_at, now())
+RETURNING *;
+
 -- name: SimilarExhausted :one
 INSERT INTO foundation_revisions (student_client_id, course, lesson_id, item_id, exhausted_at)
 VALUES (@student_client_id, @course, @lesson_id, @item_id, now())
@@ -397,6 +405,6 @@ ON CONFLICT (student_client_id, course, lesson_id, item_id)
 DO UPDATE SET exhausted_at = coalesce(foundation_revisions.exhausted_at, now())
 RETURNING *;
 
--- The exercises of a set (similar problems: the same set and difficulty).
+-- The exercises of a set (similar problems).
 -- name: SetItemIDs :many
 SELECT item_id FROM foundation_items WHERE version = @version AND set_id = @set_id ORDER BY item_id;

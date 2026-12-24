@@ -2,29 +2,20 @@
 -- The homework rule, the support teacher's homework check and the parent
 -- alerts (spec 43; the curriculum's docs/workflow-plan.md, sections 4, 5
 -- and 7).
+--
+-- The new tables only: 00086 changes the live ones, apart, so no lock on
+-- foundation_attempts is held while this one waits for students (its foreign
+-- keys wait for a running sync's transaction). lock_timeout: give up rather
+-- than make others wait; migrate up again continues.
+SET LOCAL lock_timeout = '5s';
 
 -- 1. Homework done in the app: each mistake of a lesson's core homework is
 -- revised (its solution opened, gone over with Mako) and three similar
--- problems are right. A similar problem is an attempt of its own kind, one
--- exercise each, place "<lesson>/<mistake>". NOT VALID here, validated by
--- 00086 in its own transaction (as 00082 and 00083 did).
-ALTER TABLE foundation_attempts DROP CONSTRAINT foundation_attempts_kind_check;
-ALTER TABLE foundation_attempts ADD CONSTRAINT foundation_attempts_kind_check CHECK (kind IN (
-    'warm_up', 'classwork', 'homework_core', 'homework_extra', 'level_check', 'extra_practice', 'checkpoint',
-    'month_test', 'stop_review', 'stop_fresh', 'stop_level_check', 'homework_similar')) NOT VALID;
-
--- Mako on a course's exercise (spec 34, 43.1): a thread is about a bank
--- question (question_id) or a course exercise (course, course_item), never
--- both.
-ALTER TABLE tutor_threads ALTER COLUMN question_id DROP NOT NULL;
-ALTER TABLE tutor_threads ADD COLUMN course text, ADD COLUMN course_item text;
-ALTER TABLE tutor_threads ADD CONSTRAINT tutor_threads_subject_check
-    CHECK ((question_id IS NOT NULL) <> (course_item IS NOT NULL));
-
+-- problems are right.
 -- A mistake's revision: when the student opened its solution, Mako's
--- explanation (its thread), and when its similar problems ran out (no
--- unseen one of the same set and difficulty, none answered wrong to offer
--- again): the mistake then counts as done.
+-- explanation (its thread), when they asked him and he couldn't answer (out
+-- of reach, or the school's day used up: the solution is the revision then),
+-- and when its similar problems ran out: the mistake then counts as done.
 CREATE TABLE foundation_revisions (
     student_client_id  integer NOT NULL REFERENCES students ON DELETE CASCADE ON UPDATE CASCADE,
     course             text NOT NULL,
@@ -32,6 +23,7 @@ CREATE TABLE foundation_revisions (
     item_id            text NOT NULL,
     solution_opened_at timestamptz,
     explained_at       timestamptz,
+    asked_at           timestamptz,
     thread_id          uuid REFERENCES tutor_threads ON DELETE SET NULL,
     exhausted_at       timestamptz,
     PRIMARY KEY (student_client_id, course, lesson_id, item_id)
@@ -50,13 +42,15 @@ CREATE INDEX support_attachments_support_idx ON support_attachments (support_tea
 
 -- Two teachers of one support teacher whose lessons a schedule change made
 -- start within 15 minutes of each other on a weekday (found after a HolliHop
--- sync): the managers are told once; resolved when it is gone.
+-- sync): the managers are told once, and again when a new overlap joins it;
+-- resolved when it is gone.
 CREATE TABLE support_clashes (
     id                 bigserial PRIMARY KEY,
     support_teacher_id integer NOT NULL REFERENCES support_teachers (teacher_id) ON DELETE CASCADE,
     teacher_a          integer NOT NULL REFERENCES teachers ON DELETE CASCADE,
     teacher_b          integer NOT NULL REFERENCES teachers ON DELETE CASCADE,
     detail             jsonb NOT NULL,          -- the lessons that overlap
+    told               text[] NOT NULL DEFAULT '{}', -- the overlaps told (group/group/weekday)
     found_at           timestamptz NOT NULL DEFAULT now(),
     alerted_at         timestamptz,
     resolved_at        timestamptz,
@@ -76,7 +70,7 @@ CREATE TABLE homework_checks (
     teacher_ids        integer[] NOT NULL,     -- the group's teachers on that day
     starts_at          timestamptz NOT NULL,
     ends_at            timestamptz NOT NULL,
-    covers_from        timestamptz,            -- the group's previous check's start; null: the first
+    covers_from        date,                   -- the day of the group's previous finished check; null: the first
     status             text NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'finished', 'closed')),
     finished_at        timestamptz,
     created_at         timestamptz NOT NULL DEFAULT now(),
@@ -106,6 +100,7 @@ CREATE TABLE parent_contacts (
     phone             text NOT NULL,
     who_is            text NOT NULL DEFAULT '',
     position          smallint NOT NULL,
+    use_by_system     boolean,                 -- HolliHop's UseMobileBySystem (null: not said); not used yet
     updated_at        timestamptz NOT NULL DEFAULT now(),
     PRIMARY KEY (student_client_id, phone)
 );
@@ -117,9 +112,6 @@ CREATE TABLE parent_contacts_read (
     valid             smallint NOT NULL,       -- valid numbers kept
     read_at           timestamptz NOT NULL DEFAULT now()
 );
-ALTER TABLE data_quality_issues DROP CONSTRAINT data_quality_issues_kind_check;
-ALTER TABLE data_quality_issues ADD CONSTRAINT data_quality_issues_kind_check
-    CHECK (kind IN ('phone_missing', 'phone_invalid', 'phone_duplicate', 'self_account_conflict', 'parent_phone_missing'));
 
 -- 5. The parents' Telegram bot: a chat is linked once the parent shares
 -- their contact (phone); their children are the students whose parents'
@@ -140,14 +132,16 @@ CREATE TABLE parent_bot_state (
 -- 6. The alerts: a student marked not done in a finished check, once per
 -- check (a group's lesson day), channel and target: an SMS per number, a
 -- Telegram message per linked chat, the app's notice; "none" when there was
--- nobody to tell. Retried a few times; sent stays sent.
+-- nobody to tell. Claimed ones are "sending"; a clear refusal is tried a
+-- few times; an unclear result (a timeout, a worker stopped mid-send) is
+-- "unknown" and never tried again; sent stays sent.
 CREATE TABLE homework_alerts (
     id                bigserial PRIMARY KEY,
     check_id          uuid NOT NULL REFERENCES homework_checks ON DELETE CASCADE,
     student_client_id integer NOT NULL REFERENCES students ON DELETE CASCADE ON UPDATE CASCADE,
     channel           text NOT NULL CHECK (channel IN ('sms', 'telegram', 'app', 'none')),
     target            text NOT NULL,
-    status            text NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'sent', 'failed', 'skipped')),
+    status            text NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'sending', 'sent', 'failed', 'skipped', 'unknown')),
     tries             smallint NOT NULL DEFAULT 0,
     error             text NOT NULL DEFAULT '',
     next_at           timestamptz NOT NULL DEFAULT now(),
@@ -155,28 +149,12 @@ CREATE TABLE homework_alerts (
     sent_at           timestamptz,
     UNIQUE (check_id, student_client_id, channel, target)
 );
-CREATE INDEX homework_alerts_pending_idx ON homework_alerts (next_at) WHERE status = 'pending';
-
--- The app's notice to a parent: its own kind (and the parent's category
--- "homework", spec 39.5).
-ALTER TABLE notifications DROP CONSTRAINT notifications_kind_check;
-ALTER TABLE notifications ADD CONSTRAINT notifications_kind_check CHECK (kind IN (
-    'assignment', 'rating', 'exam', 'support',
-    'arena', 'practice', 'competition', 'reminder', 'attendance', 'office', 'homework'));
+CREATE INDEX homework_alerts_pending_idx ON homework_alerts (next_at) WHERE status IN ('pending', 'sending');
 
 -- +goose Down
-DELETE FROM notifications WHERE kind = 'homework';
-ALTER TABLE notifications DROP CONSTRAINT notifications_kind_check;
-ALTER TABLE notifications ADD CONSTRAINT notifications_kind_check CHECK (kind IN (
-    'assignment', 'rating', 'exam', 'support',
-    'arena', 'practice', 'competition', 'reminder', 'attendance', 'office'));
 DROP TABLE homework_alerts;
 DROP TABLE parent_bot_state;
 DROP TABLE parent_bot_chats;
-DELETE FROM data_quality_issues WHERE kind = 'parent_phone_missing';
-ALTER TABLE data_quality_issues DROP CONSTRAINT data_quality_issues_kind_check;
-ALTER TABLE data_quality_issues ADD CONSTRAINT data_quality_issues_kind_check
-    CHECK (kind IN ('phone_missing', 'phone_invalid', 'phone_duplicate', 'self_account_conflict'));
 DROP TABLE parent_contacts_read;
 DROP TABLE parent_contacts;
 DROP TABLE homework_marks;
@@ -184,14 +162,3 @@ DROP TABLE homework_checks;
 DROP TABLE support_clashes;
 DROP TABLE support_attachments;
 DROP TABLE foundation_revisions;
-DELETE FROM tutor_threads WHERE course_item IS NOT NULL;
-ALTER TABLE tutor_threads DROP CONSTRAINT tutor_threads_subject_check;
-ALTER TABLE tutor_threads DROP COLUMN course_item, DROP COLUMN course;
-ALTER TABLE tutor_threads ALTER COLUMN question_id SET NOT NULL;
-DELETE FROM foundation_answers WHERE kind = 'homework_similar';
-DELETE FROM foundation_attempts WHERE kind = 'homework_similar';
-ALTER TABLE foundation_attempts DROP CONSTRAINT foundation_attempts_kind_check;
-ALTER TABLE foundation_attempts ADD CONSTRAINT foundation_attempts_kind_check CHECK (kind IN (
-    'warm_up', 'classwork', 'homework_core', 'homework_extra', 'level_check', 'extra_practice', 'checkpoint',
-    'month_test', 'stop_review', 'stop_fresh', 'stop_level_check')) NOT VALID;
-ALTER TABLE foundation_attempts VALIDATE CONSTRAINT foundation_attempts_kind_check;

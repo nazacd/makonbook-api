@@ -23,8 +23,12 @@ import (
 // unfinished, it is closed after its day without alerts. Online lessons have
 // none (no classroom). A check covers the homework given since the group's
 // previous finished check: the app's homework of the lessons the group's
-// flow started (or set) since then, and paper or PDF homework, which the
-// support teacher checks by hand.
+// flow started (or set) from that check's day until the day before this
+// one (a lesson started on a lesson day is that day's, whatever the minute:
+// its homework is for the next lesson), and paper or PDF homework, which the
+// support teacher checks by hand. Only the support teacher attached now
+// marks and reads it; another attached during the day takes it over with
+// its marks.
 
 // Statuses of a check.
 const (
@@ -34,12 +38,19 @@ const (
 )
 
 // Plan lays out today's checks: one for each lesson day today (not online)
-// of a group whose teacher has a support teacher who works and is on. A
-// check nothing was marked in follows the schedule and the attachments; one
-// for a group that no longer has one goes. Checks of past days left open are
-// closed first.
+// of a group whose teacher has a support teacher who works and is on. An
+// open check follows the attachments (its marks go with it) and, while
+// nothing is marked in it, the schedule; one nothing was marked in for a
+// group that no longer has a support teacher goes. Checks of past days left
+// open are closed first.
 func (s *Service) Plan(ctx context.Context) error {
-	q := homeworkdb.New(s.pool)
+	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error { return s.plan(ctx, homeworkdb.New(tx)) })
+}
+
+func (s *Service) plan(ctx context.Context, q *homeworkdb.Queries) error {
+	if err := q.LockPlan(ctx, planLock); err != nil {
+		return err
+	}
 	today := s.today()
 	if _, err := q.CloseOld(ctx, date(today)); err != nil {
 		return err
@@ -83,20 +94,24 @@ func (s *Service) Plan(ctx context.Context) error {
 
 // CheckSummary is a check in a list.
 type CheckSummary struct {
-	ID          string     `json:"id"`
-	Group       Group      `json:"group"`
-	Day         string     `json:"day"`
-	StartsAt    time.Time  `json:"starts_at"`
-	EndsAt      time.Time  `json:"ends_at"`
-	OpensAt     time.Time  `json:"opens_at"`
-	Status      string     `json:"status"` // open, finished, closed
-	CoversFrom  *time.Time `json:"covers_from"`
-	FinishedAt  *time.Time `json:"finished_at"`
-	Students    int        `json:"students"`
-	Marked      int        `json:"marked"`
-	NotDone     int        `json:"not_done"`
-	CanMarkNow  bool       `json:"can_mark_now"`
-	SupportedBy *Person    `json:"support_teacher,omitempty"`
+	ID       string    `json:"id"`
+	Group    Group     `json:"group"`
+	Day      string    `json:"day"`
+	StartsAt time.Time `json:"starts_at"`
+	EndsAt   time.Time `json:"ends_at"`
+	OpensAt  time.Time `json:"opens_at"`
+	Status   string    `json:"status"` // open, finished, closed
+	// CoversFrom is the day of the group's previous finished check (null:
+	// the first): the lessons started from that day until this check's day.
+	CoversFrom *string    `json:"covers_from"`
+	FinishedAt *time.Time `json:"finished_at"`
+	// Students are those on the group's list; Marked and NotDone count
+	// their marks only.
+	Students    int     `json:"students"`
+	Marked      int     `json:"marked"`
+	NotDone     int     `json:"not_done"`
+	CanMarkNow  bool    `json:"can_mark_now"`
+	SupportedBy *Person `json:"support_teacher,omitempty"`
 }
 
 func (s *Service) canMark(status string, day, starts time.Time) bool {
@@ -109,8 +124,30 @@ type SupportDay struct {
 	Checks []CheckSummary `json:"checks"`
 }
 
-// Today lists a support teacher's checks of a day (today by default), by
-// time.
+// tally counts the marks of the students on the list now; last is the
+// student of the last of them. A student who left the group since has no
+// part in the check: not counted, not told about, not "last".
+func tally(roster []homeworkdb.RosterOnRow, marks []homeworkdb.CheckMarksRow) (marked, notDone int, last *int32) {
+	on := map[int32]bool{}
+	for _, r := range roster {
+		on[r.ClientID] = true
+	}
+	for _, m := range marks { // in order: the last wins
+		if !on[m.StudentClientID] {
+			continue
+		}
+		marked++
+		if !m.Done {
+			notDone++
+		}
+		id := m.StudentClientID
+		last = &id
+	}
+	return marked, notDone, last
+}
+
+// Today lists a support teacher's checks of a day (today by default) for the
+// teachers they serve now, by time.
 func (s *Service) Today(ctx context.Context, support int32, day time.Time) (*SupportDay, error) {
 	if day.IsZero() {
 		day = s.today()
@@ -126,10 +163,15 @@ func (s *Service) Today(ctx context.Context, support int32, day time.Time) (*Sup
 		if err != nil {
 			return nil, err
 		}
+		marks, err := q.CheckMarks(ctx, []pgtype.UUID{r.ID})
+		if err != nil {
+			return nil, err
+		}
+		marked, notDone, _ := tally(roster, marks)
 		out.Checks = append(out.Checks, CheckSummary{ID: uuidString(r.ID), Group: Group{ID: r.GroupID, Name: r.GroupName, Office: r.OfficeName},
 			Day: dayString(r.Day), StartsAt: r.StartsAt.Time, EndsAt: r.EndsAt.Time, OpensAt: r.StartsAt.Time.Add(-OpensBefore),
-			Status: r.Status, CoversFrom: timep(r.CoversFrom), FinishedAt: timep(r.FinishedAt), Students: len(roster),
-			Marked: int(r.Marked), NotDone: int(r.NotDone), CanMarkNow: s.canMark(r.Status, r.Day.Time, r.StartsAt.Time)})
+			Status: r.Status, CoversFrom: dayStringp(r.CoversFrom), FinishedAt: timep(r.FinishedAt), Students: len(roster),
+			Marked: marked, NotDone: notDone, CanMarkNow: s.canMark(r.Status, r.Day.Time, r.StartsAt.Time)})
 	}
 	return out, nil
 }
@@ -207,7 +249,7 @@ func (s *Service) view(ctx context.Context, q *homeworkdb.Queries, c homeworkdb.
 	sp := Person{c.SupportTeacherID, names[c.SupportTeacherID]}
 	v := &CheckView{CheckSummary: CheckSummary{ID: uuidString(c.ID), Group: Group{ID: c.GroupID, Name: c.GroupName, Office: c.OfficeName},
 		Day: dayString(c.Day), StartsAt: c.StartsAt.Time, EndsAt: c.EndsAt.Time, OpensAt: c.StartsAt.Time.Add(-OpensBefore), Status: c.Status,
-		CoversFrom: timep(c.CoversFrom), FinishedAt: timep(c.FinishedAt), Students: len(roster), CanMarkNow: s.canMark(c.Status, c.Day.Time, c.StartsAt.Time),
+		CoversFrom: dayStringp(c.CoversFrom), FinishedAt: timep(c.FinishedAt), Students: len(roster), CanMarkNow: s.canMark(c.Status, c.Day.Time, c.StartsAt.Time),
 		SupportedBy: &sp}, Teachers: []Person{}, Lessons: []foundation.CheckLesson{}, Cards: []Card{}, Alerts: []AlertCount{}}
 	for _, t := range c.TeacherIds {
 		v.Teachers = append(v.Teachers, Person{t, names[t]})
@@ -215,20 +257,15 @@ func (s *Service) view(ctx context.Context, q *homeworkdb.Queries, c homeworkdb.
 	byStudent := map[int32]MarkView{}
 	for _, m := range marks {
 		byStudent[m.StudentClientID] = MarkView{Done: m.Done, By: Person{m.MarkedBy, name(m.ByFirstName, m.ByLastName)}, MarkedAt: m.MarkedAt.Time}
-		v.Marked++
-		if !m.Done {
-			v.NotDone++
-		}
-		id := m.StudentClientID
-		v.Last = &id // marks come in order: the last wins
 	}
+	v.Marked, v.NotDone, v.Last = tally(roster, marks)
 	var hw *foundation.CheckHomework
 	if app && s.app != nil {
-		ids := make([]int32, len(roster))
+		students := make([]foundation.CheckStudent, len(roster))
 		for i, r := range roster {
-			ids[i] = r.ClientID
+			students[i] = foundation.CheckStudent{ID: r.ClientID, Joined: dayp(r.Joined)}
 		}
-		if hw, err = s.app.GroupHomework(ctx, c.GroupID, timep(c.CoversFrom), c.StartsAt.Time, ids); err != nil {
+		if hw, err = s.app.GroupHomework(ctx, c.GroupID, dayp(c.CoversFrom), c.Day.Time, students); err != nil {
 			return nil, err
 		}
 	}
@@ -287,6 +324,19 @@ func (s *Service) check(ctx context.Context, q *homeworkdb.Queries, id string) (
 	return c, err
 }
 
+// serves: the check is this support teacher's, and they still work, are on
+// and are attached to one of its teachers (ErrNotFound otherwise).
+func serves(ctx context.Context, q *homeworkdb.Queries, owner, support int32, teachers []int32) error {
+	if owner != support {
+		return ErrNotFound
+	}
+	ok, err := q.Serves(ctx, homeworkdb.ServesParams{SupportTeacherID: support, TeacherIds: teachers})
+	if err == nil && !ok {
+		err = ErrNotFound
+	}
+	return err
+}
+
 // Check is one of the support teacher's checks, with its cards.
 func (s *Service) Check(ctx context.Context, support int32, id string) (*CheckView, error) {
 	q := homeworkdb.New(s.pool)
@@ -294,8 +344,8 @@ func (s *Service) Check(ctx context.Context, support int32, id string) (*CheckVi
 	if err != nil {
 		return nil, err
 	}
-	if c.SupportTeacherID != support {
-		return nil, ErrNotFound
+	if err := serves(ctx, q, c.SupportTeacherID, support, c.TeacherIds); err != nil {
+		return nil, err
 	}
 	return s.view(ctx, q, c, true)
 }
@@ -310,40 +360,51 @@ type MarkResult struct {
 	Last     *int32    `json:"last"`
 }
 
-// changeMarks runs a change of a check's marks by its support teacher: the
-// check locked, open, today, opened.
+// lockOpen locks a check to change it and gives its students now: it is the
+// support teacher's (serves), open, of today, and has opened.
+func (s *Service) lockOpen(ctx context.Context, q *homeworkdb.Queries, support int32, id pgtype.UUID) (homeworkdb.HomeworkCheck, []homeworkdb.RosterOnRow, error) {
+	c, err := q.LockCheck(ctx, id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return c, nil, ErrNotFound
+	}
+	if err != nil {
+		return c, nil, err
+	}
+	if err := serves(ctx, q, c.SupportTeacherID, support, c.TeacherIds); err != nil {
+		return c, nil, err
+	}
+	switch {
+	case c.Status != StatusOpen || !c.Day.Time.Equal(s.today()):
+		return c, nil, &StateError{CodeClosed, "this check is over: it was finished, or its day has passed"}
+	case s.now().Before(c.StartsAt.Time.Add(-OpensBefore)):
+		return c, nil, &StateError{CodeNotOpen, "this check opens at the lesson's start"}
+	}
+	roster, err := q.RosterOn(ctx, homeworkdb.RosterOnParams{GroupID: c.GroupID, Day: c.Day})
+	return c, roster, err
+}
+
+// changeMarks runs a change of a check's marks by its support teacher, for a
+// student on the group's list.
 func (s *Service) changeMarks(ctx context.Context, support int32, id string, student int32,
-	fn func(q *homeworkdb.Queries, c homeworkdb.HomeworkCheck) error) (*MarkResult, error) {
+	fn func(q *homeworkdb.Queries, c homeworkdb.HomeworkCheck, students []int32) error) (*MarkResult, error) {
 	uid, ok := parseUUID(id)
 	if !ok {
 		return nil, ErrNotFound
 	}
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := homeworkdb.New(tx)
-		c, err := q.LockCheck(ctx, uid)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return ErrNotFound
-		}
+		c, roster, err := s.lockOpen(ctx, q, support, uid)
 		if err != nil {
 			return err
 		}
-		if c.SupportTeacherID != support {
+		students := make([]int32, len(roster))
+		for i, r := range roster {
+			students[i] = r.ClientID
+		}
+		if !slices.Contains(students, student) {
 			return ErrNotFound
 		}
-		switch {
-		case c.Status != StatusOpen || !c.Day.Time.Equal(s.today()):
-			return &StateError{CodeClosed, "this check is over: it was finished, or its day has passed"}
-		case s.now().Before(c.StartsAt.Time.Add(-OpensBefore)):
-			return &StateError{CodeNotOpen, "this check opens at the lesson's start"}
-		}
-		roster, err := q.RosterOn(ctx, homeworkdb.RosterOnParams{GroupID: c.GroupID, Day: c.Day})
-		if err != nil {
-			return err
-		}
-		if !slices.ContainsFunc(roster, func(r homeworkdb.RosterOnRow) bool { return r.ClientID == student }) {
-			return ErrNotFound
-		}
-		return fn(q, c)
+		return fn(q, c, students)
 	})
 	if err != nil {
 		return nil, err
@@ -369,7 +430,7 @@ func (s *Service) changeMarks(ctx context.Context, support int32, id string, stu
 // Mark marks a student of the check done or not done (again: the new mark
 // wins, and it is the last).
 func (s *Service) Mark(ctx context.Context, support int32, id string, student int32, done bool) (*MarkResult, error) {
-	return s.changeMarks(ctx, support, id, student, func(q *homeworkdb.Queries, c homeworkdb.HomeworkCheck) error {
+	return s.changeMarks(ctx, support, id, student, func(q *homeworkdb.Queries, c homeworkdb.HomeworkCheck, _ []int32) error {
 		return q.SetMark(ctx, homeworkdb.SetMarkParams{CheckID: c.ID, StudentClientID: student, Done: done, MarkedBy: support})
 	})
 }
@@ -378,8 +439,8 @@ func (s *Service) Mark(ctx context.Context, support int32, id string, student in
 // request names that mark's student, so a second tap never takes back a
 // second mark (409 mark_changed; 409 nothing_to_take_back with none).
 func (s *Service) TakeBack(ctx context.Context, support int32, id string, student int32) (*MarkResult, error) {
-	return s.changeMarks(ctx, support, id, student, func(q *homeworkdb.Queries, c homeworkdb.HomeworkCheck) error {
-		last, err := q.LastMark(ctx, c.ID)
+	return s.changeMarks(ctx, support, id, student, func(q *homeworkdb.Queries, c homeworkdb.HomeworkCheck, students []int32) error {
+		last, err := q.LastMark(ctx, homeworkdb.LastMarkParams{CheckID: c.ID, Students: students})
 		if errors.Is(err, pgx.ErrNoRows) {
 			return &StateError{CodeNothingToTake, "nothing is marked in this check"}
 		}
@@ -394,36 +455,32 @@ func (s *Service) TakeBack(ctx context.Context, support int32, id string, studen
 	})
 }
 
-// Finish finishes a check (students left unmarked stay unmarked: nobody is
-// told about them) and tells the parents of each student marked not done
-// (spec 43.4).
-func (s *Service) Finish(ctx context.Context, support int32, id string) (*CheckView, error) {
+// Finish finishes a check and tells the parents of each student marked not
+// done (spec 43.4). With students left unmarked it wants confirm
+// (UnmarkedError otherwise): they stay unmarked, nobody is told about them,
+// and the check can't be opened again.
+func (s *Service) Finish(ctx context.Context, support int32, id string, confirm bool) (*CheckView, error) {
 	uid, ok := parseUUID(id)
 	if !ok {
 		return nil, ErrNotFound
 	}
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := homeworkdb.New(tx)
-		c, err := q.LockCheck(ctx, uid)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return ErrNotFound
-		}
+		c, roster, err := s.lockOpen(ctx, q, support, uid)
 		if err != nil {
 			return err
 		}
-		if c.SupportTeacherID != support {
-			return ErrNotFound
-		}
-		switch {
-		case c.Status != StatusOpen || !c.Day.Time.Equal(s.today()):
-			return &StateError{CodeClosed, "this check is over: it was finished, or its day has passed"}
-		case s.now().Before(c.StartsAt.Time.Add(-OpensBefore)):
-			return &StateError{CodeNotOpen, "this check opens at the lesson's start"}
-		}
-		if err := q.FinishCheck(ctx, c.ID); err != nil {
+		marks, err := q.CheckMarks(ctx, []pgtype.UUID{c.ID})
+		if err != nil {
 			return err
 		}
-		return s.alertParents(ctx, tx, c)
+		if marked, _, _ := tally(roster, marks); marked < len(roster) && !confirm {
+			return &UnmarkedError{Unmarked: len(roster) - marked}
+		}
+		if err := q.FinishCheck(ctx, homeworkdb.FinishCheckParams{ID: c.ID, Now: ts(s.now())}); err != nil {
+			return err
+		}
+		return s.alertParents(ctx, tx, c, roster, marks)
 	})
 	if err != nil {
 		return nil, err
@@ -478,7 +535,9 @@ func (s *Service) GroupChecks(ctx context.Context, teacher, groupID int32) ([]Gr
 		return nil, err
 	}
 	byCheck := map[[16]byte]map[int32]MarkView{}
+	marksOf := map[[16]byte][]homeworkdb.CheckMarksRow{}
 	for _, m := range marks {
+		marksOf[m.CheckID.Bytes] = append(marksOf[m.CheckID.Bytes], m)
 		if byCheck[m.CheckID.Bytes] == nil {
 			byCheck[m.CheckID.Bytes] = map[int32]MarkView{}
 		}
@@ -493,29 +552,23 @@ func (s *Service) GroupChecks(ctx context.Context, teacher, groupID int32) ([]Gr
 		sp := Person{r.SupportTeacherID, names[r.SupportTeacherID]}
 		gc := GroupCheck{CheckSummary: CheckSummary{ID: uuidString(r.ID), Group: Group{ID: r.GroupID, Name: r.GroupName, Office: r.OfficeName},
 			Day: dayString(r.Day), StartsAt: r.StartsAt.Time, EndsAt: r.EndsAt.Time, OpensAt: r.StartsAt.Time.Add(-OpensBefore), Status: r.Status,
-			CoversFrom: timep(r.CoversFrom), FinishedAt: timep(r.FinishedAt), Students: len(roster), SupportedBy: &sp}, Students: []StudentMark{}}
+			CoversFrom: dayStringp(r.CoversFrom), FinishedAt: timep(r.FinishedAt), Students: len(roster), SupportedBy: &sp}, Students: []StudentMark{}}
 		seen := map[int32]bool{}
 		for _, st := range roster {
 			sm := StudentMark{ClientID: st.ClientID, FirstName: st.FirstName, LastName: st.LastName}
 			if m, ok := byCheck[r.ID.Bytes][st.ClientID]; ok {
 				sm.Mark = &m
-				gc.Marked++
-				if !m.Done {
-					gc.NotDone++
-				}
 			}
 			seen[st.ClientID] = true
 			gc.Students = append(gc.Students, sm)
 		}
-		for id, m := range byCheck[r.ID.Bytes] { // marked, but no longer on the list
-			if !seen[id] {
-				gc.Students = append(gc.Students, StudentMark{ClientID: id, Mark: &m})
-				gc.Marked++
-				if !m.Done {
-					gc.NotDone++
-				}
+		for _, m := range marksOf[r.ID.Bytes] { // marked, but no longer on the list: shown, not counted
+			if !seen[m.StudentClientID] {
+				mv := byCheck[r.ID.Bytes][m.StudentClientID]
+				gc.Students = append(gc.Students, StudentMark{ClientID: m.StudentClientID, FirstName: m.FirstName, LastName: m.LastName, Mark: &mv})
 			}
 		}
+		gc.Marked, gc.NotDone, _ = tally(roster, marksOf[r.ID.Bytes])
 		out = append(out, gc)
 	}
 	return out, nil
@@ -570,11 +623,16 @@ func (s *Service) AdminChecks(ctx context.Context, sc scope.Offices, day time.Ti
 		if err != nil {
 			return nil, err
 		}
+		marks, err := q.CheckMarks(ctx, []pgtype.UUID{r.ID})
+		if err != nil {
+			return nil, err
+		}
+		marked, notDone, _ := tally(roster, marks)
 		sp := Person{r.SupportTeacherID, name(r.SupportFirstName, r.SupportLastName)}
 		out = append(out, CheckSummary{ID: uuidString(r.ID), Group: Group{ID: r.GroupID, Name: r.GroupName, Office: r.OfficeName},
 			Day: dayString(r.Day), StartsAt: r.StartsAt.Time, EndsAt: r.EndsAt.Time, OpensAt: r.StartsAt.Time.Add(-OpensBefore), Status: r.Status,
-			CoversFrom: timep(r.CoversFrom), FinishedAt: timep(r.FinishedAt), Students: len(roster), Marked: int(r.Marked),
-			NotDone: int(r.NotDone), SupportedBy: &sp})
+			CoversFrom: dayStringp(r.CoversFrom), FinishedAt: timep(r.FinishedAt), Students: len(roster), Marked: marked,
+			NotDone: notDone, SupportedBy: &sp})
 	}
 	return out, nil
 }

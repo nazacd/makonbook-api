@@ -178,13 +178,16 @@ export const ru: Dict = {
   'The homework given since the group’s previous check ({when}).': 'Домашние задания, заданные после предыдущей проверки группы ({when}).',
   'To|recipient': 'Кому',
   'Waiting|alert': 'В очереди',
-  'What the parents of students whose homework was marked not done were sent, by SMS, by the parents’ Telegram bot and in the app. Failed messages are tried three times.': 'Что получили родители учеников, у которых домашнее задание отмечено как не сделанное: SMS, сообщение Telegram-бота для родителей и уведомление в приложении. Неудачные сообщения отправляются до трёх раз.',
+  'What the parents of students whose homework was marked not done were sent, by SMS, by the parents’ Telegram bot and in the app. Messages go between 08:00 and 22:00, within a day. A refused one is tried three times; one that may have arrived is never sent again.': 'Что получили родители учеников, у которых домашнее задание отмечено как не сделанное: SMS, сообщение Telegram-бота для родителей и уведомление в приложении. Сообщения уходят с 08:00 до 22:00, в течение суток. Отклонённое отправляется до трёх раз; то, что могло дойти, повторно не отправляется.',
   'lesson {n}, {title}': 'урок {n}, {title}',
   '{days}: {a} at {at} and {b} at {bt}': '{days}: {a} в {at} и {b} в {bt}',
   '{day}, the lesson at {time}. Support teacher: {name}. Teachers: {teachers}.': '{day}, урок в {time}. Преподаватель поддержки: {name}. Преподаватели: {teachers}.',
   '{marked} of {students}': '{marked} из {students}',
   '{name} (has a support teacher)': '{name} (уже есть преподаватель поддержки)',
   '{name}, {when}': '{name}, {when}',
+  Sending: 'Отправляется',
+  'Unclear, not sent again': 'Неясно, повторно не отправляется',
+  '{item}: {n} of 3 similar problems right, no more left': '{item}: верно {n} из 3 похожих задач, других больше нет',
 };
 
 export const uz: Dict = {
@@ -353,11 +356,14 @@ export const uz: Dict = {
   'The homework given since the group’s previous check ({when}).': 'Guruhning oldingi tekshiruvidan beri berilgan uy vazifalari ({when}).',
   'To|recipient': 'Kimga',
   'Waiting|alert': 'Navbatda',
-  'What the parents of students whose homework was marked not done were sent, by SMS, by the parents’ Telegram bot and in the app. Failed messages are tried three times.': 'Uy vazifasi bajarilmagan deb belgilangan oʻquvchilarning ota-onalariga nima yuborilgani: SMS, ota-onalar Telegram boti xabari va ilovadagi bildirishnoma. Yuborilmagan xabarlar uch martagacha qayta yuboriladi.',
+  'What the parents of students whose homework was marked not done were sent, by SMS, by the parents’ Telegram bot and in the app. Messages go between 08:00 and 22:00, within a day. A refused one is tried three times; one that may have arrived is never sent again.': 'Uy vazifasi bajarilmagan deb belgilangan oʻquvchilarning ota-onalariga nima yuborilgani: SMS, ota-onalar Telegram boti xabari va ilovadagi bildirishnoma. Xabarlar 08:00 dan 22:00 gacha, bir sutka ichida yuboriladi. Rad etilgani uch martagacha qayta yuboriladi; yetib borgan boʻlishi mumkin boʻlgani qayta yuborilmaydi.',
   'lesson {n}, {title}': '{n}-dars, {title}',
   '{days}: {a} at {at} and {b} at {bt}': '{days}: {a} soat {at} da va {b} soat {bt} da',
   '{day}, the lesson at {time}. Support teacher: {name}. Teachers: {teachers}.': '{day}, soat {time} dagi dars. Qoʻshimcha yordam oʻqituvchisi: {name}. Oʻqituvchilar: {teachers}.',
   '{marked} of {students}': '{students} tadan {marked} ta',
   '{name} (has a support teacher)': '{name} (yordam oʻqituvchisi bor)',
   '{name}, {when}': '{name}, {when}',
+  Sending: 'Yuborilmoqda',
+  'Unclear, not sent again': 'Nomaʼlum, qayta yuborilmaydi',
+  '{item}: {n} of 3 similar problems right, no more left': '{item}: 3 ta oʻxshash masaladan {n} tasi toʻgʻri, boshqasi qolmadi',
 };

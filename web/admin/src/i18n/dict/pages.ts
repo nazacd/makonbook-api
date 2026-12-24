@@ -540,8 +540,9 @@ export const ru: Dict = {
 
   // Students without a parent's number (Issues, spec 12.5).
   'No parent’s number': 'Нет номера родителя',
-  'Students without a parent’s number': 'Ученики без номера родителя',
-  'Their parents get no SMS or Telegram message when the support teacher marks their homework not done. Add a parent’s mobile number to the student’s contact persons in HolliHop.': 'Их родители не получат SMS и сообщение в Telegram, когда преподаватель поддержки отметит домашнее задание как не сделанное. Добавьте мобильный номер родителя в контактные лица ученика в HolliHop.',
+  'Parents’ numbers to fix': 'Номера родителей, которые нужно исправить',
+  'Parents without a number get no SMS or Telegram message when the support teacher marks homework not done, and neither does a number on more than 5 students. Put each parent’s own mobile number in the student’s contact persons in HolliHop.': 'Родители без номера не получат SMS и сообщение в Telegram, когда преподаватель поддержки отметит домашнее задание как не сделанное; не получит и номер, указанный больше чем у 5 учеников. Укажите собственный мобильный номер каждого родителя в контактных лицах ученика в HolliHop.',
+  'One parent’s number on many students': 'Один номер родителя у многих учеников',
   'Every student has a parent’s number.': 'У всех учеников есть номер родителя.',
 };
 
@@ -1049,7 +1050,8 @@ export const uz: Dict = {
 
   // Students without a parent's number (Issues, spec 12.5).
   'No parent’s number': 'Ota-ona raqami yoʻq',
-  'Students without a parent’s number': 'Ota-ona raqami yoʻq oʻquvchilar',
-  'Their parents get no SMS or Telegram message when the support teacher marks their homework not done. Add a parent’s mobile number to the student’s contact persons in HolliHop.': 'Qoʻshimcha yordam oʻqituvchisi uy vazifasini bajarilmagan deb belgilaganda, ularning ota-onalariga SMS ham, Telegram xabari ham bormaydi. HolliHopʼda oʻquvchining kontakt shaxslariga ota-onaning mobil raqamini qoʻshing.',
+  'Parents’ numbers to fix': 'Tuzatish kerak boʻlgan ota-ona raqamlari',
+  'Parents without a number get no SMS or Telegram message when the support teacher marks homework not done, and neither does a number on more than 5 students. Put each parent’s own mobile number in the student’s contact persons in HolliHop.': 'Qoʻshimcha yordam oʻqituvchisi uy vazifasini bajarilmagan deb belgilaganda, raqami yoʻq ota-onalarga SMS ham, Telegram xabari ham bormaydi; 5 tadan ortiq oʻquvchida turgan raqamga ham bormaydi. HolliHopʼda oʻquvchining kontakt shaxslariga har bir ota-onaning oʻz mobil raqamini yozing.',
+  'One parent’s number on many students': 'Koʻp oʻquvchida bitta ota-ona raqami',
   'Every student has a parent’s number.': 'Barcha oʻquvchilarning ota-ona raqami bor.',
 };

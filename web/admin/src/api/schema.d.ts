@@ -8038,7 +8038,8 @@ export interface paths {
          * A lesson's homework by the homework rule, with its mistakes
          * @description Spec 43.1. The core homework is done in the app when every exercise is final, every
          *     mistake (an exercise that ended wrong after its two tries; self-checked ones never) is
-         *     revised (its solution opened and, while Mako is there for the student, explained by him)
+         *     revised (its solution opened and, while Mako is there for the student, explained by him,
+         *     or he was asked and couldn't answer)
          *     and three similar problems are right for each mistake. Students only; the student's own
          *     work, whatever the lesson's lock now.
          */
@@ -8086,8 +8087,12 @@ export interface paths {
          * Mako goes over a mistake
          * @description Spec 43.1, 34. One explanation of the exercise, grounded on it, its answer, what the
          *     student typed and the lesson's worked exercises of its set. It costs one typed message of
-         *     the day's allowance; asked again, the kept explanation comes back, free. Enrolled
-         *     students only.
+         *     the day's allowance; asked again, the kept explanation comes back, free (two requests at
+         *     once share one). Enrolled students only. It may take up to a minute.
+         *
+         *     When Mako can't answer (out of reach, or the school's messages used up today) the request
+         *     still counts: 200 with `explanation` null and `unavailable`, the mistake is `asked`, and it
+         *     is revised once its solution is opened. Asked again later, he may still explain it.
          */
         post: operations["myFoundationMistakeMako"];
         delete?: never;
@@ -8108,8 +8113,9 @@ export interface paths {
         /**
          * The mistake's next similar problem
          * @description Spec 43.1. The similar problem open now, else a new one: an unseen exercise of the same set
-         *     and difficulty that the course names nowhere and no extra stop of the student's groups
-         *     holds; when none is left, one the student answered wrong before (tried longest ago first);
+         *     that the course names nowhere and no extra stop of the student's groups holds, of the same
+         *     difficulty; when those run out an easier one (the nearest difficulty first, never harder);
+         *     then one the student answered wrong under any mistake of the set (tried longest ago first);
          *     with none of those either, no problem and the mistake is `exhausted` (it counts as done
          *     once revised). Each is an attempt of kind `homework_similar` (place `<lesson>/<item>`, one
          *     exercise) checked with `…/attempts/{attemptId}/items/{itemId}/check`; no XP.
@@ -8132,7 +8138,8 @@ export interface paths {
          * A lesson's homework by the homework rule, with its mistakes
          * @description Spec 43.1. The core homework is done in the app when every exercise is final, every
          *     mistake (an exercise that ended wrong after its two tries; self-checked ones never) is
-         *     revised (its solution opened and, while Mako is there for the student, explained by him)
+         *     revised (its solution opened and, while Mako is there for the student, explained by him,
+         *     or he was asked and couldn't answer)
          *     and three similar problems are right for each mistake. Students only; the student's own
          *     work, whatever the lesson's lock now.
          */
@@ -8180,8 +8187,12 @@ export interface paths {
          * Mako goes over a mistake
          * @description Spec 43.1, 34. One explanation of the exercise, grounded on it, its answer, what the
          *     student typed and the lesson's worked exercises of its set. It costs one typed message of
-         *     the day's allowance; asked again, the kept explanation comes back, free. Enrolled
-         *     students only.
+         *     the day's allowance; asked again, the kept explanation comes back, free (two requests at
+         *     once share one). Enrolled students only. It may take up to a minute.
+         *
+         *     When Mako can't answer (out of reach, or the school's messages used up today) the request
+         *     still counts: 200 with `explanation` null and `unavailable`, the mistake is `asked`, and it
+         *     is revised once its solution is opened. Asked again later, he may still explain it.
          */
         post: operations["myCourseMistakeMako"];
         delete?: never;
@@ -8202,8 +8213,9 @@ export interface paths {
         /**
          * The mistake's next similar problem
          * @description Spec 43.1. The similar problem open now, else a new one: an unseen exercise of the same set
-         *     and difficulty that the course names nowhere and no extra stop of the student's groups
-         *     holds; when none is left, one the student answered wrong before (tried longest ago first);
+         *     that the course names nowhere and no extra stop of the student's groups holds, of the same
+         *     difficulty; when those run out an easier one (the nearest difficulty first, never harder);
+         *     then one the student answered wrong under any mistake of the set (tried longest ago first);
          *     with none of those either, no problem and the mistake is `exhausted` (it counts as done
          *     once revised). Each is an attempt of kind `homework_similar` (place `<lesson>/<item>`, one
          *     exercise) checked with `…/attempts/{attemptId}/items/{itemId}/check`; no XP.
@@ -8226,7 +8238,8 @@ export interface paths {
          * A support teacher's homework checks of a day
          * @description Spec 43.3. The checks of the lessons of the support teacher's teachers' groups on a day
          *     (today by default), by time: one per group and lesson day, open from 15 minutes before
-         *     the lesson until the day ends. 403 `not_support_teacher` for the other teachers.
+         *     the lesson until the day ends. Only teachers attached to them now: a check goes to the
+         *     support teacher attached next, with its marks. 403 `not_support_teacher` for the other teachers.
          */
         get: operations["supportHomeworkChecks"];
         put?: never;
@@ -8249,6 +8262,10 @@ export interface paths {
          * @description Spec 43.3. Each student enrolled in the group that day: name, photo, the app's homework of
          *     the lessons the check covers (by the homework rule; null when the group's course isn't in
          *     the app) and the mark. `last` is the student of the last mark (what take back takes back).
+         *     The check covers the lessons started (or set) from the day of the group's previous finished
+         *     check (`covers_from`) until the day before this one, each student from the day they joined.
+         *     A student who left the group since isn't on it, nor in its counts. 404 once the support
+         *     teacher no longer serves the group's teacher (reload the list).
          */
         get: operations["supportHomeworkCheck"];
         put?: never;
@@ -8314,10 +8331,13 @@ export interface paths {
         put?: never;
         /**
          * Finish a check (the parents of those not done are told)
-         * @description Spec 43.3, 43.4. Students left unmarked stay unmarked (nobody is told). For each student
-         *     marked not done: an SMS to each Uzbek parent's number (with `PARENT_SMS=on`), a message from
-         *     the parents' bot to each linked chat, and the app's notice to the phones holding the
-         *     child's code; once per check. `alerts` counts them by channel and status.
+         * @description Spec 43.3, 43.4. With students not marked yet: 409 `students_unmarked` with
+         *     `error.unmarked` (how many), unless `confirm` is true; they stay unmarked then (nobody is
+         *     told about them) and the check can't be opened again. For each student marked not done: an
+         *     SMS to each Uzbek parent's number (with `PARENT_SMS=on`), a message from the parents' bot to
+         *     each linked chat, and the app's notice to the phones holding the child's code; once per
+         *     check, so a student with Math and English lessons can have two. SMS and bot messages go
+         *     between 08:00 and 22:00, within a day. `alerts` counts them by channel and status.
          */
         post: operations["supportHomeworkFinish"];
         delete?: never;
@@ -8407,7 +8427,7 @@ export interface paths {
         post?: never;
         /**
          * Detach a teacher from a support teacher
-         * @description Spec 43.2. Today's checks nothing was marked in go with it.
+         * @description Spec 43.2. The support teacher can no longer mark or read the teacher's checks. Today's checks nothing was marked in go; one with marks waits for the support teacher attached next.
          */
         delete: operations["adminSupportDetach"];
         options?: never;
@@ -8445,7 +8465,7 @@ export interface paths {
         /**
          * Support teachers whose teachers' lessons clash
          * @description Spec 43.2. Found after each HolliHop sync (a schedule change); the managers are told once in
-         *     the admins' chat. Open ones first, then those resolved in the last 30 days.
+         *     the admins' chat, and again when two teachers' clash gets another group or weekday. Open ones first, then those resolved in the last 30 days.
          */
         get: operations["adminSupportClashes"];
         put?: never;
@@ -8503,7 +8523,10 @@ export interface paths {
         /**
          * The parent alerts' log of a day
          * @description Spec 43.4. Every alert of the day's checks: channel, target (a number shows its last two
-         *     digits only), status (`pending`, `sent`, `failed`, `skipped`), tries and the last error.
+         *     digits only), status, tries and the last error. `pending` waits (for the sending hours or a
+         *     new try after a refusal), `sending` is being sent, `failed` was refused each time, `skipped`
+         *     isn't to be sent (too late, no longer the student's number, …), and `unknown` may have
+         *     arrived (no clear answer), so it is never sent again.
          */
         get: operations["adminHomeworkAlerts"];
         put?: never;
@@ -8529,6 +8552,7 @@ export interface components {
          *       "similar_right": {
          *         "B1-01-0004": 2
          *       },
+         *       "exhausted": [],
          *       "done_in_app": false,
          *       "mako_required": true
          *     }
@@ -8538,7 +8562,7 @@ export interface components {
             total: number;
             /** @description Exercises that ended wrong after their tries */
             mistakes: number;
-            /** @description Mistakes whose solution was opened and Mako went over (or Mako isn't required) */
+            /** @description Mistakes whose solution was opened and Mako went over (or was asked and couldn't */
             revised: number;
             /** @description Mistakes with three similar problems right */
             similar_done: number;
@@ -8546,6 +8570,8 @@ export interface components {
             similar_right: {
                 [key: string]: number;
             };
+            /** @description The mistakes no similar problem is left for before three were right (they count in similar_done; similar_right says how many were) */
+            exhausted: string[];
             /** @description Every exercise final and every mistake done */
             done_in_app: boolean;
             /** @description Mako's explanation is part of a revision (an enrolled student, Mako set up) */
@@ -8558,6 +8584,8 @@ export interface components {
             parts: string[];
             solution_opened: boolean;
             explained: boolean;
+            /** @description Mako was asked and couldn't answer: the solution is the revision then */
+            asked: boolean;
             revised: boolean;
             similar_right: number;
             /** @example 3 */
@@ -8616,10 +8644,15 @@ export interface components {
             mistake: components["schemas"]["FoundationMistake"];
         };
         FoundationExplained: {
-            /** @description Mako's words, maths in LaTeX delimiters */
-            explanation: string;
+            /** @description Mako's words, maths in LaTeX delimiters; null when he couldn't answer */
+            explanation: string | null;
+            /**
+             * @description Why there is no explanation: the school's messages are used up today, or Mako is out of reach
+             * @enum {string|null}
+             */
+            unavailable: "tutor_busy" | "tutor_unavailable" | null;
             /** @description The kept conversation (GET /v1/me/tutor/threads/{id}) */
-            thread_id: string;
+            thread_id: string | null;
             mistake: components["schemas"]["FoundationMistake"];
         };
         FoundationSimilarProblem: {
@@ -8658,8 +8691,8 @@ export interface components {
              */
             status: "open" | "finished" | "closed";
             /**
-             * Format: date-time
-             * @description The group's previous finished check's start: the homework given since then; null for the first
+             * Format: date
+             * @description The day of the group's previous finished check: the lessons started from that day until the day before this check; null for the first (the last lesson started before)
              */
             covers_from: string | null;
             /** Format: date-time */
@@ -8709,7 +8742,7 @@ export interface components {
             /** @enum {string} */
             channel: "sms" | "telegram" | "app" | "none";
             /** @enum {string} */
-            status: "pending" | "sent" | "failed" | "skipped";
+            status: "pending" | "sending" | "sent" | "failed" | "skipped" | "unknown";
             count: number;
         };
         HomeworkCheck: components["schemas"]["HomeworkCheckSummary"] & {
@@ -8764,7 +8797,7 @@ export interface components {
             /** @description A number with only its last two digits (`+998 •• ••• •• 67`), `chat`, `app`, or empty */
             target: string;
             /** @enum {string} */
-            status: "pending" | "sent" | "failed" | "skipped";
+            status: "pending" | "sending" | "sent" | "failed" | "skipped" | "unknown";
             tries: number;
             error: string;
             /** Format: date-time */
@@ -8940,10 +8973,10 @@ export interface components {
             /** @description As typed in HolliHop */
             phone: string;
             /**
-             * @description self_account_conflict: the number is a self-registered account's, which the sync merges only with a new HolliHop student; parent_phone_missing: HolliHop gives an active student no valid parent's mobile number (spec 12.5), so their parents get no SMS or bot message
+             * @description self_account_conflict: the number is a self-registered account's, which the sync merges only with a new HolliHop student; parent_phone_missing: HolliHop gives an active student no valid parent's mobile number (spec 12.5), so their parents get no SMS or bot message; parent_phone_shared: a parent's number is on more than 5 active students, so nothing is sent to it and it can't be linked in the bot
              * @enum {string}
              */
-            kind: "phone_missing" | "phone_invalid" | "phone_duplicate" | "self_account_conflict" | "parent_phone_missing";
+            kind: "phone_missing" | "phone_invalid" | "phone_duplicate" | "self_account_conflict" | "parent_phone_missing" | "parent_phone_shared";
             detail: string;
             /** Format: date-time */
             since: string;
@@ -13599,13 +13632,31 @@ export interface components {
                  * @description Stable machine-readable code.
                  * @enum {string}
                  */
-                code: "not_found" | "internal" | "unavailable" | "bad_request" | "unauthorized" | "forbidden" | "rate_limited" | "invalid_credentials" | "account_locked" | "password_change_required" | "wrong_password" | "weak_password" | "invalid_username" | "username_taken" | "attendance_disabled" | "too_early" | "lesson_over" | "session_closed" | "invalid_code" | "code_expired" | "not_in_roster" | "device_already_used" | "marked_absent" | "edit_window_closed" | "not_admin" | "set_by_admin" | "role_protected" | "own_access" | "fired" | "version_conflict" | "invalid_question" | "invalid_attempt" | "attempt_id_taken" | "invalid_reviews" | "invalid_parent_code" | "invalid_report" | "test_not_found" | "invalid_parked" | "report_id_taken" | "invalid_goals" | "sms_unavailable" | "invalid_phone" | "too_many_tries" | "invalid_ticket" | "invalid_profile" | "no_account" | "google_taken" | "invalid_email" | "email_taken" | "email_unavailable" | "telegram_unavailable" | "telegram_no_phone" | "phone_already_set" | "phone_required" | "photo_too_large" | "invalid_photo" | "google_unavailable" | "apple_unavailable" | "school_account" | "enrolled_only" | "invalid_onboarding" | "not_needed" | "lesson_locked" | "no_questions" | "finished" | "invalid_answers" | "invalid_assessment" | "invalid_assignment" | "assignment_closed" | "not_open" | "not_an_assessment" | "has_work" | "invalid_page" | "invalid_games" | "invalid_deck" | "too_many_decks" | "deck_too_small" | "own_deck" | "invalid_practice" | "practice_open" | "already_checked" | "not_mergeable" | "competition_locked" | "invalid_competition" | "time_up" | "already_attempted" | "not_live" | "not_checkable" | "in_match" | "invalid_arena" | "not_your_match" | "match_over" | "question_closed" | "already_answered" | "invalid_choice" | "match_not_over" | "blocked" | "not_friends" | "not_accepting" | "no_room" | "slow_down" | "yourself" | "no_cup" | "cup_full" | "cup_started" | "wrong_password" | "not_cup_creator" | "too_few_players" | "too_many_cups" | "muted" | "name_not_allowed" | "tutor_off" | "tutor_limit" | "tutor_busy" | "tutor_unavailable" | "not_remixable" | "remix_failed" | "remix_limit" | "invalid_tutor" | "invalid_push_token" | "invalid_push" | "no_course" | "marker_unavailable" | "not_markable" | "no_items" | "no_extra_practice" | "attempt_finished" | "not_own_pace" | "not_a_test" | "item_final" | "self_item" | "not_self_item" | "invalid_answer" | "students_only" | "not_foundation_group" | "not_course_group" | "place_not_ready" | "place_not_learning" | "extra_stop_not_here" | "nothing_to_undo" | "flow_changed" | "position_retired" | "reason_required";
+                code: "not_found" | "internal" | "unavailable" | "bad_request" | "unauthorized" | "forbidden" | "rate_limited" | "invalid_credentials" | "account_locked" | "password_change_required" | "wrong_password" | "weak_password" | "invalid_username" | "username_taken" | "attendance_disabled" | "too_early" | "lesson_over" | "session_closed" | "invalid_code" | "code_expired" | "not_in_roster" | "device_already_used" | "marked_absent" | "edit_window_closed" | "not_admin" | "set_by_admin" | "role_protected" | "own_access" | "fired" | "version_conflict" | "invalid_question" | "invalid_attempt" | "attempt_id_taken" | "invalid_reviews" | "invalid_parent_code" | "invalid_report" | "test_not_found" | "invalid_parked" | "report_id_taken" | "invalid_goals" | "sms_unavailable" | "invalid_phone" | "too_many_tries" | "invalid_ticket" | "invalid_profile" | "no_account" | "google_taken" | "invalid_email" | "email_taken" | "email_unavailable" | "telegram_unavailable" | "telegram_no_phone" | "phone_already_set" | "phone_required" | "photo_too_large" | "invalid_photo" | "google_unavailable" | "apple_unavailable" | "school_account" | "enrolled_only" | "invalid_onboarding" | "not_needed" | "lesson_locked" | "no_questions" | "finished" | "invalid_answers" | "invalid_assessment" | "invalid_assignment" | "assignment_closed" | "not_open" | "not_an_assessment" | "has_work" | "invalid_page" | "invalid_games" | "invalid_deck" | "too_many_decks" | "deck_too_small" | "own_deck" | "invalid_practice" | "practice_open" | "already_checked" | "not_mergeable" | "competition_locked" | "invalid_competition" | "time_up" | "already_attempted" | "not_live" | "not_checkable" | "in_match" | "invalid_arena" | "not_your_match" | "match_over" | "question_closed" | "already_answered" | "invalid_choice" | "match_not_over" | "blocked" | "not_friends" | "not_accepting" | "no_room" | "slow_down" | "yourself" | "no_cup" | "cup_full" | "cup_started" | "wrong_password" | "not_cup_creator" | "too_few_players" | "too_many_cups" | "muted" | "name_not_allowed" | "tutor_off" | "tutor_limit" | "tutor_busy" | "tutor_unavailable" | "not_remixable" | "similar_done" | "similar_open" | "support_attached" | "support_not_available" | "lesson_clash" | "check_not_open" | "check_closed" | "mark_changed" | "nothing_to_take_back" | "students_unmarked" | "invalid_homework_check" | "not_support_teacher" | "remix_failed" | "remix_limit" | "invalid_tutor" | "invalid_push_token" | "invalid_push" | "no_course" | "marker_unavailable" | "not_markable" | "no_items" | "no_extra_practice" | "attempt_finished" | "not_own_pace" | "not_a_test" | "item_final" | "self_item" | "not_self_item" | "invalid_answer" | "students_only" | "not_foundation_group" | "not_course_group" | "place_not_ready" | "place_not_learning" | "extra_stop_not_here" | "nothing_to_undo" | "flow_changed" | "position_retired" | "reason_required";
                 /** @description Human-readable explanation; may change. */
                 message: string;
                 /** @description For a rejected form (`invalid_question`): what is wrong, per field (e.g. `stem`, `choices.B`). For `lesson_locked` and `enrolled_only` (the courses, spec 42.3): `lock`, why it is locked: `enrolled_only`, `not_started` (the group's teacher has not started it nor done the place before) or `previous_lesson`. */
                 fields?: {
                     [key: string]: string;
                 };
+                /**
+                 * Format: date-time
+                 * @description `tutor_limit` on a homework mistake: when the student can go on
+                 */
+                next_at?: string;
+                /** @description `students_unmarked`: how many */
+                unmarked?: number;
+                /**
+                 * Format: uuid
+                 * @description `similar_open`: the open practice to finish first
+                 */
+                attempt_id?: string;
+                /** @description `similar_open`: its kind */
+                kind?: string;
+                /** @description `similar_open`: its place (`<lesson>/<item>` for a similar problem) */
+                place?: string;
+                /** @description `lesson_clash`: the lessons */
+                overlaps?: components["schemas"]["SupportOverlap"][];
                 request_id?: string;
             };
         };
@@ -30971,7 +31022,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description The explanation */
+            /** @description The explanation, or why there is none */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -30999,7 +31050,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description `tutor_limit`: the student's typed messages are used up today; `tutor_busy`: the school's */
+            /** @description `tutor_limit`: the student's own messages are used up today (50 at least). It doesn't count as asked; `error.next_at` (RFC 3339) says when they can go on, as does Retry-After */
             429: {
                 headers: {
                     [name: string]: unknown;
@@ -31008,7 +31059,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description `tutor_unavailable`: Mako isn't set up or can't be reached (then he isn't required: `mako_required` false) */
+            /** @description `tutor_unavailable`: Mako isn't set up (then he isn't required: `mako_required` false) */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -31051,7 +31102,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description `similar_done`: three similar problems are right already */
+            /** @description `similar_done`: three similar problems are right already; `similar_open`: the only ones left are in another open practice, which must be finished first (`error.attempt_id`, `error.kind`, `error.place`: usually another mistake's similar problem, place `<lesson>/<item>`) */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -31155,7 +31206,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description The explanation */
+            /** @description The explanation, or why there is none */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -31183,7 +31234,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description `tutor_limit`: the student's typed messages are used up today; `tutor_busy`: the school's */
+            /** @description `tutor_limit`: the student's own messages are used up today (50 at least). It doesn't count as asked; `error.next_at` (RFC 3339) says when they can go on, as does Retry-After */
             429: {
                 headers: {
                     [name: string]: unknown;
@@ -31192,7 +31243,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description `tutor_unavailable`: Mako isn't set up or can't be reached (then he isn't required: `mako_required` false) */
+            /** @description `tutor_unavailable`: Mako isn't set up (then he isn't required: `mako_required` false) */
             503: {
                 headers: {
                     [name: string]: unknown;
@@ -31237,7 +31288,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description `similar_done`: three similar problems are right already */
+            /** @description `similar_done`: three similar problems are right already; `similar_open`: the only ones left are in another open practice, which must be finished first (`error.attempt_id`, `error.kind`, `error.place`: usually another mistake's similar problem, place `<lesson>/<item>`) */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -31383,7 +31434,14 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": {
+                    /** @description Finish with students not marked */
+                    confirm?: boolean;
+                };
+            };
+        };
         responses: {
             /** @description The finished check */
             200: {
@@ -31397,7 +31455,15 @@ export interface operations {
             401: components["responses"]["Error"];
             403: components["responses"]["Error"];
             404: components["responses"]["Error"];
-            409: components["responses"]["Error"];
+            /** @description `students_unmarked` (ask, then send `confirm`), `check_not_open`, `check_closed` */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
         };
     };
     teacherGroupHomeworkChecks: {

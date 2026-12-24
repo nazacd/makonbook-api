@@ -194,4 +194,8 @@ func TestParentAlerts(t *testing.T) {
 	if _, err := Load(env(map[string]string{"DATABASE_URL": "x", "PARENT_SMS": "on"})); err == nil || !strings.Contains(err.Error(), "needs SMS_PROVIDER") {
 		t.Errorf("SMS without a gateway: %v", err)
 	}
+	// Only PlayMobile's client tells a refusal from an unclear result.
+	if _, err := Load(env(map[string]string{"DATABASE_URL": "x", "PARENT_SMS": "on", "SMS_PROVIDER": "eskiz", "ESKIZ_EMAIL": "e", "ESKIZ_PASSWORD": "p"})); err == nil || !strings.Contains(err.Error(), "PARENT_SMS=on needs") {
+		t.Errorf("SMS through another gateway: %v", err)
+	}
 }

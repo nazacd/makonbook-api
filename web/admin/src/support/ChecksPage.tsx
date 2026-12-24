@@ -1,10 +1,11 @@
 import { ClipboardCheck } from 'lucide-react';
 import { Link, useParams, useSearchParams } from 'react-router';
 
+import type { Schemas } from '../api/client';
 import { useHomeworkCheck, useHomeworkChecks, type HomeworkCheckSummary } from '../api/hooks';
 import { Empty, ErrorNotice, Loading, OfficeSelect, PageIcon, useOfficeParam } from '../components/ui';
 import { msg, t } from '../i18n';
-import { clock, dateTime, isDate, schoolToday } from '../lib/dates';
+import { clock, isDate, mediumDate, schoolToday } from '../lib/dates';
 import { useNow } from '../lib/now';
 
 // The support teachers' homework checks (spec 43.3), read only: a day's
@@ -105,10 +106,17 @@ export function SupportChecksPage() {
 }
 
 const CHANNEL: Record<string, string> = { sms: msg('SMS'), telegram: msg('Telegram'), app: msg('App'), none: msg('Nobody') };
-const ALERT: Record<string, string> = { pending: msg('Waiting|alert'), sent: msg('Sent'), failed: msg('Failed'), skipped: msg('Not sent') };
+const ALERT: Record<string, string> = { pending: msg('Waiting|alert'), sent: msg('Sent'), failed: msg('Failed'), skipped: msg('Not sent'), sending: msg('Sending'), unknown: msg('Unclear, not sent again') };
 
 export const channelName = (c: string) => (CHANNEL[c] ? t(CHANNEL[c]) : c);
 export const alertStatus = (s: string) => (ALERT[s] ? t(ALERT[s]) : s);
+
+/** The mistakes the app had no more similar problems for, with how many were right. */
+function ranOut(app: Schemas['HomeworkAppState'] | null): string {
+  return (app?.lessons ?? [])
+    .flatMap(({ homework: h }) => h.exhausted.map((id) => t('{item}: {n} of 3 similar problems right, no more left', { item: id, n: h.similar_right[id] ?? 0 })))
+    .join('; ');
+}
 
 export function SupportCheckPage() {
   const id = useParams().id ?? '';
@@ -141,7 +149,7 @@ export function SupportCheckPage() {
       <div className="panel">
         <h2>{t('What it covers')}</h2>
         <p className="small muted" style={{ marginTop: 0 }}>
-          {c.covers_from ? t('The homework given since the group’s previous check ({when}).', { when: dateTime(c.covers_from) }) : t('The homework given before this lesson (the group’s first check).')}{' '}
+          {c.covers_from ? t('The homework given since the group’s previous check ({when}).', { when: mediumDate(c.covers_from) }) : t('The homework given before this lesson (the group’s first check).')}{' '}
           {c.lessons.length > 0
             ? t('In the app: {lessons}.', { lessons: c.lessons.map((l) => t('lesson {n}, {title}', { n: l.number, title: l.title })).join('; ') })
             : t('No lesson in the app: paper or PDF homework only.')}
@@ -169,6 +177,7 @@ export function SupportCheckPage() {
                     ) : (
                       <span className="chip warning">{t('Not done in the app')}</span>
                     )}
+                    {ranOut(s.app) && <div className="faint">{ranOut(s.app)}</div>}
                   </td>
                   <td className="small">
                     {s.mark === null ? (

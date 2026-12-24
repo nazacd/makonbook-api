@@ -486,7 +486,18 @@ func worker(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 	// The homework checks of the day, closed after it, and the parent
 	// alerts sent (spec 43); the support teachers' clashes after each sync.
 	hw := homeworkService(cfg, pool, log)
-	go hw.Loop(ctx, 30*time.Second)
+	hwCtx, stopHW := context.WithCancel(ctx)
+	hwDone := make(chan struct{})
+	go func() {
+		defer close(hwDone)
+		hw.Loop(hwCtx, 30*time.Second)
+	}()
+	// An alert being sent when the worker stops is sent and recorded first,
+	// before the pool closes (compose gives the worker the time).
+	defer func() {
+		stopHW()
+		<-hwDone
+	}()
 	// Exams' scheduled publications and the students' reminders (spec 35).
 	go exams.NewService(pool, cfg.Location, log).Loop(ctx, 5*time.Minute, log)
 	// The test library's imports and PDFs (spec 40.5).
@@ -601,6 +612,10 @@ func syncOnce(ctx context.Context, cfg config.Config, log *slog.Logger, mode hhs
 // summary is the human-facing part of a report: counts, not id lists.
 func summary(r hhsync.Report) map[string]any {
 	p := r.People
+	parentPhones := map[string]any{"kept": p.ParentPhones, "dropped": p.ParentPhonesDropped, "students_without_the_field": p.ParentsNotSent}
+	if r.Parents != "" {
+		parentPhones["warning"] = r.Parents
+	}
 	return map[string]any{
 		"run_id":   r.RunID,
 		"mode":     r.Mode,
@@ -620,7 +635,7 @@ func summary(r hhsync.Report) map[string]any {
 		"groups":          map[string]int{"total": p.Groups, "removed": p.GroupsRemoved, "schedule_items": p.ScheduleItems},
 		"enrollments":     p.Enrollments,
 		"login_phones":    p.LoginPhones,
-		"parent_phones":   map[string]int{"kept": p.ParentPhones, "dropped": p.ParentPhonesDropped},
+		"parent_phones":   parentPhones,
 		"open_issues":     p.Issues,
 		"issues_resolved": p.IssuesResolved,
 	}

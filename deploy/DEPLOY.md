@@ -1112,8 +1112,14 @@ one are listed in HolliHop → Issues.
 
 **Deploy.**
 
-1. `docker compose pull && docker compose run --rm api migrate up` (00085 and
-   00086), then `docker compose up -d`. The next sync (within 15 minutes)
+0. In the server's compose file give the `worker` service
+   `stop_grace_period: 75s` (as in `deploy/docker-compose.yml`): a message being
+   sent when the worker stops is then finished and recorded, not lost track of.
+1. `docker compose pull && docker compose run --rm api migrate up` (00085, 00086
+   and 00087), then `docker compose up -d`. Each waits at most 5 seconds for a
+   lock (a sync holds one while it writes) and then gives up with "canceling
+   statement due to lock timeout" instead of making the apps wait: nothing of
+   that migration is applied, run `migrate up` again a minute later. The next sync (within 15 minutes)
    copies the parents' numbers; the nightly full sync reads every student's.
 2. The parents' bot: create a bot with @BotFather (name it for parents, for
    example "SAT MAKON Ota-onalar"), put its token in `.env` as
@@ -1128,13 +1134,19 @@ one are listed in HolliHop → Issues.
    its id). Until then leave `PARENT_SMS=off`: alerts go by the bot and the app
    only. Then `PARENT_SMS=on` (and `PARENT_SMS_LANG=uz`, `ru` or `both`) and
    `docker compose up -d`. It uses the same `SMS_PROVIDER=playmobile` account
-   as the sign-in codes.
+   as the sign-in codes; with another gateway the services don't start.
 4. Attach the first support teachers' teachers in the panel. Checks appear for
    lessons from then on (the worker plans the day's every two minutes).
 
 **When something is wrong.** Support → Parent alerts shows each alert's status
-and error (an SMS failure is tried three times, a minute and five minutes
-apart; a chat that blocked the bot is unlinked). `docker compose logs worker |
+and error. SMS and bot messages go from 08:00 to 22:00 (a check finished later:
+at 08:00), and not later than 24 hours after the check. A refused one is tried
+three times, a minute and five minutes apart; one with no clear answer (a
+timeout) is "Unclear, not sent again", because it may have arrived; a chat that
+blocked the bot is unlinked. The sync tells the admins' chat once when HolliHop
+sends no contact persons at all, or when a run would drop more than 20 percent
+of the parents' numbers: the stored ones are kept until it is well again, or
+until `makonbook sync full --allow-mass-change` says the change is real. `docker compose logs worker |
 grep homework` shows the sending; numbers are never written to the log.
 
 ## Push notifications (migration 00073; spec 39)

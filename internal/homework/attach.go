@@ -252,8 +252,9 @@ func (s *Service) Attach(ctx context.Context, sc scope.Offices, by string, suppo
 	return s.Attached(ctx, sc, support)
 }
 
-// Detach detaches a teacher from a support teacher. Today's checks nothing
-// was marked in go with it.
+// Detach detaches a teacher from a support teacher, who can no longer mark
+// or read their checks. Today's checks nothing was marked in go; one with
+// marks waits for the support teacher attached next.
 func (s *Service) Detach(ctx context.Context, sc scope.Offices, support, teacher int32) ([]AttachedTeacher, error) {
 	q := homeworkdb.New(s.pool)
 	if _, err := s.supportInScope(ctx, q, sc, support); err != nil {
@@ -304,8 +305,8 @@ func (s *Service) Candidates(ctx context.Context, sc scope.Offices, query string
 
 // ScanClashes looks for clashes a schedule change made among the teachers of
 // each support teacher (after every HolliHop sync): a new one is told to the
-// managers once (the admins' chat), one gone is resolved. It returns how
-// many are new.
+// managers once (the admins' chat), and again when a new overlap (two groups
+// on a weekday) joins it; one gone is resolved. It returns how many are told.
 func (s *Service) ScanClashes(ctx context.Context) (int, error) {
 	q := homeworkdb.New(s.pool)
 	atts, err := q.LiveAttachments(ctx)
@@ -347,8 +348,14 @@ func (s *Service) ScanClashes(ctx context.Context) (int, error) {
 					return 0, err
 				}
 				stillOpen[row.ID] = true
-				if !row.AlertedAt.Valid {
+				now := overlapKeys(found)
+				told := slices.DeleteFunc(slices.Clone(row.Told), func(k string) bool { return !slices.Contains(now, k) })
+				if slices.ContainsFunc(now, func(k string) bool { return !slices.Contains(told, k) }) {
 					fresh = append(fresh, row)
+				} else if len(told) < len(row.Told) { // an overlap gone: told again if it comes back
+					if err := q.ClashTold(ctx, homeworkdb.ClashToldParams{ID: row.ID, Told: told}); err != nil {
+						return 0, err
+					}
 				}
 			}
 		}
@@ -369,7 +376,7 @@ func (s *Service) ScanClashes(ctx context.Context) (int, error) {
 	}
 	var b strings.Builder
 	b.WriteString("Support teachers: lessons that now clash (a HolliHop schedule change). One support teacher can't be at both:\n")
-	var ids []int64
+	told := map[int64][]string{}
 	for _, c := range fresh {
 		var found []Overlap
 		_ = json.Unmarshal(c.Detail, &found)
@@ -378,7 +385,7 @@ func (s *Service) ScanClashes(ctx context.Context) (int, error) {
 			fmt.Fprintf(&b, " %s %s %s / %s %s;", o.Weekdays, o.A.Starts, o.A.Group.Name, o.B.Starts, o.B.Group.Name)
 		}
 		b.WriteString("\n")
-		ids = append(ids, c.ID)
+		told[c.ID] = overlapKeys(found)
 	}
 	if s.adminURL != "" {
 		b.WriteString("Change the support teachers in the panel: " + s.adminURL + "/support/clashes")
@@ -386,7 +393,27 @@ func (s *Service) ScanClashes(ctx context.Context) (int, error) {
 	if err := s.notifier.Notify(ctx, b.String()); err != nil {
 		return len(fresh), fmt.Errorf("tell the managers about clashes: %w", err) // told next time
 	}
-	return len(fresh), q.ClashesAlerted(ctx, ids)
+	for id, keys := range told {
+		if err := q.ClashTold(ctx, homeworkdb.ClashToldParams{ID: id, Told: keys, Alerted: true}); err != nil {
+			return len(fresh), err
+		}
+	}
+	return len(fresh), nil
+}
+
+// overlapKeys names each overlap of a pair of teachers: the two groups and
+// one weekday ("100/200/Mon"). A lesson moved a little that still clashes on
+// the same day is the same overlap.
+func overlapKeys(found []Overlap) []string {
+	var out []string
+	for _, o := range found {
+		for _, d := range strings.Split(o.Weekdays, ", ") {
+			if k := fmt.Sprintf("%d/%d/%s", o.A.Group.ID, o.B.Group.ID, d); !slices.Contains(out, k) {
+				out = append(out, k)
+			}
+		}
+	}
+	return out
 }
 
 func keys[V any](m map[int32]V) []int32 {

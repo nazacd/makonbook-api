@@ -12,7 +12,7 @@ import { alertStatus, channelName, useDayParam } from './ChecksPage';
 // parents' bot to each linked chat, and the app's notice. A number shows
 // its last digits only.
 
-const TONE: Record<string, string> = { pending: 'accent', sent: 'success', failed: 'danger', skipped: 'plain' };
+const TONE: Record<string, string> = { pending: 'accent', sending: 'accent', sent: 'success', failed: 'danger', skipped: 'plain', unknown: 'warning' };
 
 export function SupportAlertsPage() {
   const [day, setDay] = useDayParam();
@@ -27,7 +27,7 @@ export function SupportAlertsPage() {
             <PageIcon icon={BellRing} />
             {t('Parent alerts')}
           </h1>
-          <p className="muted">{t('What the parents of students whose homework was marked not done were sent, by SMS, by the parents’ Telegram bot and in the app. Failed messages are tried three times.')}</p>
+          <p className="muted">{t('What the parents of students whose homework was marked not done were sent, by SMS, by the parents’ Telegram bot and in the app. Messages go between 08:00 and 22:00, within a day. A refused one is tried three times; one that may have arrived is never sent again.')}</p>
         </div>
       </div>
       <div className="toolbar">

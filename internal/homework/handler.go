@@ -58,7 +58,11 @@ func (h *Handler) fail(w http.ResponseWriter, r *http.Request, what string, err 
 	var bad *InputError
 	var state *StateError
 	var clash *ClashError
+	var unmarked *UnmarkedError
 	switch {
+	case errors.As(err, &unmarked):
+		httpx.WriteJSON(w, r, http.StatusConflict, map[string]any{"error": map[string]any{
+			"code": CodeUnmarked, "message": unmarked.Error(), "unmarked": unmarked.Unmarked, "request_id": httpx.RequestID(r.Context())}})
 	case errors.As(err, &clash):
 		httpx.WriteJSON(w, r, http.StatusConflict, map[string]any{"error": map[string]any{
 			"code": CodeLessonClash, "message": clash.Error(), "overlaps": clash.Overlaps, "request_id": httpx.RequestID(r.Context())}})
@@ -188,7 +192,13 @@ func (h *Handler) takeBack(w http.ResponseWriter, r *http.Request, support int32
 }
 
 func (h *Handler) finish(w http.ResponseWriter, r *http.Request, support int32) {
-	out, err := h.svc.Finish(r.Context(), support, r.PathValue("check"))
+	var in struct {
+		Confirm bool `json:"confirm"` // finish with students unmarked
+	}
+	if r.ContentLength != 0 && !httpx.DecodeJSON(w, r, &in) { // the body is optional
+		return
+	}
+	out, err := h.svc.Finish(r.Context(), support, r.PathValue("check"), in.Confirm)
 	if err != nil {
 		h.fail(w, r, "finish", err)
 		return

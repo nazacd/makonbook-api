@@ -12,6 +12,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/nazacd/makonbook-api/internal/platform/delivery"
 )
 
 func jwt(exp time.Time) string {
@@ -206,5 +208,40 @@ func TestPlayMobileAlert(t *testing.T) {
 	}
 	if m := (*got)[1]; m["template-id"] != "5000" || fmt.Sprint(m["variables"]) != "map[date:24-dekabr group:Math 1 name:Ali]" || m["sms"] != nil {
 		t.Errorf("an alert's template: %v", m)
+	}
+}
+
+// Which errors are clear refusals, safe to try again (review M2).
+func TestPlayMobileNotSent(t *testing.T) {
+	msg := Message{Text: "x", ID: "hw000000000000000001"}
+	send := func(url string) error {
+		ctx, cancel := context.WithTimeout(t.Context(), 500*time.Millisecond)
+		defer cancel()
+		return (&PlayMobile{URL: url, Login: "makon", Password: "secret"}).Send(ctx, "+998901234567", msg)
+	}
+	for _, c := range []struct {
+		status  int
+		answer  string
+		notSent bool
+	}{{400, "{}", true}, {429, "", true}, {500, "", true}, {503, "", true}, {200, "Request is rejected", true}, {502, "", false}, {504, "", false}, {408, "", false}} {
+		srv, _ := playMobile(t, c.status, c.answer)
+		if err := send(srv.URL); err == nil || delivery.IsNotSent(err) != c.notSent {
+			t.Errorf("status %d %q: %v, not sent: %v, want %v", c.status, c.answer, err, delivery.IsNotSent(err), c.notSent)
+		}
+	}
+	// Taken, but the answer never comes.
+	slow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		<-r.Context().Done()
+	}))
+	defer slow.Close()
+	if err := send(slow.URL); err == nil || delivery.IsNotSent(err) {
+		t.Errorf("a timeout: %v", err)
+	}
+	// Nobody there: nothing left.
+	gone := httptest.NewServer(http.NotFoundHandler())
+	gone.Close()
+	if err := send(gone.URL); err == nil || !delivery.IsNotSent(err) {
+		t.Errorf("refused connection: %v", err)
 	}
 }

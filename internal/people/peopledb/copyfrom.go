@@ -69,6 +69,7 @@ func (r iteratorForInsertParentContacts) Values() ([]interface{}, error) {
 		r.rows[0].Phone,
 		r.rows[0].WhoIs,
 		r.rows[0].Position,
+		r.rows[0].UseBySystem,
 	}, nil
 }
 
@@ -77,7 +78,7 @@ func (r iteratorForInsertParentContacts) Err() error {
 }
 
 func (q *Queries) InsertParentContacts(ctx context.Context, arg []InsertParentContactsParams) (int64, error) {
-	return q.db.CopyFrom(ctx, []string{"parent_contacts"}, []string{"student_client_id", "phone", "who_is", "position"}, &iteratorForInsertParentContacts{rows: arg})
+	return q.db.CopyFrom(ctx, []string{"parent_contacts"}, []string{"student_client_id", "phone", "who_is", "position", "use_by_system"}, &iteratorForInsertParentContacts{rows: arg})
 }
 
 // iteratorForInsertScheduleItems implements pgx.CopyFromSource.

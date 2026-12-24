@@ -21,9 +21,12 @@ ON CONFLICT (chat_id) DO UPDATE SET phone = EXCLUDED.phone, linked_at = now(), u
 -- name: Unlink :exec
 DELETE FROM parent_bot_chats WHERE chat_id = @chat_id;
 
--- The active students whose parents' numbers have a phone.
+-- The active students whose parents' numbers have a phone (nobody when that
+-- is more than max_students: a filler number, spec 12.5).
 -- name: Children :many
 SELECT st.client_id, st.first_name, st.last_name
 FROM parent_contacts p JOIN students st ON st.client_id = p.student_client_id AND st.deactivated_at IS NULL
 WHERE p.phone = @phone
+  AND (SELECT count(*) FROM parent_contacts x JOIN students s ON s.client_id = x.student_client_id AND s.deactivated_at IS NULL
+       WHERE x.phone = @phone) <= @max_students::int
 ORDER BY st.first_name, st.client_id;

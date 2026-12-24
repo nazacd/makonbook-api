@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"math/rand/v2"
 	"slices"
 	"strings"
@@ -25,20 +26,21 @@ import (
 //     (one explanation of that exercise, grounded on it, its answer and the
 //     lesson's hints and solutions of its set);
 //  3. three similar problems are right for each mistake: exercises of the
-//     same set and difficulty (never harder), unseen, never one the course
-//     names anywhere (lc.reserved) nor one of an extra stop of the student's
-//     groups, one at a time until three are right.
+//     same set (so the same topic), never harder, unseen, never one the
+//     course names anywhere (lc.reserved) nor one of an extra stop of the
+//     student's groups, one at a time until three are right (chooseSimilar
+//     holds the order they are given in, and what happens when they run out).
 //
 // A mistake is an exercise whose first final result (over the student's core
 // homework attempts of the lesson) is wrong after its two tries; an exercise
-// a person marks (self-checked) is never a mistake. When the similar
-// problems run out, the ones the student answered wrong are offered again
-// (the one tried longest ago first); when there is none of those either, the
-// mistake counts as done (exhausted), so nobody is ever stuck.
+// a person marks (self-checked) is never a mistake. When no similar problem
+// is left at all, the mistake counts as done (exhausted), so nobody is ever
+// stuck; how many were right stays visible.
 //
 // Mako is needed only where he is: for an enrolled student while he is set
 // up (mako_required); otherwise a mistake is revised once its solution is
-// opened.
+// opened. So it is, too, when the student asked him and he couldn't answer
+// (out of reach, or the school's day used up: asked).
 
 // KindHomeworkSimilar is a similar problem's attempt: one exercise, place
 // "<lesson>/<mistake>". Started by the revision (Similar), never by POST
@@ -51,14 +53,32 @@ const SimilarNeeded = 3
 // Errors of the revision.
 var (
 	ErrSimilarDone      = errors.New("three similar problems are right already")
-	ErrTutorLimit       = errors.New("your questions to Mako are used up for today; try again tomorrow")
+	ErrTutorLimit       = errors.New("your questions to Mako are used up for today")
+	ErrSimilarOpen      = errors.New("finish the practice you have open with the last similar problems first")
 	ErrTutorBusy        = errors.New("the tutor is very busy today; try again tomorrow")
 	ErrTutorUnavailable = errors.New("the tutor isn't available just now")
 )
 
+// TutorLimitError is ErrTutorLimit with when the student may go on.
+type TutorLimitError struct{ Next time.Time }
+
+func (e *TutorLimitError) Error() string { return ErrTutorLimit.Error() }
+
+// Is makes errors.Is(err, ErrTutorLimit) true.
+func (e *TutorLimitError) Is(target error) bool { return target == ErrTutorLimit }
+
+// SimilarOpenError is ErrSimilarOpen with the open attempt: another
+// mistake's similar problem (place "<lesson>/<mistake>"), or other practice.
+type SimilarOpenError struct{ Attempt, Kind, Place string }
+
+func (e *SimilarOpenError) Error() string { return ErrSimilarOpen.Error() }
+
+// Is makes errors.Is(err, ErrSimilarOpen) true.
+func (e *SimilarOpenError) Is(target error) bool { return target == ErrSimilarOpen }
+
 // Explainer is Mako on a course's exercise (internal/tutor): one explanation
 // of a homework mistake, kept, with the tutor's limits and logging. The
-// errors it returns are ErrTutorLimit, ErrTutorBusy, ErrTutorUnavailable or
+// errors it returns are a TutorLimitError, ErrTutorBusy, ErrTutorUnavailable or
 // ErrEnrolledOnly (or anything else, a 500).
 type Explainer interface {
 	On() bool
@@ -99,12 +119,15 @@ type HomeworkProgress struct {
 	Final       int `json:"final"`
 	Total       int `json:"total"`
 	Mistakes    int `json:"mistakes"`
-	Revised     int `json:"revised"`      // solution opened and explained (or Mako not needed)
+	Revised     int `json:"revised"`      // solution opened, and explained (or asked and Mako couldn't, or Mako not needed)
 	SimilarDone int `json:"similar_done"` // three similar right, or none left
 	// SimilarRight: per mistake, the similar problems right so far.
 	SimilarRight map[string]int `json:"similar_right"`
-	DoneInApp    bool           `json:"done_in_app"`
-	MakoRequired bool           `json:"mako_required"`
+	// Exhausted: the mistakes no similar problem is left for, short of
+	// three right (they count as done; SimilarRight says how many were).
+	Exhausted    []string `json:"exhausted"`
+	DoneInApp    bool     `json:"done_in_app"`
+	MakoRequired bool     `json:"mako_required"`
 }
 
 // Mistake is one mistake and where its revision is.
@@ -113,13 +136,16 @@ type Mistake struct {
 	Parts          []string `json:"parts"` // what the student typed last
 	SolutionOpened bool     `json:"solution_opened"`
 	Explained      bool     `json:"explained"`
-	Revised        bool     `json:"revised"`
-	SimilarRight   int      `json:"similar_right"`
-	SimilarNeeded  int      `json:"similar_needed"`
-	SimilarTried   int      `json:"similar_tried"`
-	Exhausted      bool     `json:"exhausted"` // no similar problem left: counts as done
-	Done           bool     `json:"done"`
-	AttemptID      *string  `json:"attempt_id"` // the similar problem open now
+	// Asked: Mako was asked and couldn't answer; the solution is the
+	// revision then (asking again later may still get his explanation).
+	Asked         bool    `json:"asked"`
+	Revised       bool    `json:"revised"`
+	SimilarRight  int     `json:"similar_right"`
+	SimilarNeeded int     `json:"similar_needed"`
+	SimilarTried  int     `json:"similar_tried"`
+	Exhausted     bool    `json:"exhausted"` // no similar problem left: counts as done
+	Done          bool    `json:"done"`
+	AttemptID     *string `json:"attempt_id"` // the similar problem open now
 }
 
 func similarPlace(lesson, item string) string { return lesson + "/" + item }
@@ -149,9 +175,9 @@ func (st *standing) mistake(lessonID, item string) Mistake {
 	}
 	rev, ok := st.revisions[similarPlace(lessonID, item)]
 	if ok {
-		m.SolutionOpened, m.Explained, m.Exhausted = rev.SolutionOpenedAt.Valid, rev.ExplainedAt.Valid, rev.ExhaustedAt.Valid
+		m.SolutionOpened, m.Explained, m.Asked, m.Exhausted = rev.SolutionOpenedAt.Valid, rev.ExplainedAt.Valid, rev.AskedAt.Valid, rev.ExhaustedAt.Valid
 	}
-	m.Revised = m.SolutionOpened && (m.Explained || !st.makoRequired)
+	m.Revised = m.SolutionOpened && (m.Explained || m.Asked || !st.makoRequired)
 	for _, a := range st.similar[similarPlace(lessonID, item)] {
 		if !a.finished() {
 			id := uuidString(a.ID)
@@ -173,7 +199,7 @@ func (st *standing) mistake(lessonID, item string) Mistake {
 func (st *standing) homework(lessonID string) HomeworkProgress {
 	lp := st.lessons[lessonID]
 	hp := HomeworkProgress{Total: lp.HomeworkCore.Total, Final: lp.HomeworkCore.Final, MakoRequired: st.makoRequired,
-		SimilarRight: map[string]int{}}
+		SimilarRight: map[string]int{}, Exhausted: []string{}}
 	for _, id := range st.mistakeItems(lessonID) {
 		m := st.mistake(lessonID, id)
 		hp.Mistakes++
@@ -183,6 +209,9 @@ func (st *standing) homework(lessonID string) HomeworkProgress {
 		}
 		if m.SimilarRight >= SimilarNeeded || m.Exhausted {
 			hp.SimilarDone++
+		}
+		if m.Exhausted && m.SimilarRight < SimilarNeeded {
+			hp.Exhausted = append(hp.Exhausted, id)
 		}
 	}
 	hp.DoneInApp = hp.Total > 0 && hp.Final == hp.Total && hp.Revised == hp.Mistakes && hp.SimilarDone == hp.Mistakes
@@ -412,15 +441,22 @@ func (s *Service) OpenSolution(ctx context.Context, who Who, course, lessonID, i
 	return out, nil
 }
 
-// Explained is Mako's explanation of a mistake.
+// Explained is Mako's explanation of a mistake; or, when he couldn't give
+// one, why (Unavailable: tutor_busy, the school's day is used up;
+// tutor_unavailable, he is out of reach). The mistake is then asked, and its
+// solution is its revision.
 type Explained struct {
-	Explanation string  `json:"explanation"`
-	ThreadID    string  `json:"thread_id"`
+	Explanation *string `json:"explanation"`
+	ThreadID    *string `json:"thread_id"`
+	Unavailable *string `json:"unavailable"`
 	Mistake     Mistake `json:"mistake"`
 }
 
 // Explain has Mako go over a mistake: once (asked again, the kept
-// explanation comes back, free).
+// explanation comes back, free). Mako failing, or the school's day used up,
+// never holds the student's homework back: the request counts as asked. The
+// student's own daily limit doesn't (TutorLimitError says when they can go
+// on).
 func (s *Service) Explain(ctx context.Context, who Who, course, lessonID, itemID string) (*Explained, error) {
 	lc, st, err := s.mistakeOf(ctx, who, course, lessonID, itemID)
 	if err != nil {
@@ -467,6 +503,19 @@ func (s *Service) Explain(ctx context.Context, who Who, course, lessonID, itemID
 	}
 	req.Grounding = grounding(worked)
 	ex, err := s.explainer.Explain(ctx, req)
+	if busy := errors.Is(err, ErrTutorBusy); busy || errors.Is(err, ErrTutorUnavailable) {
+		why := CodeTutorUnavailable
+		if busy {
+			why = CodeTutorBusy
+		}
+		slog.WarnContext(ctx, "foundation: Mako couldn't explain a mistake; it counts as asked", "why", why, "err", err)
+		rev, err := q.SaveAsked(context.WithoutCancel(ctx), foundationdb.SaveAskedParams{StudentClientID: who.ID, Course: course, LessonID: lessonID, ItemID: itemID})
+		if err != nil {
+			return nil, err
+		}
+		st.revisions[similarPlace(lessonID, itemID)] = rev
+		return &Explained{Unavailable: &why, Mistake: st.mistake(lessonID, itemID)}, nil
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -477,7 +526,7 @@ func (s *Service) Explain(ctx context.Context, who Who, course, lessonID, itemID
 		return nil, err
 	}
 	st.revisions[similarPlace(lessonID, itemID)] = rev
-	return &Explained{Explanation: ex.Text, ThreadID: ex.ThreadID, Mistake: st.mistake(lessonID, itemID)}, nil
+	return &Explained{Explanation: &ex.Text, ThreadID: &ex.ThreadID, Mistake: st.mistake(lessonID, itemID)}, nil
 }
 
 // grounding is the lesson's worked exercises in words, for Mako.
@@ -545,9 +594,9 @@ type SimilarProblem struct {
 }
 
 // Similar gives the student a mistake's similar problem: the one open, else
-// an unseen exercise of the same set and difficulty, else one they answered
-// wrong before (tried longest ago first). With none of those the mistake is
-// exhausted and counts as done. 409 similar_done once three are right.
+// the one chooseSimilar picks. With none the mistake is exhausted and counts
+// as done. 409 similar_done once three are right; 409 similar_open when all
+// that could be left is open as another mistake's similar problem.
 func (s *Service) Similar(ctx context.Context, who Who, course, lessonID, itemID string) (*SimilarProblem, error) {
 	lc, st, err := s.mistakeOf(ctx, who, course, lessonID, itemID)
 	if err != nil {
@@ -573,7 +622,7 @@ func (s *Service) Similar(ctx context.Context, who Who, course, lessonID, itemID
 	if m.Exhausted {
 		return &SimilarProblem{Mistake: m}, nil
 	}
-	pick, err := s.similarPick(ctx, q, lc, st, lessonID, itemID)
+	pick, err := s.similarPick(ctx, q, lc, st, itemID)
 	if err != nil {
 		return nil, err
 	}
@@ -606,10 +655,8 @@ func (s *Service) Similar(ctx context.Context, who Who, course, lessonID, itemID
 	return &SimilarProblem{Attempt: v, Mistake: st.mistake(lessonID, itemID)}, nil
 }
 
-// similarPick chooses a mistake's next similar problem ("" when none is
-// left): unseen first, else one of its similar problems never answered
-// right, tried longest ago first. Never an exercise of an open attempt.
-func (s *Service) similarPick(ctx context.Context, q *foundationdb.Queries, lc *liveCourse, st *standing, lessonID, itemID string) (string, error) {
+// similarPick chooses a mistake's next similar problem ("" when none is left).
+func (s *Service) similarPick(ctx context.Context, q *foundationdb.Queries, lc *liveCourse, st *standing, itemID string) (string, error) {
 	orig, err := s.loadItems(ctx, q, lc.version, []string{itemID})
 	if err != nil {
 		return "", err
@@ -627,44 +674,97 @@ func (s *Service) similarPick(ctx context.Context, q *foundationdb.Queries, lc *
 	if err != nil {
 		return "", err
 	}
-	busy := map[string]bool{}
+	return st.chooseSimilar(o, items)
+}
+
+// difficultyRank orders the difficulties; one the course doesn't know ranks
+// as medium.
+func difficultyRank(d string) int {
+	switch strings.ToLower(d) {
+	case "easy":
+		return 0
+	case "hard":
+		return 2
+	}
+	return 1
+}
+
+// chooseSimilar is the rule of similar problems, all of it (the default the
+// owner may still change): of the free exercises of the mistake's set,
+// never a harder one,
+//
+//  1. an unseen one of the mistake's difficulty;
+//  2. an unseen easier one, the nearest difficulty first;
+//  3. one the student answered wrong as a similar problem of any mistake of
+//     the set and never right since, the one tried longest ago first;
+//  4. none: "" (the mistake is exhausted).
+//
+// Unseen: in no attempt of the student's, nor in an extra stop of their
+// groups. While a similar problem of the set is open for another mistake it
+// may still end wrong and come back, so instead of 4 the student is asked
+// to finish it first (SimilarOpenError); likewise one answered wrong that is
+// in another practice open now (its answer would show there).
+func (st *standing) chooseSimilar(mistake markItem, items map[string]markItem) (string, error) {
+	rank := difficultyRank(mistake.Difficulty)
+	seen, stops := st.seen(), st.groupStopItems()
+	byRank := map[int][]string{}
+	fits := func(id string) bool {
+		it, ok := items[id]
+		return ok && it.Excluded == "" && it.Markable() && !it.self() && difficultyRank(it.Difficulty) <= rank
+	}
+	for _, id := range sortedKeys(items) {
+		if fits(id) && !seen[id] && !stops[id] {
+			r := difficultyRank(items[id].Difficulty)
+			byRank[r] = append(byRank[r], id)
+		}
+	}
+	for r := rank; r >= 0; r-- {
+		if fresh := byRank[r]; len(fresh) > 0 {
+			return fresh[rand.IntN(len(fresh))], nil //nolint:gosec // variety, not secrecy
+		}
+	}
+	// Answered wrong as a similar problem of the set, under any mistake.
+	busy := map[string]*SimilarOpenError{}
 	for _, a := range st.attempts {
 		if !a.finished() {
 			for _, id := range a.ItemIds {
-				busy[id] = true
+				busy[id] = &SimilarOpenError{Attempt: uuidString(a.ID), Kind: a.Kind, Place: a.Place}
 			}
 		}
 	}
-	seen, stops := st.seen(), st.groupStopItems()
-	var fresh []string
-	for _, id := range sortedKeys(items) {
-		it := items[id]
-		if it.Excluded != "" || !it.Markable() || it.self() || it.Difficulty != o.Difficulty || seen[id] || busy[id] || stops[id] {
-			continue
-		}
-		fresh = append(fresh, id)
-	}
-	if len(fresh) > 0 {
-		return fresh[rand.IntN(len(fresh))], nil //nolint:gosec // variety, not secrecy
-	}
-	// Offered again: the mistake's similar problems never answered right.
 	right, last := map[string]bool{}, map[string]time.Time{}
-	var order []string
-	for _, a := range st.similar[similarPlace(lessonID, itemID)] {
-		for _, id := range a.ItemIds {
-			if a.items[id].Result == marker.Right {
-				right[id] = true
+	var wrong []string
+	var open *SimilarOpenError
+	for _, place := range sortedKeys(st.similar) {
+		for _, a := range st.similar[place] {
+			for _, id := range a.ItemIds {
+				if !fits(id) {
+					continue
+				}
+				if a.items[id].Result == marker.Right {
+					right[id] = true
+				}
+				if !slices.Contains(wrong, id) {
+					wrong = append(wrong, id)
+				}
+				if t := a.StartedAt.Time; t.After(last[id]) {
+					last[id] = t
+				}
 			}
-			if _, ok := last[id]; !ok {
-				order = append(order, id)
-			}
-			last[id] = a.StartedAt.Time
 		}
 	}
-	order = slices.DeleteFunc(order, func(id string) bool { return right[id] || busy[id] })
-	slices.SortStableFunc(order, func(a, b string) int { return last[a].Compare(last[b]) })
-	if len(order) > 0 {
-		return order[0], nil
+	wrong = slices.DeleteFunc(wrong, func(id string) bool {
+		if !right[id] && busy[id] != nil {
+			open = busy[id]
+		}
+		return right[id] || busy[id] != nil
+	})
+	slices.SortStableFunc(wrong, func(a, b string) int { return last[a].Compare(last[b]) })
+	switch {
+	case len(wrong) > 0:
+		return wrong[0], nil
+	case open != nil:
+		return "", open
 	}
 	return "", nil
 }
@@ -685,9 +785,16 @@ type StudentHomework struct {
 	Homework      HomeworkProgress `json:"homework"`
 }
 
+// CheckStudent is a student of a check and the day they joined the group
+// (nil: not known, taken as always).
+type CheckStudent struct {
+	ID     int32
+	Joined *time.Time
+}
+
 // CheckHomework is the app homework a group's check covers: the lessons the
 // group's flow started (or set) since the group's previous check, and each
-// student's homework of them.
+// student's homework of those started since they joined.
 type CheckHomework struct {
 	Course   string                      `json:"course"`
 	Lessons  []CheckLesson               `json:"lessons"`
@@ -695,10 +802,13 @@ type CheckHomework struct {
 }
 
 // GroupHomework reads the app homework a group's check covers: the lessons
-// its flow started or set from after (the previous check's start; nil: only
-// the last lesson started before) until before, for the students given. Nil
-// for a group of no live course.
-func (s *Service) GroupHomework(ctx context.Context, groupID int32, after *time.Time, before time.Time, students []int32) (*CheckHomework, error) {
+// its flow started or set from the day from (the previous check's; nil: only
+// the last lesson started before) until the day before day (the check's),
+// for the students given, each from the day they joined. Days are the
+// school's (as midnight UTC): a lesson started on a lesson day is that day's
+// lesson, whether the teacher pressed Start before, during or after it, and
+// its homework is checked at the next one.
+func (s *Service) GroupHomework(ctx context.Context, groupID int32, from *time.Time, day time.Time, students []CheckStudent) (*CheckHomework, error) {
 	q := foundationdb.New(s.pool)
 	g, err := q.GroupInfo(ctx, groupID)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -723,19 +833,29 @@ func (s *Service) GroupHomework(ctx context.Context, groupID int32, after *time.
 		return nil, err
 	}
 	var lessons []string
+	latest := ""
+	started := map[string]time.Time{} // the last day it was started or set
 	for _, a := range f.actions {
-		if (a.Action != "start" && a.Action != "set") || !a.CreatedAt.Time.Before(before) || (after != nil && a.CreatedAt.Time.Before(*after)) {
+		if a.Action != ActionStart && a.Action != ActionSet {
+			continue
+		}
+		on := s.dayOf(a.CreatedAt.Time)
+		if !on.Before(day) || (from != nil && on.Before(*from)) {
 			continue
 		}
 		if _, undone := f.undone[a.ID]; undone {
 			continue
 		}
-		if _, _, ok := lc.lesson(a.Place); ok && !slices.Contains(lessons, a.Place) {
+		if _, _, ok := lc.lesson(a.Place); !ok {
+			continue
+		}
+		if !slices.Contains(lessons, a.Place) {
 			lessons = append(lessons, a.Place)
 		}
+		latest, started[a.Place] = a.Place, on
 	}
-	if after == nil && len(lessons) > 1 {
-		lessons = lessons[len(lessons)-1:]
+	if from == nil && len(lessons) > 1 {
+		lessons = []string{latest}
 	}
 	out := &CheckHomework{Course: lc.id, Lessons: []CheckLesson{}, Students: map[int32][]StudentHomework{}}
 	for _, id := range lessons {
@@ -747,14 +867,15 @@ func (s *Service) GroupHomework(ctx context.Context, groupID int32, after *time.
 	}
 	gt := gateOf([]*flow{f})
 	roster := make([]foundationdb.RosterRow, len(students))
-	for i, id := range students {
-		roster[i] = foundationdb.RosterRow{ClientID: id}
+	ids := make([]int32, len(students))
+	for i, st := range students {
+		roster[i], ids[i] = foundationdb.RosterRow{ClientID: st.ID}, st.ID
 	}
 	attempts, err := rosterAttempts(ctx, q, lc.id, roster)
 	if err != nil {
 		return nil, err
 	}
-	revs, err := q.StudentsRevisions(ctx, foundationdb.StudentsRevisionsParams{Ids: students, Course: lc.id})
+	revs, err := q.StudentsRevisions(ctx, foundationdb.StudentsRevisionsParams{Ids: ids, Course: lc.id})
 	if err != nil {
 		return nil, err
 	}
@@ -763,10 +884,14 @@ func (s *Service) GroupHomework(ctx context.Context, groupID int32, after *time.
 		byStudent[r.StudentClientID] = append(byStudent[r.StudentClientID], r)
 	}
 	mako := s.makoOn()
-	for _, id := range students {
+	for _, student := range students {
+		id := student.ID
 		st := computeStanding(lc, attempts[id], gt, false, nil, nil)
 		st.setRevisions(byStudent[id], mako)
 		for _, l := range lessons {
+			if student.Joined != nil && started[l].Before(*student.Joined) {
+				continue // given before they came
+			}
 			out.Students[id] = append(out.Students[id], StudentHomework{Lesson: l, TaughtOutside: st.taughtOutside(l), Homework: st.lessons[l].Homework})
 		}
 	}
