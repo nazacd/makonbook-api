@@ -679,8 +679,14 @@ func TestProblems(t *testing.T) {
 	if len(told(t, pool, "student", 12)) != before {
 		t.Fatal("the student was told of what isn't settled")
 	}
-	// Moved in one step, to the support teacher he has now.
+	// Moved in one step, to the support teacher he has now, if he gives the
+	// subject.
 	at := dec(11, 10, 30)
+	exec(t, pool, `UPDATE support_teachers SET subjects = '{english}' WHERE teacher_id = 9`)
+	if _, err := svc.ChangeBooking(ctx, 3, b.ID, ChangeInput{StartsAt: &at}); !isInput(err) {
+		t.Fatalf("a subject he doesn't give: %v", err)
+	}
+	exec(t, pool, `UPDATE support_teachers SET subjects = '{}' WHERE teacher_id = 9`)
 	moved, err := svc.ChangeBooking(ctx, 3, b.ID, ChangeInput{StartsAt: &at})
 	if err != nil || moved.SupportTeacher.ID != 9 || moved.Problem != nil {
 		t.Fatalf("moved: %+v %v", moved, err)

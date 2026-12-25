@@ -761,6 +761,9 @@ func (s *Service) change(ctx context.Context, q *supportdb.Queries, h heldBookin
 			topic, minutes = to, time.Duration(to.Minutes)*time.Minute
 		}
 	}
+	if with != was.TeacherID && in.SessionID == "" && !teaches(t.Subjects, topic.Subject) {
+		return &InputError{name(t.FirstName, t.LastName) + " doesn't give lessons in this subject: choose another topic"}
+	}
 	start := was.StartsAt.Time
 	if in.StartsAt != nil {
 		start = in.StartsAt.Truncate(time.Minute)
