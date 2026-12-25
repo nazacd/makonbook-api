@@ -76,28 +76,38 @@ export function SwitchPanel({ data }: { data: SupportTeacherDetail }) {
   const [asking, setAsking] = useState(false);
   const [reason, setReason] = useState('');
 
-  if (data.off_at) {
+  if (data.off_at || data.can_switch_on) {
     return (
-      <Notice tone="warning" title={here ? t('The account is switched off') : t('No longer a support teacher')}>
+      <Notice tone="warning" title={!data.off_at ? t('Can’t sign in now') : here ? t('The account is switched off') : t('No longer a support teacher')}>
         <p style={{ margin: '0 0 10px' }}>
-          {t('Switched off by {who} on {when}.', { who: data.off_by ?? '', when: dateTime(data.off_at) })}{' '}
+          {data.off_at && data.off_by && <>{t('Switched off by {who} on {when}.', { who: data.off_by, when: dateTime(data.off_at) })} </>}
           {here
             ? t('They can’t sign in and students don’t find them. The history stays.')
-            : t('They are a teacher as before, only without support lessons and homework checks. The history stays.')}
+            : !data.off_at
+              ? t('HolliHop has no lessons for them, and they were let go. Switch them on, and they stay a support teacher.')
+              : data.employed
+                ? t('They are a teacher as before, only without support lessons and homework checks. The history stays.')
+                : data.can_switch_on
+                  ? t('HolliHop has no lessons for them, so they can’t sign in either. The history stays.')
+                  : t('HolliHop has no lessons for them now, or says they left, so they can’t be switched on. The history stays.')}
         </p>
         {sw.isError && <PhoneNotice error={sw.error} title={t('Not switched on')} />}
-        <button
-          className="btn small"
-          disabled={sw.isPending}
-          onClick={() =>
-            window.confirm(
-              here
-                ? t('Switch {name} on again? They sign in with the last 4 digits of the phone, and their teachers are attached again by hand.', { name: p.name })
-                : t('Switch {name} on again? Their teachers are attached again by hand.', { name: p.name }),
-            ) && sw.mutate({ on: true }, { onSuccess: sw.refresh })
-          }>
-          {sw.isPending ? t('Saving…') : t('Switch on')}
-        </button>
+        {data.can_switch_on && (
+          <button
+            className="btn small"
+            disabled={sw.isPending}
+            onClick={() =>
+              window.confirm(
+                !data.off_at
+                  ? t('Switch {name} on again? They sign in with the last 4 digits of the phone.', { name: p.name })
+                  : here || !data.employed
+                  ? t('Switch {name} on again? They sign in with the last 4 digits of the phone, and their teachers are attached again by hand.', { name: p.name })
+                  : t('Switch {name} on again? Their teachers are attached again by hand.', { name: p.name }),
+              ) && sw.mutate({ on: true }, { onSuccess: sw.refresh })
+            }>
+            {sw.isPending ? t('Saving…') : t('Switch on')}
+          </button>
+        )}
       </Notice>
     );
   }
@@ -209,7 +219,11 @@ function words({ action, detail: d }: Entry): [string, string[]] {
     case 'joined':
       return [
         t('Joined to the HolliHop teacher with the same phone'),
-        d.dropped?.length ? [t('Both had these, and one of each was kept: {what}', { what: d.dropped.map((x) => t(DROPPED[x] ?? x)).join(', ') })] : [],
+        [
+          ...(d.dropped?.length ? [t('Both had these, and one of each was kept: {what}', { what: d.dropped.map((x) => t(DROPPED[x] ?? x)).join(', ') })] : []),
+          ...(d.served_each_other ? [t('One was the other’s support teacher: detached')] : []),
+          ...(d.overlaps ?? []).map((o) => t('Lessons at one hour, both kept: {when}, {topics}', { when: dateTime(o.starts_at), topics: o.topics.join(', ') })),
+        ],
       ];
     case 'left_apart':
       return [t('Said to be someone else than the HolliHop person with the same phone'), []];

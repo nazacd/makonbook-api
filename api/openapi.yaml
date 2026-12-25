@@ -8273,7 +8273,7 @@ paths:
       description: |
         Spec 36.6. For one of the admin's branches. They sign in with the phone as teachers do: the first time with
         its last 4 digits, then a password of their own. Their id is below zero until HolliHop has a card with the
-        same phone and name: the sync then joins the two, and the id is the card's. A number that is someone's
+        same phone, first name and surname: the sync then joins the two, and the id is the card's. A number that is someone's
         already is refused (409): `phone_hollihop_teacher` (a working HolliHop teacher: choose them in
         `POST /v1/admin/support/teachers`), `phone_support_teacher`, `phone_switched_off` (an account made here that
         is switched off: switch it on), `phone_taken` (a student's or a web account's). `error.teacher` is who, when
@@ -8357,7 +8357,8 @@ paths:
       description: |
         Spec 36.6. What was cancelled stays cancelled, and their teachers are attached again by hand. An account made
         here starts like a new one: the last 4 digits of the phone, once (409 as when making one, if the number is
-        someone's by now). 409 `support_on` when they are on, `support_off` when HolliHop says they left.
+        someone's by now), and so does a teacher joined from one whose card has no lessons any more. 409 `support_on`
+        when they are on, `support_off` when they are fired in HolliHop, or were chosen from it and have no lessons there.
       operationId: adminSwitchSupportOn
       tags: [admin]
       security: [{ adminCookie: [] }]
@@ -8377,7 +8378,8 @@ paths:
       summary: Accounts made here whose number a HolliHop person has too
       description: |
         Spec 36.6. Those of the admin's branches the sync didn't join by itself, the ones to decide first. Until it is
-        settled the account keeps the number and the HolliHop person can't sign in.
+        settled the account keeps the number and the HolliHop person can't sign in. An admin without the support right
+        for the HolliHop person too (`can_decide` false) isn't told who it is: a manager decides.
       operationId: adminSupportSamePhone
       tags: [admin]
       security: [{ adminCookie: [] }]
@@ -8392,8 +8394,10 @@ paths:
       summary: They are one person; join them
       description: |
         Spec 36.6. Everything of the account (password, sessions, linked accounts, attached teachers, checks, support
-        lessons, ratings) becomes the HolliHop teacher's, and the account goes. It can't be undone. 409
-        `support_not_joinable`: a student's number, several HolliHop people have it, or the teacher no longer works.
+        lessons, ratings) becomes the HolliHop teacher's, and the account goes. It can't be undone. It needs the
+        support right for both people: the teacher one the admin may choose from HolliHop, and of their branches if a
+        support teacher already (403 `support_ask_manager`). 409 `support_not_joinable`: a student's number, several
+        HolliHop people have it, or the teacher no longer works.
       operationId: adminJoinSupportAccount
       tags: [admin]
       security: [{ adminCookie: [] }]
@@ -8417,7 +8421,7 @@ paths:
   /v1/admin/support/same-phone/{id}/leave:
     post:
       summary: They are two people; leave them
-      description: Spec 36.6. The sync never joins them. The number must still be corrected, in HolliHop or on the account.
+      description: Spec 36.6. The sync never joins them. The number must still be corrected, in HolliHop or on the account. The support right for both people, as for joining (403 `support_ask_manager`).
       operationId: adminLeaveSupportAccount
       tags: [admin]
       security: [{ adminCookie: [] }]
@@ -13041,7 +13045,7 @@ components:
 
     AdminSupportTeacherDetail:
       type: object
-      required: [profile, employed, added_by, added_at, hours, sessions, history, waiting, reviews, average, removable, offices, account, off_at, off_by, log]
+      required: [profile, employed, added_by, added_at, hours, sessions, history, waiting, reviews, average, removable, offices, account, off_at, off_by, can_switch_on, overlaps, log]
       properties:
         profile: { $ref: "#/components/schemas/SupportProfile" }
         employed: { type: boolean }
@@ -13078,6 +13082,17 @@ components:
             - $ref: "#/components/schemas/SupportAccount"
         off_at: { type: [string, "null"], format: date-time, description: "Switched off then; null: on" }
         off_by: { type: [string, "null"] }
+        can_switch_on: { type: boolean, description: "POST …/on works: they are off (and not gone from HolliHop), or a joined support teacher let go while their card had no lessons" }
+        overlaps:
+          type: array
+          description: Planned sessions at one hour, both kept when two accounts of theirs were joined
+          items:
+            type: object
+            required: [starts_at, sessions, topics]
+            properties:
+              starts_at: { type: string, format: date-time }
+              sessions: { type: array, items: { type: string } }
+              topics: { type: array, items: { type: string } }
         log:
           type: array
           description: What the office and the sync did, the latest first
@@ -13114,7 +13129,7 @@ components:
         action: { type: string, enum: [added, changed, hours, "off", "on", removed, attached, detached, joined, left_apart] }
         detail:
           type: object
-          description: "What changed: `fields` with `name_from`, `name_to`, `phone_from`, `phone_to` (last two digits only), `office_from`, `office_to`, `active`; `made_here`; `sessions`, `waiting`, `teachers`, `reason` of switching off; `teacher` attached or detached; `dropped`: what both had when joined and only one can"
+          description: "What changed: `fields` with `name_from`, `name_to`, `phone_from`, `phone_to` (last two digits only), `office_from`, `office_to`, `active`; `made_here`; `sessions`, `waiting`, `teachers`, `reason` of switching off; `teacher` attached or detached; `dropped`: what both had when joined and only one can; `overlaps`: planned lessons at one hour then; `served_each_other`: one was the other's support teacher"
           properties:
             made_here: { type: boolean }
             fields: { type: array, items: { type: string } }
@@ -13131,6 +13146,15 @@ components:
             reason: { type: string }
             teacher: { type: string }
             dropped: { type: array, items: { type: string, enum: [password, username, email, telegram, photo, support_profile] } }
+            overlaps:
+              type: array
+              items:
+                type: object
+                required: [starts_at, topics]
+                properties:
+                  starts_at: { type: string, format: date-time }
+                  topics: { type: array, items: { type: string } }
+            served_each_other: { type: boolean }
 
     SupportSamePhones:
       type: object
@@ -13140,17 +13164,18 @@ components:
 
     SupportSamePhone:
       type: object
-      required: [id, account, office, phone, switched_off, kind, person_id, name, reason, can_join, found_at, left_by, left_at]
+      required: [id, account, office, phone, switched_off, kind, person_id, name, reason, can_decide, can_join, found_at, left_by, left_at]
       properties:
         id: { type: integer, format: int64 }
         account: { $ref: "#/components/schemas/SupportPerson" }
         office: { $ref: "#/components/schemas/SupportOffice" }
-        phone: { type: string, description: E.164 }
+        phone: { type: [string, "null"], description: "E.164; null without `can_decide`" }
         switched_off: { type: boolean, description: "The account is off, so the number is the HolliHop person's" }
         kind: { type: string, enum: [teacher, student], description: The HolliHop person }
-        person_id: { type: integer }
-        name: { type: [string, "null"], description: "Theirs in HolliHop; null: a student of another branch" }
-        reason: { type: string, enum: [name, student, shared, failed], description: "name: another name; student: a student's number; shared: several HolliHop people have it; failed: the sync tried to join them and couldn't" }
+        person_id: { type: [integer, "null"], description: "Null without `can_decide`" }
+        name: { type: [string, "null"], description: "Theirs in HolliHop; null without `can_decide`" }
+        can_decide: { type: boolean, description: "The admin has the support right for both people; otherwise a manager decides" }
+        reason: { type: string, enum: [name, student, shared, failed], description: "name: not exactly the same first name and surname; student: a student's number; shared: several HolliHop people have it; failed: the sync tried to join them and couldn't" }
         can_join: { type: boolean }
         found_at: { type: string, format: date-time }
         left_by: { type: [string, "null"], description: Who said they are two people }
@@ -17151,6 +17176,7 @@ components:
                 - support_off
                 - support_on
                 - support_not_joinable
+                - support_ask_manager
                 - lesson_clash
                 - check_not_open
                 - check_closed

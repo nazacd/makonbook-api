@@ -20,7 +20,9 @@ SELECT st.teacher_id, coalesce(t.first_name_custom, t.first_name)::text AS first
        st.meeting_link, st.notice_hours, st.active, st.added_by, st.created_at,
        (t.deactivated_at IS NULL AND NOT t.fired)::bool AS employed,
        (t.source = 'office')::bool AS made_here, t.first_name AS account_first, t.last_name AS account_last, t.phone_raw,
-       (st.ended_at IS NOT NULL AND NOT st.active)::bool AS ended, st.ended_at, coalesce(st.ended_by, '')::text AS ended_by
+       ((st.ended_at IS NOT NULL AND NOT st.active) OR (t.source = 'office' AND t.deactivated_at IS NOT NULL))::bool AS ended,
+       coalesce(st.ended_at, t.deactivated_at)::timestamptz AS ended_at, coalesce(st.ended_by, '')::text AS ended_by, t.fired,
+       EXISTS (SELECT 1 FROM support_log l WHERE l.teacher_id = st.teacher_id AND l.action = 'joined')::bool AS joined
 FROM support_teachers st
 JOIN teachers t ON t.id = st.teacher_id
 JOIN offices o ON o.id = st.office_id
@@ -276,7 +278,8 @@ SELECT st.teacher_id, coalesce(t.first_name_custom, t.first_name)::text AS first
        coalesce(t.last_name_custom, t.last_name)::text AS last_name, c.photo_id,
        st.office_id, o.name AS office_name, st.subjects, st.headline, st.active,
        (t.deactivated_at IS NULL AND NOT t.fired)::bool AS employed,
-       (t.source = 'office')::bool AS made_here, (st.ended_at IS NOT NULL AND NOT st.active)::bool AS ended,
+       (t.source = 'office')::bool AS made_here,
+       ((st.ended_at IS NOT NULL AND NOT st.active) OR (t.source = 'office' AND t.deactivated_at IS NOT NULL))::bool AS ended,
        (SELECT count(*) FROM support_requests r WHERE r.teacher_id = st.teacher_id AND r.status = 'waiting')::int AS waiting,
        (SELECT count(*) FROM support_sessions s WHERE s.teacher_id = st.teacher_id AND s.status = 'scheduled')::int AS planned,
        (SELECT count(*) FROM support_sessions s WHERE s.teacher_id = st.teacher_id AND s.status = 'done')::int AS done,

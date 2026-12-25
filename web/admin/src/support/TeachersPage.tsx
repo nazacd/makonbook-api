@@ -206,7 +206,7 @@ function NewAccount() {
 }
 
 const WHY: Record<SupportSamePhone['reason'], string> = {
-  name: msg('Another name in HolliHop. If they are one person, join them; otherwise correct the phone in HolliHop or on the account.'),
+  name: msg('The name isn’t exactly the same in HolliHop. If they are one person, join them; otherwise correct the phone in HolliHop or on the account.'),
   student: msg('A student’s phone in HolliHop. Correct it in HolliHop or on the account.'),
   shared: msg('Several people in HolliHop have this phone. Correct it there first.'),
   failed: msg('The same name, but joining them by itself went wrong. Try to join them here; if it fails again, tell the developer.'),
@@ -220,7 +220,7 @@ function SamePhone() {
   const pairs = q.data?.pairs ?? [];
   if (q.isError) return <ErrorNotice error={q.error} />;
   if (pairs.length === 0) return null;
-  const person = (p: SupportSamePhone) => p.name ?? t('A student of another branch');
+  const person = (p: SupportSamePhone) => p.name ?? t('Someone of another branch');
   return (
     <div className="panel">
       <h2>
@@ -250,11 +250,15 @@ function SamePhone() {
                 </td>
                 <td>
                   {person(p)}
-                  <div className="small faint">{p.kind === 'teacher' ? t('Teacher, HolliHop id {id}', { id: p.person_id }) : t('Student, HolliHop id {id}', { id: p.person_id })}</div>
+                  {p.person_id !== null && (
+                    <div className="small faint">{p.kind === 'teacher' ? t('Teacher, HolliHop id {id}', { id: p.person_id }) : t('Student, HolliHop id {id}', { id: p.person_id })}</div>
+                  )}
                 </td>
                 <td className="small nowrap tabular">{p.phone}</td>
                 <td className="small muted">
-                  {p.left_by
+                  {!p.can_decide
+                    ? t('They aren’t in your branches, so a manager decides whether they are one person: ask a manager.')
+                    : p.left_by
                     ? t('{who} said they are two people: correct the phone in HolliHop or on the account.', { who: p.left_by })
                     : p.switched_off
                       ? t('The account is switched off, so the person in HolliHop signs in as usual. If they are one person, join them to keep the history.')
@@ -277,7 +281,7 @@ function SamePhone() {
                         {t('One person: join')}
                       </button>
                     )}
-                    {!p.left_by && (
+                    {p.can_decide && !p.left_by && (
                       <button className="btn secondary small" disabled={settle.isPending} onClick={() => settle.mutate({ id: p.id, join: false })}>
                         {t('Two people')}
                       </button>

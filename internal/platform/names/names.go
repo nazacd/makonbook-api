@@ -1,75 +1,41 @@
-// Package names compares people's names however they are written. HolliHop
-// has the name the office typed, often in capitals, sometimes surname first,
-// sometimes in Cyrillic, and Uzbek has several ways of writing the same sound
-// in Latin letters (x, kh, h; q, k; o', u; -yev, -ev). So names are compared
-// as sets of words, each word folded to one spelling first. Initials and
-// patronymics are left out.
+// Package names says whether two names are surely one person's.
 package names
 
 import (
-	"slices"
 	"strings"
 	"unicode"
 
 	"golang.org/x/text/unicode/norm"
 )
 
-// cyrillic is Uzbek and Russian Cyrillic in Uzbek Latin letters.
+// cyrillic is Uzbek (and Russian) Cyrillic as Uzbek Latin writes it; е is
+// handled in plain, since it is ye after a vowel and at a word's start.
 var cyrillic = map[rune]string{
-	'а': "a", 'б': "b", 'в': "v", 'г': "g", 'д': "d", 'е': "e", 'ё': "yo", 'ж': "j", 'з': "z", 'и': "i",
+	'а': "a", 'б': "b", 'в': "v", 'г': "g", 'д': "d", 'ё': "yo", 'ж': "j", 'з': "z", 'и': "i",
 	'й': "y", 'к': "k", 'л': "l", 'м': "m", 'н': "n", 'о': "o", 'п': "p", 'р': "r", 'с': "s", 'т': "t",
-	'у': "u", 'ф': "f", 'х': "x", 'ц': "s", 'ч': "ch", 'ш': "sh", 'щ': "sh", 'ъ': "", 'ы': "i", 'ь': "",
+	'у': "u", 'ф': "f", 'х': "x", 'ц': "ts", 'ч': "ch", 'ш': "sh", 'ъ': "", 'ы': "i", 'ь': "",
 	'э': "e", 'ю': "yu", 'я': "ya", 'ў': "o", 'қ': "q", 'ғ': "g", 'ҳ': "h",
 }
 
-// Fold lowercases, writes Cyrillic in Latin, drops apostrophes (o', g') and
-// accents, and turns everything that isn't a letter into a space.
-func Fold(s string) string {
-	// Cyrillic first: decomposing would turn й into и and a breve.
-	var latin strings.Builder
-	for _, r := range strings.ToLower(s) {
-		if l, ok := cyrillic[r]; ok {
-			latin.WriteString(l)
-		} else {
-			latin.WriteRune(r)
-		}
-	}
+const cyrillicVowels = "аеёиоуўыэюяъь"
+
+// plain writes a name one way: small letters, single spaces, no apostrophes,
+// Cyrillic in Latin letter by letter. Everything else stays as it is, so it
+// tells names apart.
+func plain(s string) string {
 	var b strings.Builder
-	for _, r := range norm.NFKD.String(latin.String()) {
-		switch {
-		case unicode.Is(unicode.Mn, r):
-		case r == '\'' || r == '`' || r == '´' || r == 'ʻ' || r == 'ʼ' || r == '’' || r == '‘':
-		case r >= 'a' && r <= 'z':
-			b.WriteRune(r)
+	last := ' '
+	for _, r := range strings.ToLower(norm.NFC.String(strings.Join(strings.Fields(s), " "))) {
+		switch latin, ok := cyrillic[r]; {
+		case strings.ContainsRune("'`´ʻʼ’‘", r):
+			continue
+		case ok:
+			b.WriteString(latin)
+		case r == 'е' && (last == ' ' || strings.ContainsRune(cyrillicVowels, last)):
+			b.WriteString("ye")
+		case r == 'е':
+			b.WriteByte('e')
 		default:
-			b.WriteByte(' ')
-		}
-	}
-	return b.String()
-}
-
-// spelling writes one word the same way however it was transliterated.
-var spelling = strings.NewReplacer(
-	"kh", "x", "gh", "g", "zh", "j", "dj", "j", "ts", "s", "ck", "k",
-	"sh", "S", "ch", "C", // kept apart from the h that follows
-)
-
-var vowels = strings.NewReplacer(
-	"iy", "i", "yi", "i", "ye", "e", "ie", "e", "yo", "o", "io", "o",
-	"ya", "a", "ia", "a", "yu", "u", "iu", "u", "oo", "u", "ou", "u",
-)
-
-// Key is a folded word however it was transliterated.
-func Key(word string) string {
-	w := spelling.Replace(word)
-	w = strings.NewReplacer("h", "x", "q", "k", "w", "S").Replace(w)
-	w = vowels.Replace(w)
-	w = strings.ReplaceAll(w, "y", "i")
-	// Double letters count once (Muhammad, Muhamad).
-	var b strings.Builder
-	var last rune
-	for _, r := range w {
-		if r != last {
 			b.WriteRune(r)
 		}
 		last = r
@@ -77,52 +43,19 @@ func Key(word string) string {
 	return b.String()
 }
 
-// patronymic: Alisherovich, Karimovna, Ulug'bekovich, Serikuly.
-func patronymic(w string) bool {
-	for _, end := range []string{"ovich", "evich", "ovna", "evna", "ogli", "ugli", "qizi", "kizi", "uly", "kyzy"} {
-		if strings.HasSuffix(w, end) {
-			return true
-		}
-	}
-	return false
+// Name is a person's first name and surname (with a patronymic, where the
+// office typed it).
+type Name struct{ First, Last string }
+
+// Same reports whether two names are surely one person's: the same first
+// name and the same surname, each in its place, whatever the case, the
+// spaces, the apostrophes and whether it is written in Latin or Cyrillic
+// letters. Anything else is for a person to decide: another spelling of the
+// same sound, the two swapped, a patronymic only one has or another one.
+func Same(a, b Name) bool {
+	first, last := plain(a.First), plain(a.Last)
+	return HasLetter(first) && HasLetter(last) && first == plain(b.First) && last == plain(b.Last)
 }
 
-// Words is a name as folded words: no initials, no patronymics ("Bahodir
-// qizi" goes with the father's name).
-func Words(name string) []string {
-	var out []string
-	for _, w := range strings.Fields(Fold(name)) {
-		switch {
-		case w == "ogli" || w == "ugli" || w == "qizi" || w == "kizi":
-			if len(out) > 1 {
-				out = out[:len(out)-1]
-			}
-			continue
-		case len(w) < 2 || patronymic(w):
-			continue
-		}
-		out = append(out, Key(w))
-	}
-	if len(out) > 5 {
-		out = out[:5]
-	}
-	return out
-}
-
-// Same reports whether two names are surely one person's: at least two words
-// each (a first name and a surname), the same words in any order, whatever
-// the case, the apostrophes and the script. A letter more or less is another
-// name (Karimov, Karimova; Hasan, Husan), and so is one with a number in it:
-// who isn't sure asks a person.
-func Same(a, b string) bool {
-	if strings.ContainsFunc(a+b, unicode.IsDigit) {
-		return false
-	}
-	x, y := Words(a), Words(b)
-	if len(x) < 2 {
-		return false
-	}
-	slices.Sort(x)
-	slices.Sort(y)
-	return slices.Equal(x, y)
-}
+// HasLetter reports whether there is a letter in s: a name needs one.
+func HasLetter(s string) bool { return strings.ContainsFunc(s, unicode.IsLetter) }

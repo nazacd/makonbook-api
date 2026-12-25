@@ -63,6 +63,10 @@ CREATE TRIGGER keep_office_login_phone BEFORE UPDATE OF login_phone ON teachers
 ALTER TABLE support_teachers
     ADD COLUMN ended_at timestamptz,
     ADD COLUMN ended_by text;
+-- Accounts an earlier Down left switched off: off still, so they can be
+-- switched on.
+UPDATE support_teachers st SET active = false, ended_at = t.deactivated_at, ended_by = ''
+FROM teachers t WHERE t.id = st.teacher_id AND t.source = 'office' AND t.deactivated_at IS NOT NULL;
 
 -- What the office did with each support teacher: who and when.
 CREATE TABLE support_log (

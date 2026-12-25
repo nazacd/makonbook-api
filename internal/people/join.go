@@ -39,6 +39,9 @@ type Join struct {
 	// Dropped names what both had and only one can: "password", "username",
 	// "email", "telegram", "photo", "support_profile".
 	Dropped []string `json:"dropped,omitempty"`
+	// Overlaps counts the pairs of planned support lessons at one hour, one
+	// of each: both are kept, and the teacher is told.
+	Overlaps int `json:"overlaps,omitempty"`
 }
 
 // teacherRef is a column that holds a teacher's id.
@@ -137,6 +140,13 @@ type joinSide struct {
 	activated time.Time
 }
 
+// overlap is a support lesson of the account's and one of the card's, both
+// planned, at one hour.
+type overlap struct {
+	StartsAt time.Time `json:"starts_at"` // the later start
+	Topics   []string  `json:"topics"`
+}
+
 // joiner runs one join's statements, remembering the first error.
 type joiner struct {
 	ctx     context.Context
@@ -145,6 +155,8 @@ type joiner struct {
 	to      joinSide // HolliHop's card
 	dropped []string
 	lost    map[string]any // what the dropped support profile said
+	overlap []overlap      // planned lessons at one hour
+	served  bool           // one was the other's support teacher
 	err     error
 }
 
@@ -184,8 +196,10 @@ func (j *joiner) scan(what, sql string, dest ...any) {
 // account loses, and its old password never works again. The other's
 // sessions, Google and Apple accounts and everything done with either stay.
 //
-// Everything is locked first, so what someone does at the same moment is
-// either moved or refused, never lost.
+// The account's row is locked first. What is written for a teacher holds that
+// row (HoldTeacher; signing in: the triggers of 00095; the rest: its foreign
+// key), so it is written before and moved here, or it waits and is written for
+// the card, or it is refused; it isn't answered as saved and then lost.
 func JoinTeacher(ctx context.Context, tx pgx.Tx, from, to int32, by string) (Join, error) {
 	j := &joiner{ctx: ctx, tx: tx}
 	rows, err := tx.Query(ctx, `SELECT id, source, deactivated_at IS NULL AND NOT fired, activated_at FROM teachers
@@ -223,7 +237,7 @@ func JoinTeacher(ctx context.Context, tx pgx.Tx, from, to int32, by string) (Joi
 	if j.err != nil {
 		return Join{}, fmt.Errorf("join %d to %d: %w", from, to, j.err)
 	}
-	return Join{AccountID: from, TeacherID: to, Dropped: j.dropped}, nil
+	return Join{AccountID: from, TeacherID: to, Dropped: j.dropped, Overlaps: len(j.overlap)}, nil
 }
 
 // move moves one column of teacherRefs.
@@ -400,6 +414,7 @@ func (j *joiner) joinSupport() {
 					added_by = a.added_by, created_at = least(t.created_at, a.created_at), updated_at = now(), ended_at = a.ended_at, ended_by = a.ended_by
 				FROM support_teachers a WHERE t.teacher_id = @card::int AND a.teacher_id = @account::int`)
 		}
+		j.findOverlaps()
 		// One waiting request for a topic: the account's later one gives way
 		// to the one with the card.
 		j.exec("support requests", `UPDATE support_requests r SET status = 'cancelled', cancelled_by = 'admin',
@@ -411,6 +426,8 @@ func (j *joiner) joinSupport() {
 	j.exec("support requests", `UPDATE support_requests SET teacher_id = @card::int WHERE teacher_id = @account::int`)
 
 	// Nobody is their own support teacher, and a teacher has one.
+	j.scan("attachments", `SELECT EXISTS (SELECT 1 FROM support_attachments
+		WHERE teacher_id IN (@card, @account) AND support_teacher_id IN (@card, @account))`, &j.served)
 	j.exec("attachments", `DELETE FROM support_attachments WHERE (teacher_id = @card::int AND support_teacher_id = @account::int)
 		OR (teacher_id = @account::int AND support_teacher_id = @card::int)`)
 	j.exec("attachments", `DELETE FROM support_attachments a WHERE a.teacher_id = @account::int
@@ -432,6 +449,38 @@ func (j *joiner) joinSupport() {
 			teacher_a = least(CASE c.teacher_a WHEN @account::int THEN @card::int ELSE c.teacher_a END, CASE c.teacher_b WHEN @account::int THEN @card::int ELSE c.teacher_b END),
 			teacher_b = greatest(CASE c.teacher_a WHEN @account::int THEN @card::int ELSE c.teacher_a END, CASE c.teacher_b WHEN @account::int THEN @card::int ELSE c.teacher_b END)
 		WHERE @account::int IN (c.support_teacher_id, c.teacher_a, c.teacher_b)`)
+}
+
+// findOverlaps finds the planned lessons of the two that meet. Both stay: the
+// teacher is told, and the panel shows them.
+func (j *joiner) findOverlaps() {
+	if j.err != nil {
+		return
+	}
+	rows, err := j.tx.Query(j.ctx, `SELECT greatest(a.starts_at, c.starts_at), ARRAY[ta.name, tc.name]
+		FROM support_sessions a
+		JOIN support_sessions c ON c.teacher_id = @card AND c.status = 'scheduled' AND c.starts_at < a.ends_at AND a.starts_at < c.ends_at
+		JOIN support_topics ta ON ta.id = a.topic_id
+		JOIN support_topics tc ON tc.id = c.topic_id
+		WHERE a.teacher_id = @account AND a.status = 'scheduled' AND a.ends_at > now() AND c.ends_at > now()
+		ORDER BY 1`, pgx.NamedArgs{"account": j.from.id, "card": j.to.id})
+	if err == nil {
+		j.overlap, err = pgx.CollectRows(rows, func(r pgx.CollectableRow) (o overlap, err error) {
+			err = r.Scan(&o.StartsAt, &o.Topics)
+			return o, err
+		})
+	}
+	if err != nil {
+		j.err = fmt.Errorf("lessons at one hour: %w", err)
+		return
+	}
+	if len(j.overlap) == 0 {
+		return
+	}
+	j.exec("tell of lessons at one hour", `INSERT INTO notifications (person_kind, person_id, kind, title, body, link)
+		VALUES ('teacher', @card, 'support', 'Two support lessons at one hour', @body, '/support')`,
+		pgx.NamedArgs{"body": "Your two accounts are one now, and some planned lessons are at the same hour. " +
+			"Both are kept: open your lessons and cancel one of each two."})
 }
 
 // joinRest joins the panel's access (the card's own role stays), the Arena's
@@ -473,6 +522,12 @@ func (j *joiner) finish(by string) {
 	}
 	if j.lost != nil {
 		detail["other_profile"] = j.lost
+	}
+	if len(j.overlap) > 0 {
+		detail["overlaps"] = j.overlap
+	}
+	if j.served {
+		detail["served_each_other"] = true
 	}
 	raw, err := json.Marshal(detail)
 	if err != nil && j.err == nil {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 
 	"github.com/jackc/pgx/v5"
@@ -25,6 +26,52 @@ const phonesLock int64 = 0x4d616b50686f6e65 // "MakPhone"
 // until it ends. A sync's transaction takes some seconds: wait for it.
 func LockPhones(ctx context.Context, tx pgx.Tx) error {
 	return peopledb.New(tx).LockPhones(ctx, phonesLock)
+}
+
+// lastOfficeID: the office's accounts have this id and those below.
+const lastOfficeID = -1000001
+
+// HoldTeacher keeps a teacher from being joined to another id until the
+// caller's transaction ends, so what it writes for them isn't lost: it is
+// written first, and moved by the join, or it waits for a join in progress
+// and is written for the HolliHop teacher they are now. It answers the id to
+// write to, and comes before any other lock the transaction takes on their
+// rows. Only the office's accounts are ever joined away (spec 36.6).
+func HoldTeacher(ctx context.Context, tx pgx.Tx, id int32) (int32, error) {
+	if id > lastOfficeID {
+		return id, nil
+	}
+	q := peopledb.New(tx)
+	held, err := q.HoldTeacher(ctx, id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		held, err = q.JoinedInto(ctx, strconv.Itoa(int(id)))
+	}
+	if err != nil {
+		return 0, notFound(err)
+	}
+	return held, nil
+}
+
+// CurrentTeacher is the id a teacher has now (see HoldTeacher), without
+// holding them.
+func CurrentTeacher(ctx context.Context, db peopledb.DBTX, id int32) (int32, error) {
+	p, err := NewDirectory(db).Get(ctx, KindTeacher, id)
+	return p.ID, err
+}
+
+// ReactivateTeacher lets a HolliHop teacher who isn't fired sign in again
+// though they have no lessons there: a support teacher who came from an
+// account the office made (the sync keeps them, JoinedSupportTeachers). phone
+// is E.164, "" for none; the caller holds LockPhones.
+func ReactivateTeacher(ctx context.Context, tx pgx.Tx, id int32, phone string) error {
+	return peopledb.New(tx).ReactivateTeacher(ctx, peopledb.ReactivateTeacherParams{ID: id, Phone: text(phoneOrNil(phone))})
+}
+
+func phoneOrNil(phone string) *string {
+	if phone == "" {
+		return nil
+	}
+	return &phone
 }
 
 // Holder is someone who has a number.
@@ -156,8 +203,8 @@ const (
 
 // joinOfficeAccounts handles the office's accounts (spec 36.6) whose number
 // HolliHop has now, on a card new in this run or on one stored before whose
-// number was changed: when it is one working teacher's with surely the same
-// name, the account is joined to the card (JoinTeacher). Otherwise the
+// number was changed: when it is one working teacher's with exactly the same
+// first name and surname (names.Same), the account is joined to the card (JoinTeacher). Otherwise the
 // account keeps the number, the HolliHop person gets none and an issue, and
 // the pair is shown in the panel for someone to decide; a pair someone left
 // apart is never joined here. A switched-off account holds no number: it is
@@ -192,7 +239,6 @@ func joinOfficeAccounts(ctx context.Context, tx pgx.Tx, q *peopledb.Queries, pla
 		if len(holders) == 0 {
 			continue
 		}
-		name := strings.TrimSpace(a.FirstName + " " + a.LastName)
 		reason := JoinOtherName
 		one := holders[0]
 		switch {
@@ -200,7 +246,7 @@ func joinOfficeAccounts(ctx context.Context, tx pgx.Tx, q *peopledb.Queries, pla
 			reason = JoinShared
 		case one.Kind == KindStudent:
 			reason = JoinStudent
-		case names.Same(name, one.Name) && !apart[[2]int32{a.ID, one.ID}]:
+		case names.Same(names.Name{First: a.FirstName, Last: a.LastName}, names.Name{First: one.FirstName, Last: one.LastName}) && !apart[[2]int32{a.ID, one.ID}]:
 			joined, err := tryJoin(ctx, tx, a.ID, one.ID)
 			if ctx.Err() != nil {
 				return ctx.Err()
@@ -228,8 +274,8 @@ func joinOfficeAccounts(ctx context.Context, tx pgx.Tx, q *peopledb.Queries, pla
 			}
 			delete(plan.login, key)
 			plan.issues = append(plan.issues, Issue{Person: key, Kind: IssueSupportAccount, Detail: fmt.Sprintf(
-				"mobile %s is the number of a support teacher's account added in the panel (%s, id %d); if it is the same person, "+
-					"join them in Support, Same phone; otherwise correct the number in HolliHop or on that account", phone, name, a.ID)})
+				"mobile %s is the number of a support teacher's account added in the panel (branch %s); ask a manager, who says in Support, "+
+					"Teachers, Same phone whether they are one person; if they aren't, correct the number in HolliHop", phone, a.Office)})
 		}
 	}
 	if err := q.SettleSupportJoins(ctx, open); err != nil {

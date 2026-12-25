@@ -346,8 +346,8 @@ func TestSamePhoneByHand(t *testing.T) {
 	}
 	_, token := p.signIn("90 111 22 33", "2233")
 	// What a sync with a card of another name leaves (internal/sync tests it).
-	p.exec(`UPDATE teachers SET phone_raw = '901112233', login_phone = NULL WHERE id = 4;
-		INSERT INTO support_joins (id, account_id, person_kind, person_id, reason) VALUES (5, -1000001, 'teacher', 4, 'name'), (6, -1000001, 'student', 13, 'student')`)
+	p.exec(`UPDATE teachers SET phone_raw = '901112233', login_phone = NULL WHERE id = 3;
+		INSERT INTO support_joins (id, account_id, person_kind, person_id, reason) VALUES (5, -1000001, 'teacher', 3, 'name'), (6, -1000001, 'student', 11, 'student')`)
 	const path = "/v1/admin/support/same-phone"
 	if _, b := p.do("GET", path, "buxoro", "", nil); len(b["pairs"].([]any)) != 0 {
 		t.Errorf("another branch sees it: %v", b)
@@ -358,7 +358,7 @@ func TestSamePhoneByHand(t *testing.T) {
 		t.Fatalf("pairs: %v", b)
 	}
 	teacher, student := pairs[0].(map[string]any), pairs[1].(map[string]any)
-	if teacher["name"] != "Dilnoza Aliyeva" || teacher["can_join"] != true || student["name"] != nil || student["can_join"] != false {
+	if teacher["name"] != "Sarvar Karimov" || teacher["can_join"] != true || student["name"] != "Ali Valiyev" || student["can_join"] != false {
 		t.Errorf("pairs: %v", pairs)
 	}
 	if s, _ := p.do("POST", path+"/5/join", "buxoro", "", nil); s != 404 {
@@ -373,16 +373,16 @@ func TestSamePhoneByHand(t *testing.T) {
 	}
 	// They change their mind.
 	s, b = p.do("POST", path+"/5/join", "novza", "", nil)
-	if s != 200 || b["teacher_id"] != 4.0 {
+	if s != 200 || b["teacher_id"] != 3.0 {
 		t.Fatalf("join: %d %v", s, b)
 	}
-	if s, b := p.do("GET", "/v1/me", "", token, nil); s != 200 || b["id"] != 4.0 || b["phone"] != "+998901112233" {
+	if s, b := p.do("GET", "/v1/me", "", token, nil); s != 200 || b["id"] != 3.0 || b["phone"] != "+998901112233" {
 		t.Errorf("the session after joining: %d %v", s, b)
 	}
 	if s, _ := p.signIn("90 111 22 33", "2233"); s != 200 {
 		t.Errorf("signing in right after joining: %d", s)
 	}
-	if s, b := p.do("GET", "/v1/admin/support/teachers/4", "novza", "", nil); s != 200 || b["account"] != nil || len(b["log"].([]any)) != 3 {
+	if s, b := p.do("GET", "/v1/admin/support/teachers/3", "novza", "", nil); s != 200 || b["account"] != nil || len(b["log"].([]any)) != 3 {
 		t.Errorf("the page after joining: %d %v", s, b)
 	}
 	if n := p.value(`SELECT count(*) FROM teachers WHERE id < 0`); n != 0 {

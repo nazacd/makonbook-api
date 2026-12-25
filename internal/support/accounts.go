@@ -12,6 +12,7 @@ import (
 
 	"github.com/nazacd/makonbook-api/internal/auth"
 	"github.com/nazacd/makonbook-api/internal/people"
+	"github.com/nazacd/makonbook-api/internal/platform/names"
 	"github.com/nazacd/makonbook-api/internal/platform/scope"
 	"github.com/nazacd/makonbook-api/internal/support/supportdb"
 )
@@ -37,7 +38,14 @@ const (
 	CodeOff           = "support_off"            // switched off (already, or first switch it on)
 	CodeOn            = "support_on"             // on already
 	CodeNotJoinable   = "support_not_joinable"
+	// CodeAskManager (403): the other of two people with one number isn't
+	// one this admin may decide about.
+	CodeAskManager = "support_ask_manager"
 )
+
+// ErrAskManager: only someone with the support right for both people says
+// whether they are one.
+var ErrAskManager = errors.New("the other person isn't in your branches: ask a manager, who sees both, whether they are one person")
 
 // PhoneError is a number that is someone's already.
 type PhoneError struct {
@@ -63,12 +71,20 @@ type AccountInput struct {
 
 func (in *AccountInput) check() error {
 	for _, v := range []*string{&in.FirstName, &in.LastName} {
-		s, err := trimmed(strings.Join(strings.Fields(*v), " "), accountNameMax, "a name")
+		// Without characters nobody sees (a zero-width space, a mark that
+		// turns the writing around), pasted along.
+		visible := strings.Map(func(r rune) rune {
+			if unicode.In(r, unicode.Cf) || (unicode.IsControl(r) && !unicode.IsSpace(r)) {
+				return -1
+			}
+			return r
+		}, *v)
+		s, err := trimmed(strings.Join(strings.Fields(visible), " "), accountNameMax, "a name")
 		if err != nil {
 			return err
 		}
-		if s == "" || strings.ContainsFunc(s, unicode.IsControl) {
-			return &InputError{"give the first and the last name"}
+		if !names.HasLetter(s) {
+			return &InputError{"give the first and the last name, in letters"}
 		}
 		*v = s
 	}
@@ -346,11 +362,13 @@ func (s *Service) SwitchOff(ctx context.Context, sc scope.Offices, by string, te
 				return err
 			}
 		}
-		lock, err := q.LockSupportTeacher(ctx, teacher)
-		if err != nil {
+		if _, err := q.LockSupportTeacher(ctx, teacher); err != nil {
 			return err
 		}
-		if lock.Ended {
+		if t, err = s.adminTeacher(ctx, q, sc, teacher); err != nil { // as they are under the lock
+			return err
+		}
+		if t.Ended {
 			return &StateError{CodeOff, "They're switched off already."}
 		}
 		now := s.now()
@@ -445,40 +463,57 @@ func (s *Service) SwitchOff(ctx context.Context, sc scope.Offices, by string, te
 	return s.Teacher(ctx, sc, teacher)
 }
 
+// canSwitchOn: they are off and may be switched on, or are a joined support
+// teacher the sync of an earlier image took for gone (a joined one stays
+// while HolliHop doesn't say they are fired: spec 36.6).
+func canSwitchOn(t supportdb.GetSupportTeacherRow) bool {
+	return (t.Ended && (t.MadeHere || t.Employed)) || (t.Joined && !t.Fired && !t.Employed)
+}
+
 // SwitchOn gives the support role back. An account made here signs in again
-// like anyone who returns: with the last 4 digits of the phone, once.
+// like anyone who returns: with the last 4 digits of the phone, once. So does
+// a teacher joined from one whom the sync has let go meanwhile, because their
+// card has no lessons.
 func (s *Service) SwitchOn(ctx context.Context, sc scope.Offices, by string, teacher int32) (AdminTeacherDetail, error) {
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := supportdb.New(tx)
-		t, err := s.adminTeacher(ctx, q, sc, teacher)
+		if _, err := s.adminTeacher(ctx, q, sc, teacher); err != nil {
+			return err
+		}
+		if err := people.LockPhones(ctx, tx); err != nil {
+			return err
+		}
+		if _, err := q.LockSupportTeacher(ctx, teacher); err != nil {
+			return err
+		}
+		t, err := s.adminTeacher(ctx, q, sc, teacher) // as they are under the locks
 		if err != nil {
 			return err
 		}
-		if t.MadeHere {
-			if err := people.LockPhones(ctx, tx); err != nil {
-				return err
+		switch {
+		case canSwitchOn(t):
+		case t.Employed:
+			return &StateError{CodeOn, "They're on already."}
+		case t.Fired:
+			return &StateError{CodeOff, "They're fired in HolliHop. If they are back, correct it there first."}
+		default:
+			return &StateError{CodeOff, "They have no lessons in HolliHop now. When they have, switch them on."}
+		}
+		if !t.Employed {
+			phone, ok := people.NormalizePhone(t.PhoneRaw)
+			if ok {
+				if err := s.phoneFree(ctx, tx, q, sc, phone, teacher); err != nil {
+					return err
+				}
 			}
-			a, err := people.LockOfficeTeacher(ctx, tx, teacher)
+			if t.MadeHere {
+				err = people.SwitchOfficeTeacher(ctx, tx, teacher, true)
+			} else {
+				err = people.ReactivateTeacher(ctx, tx, teacher, phone)
+			}
 			if err != nil {
 				return err
 			}
-			if !a.Active {
-				if err := s.phoneFree(ctx, tx, q, sc, a.Phone, teacher); err != nil {
-					return err
-				}
-				if err := people.SwitchOfficeTeacher(ctx, tx, teacher, true); err != nil {
-					return err
-				}
-			}
-		} else if !t.Employed {
-			return &StateError{CodeOff, "They no longer work here, HolliHop says."}
-		}
-		lock, err := q.LockSupportTeacher(ctx, teacher)
-		if err != nil {
-			return err
-		}
-		if !lock.Ended {
-			return &StateError{CodeOn, "They're on already."}
 		}
 		if err := q.BeginRole(ctx, teacher); err != nil {
 			return err
@@ -488,23 +523,27 @@ func (s *Service) SwitchOn(ctx context.Context, sc scope.Offices, by string, tea
 	if err != nil {
 		return AdminTeacherDetail{}, err
 	}
+	s.replan(ctx) // someone the sync let go may serve teachers still
 	return s.Teacher(ctx, sc, teacher)
 }
 
 // SamePhone is an account made here and a HolliHop person with one number,
 // whom the sync didn't join by itself.
 type SamePhone struct {
-	ID          int64     `json:"id"`
-	Account     Person    `json:"account"`
-	Office      Office    `json:"office"`
-	Phone       string    `json:"phone"`
-	SwitchedOff bool      `json:"switched_off"` // the account is off: the number is HolliHop's person's
-	Kind        string    `json:"kind"`         // the HolliHop person: teacher or student
-	PersonID    int32     `json:"person_id"`
-	Name        *string   `json:"name"` // null: a student of another branch
-	Reason      string    `json:"reason"`
-	CanJoin     bool      `json:"can_join"`
-	FoundAt     time.Time `json:"found_at"`
+	ID          int64  `json:"id"`
+	Account     Person `json:"account"`
+	Office      Office `json:"office"`
+	SwitchedOff bool   `json:"switched_off"` // the account is off: the number is HolliHop's person's
+	Kind        string `json:"kind"`         // the HolliHop person: teacher or student
+	// CanDecide: the admin has the support right for both people. Otherwise a
+	// manager decides, and Phone, PersonID and Name are null.
+	CanDecide bool      `json:"can_decide"`
+	Phone     *string   `json:"phone"`
+	PersonID  *int32    `json:"person_id"`
+	Name      *string   `json:"name"`
+	Reason    string    `json:"reason"`
+	CanJoin   bool      `json:"can_join"`
+	FoundAt   time.Time `json:"found_at"`
 	// LeftBy decided they are two people; the number is still to correct.
 	LeftBy *string    `json:"left_by"`
 	LeftAt *time.Time `json:"left_at"`
@@ -520,31 +559,58 @@ func (s *Service) SamePhones(ctx context.Context, sc scope.Offices) ([]SamePhone
 	out := make([]SamePhone, 0, len(rows))
 	for _, r := range rows {
 		p := SamePhone{ID: r.ID, Account: Person{r.AccountID, name(r.AccountFirst, r.AccountLast)}, Office: Office{r.OfficeID, r.OfficeName},
-			Phone: r.PhoneRaw, SwitchedOff: r.SwitchedOff, Kind: r.PersonKind, PersonID: r.PersonID, Reason: r.Reason,
-			CanJoin: r.PersonKind == people.KindTeacher && r.Reason != people.JoinShared, FoundAt: r.FoundAt.Time.UTC(), LeftBy: textPtr(r.LeftBy)}
+			SwitchedOff: r.SwitchedOff, Kind: r.PersonKind, Reason: r.Reason, FoundAt: r.FoundAt.Time.UTC(), LeftBy: textPtr(r.LeftBy)}
 		if r.LeftAt.Valid {
 			at := r.LeftAt.Time.UTC()
 			p.LeftAt = &at
 		}
-		see := sc.All || r.PersonKind == people.KindTeacher
-		if !see {
-			if see, err = q.StudentInOffices(ctx, supportdb.StudentInOfficesParams{StudentClientID: r.PersonID, OfficeIds: sc.List()}); err != nil {
-				return nil, err
-			}
+		if p.CanDecide, err = s.mayDecide(ctx, q, sc, r.PersonKind, r.PersonID); err != nil {
+			return nil, err
 		}
-		if see {
-			n := name(r.FirstName, r.LastName)
-			p.Name = &n
+		if p.CanDecide {
+			phone, id, n := r.PhoneRaw, r.PersonID, name(r.FirstName, r.LastName)
+			p.Phone, p.PersonID, p.Name = &phone, &id, &n
+			p.CanJoin = r.PersonKind == people.KindTeacher && r.Reason != people.JoinShared
 		}
 		out = append(out, p)
 	}
 	return out, nil
 }
 
+// mayDecide: the admin has the support right for the HolliHop person too. A
+// teacher is one they could choose from HolliHop (mayChoose) and, as a support
+// teacher already, of their branches; a student is of their branches.
+func (s *Service) mayDecide(ctx context.Context, q *supportdb.Queries, sc scope.Offices, kind string, id int32) (bool, error) {
+	if sc.All {
+		return true, nil
+	}
+	if kind == people.KindStudent {
+		return q.StudentInOffices(ctx, supportdb.StudentInOfficesParams{StudentClientID: id, OfficeIds: sc.List()})
+	}
+	st, err := q.GetSupportTeacher(ctx, id)
+	if err == nil && !sc.Has(st.OfficeID) {
+		return false, nil
+	}
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return false, err
+	}
+	return s.mayChoose(ctx, q, sc, id)
+}
+
+// samePhonePair reads a pair to decide about, inside the transaction that
+// does: the account is of the admin's branches (ErrNotFound otherwise), and so
+// is the other (ErrAskManager).
 func (s *Service) samePhonePair(ctx context.Context, q *supportdb.Queries, sc scope.Offices, id int64) (supportdb.SamePhonePairRow, error) {
 	r, err := q.SamePhonePair(ctx, id)
 	if errors.Is(err, pgx.ErrNoRows) || (err == nil && !sc.Has(r.OfficeID)) {
 		return r, ErrNotFound
+	}
+	if err != nil {
+		return r, err
+	}
+	ok, err := s.mayDecide(ctx, q, sc, r.PersonKind, r.PersonID)
+	if err == nil && !ok {
+		err = ErrAskManager
 	}
 	return r, err
 }
@@ -586,6 +652,9 @@ func (s *Service) Join(ctx context.Context, sc scope.Offices, by string, id int6
 func (s *Service) LeaveApart(ctx context.Context, sc scope.Offices, by string, id int64) ([]SamePhone, error) {
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := supportdb.New(tx)
+		if err := people.LockPhones(ctx, tx); err != nil {
+			return err
+		}
 		r, err := s.samePhonePair(ctx, q, sc, id)
 		if err != nil {
 			return err

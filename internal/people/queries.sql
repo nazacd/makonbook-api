@@ -619,9 +619,10 @@ WHERE id = @id AND source = 'office' AND deactivated_at IS NOT NULL;
 
 -- The office's accounts, those switched on first.
 -- name: OfficeTeachers :many
-SELECT id, first_name, last_name, phone_raw, (deactivated_at IS NULL)::bool AS active
-FROM teachers WHERE source = 'office'
-ORDER BY (deactivated_at IS NULL) DESC, id DESC;
+SELECT t.id, t.first_name, t.last_name, t.phone_raw, (t.deactivated_at IS NULL)::bool AS active, coalesce(o.name, '')::text AS office
+FROM teachers t LEFT JOIN support_teachers st ON st.teacher_id = t.id LEFT JOIN offices o ON o.id = st.office_id
+WHERE t.source = 'office'
+ORDER BY (t.deactivated_at IS NULL) DESC, t.id DESC;
 
 -- Pairs of an office account and a HolliHop person with one number that
 -- someone decided to leave apart.
@@ -642,9 +643,25 @@ WHERE s.resolved_at IS NULL
       SELECT 1 FROM (SELECT unnest(@account_ids::int[]) AS account_id, unnest(@person_kinds::text[]) AS person_kind, unnest(@person_ids::int[]) AS person_id) AS c
       WHERE c.account_id = s.account_id AND c.person_kind = s.person_kind AND c.person_id = s.person_id);
 
--- HolliHop teachers who came from an account the office made and give support
--- lessons still.
+-- HolliHop teachers who came from an account the office made and whose support
+-- role isn't switched off (hidden from students or not).
 -- name: JoinedSupportTeachers :many
-SELECT t.id FROM teachers t JOIN support_teachers st ON st.teacher_id = t.id AND st.active
-WHERE t.source = 'hollihop' AND t.deactivated_at IS NULL
+SELECT t.id FROM teachers t JOIN support_teachers st ON st.teacher_id = t.id AND (st.ended_at IS NULL OR st.active)
+WHERE t.source = 'hollihop'
   AND EXISTS (SELECT 1 FROM support_log l WHERE l.teacher_id = t.id AND l.action = 'joined');
+
+-- A joined support teacher switched on again whose card has no lessons: a new
+-- active period, as when the sync brings someone back.
+-- name: ReactivateTeacher :exec
+UPDATE teachers SET deactivated_at = NULL, activated_at = now(), login_phone = sqlc.narg('phone')::text, updated_at = now()
+WHERE id = @id AND source = 'hollihop' AND deactivated_at IS NOT NULL AND NOT fired;
+
+-- Keeps a teacher's row while something is written for them: a join waits, or
+-- was first (then there is no row).
+-- name: HoldTeacher :one
+SELECT id FROM teachers WHERE id = @id FOR KEY SHARE;
+
+-- The HolliHop teacher an account the office made was joined to.
+-- name: JoinedInto :one
+SELECT teacher_id FROM support_log WHERE action = 'joined' AND detail ->> 'account_id' = @account_id::text
+ORDER BY id DESC LIMIT 1;

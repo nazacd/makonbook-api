@@ -2,6 +2,7 @@ package people
 
 import (
 	"fmt"
+	"io"
 	"slices"
 	"strings"
 	"testing"
@@ -10,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/nazacd/makonbook-api/internal/platform/migrate"
 	"github.com/nazacd/makonbook-api/internal/platform/testdb"
 )
 
@@ -257,8 +259,9 @@ func TestJoinMovesEverything(t *testing.T) {
 	// No row went but those only one of the two can have.
 	gone := map[string]int{"teachers": 1, "support_teachers": 1, "support_hours": 2, "credentials": 1, "telegram_links": 1, "push_prefs": 1,
 		"activity_days": 1, "library_progress": 1, "rating_reminders": 1, "support_joins": 1,
-		"support_attachments": 1, // the card's own support teacher was the account
-		"support_clashes":     1, // the account against the card
+		"support_attachments": 1,  // the card's own support teacher was the account
+		"support_clashes":     1,  // the account against the card
+		"notifications":       -1, // both had a lesson now
 		"support_log":         -1}
 	for table, n := range rows() {
 		if before[table]-n != gone[table] {
@@ -365,8 +368,8 @@ func TestOfficeAccountsAreKept(t *testing.T) {
 	}
 }
 
-// What someone does while the join runs is moved too: the join waits for it,
-// or it is refused; nothing is lost with the account's row.
+// What someone does while the join runs isn't lost: here a mark saved before
+// it (internal/app has the requests that come during it).
 func TestJoinWaitsForWorkInProgress(t *testing.T) {
 	pool := testdb.New(t)
 	seed(t, pool, twoTeachers+`
@@ -401,5 +404,53 @@ INSERT INTO homework_checks (id, group_id, day, support_teacher_id, teacher_ids,
 	}
 	if n := value[int](t, pool, `SELECT count(*) FROM homework_marks WHERE marked_by = 50`); n != 1 {
 		t.Errorf("marks of the card: %d, want the one made meanwhile", n)
+	}
+}
+
+// Both had a lesson at 14:00: both stay, the teacher is told, and the log
+// says which.
+func TestJoinTellsOfLessonsAtOneHour(t *testing.T) {
+	pool := testdb.New(t)
+	seed(t, pool, twoTeachers+`
+INSERT INTO support_teachers (teacher_id, office_id, added_by) VALUES (-1000001, 1, 'Admin'), (50, 1, 'Admin');
+INSERT INTO support_sessions (teacher_id, topic_id, starts_at, ends_at, capacity, status) VALUES
+  (-1000001, 1, now() + interval '1 day', now() + interval '25 hours', 5, 'scheduled'), (50, 2, now() + interval '24 hours 30 minutes', now() + interval '26 hours', 5, 'scheduled'),
+  (-1000001, 1, now() + interval '3 days', now() + interval '73 hours', 5, 'scheduled'), (50, 2, now() + interval '3 days', now() + interval '73 hours', 5, 'cancelled'),
+  (50, 2, now() + interval '73 hours', now() + interval '74 hours', 5, 'scheduled');`)
+	j, err := join(t, pool)
+	if err != nil || j.Overlaps != 1 {
+		t.Fatalf("join: %+v %v", j, err)
+	}
+	if n := value[int](t, pool, `SELECT count(*) FROM support_sessions WHERE teacher_id = 50 AND status = 'scheduled'`); n != 4 {
+		t.Errorf("planned lessons = %d, want all 4", n)
+	}
+	if n := value[int](t, pool, `SELECT jsonb_array_length(detail->'overlaps'->0->'topics') FROM support_log WHERE action = 'joined'`); n != 2 {
+		t.Error("the log doesn't say which lessons")
+	}
+	if n := value[int](t, pool, `SELECT count(*) FROM notifications WHERE person_kind = 'teacher' AND person_id = 50 AND kind = 'support'`); n != 1 {
+		t.Errorf("notifications = %d", n)
+	}
+}
+
+// Down and up again keep a switched-off account one that can be switched on.
+func TestMigratingDownAndUpKeepsAccounts(t *testing.T) {
+	pool := testdb.New(t)
+	seed(t, pool, twoTeachers+`
+UPDATE teachers SET deactivated_at = now(), login_phone = NULL WHERE id = -1000001;
+INSERT INTO support_teachers (teacher_id, office_id, active, ended_at, ended_by, added_by) VALUES (-1000001, 1, false, now(), 'Admin', 'Admin');`)
+	for range 3 { // 00095, 00094, 00093
+		if err := migrate.Down(t.Context(), pool, io.Discard); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n := value[int](t, pool, `SELECT count(*) FROM information_schema.columns WHERE table_name = 'teachers' AND column_name = 'source'`); n != 0 {
+		t.Fatal("00093 is still there")
+	}
+	if err := migrate.Up(t.Context(), pool, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	if n := value[int](t, pool, `SELECT count(*) FROM teachers t JOIN support_teachers st ON st.teacher_id = t.id
+		WHERE t.id = -1000001 AND t.source = 'office' AND st.ended_at IS NOT NULL AND NOT st.active`); n != 1 {
+		t.Error("the account isn't one that is switched off any more")
 	}
 }

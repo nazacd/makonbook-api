@@ -3,8 +3,9 @@ package satresults
 import (
 	"sort"
 	"strings"
+	"unicode"
 
-	"github.com/nazacd/makonbook-api/internal/platform/names"
+	"golang.org/x/text/unicode/norm"
 )
 
 // Names (spec 37.3). College Board prints the name the student typed, in
@@ -12,12 +13,103 @@ import (
 // capitals, sometimes surname first, sometimes in Cyrillic, and Uzbek has
 // several ways of writing the same sound in Latin letters (x, kh, h; q, k;
 // o', u; -yev, -ev). So names are compared as sets of words, each word
-// folded to one spelling first (internal/platform/names), whatever their order. Initials and
+// folded to one spelling first, whatever their order. Initials and
 // patronymics are left out; a name typed as one word in one place and two in
 // the other (Muhammad Yusuf, Muhammadyusuf) is tried both ways.
 
-// fold is a name in plain lower-case Latin letters, for searching and sorting.
-func fold(s string) string { return names.Fold(s) }
+// cyrillic is Uzbek and Russian Cyrillic in Uzbek Latin letters.
+var cyrillic = map[rune]string{
+	'а': "a", 'б': "b", 'в': "v", 'г': "g", 'д': "d", 'е': "e", 'ё': "yo", 'ж': "j", 'з': "z", 'и': "i",
+	'й': "y", 'к': "k", 'л': "l", 'м': "m", 'н': "n", 'о': "o", 'п': "p", 'р': "r", 'с': "s", 'т': "t",
+	'у': "u", 'ф': "f", 'х': "x", 'ц': "s", 'ч': "ch", 'ш': "sh", 'щ': "sh", 'ъ': "", 'ы': "i", 'ь': "",
+	'э': "e", 'ю': "yu", 'я': "ya", 'ў': "o", 'қ': "q", 'ғ': "g", 'ҳ': "h",
+}
+
+// fold lowercases, writes Cyrillic in Latin, drops apostrophes (o', g') and
+// accents, and turns everything that isn't a letter into a space.
+func fold(s string) string {
+	// Cyrillic first: decomposing would turn й into и and a breve.
+	var latin strings.Builder
+	for _, r := range strings.ToLower(s) {
+		if l, ok := cyrillic[r]; ok {
+			latin.WriteString(l)
+		} else {
+			latin.WriteRune(r)
+		}
+	}
+	var b strings.Builder
+	for _, r := range norm.NFKD.String(latin.String()) {
+		switch {
+		case unicode.Is(unicode.Mn, r):
+		case r == '\'' || r == '`' || r == '´' || r == 'ʻ' || r == 'ʼ' || r == '’' || r == '‘':
+		case r >= 'a' && r <= 'z':
+			b.WriteRune(r)
+		default:
+			b.WriteByte(' ')
+		}
+	}
+	return b.String()
+}
+
+// spelling writes one word the same way however it was transliterated.
+var spelling = strings.NewReplacer(
+	"kh", "x", "gh", "g", "zh", "j", "dj", "j", "ts", "s", "ck", "k",
+	"sh", "S", "ch", "C", // kept apart from the h that follows
+)
+
+var vowels = strings.NewReplacer(
+	"iy", "i", "yi", "i", "ye", "e", "ie", "e", "yo", "o", "io", "o",
+	"ya", "a", "ia", "a", "yu", "u", "iu", "u", "oo", "u", "ou", "u",
+)
+
+func key(word string) string {
+	w := spelling.Replace(word)
+	w = strings.NewReplacer("h", "x", "q", "k", "w", "S").Replace(w)
+	w = vowels.Replace(w)
+	w = strings.ReplaceAll(w, "y", "i")
+	// Double letters count once (Muhammad, Muhamad).
+	var b strings.Builder
+	var last rune
+	for _, r := range w {
+		if r != last {
+			b.WriteRune(r)
+		}
+		last = r
+	}
+	return b.String()
+}
+
+// patronymic: Alisherovich, Karimovna, Ulug'bekovich, Serikuly.
+func patronymic(w string) bool {
+	for _, end := range []string{"ovich", "evich", "ovna", "evna", "ogli", "ugli", "qizi", "kizi", "uly", "kyzy"} {
+		if strings.HasSuffix(w, end) {
+			return true
+		}
+	}
+	return false
+}
+
+// words is a name as folded words: no initials, no patronymics ("Bahodir
+// qizi" goes with the father's name).
+func words(name string) []string {
+	var out []string
+	for _, w := range strings.Fields(fold(name)) {
+		switch {
+		case w == "ogli" || w == "ugli" || w == "qizi" || w == "kizi":
+			if len(out) > 1 {
+				out = out[:len(out)-1]
+			}
+			continue
+		case len(w) < 2 || patronymic(w):
+			continue
+		}
+		out = append(out, key(w))
+	}
+	if len(out) > 5 {
+		out = out[:5]
+	}
+	return out
+}
 
 // spellings is a name's words, and the same with each pair of neighbouring
 // words written as one.
@@ -219,7 +311,7 @@ type Directory struct {
 func NewDirectory(people []Person) *Directory {
 	d := &Directory{people: make([]Person, len(people))}
 	for i, p := range people {
-		p.words = names.Words(p.Name)
+		p.words = words(p.Name)
 		p.spellings = spellings(p.words)
 		d.people[i] = p
 	}
@@ -238,7 +330,7 @@ type Found struct {
 // Find returns up to n people whose names look like name, most alike first,
 // none below floor.
 func (d *Directory) Find(name string, n int, floor float64) []Found {
-	q := names.Words(name)
+	q := words(name)
 	if len(q) == 0 {
 		return nil
 	}
@@ -262,5 +354,5 @@ func (d *Directory) Find(name string, n int, floor float64) []Found {
 // NameKey is a name as the name links keep it: its folded words in order,
 // so the same paper name finds the same link however it is capitalised.
 func NameKey(name string) string {
-	return strings.Join(names.Words(name), " ")
+	return strings.Join(words(name), " ")
 }

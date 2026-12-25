@@ -23,6 +23,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/nazacd/makonbook-api/internal/people"
 	"github.com/nazacd/makonbook-api/internal/support/supportdb"
 )
 
@@ -145,7 +146,20 @@ func (s *Service) closeOld(ctx context.Context, q *supportdb.Queries) error {
 // (me.support): chosen by an admin, still working at SAT MAKON, not switched
 // off.
 func (s *Service) IsSupportTeacher(ctx context.Context, teacher int32) (bool, error) {
-	return supportdb.New(s.pool).IsSupportTeacher(ctx, teacher)
+	q := supportdb.New(s.pool)
+	ok, err := q.IsSupportTeacher(ctx, teacher)
+	if err != nil || ok {
+		return ok, err
+	}
+	// An account joined to its HolliHop card since the request came in.
+	now, err := people.CurrentTeacher(ctx, s.pool, teacher)
+	if errors.Is(err, people.ErrNotFound) || (err == nil && now == teacher) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return q.IsSupportTeacher(ctx, now)
 }
 
 // Shapes shared by the pages -----------------------------------------------------

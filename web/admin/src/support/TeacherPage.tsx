@@ -102,8 +102,18 @@ function Teacher({ data }: { data: SupportTeacherDetail }) {
           </div>
         )}
       </div>
-      {data.off_at && <SwitchPanel data={data} />}
-      {!data.employed && !data.account && (
+      {(data.off_at || data.can_switch_on) && <SwitchPanel data={data} />}
+      {data.overlaps.length > 0 && (
+        <Notice tone="warning" title={t('Planned lessons at one hour')}>
+          {t('Two accounts of theirs became one, and both had a lesson then. Both are kept: cancel one of each two below.')}
+          <ul style={{ margin: '6px 0 0', paddingLeft: 18 }}>
+            {data.overlaps.map((o) => (
+              <li key={o.sessions.join()}>{t('{when}: {topics}', { when: dateTime(o.starts_at), topics: o.topics.join(', ') })}</li>
+            ))}
+          </ul>
+        </Notice>
+      )}
+      {!data.employed && !data.account && !data.off_at && !data.can_switch_on && (
         <Notice tone="warning" title={t('Gone from HolliHop')}>
           {t('HolliHop says they were fired or no longer lists them, so students don’t see them and they can’t sign in. Their sessions and history stay here.')}
         </Notice>
@@ -244,7 +254,7 @@ function Teacher({ data }: { data: SupportTeacherDetail }) {
 
       <SupportLog log={data.log} />
 
-      {!data.off_at && !data.removable && <SwitchPanel data={data} />}
+      {!data.off_at && !data.can_switch_on && !data.removable && <SwitchPanel data={data} />}
       {data.removable && !data.off_at && (
         <div className="panel">
           <div className="setting">

@@ -68,6 +68,13 @@ func office(t *testing.T) (*pgxpool.Pool, *fakeSource, *Runner, *auth.Service) {
 	return pool, src, r, auth.NewService(pool, people.NewDirectory(pool), auth.NewHasher())
 }
 
+func exec(t *testing.T, pool *pgxpool.Pool, sql string) {
+	t.Helper()
+	if _, err := pool.Exec(t.Context(), sql); err != nil {
+		t.Fatal(err)
+	}
+}
+
 const reason = `SELECT coalesce((SELECT reason FROM support_joins WHERE resolved_at IS NULL), 'none')`
 
 func text(t *testing.T, pool *pgxpool.Pool, sql string) string {
@@ -99,7 +106,7 @@ func TestSyncLeavesOfficeAccountsAlone(t *testing.T) {
 func TestNewCardTakesTheOfficeAccount(t *testing.T) {
 	pool, src, r, svc := office(t)
 	id, token := officeAccount(t, pool, svc, "To'rayeva")
-	card(src, 77, "ТЎРАЕВА", "Азиза", "93 555 00 10")
+	card(src, 77, "Азиза", "ТЎРАЕВА", "93 555 00 10")
 	res := run(t, r)
 	if len(res.JoinedTeachers) != 1 || res.JoinedTeachers[0].AccountID != id || res.JoinedTeachers[0].TeacherID != 77 {
 		t.Fatalf("joined = %+v, failed = %+v", res.JoinedTeachers, res.JoinsFailed)
@@ -114,17 +121,40 @@ func TestNewCardTakesTheOfficeAccount(t *testing.T) {
 	if by := text(t, pool, `SELECT by_name FROM support_log WHERE teacher_id = 77 AND action = 'joined'`); by != people.SyncName {
 		t.Errorf("by %q", by)
 	}
-	// The card's last lesson ends: they are a support teacher still.
+	// The card's last lesson ends: they are a support teacher still, also
+	// while students don't find them.
 	src.units[0].ScheduleItems[0].TeacherIDs = []int32{10}
 	run(t, r)
 	if _, err := svc.Authenticate(t.Context(), token); err != nil {
 		t.Errorf("a joined support teacher without lessons: %v", err)
 	}
+	exec(t, pool, `UPDATE support_teachers SET active = false WHERE teacher_id = 77`)
+	run(t, r)
+	if _, err := svc.Authenticate(t.Context(), token); err != nil {
+		t.Errorf("hidden from students: %v", err)
+	}
+	// An earlier image's sync lets them go (a rollback): the next run of this
+	// one brings them back.
+	exec(t, pool, `UPDATE teachers SET deactivated_at = now(), login_phone = NULL WHERE id = 77`)
+	run(t, r)
+	if res, err := svc.Login(t.Context(), "+998935550010", "0010", "web"); err != nil || res.Principal.ID != 77 {
+		t.Errorf("after a rollback: %+v %v", res.Principal, err)
+	} else {
+		token = res.Token
+	}
+	// Switched off, and no lessons: gone like any teacher without them.
+	exec(t, pool, `UPDATE support_teachers SET active = false, ended_at = now() WHERE teacher_id = 77`)
+	run(t, r)
+	if _, err := svc.Authenticate(t.Context(), token); err == nil {
+		t.Error("switched off without lessons, and still signed in")
+	}
+	exec(t, pool, `UPDATE support_teachers SET active = true, ended_at = NULL WHERE teacher_id = 77`)
+	run(t, r)
 	// Fired in HolliHop: gone.
 	src.teachers[1].Fired = true
 	run(t, r)
-	if _, err := svc.Authenticate(t.Context(), token); err == nil {
-		t.Error("fired, and still signed in")
+	if n := count(t, pool, `SELECT count(*) FROM teachers WHERE id = 77 AND deactivated_at IS NOT NULL`); n != 1 {
+		t.Error("fired, and still active")
 	}
 }
 
@@ -179,6 +209,12 @@ func TestSameNumberOtherPeople(t *testing.T) {
 	works("another name")
 	if n := count(t, pool, `SELECT count(*) FROM teachers WHERE id = 77 AND login_phone IS NULL`); n != 1 {
 		t.Error("the card got the account's number")
+	}
+
+	// The issue on HolliHop's side, which other branches read, names nobody.
+	detail := text(t, pool, `SELECT detail FROM data_quality_issues WHERE kind = 'support_account_conflict' AND resolved_at IS NULL`)
+	if strings.Contains(detail, "Aziza") || strings.Contains(detail, "1000001") || !strings.Contains(detail, "manager") || !strings.Contains(detail, "NOVZA") {
+		t.Errorf("the issue says %q", detail)
 	}
 
 	// Someone left them apart: not even the same name joins them.
@@ -282,5 +318,23 @@ func TestSwitchedOffAccountComesBackAsACard(t *testing.T) {
 	}
 	if n := count(t, pool, `SELECT count(*) FROM support_teachers WHERE teacher_id = 77 AND ended_at IS NOT NULL AND NOT active`); n != 1 {
 		t.Error("the role came back by itself")
+	}
+}
+
+// Only exactly the same first name and surname join by themselves: the same
+// number and another way to write a name wait for a person.
+func TestSyncAsksAboutNamesThatDiffer(t *testing.T) {
+	pool, src, r, svc := office(t)
+	id, _ := officeAccount(t, pool, svc, "Rustam")
+	c := card(src, 77, "", "", "+998935550010")
+	for _, n := range [][2]string{{"Rustam", "Aziza"}, {"Aziza", "Rustamov"}, {"Asiza", "Rustam"}, {"Aziza", "Rustam Olimovna"}, {"Aziza Olimovna", "Rustam"}} {
+		c.FirstName, c.LastName = n[0], n[1]
+		if res := run(t, r); len(res.JoinedTeachers) != 0 || text(t, pool, reason) != people.JoinOtherName {
+			t.Fatalf("%v: joined %+v, %s", n, res.JoinedTeachers, text(t, pool, reason))
+		}
+	}
+	c.FirstName, c.LastName = " AZIZA", "рустам"
+	if res := run(t, r); len(res.JoinedTeachers) != 1 || res.JoinedTeachers[0].AccountID != id {
+		t.Errorf("the same name: %+v", res)
 	}
 }

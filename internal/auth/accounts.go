@@ -364,6 +364,9 @@ func (s *Service) Reset(ctx context.Context, ticket, password, deviceID string) 
 	if _, err := s.useTicket(ctx, q, ticket, PurposeReset, now); err != nil {
 		return LoginResult{}, err
 	}
+	if p.ID, err = holdPerson(ctx, tx, p.Kind, p.ID); err != nil {
+		return LoginResult{}, err
+	}
 	// SetPassword also clears failures and the lockout.
 	if err := q.SetPassword(ctx, authdb.SetPasswordParams{PersonKind: p.Kind, PersonID: p.ID, PasswordHash: pgtype.Text{String: hash, Valid: true}}); err != nil {
 		return LoginResult{}, fmt.Errorf("set password: %w", err)

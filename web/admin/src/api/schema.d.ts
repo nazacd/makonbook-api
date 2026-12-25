@@ -5945,7 +5945,7 @@ export interface paths {
          * Make the account of a support teacher HolliHop has no card for
          * @description Spec 36.6. For one of the admin's branches. They sign in with the phone as teachers do: the first time with
          *     its last 4 digits, then a password of their own. Their id is below zero until HolliHop has a card with the
-         *     same phone and name: the sync then joins the two, and the id is the card's. A number that is someone's
+         *     same phone, first name and surname: the sync then joins the two, and the id is the card's. A number that is someone's
          *     already is refused (409): `phone_hollihop_teacher` (a working HolliHop teacher: choose them in
          *     `POST /v1/admin/support/teachers`), `phone_support_teacher`, `phone_switched_off` (an account made here that
          *     is switched off: switch it on), `phone_taken` (a student's or a web account's). `error.teacher` is who, when
@@ -6016,7 +6016,8 @@ export interface paths {
          * Switch a support teacher on again
          * @description Spec 36.6. What was cancelled stays cancelled, and their teachers are attached again by hand. An account made
          *     here starts like a new one: the last 4 digits of the phone, once (409 as when making one, if the number is
-         *     someone's by now). 409 `support_on` when they are on, `support_off` when HolliHop says they left.
+         *     someone's by now), and so does a teacher joined from one whose card has no lessons any more. 409 `support_on`
+         *     when they are on, `support_off` when they are fired in HolliHop, or were chosen from it and have no lessons there.
          */
         post: operations["adminSwitchSupportOn"];
         delete?: never;
@@ -6035,7 +6036,8 @@ export interface paths {
         /**
          * Accounts made here whose number a HolliHop person has too
          * @description Spec 36.6. Those of the admin's branches the sync didn't join by itself, the ones to decide first. Until it is
-         *     settled the account keeps the number and the HolliHop person can't sign in.
+         *     settled the account keeps the number and the HolliHop person can't sign in. An admin without the support right
+         *     for the HolliHop person too (`can_decide` false) isn't told who it is: a manager decides.
          */
         get: operations["adminSupportSamePhone"];
         put?: never;
@@ -6058,8 +6060,10 @@ export interface paths {
         /**
          * They are one person; join them
          * @description Spec 36.6. Everything of the account (password, sessions, linked accounts, attached teachers, checks, support
-         *     lessons, ratings) becomes the HolliHop teacher's, and the account goes. It can't be undone. 409
-         *     `support_not_joinable`: a student's number, several HolliHop people have it, or the teacher no longer works.
+         *     lessons, ratings) becomes the HolliHop teacher's, and the account goes. It can't be undone. It needs the
+         *     support right for both people: the teacher one the admin may choose from HolliHop, and of their branches if a
+         *     support teacher already (403 `support_ask_manager`). 409 `support_not_joinable`: a student's number, several
+         *     HolliHop people have it, or the teacher no longer works.
          */
         post: operations["adminJoinSupportAccount"];
         delete?: never;
@@ -6079,7 +6083,7 @@ export interface paths {
         put?: never;
         /**
          * They are two people; leave them
-         * @description Spec 36.6. The sync never joins them. The number must still be corrected, in HolliHop or on the account.
+         * @description Spec 36.6. The sync never joins them. The number must still be corrected, in HolliHop or on the account. The support right for both people, as for joining (403 `support_ask_manager`).
          */
         post: operations["adminLeaveSupportAccount"];
         delete?: never;
@@ -10086,6 +10090,15 @@ export interface components {
              */
             off_at: string | null;
             off_by: string | null;
+            /** @description POST …/on works: they are off (and not gone from HolliHop), or a joined support teacher let go while their card had no lessons */
+            can_switch_on: boolean;
+            /** @description Planned sessions at one hour, both kept when two accounts of theirs were joined */
+            overlaps: {
+                /** Format: date-time */
+                starts_at: string;
+                sessions: string[];
+                topics: string[];
+            }[];
             /** @description What the office and the sync did, the latest first */
             log: components["schemas"]["SupportLogEntry"][];
         };
@@ -10114,7 +10127,7 @@ export interface components {
             by: string;
             /** @enum {string} */
             action: "added" | "changed" | "hours" | "off" | "on" | "removed" | "attached" | "detached" | "joined" | "left_apart";
-            /** @description What changed: `fields` with `name_from`, `name_to`, `phone_from`, `phone_to` (last two digits only), `office_from`, `office_to`, `active`; `made_here`; `sessions`, `waiting`, `teachers`, `reason` of switching off; `teacher` attached or detached; `dropped`: what both had when joined and only one can */
+            /** @description What changed: `fields` with `name_from`, `name_to`, `phone_from`, `phone_to` (last two digits only), `office_from`, `office_to`, `active`; `made_here`; `sessions`, `waiting`, `teachers`, `reason` of switching off; `teacher` attached or detached; `dropped`: what both had when joined and only one can; `overlaps`: planned lessons at one hour then; `served_each_other`: one was the other's support teacher */
             detail: {
                 made_here?: boolean;
                 fields?: string[];
@@ -10131,6 +10144,12 @@ export interface components {
                 reason?: string;
                 teacher?: string;
                 dropped?: ("password" | "username" | "email" | "telegram" | "photo" | "support_profile")[];
+                overlaps?: {
+                    /** Format: date-time */
+                    starts_at: string;
+                    topics: string[];
+                }[];
+                served_each_other?: boolean;
             };
         };
         SupportSamePhones: {
@@ -10141,8 +10160,8 @@ export interface components {
             id: number;
             account: components["schemas"]["SupportPerson"];
             office: components["schemas"]["SupportOffice"];
-            /** @description E.164 */
-            phone: string;
+            /** @description E.164; null without `can_decide` */
+            phone: string | null;
             /** @description The account is off, so the number is the HolliHop person's */
             switched_off: boolean;
             /**
@@ -10150,11 +10169,14 @@ export interface components {
              * @enum {string}
              */
             kind: "teacher" | "student";
-            person_id: number;
-            /** @description Theirs in HolliHop; null: a student of another branch */
+            /** @description Null without `can_decide` */
+            person_id: number | null;
+            /** @description Theirs in HolliHop; null without `can_decide` */
             name: string | null;
+            /** @description The admin has the support right for both people; otherwise a manager decides */
+            can_decide: boolean;
             /**
-             * @description name: another name; student: a student's number; shared: several HolliHop people have it; failed: the sync tried to join them and couldn't
+             * @description name: not exactly the same first name and surname; student: a student's number; shared: several HolliHop people have it; failed: the sync tried to join them and couldn't
              * @enum {string}
              */
             reason: "name" | "student" | "shared" | "failed";
@@ -13980,7 +14002,7 @@ export interface components {
                  * @description Stable machine-readable code.
                  * @enum {string}
                  */
-                code: "not_found" | "internal" | "unavailable" | "bad_request" | "unauthorized" | "forbidden" | "rate_limited" | "invalid_credentials" | "account_locked" | "password_change_required" | "wrong_password" | "weak_password" | "invalid_username" | "username_taken" | "attendance_disabled" | "too_early" | "lesson_over" | "session_closed" | "invalid_code" | "code_expired" | "not_in_roster" | "device_already_used" | "marked_absent" | "edit_window_closed" | "not_admin" | "set_by_admin" | "role_protected" | "own_access" | "fired" | "version_conflict" | "invalid_question" | "invalid_attempt" | "attempt_id_taken" | "invalid_reviews" | "invalid_parent_code" | "invalid_report" | "test_not_found" | "invalid_parked" | "report_id_taken" | "invalid_goals" | "sms_unavailable" | "invalid_phone" | "too_many_tries" | "invalid_ticket" | "invalid_profile" | "no_account" | "google_taken" | "invalid_email" | "email_taken" | "email_unavailable" | "telegram_unavailable" | "telegram_no_phone" | "phone_already_set" | "phone_required" | "photo_too_large" | "invalid_photo" | "google_unavailable" | "apple_unavailable" | "school_account" | "enrolled_only" | "invalid_onboarding" | "not_needed" | "lesson_locked" | "no_questions" | "finished" | "invalid_answers" | "invalid_assessment" | "invalid_assignment" | "assignment_closed" | "not_open" | "not_an_assessment" | "has_work" | "invalid_page" | "invalid_games" | "invalid_deck" | "too_many_decks" | "deck_too_small" | "own_deck" | "invalid_practice" | "practice_open" | "already_checked" | "not_mergeable" | "competition_locked" | "invalid_competition" | "time_up" | "already_attempted" | "not_live" | "not_checkable" | "in_match" | "invalid_arena" | "not_your_match" | "match_over" | "question_closed" | "already_answered" | "invalid_choice" | "match_not_over" | "blocked" | "not_friends" | "not_accepting" | "no_room" | "slow_down" | "yourself" | "no_cup" | "cup_full" | "cup_started" | "wrong_password" | "not_cup_creator" | "too_few_players" | "too_many_cups" | "muted" | "name_not_allowed" | "tutor_off" | "tutor_limit" | "tutor_busy" | "tutor_unavailable" | "not_remixable" | "similar_done" | "similar_open" | "support_attached" | "support_not_available" | "phone_hollihop_teacher" | "phone_support_teacher" | "phone_switched_off" | "phone_taken" | "support_confirm" | "support_off" | "support_on" | "support_not_joinable" | "lesson_clash" | "check_not_open" | "check_closed" | "mark_changed" | "nothing_to_take_back" | "students_unmarked" | "invalid_homework_check" | "not_support_teacher" | "remix_failed" | "remix_limit" | "invalid_tutor" | "invalid_push_token" | "invalid_push" | "no_course" | "marker_unavailable" | "not_markable" | "no_items" | "no_extra_practice" | "attempt_finished" | "not_own_pace" | "not_a_test" | "item_final" | "self_item" | "not_self_item" | "invalid_answer" | "students_only" | "not_foundation_group" | "not_course_group" | "place_not_ready" | "place_not_learning" | "extra_stop_not_here" | "nothing_to_undo" | "flow_changed" | "position_retired" | "reason_required";
+                code: "not_found" | "internal" | "unavailable" | "bad_request" | "unauthorized" | "forbidden" | "rate_limited" | "invalid_credentials" | "account_locked" | "password_change_required" | "wrong_password" | "weak_password" | "invalid_username" | "username_taken" | "attendance_disabled" | "too_early" | "lesson_over" | "session_closed" | "invalid_code" | "code_expired" | "not_in_roster" | "device_already_used" | "marked_absent" | "edit_window_closed" | "not_admin" | "set_by_admin" | "role_protected" | "own_access" | "fired" | "version_conflict" | "invalid_question" | "invalid_attempt" | "attempt_id_taken" | "invalid_reviews" | "invalid_parent_code" | "invalid_report" | "test_not_found" | "invalid_parked" | "report_id_taken" | "invalid_goals" | "sms_unavailable" | "invalid_phone" | "too_many_tries" | "invalid_ticket" | "invalid_profile" | "no_account" | "google_taken" | "invalid_email" | "email_taken" | "email_unavailable" | "telegram_unavailable" | "telegram_no_phone" | "phone_already_set" | "phone_required" | "photo_too_large" | "invalid_photo" | "google_unavailable" | "apple_unavailable" | "school_account" | "enrolled_only" | "invalid_onboarding" | "not_needed" | "lesson_locked" | "no_questions" | "finished" | "invalid_answers" | "invalid_assessment" | "invalid_assignment" | "assignment_closed" | "not_open" | "not_an_assessment" | "has_work" | "invalid_page" | "invalid_games" | "invalid_deck" | "too_many_decks" | "deck_too_small" | "own_deck" | "invalid_practice" | "practice_open" | "already_checked" | "not_mergeable" | "competition_locked" | "invalid_competition" | "time_up" | "already_attempted" | "not_live" | "not_checkable" | "in_match" | "invalid_arena" | "not_your_match" | "match_over" | "question_closed" | "already_answered" | "invalid_choice" | "match_not_over" | "blocked" | "not_friends" | "not_accepting" | "no_room" | "slow_down" | "yourself" | "no_cup" | "cup_full" | "cup_started" | "wrong_password" | "not_cup_creator" | "too_few_players" | "too_many_cups" | "muted" | "name_not_allowed" | "tutor_off" | "tutor_limit" | "tutor_busy" | "tutor_unavailable" | "not_remixable" | "similar_done" | "similar_open" | "support_attached" | "support_not_available" | "phone_hollihop_teacher" | "phone_support_teacher" | "phone_switched_off" | "phone_taken" | "support_confirm" | "support_off" | "support_on" | "support_not_joinable" | "support_ask_manager" | "lesson_clash" | "check_not_open" | "check_closed" | "mark_changed" | "nothing_to_take_back" | "students_unmarked" | "invalid_homework_check" | "not_support_teacher" | "remix_failed" | "remix_limit" | "invalid_tutor" | "invalid_push_token" | "invalid_push" | "no_course" | "marker_unavailable" | "not_markable" | "no_items" | "no_extra_practice" | "attempt_finished" | "not_own_pace" | "not_a_test" | "item_final" | "self_item" | "not_self_item" | "invalid_answer" | "students_only" | "not_foundation_group" | "not_course_group" | "place_not_ready" | "place_not_learning" | "extra_stop_not_here" | "nothing_to_undo" | "flow_changed" | "position_retired" | "reason_required";
                 /** @description Human-readable explanation; may change. */
                 message: string;
                 /** @description For a rejected form (`invalid_question`): what is wrong, per field (e.g. `stem`, `choices.B`). For `lesson_locked` and `enrolled_only` (the courses, spec 42.3): `lock`, why it is locked: `enrolled_only`, `not_started` (the group's teacher has not started it nor done the place before) or `previous_lesson`. */

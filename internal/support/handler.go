@@ -7,6 +7,8 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/nazacd/makonbook-api/internal/admin"
 	"github.com/nazacd/makonbook-api/internal/auth"
 	"github.com/nazacd/makonbook-api/internal/people"
@@ -89,7 +91,9 @@ func (h *Handler) fail(w http.ResponseWriter, r *http.Request, what string, err 
 		httpx.WriteError(w, r, http.StatusUnprocessableEntity, CodeInvalid, bad.Message)
 	case errors.As(err, &state):
 		httpx.WriteError(w, r, http.StatusConflict, state.Code, state.Message)
-	case errors.Is(err, ErrNotFound):
+	case errors.Is(err, ErrAskManager):
+		httpx.WriteError(w, r, http.StatusForbidden, CodeAskManager, err.Error())
+	case errors.Is(err, ErrNotFound), errors.Is(err, pgx.ErrNoRows): // no rows: gone at the same moment
 		httpx.NotFound(w, r)
 	case errors.Is(err, ErrForbidden):
 		httpx.WriteError(w, r, http.StatusForbidden, httpx.CodeForbidden, "not yours to change")

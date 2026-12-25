@@ -88,6 +88,10 @@ func (s *Service) applyPhone(ctx context.Context, u people.Person, phone string,
 		return LoginResult{}, err
 	}
 	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
+	// Numbers are given out one at a time (the sync, the panel, here).
+	if err := people.LockPhones(ctx, tx); err != nil {
+		return LoginResult{}, err
+	}
 	q := authdb.New(tx)
 	dir := people.NewDirectory(tx)
 	var tg *TelegramAccount
@@ -247,6 +251,9 @@ func (s *Service) MergeWebAccount(ctx context.Context, from int32, toKind string
 		return err
 	}
 	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
+	if err := people.LockPhones(ctx, tx); err != nil {
+		return err
+	}
 	dir := people.NewDirectory(tx)
 	u, err := dir.Get(ctx, people.KindStudent, from)
 	if errors.Is(err, people.ErrNotFound) || (err == nil && (!u.Registered || u.LoginPhone != phone)) {

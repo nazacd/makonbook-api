@@ -213,7 +213,8 @@ func applyTeachers(ctx context.Context, q *peopledb.Queries, s Snapshot, res *Re
 	active := ActiveTeacherIDs(s)
 	// Someone whose account the office made stays a support teacher after
 	// HolliHop had a card for them, also when the card has no lessons any
-	// more: they go when they're fired there or switched off in the panel.
+	// more or students don't find them: they go when they're fired there or
+	// switched off in the panel.
 	kept, err := q.JoinedSupportTeachers(ctx)
 	if err != nil {
 		return fmt.Errorf("support teachers joined: %w", err)
@@ -317,7 +318,13 @@ func applyStudents(ctx context.Context, q *peopledb.Queries, s Snapshot, res *Re
 type loginPlan struct {
 	login   map[PersonKey]string
 	issues  []Issue
-	holders map[string][]PersonPhone // who in HolliHop has each number
+	holders map[string][]phoneHolder // who in HolliHop has each number
+}
+
+// phoneHolder is an active HolliHop person with their names apart.
+type phoneHolder struct {
+	PersonKey
+	FirstName, LastName string
 }
 
 func planLoginPhones(ctx context.Context, q *peopledb.Queries) (loginPlan, error) {
@@ -330,10 +337,10 @@ func planLoginPhones(ctx context.Context, q *peopledb.Queries) (loginPlan, error
 		people = append(people, PersonPhone{Kind: r.PersonKind, ID: r.PersonID, PhoneRaw: r.PhoneRaw, Name: r.LastName + " " + r.FirstName})
 	}
 	login, issues := PlanLoginPhones(people)
-	holders := map[string][]PersonPhone{}
-	for _, p := range people {
-		if e164, ok := NormalizePhone(p.PhoneRaw); ok {
-			holders[e164] = append(holders[e164], p)
+	holders := map[string][]phoneHolder{}
+	for _, r := range rows {
+		if e164, ok := NormalizePhone(r.PhoneRaw); ok {
+			holders[e164] = append(holders[e164], phoneHolder{PersonKey{r.PersonKind, r.PersonID}, r.FirstName, r.LastName})
 		}
 	}
 	return loginPlan{login: login, issues: issues, holders: holders}, nil

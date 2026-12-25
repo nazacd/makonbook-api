@@ -182,7 +182,38 @@ type AdminTeacherDetail struct {
 	// OffAt: switched off then, by OffBy (null: on).
 	OffAt *time.Time `json:"off_at"`
 	OffBy *string    `json:"off_by"`
-	Log   []LogEntry `json:"log"`
+	// CanSwitchOn: POST …/on works.
+	CanSwitchOn bool `json:"can_switch_on"`
+	// Overlaps are planned sessions at one hour: two accounts of theirs were
+	// joined, and both had one.
+	Overlaps []Overlap  `json:"overlaps"`
+	Log      []LogEntry `json:"log"`
+}
+
+// Overlap is two planned sessions that meet.
+type Overlap struct {
+	StartsAt time.Time `json:"starts_at"` // of the later one
+	Sessions []string  `json:"sessions"`
+	Topics   []string  `json:"topics"`
+}
+
+// overlapsOf finds the planned sessions that meet, in order.
+func overlapsOf(sessions []Session, now time.Time) []Overlap {
+	out := []Overlap{}
+	for i, a := range sessions {
+		for _, b := range sessions[i+1:] {
+			if a.Status != SessionScheduled || b.Status != SessionScheduled || !a.EndsAt.After(now) || !b.EndsAt.After(now) ||
+				!a.StartsAt.Before(b.EndsAt) || !b.StartsAt.Before(a.EndsAt) {
+				continue
+			}
+			o := Overlap{StartsAt: a.StartsAt, Sessions: []string{a.ID, b.ID}, Topics: []string{a.Topic.Name, b.Topic.Name}}
+			if b.StartsAt.After(o.StartsAt) {
+				o.StartsAt = b.StartsAt
+			}
+			out = append(out, o)
+		}
+	}
+	return out
 }
 
 // NamedReview is a rating with the student's name: the office's to read.
@@ -229,9 +260,12 @@ func (s *Service) Teacher(ctx context.Context, sc scope.Offices, teacher int32) 
 	if err != nil {
 		return AdminTeacherDetail{}, err
 	}
-	// An account made here is switched off instead: without the role it
-	// would be a teacher of nothing.
-	out.Removable = !used && !t.MadeHere
+	// An account made here is switched off instead, and so is a teacher it
+	// was joined to: without the role it would be a teacher of nothing, and
+	// its page has the log.
+	out.Removable = !used && !t.MadeHere && !t.Joined
+	out.CanSwitchOn = canSwitchOn(t)
+	out.Overlaps = overlapsOf(p.Sessions, s.now())
 	if t.MadeHere {
 		out.Account = &Account{FirstName: t.AccountFirst, LastName: t.AccountLast, Phone: t.PhoneRaw}
 		if s.ownPassword != nil && t.Employed {
@@ -320,16 +354,15 @@ func (s *Service) ChangeTeacher(ctx context.Context, sc scope.Offices, by string
 		if _, err := s.adminTeacher(ctx, q, sc, teacher); err != nil {
 			return err
 		}
-		lock, err := q.LockSupportTeacher(ctx, teacher)
-		if err != nil {
+		if _, err := q.LockSupportTeacher(ctx, teacher); err != nil {
 			return err
-		}
-		if lock.Ended {
-			return &StateError{CodeOff, "They're switched off: switch them on first."}
 		}
 		was, err := s.adminTeacher(ctx, q, sc, teacher) // as it is under the lock
 		if err != nil {
 			return err
+		}
+		if was.Ended {
+			return &StateError{CodeOff, "They're switched off: switch them on first."}
 		}
 		if err := s.logRecord(ctx, q, by, was, in); err != nil {
 			return err
@@ -411,8 +444,8 @@ func (s *Service) RemoveTeacher(ctx context.Context, sc scope.Offices, by string
 		if err != nil {
 			return err
 		}
-		if t.MadeHere {
-			return &StateError{CodeUsed, "Their account was made here: switch it off instead."}
+		if t.MadeHere || t.Joined {
+			return &StateError{CodeUsed, "Their account was made here: switch them off instead."}
 		}
 		if _, err := q.LockSupportTeacher(ctx, teacher); err != nil {
 			return err

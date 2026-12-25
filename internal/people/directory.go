@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -63,7 +64,8 @@ func (d *Directory) ByLoginPhone(ctx context.Context, phone string) (Person, err
 	return p, nil
 }
 
-// Get returns a stored person, active or not.
+// Get returns a stored person, active or not. An office account that was
+// joined to its HolliHop card (spec 36.6) is the card's teacher.
 func (d *Directory) Get(ctx context.Context, kind string, id int32) (Person, error) {
 	switch kind {
 	case KindStudent:
@@ -76,6 +78,11 @@ func (d *Directory) Get(ctx context.Context, kind string, id int32) (Person, err
 		return p, nil
 	case KindTeacher:
 		r, err := d.q.GetTeacher(ctx, id)
+		if errors.Is(err, pgx.ErrNoRows) && id <= lastOfficeID { // joined to their card a moment ago
+			if id, err = d.q.JoinedInto(ctx, strconv.Itoa(int(id))); err == nil {
+				r, err = d.q.GetTeacher(ctx, id)
+			}
+		}
 		if err != nil {
 			return Person{}, notFound(err)
 		}

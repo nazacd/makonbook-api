@@ -326,6 +326,11 @@ func (s *Service) TelegramTicket(ctx context.Context, ticket, deviceID string) (
 		return LoginResult{}, err
 	}
 	acc := *t.telegram
+	if acc.Phone != "" { // it may become theirs: numbers are given out one at a time
+		if err := people.LockPhones(ctx, tx); err != nil {
+			return LoginResult{}, err
+		}
+	}
 	dir := people.NewDirectory(tx)
 
 	var p people.Person
