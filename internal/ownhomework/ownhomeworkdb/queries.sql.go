@@ -1053,10 +1053,11 @@ func (q *Queries) Lessons(ctx context.Context, arg LessonsParams) ([]LessonsRow,
 }
 
 const listSets = `-- name: ListSets :many
-SELECT id, teacher_id, title, subject, state, problem, note, file, file_name, file_sha, pages, page_files, old_files, archived_at, created_at, updated_at FROM homework_sets
-WHERE teacher_id = $1 AND (archived_at IS NOT NULL) = $2::bool
-  AND ($3::text = '' OR title ILIKE '%' || $3::text || '%')
-ORDER BY created_at DESC, id LIMIT $5 OFFSET $4
+SELECT s.id, s.teacher_id, s.title, s.subject, s.state, s.problem, s.note, s.file, s.file_name, s.file_sha, s.pages, s.page_files, s.old_files, s.archived_at, s.created_at, s.updated_at FROM homework_sets s
+WHERE s.teacher_id = $1 AND (s.archived_at IS NOT NULL) = $2::bool
+  AND ($3::text = '' OR s.title ILIKE '%' || $3::text || '%')
+ORDER BY greatest(s.created_at, (SELECT max(a.created_at) FROM assignments a WHERE a.set_id = s.id)) DESC, s.id
+LIMIT $5 OFFSET $4
 `
 
 type ListSetsParams struct {
@@ -1067,6 +1068,7 @@ type ListSetsParams struct {
 	Lim       int32
 }
 
+// Last used first: given, or made.
 func (q *Queries) ListSets(ctx context.Context, arg ListSetsParams) ([]HomeworkSet, error) {
 	rows, err := q.db.Query(ctx, listSets,
 		arg.TeacherID,

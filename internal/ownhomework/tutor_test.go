@@ -30,7 +30,7 @@ func (b *brain) Solve(context.Context, tutor.Question) (string, error) { return 
 func TestMako(t *testing.T) {
 	w := newWorld(t)
 	ctx := t.Context()
-	set := w.ready(1)
+	set := w.ready()
 	w.do(200, "POST", base+"/give", w.teacher, body{"key": key(1), "set_id": set, "group_ids": []int{100}})
 	qs := w.questions(set)
 	id, four := qs[0]["id"].(string), qs[3]["id"].(string)
@@ -90,7 +90,7 @@ func TestMako(t *testing.T) {
 // questions alone. Everything else works.
 func TestNoAI(t *testing.T) {
 	w := newWorld(t)
-	set := w.ready(1)
+	set := w.ready()
 	say := func(allowed bool) {
 		t.Helper()
 		if err := permissions.SetAI(t.Context(), w.pool, "teacher", 10, allowed); err != nil {

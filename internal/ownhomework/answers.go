@@ -60,7 +60,8 @@ func tight(s string) string {
 	rs := []rune(strings.ToLower(plain(s)))
 	var b strings.Builder
 	for i, r := range rs {
-		if r == ' ' && !(i > 0 && i+1 < len(rs) && unicode.IsDigit(rs[i-1]) && unicode.IsDigit(rs[i+1])) {
+		between := i > 0 && i+1 < len(rs) && unicode.IsDigit(rs[i-1]) && unicode.IsDigit(rs[i+1])
+		if r == ' ' && !between {
 			continue
 		}
 		b.WriteRune(r)

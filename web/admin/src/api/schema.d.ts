@@ -8784,7 +8784,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The teacher's saved sets, newest first */
+        /** The teacher's saved sets, last used (given or made) first */
         get: operations["homeworkSets"];
         put?: never;
         post?: never;

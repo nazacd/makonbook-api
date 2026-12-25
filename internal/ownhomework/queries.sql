@@ -84,11 +84,13 @@ SELECT * FROM homework_sets WHERE id = @id AND teacher_id = @teacher_id FOR UPDA
 -- name: LockSetByID :one
 SELECT * FROM homework_sets WHERE id = @id FOR UPDATE;
 
+-- Last used first: given, or made.
 -- name: ListSets :many
-SELECT * FROM homework_sets
-WHERE teacher_id = @teacher_id AND (archived_at IS NOT NULL) = @archived::bool
-  AND (@q::text = '' OR title ILIKE '%' || @q::text || '%')
-ORDER BY created_at DESC, id LIMIT @lim OFFSET @off;
+SELECT s.* FROM homework_sets s
+WHERE s.teacher_id = @teacher_id AND (s.archived_at IS NOT NULL) = @archived::bool
+  AND (@q::text = '' OR s.title ILIKE '%' || @q::text || '%')
+ORDER BY greatest(s.created_at, (SELECT max(a.created_at) FROM assignments a WHERE a.set_id = s.id)) DESC, s.id
+LIMIT @lim OFFSET @off;
 
 -- name: CountSets :one
 SELECT count(*)::int FROM homework_sets

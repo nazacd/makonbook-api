@@ -471,9 +471,9 @@ func (w *world) tap(set string, q body, tap body) body {
 }
 
 // ready is a set with everything checked: question 6 left out, 5 is D.
-func (w *world) ready(n int) string {
+func (w *world) ready() string {
 	w.t.Helper()
-	set := w.imported(n)
+	set := w.imported(1)
 	qs := w.questions(set)
 	w.tap(set, qs[1], body{"do": "ok"})
 	w.tap(set, qs[4], body{"do": "answer", "answer": "D"})

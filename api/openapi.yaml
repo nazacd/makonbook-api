@@ -11945,7 +11945,7 @@ paths:
           content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
   /v1/teacher/homework/sets:
     get:
-      summary: The teacher's saved sets, newest first
+      summary: The teacher's saved sets, last used (given or made) first
       operationId: homeworkSets
       tags: [homework]
       security: [{ bearer: [] }]

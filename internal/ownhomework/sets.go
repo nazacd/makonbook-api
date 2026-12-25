@@ -248,7 +248,7 @@ func (s *Service) Set(ctx context.Context, teacher int32, id string) (Set, error
 	return out[0], nil
 }
 
-// Sets lists the teacher's sets, newest first.
+// Sets lists the teacher's sets, last used (given or made) first.
 func (s *Service) Sets(ctx context.Context, teacher int32, search string, archived bool, offset, limit int32) ([]Set, int, error) {
 	// What the teacher types is no pattern.
 	search = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(clip(strings.TrimSpace(search), 100))

@@ -11,7 +11,7 @@ import (
 // stays.
 func TestMigrationsWithRows(t *testing.T) {
 	w := newWorld(t)
-	set := w.ready(1)
+	set := w.ready()
 	w.do(200, "POST", base+"/give", w.teacher, body{"key": key(1), "set_id": set, "group_ids": []int{100}})
 	as := value[string](w, `SELECT id::text FROM assignments`)
 	work := w.do(200, "POST", "/v1/me/assignments/"+as+"/start", w.s1, nil)["id"].(string)

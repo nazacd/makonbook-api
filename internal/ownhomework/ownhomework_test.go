@@ -410,6 +410,13 @@ func TestGiveAndResults(t *testing.T) {
 		t.Errorf("the homework lost a question: %v", a["items"])
 	}
 
+	// The list has the last used first: this older set, given since.
+	w.exec(`INSERT INTO homework_sets (teacher_id, title, subject, state, file_sha, created_at) VALUES (10, 'Newer', 'math', 'read', '', now() - interval '1 minute')`)
+	w.exec(`UPDATE homework_sets SET created_at = now() - interval '1 day' WHERE id = $1`, set)
+	if l := list(w.do(200, "GET", base+"/sets", w.teacher, nil)["sets"]); len(l) != 2 || obj(l[0])["id"] != set {
+		t.Errorf("last used first: %v", l)
+	}
+
 	// "The same as last time": from the assignment, without what is left out.
 	last := obj(obj(list(w.do(200, "GET", base+"?group_id=100", w.teacher, nil)["groups"])[0])["last_given"])
 	if last["assignment_id"] != id || last["set_id"] != set {
@@ -438,7 +445,7 @@ func TestGiveAndResults(t *testing.T) {
 // A teacher's questions never turn up where the bank's do.
 func TestApartFromTheBank(t *testing.T) {
 	w := newWorld(t)
-	set := w.ready(1)
+	set := w.ready()
 	w.do(200, "POST", base+"/give", w.teacher, body{"key": key(1), "set_id": set, "group_ids": []int{100}})
 	id := w.questions(set)[0]["id"].(string)
 	as := value[string](w, `SELECT id::text FROM assignments`)
