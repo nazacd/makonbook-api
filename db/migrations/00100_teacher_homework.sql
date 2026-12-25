@@ -1,6 +1,6 @@
 -- +goose Up
 -- Teachers' own homework from a PDF, their saved sets, and the reminder to
--- give homework (spec 44). New tables only; 00100 changes the live ones.
+-- give homework (spec 44). New tables only; 00101 changes the live ones.
 
 -- What the office sets (one row).
 CREATE TABLE homework_settings (

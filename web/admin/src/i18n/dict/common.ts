@@ -56,10 +56,10 @@ export const ru: Dict = {
   Examiner: 'Экзаменатор',
   'Everything. Opens on the school overview; the rest waits under More.': 'Всё. Открывается на обзоре школы, остальное в разделе «Ещё».',
   'Everything, all of it open in the sidebar, and the Arena’s moderation.': 'Всё сразу открыто в боковой панели, плюс модерация Арены.',
-  'Runs the school: the figures, attendance, HolliHop, the rating, support, the courses’ delays and their review, and the admins. No exams, no Arena.':
-    'Управляет школой: показатели, посещаемость, HolliHop, рейтинг, поддержка, отставания по курсам и их проверка, администраторы. Без экзаменов и Арены.',
-  'Attendance, HolliHop, support, parents and the courses’ delays of their branches only.':
-    'Посещаемость, HolliHop, поддержка, родители и отставания по курсам только своих филиалов.',
+  'Runs the school: the figures, attendance, HolliHop, the rating, support, the courses’ delays and their review, homework, and the admins. No exams, no Arena.':
+    'Управляет школой: показатели, посещаемость, HolliHop, рейтинг, поддержка, отставания по курсам и их проверка, домашние задания, администраторы. Без экзаменов и Арены.',
+  'Attendance, HolliHop, support, parents, the courses’ delays and homework of their branches only.':
+    'Посещаемость, HolliHop, поддержка, родители, отставания по курсам и домашние задания только своих филиалов.',
   'Practice tests, competitions, issue reports, support teachers and topics, and the review of large lesson changes.':
     'Пробные тесты, соревнования, сообщения об ошибках, преподаватели поддержки и темы, а также проверка больших смен урока.',
   'Monthly, mid-term and final exams: sets them, types and checks the papers, publishes, answers re-checks, keeps the grade rules. Nothing else.':
@@ -292,10 +292,10 @@ export const uz: Dict = {
   Examiner: 'Imtihon oluvchi',
   'Everything. Opens on the school overview; the rest waits under More.': 'Hammasi. Maktab koʻrsatkichlaridan boshlanadi, qolgani «Yana» boʻlimida.',
   'Everything, all of it open in the sidebar, and the Arena’s moderation.': 'Hammasi yon panelda ochiq, Arena moderatsiyasi ham.',
-  'Runs the school: the figures, attendance, HolliHop, the rating, support, the courses’ delays and their review, and the admins. No exams, no Arena.':
-    'Maktabni boshqaradi: koʻrsatkichlar, davomat, HolliHop, reyting, qoʻshimcha yordam, kurslardagi kechikishlar va ularni tekshirish, adminlar. Imtihonlar va Arena yoʻq.',
-  'Attendance, HolliHop, support, parents and the courses’ delays of their branches only.':
-    'Faqat oʻz filiallarining davomati, HolliHop, qoʻshimcha yordami, ota-onalari va kurslardagi kechikishlar.',
+  'Runs the school: the figures, attendance, HolliHop, the rating, support, the courses’ delays and their review, homework, and the admins. No exams, no Arena.':
+    'Maktabni boshqaradi: koʻrsatkichlar, davomat, HolliHop, reyting, qoʻshimcha yordam, kurslardagi kechikishlar va ularni tekshirish, uy vazifalari, adminlar. Imtihonlar va Arena yoʻq.',
+  'Attendance, HolliHop, support, parents, the courses’ delays and homework of their branches only.':
+    'Faqat oʻz filiallarining davomati, HolliHop, qoʻshimcha yordami, ota-onalari, kurslardagi kechikishlar va uy vazifalari.',
   'Practice tests, competitions, issue reports, support teachers and topics, and the review of large lesson changes.':
     'Mashq testlari, musobaqalar, xato haqida xabarlar, qoʻshimcha yordam oʻqituvchilari va mavzular, katta dars oʻzgarishlarini tekshirish.',
   'Monthly, mid-term and final exams: sets them, types and checks the papers, publishes, answers re-checks, keeps the grade rules. Nothing else.':

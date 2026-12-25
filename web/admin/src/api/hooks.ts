@@ -2153,3 +2153,51 @@ export function useHomeworkAlerts(day: string, officeId: number | undefined) {
     placeholderData: keepPreviousData,
   });
 }
+
+export type HomeworkSettings = Schemas["HomeworkSettings"];
+export type HomeworkOfficeGroup = Schemas["HomeworkOfficeGroup"];
+export type HomeworkUsage = Schemas["HomeworkUsage"];
+
+/** The homework reminders' switch, the import's switch and limits. */
+export function useHomeworkSettings() {
+  return useQuery({
+    queryKey: ["homework", "settings"],
+    queryFn: () => call(api.GET("/v1/admin/homework/settings")),
+  });
+}
+
+export function useSaveHomeworkSettings() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: Partial<Omit<HomeworkSettings, "updated_by" | "updated_at" | "import_ready" | "used_month">>) =>
+      call(api.PUT("/v1/admin/homework/settings", { params: { header: CSRF }, body })),
+    onSuccess: (saved) => qc.setQueryData(["homework", "settings"], saved),
+  });
+}
+
+/** Groups and their homework over the last two weeks (all: also those that always had some). */
+export function useHomeworkGroups(office: number | undefined, all: boolean) {
+  return useQuery({
+    queryKey: ["homework", "groups", office, all],
+    queryFn: () => call(api.GET("/v1/admin/homework/groups", { params: { query: { office_id: office, all } } })),
+    placeholderData: keepPreviousData,
+  });
+}
+
+/** Switch the reminder off or on for one group. */
+export function useHomeworkReminders() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ group, on }: { group: number; on: boolean }) =>
+      call(api.PUT("/v1/admin/homework/groups/{groupId}/reminders", { params: { header: CSRF, path: { groupId: group } }, body: { on } })),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["homework", "groups"] }),
+  });
+}
+
+/** What reading teachers' PDFs used, by month and teacher. */
+export function useHomeworkUsage() {
+  return useQuery({
+    queryKey: ["homework", "usage"],
+    queryFn: () => call(api.GET("/v1/admin/homework/usage")),
+  });
+}

@@ -155,6 +155,20 @@ const router = createBrowserRouter([
           Component: (await import("./courses/GroupPage")).CourseGroupPage,
         }),
       },
+      // Teachers' homework (spec 44.10): the homework right, its imports the
+      // homework_costs right.
+      {
+        path: "homework",
+        lazy: async () => ({
+          Component: (await import("./homework/GroupsPage")).HomeworkGroupsPage,
+        }),
+      },
+      {
+        path: "homework/imports",
+        lazy: async () => ({
+          Component: (await import("./homework/ImportsPage")).HomeworkImportsPage,
+        }),
+      },
       { path: "support", element: <Navigate to="/support/teachers" replace /> },
       {
         path: "support/teachers",

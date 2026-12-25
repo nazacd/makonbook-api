@@ -11889,7 +11889,7 @@ paths:
       responses:
         "200":
           description: The group
-          content: { application/json: { schema: { $ref: "#/components/schemas/HomeworkGroup" } } }
+          content: { application/json: { schema: { $ref: "#/components/schemas/HomeworkGiveGroup" } } }
         "400": { $ref: "#/components/responses/Error" }
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
@@ -12209,6 +12209,8 @@ paths:
       operationId: saveAdminHomeworkSettings
       tags: [admin]
       security: [{ adminCookie: [] }]
+      parameters:
+        - { $ref: "#/components/parameters/AdminCSRF" }
       requestBody:
         required: true
         content: { application/json: { schema: { type: object, properties: { reminders_on: { type: boolean }, import_on: { type: boolean }, max_mb: { type: integer, minimum: 1, maximum: 40 }, max_pages: { type: integer, minimum: 1, maximum: 100 }, per_day: { type: integer, minimum: 0, maximum: 100 }, per_month: { type: integer, minimum: 0, maximum: 100000 } } } } }
@@ -12247,6 +12249,7 @@ paths:
       tags: [admin]
       security: [{ adminCookie: [] }]
       parameters:
+        - { $ref: "#/components/parameters/AdminCSRF" }
         - { name: groupId, in: path, required: true, schema: { type: integer } }
       requestBody:
         required: true
@@ -15905,7 +15908,7 @@ components:
       required: [import, groups, sets]
       properties:
         import: { $ref: "#/components/schemas/HomeworkLimits" }
-        groups: { type: array, items: { $ref: "#/components/schemas/HomeworkGroup" }, description: "The one asked for, then those that need homework, then by name" }
+        groups: { type: array, items: { $ref: "#/components/schemas/HomeworkGiveGroup" }, description: "The one asked for, then those that need homework, then by name" }
         sets: { type: array, items: { $ref: "#/components/schemas/HomeworkSet" }, description: "The five used or made last, those that can be given first" }
     HomeworkLimits:
       type: object
@@ -15918,7 +15921,7 @@ components:
         max_pages: { type: integer }
         per_day: { type: integer }
         left_today: { type: integer }
-    HomeworkGroup:
+    HomeworkGiveGroup:
       type: object
       required: [id, name, subject, needs, lesson, next_lesson_at, give, last_given, had_set_at]
       properties:
