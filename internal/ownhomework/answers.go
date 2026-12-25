@@ -54,8 +54,43 @@ func plain(s string) string {
 	return s
 }
 
+// tight is an answer without the spaces that mean nothing: "2 1/3" keeps its
+// own, or it would be 21/3.
+func tight(s string) string {
+	rs := []rune(strings.ToLower(plain(s)))
+	var b strings.Builder
+	for i, r := range rs {
+		if r == ' ' && !(i > 0 && i+1 < len(rs) && unicode.IsDigit(rs[i-1]) && unicode.IsDigit(rs[i+1])) {
+			continue
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
+}
+
+var (
+	mixed     = regexp.MustCompile(`^(-?)(\d+) (\d+/\d+)$`)        // 2 1/3
+	thousands = regexp.MustCompile(`^-?\d{1,3}( \d{3})+(\.\d+)?$`) // 12 500
+)
+
 func number(s string) (*big.Rat, bool) {
-	return practice.ParseNumber(strings.ReplaceAll(plain(s), " ", ""))
+	s = tight(s)
+	if m := mixed.FindStringSubmatch(s); m != nil {
+		whole, ok1 := practice.ParseNumber(m[2])
+		part, ok2 := practice.ParseNumber(m[3])
+		if !ok1 || !ok2 {
+			return nil, false
+		}
+		n := whole.Add(whole, part)
+		if m[1] == "-" {
+			n.Neg(n)
+		}
+		return n, true
+	}
+	if thousands.MatchString(s) {
+		s = strings.ReplaceAll(s, " ", "")
+	}
+	return practice.ParseNumber(s)
 }
 
 // kindOne is the kind of one accepted answer.
@@ -110,11 +145,8 @@ func (s *Service) Grade(ctx context.Context, q practice.PackageQuestion, answer 
 	if strings.TrimSpace(answer) == "" {
 		return false, nil
 	}
-	if q.Correct(answer) {
-		return true, nil
-	}
 	if q.Type == "mcq" {
-		return false, nil
+		return q.Correct(answer), nil
 	}
 	var down error
 	for _, want := range q.Accepted {
@@ -132,7 +164,6 @@ func (s *Service) Grade(ctx context.Context, q practice.PackageQuestion, answer 
 // same compares an accepted answer with a typed one.
 func (s *Service) same(ctx context.Context, want, given string) (bool, error) {
 	w, g := plain(want), plain(given)
-	tight := func(x string) string { return strings.ToLower(strings.ReplaceAll(x, " ", "")) }
 	if tight(w) == tight(g) {
 		return true, nil
 	}
@@ -205,6 +236,20 @@ func bareText(s string) string {
 	return s
 }
 
+var (
+	bars    = regexp.MustCompile(`\|([^|]+)\|`)
+	rootOf  = regexp.MustCompile(`√\s*(\d+(?:\.\d+)?|[A-Za-z])`)
+	rootAll = regexp.MustCompile(`√\s*\(`)
+)
+
+// asCheck writes an accepted answer as the marker's checks are written: a
+// teacher may have typed √3, x² or |x|.
+func asCheck(s string) string {
+	s = bars.ReplaceAllString(s, "Abs($1)")
+	s = rootAll.ReplaceAllString(rootOf.ReplaceAllString(s, "sqrt($1)"), "sqrt(")
+	return strings.NewReplacer("²", "^2", "³", "^3", "π", "pi", "÷", "/").Replace(s)
+}
+
 // mark asks the marker whether given is the same maths as want. Without a
 // marker only what was compared above counts; one that doesn't answer is
 // practice.ErrMarkerUnavailable.
@@ -212,6 +257,7 @@ func (s *Service) mark(ctx context.Context, task, field, want, given string) (bo
 	if !s.marker.On() || len([]rune(given)) > maxTyped {
 		return false, nil
 	}
+	want = asCheck(want)
 	sym, _ := json.Marshal(map[string]string{"task": task, field: want, "answer": want})
 	m, err := s.marker.Mark(ctx, marker.Request{Item: "homework", Form: "free", Sym: sym, Parts: []string{given}})
 	if errors.Is(err, marker.ErrRejected) {

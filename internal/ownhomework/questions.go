@@ -238,7 +238,7 @@ func (x own) suggestions() []Suggestion {
 
 // alike: the same answer as far as can be told without the marker.
 func alike(a, b string) bool {
-	if strings.EqualFold(strings.ReplaceAll(plain(a), " ", ""), strings.ReplaceAll(plain(b), " ", "")) {
+	if tight(a) == tight(b) {
 		return true
 	}
 	x, okX := number(a)

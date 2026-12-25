@@ -557,7 +557,7 @@ func TestEditing(t *testing.T) {
 
 func TestAnswers(t *testing.T) {
 	for a, want := range map[string]string{
-		"12": "number", "-0.5": "number", "0,5": "number", "3/4": "number", "x = 5": "number", "1 000": "number",
+		"12": "number", "-0.5": "number", "0,5": "number", "3/4": "number", "x = 5": "number", "1 000": "number", "2 1/3": "number", "|x|": "expression",
 		"x^2 - 9": "expression", "2sqrt(3)": "expression", "2√3": "expression", "5a": "expression", "x": "expression", "3pi": "expression", "a = 2b": "equation",
 		"y = 2x + 3": "equation", "2; -3": "list", "x = 2; x = -3": "list", "no solution": "text", "Paris": "text", "x > 3": "text", "went": "text",
 		"yes; no": "text", "25%": "text", "10:30": "text", "well-known": "text", "log_2(8)": "text",
@@ -582,6 +582,7 @@ func TestAnswers(t *testing.T) {
 		{"x^2 - 9", "x^2-9", true}, {"x^2-9", "(x+3)(x-3)", true}, {"x^2-9", "x^2+9", false}, {"y = 2x + 3", "2x - y + 3 = 0", true}, {"y = 2x+3", "y = 3x", false},
 		{"2; -3", "-3; 2", true}, {"2; -3", "x = 2, x = -3", true}, {"2; -3", "2 or -3", true}, {"2; -3", "2", false}, {"2; 2", "2; 3", false}, {"2; -3", "2; -3; 4", false},
 		{"Paris", " paris. ", true}, {"the sun", "Sun", true}, {"went", "gone", false}, {"x > 3", "x>3", true}, {"no solution", "No solution", true},
+		{"2 1/3", "7/3", true}, {"2 1/3", "21/3", false}, {"21/3", "2 1/3", false}, {"-1 1/2", "-1.5", true}, {"12500", "12 500", true}, {"12", "1 2", false},
 		{"log(8)", "log (8)", true}, {"x^2-9", "", false}, {"x^2-9", "I don't know", false},
 	} {
 		if got, err := grade([]string{c.accepted}, c.given); err != nil || got != c.want {
