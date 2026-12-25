@@ -97,14 +97,16 @@ func (t *tools) Extract(_ context.Context, pdf []byte, _, _ int) ([]byte, error)
 func (t *tools) SVG(context.Context, []byte, int) ([]byte, error) {
 	return nil, errors.New("no SVG is drawn for a homework")
 }
-func (t *tools) Render(_ context.Context, _ []byte, pages []int, dpi int) (map[int][]byte, error) {
+func (t *tools) Render(_ context.Context, _ []byte, pages []int, _ int) (map[int][]byte, error) {
 	out := map[int][]byte{}
 	for _, p := range pages {
-		img := image.NewGray(image.Rect(0, 0, dpi*8, dpi*11))
+		// As wide as a light page, whatever the dpi: shrinking real ones is
+		// slow under the race detector (TestImportWithoutTypesetter does it).
+		img := image.NewGray(image.Rect(0, 0, 1100, 1512))
 		for i := range img.Pix {
 			img.Pix[i] = 255
 		}
-		img.Set(dpi, dpi, color.Black)
+		img.Set(150, 150, color.Black)
 		var b bytes.Buffer
 		_ = png.Encode(&b, img)
 		out[p] = b.Bytes()
@@ -429,9 +431,9 @@ func (w *world) upload(token string, n int, file []byte) (int, body) {
 }
 
 // imported is a set that was read.
-func (w *world) imported(n int) string {
+func (w *world) imported() string {
 	w.t.Helper()
-	status, set := w.upload(w.teacher, n, madeUp(1000+n, 7))
+	status, set := w.upload(w.teacher, 1, madeUp(1001, 7))
 	if status != 201 {
 		w.t.Fatalf("finish: %d %v", status, set)
 	}
@@ -473,7 +475,7 @@ func (w *world) tap(set string, q body, tap body) body {
 // ready is a set with everything checked: question 6 left out, 5 is D.
 func (w *world) ready() string {
 	w.t.Helper()
-	set := w.imported(1)
+	set := w.imported()
 	qs := w.questions(set)
 	w.tap(set, qs[1], body{"do": "ok"})
 	w.tap(set, qs[4], body{"do": "answer", "answer": "D"})

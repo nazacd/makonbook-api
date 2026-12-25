@@ -130,7 +130,7 @@ func TestUpload(t *testing.T) {
 
 func TestImportAndCheck(t *testing.T) {
 	w := newWorld(t)
-	set := w.imported(1)
+	set := w.imported()
 	view := w.do(200, "GET", base+"/sets/"+set, w.teacher, nil)
 	if view["state"] != "check" || view["questions"] != 6.0 || view["to_check"] != 3.0 || view["pictures"] != 1.0 || obj(view["file"])["pages"] != 2.0 {
 		t.Fatalf("the set: %v", view)
@@ -299,7 +299,7 @@ func TestImportFails(t *testing.T) {
 
 func TestGiveAndResults(t *testing.T) {
 	w := newWorld(t)
-	set := w.imported(1)
+	set := w.imported()
 	e := w.refused(409, CodeSetNotReady, "POST", base+"/give", w.teacher, body{"key": key(1), "set_id": set, "group_ids": []int{100}})
 	if e["to_check"] != 3.0 {
 		t.Errorf("to check: %v", e)
@@ -476,7 +476,7 @@ func TestApartFromTheBank(t *testing.T) {
 
 func TestEditing(t *testing.T) {
 	w := newWorld(t)
-	set := w.imported(1)
+	set := w.imported()
 	two := w.questions(set)[1]
 	p := base + "/sets/" + set + "/questions/" + two["id"].(string)
 	fig := obj(list(two["figures"])[0])["key"].(string)

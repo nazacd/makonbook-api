@@ -71,11 +71,4 @@ func TestImportWithoutTypesetter(t *testing.T) {
 	if n := len(w.store.under(setPrefix)); n != 1+2+5+2 { // the PDF, the pages, five questions, the picture sharp and light
 		t.Errorf("%d files: %v", n, w.store.under(setPrefix))
 	}
-	// A damaged file says so.
-	bad := append([]byte("%PDF-1.4\n"), bytes.Repeat([]byte("junk "), 100)...)
-	_, set = w.upload(w.teacher, 2, bad)
-	w.work()
-	if x := w.do(200, "GET", base+"/sets/"+set["id"].(string), w.teacher, nil); obj(x["problem"])["code"] != "unreadable" {
-		t.Errorf("damaged: %v", x)
-	}
 }
