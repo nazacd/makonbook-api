@@ -51,7 +51,7 @@ type Message struct {
 	Role      string    `json:"role"` // student, mako
 	Body      string    `json:"body"`
 	CreatedAt time.Time `json:"created_at"`
-	// Reported: Mako's answer, and the student reported it (spec 44.5).
+	// Reported: Mako's answer, and the student reported it (spec 45.5).
 	Reported bool `json:"reported"`
 }
 

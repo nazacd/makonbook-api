@@ -317,7 +317,7 @@ func (d *Directory) SetName(ctx context.Context, kind string, id int32, first bo
 	return nil
 }
 
-// AcceptName is SetName for a name the office accepted (spec 44.2). A web
+// AcceptName is SetName for a name the office accepted (spec 45.2). A web
 // account that chose no names of its own gets it as the name it signed up
 // with, which HolliHop's replaces when the person enrols.
 func (d *Directory) AcceptName(ctx context.Context, kind string, id int32, first bool, name string) error {

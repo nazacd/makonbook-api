@@ -53,7 +53,7 @@ func (h *Handler) WithPush(on bool) *Handler {
 }
 
 // WithPages says which contact address and privacy policy the app shows (spec
-// 44.4); an empty one is left out.
+// 45.4); an empty one is left out.
 func (h *Handler) WithPages(contactEmail, privacyURL string) *Handler {
 	h.contactEmail, h.privacyURL = contactEmail, privacyURL
 	return h

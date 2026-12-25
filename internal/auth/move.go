@@ -29,7 +29,7 @@ func MoveStudent(ctx context.Context, tx authdb.DBTX, from, to int32) error {
 	if err := q.MoveStudentTelegram(ctx, authdb.MoveStudentTelegramParams(p)); err != nil {
 		return fmt.Errorf("move the Telegram link of %d: %w", from, err)
 	}
-	return nil // what they answered moved with their row (00097)
+	return nil // what they answered moved with their row (00098)
 }
 
 // EndSessions signs a person out everywhere, inside the caller's transaction

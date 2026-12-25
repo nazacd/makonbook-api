@@ -805,7 +805,7 @@ func (s *Service) checkNames(ctx context.Context, q *db.Queries, b *book, name s
 const withheldName = "Not checked: somebody with a similar name doesn't let the AI read their data. Please compare the names yourself."
 
 // mayBeRefused says whether a certificate's name must not go to the AI: when
-// one of the students alike said no (spec 44.1), or anybody else who did is as
+// one of the students alike said no (spec 45.1), or anybody else who did is as
 // alike to it as Find looks for, or when that can't be told. A person then
 // compares the names, and nothing is kept of it.
 func (s *Service) mayBeRefused(ctx context.Context, q *db.Queries, b *book, name string, cands []Candidate) bool {
@@ -819,7 +819,7 @@ func (s *Service) mayBeRefused(ctx context.Context, q *db.Queries, b *book, name
 		if r.PersonKind == people.KindStudent && slices.ContainsFunc(cands, func(c Candidate) bool { return c.ID == r.PersonID }) {
 			return true
 		}
-		for _, n := range []string{r.FirstName + " " + r.LastName, r.OwnFirst + " " + r.OwnLast, r.Waiting} {
+		for _, n := range []string{r.FirstName + " " + r.LastName, r.OwnFirst + " " + r.OwnLast, r.StaffName, r.Waiting} {
 			names = append(names, Person{ID: r.PersonID, Name: n})
 		}
 		if st, ok := b.students[r.PersonID]; ok && r.PersonKind == people.KindStudent { // as HolliHop has them now

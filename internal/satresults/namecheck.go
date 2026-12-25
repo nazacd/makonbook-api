@@ -34,7 +34,7 @@ type NameVerdict struct {
 	Same   bool
 	Reason string
 	// Withheld: nobody was asked, because a student said no to the AI (spec
-	// 44.1); a person decides.
+	// 45.1); a person decides.
 	Withheld bool
 }
 

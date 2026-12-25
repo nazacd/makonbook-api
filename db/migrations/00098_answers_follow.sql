@@ -1,5 +1,5 @@
 -- +goose Up
--- The changes to tables in use for 00096, each lock for a moment (they stop
+-- The changes to tables in use for 00097, each lock for a moment (they stop
 -- writing, not reading), the busiest last.
 SET LOCAL lock_timeout = '5s';
 
@@ -8,8 +8,8 @@ SET LOCAL lock_timeout = '5s';
 ALTER TABLE apple_links ADD COLUMN refresh_token text, ADD COLUMN client_id text;
 
 -- What people answered follows them by the database itself, so that an image
--- from before 00096, which doesn't know the answers, can't lose somebody's no
--- (spec 44.1). An office account joined to its HolliHop card:
+-- from before 00097, which doesn't know the answers, can't lose somebody's no
+-- (spec 45.1). An office account joined to its HolliHop card:
 -- +goose StatementBegin
 CREATE FUNCTION answers_join() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN

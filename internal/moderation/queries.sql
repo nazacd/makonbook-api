@@ -8,7 +8,7 @@ DELETE FROM moderation_checks
 WHERE (outcome = 'allowed' AND created_at < now() - interval '30 days')
    OR created_at < now() - interval '1 year';
 
--- Texts waiting for a person (spec 44.2): their writer doesn't let the AI read them.
+-- Texts waiting for a person (spec 45.2): their writer doesn't let the AI read them.
 
 -- name: Wait :exec
 INSERT INTO moderation_waiting (kind, subject, person_kind, person_id, body)

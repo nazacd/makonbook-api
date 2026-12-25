@@ -432,7 +432,7 @@ func TestNoFollowsWhoEnrols(t *testing.T) {
 }
 
 // An image from before the answers doesn't move them: the database does
-// (00097). Here is what those images run.
+// (00098). Here is what those images run.
 func TestNoSurvivesAnOlderImage(t *testing.T) {
 	a := setupAccounts(t, nil)
 	self := func(id int32) {

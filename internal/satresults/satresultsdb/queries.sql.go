@@ -828,11 +828,13 @@ const noAINames = `-- name: NoAINames :many
 SELECT p.person_kind, p.person_id, coalesce(s.first_name, t.first_name, '')::text AS first_name, coalesce(s.last_name, t.last_name, '')::text AS last_name,
        coalesce(s.first_name_custom, t.first_name_custom, s.first_name, t.first_name, '')::text AS own_first,
        coalesce(s.last_name_custom, t.last_name_custom, s.last_name, t.last_name, '')::text AS own_last,
+       coalesce(e.name, '')::text AS staff_name, -- as the office's staff list has them (spec 44)
        coalesce((SELECT string_agg(w.body, ' ' ORDER BY w.kind) FROM moderation_waiting w
                  WHERE w.person_kind = p.person_kind AND w.person_id = p.person_id AND w.kind IN ('first_name', 'last_name')), '')::text AS waiting
 FROM person_permissions p
 LEFT JOIN students s ON p.person_kind = 'student' AND s.client_id = p.person_id
 LEFT JOIN teachers t ON p.person_kind = 'teacher' AND t.id = p.person_id
+LEFT JOIN staff e ON p.person_kind = 'teacher' AND e.teacher_id = p.person_id
 WHERE p.what = 'ai' AND NOT p.allowed
 `
 
@@ -843,10 +845,11 @@ type NoAINamesRow struct {
 	LastName   string
 	OwnFirst   string
 	OwnLast    string
+	StaffName  string
 	Waiting    string
 }
 
-// Everyone who said no to the AI (spec 44.1), by every name they have here.
+// Everyone who said no to the AI (spec 45.1), by every name they have here.
 func (q *Queries) NoAINames(ctx context.Context) ([]NoAINamesRow, error) {
 	rows, err := q.db.Query(ctx, noAINames)
 	if err != nil {
@@ -863,6 +866,7 @@ func (q *Queries) NoAINames(ctx context.Context) ([]NoAINamesRow, error) {
 			&i.LastName,
 			&i.OwnFirst,
 			&i.OwnLast,
+			&i.StaffName,
 			&i.Waiting,
 		); err != nil {
 			return nil, err

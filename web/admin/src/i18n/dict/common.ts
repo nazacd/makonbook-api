@@ -57,8 +57,8 @@ export const ru: Dict = {
   Examiner: 'Экзаменатор',
   'Everything. Opens on the school overview; the rest waits under More.': 'Всё. Открывается на обзоре школы, остальное в разделе «Ещё».',
   'Everything, all of it open in the sidebar, and the Arena’s moderation.': 'Всё сразу открыто в боковой панели, плюс модерация Арены.',
-  'Runs the school: the figures, attendance, HolliHop, the rating, support, the courses’ delays and their review, and the admins. No exams, no Arena.':
-    'Управляет школой: показатели, посещаемость, HolliHop, рейтинг, поддержка, отставания по курсам и их проверка, администраторы. Без экзаменов и Арены.',
+  'Runs the school: the figures, the employees, attendance, HolliHop, the rating, support, the courses’ delays and their review, and the admins. No exams, no Arena.':
+    'Управляет школой: показатели, сотрудники, посещаемость, HolliHop, рейтинг, поддержка, отставания по курсам и их проверка, администраторы. Без экзаменов и Арены.',
   'Attendance, HolliHop, support, parents and the courses’ delays of their branches only.':
     'Посещаемость, HolliHop, поддержка, родители и отставания по курсам только своих филиалов.',
   'Practice tests, competitions, issue reports, support teachers and topics, and the review of large lesson changes.':
@@ -240,6 +240,21 @@ export const ru: Dict = {
   'Show fewer': 'Свернуть',
   'Share': 'Доля',
   'in the same days of {year}': 'за те же дни {year} года',
+  // Pictures, people and the office (the portraits, the employees, Admins, support).
+  'Replace': 'Заменить',
+  'Upload': 'Загрузить',
+  'The picture is too large, even made smaller.': 'Фото слишком большое, даже после уменьшения.',
+  'That isn’t a picture SATMAKON can use.': 'SATMAKON не может использовать это фото.',
+  'The picture couldn’t be read.': 'Не удалось прочитать фото.',
+  'That isn’t a picture the browser can open (JPEG, PNG or WebP).': 'Браузер не может открыть это фото (нужен JPEG, PNG или WebP).',
+  'The browser can’t draw the picture.': 'Браузер не может отрисовать фото.',
+  Role: 'Роль',
+  'Searching…': 'Ищем…',
+  'No one found.': 'Никого не нашли.',
+  Fired: 'Уволен(а)',
+  Office: 'Администрация',
+  Phone: 'Телефон',
+  'Choose|action': 'Выбрать',
 };
 
 export const uz: Dict = {
@@ -294,8 +309,8 @@ export const uz: Dict = {
   Examiner: 'Imtihon oluvchi',
   'Everything. Opens on the school overview; the rest waits under More.': 'Hammasi. Maktab koʻrsatkichlaridan boshlanadi, qolgani «Yana» boʻlimida.',
   'Everything, all of it open in the sidebar, and the Arena’s moderation.': 'Hammasi yon panelda ochiq, Arena moderatsiyasi ham.',
-  'Runs the school: the figures, attendance, HolliHop, the rating, support, the courses’ delays and their review, and the admins. No exams, no Arena.':
-    'Maktabni boshqaradi: koʻrsatkichlar, davomat, HolliHop, reyting, qoʻshimcha yordam, kurslardagi kechikishlar va ularni tekshirish, adminlar. Imtihonlar va Arena yoʻq.',
+  'Runs the school: the figures, the employees, attendance, HolliHop, the rating, support, the courses’ delays and their review, and the admins. No exams, no Arena.':
+    'Maktabni boshqaradi: koʻrsatkichlar, xodimlar, davomat, HolliHop, reyting, qoʻshimcha yordam, kurslardagi kechikishlar va ularni tekshirish, adminlar. Imtihonlar va Arena yoʻq.',
   'Attendance, HolliHop, support, parents and the courses’ delays of their branches only.':
     'Faqat oʻz filiallarining davomati, HolliHop, qoʻshimcha yordami, ota-onalari va kurslardagi kechikishlar.',
   'Practice tests, competitions, issue reports, support teachers and topics, and the review of large lesson changes.':
@@ -467,4 +482,18 @@ export const uz: Dict = {
   'Show fewer': 'Kamroq koʻrsatish',
   'Share': 'Ulush',
   'in the same days of {year}': '{year}-yilning shu kunlarida',
+  'Replace': 'Almashtirish',
+  'Upload': 'Yuklash',
+  'The picture is too large, even made smaller.': 'Surat kichraytirilgandan keyin ham juda katta.',
+  'That isn’t a picture SATMAKON can use.': 'SATMAKON bu suratdan foydalana olmaydi.',
+  'The picture couldn’t be read.': 'Suratni oʻqib boʻlmadi.',
+  'That isn’t a picture the browser can open (JPEG, PNG or WebP).': 'Brauzer bu suratni ocha olmaydi (JPEG, PNG yoki WebP kerak).',
+  'The browser can’t draw the picture.': 'Brauzer suratni koʻrsata olmaydi.',
+  Role: 'Rol',
+  'Searching…': 'Qidirilmoqda…',
+  'No one found.': 'Hech kim topilmadi.',
+  Fired: 'Ishdan boʻshatilgan',
+  Office: 'Maʼmuriyat',
+  Phone: 'Telefon',
+  'Choose|action': 'Tanlash',
 };

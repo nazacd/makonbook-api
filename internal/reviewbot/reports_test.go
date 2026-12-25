@@ -69,7 +69,7 @@ func TestReportVotes(t *testing.T) {
 	report("math-m1-02", "question", "unclear", "Makes no sense.", 30)
 	report("math-m1-03", "question", "other", "Is the key right?", 20)
 	report("math-m1-04", "technical", "", "The timer froze.", 10) // not for the group
-	// Two students' words the AI may not read (spec 44.1): beside others' on
+	// Two students' words the AI may not read (spec 45.1): beside others' on
 	// one question, alone on another.
 	by = 12
 	report("math-m1-01", "question", "other", "NOT-FOR-THE-AI", 35)

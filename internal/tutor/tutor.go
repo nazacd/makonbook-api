@@ -232,7 +232,7 @@ type Context struct {
 }
 
 // allowed says no (permissions.ErrAIRefused) to a student who doesn't let the
-// AI read what they write (spec 44.1): Mako does nothing for them then, but
+// AI read what they write (spec 45.1): Mako does nothing for them then, but
 // what he told them before stays.
 func (s *Service) allowed(ctx context.Context, who Who) error {
 	refused, err := permissions.AIRefused(ctx, s.pool, people.KindStudent, who.Student)

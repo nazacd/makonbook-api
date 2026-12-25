@@ -4,7 +4,7 @@
 // may be shown; the service records every check for the office and never
 // stands in the way when the check can't answer: a failed or switched-off
 // check lets the text through, unchecked. What someone wrote who doesn't let
-// the AI read it (spec 44) is never sent: Check says so (Verdict.Withheld),
+// the AI read it (spec 45) is never sent: Check says so (Verdict.Withheld),
 // and names, cups and decks wait for a person (waiting.go).
 package moderation
 

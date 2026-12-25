@@ -7,6 +7,7 @@ import { homeOf, LAYOUT, layoutFor, placeOf, scopeLine, tabsFor, type Area } fro
 import { useNow } from '../lib/now';
 import { useTheme } from '../lib/theme';
 import { useWork, workCount } from '../exams/common';
+import { initials } from '../lib/names';
 import { t, tn } from '../i18n';
 import { SignIn } from '../pages/SignIn';
 import { Wordmark } from './brand/Logo';
@@ -42,29 +43,20 @@ function Item({ area, me, active, waiting }: { area: Area; me: Profile; active: 
   );
 }
 
-function initials(name: string) {
-  return name
-    .split(/\s+/)
-    .map((w) => w[0])
-    .join('')
-    .slice(0, 2)
-    .toUpperCase();
-}
-
 function Foot({ me }: { me: Profile }) {
   const signOut = useSignOut();
   const { dark, toggle } = useTheme();
   return (
     <div className="sidebar-foot">
-      <div className="who">
+      <Link to="/profile" className="who" aria-label={t('Your profile')} title={t('Your profile')}>
         <span className="who-avatar" aria-hidden>
-          {initials(me.name)}
+          {me.photo_url ? <img src={me.photo_url} alt="" /> : initials(me.name)}
         </span>
         <div className="who-text">
           <div>{me.name}</div>
           <div className="small faint">{scopeLine(me)}</div>
         </div>
-      </div>
+      </Link>
       <div className="foot-row">
         <LangSwitch />
         <button className="icon-btn" onClick={toggle} aria-label={dark ? t('Light mode') : t('Dark mode')} title={dark ? t('Light mode') : t('Dark mode')}>
@@ -127,7 +119,7 @@ export function Shell() {
 function SideShell({ p }: { p: Profile }) {
   const { pathname } = useLocation();
   const [moreOpen, setMoreOpen] = useState(() => localStorage.getItem(MORE_KEY) === '1');
-  // The texts waiting for a person (spec 44.2), for those who may decide.
+  // The texts waiting for a person (spec 45.2), for those who may decide.
   const texts = useArenaModeration(p.rights.includes('arena')).data?.waiting ?? 0;
   const waiting = (a: Area) => (a.id === 'arena' ? texts : 0);
 

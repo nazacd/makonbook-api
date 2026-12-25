@@ -297,7 +297,7 @@ func TestMakoCannotAnswer(t *testing.T) {
 	}
 }
 
-// Someone who doesn't let the AI read what they write (spec 44.1) revises by
+// Someone who doesn't let the AI read what they write (spec 45.1) revises by
 // the solution alone, and what is done so stays done when they let it again.
 func TestHomeworkWithoutTheAI(t *testing.T) {
 	const get, post = http.MethodGet, http.MethodPost

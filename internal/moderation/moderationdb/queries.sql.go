@@ -265,7 +265,7 @@ type WaitParams struct {
 	Body       string
 }
 
-// Texts waiting for a person (spec 44.2): their writer doesn't let the AI read them.
+// Texts waiting for a person (spec 45.2): their writer doesn't let the AI read them.
 func (q *Queries) Wait(ctx context.Context, arg WaitParams) error {
 	_, err := q.db.Exec(ctx, wait,
 		arg.Kind,

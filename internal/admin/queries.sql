@@ -107,3 +107,25 @@ DELETE FROM admin_accounts WHERE id = @id;
 -- name: EndSessions :exec
 UPDATE admin_sessions SET revoked_at = @at
 WHERE member_type = @member_type AND member_id = @member_id AND revoked_at IS NULL;
+
+-- name: StaffProfile :one
+-- The employee (spec 44) a panel member is: by their HolliHop teacher or
+-- employee card, or their SATMAKON account. A teacher's photo is their
+-- portrait when they have one.
+SELECT s.name, s.position, s.employee_position, coalesce(btrim(o.name), '')::text AS office_name, s.phone,
+       coalesce(tp.photo_id, s.photo_id, '')::text AS photo_id
+FROM staff s
+LEFT JOIN offices o ON o.id = s.office_id
+LEFT JOIN teacher_portraits tp
+       ON tp.teacher_id = coalesce((SELECT m.into_id FROM sat_teacher_merges m WHERE m.teacher_id = s.teacher_id), s.teacher_id)
+WHERE (@member_type::text = 'Teacher' AND s.teacher_id = @member_id::integer)
+   OR (@member_type::text = 'Employee' AND s.employee_id = @member_id::integer)
+   OR (@member_type::text = 'Account' AND s.account_id = @member_id::integer)
+ORDER BY s.left_at IS NOT NULL, s.id
+LIMIT 1;
+
+-- name: OwnPortrait :one
+-- A teacher's portrait (spec 37.10), for a teacher who isn't on the
+-- employees' list.
+SELECT photo_id FROM teacher_portraits
+WHERE teacher_id = coalesce((SELECT m.into_id FROM sat_teacher_merges m WHERE m.teacher_id = @teacher_id::integer), @teacher_id::integer);

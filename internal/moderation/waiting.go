@@ -18,7 +18,7 @@ import (
 	"github.com/nazacd/makonbook-api/internal/platform/httpx"
 )
 
-// Texts waiting for a person (spec 44.2). Someone who doesn't let the AI read
+// Texts waiting for a person (spec 45.2). Someone who doesn't let the AI read
 // what they write still changes their name, makes a cup or shares a deck: the
 // text waits here, and someone in the panel accepts it or not. Whose text it
 // is applies it (Decider); the writer of a name is told.

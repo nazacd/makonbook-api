@@ -17,7 +17,7 @@ import (
 	"github.com/nazacd/makonbook-api/internal/platform/postgres"
 )
 
-// What a person answers once in the app (spec 44): whether the AI may read
+// What a person answers once in the app (spec 45): whether the AI may read
 // what they write, and the chat's rules; and their names, which wait for a
 // person while the AI may not read them.
 

@@ -505,7 +505,7 @@ const (
 	deckRefused = "Our team looked at this deck, and it doesn't fit our rules. You can still use it yourself. If you change it, we look at it again."
 )
 
-// waitDeck keeps a deck hidden until a person has looked at it (spec 44.2).
+// waitDeck keeps a deck hidden until a person has looked at it (spec 45.2).
 func waitDeck(ctx context.Context, tx pgx.Tx, student int32, id pgtype.UUID, whole string) error {
 	if err := moderation.Wait(ctx, tx, moderation.Waiting{Kind: moderation.WaitDeck, Subject: uuidString(id), PersonKind: "student", PersonID: student, Text: whole}); err != nil {
 		return err
@@ -533,7 +533,7 @@ func (s *Service) checkShared(ctx context.Context, student int32, id pgtype.UUID
 	if v.Allowed {
 		return nil
 	}
-	if v.Withheld { // its owner doesn't let the AI read it (spec 44.2)
+	if v.Withheld { // its owner doesn't let the AI read it (spec 45.2)
 		return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 			return waitDeck(ctx, tx, student, id, whole)
 		})

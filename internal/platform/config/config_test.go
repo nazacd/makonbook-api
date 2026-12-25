@@ -57,7 +57,7 @@ func TestLoadReportsAllErrors(t *testing.T) {
 	}
 }
 
-// The pages' addresses (spec 44.4) and Apple's key (21.9).
+// The pages' addresses (spec 45.4) and Apple's key (21.9).
 func TestLoadPagesAndAppleKey(t *testing.T) {
 	load := func(more map[string]string) (Config, error) {
 		m := map[string]string{"DATABASE_URL": "x"}

@@ -147,6 +147,18 @@ type Profile struct {
 	Rights      []Right  `json:"rights"`       // what the role may see and do, in the panel's order
 	AllBranches bool     `json:"all_branches"` // every role but admin
 	Offices     []Office `json:"offices"`      // the branches they can see
+	// PhotoURL is their photo as an employee (spec 44), or their teacher
+	// portrait (spec 37.10); Employee, who they are on the employees' list.
+	PhotoURL *string     `json:"photo_url"`
+	Employee *StaffEntry `json:"employee"`
+}
+
+// StaffEntry is a panel member as the school's employees' list has them.
+type StaffEntry struct {
+	Name     string `json:"name"`
+	Position string `json:"position"` // the list's, else HolliHop's
+	Office   string `json:"office"`
+	Phone    string `json:"phone"`
 }
 
 func (h *Handler) login(w http.ResponseWriter, r *http.Request) {
@@ -317,9 +329,14 @@ func (h *Handler) writeProfile(w http.ResponseWriter, r *http.Request, p Princip
 			offices = append(offices, o)
 		}
 	}
+	photo, entry, err := h.svc.StaffEntry(r.Context(), p)
+	if err != nil {
+		h.internal(w, r, "staff entry", err)
+		return
+	}
 	httpx.WriteJSON(w, r, http.StatusOK, Profile{
 		Name: p.Name, MemberType: p.MemberType, MemberID: p.MemberID, Role: p.Role, Rights: p.Role.Rights(),
-		AllBranches: p.Scope().All, Offices: offices,
+		AllBranches: p.Scope().All, Offices: offices, PhotoURL: photo, Employee: entry,
 	})
 }
 

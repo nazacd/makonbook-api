@@ -190,7 +190,7 @@ type SignupInput struct {
 	Password    string `json:"password"`
 	DeviceID    string `json:"device_id"`
 	// AIPermission is the answer of an app that asks before sign-up (spec
-	// 44.1); nil: not asked. With a no the names aren't sent to the AI: a
+	// 45.1); nil: not asked. With a no the names aren't sent to the AI: a
 	// person reads them, and the account is "Student" until then.
 	AIPermission *bool `json:"ai_permission"`
 }

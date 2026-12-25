@@ -1,7 +1,7 @@
 // Package permissions keeps what a person answered once in the app: whether
 // what they write may go to the AI company behind Mako and the check of chat
-// (spec 44.1), and which edition of the Arena chat's rules they accepted
-// (44.3). Nobody who wasn't asked is held to anything: the web and older apps
+// (spec 45.1), and which edition of the Arena chat's rules they accepted
+// (45.3). Nobody who wasn't asked is held to anything: the web and older apps
 // don't ask.
 package permissions
 
@@ -85,7 +85,7 @@ func AIRefusedAmong(ctx context.Context, db permissionsdb.DBTX, kind string, ids
 // Move gives one account's answers, and its texts waiting for a person, to the
 // account it is folded into (spec 21.4), inside the caller's transaction. A no
 // stays a no, whichever of the two said it. Enrolling and joining an office
-// account to its card move them by the database's triggers (00097).
+// account to its card move them by the database's triggers (00098).
 func Move(ctx context.Context, db permissionsdb.DBTX, fromKind string, fromID int32, toKind string, toID int32) error {
 	if err := permissionsdb.New(db).MoveAnswers(ctx, permissionsdb.MoveAnswersParams{ToKind: toKind, ToID: toID, FromKind: fromKind, FromID: fromID}); err != nil {
 		return fmt.Errorf("move the permissions: %w", err)

@@ -40,7 +40,7 @@ const (
 )
 
 // mayWrite says whether a player may write in the chats: not while muted, and
-// not at all when they don't let the AI read what they write (spec 44.1:
+// not at all when they don't let the AI read what they write (spec 45.1:
 // permissions.ErrAIRefused), whether or not the check is on just now.
 func (e *Engine) mayWrite(ctx context.Context, player int64) error {
 	p, err := arenadb.New(e.pool).GetPlayer(ctx, player)
@@ -189,7 +189,7 @@ func (e *Engine) strike(ctx context.Context, player int64) {
 
 // checkCupName checks a cup's name before the cup is made. waits: its maker
 // doesn't let the AI read it, so the cup starts as "Cup <code>" and the name
-// waits for a person (spec 44.2).
+// waits for a person (spec 45.2).
 func (e *Engine) checkCupName(ctx context.Context, p arenadb.ArenaPlayer, name string) (waits bool, err error) {
 	v := e.mod.Check(ctx, moderation.Input{Kind: moderation.KindCupName, Text: name, Subject: "arena_cup", PersonKind: p.PersonKind, PersonID: p.PersonID})
 	if !v.Allowed && !v.Withheld {

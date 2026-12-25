@@ -1017,7 +1017,7 @@ the names still waiting or counted without a person are asked about again.
 The statistics show each teacher's portrait (spec 37.10). One at a time:
 Results settings → Teacher portraits → Upload. All at once, from a folder of
 pictures each named by the teacher's HolliHop id (`117.jpg` or
-`117-khusniddinov-akhmad.jpg`; JPEG, PNG or WebP, at most 512 KB):
+`117-yusupov-kamron.jpg`; JPEG, PNG or WebP, at most 512 KB):
 
 ```bash
 scp -r portraits/ deploy@<vps>:/tmp/portraits
@@ -1214,14 +1214,14 @@ real (that flag lifts the sync's other mass-change guard too: look at what the
 run would do first). `docker compose logs worker |
 grep homework` shows the sending; numbers are never written to the log.
 
-## What the app stores ask for (migrations 00096 and 00097; spec 44)
+## What the app stores ask for (migrations 00097 and 00098; spec 45)
 
 **What it does.** The phone app asks once whether the AI may read what a person writes, lets them report an answer of
 Mako, shows the Arena chat's rules, and links the privacy policy. Nothing changes for the web and for older apps, which
 don't ask.
 
-**Deploy.** `docker compose pull && docker compose run --rm api migrate up && docker compose up -d`. 00096 only makes new
-tables; 00097 adds two empty columns to `apple_links` and triggers to `students`, `support_log`, `data_quality_issues` and
+**Deploy.** `docker compose pull && docker compose run --rm api migrate up && docker compose up -d`. 00097 only makes new
+tables; 00098 adds two empty columns to `apple_links` and triggers to `students`, `support_log`, `data_quality_issues` and
 `auth_sessions`, which stops writing to them for a moment (not during a sync nor a backup). It waits 5 seconds at most and then
 gives up with "canceling statement due to lock timeout": nothing of it is applied, run it again a minute later.
 The old API and worker work on beside the new schema. In `.env`, all optional:
@@ -1256,7 +1256,7 @@ only; question reports go to the editors; the examiners can't import a PDF. Noth
 write shows at once, like everybody's. An account deleted now isn't revoked at Apple.
 
 *Nothing to repair*: the no of people whose accounts are merged, joined or enrolled meanwhile, and what waited of a deleted
-account. The database takes care of both, whatever image runs (00097).
+account. The database takes care of both, whatever image runs (00098).
 
 *Going back to the new image*, with the time from above in place of `<time>`:
 
@@ -1337,6 +1337,33 @@ teacher's page → *What the office did* says when it was and by whom, and `supp
 docker exec db psql -U postgres -d makonbook_api -c \
   "SELECT count(*) FILTER (WHERE deactivated_at IS NULL) AS switched_on, count(*) AS made_here FROM teachers WHERE source = 'office';"
 ```
+
+## Employees (migration 00096; spec 44)
+
+The panel's Employees page (CEO, IT moderator, managers: the `staff` right) is filled once from the office's staff list,
+the Excel file, with the studio portraits beside it. Neither is ever committed: the list has everyone's phone.
+
+```bash
+scp staff.xlsx deploy@<vps>:/tmp/staff.xlsx
+scp -r staff-portraits/ deploy@<vps>:/tmp/staff-portraits
+docker compose run --rm -v /tmp/staff.xlsx:/staff.xlsx:ro -v /tmp/staff-portraits:/portraits:ro \
+  api staff load /staff.xlsx /portraits --support
+rm -r /tmp/staff.xlsx /tmp/staff-portraits
+```
+
+- It reads HolliHop's employees with the API's `HOLLIHOP_*` (without them, nobody is joined to a HolliHop employee;
+  teachers still are). Cleaners are left out.
+- The portraits are named by the list's №: `12.jpg` or `12-any-name.jpg`. They become the photos of those who have none;
+  a teacher's portrait made before stays.
+- `--support` makes the list's ACADEMIC SUPPORT rows (interns too) support teachers of their branches (spec 36.6). Rows
+  without a mobile number are skipped: add them on Support → Teachers once they have one. Leave the flag out to load the
+  list and photos only.
+- It ends with a report: who was joined to HolliHop and how, what to look at (a number that is someone else's, a name
+  several people have), the photos set and kept, and the support teachers made and not made, with why. Go through "to
+  look at" on the Employees page.
+- Running it again updates the same people by their № and keeps what was set in the panel; support teachers already made
+  are skipped. People are found by their №: a row whose name doesn't agree with the person under that № on the page is
+  left alone and named in the report (a list renumbered), so add newcomers at the end of the list.
 
 ## Push notifications (migration 00073; spec 39)
 

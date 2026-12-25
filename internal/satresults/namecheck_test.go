@@ -120,7 +120,7 @@ func TestCheckNames(t *testing.T) {
 	}
 }
 
-// A student who doesn't let the AI read about them (spec 44.1): no name is
+// A student who doesn't let the AI read about them (spec 45.1): no name is
 // sent, neither theirs nor the certificate's about somebody else, and a person
 // decides. What was said before still holds.
 func TestCheckNamesWithheld(t *testing.T) {
@@ -166,6 +166,9 @@ func TestCheckNamesWithheld(t *testing.T) {
 			INSERT INTO moderation_waiting (kind, person_kind, person_id, body) VALUES ('first_name', 'student', -1000006, 'Testbek'), ('last_name', 'student', -1000006, 'Sinovv')`,
 		"a teacher": `INSERT INTO teachers (id, first_name, last_name, phone_raw, fired) VALUES (7, 'Testbek', 'Sinovv', '', false);
 			INSERT INTO person_permissions (person_kind, person_id, what, allowed) VALUES ('teacher', 7, 'ai', false)`,
+		"a teacher by the staff list": `INSERT INTO teachers (id, first_name, last_name, phone_raw, fired) VALUES (8, 'T', 'S', '', false);
+			INSERT INTO staff (name, teacher_id) VALUES ('Sinovv Testbek', 8);
+			INSERT INTO person_permissions (person_kind, person_id, what, allowed) VALUES ('teacher', 8, 'ai', false)`,
 		"HolliHop's list alone": `INSERT INTO person_permissions (person_kind, person_id, what, allowed) VALUES ('student', 1, 'ai', false)`,
 	} {
 		if _, err := pool.Exec(ctx, `DELETE FROM person_permissions`); err != nil {

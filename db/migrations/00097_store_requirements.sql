@@ -1,8 +1,8 @@
 -- +goose Up
--- What the app stores ask for (spec 44): a person's permission for AI and the
+-- What the app stores ask for (spec 45): a person's permission for AI and the
 -- Arena chat's rules they accepted, the texts of those who said no waiting
 -- for a person, reports on Mako's answers, and Apple's sign-ins to revoke.
--- New tables only; 00097 has the change to a table in use.
+-- New tables only; 00098 has the change to a table in use.
 
 -- What a person answered, the latest answer only. No row: not asked.
 CREATE TABLE person_permissions (

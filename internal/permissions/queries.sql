@@ -1,4 +1,4 @@
--- What a person answered once in the app (spec 44.1, 44.3).
+-- What a person answered once in the app (spec 45.1, 45.3).
 
 -- name: Answers :many
 SELECT what, allowed, version, answered_at FROM person_permissions
@@ -24,7 +24,7 @@ SELECT person_id FROM person_permissions
 WHERE person_kind = @person_kind AND person_id = ANY (@ids::int[]) AND what = 'ai' AND NOT allowed;
 
 -- One account becomes another's (spec 21.4), with the texts that wait for a
--- person: the rules are the function's (migration 00096).
+-- person: the rules are the function's (migration 00097).
 -- name: MoveAnswers :exec
 SELECT move_answers(@from_kind::text, @from_id::int, @to_kind::text, @to_id::int);
 

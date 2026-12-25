@@ -438,7 +438,7 @@ func (s *Service) SetNames(ctx context.Context, pr Principal, first, last *strin
 			return err
 		}
 	}
-	// A new name waits for a person (spec 44.2); one as it is, or cleared,
+	// A new name waits for a person (spec 45.2); one as it is, or cleared,
 	// needs nobody.
 	for _, n := range both {
 		if wait && n.v != nil && *n.v != n.now {

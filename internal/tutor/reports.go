@@ -25,7 +25,7 @@ import (
 	"github.com/nazacd/makonbook-api/internal/tutor/tutordb"
 )
 
-// "Report this answer" (spec 44.5): a student says that something Mako told
+// "Report this answer" (spec 45.5): a student says that something Mako told
 // them is wrong or bad, once per answer. The panel shows the question, what
 // the student asked and the answer, as they were; the rest of the
 // conversation stays the student's alone (34.4).

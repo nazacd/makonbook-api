@@ -8,7 +8,7 @@ import { msg, t } from '../i18n';
 import { dateTime } from '../lib/dates';
 import { RichText } from '../practice/RichText';
 
-// Mako's answers students reported (spec 44.5), beside their reports on
+// Mako's answers students reported (spec 45.5), beside their reports on
 // questions: the question, what the student asked and the answer, as they
 // were. The rest of the conversation stays the student's.
 

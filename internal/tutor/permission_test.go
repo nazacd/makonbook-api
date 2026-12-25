@@ -33,7 +33,7 @@ func (b pausedBrain) Reply(ctx context.Context, r ReplyRequest, onText func(stri
 
 // A no said while a question's guide is made is in time: the words aren't
 // sent. One said while Mako writes keeps his answer out of the conversation
-// (spec 44.1).
+// (spec 45.1).
 func TestNoWhileMakoWorks(t *testing.T) {
 	w := newWorld(t)
 	ctx := context.Background()

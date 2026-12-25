@@ -107,6 +107,9 @@ var teacherRefs = []teacherRef{
 	{Table: "sat_teacher_merges", Column: "into_id"},
 	{Table: "teacher_portraits", Column: "teacher_id"},
 
+	// The school's employees (spec 44).
+	{Table: "staff", Column: "teacher_id"},
+
 	// The panel's history (the access itself by hand).
 	{Table: "admin_access_changes", Column: "member_id", Where: "x.member_type = 'Teacher'"},
 	{Table: "admin_access_changes", Column: "by_id", Where: "x.by_type = 'Teacher'"},
@@ -129,8 +132,8 @@ var teacherRefsByHand = map[string]string{
 	"admin_sessions.member_id":               "joinRest",
 	"arena_players.person_id":                "joinRest",
 	"data_quality_issues.person_id":          "joinRest",
-	"person_permissions.person_id":           "the join's line in the support log moves them (00097)",
-	"moderation_waiting.person_id":           "the join's line in the support log moves them (00097)",
+	"person_permissions.person_id":           "the join's line in the support log moves them (00098)",
+	"moderation_waiting.person_id":           "the join's line in the support log moves them (00098)",
 	"support_joins.account_id":               "goes with the account: the support log has the join",
 	"support_joins.person_id":                "HolliHop's person, never an office account",
 }

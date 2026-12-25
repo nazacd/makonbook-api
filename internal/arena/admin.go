@@ -85,7 +85,7 @@ type ModerationState struct {
 	Model       string `json:"model"`
 	OpenReports int    `json:"open_reports"`
 	Muted       int    `json:"muted"`
-	Waiting     int    `json:"waiting"` // texts waiting for a person (spec 44.2)
+	Waiting     int    `json:"waiting"` // texts waiting for a person (spec 45.2)
 }
 
 func (e *Engine) adminPeople(ctx context.Context, ids []int64) (map[int64]*AdminPerson, error) {

@@ -202,7 +202,7 @@ type AnswerToReportRow struct {
 	Asked      string
 }
 
-// "Report this answer" (spec 44.5) ----------------------------------------------
+// "Report this answer" (spec 45.5) ----------------------------------------------
 // An answer of Mako in one of the student's conversations, with what they had
 // asked and what the conversation is about.
 func (q *Queries) AnswerToReport(ctx context.Context, arg AnswerToReportParams) (AnswerToReportRow, error) {

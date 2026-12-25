@@ -607,7 +607,7 @@ export interface paths {
          *     back to HolliHop's — only for people in HolliHop: a registered student
          *     needs both. A name typed here goes through the automatic check (spec
          *     33): `422 name_not_allowed` when it is unfit to show other students.
-         *     For someone who said no to the AI (spec 44.2) a new name waits for a
+         *     For someone who said no to the AI (spec 45.2) a new name waits for a
          *     person instead: it is in the answer's `names_waiting`, and the old one
          *     stays meanwhile.
          */
@@ -629,7 +629,7 @@ export interface paths {
         get?: never;
         /**
          * Say whether the AI may read what you write
-         * @description Spec 44.1. Whether what a person writes may go to the AI company
+         * @description Spec 45.1. Whether what a person writes may go to the AI company
          *     behind Mako and the check of chat. Asked once by the app, changed at
          *     any time. Not asked: everything works as before. No: nothing of theirs
          *     is sent; Mako and writing in the Arena's chats answer `403
@@ -654,7 +654,7 @@ export interface paths {
         get?: never;
         /**
          * Accept the Arena chat's rules
-         * @description Spec 44.3. `version` is the edition of the rules the app shows; ask
+         * @description Spec 45.3. `version` is the edition of the rules the app shows; ask
          *     again when the profile's `chat_rules.version` is null or lower. An
          *     older edition never replaces a newer one. Nothing is refused to
          *     someone who hasn't accepted them.
@@ -3932,7 +3932,7 @@ export interface paths {
          *     earlier conversations. `403 tutor_off` in a Question Rush, an exam or
          *     a competition still being played; `403 enrolled_only` for free
          *     accounts and teachers; `403 ai_not_allowed` for someone who said no to
-         *     the AI (spec 44.1), here and for the hints, remixes and messages.
+         *     the AI (spec 45.1), here and for the hints, remixes and messages.
          */
         get: operations["tutorOpen"];
         put?: never;
@@ -4018,7 +4018,7 @@ export interface paths {
         put?: never;
         /**
          * Report an answer of Mako
-         * @description Spec 44.5. Names exactly one answer: `message_id` (his message in a
+         * @description Spec 45.5. Names exactly one answer: `message_id` (his message in a
          *     conversation), `thread_id` (his explanation of a homework mistake),
          *     `question_id` with `hint` (1 to 3), or `remix_id`. Once per person and
          *     answer: sent again, nothing changes. The office reads the question,
@@ -6967,7 +6967,7 @@ export interface paths {
         };
         /**
          * Texts waiting for a person (the arena right)
-         * @description Spec 44.2. Names, cup names and shared decks of those who don't let the AI read them, oldest first, at most 200.
+         * @description Spec 45.2. Names, cup names and shared decks of those who don't let the AI read them, oldest first, at most 200.
          */
         get: operations["adminWaitingTexts"];
         put?: never;
@@ -7516,7 +7516,7 @@ export interface paths {
          *     players only once the open question closes. `429 slow_down`; `403
          *     muted` (with `muted_until`) for a player whose messages kept being
          *     taken down; `403 ai_not_allowed` for someone who said no to the AI
-         *     (spec 44.1): they read the chats, and don't write in them.
+         *     (spec 45.1): they read the chats, and don't write in them.
          */
         post: operations["arenaSend"];
         delete?: never;
@@ -7558,7 +7558,7 @@ export interface paths {
         head?: never;
         /**
          * Edit one's own message
-         * @description Checked again like a new one (spec 33); a message taken down can't be edited. `403 muted`; `403 ai_not_allowed` (spec 44.1).
+         * @description Checked again like a new one (spec 33); a message taken down can't be edited. `403 muted`; `403 ai_not_allowed` (spec 45.1).
          */
         patch: operations["arenaEditMessage"];
         trace?: never;
@@ -7584,7 +7584,7 @@ export interface paths {
          *     weeks); a listed cup is announced in the global chat. `409
          *     too_many_cups` when the reader has three waiting to start; `422
          *     name_not_allowed` when the automatic check (spec 33) finds the name
-         *     unfit to list. For someone who said no to the AI (spec 44.2) the cup is
+         *     unfit to list. For someone who said no to the AI (spec 45.2) the cup is
          *     made as "Cup <code>" and gets its name when a person accepts it.
          */
         post: operations["arenaMakeCup"];
@@ -8291,6 +8291,121 @@ export interface paths {
          *     changed, whichever came first.
          */
         get: operations["adminSchoolStats"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/employees": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The school's employees (the staff right)
+         * @description Spec 44. Everyone who works at SAT MAKON, from the office's staff list and the panel, those still working first, in the list's order; with the branches to choose from. A teacher's photo is their portrait (spec 37.10).
+         */
+        get: operations["adminEmployees"];
+        put?: never;
+        /**
+         * Add an employee
+         * @description Spec 44. A HolliHop employee newly joined is asked of HolliHop for their name and position (503 `unavailable` when it doesn't answer). A teacher, employee or panel account joined to another employee answers 409 `employee_linked`.
+         */
+        post: operations["adminAddEmployee"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/employees/people": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * People an employee can be joined to
+         * @description Spec 44. Teachers (ours, HolliHop's and office accounts), the panel's SATMAKON accounts and HolliHop's employees whose name has `q` (two letters at least); each says the employee they are joined to already. Without HolliHop, or while it doesn't answer (`employees_missing`), its employees are left out.
+         */
+        get: operations["adminEmployeePeople"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/employees/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Change an employee
+         * @description Spec 44. The whole record, as POST takes it. A teacher joined now who has no portrait takes the employee's photo as their portrait. `left` true keeps the day they were first marked as left.
+         */
+        put: operations["adminChangeEmployee"];
+        post?: never;
+        /**
+         * Remove an employee
+         * @description Spec 44. Their own photo goes with them; a teacher's portrait stays.
+         */
+        delete: operations["adminDeleteEmployee"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/employees/{id}/photo": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set an employee's photo
+         * @description Spec 44. The picture is the raw body (JPEG, PNG or WebP, at most
+         *     512 KB and 4096 pixels a side); its bytes decide what it is. A
+         *     teacher's becomes their portrait (spec 37.10), on the results board
+         *     and in the app too. The old photo is deleted; the new one has a new URL.
+         */
+        put: operations["adminSetEmployeePhoto"];
+        post?: never;
+        /**
+         * Take an employee's photo away
+         * @description Spec 44. A teacher's portrait goes with it.
+         */
+        delete: operations["adminRemoveEmployeePhoto"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/photos/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * A photo, on the panel's origin
+         * @description Spec 44. An employee's photo or a teacher's portrait, for anyone signed in to the panel (the profile shows their own). The same photo is public at `/v1/photos/{id}`.
+         */
+        get: operations["adminPhoto"];
         put?: never;
         post?: never;
         delete?: never;
@@ -9469,7 +9584,7 @@ export interface components {
          * @description What the panel lets someone see or do; every admin route needs one (else 403 `forbidden`).
          * @enum {string}
          */
-        AdminRight: "school" | "results" | "results_settings" | "activity" | "attendance" | "hollihop" | "merge_accounts" | "rating" | "exams" | "support" | "support_lessons" | "support_topics" | "parents" | "practice" | "reports" | "arena" | "courses" | "course_reviews" | "access";
+        AdminRight: "school" | "staff" | "results" | "results_settings" | "activity" | "attendance" | "hollihop" | "merge_accounts" | "rating" | "exams" | "support" | "support_lessons" | "support_topics" | "parents" | "practice" | "reports" | "arena" | "courses" | "course_reviews" | "access";
         PracticeTestSummary: {
             /** @description The bank's test id, e.g. DAY12 */
             code: string;
@@ -12736,7 +12851,7 @@ export interface components {
         TutorReported: {
             reported: boolean;
         };
-        /** @description An answer of Mako a student reported, with the words as they were (spec 44.5). */
+        /** @description An answer of Mako a student reported, with the words as they were (spec 45.5). */
         AdminTutorReport: {
             /** Format: int64 */
             id: number;
@@ -12770,7 +12885,7 @@ export interface components {
             resolved_by: string | null;
             student: components["schemas"]["PracticeStudent"];
         };
-        /** @description A name, a cup's name or a shared deck of someone who doesn't let the AI read it (spec 44.2). */
+        /** @description A name, a cup's name or a shared deck of someone who doesn't let the AI read it (spec 45.2). */
         AdminWaitingText: {
             /** Format: int64 */
             id: number;
@@ -13966,6 +14081,106 @@ export interface components {
             all_branches: boolean;
             /** @description The branches they can see (all of them but for an admin). */
             offices: components["schemas"]["Office"][];
+            /** @description Spec 44. Their photo as an employee, or their teacher portrait (spec 37.10), on the panel's origin; null when there is none. */
+            photo_url: string | null;
+            /** @description Who they are on the school's employees' list (spec 44); null when they aren't on it. */
+            employee: null | {
+                name: string;
+                /** @description The list's, else HolliHop's */
+                position: string;
+                /** @description The branch's name, or empty */
+                office: string;
+                phone: string;
+            };
+        };
+        EmployeesListing: {
+            employees: components["schemas"]["Employee"][];
+            offices: components["schemas"]["Office"][];
+        };
+        EmployeeLink: {
+            /** Format: int32 */
+            id: number;
+            name: string;
+            /** @description A HolliHop employee's position */
+            position?: string;
+            /** @description A HolliHop teacher who no longer teaches here */
+            fired?: boolean;
+            /** @description A teacher who is an account made in the panel (spec 36.6), not a HolliHop card */
+            office?: boolean;
+        };
+        /** @description Spec 44. One of the school's people. */
+        Employee: {
+            /** Format: int32 */
+            id: number;
+            name: string;
+            /** Format: int32 */
+            office_id: number | null;
+            office_name: string;
+            /** @description As the list or the office has it; HolliHop's is with `hollihop_employee` */
+            position: string;
+            /** @description E.164 where it reads as a number */
+            phone: string;
+            note: string;
+            /**
+             * Format: int32
+             * @description Their number on the staff list, which a new load updates
+             */
+            list_row: number | null;
+            /** @description The teacher they are (HolliHop's, or an office account) */
+            teacher: null | components["schemas"]["EmployeeLink"];
+            /** @description HolliHop's employee they are */
+            hollihop_employee: null | components["schemas"]["EmployeeLink"];
+            /** @description The SATMAKON panel account they are (spec 13.2) */
+            account: null | components["schemas"]["EmployeeLink"];
+            /** @description On the panel's origin */
+            photo_url: string | null;
+            /** @description The photo is their teacher portrait (spec 37.10) */
+            portrait: boolean;
+            /**
+             * Format: date-time
+             * @description When they were marked as left
+             */
+            left_at: string | null;
+            /** Format: date-time */
+            updated_at: string;
+            updated_by: string;
+        };
+        EmployeeInput: {
+            name: string;
+            /** Format: int32 */
+            office_id?: number | null;
+            position?: string;
+            /** @description Any common format; kept in E.164 */
+            phone?: string;
+            note?: string;
+            /** Format: int32 */
+            teacher_id?: number | null;
+            /**
+             * Format: int32
+             * @description HolliHop's employee id
+             */
+            employee_id?: number | null;
+            /** Format: int32 */
+            account_id?: number | null;
+            left?: boolean;
+        };
+        EmployeePerson: {
+            /** @enum {string} */
+            type: "teacher" | "employee" | "account";
+            /** Format: int32 */
+            id: number;
+            name: string;
+            /** @description A HolliHop employee's position, Teacher, or an account's username */
+            position: string;
+            fired: boolean;
+            /** @description A teacher who is an account made in the panel (spec 36.6), not a HolliHop card */
+            office: boolean;
+            offices: string[];
+            /**
+             * Format: int32
+             * @description The employee they are joined to already
+             */
+            staff_id: number | null;
         };
         Office: {
             /** @description HolliHop office id */
@@ -13996,7 +14211,7 @@ export interface components {
         };
         Username: {
             username: string;
-            /** @description In the answer: a person reads it first (spec 44.2); not to be sent */
+            /** @description In the answer: a person reads it first (spec 45.2); not to be sent */
             waiting?: boolean;
         };
         Profile: {
@@ -14032,20 +14247,20 @@ export interface components {
             support?: boolean;
             /** @description The Arena is open to them: false for a support teacher whose account the office made (spec 36.6), who has no groups either */
             arena?: boolean;
-            /** @description Whether the AI may read what they write (`PUT /v1/me/ai-permission`, spec 44.1) */
+            /** @description Whether the AI may read what they write (`PUT /v1/me/ai-permission`, spec 45.1) */
             ai_permission?: {
                 /** @description null: not asked yet */
                 allowed: boolean | null;
                 /** Format: date-time */
                 answered_at: string | null;
             };
-            /** @description The latest edition of the Arena chat's rules they accepted (`PUT /v1/me/chat-rules`, spec 44.3) */
+            /** @description The latest edition of the Arena chat's rules they accepted (`PUT /v1/me/chat-rules`, spec 45.3) */
             chat_rules?: {
                 version: number | null;
                 /** Format: date-time */
                 accepted_at: string | null;
             };
-            /** @description New names a person reads before they show, for someone who said no to the AI (spec 44.2); null: none */
+            /** @description New names a person reads before they show, for someone who said no to the AI (spec 45.2); null: none */
             names_waiting?: {
                 username: string | null;
                 first_name: string | null;
@@ -14294,7 +14509,7 @@ export interface components {
             open_reports: number;
             /** @description Players muted now */
             muted: number;
-            /** @description Texts waiting for a person (spec 44.2) */
+            /** @description Texts waiting for a person (spec 45.2) */
             waiting: number;
         };
         AdminArenaPerson: {
@@ -16135,7 +16350,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Saved (lower-cased); or, with `waiting` true, kept for a person to read first (spec 44.2), the old one staying meanwhile */
+            /** @description Saved (lower-cased); or, with `waiting` true, kept for a person to read first (spec 45.2), the old one staying meanwhile */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -16343,7 +16558,7 @@ export interface operations {
                     /** @description The rules of `/v1/auth/password` */
                     password: string;
                     device_id?: string;
-                    /** @description For an app that asks before sign-up whether the AI may read what they write (spec 44.1). False: the names aren't sent to it; the account starts as "Student" and they wait for a person (`names_waiting`). Left out: not asked */
+                    /** @description For an app that asks before sign-up whether the AI may read what they write (spec 45.1). False: the names aren't sent to it; the account starts as "Student" and they wait for a person (`names_waiting`). Left out: not asked */
                     ai_permission?: boolean;
                 };
             };
@@ -31922,6 +32137,287 @@ export interface operations {
             403: components["responses"]["Error"];
             422: components["responses"]["Error"];
             503: components["responses"]["Error"];
+        };
+    };
+    adminEmployees: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The employees */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EmployeesListing"];
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+        };
+    };
+    adminAddEmployee: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Any value. Proves the request comes from the admin panel's own page. */
+                "X-MakonBook-Admin": components["parameters"]["AdminCSRF"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EmployeeInput"];
+            };
+        };
+        responses: {
+            /** @description The employee */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Employee"];
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            /** @description `employee_linked`: the teacher, employee or account is another employee's */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description `invalid_employee` */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            503: components["responses"]["Error"];
+        };
+    };
+    adminEmployeePeople: {
+        parameters: {
+            query: {
+                q: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The people */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        people: components["schemas"]["EmployeePerson"][];
+                        /** @description HolliHop didn't answer: its employees aren't among them */
+                        employees_missing: boolean;
+                    };
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+        };
+    };
+    adminChangeEmployee: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Any value. Proves the request comes from the admin panel's own page. */
+                "X-MakonBook-Admin": components["parameters"]["AdminCSRF"];
+            };
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EmployeeInput"];
+            };
+        };
+        responses: {
+            /** @description The employee */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Employee"];
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            /** @description `employee_linked` */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description `invalid_employee` */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            503: components["responses"]["Error"];
+        };
+    };
+    adminDeleteEmployee: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Any value. Proves the request comes from the admin panel's own page. */
+                "X-MakonBook-Admin": components["parameters"]["AdminCSRF"];
+            };
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Removed */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    adminSetEmployeePhoto: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Any value. Proves the request comes from the admin panel's own page. */
+                "X-MakonBook-Admin": components["parameters"]["AdminCSRF"];
+            };
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "image/jpeg": string;
+                "image/png": string;
+                "image/webp": string;
+            };
+        };
+        responses: {
+            /** @description The employee */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Employee"];
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            /** @description `photo_too_large`: over 512 KB */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description `invalid_photo`: not a JPEG, PNG or WebP picture, or over 4096 pixels a side */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    adminRemoveEmployeePhoto: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Any value. Proves the request comes from the admin panel's own page. */
+                "X-MakonBook-Admin": components["parameters"]["AdminCSRF"];
+            };
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The employee */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Employee"];
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    adminPhoto: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The picture */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/jpeg": string;
+                    "image/png": string;
+                    "image/webp": string;
+                };
+            };
+            401: components["responses"]["Error"];
+            404: components["responses"]["Error"];
         };
     };
     adminPlaces: {

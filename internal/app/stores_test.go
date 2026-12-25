@@ -141,7 +141,7 @@ func (p *panel) until(what, sql string) {
 const settled = `SELECT (count(*) = 0)::int FROM arena_messages WHERE review = 'pending'`
 
 // Someone who wasn't asked is where they were; someone who said no sends the
-// AI nothing, and nothing else is refused to them (spec 44.1, 44.2).
+// AI nothing, and nothing else is refused to them (spec 45.1, 45.2).
 func TestNoToTheAI(t *testing.T) {
 	p, models, ali, dana := newStores(t)
 	const chat = "/v1/arena/chat/global"
@@ -323,7 +323,7 @@ func TestNoToTheAI(t *testing.T) {
 }
 
 // The rules a person accepted: the highest edition stays, and nobody needs one
-// to write (44.3). The pages' addresses are in the app's configuration (44.4).
+// to write (45.3). The pages' addresses are in the app's configuration (45.4).
 func TestChatRulesAndPages(t *testing.T) {
 	p := newPanel(t, func(d *Deps) { d.PrivacyURL = "https://example.com/privacy" })
 	_, token := p.signIn("+998900000004", "0004") // a teacher, on their first password
@@ -340,7 +340,7 @@ func TestChatRulesAndPages(t *testing.T) {
 	}
 }
 
-// "Report this answer" (44.5): once per person and answer, and in the panel
+// "Report this answer" (45.5): once per person and answer, and in the panel
 // with the question, what was asked and the answer.
 func TestReportMako(t *testing.T) {
 	p, _, ali, dana := newStores(t)

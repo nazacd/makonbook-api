@@ -95,7 +95,7 @@ type AnswersRow struct {
 	AnsweredAt pgtype.Timestamptz
 }
 
-// What a person answered once in the app (spec 44.1, 44.3).
+// What a person answered once in the app (spec 45.1, 45.3).
 func (q *Queries) Answers(ctx context.Context, arg AnswersParams) ([]AnswersRow, error) {
 	rows, err := q.db.Query(ctx, answers, arg.PersonKind, arg.PersonID)
 	if err != nil {
@@ -147,7 +147,7 @@ type MoveAnswersParams struct {
 }
 
 // One account becomes another's (spec 21.4), with the texts that wait for a
-// person: the rules are the function's (migration 00096).
+// person: the rules are the function's (migration 00097).
 func (q *Queries) MoveAnswers(ctx context.Context, arg MoveAnswersParams) error {
 	_, err := q.db.Exec(ctx, moveAnswers,
 		arg.FromKind,

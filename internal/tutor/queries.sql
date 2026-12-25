@@ -163,7 +163,7 @@ WHERE t.student_client_id = @student AND t.course = @course AND t.course_item = 
 ORDER BY m.id DESC
 LIMIT 1;
 
--- "Report this answer" (spec 44.5) ----------------------------------------------
+-- "Report this answer" (spec 45.5) ----------------------------------------------
 
 -- An answer of Mako in one of the student's conversations, with what they had
 -- asked and what the conversation is about.
