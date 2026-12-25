@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
@@ -59,6 +60,8 @@ func (h *Handler) registerAccounts(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/me/phone/verify", h.Require(h.myPhoneVerify))
 	mux.HandleFunc("POST /v1/me/phone/telegram", h.Require(h.myPhoneTelegram))
 	mux.HandleFunc("PUT /v1/me/profile", h.Require(h.setProfile))
+	mux.HandleFunc("PUT /v1/me/ai-permission", h.RequireAllowingDefaultPassword(h.setAIPermission))
+	mux.HandleFunc("PUT /v1/me/chat-rules", h.RequireAllowingDefaultPassword(h.acceptChatRules))
 	mux.HandleFunc("GET "+photoPath+"{id}", h.servePhoto)
 	// Everyone signed in, with or without a phone or a password of their own.
 	mux.HandleFunc("PUT /v1/me/photo", h.RequireAllowingDefaultPassword(h.setPhoto))
@@ -346,6 +349,9 @@ func (h *Handler) googleTicket(w http.ResponseWriter, r *http.Request) {
 
 type appleRequest struct {
 	IdentityToken string `json:"identity_token"`
+	// The one-time code iOS gives with it, so that deleting the account can
+	// revoke the sign-in at Apple; older apps don't send it.
+	AuthorizationCode string `json:"authorization_code"`
 	// The names iOS gave the app, the first time only; used for a new account.
 	FirstName string `json:"first_name"`
 	LastName  string `json:"last_name"`
@@ -357,20 +363,32 @@ func (h *Handler) appleSignIn(w http.ResponseWriter, r *http.Request) {
 	if !httpx.DecodeJSON(w, r, &req) {
 		return
 	}
-	if len(req.DeviceID) > 100 || len(req.FirstName) > 400 || len(req.LastName) > 400 {
-		httpx.WriteError(w, r, http.StatusBadRequest, httpx.CodeBadRequest, "device_id or a name is too long")
+	if len(req.DeviceID) > 100 || len(req.FirstName) > 400 || len(req.LastName) > 400 || len(req.AuthorizationCode) > maxAppleCode {
+		httpx.WriteError(w, r, http.StatusBadRequest, httpx.CodeBadRequest, "device_id, authorization_code or a name is too long")
 		return
 	}
-	res, err := h.svc.AppleSignIn(r.Context(), req.IdentityToken, req.FirstName, req.LastName, req.DeviceID)
+	res, err := h.svc.AppleSignIn(r.Context(), req.IdentityToken, req.AuthorizationCode, req.FirstName, req.LastName, req.DeviceID)
 	h.answerLogin(w, r, "apple sign-in", res, err)
 }
 
 // --- Leaving ----------------------------------------------------------------------
 
-// deleteAccount removes the signed-in person's own account for good.
+// maxAppleCode is more than any code of Apple's is long.
+const maxAppleCode = 2000
+
+// deleteAccount removes the signed-in person's own account for good. A body
+// is optional: a new code of Sign in with Apple, to revoke it with.
 func (h *Handler) deleteAccount(w http.ResponseWriter, r *http.Request) {
 	p, _ := PrincipalFrom(r.Context())
-	if h.accountsError(w, r, "delete account", h.svc.DeleteAccount(r.Context(), p)) {
+	var req struct {
+		AppleAuthorizationCode string `json:"apple_authorization_code"`
+	}
+	// Leaving never fails for what is or isn't in the body.
+	_ = json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&req)
+	if len(req.AppleAuthorizationCode) > maxAppleCode {
+		req.AppleAuthorizationCode = ""
+	}
+	if h.accountsError(w, r, "delete account", h.svc.DeleteAccount(r.Context(), p, req.AppleAuthorizationCode)) {
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)

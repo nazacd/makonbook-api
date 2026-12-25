@@ -13,6 +13,7 @@ import (
 
 	"github.com/nazacd/makonbook-api/internal/arena/arenadb"
 	"github.com/nazacd/makonbook-api/internal/moderation"
+	"github.com/nazacd/makonbook-api/internal/permissions"
 )
 
 // The automatic check in the Arena (spec 33): a chat message reaches others
@@ -38,10 +39,18 @@ const (
 	contextLines = 6
 )
 
-func (e *Engine) notMuted(ctx context.Context, player int64) error {
+// mayWrite says whether a player may write in the chats: not while muted, and
+// not at all when they don't let the AI read what they write (spec 45.1:
+// permissions.ErrAIRefused), whether or not the check is on just now.
+func (e *Engine) mayWrite(ctx context.Context, player int64) error {
 	p, err := arenadb.New(e.pool).GetPlayer(ctx, player)
 	if err != nil {
 		return err
+	}
+	if refused, err := permissions.AIRefused(ctx, e.pool, p.PersonKind, p.PersonID); err != nil {
+		return err
+	} else if refused {
+		return permissions.ErrAIRefused
 	}
 	if p.MutedUntil.Valid && p.MutedUntil.Time.After(e.now()) {
 		return &MutedError{Until: p.MutedUntil.Time}
@@ -71,6 +80,7 @@ func where(c channel) string {
 
 // chatContext is what came before a message (the last few others could
 // read), oldest first, each line by "writer" (the message's own) or a letter.
+// What those wrote who don't let the AI read it is left out.
 func (e *Engine) chatContext(ctx context.Context, row arenadb.ArenaMessage) []string {
 	rows, err := arenadb.New(e.pool).MessagesBefore(ctx, arenadb.MessagesBeforeParams{Channel: row.Channel, Before: row.ID, Lim: contextLines})
 	if err != nil {
@@ -116,6 +126,16 @@ func (e *Engine) checkLater(row arenadb.ArenaMessage, c channel, shown bool) {
 			Kind: moderation.KindChat, Text: row.Body, Where: where(c), Context: e.chatContext(ctx, row),
 			Subject: fmt.Sprintf("arena_message:%d", row.ID), PersonKind: kind, PersonID: id,
 		})
+		if v.Withheld { // they said no to the AI a moment ago: nobody read it, so nobody gets it
+			out, err := arenadb.New(e.pool).DeleteMessage(ctx, arenadb.DeleteMessageParams{ID: row.ID, PlayerID: row.PlayerID})
+			if err == nil {
+				err = e.deliverAll(ctx, out, c)
+			}
+			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+				e.log.Error("arena: take back a message not checked", "err", err)
+			}
+			return
+		}
 		p := arenadb.SetReviewParams{ID: row.ID, Body: row.Body, Review: "ok"}
 		if !v.Allowed {
 			p.Review = "removed"
@@ -167,13 +187,35 @@ func (e *Engine) strike(ctx context.Context, player int64) {
 	}
 }
 
-// checkCupName checks a cup's name before the cup is made.
-func (e *Engine) checkCupName(ctx context.Context, p arenadb.ArenaPlayer, name string) error {
+// checkCupName checks a cup's name before the cup is made. waits: its maker
+// doesn't let the AI read it, so the cup starts as "Cup <code>" and the name
+// waits for a person (spec 45.2).
+func (e *Engine) checkCupName(ctx context.Context, p arenadb.ArenaPlayer, name string) (waits bool, err error) {
 	v := e.mod.Check(ctx, moderation.Input{Kind: moderation.KindCupName, Text: name, Subject: "arena_cup", PersonKind: p.PersonKind, PersonID: p.PersonID})
-	if !v.Allowed {
-		return ErrNameNotAllowed
+	if !v.Allowed && !v.Withheld {
+		return false, ErrNameNotAllowed
 	}
-	return nil
+	return v.Withheld, nil
+}
+
+// DecideCupName is the office's word on a cup's name that waited
+// (moderation.Decider): accepted, the cup and its cards in the chat get it.
+func (e *Engine) DecideCupName(ctx context.Context, w moderation.Waiting, accept bool) error {
+	if !accept {
+		return nil // the cup stays "Cup <code>"
+	}
+	uid, ok := parseUUID(w.Subject)
+	if !ok {
+		return moderation.ErrGone
+	}
+	cup, err := arenadb.New(e.pool).GetCup(ctx, uid)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return moderation.ErrGone
+	}
+	if err != nil {
+		return err
+	}
+	return e.renameCup(ctx, cup, w.Text, cup.Public)
 }
 
 // Reports ---------------------------------------------------------------------
@@ -182,7 +224,8 @@ func (e *Engine) checkCupName(ctx context.Context, p arenadb.ArenaPlayer, name s
 type ReportAI struct {
 	moderation.Verdict
 	// Action: removed (the message), renamed (the cup), already (taken down
-	// before), none (left to the office), not_judged (cheating: for a person).
+	// before), none (left to the office), not_judged (cheating: for a person),
+	// withheld (its writer doesn't let the AI read it: for a person).
 	Action string `json:"action"`
 	// Text is what was judged; Before a cup's name before it was renamed.
 	Text   string `json:"text,omitempty"`
@@ -227,6 +270,16 @@ func (e *Engine) judgeReport(ctx context.Context, reporter int64, in ReportInput
 	if in.Reason == "cheating" {
 		return ReportAI{Action: "not_judged"}, false, nil
 	}
+	// The reporter's own words don't go to the AI when they don't let them.
+	if kind, id := e.person(ctx, reporter); kind != "" {
+		refused, err := permissions.AIRefused(ctx, e.pool, kind, id)
+		if err != nil {
+			return ReportAI{}, false, err
+		}
+		if refused {
+			claim = "Reason: not given"
+		}
+	}
 	switch in.Kind {
 	case "message":
 		mid, err := strconv.ParseInt(in.Target, 10, 64)
@@ -249,6 +302,9 @@ func (e *Engine) judgeReport(ctx context.Context, reporter int64, in ReportInput
 			Kind: moderation.KindReport, Text: row.Body, Context: e.chatContext(ctx, row), Report: claim + "\nWhere: " + where(c) + " chat",
 			Subject: fmt.Sprintf("arena_message:%d", row.ID), PersonKind: kind, PersonID: pid,
 		})
+		if v.Withheld {
+			return withheld(row.Body), false, nil
+		}
 		ai := ReportAI{Verdict: v, Action: "none", Text: row.Body}
 		if v.Allowed || !v.Checked {
 			return ai, false, nil
@@ -279,7 +335,15 @@ func (e *Engine) judgeReport(ctx context.Context, reporter int64, in ReportInput
 		if err != nil {
 			return ReportAI{}, false, err
 		}
-		v := e.mod.Check(ctx, moderation.Input{Kind: moderation.KindReport, Text: "A cup's name: " + cup.Name, Report: claim, Subject: "arena_cup:" + in.Target})
+		maker, makerID := "", int32(0)
+		if cup.Creator.Valid {
+			maker, makerID = e.person(ctx, cup.Creator.Int64)
+		}
+		v := e.mod.Check(ctx, moderation.Input{Kind: moderation.KindReport, Text: "A cup's name: " + cup.Name, Report: claim, Subject: "arena_cup:" + in.Target,
+			PersonKind: maker, PersonID: makerID})
+		if v.Withheld {
+			return withheld(cup.Name), false, nil
+		}
 		ai := ReportAI{Verdict: v, Action: "none", Text: cup.Name}
 		if v.Allowed || !v.Checked {
 			return ai, false, nil
@@ -316,10 +380,19 @@ func (e *Engine) judgeReport(ctx context.Context, reporter int64, in ReportInput
 			Report: claim + "\nJudge the name and the player's messages in the context.", Subject: "arena_player:" + in.Target,
 			PersonKind: card.kind, PersonID: card.personID,
 		})
+		if v.Withheld {
+			return withheld(card.Name), false, nil
+		}
 		// A person's name is the office's to change: the check only advises.
 		return ReportAI{Verdict: v, Action: "none", Text: card.Name}, false, nil
 	}
 	return ReportAI{}, false, ErrNotFound
+}
+
+// withheld is a report nobody but the office looks at: the one it is about
+// doesn't let the AI read what they write.
+func withheld(about string) ReportAI {
+	return ReportAI{Verdict: moderation.Verdict{Category: moderation.CategoryNone, Severity: "none"}, Action: "withheld", Text: about}
 }
 
 // renameCup changes a cup's name and listing, with its cards in the chat.

@@ -1,5 +1,6 @@
 import {
   keepPreviousData,
+  useInfiniteQuery,
   useMutation,
   useQuery,
   useQueryClient,
@@ -590,6 +591,39 @@ export function useSetReportStatus() {
   });
 }
 
+export type MakoReport = Schemas["AdminTutorReport"];
+
+/** Mako's answers students reported (spec 45.5): open or resolved, newest first. */
+export function useMakoReports(status: "open" | "resolved") {
+  return useInfiniteQuery({
+    queryKey: ["mako-reports", status],
+    initialPageParam: undefined as number | undefined,
+    queryFn: ({ pageParam }) =>
+      call(
+        api.GET("/v1/admin/tutor/reports", {
+          params: { query: { status, before: pageParam } },
+        }),
+      ),
+    getNextPageParam: (page) =>
+      page.more ? page.reports[page.reports.length - 1]?.id : undefined,
+    refetchInterval: 60_000,
+  });
+}
+
+export function useSetMakoReportStatus() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, status }: { id: number; status: "open" | "resolved" }) =>
+      call(
+        api.PUT("/v1/admin/tutor/reports/{id}", {
+          params: { path: { id }, header: CSRF },
+          body: { status },
+        }),
+      ),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["mako-reports"] }),
+  });
+}
+
 // ---- Competitions (the practice right; spec 26) ----
 
 export type Competition = Schemas["Competition"];
@@ -940,8 +974,9 @@ export function useActivityReport() {
 export type ArenaReport = Schemas["AdminArenaReport"];
 export type ArenaRemoved = Schemas["AdminArenaMessage"];
 
-export function useArenaModeration() {
+export function useArenaModeration(enabled = true) {
   return useQuery({
+    enabled,
     queryKey: ["arena-moderation"],
     queryFn: () => call(api.GET("/v1/admin/arena/moderation")),
     refetchInterval: 60_000,
@@ -1035,6 +1070,45 @@ export function useUnmute() {
         }),
       ),
     onSuccess: refresh,
+  });
+}
+
+export type WaitingText = Schemas["AdminWaitingText"];
+
+/** Texts of those who don't let the AI read them, waiting for a person (spec 45.2). */
+export function useWaitingTexts() {
+  return useQuery({
+    queryKey: ["waiting-texts"],
+    queryFn: async () => (await call(api.GET("/v1/admin/waiting-texts"))).texts,
+    refetchInterval: 60_000,
+  });
+}
+
+export function useDecideText() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({
+      id,
+      accept,
+      text,
+    }: {
+      id: number;
+      accept: boolean;
+      text: string;
+    }) =>
+      call(
+        api.POST("/v1/admin/waiting-texts/{id}/decide", {
+          params: { path: { id }, header: CSRF },
+          body: { accept, text },
+        }),
+      ),
+    // Also after a refusal: it was decided or changed meanwhile.
+    onSettled: () =>
+      Promise.all(
+        ["waiting-texts", "arena-moderation"].map((k) =>
+          qc.invalidateQueries({ queryKey: [k] }),
+        ),
+      ),
   });
 }
 

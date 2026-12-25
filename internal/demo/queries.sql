@@ -46,6 +46,11 @@ DELETE FROM enrollments WHERE student_client_id BETWEEN -999999 AND -1;
 INSERT INTO enrollments (group_id, student_client_id, begin_date, end_date, weekdays)
 VALUES (@group_id, @student_client_id, @begin_date, NULL, 0);
 
+-- What a reviewer answered or typed is asked of the next one again.
+-- name: ForgetAnswers :exec
+WITH waiting AS (DELETE FROM moderation_waiting WHERE person_id BETWEEN -999999 AND -1)
+DELETE FROM person_permissions WHERE person_id BETWEEN -999999 AND -1;
+
 -- name: DeleteRecords :exec
 DELETE FROM attendance_records WHERE student_client_id = @student_client_id;
 

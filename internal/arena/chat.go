@@ -223,7 +223,7 @@ func (e *Engine) Send(ctx context.Context, sender int64, name, body string) (Mes
 	if err != nil {
 		return Message{}, err
 	}
-	if err := e.notMuted(ctx, sender); err != nil {
+	if err := e.mayWrite(ctx, sender); err != nil {
 		return Message{}, err
 	}
 	q := arenadb.New(e.pool)
@@ -415,7 +415,7 @@ func (e *Engine) Edit(ctx context.Context, player, id int64, body string) (Messa
 	if body == "" || len([]rune(body)) > 500 {
 		return Message{}, &InvalidError{"a message of 1 to 500 characters"}
 	}
-	if err := e.notMuted(ctx, player); err != nil {
+	if err := e.mayWrite(ctx, player); err != nil {
 		return Message{}, err
 	}
 	row, err := arenadb.New(e.pool).EditMessage(ctx, arenadb.EditMessageParams{ID: id, PlayerID: int8Of(player), Body: body, Review: e.newReview()})

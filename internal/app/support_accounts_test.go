@@ -88,7 +88,7 @@ func at(body map[string]any, path string) any {
 	return v
 }
 
-func newPanel(t *testing.T) *panel {
+func newPanel(t *testing.T, more ...func(*Deps)) *panel {
 	pool := testdb.New(t)
 	p := &panel{t: t, pool: pool}
 	p.exec(`
@@ -117,7 +117,11 @@ INSERT INTO admin_access (member_type, member_id, name, role, office_ids) VALUES
 	if err != nil {
 		t.Fatal(err)
 	}
-	p.srv = httptest.NewServer(Handler(Deps{Ctx: t.Context(), Pool: pool, Log: slog.New(slog.NewTextHandler(io.Discard, nil)), Location: tashkent}))
+	deps := Deps{Ctx: t.Context(), Pool: pool, Log: slog.New(slog.NewTextHandler(io.Discard, nil)), Location: tashkent}
+	for _, f := range more {
+		f(&deps)
+	}
+	p.srv = httptest.NewServer(Handler(deps))
 	t.Cleanup(p.srv.Close)
 	return p
 }

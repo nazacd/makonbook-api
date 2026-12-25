@@ -1682,10 +1682,11 @@ func (q *Queries) Messages(ctx context.Context, arg MessagesParams) ([]ArenaMess
 }
 
 const messagesBefore = `-- name: MessagesBefore :many
-SELECT player_id, body FROM arena_messages
-WHERE channel = $1 AND id < $2 AND deleted_at IS NULL AND player_id IS NOT NULL
-  AND review IN ('none', 'ok')
-ORDER BY id DESC
+SELECT player_id, body FROM arena_messages m
+WHERE m.channel = $1 AND m.id < $2 AND m.deleted_at IS NULL AND m.player_id IS NOT NULL
+  AND m.review IN ('none', 'ok')
+  AND NOT EXISTS (SELECT 1 FROM arena_players p WHERE p.id = m.player_id AND ai_refused(p.person_kind, p.person_id))
+ORDER BY m.id DESC
 LIMIT $3
 `
 

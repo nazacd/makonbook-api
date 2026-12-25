@@ -12,6 +12,7 @@ import (
 
 	"github.com/nazacd/makonbook-api/internal/auth/authdb"
 	"github.com/nazacd/makonbook-api/internal/people"
+	"github.com/nazacd/makonbook-api/internal/permissions"
 )
 
 // Adding a phone (spec 21.4): someone who signed up with an email, Google or
@@ -65,11 +66,13 @@ func (s *Service) VerifyMyPhone(ctx context.Context, pr Principal, raw, code, de
 	if err != nil {
 		return LoginResult{}, err
 	}
-	phone, err := s.checkPhoneCode(ctx, raw, code, purposeVerify)
+	phone, use, err := s.rightPhoneCode(ctx, raw, code, purposeVerify)
 	if err != nil {
 		return LoginResult{}, err
 	}
-	return s.applyPhone(ctx, u, phone, nil, deviceID)
+	// Spent with what it gives: when the numbers are being given out just now
+	// (503), the same code works a moment later.
+	return s.applyPhone(ctx, u, phone, func(q *authdb.Queries) (*TelegramAccount, error) { return nil, use(ctx, q) }, deviceID)
 }
 
 // applyPhone gives the proved phone to u, a registered student without one,
@@ -186,6 +189,9 @@ func mergeInto(ctx context.Context, q *authdb.Queries, tx pgx.Tx, u, o people.Pe
 	}
 	if err := q.DeleteCredential(ctx, authdb.DeleteCredentialParams{PersonKind: u.Kind, PersonID: u.ID}); err != nil {
 		return fmt.Errorf("merge: credential: %w", err)
+	}
+	if err := permissions.Move(ctx, tx, u.Kind, u.ID, o.Kind, o.ID); err != nil {
+		return fmt.Errorf("merge: %w", err)
 	}
 	to := int32(0)
 	if o.Kind == people.KindStudent {

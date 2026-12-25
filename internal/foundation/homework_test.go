@@ -10,6 +10,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/nazacd/makonbook-api/internal/permissions"
 )
 
 // fakeMako stands in for Mako on homework mistakes.
@@ -292,6 +294,60 @@ func TestMakoCannotAnswer(t *testing.T) {
 	e.do(post, hwPath+"/mistakes/B1-01-0004/solution", one, "")
 	if m := mistakeIn(e.do(get, hwPath, one, "")); m["asked"] != false || m["revised"] != false {
 		t.Errorf("the student's limit counted as asked: %v", m)
+	}
+}
+
+// Someone who doesn't let the AI read what they write (spec 45.1) revises by
+// the solution alone, and what is done so stays done when they let it again.
+func TestHomeworkWithoutTheAI(t *testing.T) {
+	const get, post = http.MethodGet, http.MethodPost
+	e, one := smallEnv(t, fixture())
+	mako := &fakeMako{}
+	e.svc.WithExplainer(mako)
+	e.wrongCore(one)
+	e.do(post, hwPath+"/mistakes/B1-01-0004/solution", one, "")
+	if m := mistakeIn(e.do(get, hwPath, one, "")); m["revised"] != false {
+		t.Fatalf("revised without Mako: %v", m)
+	}
+	var student int32
+	if err := e.pool.QueryRow(t.Context(), `SELECT DISTINCT student_client_id FROM foundation_attempts`).Scan(&student); err != nil {
+		t.Fatal(err)
+	}
+	if err := permissions.SetAI(t.Context(), e.pool, "student", student, false); err != nil {
+		t.Fatal(err)
+	}
+	r := e.do(get, hwPath, one, "")
+	if m, pr := mistakeIn(r), r.body["progress"].(map[string]any); m["revised"] != true || m["asked"] != false || pr["mako_required"] != false || pr["revised"] != 1.0 {
+		t.Errorf("after a no: %s", r.raw)
+	}
+	// The no gone, whichever way: it stays revised, though Mako is needed for
+	// the next one.
+	for _, gone := range []string{`UPDATE person_permissions SET allowed = true`, `DELETE FROM person_permissions`} {
+		for _, sql := range []string{`UPDATE foundation_revisions SET asked_at = NULL`, `INSERT INTO person_permissions (person_kind, person_id, what, allowed)
+			SELECT DISTINCT 'student', student_client_id, 'ai', false FROM foundation_attempts ON CONFLICT (person_kind, person_id, what) DO UPDATE SET allowed = false`, gone} {
+			if _, err := e.pool.Exec(t.Context(), sql); err != nil {
+				t.Fatal(err)
+			}
+		}
+		r = e.do(get, hwPath, one, "")
+		if m, pr := mistakeIn(r), r.body["progress"].(map[string]any); m["revised"] != true || pr["mako_required"] != true {
+			t.Errorf("after %s: %s", gone, r.raw)
+		}
+	}
+}
+
+// Asked all the same (an old app), it is their answer that comes back, and
+// the mistake isn't "asked".
+func TestMakoRefusedByTheStudent(t *testing.T) {
+	e, one := smallEnv(t, fixture())
+	e.svc.WithExplainer(&fakeMako{err: permissions.ErrAIRefused})
+	e.wrongCore(one)
+	r := e.do(http.MethodPost, hwPath+"/mistakes/B1-01-0004/mako", one, "")
+	if er, _ := r.body["error"].(map[string]any); r.status != http.StatusForbidden || er["code"] != permissions.CodeAINotAllowed {
+		t.Errorf("%d %s", r.status, r.raw)
+	}
+	if m := mistakeIn(e.do(http.MethodGet, hwPath, one, "")); m["asked"] != false {
+		t.Errorf("counted as asked: %v", m)
 	}
 }
 

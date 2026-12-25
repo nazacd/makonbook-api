@@ -57,6 +57,34 @@ func TestLoadReportsAllErrors(t *testing.T) {
 	}
 }
 
+// The pages' addresses (spec 45.4) and Apple's key (21.9).
+func TestLoadPagesAndAppleKey(t *testing.T) {
+	load := func(more map[string]string) (Config, error) {
+		m := map[string]string{"DATABASE_URL": "x"}
+		for k, v := range more {
+			m[k] = v
+		}
+		return Load(env(m))
+	}
+	if c, err := load(nil); err != nil || c.ContactEmail != "" || c.PrivacyURL != DefaultPrivacyURL || c.ApplePrivateKey != "" {
+		t.Errorf("defaults: %q %q %v", c.ContactEmail, c.PrivacyURL, err)
+	}
+	for name, more := range map[string]map[string]string{
+		"CONTACT_EMAIL":   {"CONTACT_EMAIL": "School <a@example.com>"},
+		"PRIVACY_URL":     {"PRIVACY_URL": "example.com/privacy"},
+		"APPLE_TEAM_ID":   {"APPLE_CLIENT_ID": "app", "APPLE_KEY_ID": "K"},
+		"APPLE_CLIENT_ID": {"APPLE_TEAM_ID": "T", "APPLE_KEY_ID": "K", "APPLE_PRIVATE_KEY": "secret-key"},
+	} {
+		if _, err := load(more); err == nil || !strings.Contains(err.Error(), name) || strings.Contains(err.Error(), "secret-key") {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	if c, err := load(map[string]string{"CONTACT_EMAIL": "help@example.com", "APPLE_CLIENT_ID": "app", "APPLE_TEAM_ID": "T", "APPLE_KEY_ID": "K",
+		"APPLE_PRIVATE_KEY": "x"}); err != nil || c.ContactEmail != "help@example.com" || c.AppleKeyID != "K" {
+		t.Errorf("all set: %v", err)
+	}
+}
+
 func TestRequireSync(t *testing.T) {
 	cfg, err := Load(env(map[string]string{"DATABASE_URL": "x"}))
 	if err != nil {

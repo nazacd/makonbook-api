@@ -14,6 +14,7 @@ import (
 
 	"github.com/nazacd/makonbook-api/internal/admin"
 	"github.com/nazacd/makonbook-api/internal/arena/arenadb"
+	"github.com/nazacd/makonbook-api/internal/moderation"
 	"github.com/nazacd/makonbook-api/internal/platform/httpx"
 )
 
@@ -84,6 +85,7 @@ type ModerationState struct {
 	Model       string `json:"model"`
 	OpenReports int    `json:"open_reports"`
 	Muted       int    `json:"muted"`
+	Waiting     int    `json:"waiting"` // texts waiting for a person (spec 45.2)
 }
 
 func (e *Engine) adminPeople(ctx context.Context, ids []int64) (map[int64]*AdminPerson, error) {
@@ -142,7 +144,11 @@ func (e *Engine) ModerationState(ctx context.Context) (ModerationState, error) {
 	if err != nil {
 		return ModerationState{}, err
 	}
-	return ModerationState{On: e.mod.On(), Model: e.mod.Model(), OpenReports: int(n), Muted: len(muted)}, nil
+	waiting, err := moderation.CountWaiting(ctx, e.pool)
+	if err != nil {
+		return ModerationState{}, err
+	}
+	return ModerationState{On: e.mod.On(), Model: e.mod.Model(), OpenReports: int(n), Muted: len(muted), Waiting: waiting}, nil
 }
 
 // AdminReports are the open reports (oldest first) or the closed ones

@@ -41,7 +41,10 @@ func TestReportVotes(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := pool.Exec(ctx, `INSERT INTO students (client_id, hh_student_id, first_name, last_name, phone_raw, office_ids)
-		VALUES (11, 1, 'Madina', 'K', '', '{1}')`); err != nil {
+		VALUES (11, 1, 'Madina', 'K', '', '{1}'), (12, 2, 'Said', 'No', '', '{1}')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO person_permissions (person_kind, person_id, what, allowed) VALUES ('student', 12, 'ai', false)`); err != nil {
 		t.Fatal(err)
 	}
 	qidOf := func(qid string) string {
@@ -51,11 +54,12 @@ func TestReportVotes(t *testing.T) {
 		}
 		return id
 	}
+	by := 11
 	report := func(qid, kind, reason, text string, minutesAgo int) {
 		t.Helper()
 		_, err := pool.Exec(ctx, `INSERT INTO practice_reports (id, student_client_id, test, version, subject, module, position, question_id, kind, reason, text, created_at)
-			VALUES (gen_random_uuid(), 11, 'DAY3', 1, 'math', 1, 1, $1, $2, nullif($3, ''), $4, now() - make_interval(mins => $5))`,
-			qidOf(qid), kind, reason, text, minutesAgo)
+			VALUES (gen_random_uuid(), $6, 'DAY3', 1, 'math', 1, 1, $1, $2, nullif($3, ''), $4, now() - make_interval(mins => $5))`,
+			qidOf(qid), kind, reason, text, minutesAgo, by)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -65,6 +69,12 @@ func TestReportVotes(t *testing.T) {
 	report("math-m1-02", "question", "unclear", "Makes no sense.", 30)
 	report("math-m1-03", "question", "other", "Is the key right?", 20)
 	report("math-m1-04", "technical", "", "The timer froze.", 10) // not for the group
+	// Two students' words the AI may not read (spec 45.1): beside others' on
+	// one question, alone on another.
+	by = 12
+	report("math-m1-01", "question", "other", "NOT-FOR-THE-AI", 35)
+	report("math-m1-05", "question", "typo", "NOT-FOR-THE-AI", 5)
+	by = 11
 
 	tg := &fakeTelegram{edits: map[int64]string{}, kbs: map[int64]telegram.Keyboard{}, redrawn: map[int64]string{}}
 	tashkent, _ := time.LoadLocation("Asia/Tashkent")
@@ -109,12 +119,12 @@ func TestReportVotes(t *testing.T) {
 	if err := b.Tick(ctx, at(2, 0)); err != nil || len(tg.photos) != 1 {
 		t.Fatalf("night: %v %d", err, len(tg.photos))
 	}
-	for i := range 3 {
+	for i := range 4 {
 		if err := b.Tick(ctx, at(2, i+1)); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if n := count(`SELECT count(*) FROM group_posts WHERE kind = 'report' AND status = 'open'`); n != 3 || len(tg.photos) != 3 {
+	if n := count(`SELECT count(*) FROM group_posts WHERE kind = 'report' AND status = 'open'`); n != 4 || len(tg.photos) != 4 {
 		t.Fatalf("report posts: %d open, %d pictures", n, len(tg.photos))
 	}
 	if string(tg.photos[0][0].PNG) != "question" || tg.photos[0][0].Caption != "As students see it" {
@@ -130,7 +140,7 @@ func TestReportVotes(t *testing.T) {
 	if strings.Contains(first, "Madina") {
 		t.Error("a student's name in the group")
 	}
-	if n := count(`SELECT count(*) FROM practice_reports WHERE group_post_id IS NOT NULL`); n != 4 {
+	if n := count(`SELECT count(*) FROM practice_reports WHERE group_post_id IS NOT NULL`); n != 6 {
 		t.Errorf("attached reports: %d", n)
 	}
 	keyPost, keyVote := postOf("math-m1-01")
@@ -168,7 +178,7 @@ func TestReportVotes(t *testing.T) {
 		t.Fatal(err)
 	}
 	in := fixer.inputs[len(fixer.inputs)-1]
-	if len(in.Reports) != 2 || in.Reports[0].Reason != "answer_key_wrong" || in.Question.Correct != "B" || string(in.Picture) != "question" ||
+	if len(in.Reports) != 2 || strings.Contains(fmt.Sprint(in.Reports), "NOT-FOR") || in.Reports[0].Reason != "answer_key_wrong" || in.Question.Correct != "B" || string(in.Picture) != "question" ||
 		in.Question.Place != "DAY3, Math, Module 1, Question 1" {
 		t.Errorf("fixer input: %+v", in)
 	}
@@ -184,7 +194,7 @@ func TestReportVotes(t *testing.T) {
 	if n := count(`SELECT count(*) FROM question_versions WHERE question_id = $1 AND source = 'report_fix' AND created_by = $2`, id, practice.ReportFixer); n != 1 {
 		t.Error("no report_fix version")
 	}
-	if n := count(`SELECT count(*) FROM practice_reports WHERE group_post_id = $1 AND status = 'resolved' AND resolved_by LIKE 'AI fix%'`, keyPost); n != 2 {
+	if n := count(`SELECT count(*) FROM practice_reports WHERE group_post_id = $1 AND status = 'resolved' AND resolved_by LIKE 'AI fix%'`, keyPost); n != 3 {
 		t.Errorf("resolved reports: %d", n)
 	}
 	if !strings.Contains(tg.edits[keyVote], "✅ <b>Fixed by the AI</b> and applied as version 2: The key was B; the answer is C.") {
@@ -219,6 +229,20 @@ func TestReportVotes(t *testing.T) {
 	}
 	if n := count(`SELECT count(*) FROM practice_reports WHERE group_post_id = $1 AND status = 'open'`, nothing); n != 1 {
 		t.Error("the report should stay open for the editors")
+	}
+
+	// Genuine, but only from someone whose words the AI may not read: it
+	// isn't asked, and the editors have it.
+	withheld, withheldVote := postOf("math-m1-05")
+	for u := int64(1); u <= 3; u++ {
+		press(u, fmt.Sprintf("a:%d", withheld))
+	}
+	asked := len(fixer.inputs)
+	if err := b.FixPending(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if len(fixer.inputs) != asked || !strings.Contains(tg.edits[withheldVote], "can't be sent to the AI. The editors will fix it") {
+		t.Errorf("withheld: %d calls, %q", len(fixer.inputs)-asked, tg.edits[withheldVote])
 	}
 
 	// A new report on the fixed question goes out again, as a post of its

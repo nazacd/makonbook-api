@@ -112,6 +112,9 @@ type Deps struct {
 	// Apple turns on Sign in with Apple (the phone app on iPhones); nil
 	// leaves it off.
 	Apple *auth.AppleConfig
+	// ContactEmail and PrivacyURL are what the app's rules and privacy pages
+	// name (spec 45.4); an empty address is left out.
+	ContactEmail, PrivacyURL string
 	// Moderation checks what students write for others (spec 33); nil: off.
 	Moderation *moderation.Service
 	// ExamTests is the examiners' test library (spec 40.5); nil: none.
@@ -162,7 +165,7 @@ func Handler(d Deps) http.Handler {
 	} else if d.Telegram != nil {
 		signIn.WebOrigin = d.Telegram.WebOrigin
 	}
-	system.NewHandler(systemdb.New(d.Pool), d.Pool).WithSignIn(signIn).WithPush(d.Push).Register(mux)
+	system.NewHandler(systemdb.New(d.Pool), d.Pool).WithSignIn(signIn).WithPush(d.Push).WithPages(d.ContactEmail, d.PrivacyURL).Register(mux)
 	seen := activity.NewRecorder(d.Pool, d.Location) // who used the platform today (spec 31)
 	authHandler := auth.NewHandler(authSvc, d.Location, d.TrustProxy).WithActivity(seen.Seen)
 	authHandler.Register(mux)
@@ -205,7 +208,8 @@ func Handler(d Deps) http.Handler {
 	practiceSvc := practiceService(d).WithUniversities(universitiesSvc.SummaryOf).WithXP(xpSvc.Hook())
 	// The content is locked for registered students until they add a phone.
 	practice.NewHandler(practiceSvc, d.Location, authHandler.RequireContent).Register(mux)
-	vocab.NewHandler(vocab.NewService(d.Pool, signer(d.Uploads)).WithXP(xpSvc.Hook(), d.Location).WithModeration(d.Moderation), d.Location, authHandler.RequireContent).Register(mux)
+	vocabSvc := vocab.NewService(d.Pool, signer(d.Uploads)).WithXP(xpSvc.Hook(), d.Location).WithModeration(d.Moderation)
+	vocab.NewHandler(vocabSvc, d.Location, authHandler.RequireContent).Register(mux)
 	// Mako the tutor (spec 34): his guides are made as sets start.
 	tutorSvc := tutor.New(d.Pool, practiceSvc, d.TutorBrain, d.Location, d.Log)
 	if d.TutorDailyLimit > 0 {
@@ -217,7 +221,8 @@ func Handler(d Deps) http.Handler {
 	if d.TutorSchoolLimit > 0 {
 		tutorSvc.SchoolLimit = d.TutorSchoolLimit
 	}
-	tutor.NewHandler(tutorSvc, authHandler.RequireContent).Register(mux)
+	tutorHandler := tutor.NewHandler(tutorSvc, authHandler.RequireContent)
+	tutorHandler.Register(mux)
 	roadmapSvc := roadmap.NewService(d.Pool, practiceSvc, directory).WithXP(xpSvc.Hook()).WithStarted(tutorSvc.Prepare)
 	authSvc.WithOnboarded(roadmapSvc.Onboarded)
 	roadmap.NewHandler(roadmapSvc, d.Location, authSvc.Profile, authHandler.Require, authHandler.RequireContent).Register(mux)
@@ -243,6 +248,7 @@ func Handler(d Deps) http.Handler {
 	}
 	adminHandler := admin.NewHandler(admin.NewService(d.Pool, d.HolliHop), panel, d.TrustProxy, d.SecureCookies)
 	adminHandler.Register(mux)
+	tutorHandler.RegisterAdmin(mux, adminHandler.Need(admin.RightReports)) // Mako's reported answers (spec 45.5)
 	ratingHandler.RegisterAdmin(mux, adminHandler.Need(admin.RightRating), adminHandler.Need(admin.RightExams))
 	if courses != nil {
 		// The flows and delays (spec 42.6); large lesson changes' review apart.
@@ -317,6 +323,15 @@ func Handler(d Deps) http.Handler {
 	arenaHandler := arena.NewHandler(engine, authHandler.RequireContent)
 	arenaHandler.Register(mux)
 	arenaHandler.RegisterAdmin(mux, adminHandler.Need(admin.RightArena))
+	// What those wrote who don't let the AI read it waits for a person (spec 45.2).
+	moderation.NewWaitingHandler(d.Pool, d.Log, func(ctx context.Context) string {
+		p, _ := admin.PrincipalFrom(ctx)
+		return p.Name
+	}).
+		Decides(authSvc.DecideName, moderation.WaitUsername, moderation.WaitFirstName, moderation.WaitLastName).
+		Decides(engine.DecideCupName, moderation.WaitCupName).
+		Decides(vocabSvc.DecideDeck, moderation.WaitDeck).
+		Register(mux, adminHandler.Need(admin.RightArena))
 
 	var root http.Handler = mux
 	if d.AdminHost != "" {

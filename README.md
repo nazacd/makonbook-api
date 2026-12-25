@@ -86,6 +86,9 @@ All configuration comes from environment variables (see `.env.example`).
 | `TELEGRAM_RESULTS_TOKEN`, `TELEGRAM_RESULTS_CHAT_ID`, `TELEGRAM_RESULTS_SKIP_TOPICS` | — (off) | The results bot (spec 37.5): its token (a secret), the results group's chat ID, and topics to leave alone (comma-separated message thread IDs) |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | — (off) | Google sign-in; set both. The secret is a secret |
 | `APPLE_CLIENT_ID` | — (off) | Sign in with Apple for the phone app: its bundle id (`uz.makonbook.app`), several separated by commas. Not a secret |
+| `APPLE_TEAM_ID`, `APPLE_KEY_ID`, `APPLE_PRIVATE_KEY` | — | The owner's key for Sign in with Apple, all or none: deleting an account then revokes it at Apple (deploy/DEPLOY.md). The key is the `.p8` file in base64 (or its text with `\n`), a secret |
+| `CONTACT_EMAIL` | — | The address in the phone app's rules and privacy pages; left out while empty |
+| `PRIVACY_URL` | the stores' page | The privacy policy the phone app links |
 | `WEB_ORIGIN` | — | The web app's origin (`https://sat.makonbook.uz`), required with Google: the redirect URI is `${WEB_ORIGIN}/v1/auth/google/callback` |
 | `TEST_DATABASE_URL` | — | Tests only; database tests are skipped without it |
 

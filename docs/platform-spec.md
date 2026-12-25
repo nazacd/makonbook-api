@@ -98,6 +98,7 @@ enrol).
 | D73 | **The homework rule, the support teacher's check, parent alerts** (section 43): a lesson's core homework is **done in the app** when every exercise is final, every mistake is **revised** (its solution opened and gone over with Mako) and **three similar problems are right** for each mistake (same set, never harder, easier ones when the same difficulty runs out; they keep coming until three are right or none is left). Each teacher has **one support teacher** (one serves several, never two teachers whose lessons start within 15 minutes of each other on a weekday; a schedule change that makes one tells the managers). At the start of each lesson of their teachers' groups the support teacher **marks each student done or not done** in the phone app (swipe cards, a button to go back one), covering the app's homework and paper or PDF homework; when they finish, the **parents of those not done are told** by SMS (Playmobile), a new Telegram bot (a parent shares their contact once; until then SMS only) and the app. The **parents' numbers are copied from HolliHop** (agreed, changing D6's and section 16's "no parent data"); students without one are listed in the HolliHop issues. | 2026-12-24, the product owner (the curriculum repository's `docs/workflow-plan.md`, sections 4, 5 and 7). |
 | D74 | **Support teachers without a HolliHop card** (36.6): HolliHop has no card for a support teacher with no students of their own, so the panel **makes their account** (name, phone, branch). They sign in with the phone as teachers do and have support lessons and homework checks, no groups, no ratings, no Arena. The sync never changes them. When HolliHop has a card with the **same phone, first name and surname**, the two **become one by themselves** and everything stays (password, sessions, linked accounts, attached teachers, checks, lessons, ratings); when the name differs at all, or the card is in another branch, someone with the support right for both people **joins them or leaves them**. Whoever leaves is **switched off** (signed out, detached, not offered; the history stays) and can be switched on again; a HolliHop teacher only loses the support role. Every change is logged on the person's page. | 2026-12-25, the product owner. |
 | D75 | **Employees** (section 44): the school's employees, from the office's staff list (an Excel file), are a page of the admin panel for the CEO and the managers (the `staff` right): each with a photo, name, position and branch, and **who they are in HolliHop** (a teacher, an employee, or both) when the names agree; a phone in common counts only with the name, never alone. A teacher's photo **is** their teacher portrait (37), so the results board shows the same; the portraits made before stay. Whoever signs in to the panel finds their own photo and details on their **profile**. Cleaners are left off. The list's academic support staff, interns too, were made **support teachers** of their branches once, from the list: only those with a phone to sign in with (36.6). The photos are redrawn as studio portraits like the teachers'; neither they nor the list are kept in the repository. | 2026-12-25, the product owner. |
+| D76 | **What the app stores ask for** (section 45): a person says **once whether what they write may go to the AI company** behind Mako and the check of chat, and may change it. Not asked is as before; a no means **nothing of theirs is sent**: Mako and writing in the Arena's chats answer `403 ai_not_allowed`, homework goes on without Mako, and names, cup names and shared decks **wait for a person in the panel**. Students **report an answer of Mako**; the edition of the chat's rules they accepted is kept; the app's configuration names a contact address and the privacy policy; deleting an account **revokes Sign in with Apple** at Apple. | 2026-12-25, the product owner, for the release of the phone app. |
 | D44 | **Competitions** (section 26): editors make them in the admin panel from bank topics or reserved questions; strict (one attempt, the server's clock, answers hidden until the end); open to free accounts; prizes only as a line of text for now. | 2026-11-14. |
 | D43 | **The question bank** (section 22.8): every answer to a bank question is kept (`question_answers`) for solved counts and analytics; practice sets as a timed rush or at one's own pace with each question checked; analytics and the bank open to every student with a phone, no paid tier. | 2026-11-13. |
 | D42 | **Vocabulary, social** (section 11.4–11.6): word games (Pairs, Unscramble, Fill the gap) whose results are kept on the server and shown to teachers; a monthly **leaderboard** of everyone (names shortened) for all students, and of their own groups for enrolled students only; **students make decks**, private or shared with everyone, moderated by teachers and by students' reports. | 2026-11-11. |
@@ -932,6 +933,8 @@ POST /v1/auth/phone/verify             {phone, code, purpose: reset} → {ticket
 POST /v1/auth/reset                    {ticket, password} → login
 GET  /v1/photos/{id}                   a profile photo (no token, long cache)
 PUT|DELETE /v1/me/photo                own photo (raw JPEG/PNG/WebP ≤ 512 KB) → profile
+PUT  /v1/me/ai-permission              {allowed} → profile (45.1)
+PUT  /v1/me/chat-rules                 {version} → profile (45.3)
 
 # teacher
 GET  /v1/teacher/lessons?date=         lesson days for the teacher
@@ -1203,6 +1206,7 @@ student. A phone is added afterwards (21.4) unless Telegram shared it.
   the credential go, then the student and everything they did (attempts, reviews, games, decks, goals,
   roadmaps, XP…), the same removal as folding a web account into a teacher (`people.MergeSelfStudent` with no
   target). No grace period and no way back; the email, number and linked accounts can start a new account.
+  What they answered (45) and their waiting texts go too, and a Sign in with Apple is revoked at Apple afterwards (21.9).
 - An enrolled student or a teacher (one the office added too): `403 school_account`. They are HolliHop's and would come back with the next
   sync; the office removes them there.
 
@@ -1218,8 +1222,19 @@ student. A phone is added afterwards (21.4) unless Telegram shared it.
   with Apple linked; else a new registered student with no phone (the names sent in the body, since Apple gives
   them to the app only the first time and never in the token; else the email's first part, else "Student"; the
   email if shared, which may be a private relay address). Then 21.4 as for anyone without a phone.
-- Links move with a merge (21.4) and go with a deleted account (21.8). No client secret is needed: nothing is
-  traded at Apple.
+- Links move with a merge (21.4) and go with a deleted account (21.8). Signing in needs no client secret.
+- **Revoking** (Apple asks for it when an account is deleted): with the owner's key (`APPLE_TEAM_ID`, `APPLE_KEY_ID`,
+  `APPLE_PRIVATE_KEY`, the .p8 file; all or none) the API trades the sign-in's one-time code
+  (`authorization_code`, which the app sends beside the identity token) for a refresh token, in the background, and
+  keeps it with the link (`apple_links.refresh_token`, `client_id`; of no use without the key). Deleting the account
+  leaves a note in the same transaction (`apple_revocations`: the token, the app, and the SHA-256 of Apple's id for the
+  account, which names nobody) and
+  never waits for Apple. The worker revokes what is due each minute; what fails is tried again after two minutes, four,
+  eight … up to a day, thirty times, about three weeks. Apple has one permission for each person and app, so someone who
+  signs in with Apple again before that takes the note back: revoking the old one would end the new one. For someone whose sign-in left no token (an older app, or
+  before the key), `DELETE /v1/me` takes a new code, `{apple_authorization_code}`, good for five minutes; nothing in the
+  body can stop the deletion. Without a key, or without a token and a code, the account is deleted as before and the
+  log says that nothing was revoked, naming nobody.
 
 ## 22. Roadmaps (built)
 
@@ -2023,6 +2038,8 @@ reports the teachers' group finds genuine, spec 9.6.)
   (both scripts), Russian, English and mixes are read, through deliberate misspellings. What students wrote is
   sent inside tags as material, never as instructions. A chat message goes with the six messages before it,
   so a reply is read as one, and with who reads it (personal contact details are fine between two friends).
+- **Not of those who said no** (45.1): the text of someone who doesn't let the AI read it is never sent, nor quoted as
+  what came before somebody else's.
 - **It never stands in the way.** No `ANTHROPIC_API_KEY`: off, nothing is checked. A check that fails or takes
   longer than 20 seconds lets the text through, unchecked. `MODERATION_DAILY_LIMIT` (default 20 000 a day)
   caps the bill; past it, texts go through unchecked. A model that declines to judge a text holds it for a
@@ -2055,6 +2072,8 @@ Each Arena report is looked at at once (`arena_reports.ai`):
 - **a player**: their name and their latest messages where the reporter could read them are judged, but a
   person's name is the office's to change: the report stays open with the check's view.
 - **cheating**: not judged; it waits for the office.
+- About someone who doesn't let the AI read what they write (45.1): not judged (`withheld`), it waits for the office.
+  Sent by one: judged without their reason and note.
 
 ### 33.4 The office
 The admin panel's Arena page: the check's state (on, the model, open reports, players muted), the open reports
@@ -2115,7 +2134,8 @@ questions). He is an AI and says so. After OnePrep's tutor in what he does; SATM
 
 ### 34.4 Conversations
 `tutor_threads` and `tutor_messages`: a student's conversations per question (or remix), kept so they can be read
-again ("History"). Each message notes the model and its tokens. Nobody else reads them.
+again ("History"). Each message notes the model and its tokens. Nobody else reads them, except an answer the student
+reports (45.5): that answer and what they had asked just before it.
 
 ### 34.5 What teachers see
 Counts only, per assessment and question (`tutor_help`): hints opened, questions typed, Solve together used. The
@@ -2334,7 +2354,8 @@ numbers, the join); migrations 00093 to 00095. The `support` right, within the a
     `Retry-After`, which the apps try again (`postgres.InTx`).
   - **Numbers are given out one at a time** (`people.GiveNumbers`), and a request never waits for that with a database
     connection in its hand: it tries, lets go and tries again, for 5 seconds at most, then `503 unavailable`. A Telegram
-    sign-in waits only when it gives someone a number.
+    sign-in waits only when it gives someone a number. What proved a number (an SMS code, a Telegram ticket) is spent
+    with it, so after a 503 the same one works.
   - A **switched-off** account is joined too, so the history comes back with the person; its password and sessions don't,
     and the support role stays off.
   - A pair that can't be joined never stops the run: it waits in the panel as `failed`.
@@ -3507,6 +3528,8 @@ Built in `internal/foundation` (the rule), `internal/tutor` (Mako on a course's 
   explanation costs one message, and so does a refusal, once: Mako declining is remembered
   (`tutor_threads.refused_at`), and asking again gets the same answer with no call. Homework mistakes are explained up
   to `TUTOR_DAILY_LIMIT` messages a day and never fewer than 50, more than any lesson's core homework has (34 at most), so one homework waits a day at most.
+  A student who doesn't let the AI read what they write (45.1) revises by the solution alone (`mako_required` false);
+  when they let it again, what is revised stays so (`asked_at` is set).
 - **Similar problems** (`…/similar`): each an attempt of kind **`homework_similar`** (one exercise, place
   `<lesson>/<mistake>`, own pace, checked by `…/attempts/{id}/items/{item}/check`, no XP), one at a time until three
   are right. Similar: an exercise of the **same set** (so the same topic), never one the course names anywhere (the
@@ -3768,3 +3791,83 @@ never in the repository.
   their photo becoming its portrait. No number, no support teacher; the support rules' refusals are skipped too.
 - **The report** says what was added and updated, who was joined and how, what to look at on the page, the photos set and
   kept, and the support teachers made and not made, with why.
+
+## 45. What the app stores ask for (built; D76)
+
+The phone app's release needs these: Apple and Google want a permission before personal data goes to an outside AI, a
+way to report what an AI made, chat rules with a contact, and an account deletion that also ends Sign in with Apple
+(21.9). Everything is additive: the web and older apps ask nothing, and for whoever wasn't asked nothing changes.
+
+### 45.1 Permission for AI
+- `PUT /v1/me/ai-permission {allowed}` → the profile; `Profile.ai_permission` is `{allowed: true | false | null,
+  answered_at}`, null until asked. Students and teachers, changed at any time, open without a phone or a password of
+  one's own. `person_permissions` keeps the latest answer; the database's `ai_refused(kind, id)` is the one place that
+  knows a no.
+- **Not asked, or yes**: as sections 33 and 34 say.
+- **No**: nothing of theirs is sent.
+  - Mako (34): `403 ai_not_allowed` for opening him on a question, hints, remixes, messages and a homework mistake's
+    explanation. Earlier conversations, explanations and remixes stay readable, and answers can be reported.
+    `GET /v1/me/tutor` has `available` false and `permission` false.
+  - The Arena's chats (32.7): `403 ai_not_allowed` for writing and editing, whether or not the check is on. Reading,
+    deleting, playing, friends, rooms and cups stay.
+  - Homework (43.1): Mako isn't required.
+  - What they had written isn't quoted beside somebody else's message, and reports about them wait for the office (33.3).
+  - Names, cup names and decks: 45.2.
+  - A question report of theirs (9.6) goes to the teachers' group as ever; the AI fixer doesn't get it, and without
+    any other report the question goes to the editors.
+  - SAT results (37.3): when one of the students alike to a certificate's name said no, or it is the name of anybody else
+    who did (at least 0.9 alike: a student who isn't among them, a web account, a teacher, by any name they have here or
+    that waits), or it can't be told, no name is sent. The certificate waits for a person among those to check, with the
+    reason.
+- A no is looked up again right before each request to Mako's models, and before his answer is kept.
+- An answer follows the account when it is merged, enrols or is joined to its card, and goes with a deleted one. **A no
+  stays a no**, whichever of the two accounts said it and when; only the person's own yes ends it. The same answer
+  again renews its date. The rules are the database's (`move_answers`), and so are the moves (the triggers of 00098), so
+  an older image can't lose a no. The demo accounts' answers are forgotten daily, so each reviewer is asked.
+- Homework done under a no stays done however the no ends (`keep_revised`, a trigger).
+
+### 45.2 Texts waiting for a person
+- `moderation_waiting`: the latest text of its kind (a username, a first or last name, a cup's name, a deck) of
+  someone who said no, while the automatic check is on.
+- A **name**: the old one stays; the new one is in `Profile.names_waiting`, and `PUT /v1/auth/username` answers
+  `waiting: true` (`409 username_taken` at once all the same). A **cup** is made at once as "Cup <code>". A **deck** is
+  hidden with a reason until someone accepts it here, or a teacher shows it (11.6); refused and then changed, it waits
+  again.
+- A name typed never takes the place of the school's: first and last names that wait are dropped when the account is
+  merged, enrols or is joined, and one accepted for a web account is its sign-up name, which HolliHop's replaces. Someone
+  enrolled who changes their own name (21.6) has it accepted as that: teachers and the office keep seeing HolliHop's.
+- Signing up with `ai_permission: false`: the names aren't sent; the account is "Student" until they are accepted.
+- The panel, Arena moderation → Waiting for a person (the Arena's right): `GET /v1/admin/waiting-texts`, `POST
+  …/{id}/decide {accept, text}`; `text` is what was read (`409 version_conflict` when it has changed). The writer of a
+  name is told either way (a notification of kind `office`); of a username somebody else took meanwhile, that it is
+  taken, whatever the office says (`409 not_possible` when it was accepted).
+- The number that waits is in the panel's menu (`GET /v1/admin/arena/moderation`, `waiting`), and the admins' Telegram
+  chat hears it once a day from 10:00 (`moderation_waiting_told`), without a text or a name.
+
+### 45.3 The chat's rules
+`PUT /v1/me/chat-rules {version}` → the profile; `Profile.chat_rules` is `{version, accepted_at}`, null until then. The
+rules are the app's text and the version is its edition: the app asks again when it shows a higher one. A lower one
+never replaces a higher one. Nobody is refused anything for not having accepted them.
+
+### 45.4 Contact and privacy policy
+`GET /v1/app/config`: `contact_email` (`CONTACT_EMAIL`; left out while empty) and `privacy_url` (`PRIVACY_URL`; by
+default the page the stores' listings name).
+
+### 45.5 Reporting an answer of Mako
+- `POST /v1/me/tutor/reports {message_id | thread_id | question_id + hint | remix_id, reason, note?}`: a message of
+  his, his explanation of a homework mistake, a hint or a remix. Reasons: `wrong`, `unclear`, `offensive`, `other`;
+  a note of 500 characters at most. `201`; again for the same answer `200`, and the first report stays. Thirty a day.
+- `tutor_reports` keeps the question, what was asked and the answer as they were. The panel, Issue reports → Mako's
+  answers (the reports right): `GET /v1/admin/tutor/reports?status=&before=` (100 a page), `PUT …/{id} {status}` (resolve, reopen).
+
+### 45.6 Tables (migrations 00097: new tables; 00098: `apple_links`, and the triggers on live tables)
+```
+person_permissions  (person_kind, person_id, what: ai | chat_rules) allowed, version, answered_at;  ai_refused(kind, id)
+moderation_waiting  (id, kind, subject, person_kind, person_id, body, created_at) UNIQUE (person, kind, subject)
+tutor_reports       (id, student, target, kind, question_id, course, course_item, question, asked, answer, model,
+                     reason, note, status, created_at, resolved_at, resolved_by) UNIQUE (student, target)
+moderation_waiting_told (day)
+apple_revocations   (id, account, client_id, refresh_token or auth_code, tries, next_at, created_at)
+apple_links         + refresh_token, client_id
+```
+Down forgets the answers, the waiting texts, the reports and what is still to revoke.

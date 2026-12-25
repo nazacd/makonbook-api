@@ -32,6 +32,8 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/nazacd/makonbook-api/internal/people"
+	"github.com/nazacd/makonbook-api/internal/permissions"
 	"github.com/nazacd/makonbook-api/internal/practice"
 	"github.com/nazacd/makonbook-api/internal/tutor/tutordb"
 )
@@ -49,6 +51,7 @@ var (
 	ErrInvalidMessage = errors.New("tutor: a message of 1 to 600 characters")
 	ErrRemixLimit     = errors.New("tutor: the student's new remixes are used up for now")
 	ErrInvalidLevel   = errors.New("tutor: a remix's difficulty is easier, same or harder")
+	ErrTooManyReports = errors.New("tutor: many answers reported today")
 )
 
 // RemixLimitError says when the student may have a new remix made again.
@@ -228,11 +231,28 @@ type Context struct {
 	Picked     *string     // what the student answered, once it can be told
 }
 
+// allowed says no (permissions.ErrAIRefused) to a student who doesn't let the
+// AI read what they write (spec 45.1): Mako does nothing for them then, but
+// what he told them before stays.
+func (s *Service) allowed(ctx context.Context, who Who) error {
+	refused, err := permissions.AIRefused(ctx, s.pool, people.KindStudent, who.Student)
+	if err != nil {
+		return err
+	}
+	if refused {
+		return permissions.ErrAIRefused
+	}
+	return nil
+}
+
 // modeOf decides how far Mako may go for a question of an assessment, or of
 // none (a review, the saved questions, the Training Hall).
 func (s *Service) contextOf(ctx context.Context, who Who, questionID, assessmentID string) (Context, error) {
 	if !who.Enrolled {
 		return Context{}, ErrNotEnrolled
+	}
+	if err := s.allowed(ctx, who); err != nil {
+		return Context{}, err
 	}
 	q, err := s.question(ctx, questionID)
 	if err != nil {

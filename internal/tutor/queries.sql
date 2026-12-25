@@ -162,3 +162,70 @@ JOIN tutor_messages m ON m.thread_id = t.id AND m.role = 'mako'
 WHERE t.student_client_id = @student AND t.course = @course AND t.course_item = @course_item
 ORDER BY m.id DESC
 LIMIT 1;
+
+-- "Report this answer" (spec 45.5) ----------------------------------------------
+
+-- An answer of Mako in one of the student's conversations, with what they had
+-- asked and what the conversation is about.
+-- name: AnswerToReport :one
+SELECT m.id, m.body, m.model, t.question_id, t.remix_id, t.course, t.course_item,
+       coalesce((SELECT p.body FROM tutor_messages p WHERE p.thread_id = m.thread_id AND p.role = 'student' AND p.id < m.id
+                 ORDER BY p.id DESC LIMIT 1), '')::text AS asked
+FROM tutor_messages m
+JOIN tutor_threads t ON t.id = m.thread_id
+WHERE m.id = @id AND m.role = 'mako' AND t.student_client_id = @student;
+
+-- The explanation of a homework mistake: its conversation's only answer.
+-- name: ExplanationID :one
+SELECT m.id FROM tutor_messages m
+JOIN tutor_threads t ON t.id = m.thread_id
+WHERE t.id = @thread_id AND t.student_client_id = @student AND t.course IS NOT NULL AND m.role = 'mako'
+ORDER BY m.id DESC
+LIMIT 1;
+
+-- A course's exercise as the student reads it, from the live version.
+-- name: CourseItemText :one
+SELECT i.student FROM foundation_items i
+JOIN foundation_versions v ON v.version = i.version
+WHERE v.course_id = @course::text AND i.item_id = @item::text
+ORDER BY i.version DESC
+LIMIT 1;
+
+-- A student's reports are stored one at a time, so the day's limit holds.
+-- name: LockReports :exec
+SELECT pg_advisory_xact_lock(hashtextextended('tutor_reports:' || @student::int, 0));
+
+-- name: InsertReport :execrows
+INSERT INTO tutor_reports (student_client_id, target, kind, question_id, course, course_item, question, asked, answer, model, reason, note)
+VALUES (@student, @target, @kind, sqlc.narg('question_id'), sqlc.narg('course'), sqlc.narg('course_item'), @question, @asked, @answer, @model, @reason, @note)
+ON CONFLICT (student_client_id, target) DO NOTHING;
+
+-- name: HasReported :one
+SELECT EXISTS (SELECT 1 FROM tutor_reports WHERE student_client_id = @student AND target = @target);
+
+-- name: ReportsSince :one
+SELECT count(*)::int FROM tutor_reports WHERE student_client_id = @student AND created_at >= @since;
+
+-- Which answers the student has reported.
+-- name: ReportedTargets :many
+SELECT target FROM tutor_reports WHERE student_client_id = @student AND target = ANY (@targets::text[]);
+
+-- name: AdminReports :many
+SELECT sqlc.embed(r), s.first_name, s.last_name
+FROM tutor_reports r JOIN students s ON s.client_id = r.student_client_id
+WHERE r.status = @status AND r.id < @before
+ORDER BY r.id DESC
+LIMIT @lim;
+
+-- name: AdminReport :one
+SELECT sqlc.embed(r), s.first_name, s.last_name
+FROM tutor_reports r JOIN students s ON s.client_id = r.student_client_id
+WHERE r.id = @id;
+
+-- Setting it as it is already changes nothing (who resolved it stays).
+-- name: SetReportStatus :exec
+UPDATE tutor_reports
+SET status = @status::text,
+    resolved_at = CASE WHEN @status::text = 'resolved' THEN now() END,
+    resolved_by = CASE WHEN @status::text = 'resolved' THEN @by::text END
+WHERE id = @id AND status <> @status::text;

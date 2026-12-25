@@ -8,7 +8,9 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/nazacd/makonbook-api/internal/auth/authdb"
+	"github.com/nazacd/makonbook-api/internal/moderation"
 	"github.com/nazacd/makonbook-api/internal/people"
+	"github.com/nazacd/makonbook-api/internal/permissions"
 )
 
 // ErrSchoolAccount: the account is SAT MAKON's (a student or teacher from
@@ -20,9 +22,10 @@ var ErrSchoolAccount = errors.New("this account belongs to SAT MAKON's records; 
 // Apple and Telegram links, the photo, every session) and everything the
 // student did (attempts, reviews, games, decks, goals, roadmaps, XP…), the
 // same removal as folding a web account into a teacher (MergeSelfStudent).
-// There is no way back. An enrolled student or a teacher is ErrSchoolAccount:
+// appleCode is a new code of Sign in with Apple, if the app asked for one, to
+// revoke the sign-in with (leaveApple). There is no way back. An enrolled student or a teacher is ErrSchoolAccount:
 // they exist in HolliHop and would come back with the next sync.
-func (s *Service) DeleteAccount(ctx context.Context, pr Principal) error {
+func (s *Service) DeleteAccount(ctx context.Context, pr Principal, appleCode string) error {
 	if pr.Kind != people.KindStudent {
 		return ErrSchoolAccount
 	}
@@ -54,6 +57,15 @@ func (s *Service) DeleteAccount(ctx context.Context, pr Principal) error {
 	}
 	if err := q.DeletePersonGoogle(ctx, authdb.DeletePersonGoogleParams(who)); err != nil {
 		return fmt.Errorf("delete account: google: %w", err)
+	}
+	if err := s.leaveApple(ctx, q, u.Kind, u.ID, appleCode); err != nil {
+		return fmt.Errorf("delete account: revoke apple: %w", err)
+	}
+	if err := permissions.Delete(ctx, tx, u.Kind, u.ID); err != nil {
+		return fmt.Errorf("delete account: %w", err)
+	}
+	if err := moderation.DropPersonWaiting(ctx, tx, u.Kind, u.ID); err != nil {
+		return fmt.Errorf("delete account: %w", err)
 	}
 	if err := q.DeletePersonApple(ctx, authdb.DeletePersonAppleParams(who)); err != nil {
 		return fmt.Errorf("delete account: apple: %w", err)

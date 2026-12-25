@@ -262,6 +262,7 @@ func serve(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 		return fmt.Errorf("listen on %s: %w", cfg.HTTPAddr, err)
 	}
 	deps := app.Deps{Ctx: ctx, Pool: pool, Log: log, Location: cfg.Location, TrustProxy: cfg.TrustProxy, SecureCookies: cfg.Env == config.EnvProduction,
+		ContactEmail: cfg.ContactEmail, PrivacyURL: cfg.PrivacyURL,
 		HolliHopWriteEnabled: cfg.HolliHopWriteEnabled,
 		FoundationV2:         cfg.FoundationV2,
 		FoundationMarker:     marker.New(cfg.FoundationMarkerURL, foundationMarkCache),
@@ -370,11 +371,29 @@ func serve(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 		deps.Google = &auth.GoogleConfig{ClientID: cfg.GoogleClientID, ClientSecret: cfg.GoogleClientSecret, WebOrigin: cfg.WebOrigin}
 	}
 	if len(cfg.AppleClientIDs) > 0 {
-		deps.Apple = &auth.AppleConfig{ClientIDs: cfg.AppleClientIDs}
+		key := appleKey(cfg, log)
+		if key == nil {
+			log.Info("no Apple key: a deleted account's Sign in with Apple isn't revoked at Apple")
+		}
+		deps.Apple = &auth.AppleConfig{ClientIDs: cfg.AppleClientIDs, Key: key}
 	}
 
 	handler := app.Handler(deps)
 	return httpx.Serve(ctx, ln, handler, log, cfg.ShutdownTimeout)
+}
+
+// appleKey is the owner's key for Sign in with Apple (spec 21.9); nil: not
+// set, or damaged, which the log says and which stops nothing else.
+func appleKey(cfg config.Config, log *slog.Logger) *auth.AppleKey {
+	if cfg.ApplePrivateKey == "" {
+		return nil
+	}
+	k, err := auth.ParseAppleKey(cfg.ApplePrivateKey)
+	if err != nil {
+		log.Error("APPLE_PRIVATE_KEY can't be used", "err", err)
+		return nil
+	}
+	return &auth.AppleKey{TeamID: cfg.AppleTeamID, KeyID: cfg.AppleKeyID, Private: k}
 }
 
 func newRunner(cfg config.Config, pool *pgxpool.Pool, log *slog.Logger) *hhsync.Runner {
@@ -560,6 +579,33 @@ func worker(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 			}
 		}
 	}()
+	// The admins hear once a day how many texts wait for a person (spec 45.2).
+	go func() {
+		var notifier alert.Notifier = alert.Log{Logger: log}
+		if cfg.TelegramBotToken != "" {
+			notifier = alert.NewTelegram(cfg.TelegramBotToken, cfg.TelegramAlertChatID)
+		}
+		link := ""
+		if cfg.AdminHost != "" {
+			link = "https://" + cfg.AdminHost + "/arena"
+		}
+		for {
+			if n, err := moderation.TellWaiting(ctx, pool, time.Now().In(cfg.Location), notifier.Notify, link); err != nil && ctx.Err() == nil {
+				log.Error("moderation: tell of the waiting texts", "err", err)
+			} else if n > 0 {
+				log.Info("moderation: told of the waiting texts", "texts", n)
+			}
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(10 * time.Minute):
+			}
+		}
+	}()
+	// Deleted accounts' Sign in with Apple is revoked at Apple (spec 21.9).
+	if key := appleKey(cfg, log); key != nil {
+		go auth.NewAppleRevoker(pool, *key, "", log).Loop(ctx, time.Minute)
+	}
 	// The demo account for app store reviewers, kept current daily.
 	if cfg.DemoPassword != "" {
 		go demoLoop(ctx, cfg, pool, log)

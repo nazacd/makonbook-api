@@ -366,7 +366,7 @@ func (s *Service) SwitchOff(ctx context.Context, sc scope.Offices, by string, te
 	}
 	err = people.GiveNumbers(ctx, s.pool, func(tx pgx.Tx) error {
 		q := supportdb.New(tx)
-		t, err := s.lockTeacher(ctx, tx, q, sc, teacher)
+		t, err := s.lockAccount(ctx, tx, q, sc, teacher)
 		if err != nil {
 			return err
 		}
@@ -465,6 +465,17 @@ func (s *Service) SwitchOff(ctx context.Context, sc scope.Offices, by string, te
 	return s.Teacher(ctx, sc, teacher)
 }
 
+// lockAccount is lockTeacher for switching someone off or on, which writes
+// to the row of an account made here: that row is locked for it at once.
+// Taking the light lock first and this one later could wait for a save that
+// has the light lock and waits for the support record.
+func (s *Service) lockAccount(ctx context.Context, tx pgx.Tx, q *supportdb.Queries, sc scope.Offices, teacher int32) (supportdb.GetSupportTeacherRow, error) {
+	if _, err := people.LockOfficeTeacher(ctx, tx, teacher); err != nil && !errors.Is(err, people.ErrNotFound) { // HolliHop's have none
+		return supportdb.GetSupportTeacherRow{}, err
+	}
+	return s.lockTeacher(ctx, tx, q, sc, teacher)
+}
+
 // canSwitchOn: they are off and may be switched on, or are a joined support
 // teacher the sync of an earlier image took for gone (a joined one stays
 // while HolliHop doesn't say they are fired: spec 36.6).
@@ -479,7 +490,7 @@ func canSwitchOn(t supportdb.GetSupportTeacherRow) bool {
 func (s *Service) SwitchOn(ctx context.Context, sc scope.Offices, by string, teacher int32) (AdminTeacherDetail, error) {
 	err := people.GiveNumbers(ctx, s.pool, func(tx pgx.Tx) error {
 		q := supportdb.New(tx)
-		t, err := s.lockTeacher(ctx, tx, q, sc, teacher)
+		t, err := s.lockAccount(ctx, tx, q, sc, teacher)
 		if err != nil {
 			return err
 		}

@@ -1764,6 +1764,29 @@ func (q *Queries) SelfStudentPhones(ctx context.Context) ([]SelfStudentPhonesRow
 	return items, nil
 }
 
+const setSelfName = `-- name: SetSelfName :execrows
+UPDATE students
+SET first_name = CASE WHEN $1::boolean THEN $2::text ELSE first_name END,
+    last_name = CASE WHEN $1::boolean THEN last_name ELSE $2::text END
+WHERE client_id = $3 AND source = 'self'
+  AND CASE WHEN $1::boolean THEN first_name_custom ELSE last_name_custom END IS NULL
+`
+
+type SetSelfNameParams struct {
+	First    bool
+	Name     string
+	ClientID int32
+}
+
+// The name a web account signed up with, unless it chose its own since.
+func (q *Queries) SetSelfName(ctx context.Context, arg SetSelfNameParams) (int64, error) {
+	result, err := q.db.Exec(ctx, setSelfName, arg.First, arg.Name, arg.ClientID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const setSelfPhone = `-- name: SetSelfPhone :execrows
 UPDATE students SET login_phone = $1::text, phone_raw = $1::text
 WHERE client_id = $2 AND source = 'self' AND login_phone IS NULL
@@ -1798,6 +1821,28 @@ type SetStudentLoginPhonesParams struct {
 func (q *Queries) SetStudentLoginPhones(ctx context.Context, arg SetStudentLoginPhonesParams) error {
 	_, err := q.db.Exec(ctx, setStudentLoginPhones, arg.Ids, arg.Phones)
 	return err
+}
+
+const setStudentName = `-- name: SetStudentName :execrows
+UPDATE students
+SET first_name_custom = CASE WHEN $1::boolean THEN $2::text ELSE first_name_custom END,
+    last_name_custom = CASE WHEN $1::boolean THEN last_name_custom ELSE $2::text END
+WHERE client_id = $3
+`
+
+type SetStudentNameParams struct {
+	First    bool
+	Name     pgtype.Text
+	ClientID int32
+}
+
+// One of the two names; the other stays as it is.
+func (q *Queries) SetStudentName(ctx context.Context, arg SetStudentNameParams) (int64, error) {
+	result, err := q.db.Exec(ctx, setStudentName, arg.First, arg.Name, arg.ClientID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const setStudentNames = `-- name: SetStudentNames :execrows
@@ -1835,6 +1880,27 @@ type SetTeacherLoginPhonesParams struct {
 func (q *Queries) SetTeacherLoginPhones(ctx context.Context, arg SetTeacherLoginPhonesParams) error {
 	_, err := q.db.Exec(ctx, setTeacherLoginPhones, arg.Ids, arg.Phones)
 	return err
+}
+
+const setTeacherName = `-- name: SetTeacherName :execrows
+UPDATE teachers
+SET first_name_custom = CASE WHEN $1::boolean THEN $2::text ELSE first_name_custom END,
+    last_name_custom = CASE WHEN $1::boolean THEN last_name_custom ELSE $2::text END
+WHERE id = $3
+`
+
+type SetTeacherNameParams struct {
+	First bool
+	Name  pgtype.Text
+	ID    int32
+}
+
+func (q *Queries) SetTeacherName(ctx context.Context, arg SetTeacherNameParams) (int64, error) {
+	result, err := q.db.Exec(ctx, setTeacherName, arg.First, arg.Name, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const setTeacherNames = `-- name: SetTeacherNames :execrows

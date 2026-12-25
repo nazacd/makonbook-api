@@ -161,6 +161,14 @@ type Config struct {
 	// (uz.makonbook.app), which Apple's identity tokens are for. Several,
 	// comma-separated, if more than one build signs in. Empty is off.
 	AppleClientIDs []string
+	// The owner's key for Sign in with Apple, which revokes a deleted
+	// account's sign-in at Apple: the team's id, the key's id and the .p8
+	// file (a secret), all or none. None: accounts are deleted without that.
+	AppleTeamID, AppleKeyID, ApplePrivateKey string
+
+	// ContactEmail is the address in the app's rules and privacy pages;
+	// empty: left out. PrivacyURL is the privacy policy (DefaultPrivacyURL).
+	ContactEmail, PrivacyURL string
 
 	// The automatic check of what students write (spec 33): Claude, with
 	// ANTHROPIC_API_KEY (a secret). Empty: off, nothing is checked.
@@ -196,6 +204,9 @@ type Config struct {
 	TutorDailyLimit, TutorSchoolLimit int
 	TutorRemixLimit, TutorRemixDays   int
 }
+
+// DefaultPrivacyURL is the privacy policy the stores' listings name.
+const DefaultPrivacyURL = "https://sites.google.com/view/makonbook-privacy-policy/"
 
 // DefaultSMSText is the SMS with a code ({code}): the old MakonBook's text
 // under the new name. Gateways send only texts they approved, so this one
@@ -569,6 +580,25 @@ func (c *Config) loadAccounts(getenv func(string) string) (errs []error) {
 		if id = strings.TrimSpace(id); id != "" {
 			c.AppleClientIDs = append(c.AppleClientIDs, id)
 		}
+	}
+	c.AppleTeamID = strings.TrimSpace(getenv("APPLE_TEAM_ID"))
+	c.AppleKeyID = strings.TrimSpace(getenv("APPLE_KEY_ID"))
+	c.ApplePrivateKey = strings.TrimSpace(getenv("APPLE_PRIVATE_KEY"))
+	if key := c.AppleTeamID + c.AppleKeyID + c.ApplePrivateKey; key != "" {
+		if c.AppleTeamID == "" || c.AppleKeyID == "" || c.ApplePrivateKey == "" {
+			errs = append(errs, errors.New("APPLE_TEAM_ID, APPLE_KEY_ID and APPLE_PRIVATE_KEY must be set together"))
+		} else if len(c.AppleClientIDs) == 0 {
+			errs = append(errs, errors.New("APPLE_KEY_ID needs APPLE_CLIENT_ID (Sign in with Apple)"))
+		}
+	}
+
+	c.ContactEmail = strings.TrimSpace(getenv("CONTACT_EMAIL"))
+	if a, err := mail.ParseAddress(c.ContactEmail); c.ContactEmail != "" && (err != nil || a.Address != c.ContactEmail) {
+		errs = append(errs, fmt.Errorf("CONTACT_EMAIL must be a plain address like help@example.com, got %q", c.ContactEmail))
+	}
+	c.PrivacyURL = withDefault(strings.TrimSpace(getenv("PRIVACY_URL")), DefaultPrivacyURL)
+	if u, err := url.Parse(c.PrivacyURL); err != nil || u.Host == "" || u.Scheme != "https" {
+		errs = append(errs, fmt.Errorf("PRIVACY_URL must be an https address, got %q", c.PrivacyURL))
 	}
 	return errs
 }

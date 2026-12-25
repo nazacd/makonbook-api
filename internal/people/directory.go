@@ -294,6 +294,42 @@ func (d *Directory) SetNames(ctx context.Context, kind string, id int32, firstNa
 	return nil
 }
 
+// SetName is SetNames for one of the two (first, or else the last name); the
+// other stays as it is.
+func (d *Directory) SetName(ctx context.Context, kind string, id int32, first bool, name *string) error {
+	var n int64
+	var err error
+	switch kind {
+	case KindStudent:
+		n, err = d.q.SetStudentName(ctx, peopledb.SetStudentNameParams{First: first, Name: text(name), ClientID: id})
+	case KindTeacher:
+		var p Person
+		if p, err = d.Get(ctx, kind, id); err == nil { // the card's, for an account joined to it
+			n, err = d.q.SetTeacherName(ctx, peopledb.SetTeacherNameParams{First: first, Name: text(name), ID: p.ID})
+		}
+	}
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// AcceptName is SetName for a name the office accepted (spec 45.2). A web
+// account that chose no names of its own gets it as the name it signed up
+// with, which HolliHop's replaces when the person enrols.
+func (d *Directory) AcceptName(ctx context.Context, kind string, id int32, first bool, name string) error {
+	if kind == KindStudent {
+		n, err := d.q.SetSelfName(ctx, peopledb.SetSelfNameParams{First: first, Name: name, ClientID: id})
+		if err != nil || n > 0 {
+			return err
+		}
+	}
+	return d.SetName(ctx, kind, id, first, &name)
+}
+
 func text(s *string) pgtype.Text {
 	if s == nil {
 		return pgtype.Text{}
