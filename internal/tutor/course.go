@@ -153,6 +153,9 @@ func (s *Service) explainCourseItem(ctx context.Context, who Who, c CourseItem) 
 	if !errors.Is(err, pgx.ErrNoRows) {
 		return "", "", err
 	}
+	if err := s.allowed(ctx, who); err != nil {
+		return "", "", err
+	}
 	// He declined before: the same answer, and no call for it.
 	if refused, err := db.CourseRefused(ctx, tutordb.CourseRefusedParams{Student: who.Student, Course: text(c.Course), CourseItem: text(c.Item)}); err != nil {
 		return "", "", err

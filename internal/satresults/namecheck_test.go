@@ -120,6 +120,44 @@ func TestCheckNames(t *testing.T) {
 	}
 }
 
+// A student who doesn't let the AI read about them (spec 44.1): no name is
+// sent, neither theirs nor the certificate's about somebody else, and a person
+// decides. What was said before still holds.
+func TestCheckNamesWithheld(t *testing.T) {
+	pool := testdb.New(t)
+	ctx := t.Context()
+	s := NewService(pool, fakeHH{})
+	q := db.New(pool)
+	b, err := s.lib.get(ctx, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := &fakeNames{same: map[string]bool{"TESTBEK SINOVOV": true}}
+	s.SetNameChecker(f)
+	test := d("2026-03-14")
+	math1 := in(1, "2025-12-01", "")
+	one := Candidate{Found: Found{Person: Person{ID: 1, Name: "TESTBEK SINOVOV"}, Likeness: Likeness{Score: 0.88, Weakest: 0.8}}, Enrollments: []hollihop.EdUnitStudent{math1}}
+	two := Candidate{Found: Found{Person: Person{ID: 2, Name: "TESTBEK SINOV"}, Likeness: Likeness{Score: 0.86, Weakest: 0.8}}, Enrollments: []hollihop.EdUnitStudent{math1}}
+	if _, err := pool.Exec(ctx, `INSERT INTO person_permissions (person_kind, person_id, what, allowed) VALUES ('student', 2, 'ai', false), ('student', 1, 'ai', true)`); err != nil {
+		t.Fatal(err)
+	}
+	v, err := s.checkNames(ctx, q, b, "Testbek Sinovv", []Candidate{one, two}, test)
+	if err != nil || len(f.asked) != 0 || !v[1].Withheld || !v[2].Withheld {
+		t.Fatalf("withheld: %v, asked %v, %v", v, f.asked, err)
+	}
+	if got := b.groups.Decide([]Candidate{one, two}, test, 0, v); got.Outcome != Unclear || !strings.HasPrefix(got.Why, "Not checked: ") {
+		t.Errorf("a person decides: %+v", got)
+	}
+	var kept int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM sat_name_checks`).Scan(&kept); err != nil || kept != 0 {
+		t.Errorf("%d answers kept that nobody gave (%v)", kept, err)
+	}
+	// Only the one who said yes is alike: asked.
+	if v, err := s.checkNames(ctx, q, b, "Testbek Sinovv", []Candidate{one}, test); err != nil || !v[1].Same || len(f.asked) != 1 {
+		t.Errorf("the other alone: %v %v %v", v, f.asked, err)
+	}
+}
+
 func TestClaudeNames(t *testing.T) {
 	var got map[string]any
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

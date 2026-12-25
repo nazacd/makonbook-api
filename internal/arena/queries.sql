@@ -270,10 +270,11 @@ LIMIT @lim;
 -- The messages before one that others could read, newest first (what a
 -- message replies to, for the check).
 -- name: MessagesBefore :many
-SELECT player_id, body FROM arena_messages
-WHERE channel = @channel AND id < @before AND deleted_at IS NULL AND player_id IS NOT NULL
-  AND review IN ('none', 'ok')
-ORDER BY id DESC
+SELECT player_id, body FROM arena_messages m
+WHERE m.channel = @channel AND m.id < @before AND m.deleted_at IS NULL AND m.player_id IS NOT NULL
+  AND m.review IN ('none', 'ok')
+  AND NOT EXISTS (SELECT 1 FROM arena_players p WHERE p.id = m.player_id AND ai_refused(p.person_kind, p.person_id))
+ORDER BY m.id DESC
 LIMIT @lim;
 
 -- A player's latest messages others could read, newest first, in the chats

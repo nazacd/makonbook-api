@@ -75,6 +75,8 @@ var teacherRefs = []teacherRef{
 	{Table: "activity_days", Column: "person_id", Where: aTeacher, Unique: []string{"day"}},
 	{Table: "library_progress", Column: "person_id", Where: aTeacher, Unique: []string{"book_id"}}, // the further page first
 	{Table: "moderation_checks", Column: "person_id", Where: aTeacher},
+	{Table: "moderation_waiting", Column: "person_id", Where: aTeacher, Unique: []string{"kind", "subject"}, AccountWins: true},
+	{Table: "person_permissions", Column: "person_id", Where: aTeacher, Unique: []string{"what"}, AccountWins: true},
 
 	// Support (the role itself, its requests, clashes and attachments by hand).
 	{Table: "support_sessions", Column: "teacher_id"},

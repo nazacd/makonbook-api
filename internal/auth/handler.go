@@ -206,7 +206,7 @@ func (h *Handler) setUsername(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	u, err := h.svc.SetUsername(r.Context(), p, req.Username)
+	u, waits, err := h.svc.SetUsername(r.Context(), p, req.Username)
 	var invalid *ValidationError
 	switch {
 	case errors.As(err, &invalid):
@@ -218,7 +218,8 @@ func (h *Handler) setUsername(w http.ResponseWriter, r *http.Request) {
 	case err != nil:
 		h.internal(w, r, "set username", err)
 	default:
-		httpx.WriteJSON(w, r, http.StatusOK, usernameRequest{Username: u})
+		// Waiting: a person reads it first; GET /v1/me has the old one till then.
+		httpx.WriteJSON(w, r, http.StatusOK, map[string]any{"username": u, "waiting": waits})
 	}
 }
 

@@ -10,6 +10,7 @@ import (
 
 	"github.com/nazacd/makonbook-api/internal/auth"
 	"github.com/nazacd/makonbook-api/internal/people"
+	"github.com/nazacd/makonbook-api/internal/permissions"
 	"github.com/nazacd/makonbook-api/internal/platform/httpx"
 	"github.com/nazacd/makonbook-api/internal/platform/marker"
 )
@@ -258,6 +259,8 @@ func (h *Handler) fail(w http.ResponseWriter, r *http.Request, what string, err 
 		slog.WarnContext(r.Context(), "foundation: "+what, "err", err)
 		httpx.WriteError(w, r, http.StatusServiceUnavailable, CodeMarkerUnavailable,
 			"answers can't be checked just now; what you typed is kept, try again in a minute")
+	case errors.Is(err, permissions.ErrAIRefused):
+		httpx.WriteError(w, r, http.StatusForbidden, permissions.CodeAINotAllowed, permissions.ErrAIRefused.Error())
 	case errors.Is(err, ErrStudentsOnly):
 		httpx.WriteError(w, r, http.StatusForbidden, CodeStudentsOnly, err.Error())
 	case errors.Is(err, ErrTeachersOnly), errors.Is(err, ErrNotYourGroup):

@@ -232,7 +232,12 @@ func (b *Bot) fixPost(ctx context.Context, p reviewbotdb.GroupPost) error {
 	}
 	in := reportfix.Input{Question: fixQuestion(question, p.TestCode)}
 	for _, r := range rows {
-		in.Reports = append(in.Reports, reportfix.Report{Reason: r.Reason.String, Text: r.Text})
+		if !r.Withheld {
+			in.Reports = append(in.Reports, reportfix.Report{Reason: r.Reason.String, Text: r.Text})
+		}
+	}
+	if len(rows) > 0 && len(in.Reports) == 0 {
+		return toEditors("The students' words can't be sent to the AI.", "")
 	}
 	if png, _, err := b.practice.Picture(ctx, id, "question", p.TestCode, nil); err == nil {
 		in.Picture = png

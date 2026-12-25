@@ -300,6 +300,29 @@ func (d *Directory) SetNames(ctx context.Context, kind string, id int32, firstNa
 	return nil
 }
 
+// SetName is SetNames for one of the two (first, or else the last name); the
+// other stays as it is.
+func (d *Directory) SetName(ctx context.Context, kind string, id int32, first bool, name *string) error {
+	var n int64
+	var err error
+	switch kind {
+	case KindStudent:
+		n, err = d.q.SetStudentName(ctx, peopledb.SetStudentNameParams{First: first, Name: text(name), ClientID: id})
+	case KindTeacher:
+		var p Person
+		if p, err = d.Get(ctx, kind, id); err == nil { // the card's, for an account joined to it
+			n, err = d.q.SetTeacherName(ctx, peopledb.SetTeacherNameParams{First: first, Name: text(name), ID: p.ID})
+		}
+	}
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
 func text(s *string) pgtype.Text {
 	if s == nil {
 		return pgtype.Text{}

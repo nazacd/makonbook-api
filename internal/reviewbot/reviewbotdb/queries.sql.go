@@ -470,16 +470,19 @@ func (q *Queries) Post(ctx context.Context, id int64) (GroupPost, error) {
 }
 
 const postReports = `-- name: PostReports :many
-SELECT id, reason, text FROM practice_reports WHERE group_post_id = $1 ORDER BY created_at, id
+SELECT id, reason, text, ai_refused('student', student_client_id)::boolean AS withheld
+FROM practice_reports WHERE group_post_id = $1 ORDER BY created_at, id
 `
 
 type PostReportsRow struct {
-	ID     pgtype.UUID
-	Reason pgtype.Text
-	Text   string
+	ID       pgtype.UUID
+	Reason   pgtype.Text
+	Text     string
+	Withheld bool
 }
 
 // The reports a post carried, oldest first.
+// withheld: its student doesn't let the AI read what they write (spec 44).
 func (q *Queries) PostReports(ctx context.Context, postID pgtype.Int8) ([]PostReportsRow, error) {
 	rows, err := q.db.Query(ctx, postReports, postID)
 	if err != nil {
@@ -489,7 +492,12 @@ func (q *Queries) PostReports(ctx context.Context, postID pgtype.Int8) ([]PostRe
 	var items []PostReportsRow
 	for rows.Next() {
 		var i PostReportsRow
-		if err := rows.Scan(&i.ID, &i.Reason, &i.Text); err != nil {
+		if err := rows.Scan(
+			&i.ID,
+			&i.Reason,
+			&i.Text,
+			&i.Withheld,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

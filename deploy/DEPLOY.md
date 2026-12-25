@@ -1214,6 +1214,35 @@ real (that flag lifts the sync's other mass-change guard too: look at what the
 run would do first). `docker compose logs worker |
 grep homework` shows the sending; numbers are never written to the log.
 
+## What the app stores ask for (migrations 00096 and 00097; spec 44)
+
+**What it does.** The phone app asks once whether the AI may read what a person writes, lets them report an answer of
+Mako, shows the Arena chat's rules, and links the privacy policy. Nothing changes for the web and for older apps, which
+don't ask.
+
+**Deploy.** `docker compose pull && docker compose run --rm api migrate up && docker compose up -d`. 00096 only makes new
+tables; 00097 adds two empty columns to `apple_links` and gives up after 5 seconds if it can't have it (run it again).
+The old API and worker work on beside the new schema. In `.env`, all optional:
+
+- `CONTACT_EMAIL`: the address people see in the app's rules and privacy pages. Use the school's, and the same one as in
+  the stores. Empty: no address is shown, which Apple may refuse.
+- `PRIVACY_URL`: the privacy policy; without it the page the stores' listings name.
+- `APPLE_TEAM_ID`, `APPLE_KEY_ID`, `APPLE_PRIVATE_KEY`: see *Sign in with Apple* below.
+
+**Someone should look, daily.** Admin panel → Arena moderation → *Waiting for a person*: the new names, cup names and shared
+decks of those who said no to the AI; other people see them once they are accepted. Issue reports → *Mako's answers*: what
+students reported.
+
+**Roll back.** Set the previous `sha-…` in `.env` and `docker compose up -d`; **leave the migrations in place**. Mind that the
+old image doesn't know anybody's no: while it runs, what those people write goes to the AI again. If it must run for more
+than a moment, empty `ANTHROPIC_API_KEY` meanwhile. Undoing the migrations as well (`migrate down` twice) forgets everybody's
+answers, the reports and what still waits.
+
+```bash
+docker exec db psql -U postgres -d makonbook_api -c \
+  "SELECT what, allowed, count(*) FROM person_permissions GROUP BY 1, 2;"
+```
+
 ## Support teachers without a HolliHop card (migrations 00093 to 00095; spec 36.6)
 
 **What it does.** Support → Teachers → *Add a support teacher* → *New support teacher* makes the account of someone
@@ -1257,7 +1286,7 @@ who came from an account made here keeps their access when their lessons in Holl
 too, with the next sync. A card *deleted* in HolliHop can't be switched on again: add the person as a new support teacher.
 
 **"Try again in a few seconds"** (503) in the panel or at a sign-in: a sync was giving out phone numbers for longer than 5
-seconds. Nothing was saved; the same thing works a moment later.
+seconds. Nothing was saved; the same thing works a moment later (an SMS code too: it is spent only with the number).
 
 **When something is wrong.** `docker compose logs worker | grep "support teacher's account"` says who was joined, and who
 couldn't be and why (ids only; numbers are never in the log). A joined pair can't be taken apart by itself: Support → the
@@ -1450,9 +1479,52 @@ are. The app finds this origin in `/v1/app/config` (`web_origin`).
 Google and Telegram). In the Apple Developer account, turn on the *Sign in
 with Apple* capability for the App ID `uz.makonbook.app` (the iOS build then
 carries the entitlement). In `.env`: `APPLE_CLIENT_ID=uz.makonbook.app`,
-`docker compose up -d`. No key or secret: the app sends Apple's signed
+`docker compose up -d`. Signing in needs no key: the app sends Apple's signed
 identity token and the API checks it against Apple's published keys. To turn
 it off, empty the setting; the app hides the button.
+
+**Apple's key, for deleted accounts** (spec 21.9; Apple asks for it in its
+review). When someone deletes their account, the server also ends their Sign
+in with Apple at Apple. That needs a key only the owner of the Apple Developer
+account (or an admin of it) can make:
+
+1. https://developer.apple.com/account → *Certificates, Identifiers &
+   Profiles* → **Keys** → **+**.
+2. Name it, for example `SATMAKON sign in`. Tick **Sign in with Apple** →
+   **Configure** → *Primary App ID*: `uz.makonbook.app` → *Save* → *Continue* →
+   *Register*.
+3. **Download** the file `AuthKey_XXXXXXXXXX.p8`. Apple gives it **once**: keep
+   a copy where the school keeps its passwords. The ten letters and digits in
+   its name are the **Key ID** (the page shows it too).
+4. The **Team ID**: https://developer.apple.com/account → *Membership
+   details*, also ten letters and digits.
+5. Copy the file to the server, and turn it into one line there:
+   `base64 -w0 AuthKey_XXXXXXXXXX.p8`. In `.env`:
+
+   ```
+   APPLE_TEAM_ID=<Team ID>
+   APPLE_KEY_ID=<Key ID>
+   APPLE_PRIVATE_KEY=<the line base64 printed>
+   ```
+
+   All three or none; the key is a secret. Delete the file from the server
+   (`shred -u`), then `docker compose up -d`.
+
+`docker compose logs api worker | grep -i apple` must not say
+`APPLE_PRIVATE_KEY can't be used`. Set the key **before** the phone app with
+Sign in with Apple is released: only sign-ins after that leave what revoking
+needs (the app can also send a new code with the deletion). Without the key
+everything works as before, and the log says `an account was deleted without
+revoking its Sign in with Apple`. What Apple refuses for the moment is tried
+again by the worker for about three weeks; what still waits:
+
+```bash
+docker exec db psql -U postgres -d makonbook_api -c \
+  "SELECT id, tries, next_at, created_at FROM apple_revocations ORDER BY id;"
+```
+
+A key that leaked: *Revoke* it on the same page at Apple, make a new one, and
+change the three lines.
 
 **Telegram sign-in** (Telegram's OpenID Connect login; it can share the
 person's verified phone, so no SMS is needed). A bot of its own, not the

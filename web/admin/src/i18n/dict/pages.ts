@@ -123,6 +123,17 @@ export const ru: Dict = {
     'То, что пишут ученики, не проверяется, а жалобы ждут здесь, пока их разберёт человек. Проверка включится, когда на сервере задан {key} ({doc}).',
   'Being checked': 'Проверяется',
   'Not for the check: a person decides on cheating.': 'Не для проверки: о читерстве решает человек.',
+  'Waiting for a person': 'Ждут человека',
+  'Not checked: its writer doesn’t let the AI read it. Please look at it yourself.': 'Не проверено: автор не разрешает ИИ читать это. Посмотрите, пожалуйста, сами.',
+  'Cup name': 'Название кубка',
+  'Word deck': 'Набор слов',
+  'Couldn’t load the texts': 'Не удалось загрузить тексты',
+  'Some people don’t let the AI read what they write. Their new names, cup names and shared decks wait here, and other people see them once you accept them.':
+    'Некоторые не разрешают ИИ читать то, что они пишут. Их новые имена, названия кубков и общие наборы слов ждут здесь: другие увидят их, когда вы их примете.',
+  'Nothing is waiting.': 'Ничего не ждёт.',
+  Text: 'Текст',
+  'Accept|text': 'Принять',
+  'Refuse|text': 'Не принимать',
   'Already taken down.': 'Уже удалено.',
   'Took the message down.': 'Сообщение удалено.',
   'Renamed the cup (was “{name}”) and unlisted it.': 'Кубок переименован (был «{name}») и скрыт из списка.',
@@ -545,6 +556,21 @@ export const ru: Dict = {
   Resolve: 'Отметить решённым',
   Reopen: 'Открыть снова',
 
+  // Mako’s reported answers (MakoReports.tsx).
+  'Answers of Mako that students reported in the app. Look at each one, then resolve the report.':
+    'Ответы Мако, о которых ученики сообщили в приложении. Посмотрите каждый, затем закройте сообщение.',
+  'Wrong answer': 'Неверный ответ',
+  'Hard to understand': 'Трудно понять',
+  Offensive: 'Обидно',
+  'An answer in a conversation': 'Ответ в разговоре',
+  'An explanation of a homework mistake': 'Объяснение ошибки в домашнем задании',
+  'A hint': 'Подсказка',
+  'A new question Mako made': 'Новый вопрос, который составил Мако',
+  'Nothing open. Answers students report in the app show up here.': 'Открытых нет. Здесь появляются ответы, о которых ученики сообщают в приложении.',
+  'Open the question': 'Открыть вопрос',
+  'The student asked': 'Ученик спросил',
+  'Mako answered': 'Мако ответил',
+
   // Term grades entered by hand (TermGrades.tsx).
   'Mid-term and final results of exams sat outside the platform. An exam set here gives its own results. Both count in the grades; students see them on their Rating page, parents in the app.':
     'Промежуточные и итоговые результаты экзаменов, сданных вне платформы. Экзамен, назначенный здесь, даёт свои результаты. И те и другие учитываются в оценках; ученики видят их на странице «Рейтинг», родители в приложении.',
@@ -723,6 +749,17 @@ export const uz: Dict = {
     'Oʻquvchilar yozganlari tekshirilmaydi, shikoyatlarni esa bu yerda odam koʻrib chiqadi. Serverda {key} oʻrnatilganda yoqiladi ({doc}).',
   'Being checked': 'Tekshirilmoqda',
   'Not for the check: a person decides on cheating.': 'Tekshiruv uchun emas: gʻirromlik haqida odam qaror qiladi.',
+  'Waiting for a person': 'Odam qarashini kutmoqda',
+  'Not checked: its writer doesn’t let the AI read it. Please look at it yourself.': 'Tekshirilmagan: muallifi buni AI oʻqishiga ruxsat bermagan. Iltimos, oʻzingiz koʻrib chiqing.',
+  'Cup name': 'Kubok nomi',
+  'Word deck': 'Soʻzlar toʻplami',
+  'Couldn’t load the texts': 'Matnlarni yuklab boʻlmadi',
+  'Some people don’t let the AI read what they write. Their new names, cup names and shared decks wait here, and other people see them once you accept them.':
+    'Baʼzilar yozganlarini AI oʻqishiga ruxsat bermaydi. Ularning yangi ismlari, kubok nomlari va umumiy soʻz toʻplamlari shu yerda kutadi: siz qabul qilganingizdan keyin boshqalar koʻradi.',
+  'Nothing is waiting.': 'Kutayotgan narsa yoʻq.',
+  Text: 'Matn',
+  'Accept|text': 'Qabul qilish',
+  'Refuse|text': 'Rad etish',
   'Already taken down.': 'Allaqachon olib tashlangan.',
   'Took the message down.': 'Xabar olib tashlandi.',
   'Renamed the cup (was “{name}”) and unlisted it.': 'Kubok nomi oʻzgartirildi (avval «{name}» edi) va roʻyxatdan yashirildi.',
@@ -1127,6 +1164,21 @@ export const uz: Dict = {
   Technical: 'Texnik',
   Resolve: 'Hal qilish',
   Reopen: 'Qayta ochish',
+
+  // Mako’s reported answers (MakoReports.tsx).
+  'Answers of Mako that students reported in the app. Look at each one, then resolve the report.':
+    'Oʻquvchilar ilovada xabar bergan Mako javoblari. Har birini koʻrib chiqing, keyin xabarni hal qilingan deb belgilang.',
+  'Wrong answer': 'Notoʻgʻri javob',
+  'Hard to understand': 'Tushunish qiyin',
+  Offensive: 'Haqoratli',
+  'An answer in a conversation': 'Suhbatdagi javob',
+  'An explanation of a homework mistake': 'Uy vazifasidagi xatoning tushuntirishi',
+  'A hint': 'Maslahat',
+  'A new question Mako made': 'Mako tuzgan yangi savol',
+  'Nothing open. Answers students report in the app show up here.': 'Ochiqlari yoʻq. Oʻquvchilar ilovada xabar bergan javoblar shu yerda chiqadi.',
+  'Open the question': 'Savolni ochish',
+  'The student asked': 'Oʻquvchi soʻradi',
+  'Mako answered': 'Mako javob berdi',
 
   // Term grades entered by hand (TermGrades.tsx).
   'Mid-term and final results of exams sat outside the platform. An exam set here gives its own results. Both count in the grades; students see them on their Rating page, parents in the app.':

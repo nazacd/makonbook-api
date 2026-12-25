@@ -12,3 +12,6 @@ coverage.*
 /web/admin/dist/app/
 /web/admin/dist/card/
 /web/admin/*.tsbuildinfo
+
+# A program built in the root by hand (`go build ./cmd/makonbook`): never committed.
+/makonbook

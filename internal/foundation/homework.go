@@ -16,6 +16,7 @@ import (
 
 	"github.com/nazacd/makonbook-api/internal/foundation/foundationdb"
 	"github.com/nazacd/makonbook-api/internal/people"
+	"github.com/nazacd/makonbook-api/internal/permissions"
 	"github.com/nazacd/makonbook-api/internal/platform/marker"
 )
 
@@ -41,7 +42,8 @@ import (
 // Mako is needed only where he is: for an enrolled student while he is set
 // up (mako_required); otherwise a mistake is revised once its solution is
 // opened. So it is, too, when the student asked him and he couldn't answer
-// (out of reach, or the school's day used up: asked).
+// (out of reach, or the school's day used up: asked), and for a student who
+// doesn't let the AI read what they write (spec 44.1).
 
 // KindHomeworkSimilar is a similar problem's attempt: one exercise, place
 // "<lesson>/<mistake>". Started by the revision (Similar), never by POST
@@ -117,6 +119,28 @@ func (s *Service) WithExplainer(e Explainer) *Service { s.explainer = e; return 
 
 // makoOn says whether Mako explains mistakes now.
 func (s *Service) makoOn() bool { return s.explainer != nil && s.explainer.On() }
+
+// makoFor says whom of these students Mako explains mistakes to: not those
+// who don't let the AI read what they write (spec 44.1). Their mistakes are
+// revised by the solution alone.
+func (s *Service) makoFor(ctx context.Context, students ...int32) (func(int32) bool, error) {
+	if !s.makoOn() {
+		return func(int32) bool { return false }, nil
+	}
+	refused, err := permissions.AIRefusedAmong(ctx, s.pool, people.KindStudent, students)
+	if err != nil {
+		return nil, err
+	}
+	return func(id int32) bool { return !refused[id] }, nil
+}
+
+// KeepRevised is for a student who lets the AI read what they write again: a
+// mistake that was revised by its solution alone stays revised, as when Mako
+// was asked and couldn't answer (asked_at), so no homework done meanwhile
+// opens again.
+func (s *Service) KeepRevised(ctx context.Context, tx pgx.Tx, student int32) error {
+	return foundationdb.New(tx).KeepRevised(ctx, student)
+}
 
 // HomeworkProgress is a student's core homework of a lesson, by the rule.
 type HomeworkProgress struct {
@@ -986,11 +1010,14 @@ func (s *Service) GroupHomework(ctx context.Context, groupID int32, from *time.T
 	for _, r := range revs {
 		byStudent[r.StudentClientID] = append(byStudent[r.StudentClientID], r)
 	}
-	mako := s.makoOn()
+	mako, err := s.makoFor(ctx, ids...)
+	if err != nil {
+		return nil, err
+	}
 	for _, student := range students {
 		id := student.ID
 		st := computeStanding(lc, attempts[id], gt, false, nil, nil)
-		st.setRevisions(byStudent[id], mako)
+		st.setRevisions(byStudent[id], mako(id))
 		for _, l := range lessons {
 			if student.Joined != nil && taught[l].Before(*student.Joined) {
 				continue // given before they came

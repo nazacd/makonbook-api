@@ -254,6 +254,9 @@ func (s *Service) Setup(ctx context.Context, password string, now time.Time) (Re
 		}
 	}
 
+	if err := q.ForgetAnswers(ctx); err != nil {
+		return Result{}, fmt.Errorf("demo answers: %w", err)
+	}
 	if err := q.DeleteRecords(ctx, StudentID); err != nil {
 		return Result{}, err
 	}

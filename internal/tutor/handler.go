@@ -12,6 +12,7 @@ import (
 	"github.com/nazacd/makonbook-api/internal/auth"
 	"github.com/nazacd/makonbook-api/internal/demo"
 	"github.com/nazacd/makonbook-api/internal/people"
+	"github.com/nazacd/makonbook-api/internal/permissions"
 	"github.com/nazacd/makonbook-api/internal/platform/httpx"
 )
 
@@ -46,6 +47,7 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/me/tutor/questions/{id}/remix", h.requireContent(h.remix))
 	mux.HandleFunc("POST /v1/me/tutor/messages", h.requireContent(h.send))
 	mux.HandleFunc("GET /v1/me/tutor/threads/{id}", h.requireContent(h.thread))
+	mux.HandleFunc("POST /v1/me/tutor/reports", h.requireContent(h.report))
 	mux.HandleFunc("GET /v1/me/tutor/remixes/{id}", h.requireContent(h.getRemix))
 	mux.HandleFunc("POST /v1/me/tutor/remixes/{id}/check", h.requireContent(h.checkRemix))
 }
@@ -58,14 +60,23 @@ func whoOf(r *http.Request) Who {
 
 // Status is whether Mako is here for the reader, and their day's allowance.
 type Status struct {
-	Available bool `json:"available"` // set up on the server, and the reader is enrolled
-	Left      int  `json:"left"`
-	Limit     int  `json:"limit"`
+	// Available: set up on the server, the reader is enrolled, and didn't say
+	// no to the AI.
+	Available bool `json:"available"`
+	// Permission is the reader's answer about the AI; null: not asked yet.
+	Permission *bool `json:"permission"`
+	Left       int   `json:"left"`
+	Limit      int   `json:"limit"`
 }
 
 func (h *Handler) status(w http.ResponseWriter, r *http.Request) {
 	who := whoOf(r)
-	out := Status{Available: h.s.On() && who.Enrolled, Limit: h.s.DailyLimit}
+	ai, err := h.s.permission(r.Context(), r)
+	if err != nil {
+		h.fail(w, r, "tutor status", err)
+		return
+	}
+	out := Status{Available: h.s.On() && who.Enrolled && (ai == nil || *ai), Permission: ai, Limit: h.s.DailyLimit}
 	if out.Available {
 		left, err := h.s.Left(r.Context(), who)
 		if err != nil {
@@ -204,6 +215,8 @@ func describe(err error) (string, string, int) {
 	switch {
 	case errors.Is(err, ErrNotEnrolled):
 		return CodeEnrolledOnly, "Mako helps SAT MAKON's students", http.StatusForbidden
+	case errors.Is(err, permissions.ErrAIRefused):
+		return permissions.CodeAINotAllowed, err.Error(), http.StatusForbidden
 	case errors.Is(err, ErrOff):
 		return CodeOff, "Mako isn't here while this is being taken", http.StatusForbidden
 	case errors.Is(err, ErrNotFound):
@@ -222,6 +235,8 @@ func describe(err error) (string, string, int) {
 		return CodeInvalidTutor, "a message of 1 to 600 characters", http.StatusUnprocessableEntity
 	case errors.Is(err, ErrInvalidLevel):
 		return CodeInvalidTutor, "difficulty: easier, same or harder", http.StatusUnprocessableEntity
+	case errors.Is(err, ErrTooManyReports):
+		return httpx.CodeRateLimited, "you reported many answers today; try again tomorrow", http.StatusTooManyRequests
 	case errors.Is(err, ErrRemixLimit):
 		return CodeRemixLimit, "your new remixes are used up for now", http.StatusTooManyRequests
 	}
@@ -233,7 +248,7 @@ func (h *Handler) fail(w http.ResponseWriter, r *http.Request, what string, err 
 	if status >= http.StatusInternalServerError { // a 503 too: what the model said is in err
 		httpx.Logger(r.Context()).Error(what, slog.Any("err", err))
 	}
-	if code == CodeLimit {
+	if code == CodeLimit || code == httpx.CodeRateLimited {
 		w.Header().Set("Retry-After", strconv.Itoa(int(time.Until(h.s.midnight().Add(24*time.Hour)).Seconds())))
 	}
 	if le := (*RemixLimitError)(nil); errors.As(err, &le) {

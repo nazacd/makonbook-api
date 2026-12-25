@@ -13,7 +13,9 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/nazacd/makonbook-api/internal/auth/authdb"
+	"github.com/nazacd/makonbook-api/internal/moderation"
 	"github.com/nazacd/makonbook-api/internal/people"
+	"github.com/nazacd/makonbook-api/internal/permissions"
 	mailer "github.com/nazacd/makonbook-api/internal/platform/mail"
 )
 
@@ -156,13 +158,13 @@ func (s *Service) VerifyEmail(ctx context.Context, raw, code, deviceID string) (
 		return EmailResult{}, fmt.Errorf("latest code: %w", err)
 	}
 	c := sentCode{id: row.ID, salt: row.Salt, hash: row.CodeHash, tries: row.Tries, expires: row.ExpiresAt, usedAt: row.UsedAt,
-		countTry: s.q.CountEmailCodeTry,
-		use: func(ctx context.Context, id int64) (int64, error) {
-			return s.q.UseEmailCode(ctx, authdb.UseEmailCodeParams{ID: id, Now: timestamp(now)})
-		},
+		countTry:       s.q.CountEmailCodeTry,
 		waitForAnother: func() (time.Duration, error) { return emailWait(ctx, s.q, email, "", now) },
 	}
 	if err := c.check(ctx, code, now); err != nil {
+		return EmailResult{}, err
+	}
+	if err := usedCode(s.q.UseEmailCode(ctx, authdb.UseEmailCodeParams{ID: row.ID, Now: timestamp(now)})); err != nil {
 		return EmailResult{}, err
 	}
 	p, active, err := emailOwner(ctx, s.q, s.people, email)
@@ -187,6 +189,10 @@ type SignupInput struct {
 	LastName    string `json:"last_name"`
 	Password    string `json:"password"`
 	DeviceID    string `json:"device_id"`
+	// AIPermission is the answer of an app that asks before sign-up (spec
+	// 44.1); nil: not asked. With a no the names aren't sent to the AI: a
+	// person reads them, and the account is "Student" until then.
+	AIPermission *bool `json:"ai_permission"`
 }
 
 // Signup creates a registered student with the email, names and password,
@@ -203,7 +209,11 @@ func (s *Service) Signup(ctx context.Context, in SignupInput) (LoginResult, erro
 	if err != nil {
 		return LoginResult{}, err
 	}
-	if err := s.checkName(ctx, "", 0, "name", first+" "+last); err != nil {
+	wait := s.mod.On() && in.AIPermission != nil && !*in.AIPermission
+	shownFirst, shownLast := first, last
+	if wait {
+		shownFirst, shownLast = personNames("", "", "")
+	} else if _, err := s.checkName(ctx, "", 0, "name", first+" "+last); err != nil {
 		return LoginResult{}, err
 	}
 	if err := checkNewPassword(in.Password, "", ""); err != nil {
@@ -224,7 +234,7 @@ func (s *Service) Signup(ctx context.Context, in SignupInput) (LoginResult, erro
 		return LoginResult{}, err
 	}
 	dir := people.NewDirectory(tx)
-	id, err := people.CreateSelfStudent(ctx, tx, first, last, "")
+	id, err := people.CreateSelfStudent(ctx, tx, shownFirst, shownLast, "")
 	if err != nil {
 		return LoginResult{}, err
 	}
@@ -237,6 +247,18 @@ func (s *Service) Signup(ctx context.Context, in SignupInput) (LoginResult, erro
 	}
 	if err := q.SetPassword(ctx, authdb.SetPasswordParams{PersonKind: p.Kind, PersonID: p.ID, PasswordHash: pgtype.Text{String: hash, Valid: true}}); err != nil {
 		return LoginResult{}, fmt.Errorf("set password: %w", err)
+	}
+	if in.AIPermission != nil {
+		if err := permissions.SetAI(ctx, tx, p.Kind, p.ID, *in.AIPermission); err != nil {
+			return LoginResult{}, fmt.Errorf("permission for AI: %w", err)
+		}
+	}
+	if wait {
+		for kind, v := range map[string]string{moderation.WaitFirstName: first, moderation.WaitLastName: last} {
+			if err := moderation.Wait(ctx, tx, moderation.Waiting{Kind: kind, PersonKind: p.Kind, PersonID: p.ID, Text: v}); err != nil {
+				return LoginResult{}, err
+			}
+		}
 	}
 	res, err := s.openSession(ctx, q, p, in.DeviceID, false)
 	if err != nil {

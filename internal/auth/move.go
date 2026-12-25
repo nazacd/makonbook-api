@@ -5,6 +5,9 @@ import (
 	"fmt"
 
 	"github.com/nazacd/makonbook-api/internal/auth/authdb"
+	"github.com/nazacd/makonbook-api/internal/moderation"
+	"github.com/nazacd/makonbook-api/internal/people"
+	"github.com/nazacd/makonbook-api/internal/permissions"
 )
 
 // MoveStudent moves a student's login data from one id to another, inside
@@ -29,7 +32,10 @@ func MoveStudent(ctx context.Context, tx authdb.DBTX, from, to int32) error {
 	if err := q.MoveStudentTelegram(ctx, authdb.MoveStudentTelegramParams(p)); err != nil {
 		return fmt.Errorf("move the Telegram link of %d: %w", from, err)
 	}
-	return nil
+	if err := permissions.Move(ctx, tx, people.KindStudent, from, people.KindStudent, to); err != nil {
+		return err
+	}
+	return moderation.MoveWaiting(ctx, tx, people.KindStudent, from, people.KindStudent, to)
 }
 
 // EndSessions signs a person out everywhere, inside the caller's transaction

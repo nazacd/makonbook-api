@@ -3,7 +3,9 @@
 // shared decks, and what is reported. A checker (Claude) says whether a text
 // may be shown; the service records every check for the office and never
 // stands in the way when the check can't answer: a failed or switched-off
-// check lets the text through, unchecked.
+// check lets the text through, unchecked. What someone wrote who doesn't let
+// the AI read it (spec 44) is never sent: Check says so (Verdict.Withheld),
+// and names, cups and decks wait for a person (waiting.go).
 package moderation
 
 import (
@@ -18,6 +20,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/nazacd/makonbook-api/internal/moderation/moderationdb"
+	"github.com/nazacd/makonbook-api/internal/permissions"
 )
 
 // Kind is what a text is.
@@ -83,6 +86,9 @@ type Verdict struct {
 	Severity string `json:"severity"` // none, low, medium, high
 	// Reason is the checker's one sentence for the office, in English.
 	Reason string `json:"reason"`
+	// Withheld: its writer doesn't let the AI read it, so nobody looked at
+	// it. Allowed is false: a person decides, or it isn't shown.
+	Withheld bool `json:"-"`
 }
 
 // Checker judges a text. Claude is the real one; tests use their own.
@@ -143,11 +149,22 @@ func (s *Service) Model() string {
 
 // Check judges a text and records the check. It never fails: when the check
 // is off, over the day's limit, or can't answer in time, the text is allowed,
-// unchecked (Verdict.Checked false).
+// unchecked (Verdict.Checked false). The text of a person who said no to AI is
+// not sent (Verdict.Withheld); Input's other parts are the caller's to clear.
 func (s *Service) Check(ctx context.Context, in Input) Verdict {
 	allowed := Verdict{Allowed: true, Category: CategoryNone, Severity: "none"}
 	if s == nil || in.Text == "" {
 		return allowed
+	}
+	if in.PersonKind != "" && s.pool != nil {
+		refused, err := permissions.AIRefused(ctx, s.pool, in.PersonKind, in.PersonID)
+		if err != nil { // can't tell: not sent, and as when the check fails
+			s.log.Error("moderation: a permission wasn't read, not checking", "kind", in.Kind, "subject", in.Subject, "err", err)
+			return allowed
+		}
+		if refused {
+			return Verdict{Withheld: true, Category: CategoryNone, Severity: "none"}
+		}
 	}
 	if !s.take() {
 		s.log.Warn("moderation: daily limit reached, not checking", "kind", in.Kind, "subject", in.Subject)

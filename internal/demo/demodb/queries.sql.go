@@ -155,6 +155,17 @@ func (q *Queries) DeleteVocabReviews(ctx context.Context) error {
 	return err
 }
 
+const forgetAnswers = `-- name: ForgetAnswers :exec
+WITH waiting AS (DELETE FROM moderation_waiting WHERE person_id BETWEEN -999999 AND -1)
+DELETE FROM person_permissions WHERE person_id BETWEEN -999999 AND -1
+`
+
+// What a reviewer answered or typed is asked of the next one again.
+func (q *Queries) ForgetAnswers(ctx context.Context) error {
+	_, err := q.db.Exec(ctx, forgetAnswers)
+	return err
+}
+
 const insertEnrollment = `-- name: InsertEnrollment :exec
 INSERT INTO enrollments (group_id, student_client_id, begin_date, end_date, weekdays)
 VALUES ($1, $2, $3, NULL, 0)

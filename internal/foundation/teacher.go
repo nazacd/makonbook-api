@@ -315,10 +315,13 @@ func (s *Service) Group(ctx context.Context, who Who, groupID int32, course stri
 	for _, r := range revs {
 		revsOf[r.StudentClientID] = append(revsOf[r.StudentClientID], r)
 	}
-	mako := s.makoOn()
+	mako, err := s.makoFor(ctx, ids...)
+	if err != nil {
+		return nil, err
+	}
 	for _, r := range roster {
 		st := computeStanding(lc, attempts[r.ClientID], gt, false, dues, stops)
-		st.setRevisions(revsOf[r.ClientID], mako)
+		st.setRevisions(revsOf[r.ClientID], mako(r.ClientID))
 		row := GroupStudent{ClientID: r.ClientID, FirstName: r.FirstName, LastName: r.LastName, DoneLessons: st.doneCount(),
 			Lessons: []StudentLesson{}, ExtraStops: map[string]StudentStopCell{}, Checkpoints: map[string]CheckCell{}, Tests: map[string]CheckCell{}}
 		for _, l := range lc.route.Lessons {

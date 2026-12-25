@@ -382,6 +382,19 @@ WHERE client_id = @client_id;
 UPDATE teachers SET first_name_custom = @first_name, last_name_custom = @last_name
 WHERE id = @id;
 
+-- One of the two names; the other stays as it is.
+-- name: SetStudentName :execrows
+UPDATE students
+SET first_name_custom = CASE WHEN @first::boolean THEN sqlc.narg('name')::text ELSE first_name_custom END,
+    last_name_custom = CASE WHEN @first::boolean THEN last_name_custom ELSE sqlc.narg('name')::text END
+WHERE client_id = @client_id;
+
+-- name: SetTeacherName :execrows
+UPDATE teachers
+SET first_name_custom = CASE WHEN @first::boolean THEN sqlc.narg('name')::text ELSE first_name_custom END,
+    last_name_custom = CASE WHEN @first::boolean THEN last_name_custom ELSE sqlc.narg('name')::text END
+WHERE id = @id;
+
 -- Groups a student is enrolled in now or later.
 -- name: StudentGroups :many
 SELECT g.id, g.name, g.discipline, g.level, g.learning_type, coalesce(o.name, '')::text AS office
