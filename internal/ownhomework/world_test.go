@@ -1,0 +1,479 @@
+package ownhomework
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"image"
+	"image/color"
+	"image/png"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/nazacd/makonbook-api/internal/assignments"
+	"github.com/nazacd/makonbook-api/internal/auth"
+	"github.com/nazacd/makonbook-api/internal/examtests"
+	"github.com/nazacd/makonbook-api/internal/people"
+	"github.com/nazacd/makonbook-api/internal/platform/httpx"
+	"github.com/nazacd/makonbook-api/internal/platform/marker"
+	"github.com/nazacd/makonbook-api/internal/platform/r2"
+	"github.com/nazacd/makonbook-api/internal/platform/testdb"
+	"github.com/nazacd/makonbook-api/internal/practice"
+	"github.com/nazacd/makonbook-api/internal/roadmap"
+)
+
+// The tests use invented people and invented questions, and never the real
+// AI: reader is its stand-in.
+
+// bucket is the store, in memory.
+type bucket struct {
+	mu   sync.Mutex
+	objs map[string][]byte
+}
+
+func (b *bucket) GetUpTo(_ context.Context, key string, _ int64) (r2.Object, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	o, ok := b.objs[key]
+	if !ok {
+		return r2.Object{}, r2.ErrNotFound
+	}
+	return r2.Object{Body: o}, nil
+}
+
+func (b *bucket) Put(_ context.Context, key string, body []byte, _ string) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.objs[key] = bytes.Clone(body)
+	return nil
+}
+
+func (b *bucket) Delete(_ context.Context, key string) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	delete(b.objs, key)
+	return nil
+}
+
+func (b *bucket) PresignGet(key string, d time.Duration) (string, error) {
+	return "https://bucket.example/" + key + "?for=" + d.String(), nil
+}
+
+func (b *bucket) under(prefix string) []string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	var out []string
+	for k := range b.objs {
+		if strings.HasPrefix(k, prefix) {
+			out = append(out, k)
+		}
+	}
+	return out
+}
+
+// tools draws white pages.
+type tools struct {
+	pages int
+	err   error
+}
+
+func (t *tools) Pages(context.Context, []byte) (int, error) { return t.pages, t.err }
+func (t *tools) Extract(_ context.Context, pdf []byte, _, _ int) ([]byte, error) {
+	return pdf, nil
+}
+func (t *tools) SVG(context.Context, []byte, int) ([]byte, error) {
+	return nil, errors.New("no SVG is drawn for a homework")
+}
+func (t *tools) Render(_ context.Context, _ []byte, pages []int, dpi int) (map[int][]byte, error) {
+	out := map[int][]byte{}
+	for _, p := range pages {
+		img := image.NewGray(image.Rect(0, 0, dpi*8, dpi*11))
+		for i := range img.Pix {
+			img.Pix[i] = 255
+		}
+		img.Set(dpi, dpi, color.Black)
+		var b bytes.Buffer
+		_ = png.Encode(&b, img)
+		out[p] = b.Bytes()
+	}
+	return out, nil
+}
+
+// reader is the AI's stand-in: a homework of six questions on two pages.
+//
+//	1 mcq, both solutions B
+//	2 mcq with a picture, both C
+//	3 typed number, 1/2 and .5
+//	4 typed expression, x^2 - 9 twice
+//	5 mcq, the solutions differ (A and D)
+//	6 couldn't be read
+type reader struct {
+	mu      sync.Mutex
+	outline *examtests.Outline
+	fail    string // a step that fails once
+	reads   int
+	solved  map[string]int
+	asked   []examtests.FigureAsk
+}
+
+func (f *reader) Model() string { return "stand-in" }
+
+func (f *reader) failing(step string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.fail == step {
+		f.fail = ""
+		return errors.New("529 overloaded")
+	}
+	return nil
+}
+
+func (f *reader) Outline(context.Context, []byte, int, string) (examtests.Outline, examtests.Usage, error) {
+	if err := f.failing("outline"); err != nil {
+		return examtests.Outline{}, examtests.Usage{}, err
+	}
+	if f.outline != nil {
+		return *f.outline, examtests.Usage{In: 900, Out: 40}, nil
+	}
+	return examtests.Outline{Modules: []examtests.OutlineModule{{Title: "Exercises", First: 1, Last: 2, Questions: 6}}}, examtests.Usage{In: 1000, Out: 100}, nil
+}
+
+func (f *reader) Read(_ context.Context, _ []byte, in examtests.ReadInput) ([]examtests.ReadQuestion, examtests.Usage, error) {
+	if err := f.failing("read"); err != nil {
+		return nil, examtests.Usage{}, err
+	}
+	f.mu.Lock()
+	f.reads++
+	f.mu.Unlock()
+	four := func(a, b, c, d string) map[string]string {
+		return map[string]string{"A": a, "B": b, "C": c, "D": d}
+	}
+	all := []examtests.ReadQuestion{
+		{Number: 1, Type: "mcq", Stem: `What is \(2 + 2\)?`, Choices: four("3", "4", "5", "6"), Page: 1},
+		{Number: 2, Type: "mcq", Stem: "The line is shown.\n\n![A line](fig:line)\n\nWhat is its slope?", Choices: four("1", "2", "3", "4"), Page: 1,
+			Figures: []examtests.ReadFigure{{Name: "line", Alt: "A line", Page: 1}}},
+		{Number: 3, Type: "grid_in", Stem: "What is half of 1?", Page: 1},
+		{Number: 4, Type: "grid_in", Stem: `Open the brackets: \((x-3)(x+3)\).`, Page: 2},
+		{Number: 5, Type: "mcq", Stem: "Which is odd?", Choices: four("1", "2", "4", "7"), Page: 2},
+		{Number: 6, Type: "mcq", Stem: "", Choices: four("", "", "", ""), Page: 2, Unclear: "The scan is dark here."},
+	}
+	out := []examtests.ReadQuestion{}
+	for _, q := range all {
+		if q.Page == in.Page {
+			out = append(out, q)
+		}
+	}
+	return out, examtests.Usage{In: 2000, Out: 300}, nil
+}
+
+func (f *reader) ReadKey(context.Context, []byte, []examtests.OutlineModule) ([]examtests.KeyAnswer, examtests.Usage, error) {
+	return nil, examtests.Usage{}, nil
+}
+
+func (f *reader) Locate(_ context.Context, _ []byte, w, h int, asks []examtests.FigureAsk) ([]examtests.FigureBox, examtests.Usage, error) {
+	f.mu.Lock()
+	f.asked = append(f.asked, asks...)
+	f.mu.Unlock()
+	var out []examtests.FigureBox
+	for i, a := range asks {
+		out = append(out, examtests.FigureBox{Name: a.Name, Found: a.Name != "q3", X0: w / 10, Y0: h / 10 * (i + 1), X1: w / 2, Y1: h/10*(i+1) + h/5})
+	}
+	return out, examtests.Usage{In: 1500, Out: 80}, nil
+}
+
+func (f *reader) Redraw(context.Context, []byte, string) (string, examtests.Usage, error) {
+	return "", examtests.Usage{}, errors.New("a homework's figures aren't redrawn")
+}
+
+func (f *reader) Compare(context.Context, []byte, []byte) (bool, string, examtests.Usage, error) {
+	return false, "", examtests.Usage{}, errors.New("a homework's figures aren't redrawn")
+}
+
+func (f *reader) Solve(_ context.Context, in examtests.SolveInput) (examtests.SolveOutput, examtests.Usage, error) {
+	if err := f.failing("solve"); err != nil {
+		return examtests.SolveOutput{}, examtests.Usage{}, err
+	}
+	f.mu.Lock()
+	n := f.solved[in.Stem]
+	f.solved[in.Stem]++
+	f.mu.Unlock()
+	out := examtests.SolveOutput{Solution: "Because.", Domain: "Algebra", Skill: "Linear functions", Difficulty: "easy"}
+	switch {
+	case strings.Contains(in.Stem, "2 + 2"):
+		out.Answer = "B"
+	case strings.Contains(in.Stem, "slope"):
+		if out.Answer = "C"; len(in.Figures) != 1 {
+			out.Answer = "no picture"
+		}
+	case strings.Contains(in.Stem, "half"):
+		out.Answer = []string{"1/2", ".5"}[n%2]
+	case strings.Contains(in.Stem, "brackets"):
+		out.Answer = []string{"x^2 - 9", "x^2-9"}[n%2]
+	default:
+		out.Answer = []string{"A", "D"}[n%2]
+		out.Solution = "Because of " + out.Answer + "."
+	}
+	return out, examtests.Usage{In: 800, Out: 400}, nil
+}
+
+// fakeMarker knows x^2 - 9 in two forms; down makes it stop answering.
+func fakeMarker(t *testing.T, down *bool) *marker.Client {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if *down {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		var in struct {
+			Form  string            `json:"form"`
+			Sym   map[string]string `json:"sym"`
+			Parts []string          `json:"parts"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&in)
+		if strings.Contains(in.Sym["answer"], "log") {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		same := func(s string) string {
+			s = strings.ReplaceAll(s, " ", "")
+			return map[string]string{"(x+3)(x-3)": "x^2-9", "(x-3)(x+3)": "x^2-9", "2x-y+3=0": "y=2x+3"}[s] + map[bool]string{true: s}[map[string]bool{"x^2-9": true, "y=2x+3": true}[s]]
+		}
+		result := "wrong"
+		if a := same(in.Sym["answer"]); a != "" && a == same(in.Parts[0]) {
+			result = "right"
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"result": result, "parts": []any{map[string]any{"result": result, "read": "x"}}})
+	}))
+	t.Cleanup(srv.Close)
+	return marker.New(srv.URL, 0)
+}
+
+type world struct {
+	t      *testing.T
+	pool   *pgxpool.Pool
+	svc    *Service
+	store  *bucket
+	reader *reader
+	tools  *tools
+	down   bool // the marker
+	srv    *httptest.Server
+	now    time.Time
+	// tokens
+	teacher, other, support, s1, s2, s3 string
+}
+
+var tashkent = time.FixedZone("Asia/Tashkent", 5*60*60)
+
+// People: teacher 10 has groups 100 and 101 (Mondays and Wednesdays, 14:00
+// to 15:30), teacher 11 group 102 and 100 too; teacher 12 no group. Students
+// 1 and 2 are in 100, 3 in 101 and 102. Now is Monday 11 January 2027, 16:45.
+func newWorld(t *testing.T) *world {
+	t.Helper()
+	w := &world{t: t, pool: testdb.New(t), store: &bucket{objs: map[string][]byte{}}, reader: &reader{solved: map[string]int{}}, tools: &tools{pages: 2},
+		now: time.Date(2027, 1, 11, 16, 45, 0, 0, tashkent)}
+	today := time.Date(2027, 1, 11, 0, 0, 0, 0, time.UTC)
+	item := func(id int32, teachers ...int32) []people.ScheduleItem {
+		return []people.ScheduleItem{{ID: id, BeginTime: 14 * time.Hour, EndTime: 15*time.Hour + 30*time.Minute, Weekdays: 1 | 4, TeacherIDs: teachers}}
+	}
+	err := pgx.BeginFunc(t.Context(), w.pool, func(tx pgx.Tx) error {
+		_, err := people.Apply(t.Context(), tx, people.Snapshot{Today: today, StudentsComplete: true,
+			Offices: []people.Office{{ID: 3, Name: "NOVZA"}, {ID: 4, Name: "MINOR"}},
+			Groups: []people.Group{
+				{ID: 100, Name: "Math A", Discipline: "PRE SAT MATH", LearningType: "GROUP", OfficeID: 3, Schedule: item(1, 10, 11)},
+				{ID: 101, Name: "Math B", Discipline: "PRE SAT MATH", LearningType: "GROUP", OfficeID: 3, Schedule: item(2, 10)},
+				{ID: 102, Name: "Math C", Discipline: "PRE SAT MATH", LearningType: "GROUP", OfficeID: 4, Schedule: item(3, 11)},
+				{ID: 103, Name: "One to one", Discipline: "PRE SAT MATH", LearningType: "IV OFFLINE", OfficeID: 3, Schedule: item(4, 10)},
+			},
+			Teachers: []people.Teacher{{ID: 10, FirstName: "Test", LastName: "Teacher"}, {ID: 11, FirstName: "Other", LastName: "Teacher"}},
+			Students: []people.Student{{ClientID: 1, FirstName: "One", LastName: "A", StatusID: people.StatusStudying},
+				{ClientID: 2, FirstName: "Two", LastName: "B", StatusID: people.StatusStudying}, {ClientID: 3, FirstName: "Three", LastName: "C", StatusID: people.StatusStudying}},
+			Enrollments: []people.Enrollment{{GroupID: 100, StudentClientID: 1}, {GroupID: 100, StudentClientID: 2}, {GroupID: 101, StudentClientID: 3},
+				{GroupID: 102, StudentClientID: 3}, {GroupID: 103, StudentClientID: 3}},
+		})
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.exec(`INSERT INTO lesson_days (group_id, date, minutes, schedule_item_ids)
+		SELECT g, d::date, 90, ARRAY[g - 99] FROM generate_series(100, 103) g, generate_series('2026-12-20'::date, '2027-02-10', '1 day') d WHERE extract(isodow FROM d) IN (1, 3)`)
+	w.exec(`INSERT INTO teachers (id, first_name, last_name, phone_raw, fired) VALUES (12, 'Support', 'Teacher', '', false)`)
+
+	log := slog.New(slog.DiscardHandler)
+	w.svc = NewService(w.pool, w.store, tashkent, log).WithReader(w.reader, w.tools).WithMarker(fakeMarker(t, &w.down))
+	w.svc.now = func() time.Time { return w.now }
+	practiceSvc := practice.NewService(w.pool, nil).WithOwn(Bank{S: w.svc})
+	directory := people.NewDirectory(w.pool)
+	roadmapSvc := roadmap.NewService(w.pool, practiceSvc, directory)
+	assignmentsSvc := assignments.NewService(w.pool, roadmapSvc, practiceSvc, tashkent)
+	w.svc.WithAssignments(assignmentsSvc)
+
+	mux := http.NewServeMux()
+	authSvc := auth.NewService(w.pool, directory, auth.NewHasher())
+	authHandler := auth.NewHandler(authSvc, tashkent, false)
+	roadmap.NewHandler(roadmapSvc, tashkent, authSvc.Profile, authHandler.Require, authHandler.RequireContent).Register(mux)
+	assignments.NewHandler(assignmentsSvc, tashkent, authHandler.Require, authHandler.RequireContent).Register(mux)
+	NewHandler(w.svc, authHandler.Require).Register(mux)
+	w.srv = httptest.NewServer(httpx.Chain(mux, httpx.WithRequestContext(log)))
+	t.Cleanup(w.srv.Close)
+	w.exec(`INSERT INTO credentials (person_kind, person_id, password_hash, password_changed_at)
+		SELECT 'teacher', id, 'x', now() FROM teachers UNION ALL SELECT 'student', client_id, 'x', now() FROM students`)
+	signIn := func(kind string, id int) string {
+		token := fmt.Sprintf("token-%s-%d", kind, id)
+		sum := sha256.Sum256([]byte(token))
+		w.exec(`INSERT INTO auth_sessions (token_hash, person_kind, person_id, device_id, expires_at) VALUES ($1, $2, $3, 'd', now() + interval '1 day')`, sum[:], kind, id)
+		return token
+	}
+	w.teacher, w.other, w.support = signIn("teacher", 10), signIn("teacher", 11), signIn("teacher", 12)
+	w.s1, w.s2, w.s3 = signIn("student", 1), signIn("student", 2), signIn("student", 3)
+	return w
+}
+
+func (w *world) exec(sql string, args ...any) {
+	w.t.Helper()
+	if _, err := w.pool.Exec(w.t.Context(), sql, args...); err != nil {
+		w.t.Fatalf("%s: %v", sql, err)
+	}
+}
+
+func value[T any](w *world, sql string, args ...any) T {
+	w.t.Helper()
+	var v T
+	if err := w.pool.QueryRow(w.t.Context(), sql, args...).Scan(&v); err != nil {
+		w.t.Fatalf("%s: %v", sql, err)
+	}
+	return v
+}
+
+type body = map[string]any
+
+// raw sends a request; do wants a status.
+func (w *world) raw(method, path, token string, in any) (int, body) {
+	w.t.Helper()
+	var rd io.Reader
+	switch v := in.(type) {
+	case nil:
+	case []byte:
+		rd = bytes.NewReader(v)
+	default:
+		b, _ := json.Marshal(v)
+		rd = bytes.NewReader(b)
+	}
+	req, _ := http.NewRequestWithContext(w.t.Context(), method, w.srv.URL+path, rd)
+	req.Header.Set("Authorization", "Bearer "+token)
+	resp, err := w.srv.Client().Do(req)
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	var out body
+	_ = json.NewDecoder(resp.Body).Decode(&out)
+	return resp.StatusCode, out
+}
+
+func (w *world) do(want int, method, path, token string, in any) body {
+	w.t.Helper()
+	status, out := w.raw(method, path, token, in)
+	if status != want {
+		w.t.Fatalf("%s %s: %d, want %d: %v", method, path, status, want, out)
+	}
+	return out
+}
+
+// refused wants an error with a code.
+func (w *world) refused(want int, code, method, path, token string, in any) body {
+	w.t.Helper()
+	out := w.do(want, method, path, token, in)
+	e, _ := out["error"].(body)
+	if e["code"] != code {
+		w.t.Fatalf("%s %s: %v, want %s", method, path, e, code)
+	}
+	return e
+}
+
+const base = "/v1/teacher/homework"
+
+func madeUp(size int, seed byte) []byte {
+	b := bytes.Repeat([]byte{seed}, size)
+	copy(b, "%PDF-1.7 made up")
+	return b
+}
+
+func key(n int) string { return fmt.Sprintf("00000000-0000-4000-8000-%012d", n) }
+
+// upload sends a whole file and finishes it.
+func (w *world) upload(token string, n int, file []byte) (int, body) {
+	w.t.Helper()
+	w.do(200, "POST", base+"/uploads", token, body{"key": key(n), "size": len(file), "name": "Ratios 2.pdf", "subject": "math"})
+	for i := 0; i*PartSize < len(file); i++ {
+		w.do(200, "PUT", base+"/uploads/"+key(n)+"/parts/"+strconv.Itoa(i), token, file[i*PartSize:min(len(file), (i+1)*PartSize)])
+	}
+	return w.raw("POST", base+"/uploads/"+key(n)+"/finish", token, nil)
+}
+
+// imported is a set that was read.
+func (w *world) imported(n int) string {
+	w.t.Helper()
+	status, set := w.upload(w.teacher, n, madeUp(1000+n, 7))
+	if status != 201 {
+		w.t.Fatalf("finish: %d %v", status, set)
+	}
+	w.work()
+	return set["id"].(string)
+}
+
+func (w *world) work() {
+	w.t.Helper()
+	for range 5 {
+		ran, err := w.svc.RunNext(w.t.Context())
+		if err != nil {
+			w.t.Fatal(err)
+		}
+		if !ran {
+			return
+		}
+	}
+}
+
+func list(v any) []any { l, _ := v.([]any); return l }
+func obj(v any) body   { m, _ := v.(body); return m }
+
+// questions are a set's, by number from 0.
+func (w *world) questions(set string) []body {
+	w.t.Helper()
+	var out []body
+	for _, q := range list(w.do(200, "GET", base+"/sets/"+set+"/questions", w.teacher, nil)["questions"]) {
+		out = append(out, obj(q))
+	}
+	return out
+}
+
+func (w *world) tap(set string, q body, tap body) body {
+	w.t.Helper()
+	return w.do(200, "POST", base+"/sets/"+set+"/questions/"+q["id"].(string)+"/check", w.teacher, tap)
+}
+
+// ready is a set with everything checked: question 6 left out, 5 is D.
+func (w *world) ready(n int) string {
+	w.t.Helper()
+	set := w.imported(n)
+	qs := w.questions(set)
+	w.tap(set, qs[1], body{"do": "ok"})
+	w.tap(set, qs[4], body{"do": "answer", "answer": "D"})
+	if out := w.tap(set, qs[5], body{"do": "leave_out"}); out["state"] != "ready" {
+		w.t.Fatalf("not ready: %v", out)
+	}
+	return set
+}

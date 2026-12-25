@@ -218,19 +218,20 @@ func (s *Service) finished(ctx context.Context, job int64, r ownhomeworkdb.Homew
 			return nil
 		}
 		c := counts[0]
-		title, body := "Ready to give: "+now.Title, count(int(c.Questions), "question")+", all answered."
+		title, body := "Ready to give: "+now.Title, questionsOf(int(c.Questions))+", all answered."
 		if c.ToCheck > 0 {
-			title, body = "Ready to check: "+now.Title, count(int(c.Questions), "question")+", "+strconv.Itoa(int(c.ToCheck))+" to look at."
+			title, body = "Ready to check: "+now.Title, questionsOf(int(c.Questions))+", "+strconv.Itoa(int(c.ToCheck))+" to look at."
 		}
 		return s.tell(ctx, tx, now, job, title, body)
 	})
 }
 
-func count(n int, what string) string {
+// questionsOf is "1 question" or "20 questions".
+func questionsOf(n int) string {
 	if n == 1 {
-		return "1 " + what
+		return "1 question"
 	}
-	return strconv.Itoa(n) + " " + what + "s"
+	return strconv.Itoa(n) + " questions"
 }
 
 func (s *Service) tell(ctx context.Context, tx pgx.Tx, r ownhomeworkdb.HomeworkSet, job int64, title, body string) error {
@@ -370,7 +371,7 @@ func (b *setBook) SetOutcome(ctx context.Context, number int, o examtests.Outcom
 
 func (b *setBook) Short(ctx context.Context, read, seen int) error {
 	return b.q.SetNote(ctx, ownhomeworkdb.SetNoteParams{ID: b.r.ID,
-		Note: fmt.Sprintf("We read %s; the PDF seems to have %d. Look through the pages, and add what is missing.", count(read, "question"), seen)})
+		Note: fmt.Sprintf("We read %s; the PDF seems to have %d. Look through the pages, and add what is missing.", questionsOf(read), seen)})
 }
 
 func pictureSize(body []byte) (w, h int) {

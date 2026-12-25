@@ -171,7 +171,7 @@ func (b *Builtin) Render(ctx context.Context, pdf []byte, pages []int, dpi int) 
 			}
 			defer r.Cleanup()
 			var body bytes.Buffer
-			if err := (&png.Encoder{CompressionLevel: png.BestSpeed}).Encode(&body, r.Result.Image); err != nil {
+			if err := (&png.Encoder{CompressionLevel: png.BestSpeed}).Encode(&body, r.Result.RenderedImage); err != nil {
 				return err
 			}
 			out[n] = body.Bytes()

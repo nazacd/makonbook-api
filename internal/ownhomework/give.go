@@ -398,7 +398,7 @@ func (s *Service) fill(ctx context.Context, q *ownhomeworkdb.Queries, r ownhomew
 	case len(ids) == 0:
 		return &InputError{"There are no questions to give."}
 	case toCheck > 0:
-		return &StateError{Status: 409, Code: CodeSetNotReady, Message: fmt.Sprintf("Look at %s first.", count(toCheck, "question")), More: map[string]any{"to_check": toCheck}}
+		return &StateError{Status: 409, Code: CodeSetNotReady, Message: fmt.Sprintf("Look at %s first.", questionsOf(toCheck)), More: map[string]any{"to_check": toCheck}}
 	case len(ids) > maxGiven:
 		return &InputError{fmt.Sprintf("One homework has at most %d questions, and this set has %d. Choose some of them.", maxGiven, len(ids))}
 	}
