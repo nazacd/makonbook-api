@@ -14294,6 +14294,8 @@ export interface components {
             open_reports: number;
             /** @description Players muted now */
             muted: number;
+            /** @description Texts waiting for a person (spec 44.2) */
+            waiting: number;
         };
         AdminArenaPerson: {
             /** Format: int64 */
@@ -29598,6 +29600,8 @@ export interface operations {
         parameters: {
             query?: {
                 status?: "open" | "resolved";
+                /** @description The next page: the id of the last report of the page before */
+                before?: number;
             };
             header?: never;
             path?: never;
@@ -29605,7 +29609,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Newest first, at most 200 */
+            /** @description Newest first, 100 a page */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -29613,6 +29617,8 @@ export interface operations {
                 content: {
                     "application/json": {
                         reports: components["schemas"]["AdminTutorReport"][];
+                        /** @description There are older ones */
+                        more: boolean;
                     };
                 };
             };
@@ -29718,7 +29724,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description `version_conflict`: its writer changed it meanwhile; `not_possible`: someone else has the username now */
+            /** @description `version_conflict`: its writer changed it meanwhile; `not_possible`: someone else has the username now (it no longer waits, and its writer is told so) */
             409: {
                 headers: {
                     [name: string]: unknown;

@@ -82,13 +82,15 @@ func AIRefusedAmong(ctx context.Context, db permissionsdb.DBTX, kind string, ids
 	return out, nil
 }
 
-// Move gives one account's answers to the account it becomes (spec 21.4),
-// inside the caller's transaction: of two answers the later one stays.
+// Move gives one account's answers, and its texts waiting for a person, to the
+// account it is folded into (spec 21.4), inside the caller's transaction. A no
+// stays a no, whichever of the two said it. Enrolling and joining an office
+// account to its card move them by the database's triggers (00097).
 func Move(ctx context.Context, db permissionsdb.DBTX, fromKind string, fromID int32, toKind string, toID int32) error {
 	if err := permissionsdb.New(db).MoveAnswers(ctx, permissionsdb.MoveAnswersParams{ToKind: toKind, ToID: toID, FromKind: fromKind, FromID: fromID}); err != nil {
 		return fmt.Errorf("move the permissions: %w", err)
 	}
-	return Delete(ctx, db, fromKind, fromID)
+	return nil
 }
 
 // Delete forgets a deleted account's answers.

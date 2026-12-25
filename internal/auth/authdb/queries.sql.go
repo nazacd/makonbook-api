@@ -29,6 +29,18 @@ func (q *Queries) AppleLinkBySub(ctx context.Context, sub string) (AppleLinkBySu
 	return i, err
 }
 
+const appleRevocationStands = `-- name: AppleRevocationStands :one
+SELECT EXISTS (SELECT 1 FROM apple_revocations WHERE id = $1)
+`
+
+// Whether a note is still there, right before it is acted on.
+func (q *Queries) AppleRevocationStands(ctx context.Context, id int64) (bool, error) {
+	row := q.db.QueryRow(ctx, appleRevocationStands, id)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
 const choosePhoto = `-- name: ChoosePhoto :exec
 INSERT INTO credentials (person_kind, person_id, photo_id, photo_chosen)
 VALUES ($1, $2, $3, true)
@@ -268,7 +280,7 @@ func (q *Queries) DeleteTelegramLink(ctx context.Context, telegramID int64) erro
 }
 
 const dueAppleRevocations = `-- name: DueAppleRevocations :many
-SELECT id, client_id, refresh_token, auth_code, tries, next_at, created_at FROM apple_revocations WHERE next_at <= $1 ORDER BY next_at, id LIMIT 50
+SELECT id, account, client_id, refresh_token, auth_code, tries, next_at, created_at FROM apple_revocations WHERE next_at <= $1 ORDER BY next_at, id LIMIT 50
 `
 
 func (q *Queries) DueAppleRevocations(ctx context.Context, now pgtype.Timestamptz) ([]AppleRevocation, error) {
@@ -282,6 +294,7 @@ func (q *Queries) DueAppleRevocations(ctx context.Context, now pgtype.Timestampt
 		var i AppleRevocation
 		if err := rows.Scan(
 			&i.ID,
+			&i.Account,
 			&i.ClientID,
 			&i.RefreshToken,
 			&i.AuthCode,
@@ -345,6 +358,17 @@ func (q *Queries) EmailOwner(ctx context.Context, email pgtype.Text) (EmailOwner
 	var i EmailOwnerRow
 	err := row.Scan(&i.PersonKind, &i.PersonID)
 	return i, err
+}
+
+const forgetAppleRevocations = `-- name: ForgetAppleRevocations :exec
+DELETE FROM apple_revocations WHERE account = $1
+`
+
+// The person signs in with Apple anew: what they had before isn't revoked any
+// more, because at Apple it is the same permission as the new one.
+func (q *Queries) ForgetAppleRevocations(ctx context.Context, account []byte) error {
+	_, err := q.db.Exec(ctx, forgetAppleRevocations, account)
+	return err
 }
 
 const getCredential = `-- name: GetCredential :one
@@ -1092,7 +1116,7 @@ func (q *Queries) PeekTicket(ctx context.Context, arg PeekTicketParams) (PeekTic
 }
 
 const personApple = `-- name: PersonApple :many
-SELECT refresh_token, client_id FROM apple_links WHERE person_kind = $1 AND person_id = $2
+SELECT sub, refresh_token, client_id FROM apple_links WHERE person_kind = $1 AND person_id = $2
 `
 
 type PersonAppleParams struct {
@@ -1101,6 +1125,7 @@ type PersonAppleParams struct {
 }
 
 type PersonAppleRow struct {
+	Sub          string
 	RefreshToken pgtype.Text
 	ClientID     pgtype.Text
 }
@@ -1114,7 +1139,7 @@ func (q *Queries) PersonApple(ctx context.Context, arg PersonAppleParams) ([]Per
 	var items []PersonAppleRow
 	for rows.Next() {
 		var i PersonAppleRow
-		if err := rows.Scan(&i.RefreshToken, &i.ClientID); err != nil {
+		if err := rows.Scan(&i.Sub, &i.RefreshToken, &i.ClientID); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -1158,30 +1183,32 @@ func (q *Queries) PhoneCodesSince(ctx context.Context, arg PhoneCodesSinceParams
 }
 
 const queueAppleCode = `-- name: QueueAppleCode :exec
-INSERT INTO apple_revocations (client_id, auth_code) VALUES ($1, $2)
+INSERT INTO apple_revocations (account, client_id, auth_code) VALUES ($1, $2, $3)
 `
 
 type QueueAppleCodeParams struct {
+	Account  []byte
 	ClientID string
 	AuthCode pgtype.Text
 }
 
 func (q *Queries) QueueAppleCode(ctx context.Context, arg QueueAppleCodeParams) error {
-	_, err := q.db.Exec(ctx, queueAppleCode, arg.ClientID, arg.AuthCode)
+	_, err := q.db.Exec(ctx, queueAppleCode, arg.Account, arg.ClientID, arg.AuthCode)
 	return err
 }
 
 const queueAppleToken = `-- name: QueueAppleToken :exec
-INSERT INTO apple_revocations (client_id, refresh_token) VALUES ($1, $2)
+INSERT INTO apple_revocations (account, client_id, refresh_token) VALUES ($1, $2, $3)
 `
 
 type QueueAppleTokenParams struct {
+	Account      []byte
 	ClientID     string
 	RefreshToken pgtype.Text
 }
 
 func (q *Queries) QueueAppleToken(ctx context.Context, arg QueueAppleTokenParams) error {
-	_, err := q.db.Exec(ctx, queueAppleToken, arg.ClientID, arg.RefreshToken)
+	_, err := q.db.Exec(ctx, queueAppleToken, arg.Account, arg.ClientID, arg.RefreshToken)
 	return err
 }
 

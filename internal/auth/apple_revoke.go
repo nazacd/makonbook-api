@@ -188,7 +188,7 @@ func (s *Service) keepAppleToken(ctx context.Context, sub, clientID, code string
 		q := authdb.New(s.db)
 		n, err := q.KeepAppleToken(ctx, authdb.KeepAppleTokenParams{Sub: sub, RefreshToken: pgText(token), ClientID: pgText(clientID)})
 		if err == nil && n == 0 { // the account was deleted meanwhile
-			err = q.QueueAppleToken(ctx, authdb.QueueAppleTokenParams{ClientID: clientID, RefreshToken: pgText(token)})
+			err = q.QueueAppleToken(ctx, authdb.QueueAppleTokenParams{Account: appleAccount(sub), ClientID: clientID, RefreshToken: pgText(token)})
 		}
 		if err != nil {
 			s.log.ErrorContext(ctx, "apple: keep a sign-in's token", slog.Any("err", err))
@@ -213,7 +213,7 @@ func (s *Service) leaveApple(ctx context.Context, q *authdb.Queries, kind string
 		if !l.RefreshToken.Valid {
 			continue
 		}
-		if err := q.QueueAppleToken(ctx, authdb.QueueAppleTokenParams{ClientID: l.ClientID.String, RefreshToken: l.RefreshToken}); err != nil {
+		if err := q.QueueAppleToken(ctx, authdb.QueueAppleTokenParams{Account: appleAccount(l.Sub), ClientID: l.ClientID.String, RefreshToken: l.RefreshToken}); err != nil {
 			return err
 		}
 		noted = true
@@ -223,7 +223,7 @@ func (s *Service) leaveApple(ctx context.Context, q *authdb.Queries, kind string
 		if clientID == "" {
 			clientID = s.apple.ClientIDs[0]
 		}
-		if err := q.QueueAppleCode(ctx, authdb.QueueAppleCodeParams{ClientID: clientID, AuthCode: pgText(code)}); err != nil {
+		if err := q.QueueAppleCode(ctx, authdb.QueueAppleCodeParams{Account: appleAccount(links[0].Sub), ClientID: clientID, AuthCode: pgText(code)}); err != nil {
 			return err
 		}
 		noted = true
@@ -251,6 +251,16 @@ const (
 	appleCodeFor  = 5 * time.Minute
 	appleMaxTries = 30
 )
+
+// errCameBack: the person signed in with Apple anew, and the note is gone.
+var errCameBack = errors.New("apple: signed in again meanwhile")
+
+// appleAccount is how a note knows the account: the SHA-256 of Apple's id for
+// it, which can't be turned back.
+func appleAccount(sub string) []byte {
+	h := sha256.Sum256([]byte(sub))
+	return h[:]
+}
 
 // NewAppleRevoker makes it; address "" is Apple's.
 func NewAppleRevoker(db DB, key AppleKey, address string, log *slog.Logger) *AppleRevoker {
@@ -298,6 +308,7 @@ func (a *AppleRevoker) RunOnce(ctx context.Context) (int, error) {
 			done++
 		case ctx.Err() != nil:
 			return done, ctx.Err()
+		case errors.Is(err, errCameBack):
 		case useless(err):
 			a.log.Info("apple: a sign-in to revoke is no longer known to Apple", slog.Any("err", err))
 		case int(r.Tries)+1 >= appleMaxTries:
@@ -327,6 +338,11 @@ func (a *AppleRevoker) revoke(ctx context.Context, q *authdb.Queries, r authdb.A
 		if err := q.TradedAppleCode(ctx, authdb.TradedAppleCodeParams{ID: r.ID, RefreshToken: pgText(token)}); err != nil {
 			return err
 		}
+	}
+	if stands, err := q.AppleRevocationStands(ctx, r.ID); err != nil {
+		return err
+	} else if !stands {
+		return errCameBack
 	}
 	return a.tokens.revoke(ctx, r.ClientID, token)
 }

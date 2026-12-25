@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"net/http"
 	"slices"
 	"strconv"
@@ -79,20 +80,27 @@ func (s *Service) Report(ctx context.Context, student int32, in ReportInput) (cr
 	if err != nil {
 		return false, err
 	}
-	db := tutordb.New(s.pool)
-	if had, err := db.HasReported(ctx, tutordb.HasReportedParams{Student: student, Target: t.key}); err != nil || had {
-		return false, err
-	}
-	n, err := db.ReportsSince(ctx, tutordb.ReportsSinceParams{Student: student, Since: ts(s.midnight())})
-	if err != nil {
-		return false, err
-	}
-	if n >= ReportsADay {
-		return false, ErrTooManyReports
-	}
-	rows, err := db.InsertReport(ctx, tutordb.InsertReportParams{Student: student, Target: t.key, Kind: t.kind, QuestionID: t.question,
-		Course: t.course, CourseItem: t.item, Question: t.text, Asked: t.asked, Answer: t.answer, Model: t.by, Reason: in.Reason, Note: in.Note})
-	return rows == 1, err
+	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		db := tutordb.New(tx)
+		if err := db.LockReports(ctx, student); err != nil {
+			return err
+		}
+		if had, err := db.HasReported(ctx, tutordb.HasReportedParams{Student: student, Target: t.key}); err != nil || had {
+			return err
+		}
+		n, err := db.ReportsSince(ctx, tutordb.ReportsSinceParams{Student: student, Since: ts(s.midnight())})
+		if err != nil {
+			return err
+		}
+		if n >= ReportsADay {
+			return ErrTooManyReports
+		}
+		rows, err := db.InsertReport(ctx, tutordb.InsertReportParams{Student: student, Target: t.key, Kind: t.kind, QuestionID: t.question,
+			Course: t.course, CourseItem: t.item, Question: t.text, Asked: t.asked, Answer: t.answer, Model: t.by, Reason: in.Reason, Note: in.Note})
+		created = rows == 1
+		return err
+	})
+	return created && err == nil, err
 }
 
 // reported finds the answer a report names.
@@ -139,7 +147,8 @@ func (s *Service) reported(ctx context.Context, student int32, in ReportInput) (
 		return target{}, err
 	}
 	qid := mustUUID(in.QuestionID)
-	row, err := db.LatestGuide(ctx, qid)
+	// The hints students see now: those of the question's present version.
+	row, err := db.GetGuide(ctx, tutordb.GetGuideParams{QuestionID: qid, Version: q.Version})
 	if err != nil {
 		return target{}, orNotFound(err)
 	}
@@ -353,6 +362,9 @@ func (h *Handler) RegisterAdmin(mux *http.ServeMux, require func(http.HandlerFun
 	mux.HandleFunc("PUT /v1/admin/tutor/reports/{id}", require(h.adminReportStatus))
 }
 
+// adminPage is how many reports a page of the panel's list has.
+const adminPage = 100
+
 func (h *Handler) adminReports(w http.ResponseWriter, r *http.Request) {
 	status := r.URL.Query().Get("status")
 	if status == "" {
@@ -362,16 +374,26 @@ func (h *Handler) adminReports(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, r, http.StatusBadRequest, httpx.CodeBadRequest, "status: open or resolved")
 		return
 	}
-	rows, err := tutordb.New(h.s.pool).AdminReports(r.Context(), status)
+	before := int64(math.MaxInt64)
+	if v := r.URL.Query().Get("before"); v != "" {
+		n, err := strconv.ParseInt(v, 10, 64)
+		if err != nil {
+			httpx.WriteError(w, r, http.StatusBadRequest, httpx.CodeBadRequest, "before: a report's id")
+			return
+		}
+		before = n
+	}
+	rows, err := tutordb.New(h.s.pool).AdminReports(r.Context(), tutordb.AdminReportsParams{Status: status, Before: before, Lim: adminPage + 1})
 	if err != nil {
 		h.fail(w, r, "tutor reports", err)
 		return
 	}
+	more := len(rows) > adminPage
 	out := make([]AdminReport, 0, len(rows))
-	for _, row := range rows {
+	for _, row := range rows[:min(len(rows), adminPage)] {
 		out = append(out, adminReport(row.TutorReport, row.FirstName, row.LastName))
 	}
-	httpx.WriteJSON(w, r, http.StatusOK, map[string]any{"reports": out})
+	httpx.WriteJSON(w, r, http.StatusOK, map[string]any{"reports": out, "more": more})
 }
 
 func (h *Handler) adminReportStatus(w http.ResponseWriter, r *http.Request) {

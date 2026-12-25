@@ -29,12 +29,6 @@ DELETE FROM moderation_waiting WHERE kind = @kind AND subject = @subject;
 -- name: DropPersonWaiting :exec
 DELETE FROM moderation_waiting WHERE person_kind = @person_kind AND person_id = @person_id;
 
--- name: MoveWaiting :exec
-UPDATE moderation_waiting w SET person_kind = @to_kind, person_id = @to_id
-WHERE w.person_kind = @from_kind AND w.person_id = @from_id
-  AND NOT EXISTS (SELECT 1 FROM moderation_waiting o
-                  WHERE o.person_kind = @to_kind AND o.person_id = @to_id AND o.kind = w.kind AND o.subject = w.subject);
-
 -- name: WaitingNames :many
 SELECT kind, body FROM moderation_waiting
 WHERE person_kind = @person_kind AND person_id = @person_id AND kind IN ('username', 'first_name', 'last_name');
@@ -54,6 +48,16 @@ SELECT * FROM moderation_waiting WHERE id = @id;
 -- Decided: taken away, if the text is still the one that was read.
 -- name: TakeWaiting :execrows
 DELETE FROM moderation_waiting WHERE id = @id AND body = @body;
+
+-- name: CountWaiting :one
+SELECT count(*)::int FROM moderation_waiting;
+
+-- Once a day (0 rows: told already).
+-- name: WaitingToldToday :execrows
+INSERT INTO moderation_waiting_told (day) VALUES (@day) ON CONFLICT DO NOTHING;
+
+-- name: WaitingNotTold :exec
+DELETE FROM moderation_waiting_told WHERE day = @day;
 
 -- name: TellWriter :exec
 INSERT INTO notifications (person_kind, person_id, kind, title, body)

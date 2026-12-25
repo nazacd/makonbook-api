@@ -23,6 +23,8 @@ const KIND: Record<string, string> = {
 
 type Status = 'open' | 'resolved';
 
+const countOf = (q: ReturnType<typeof useMakoReports>) => q.data?.pages.reduce((n, p) => n + p.reports.length, 0);
+
 export function MakoReportsPage() {
   const [status, setStatus] = useState<Status>('open');
   const open = useMakoReports('open');
@@ -43,14 +45,15 @@ export function MakoReportsPage() {
         </div>
         <div className="seg" role="tablist" aria-label={t('Which reports')}>
           {(['open', 'resolved'] as const).map((s) => {
-            const n = (s === 'open' ? open : resolved).data?.length;
+            const q = s === 'open' ? open : resolved;
+            const n = countOf(q);
             return (
               <button key={s} role="tab" aria-selected={status === s} className={status === s ? 'on' : ''} onClick={() => setStatus(s)}>
                 {s === 'open' ? t('Open|state') : t('Resolved')}
                 {n != null && (
                   <span className="count">
                     {n}
-                    {n === 200 ? '+' : ''}
+                    {q.hasNextPage ? '+' : ''}
                   </span>
                 )}
               </button>
@@ -65,14 +68,20 @@ export function MakoReportsPage() {
         <Loading />
       ) : list.isError ? (
         <ErrorNotice error={list.error} title={t('Couldn’t load the reports')} />
-      ) : list.data.length === 0 ? (
+      ) : countOf(list) === 0 ? (
         <div className="table-wrap">
           <Empty>{status === 'open' ? t('Nothing open. Answers students report in the app show up here.') : t('Nothing resolved yet.')}</Empty>
         </div>
       ) : (
-        list.data.map((r) => <Report key={r.id} r={r} editor={editor} busy={set.isPending && set.variables?.id === r.id} onStatus={(s) => set.mutate({ id: r.id, status: s })} />)
+        list.data.pages.flatMap((p) => p.reports).map((r) => <Report key={r.id} r={r} editor={editor} busy={set.isPending && set.variables?.id === r.id} onStatus={(s) => set.mutate({ id: r.id, status: s })} />)
       )}
-      {list.data?.length === 200 && <p className="small faint">{t('The newest {n} are shown.', { n: 200 })}</p>}
+      {list.hasNextPage && (
+        <div>
+          <button className="btn secondary" onClick={() => void list.fetchNextPage()} disabled={list.isFetchingNextPage}>
+            {t('Show older ones')}
+          </button>
+        </div>
+      )}
     </div>
   );
 }

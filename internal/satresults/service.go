@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 	"math"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -18,7 +19,6 @@ import (
 
 	"github.com/nazacd/makonbook-api/internal/hollihop"
 	"github.com/nazacd/makonbook-api/internal/people"
-	"github.com/nazacd/makonbook-api/internal/permissions"
 	"github.com/nazacd/makonbook-api/internal/places"
 	db "github.com/nazacd/makonbook-api/internal/satresults/satresultsdb"
 )
@@ -775,24 +775,18 @@ func (s *Service) checkNames(ctx context.Context, q *db.Queries, b *book, name s
 	for _, v := range before {
 		out[v.StudentID] = NameVerdict{Same: v.Same, Reason: v.Reason}
 	}
-	// A student who doesn't let the AI read about them (spec 44.1): neither
-	// the name on the certificate, which may be theirs, nor their own is
-	// sent. A person decides, as after a no; nothing of it is kept.
-	refused, err := permissions.AIRefusedAmong(ctx, s.pool, people.KindStudent, ids)
-	if err != nil {
-		return nil, err
-	}
-	if len(refused) > 0 {
-		for _, c := range ask {
-			if _, ok := out[c.ID]; !ok {
-				out[c.ID] = NameVerdict{Withheld: true, Reason: "Not checked: a student with a similar name doesn't let the AI read their data. Please compare the names yourself."}
-			}
-		}
-		return out, nil
-	}
 	for _, c := range ask {
 		if _, ok := out[c.ID]; ok {
 			continue
+		}
+		// Asked before each name: the one before may have taken a while.
+		if s.mayBeRefused(ctx, q, b, name, cands) {
+			for _, c := range ask {
+				if _, ok := out[c.ID]; !ok {
+					out[c.ID] = NameVerdict{Withheld: true, Reason: withheldName}
+				}
+			}
+			return out, nil
 		}
 		v, err := s.names.Same(ctx, name, c.Name, b.groupNames(c.Enrollments))
 		if err != nil {
@@ -806,6 +800,33 @@ func (s *Service) checkNames(ctx context.Context, q *db.Queries, b *book, name s
 		}
 	}
 	return out, nil
+}
+
+const withheldName = "Not checked: somebody with a similar name doesn't let the AI read their data. Please compare the names yourself."
+
+// mayBeRefused says whether a certificate's name must not go to the AI: when
+// one of the students alike said no (spec 44.1), or anybody else who did is as
+// alike to it as Find looks for, or when that can't be told. A person then
+// compares the names, and nothing is kept of it.
+func (s *Service) mayBeRefused(ctx context.Context, q *db.Queries, b *book, name string, cands []Candidate) bool {
+	rows, err := q.NoAINames(ctx)
+	if err != nil {
+		slog.WarnContext(ctx, "SAT results: who lets the AI read their data wasn't read; a name isn't checked", "error", err)
+		return true
+	}
+	var names []Person
+	for _, r := range rows {
+		if r.PersonKind == people.KindStudent && slices.ContainsFunc(cands, func(c Candidate) bool { return c.ID == r.PersonID }) {
+			return true
+		}
+		for _, n := range []string{r.FirstName + " " + r.LastName, r.OwnFirst + " " + r.OwnLast, r.Waiting} {
+			names = append(names, Person{ID: r.PersonID, Name: n})
+		}
+		if st, ok := b.students[r.PersonID]; ok && r.PersonKind == people.KindStudent { // as HolliHop has them now
+			names = append(names, Person{ID: r.PersonID, Name: studentName(st)})
+		}
+	}
+	return len(NewDirectory(names).Find(name, 1, floor)) > 0
 }
 
 // statusOf is whether a result counts: a valid file (College Board's own

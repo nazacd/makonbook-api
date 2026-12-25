@@ -1225,9 +1225,11 @@ student. A phone is added afterwards (21.4) unless Telegram shared it.
   `APPLE_PRIVATE_KEY`, the .p8 file; all or none) the API trades the sign-in's one-time code
   (`authorization_code`, which the app sends beside the identity token) for a refresh token, in the background, and
   keeps it with the link (`apple_links.refresh_token`, `client_id`; of no use without the key). Deleting the account
-  leaves a note in the same transaction (`apple_revocations`: the token and the app, nothing about the person) and
+  leaves a note in the same transaction (`apple_revocations`: the token, the app, and the SHA-256 of Apple's id for the
+  account, which names nobody) and
   never waits for Apple. The worker revokes what is due each minute; what fails is tried again after two minutes, four,
-  eight … up to a day, thirty times, about three weeks. For someone whose sign-in left no token (an older app, or
+  eight … up to a day, thirty times, about three weeks. Apple has one permission for each person and app, so someone who
+  signs in with Apple again before that takes the note back: revoking the old one would end the new one. For someone whose sign-in left no token (an older app, or
   before the key), `DELETE /v1/me` takes a new code, `{apple_authorization_code}`, good for five minutes; nothing in the
   body can stop the deletion. Without a key, or without a token and a code, the account is deleted as before and the
   log says that nothing was revoked, naming nobody.
@@ -3739,21 +3741,33 @@ way to report what an AI made, chat rules with a contact, and an account deletio
   - Names, cup names and decks: 44.2.
   - A question report of theirs (9.6) goes to the teachers' group as ever; the AI fixer doesn't get it, and without
     any other report the question goes to the editors.
-  - SAT results (37.3): when one of the students alike to a certificate's name said no, no name is sent and a person
+  - SAT results (37.3): when anybody who said no is alike to a certificate's name (a student asked about or not, a web
+    account, a teacher, by any name they have here or that waits), or it can't be told, no name is sent and a person
     compares them.
-- An answer follows the account when it is merged, enrols or is joined to its card (the later answer stays), and goes
-  with a deleted one. The demo accounts' answers are forgotten daily, so each reviewer is asked.
+- A no is looked up again right before each request to Mako's models, and before his answer is kept.
+- An answer follows the account when it is merged, enrols or is joined to its card, and goes with a deleted one. **A no
+  stays a no**, whichever of the two accounts said it and when; only the person's own yes ends it. The same answer
+  again renews its date. The rules are the database's (`move_answers`), and so are the moves (the triggers of 00097), so
+  an older image can't lose a no. The demo accounts' answers are forgotten daily, so each reviewer is asked.
+- Homework done under a no stays done however the no ends (`keep_revised`, a trigger).
 
 ### 44.2 Texts waiting for a person
 - `moderation_waiting`: the latest text of its kind (a username, a first or last name, a cup's name, a deck) of
   someone who said no, while the automatic check is on.
 - A **name**: the old one stays; the new one is in `Profile.names_waiting`, and `PUT /v1/auth/username` answers
   `waiting: true` (`409 username_taken` at once all the same). A **cup** is made at once as "Cup <code>". A **deck** is
-  hidden with a reason until someone accepts it here, or a teacher shows it (11.6).
+  hidden with a reason until someone accepts it here, or a teacher shows it (11.6); refused and then changed, it waits
+  again.
+- A name typed never takes the place of the school's: first and last names that wait are dropped when the account is
+  merged, enrols or is joined, and one accepted for a web account is its sign-up name, which HolliHop's replaces. Someone
+  enrolled who changes their own name (21.6) has it accepted as that: teachers and the office keep seeing HolliHop's.
 - Signing up with `ai_permission: false`: the names aren't sent; the account is "Student" until they are accepted.
 - The panel, Arena moderation → Waiting for a person (the Arena's right): `GET /v1/admin/waiting-texts`, `POST
   …/{id}/decide {accept, text}`; `text` is what was read (`409 version_conflict` when it has changed). The writer of a
-  name is told either way (a notification of kind `office`).
+  name is told either way (a notification of kind `office`); of a username somebody else took meanwhile, that it is
+  taken, whatever the office says (`409 not_possible` when it was accepted).
+- The number that waits is in the panel's menu (`GET /v1/admin/arena/moderation`, `waiting`), and the admins' Telegram
+  chat hears it once a day from 10:00 (`moderation_waiting_told`), without a text or a name.
 
 ### 44.3 The chat's rules
 `PUT /v1/me/chat-rules {version}` → the profile; `Profile.chat_rules` is `{version, accepted_at}`, null until then. The
@@ -3769,15 +3783,16 @@ default the page the stores' listings name).
   his, his explanation of a homework mistake, a hint or a remix. Reasons: `wrong`, `unclear`, `offensive`, `other`;
   a note of 500 characters at most. `201`; again for the same answer `200`, and the first report stays. Thirty a day.
 - `tutor_reports` keeps the question, what was asked and the answer as they were. The panel, Issue reports → Mako's
-  answers (the reports right): `GET /v1/admin/tutor/reports?status=`, `PUT …/{id} {status}` (resolve, reopen).
+  answers (the reports right): `GET /v1/admin/tutor/reports?status=&before=` (100 a page), `PUT …/{id} {status}` (resolve, reopen).
 
-### 44.6 Tables (migrations 00096: new tables; 00097: `apple_links`)
+### 44.6 Tables (migrations 00096: new tables; 00097: `apple_links`, and the triggers on live tables)
 ```
 person_permissions  (person_kind, person_id, what: ai | chat_rules) allowed, version, answered_at;  ai_refused(kind, id)
 moderation_waiting  (id, kind, subject, person_kind, person_id, body, created_at) UNIQUE (person, kind, subject)
 tutor_reports       (id, student, target, kind, question_id, course, course_item, question, asked, answer, model,
                      reason, note, status, created_at, resolved_at, resolved_by) UNIQUE (student, target)
-apple_revocations   (id, client_id, refresh_token or auth_code, tries, next_at, created_at)
+moderation_waiting_told (day)
+apple_revocations   (id, account, client_id, refresh_token or auth_code, tries, next_at, created_at)
 apple_links         + refresh_token, client_id
 ```
 Down forgets the answers, the waiting texts, the reports and what is still to revoke.

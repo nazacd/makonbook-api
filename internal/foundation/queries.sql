@@ -382,10 +382,6 @@ ON CONFLICT (student_client_id, course, lesson_id, item_id)
 DO UPDATE SET solution_opened_at = coalesce(foundation_revisions.solution_opened_at, now())
 RETURNING *;
 
--- name: KeepRevised :exec
-UPDATE foundation_revisions SET asked_at = now()
-WHERE student_client_id = @student AND solution_opened_at IS NOT NULL AND explained_at IS NULL AND asked_at IS NULL;
-
 -- name: SaveExplanation :one
 INSERT INTO foundation_revisions (student_client_id, course, lesson_id, item_id, explained_at, thread_id)
 VALUES (@student_client_id, @course, @lesson_id, @item_id, now(), @thread_id)

@@ -226,11 +226,16 @@ func (b *Bot) fixPost(ctx context.Context, p reviewbotdb.GroupPost) error {
 	if question.Version != p.Version {
 		return toEditors("The question was changed in the admin panel meanwhile.", "")
 	}
+	in := reportfix.Input{Question: fixQuestion(question, p.TestCode)}
+	if png, _, err := b.practice.Picture(ctx, id, "question", p.TestCode, nil); err == nil {
+		in.Picture = png
+	}
+	// The reports last, right before they are sent: drawing takes a while, and
+	// a student may say no to the AI meanwhile.
 	rows, err := q.PostReports(ctx, pgtype.Int8{Int64: p.ID, Valid: true})
 	if err != nil {
 		return err
 	}
-	in := reportfix.Input{Question: fixQuestion(question, p.TestCode)}
 	for _, r := range rows {
 		if !r.Withheld {
 			in.Reports = append(in.Reports, reportfix.Report{Reason: r.Reason.String, Text: r.Text})
@@ -238,9 +243,6 @@ func (b *Bot) fixPost(ctx context.Context, p reviewbotdb.GroupPost) error {
 	}
 	if len(rows) > 0 && len(in.Reports) == 0 {
 		return toEditors("The students' words can't be sent to the AI.", "")
-	}
-	if png, _, err := b.practice.Picture(ctx, id, "question", p.TestCode, nil); err == nil {
-		in.Picture = png
 	}
 	prop, err := b.fixer.Fix(ctx, in)
 	switch {

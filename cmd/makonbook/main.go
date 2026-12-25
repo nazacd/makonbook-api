@@ -574,6 +574,29 @@ func worker(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 			}
 		}
 	}()
+	// The admins hear once a day how many texts wait for a person (spec 44.2).
+	go func() {
+		var notifier alert.Notifier = alert.Log{Logger: log}
+		if cfg.TelegramBotToken != "" {
+			notifier = alert.NewTelegram(cfg.TelegramBotToken, cfg.TelegramAlertChatID)
+		}
+		link := ""
+		if cfg.AdminHost != "" {
+			link = "https://" + cfg.AdminHost + "/arena"
+		}
+		for {
+			if n, err := moderation.TellWaiting(ctx, pool, time.Now().In(cfg.Location), notifier.Notify, link); err != nil && ctx.Err() == nil {
+				log.Error("moderation: tell of the waiting texts", "err", err)
+			} else if n > 0 {
+				log.Info("moderation: told of the waiting texts", "texts", n)
+			}
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(10 * time.Minute):
+			}
+		}
+	}()
 	// Deleted accounts' Sign in with Apple is revoked at Apple (spec 21.9).
 	if key := appleKey(cfg, log); key != nil {
 		go auth.NewAppleRevoker(pool, *key, "", log).Loop(ctx, time.Minute)

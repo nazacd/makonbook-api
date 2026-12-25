@@ -317,6 +317,19 @@ func (d *Directory) SetName(ctx context.Context, kind string, id int32, first bo
 	return nil
 }
 
+// AcceptName is SetName for a name the office accepted (spec 44.2). A web
+// account that chose no names of its own gets it as the name it signed up
+// with, which HolliHop's replaces when the person enrols.
+func (d *Directory) AcceptName(ctx context.Context, kind string, id int32, first bool, name string) error {
+	if kind == KindStudent {
+		n, err := d.q.SetSelfName(ctx, peopledb.SetSelfNameParams{First: first, Name: name, ClientID: id})
+		if err != nil || n > 0 {
+			return err
+		}
+	}
+	return d.SetName(ctx, kind, id, first, &name)
+}
+
 func text(s *string) pgtype.Text {
 	if s == nil {
 		return pgtype.Text{}

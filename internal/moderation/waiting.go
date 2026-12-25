@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/nazacd/makonbook-api/internal/moderation/moderationdb"
@@ -65,22 +66,52 @@ func ChangeWaiting(ctx context.Context, db moderationdb.DBTX, kind, subject, tex
 	return moderationdb.New(db).ChangeWaiting(ctx, moderationdb.ChangeWaitingParams{Kind: kind, Subject: subject, Body: text})
 }
 
-// MoveWaiting gives one account's waiting texts to the account it becomes
-// (spec 21.4); where both have one, the other's stays.
-func MoveWaiting(ctx context.Context, db moderationdb.DBTX, fromKind string, fromID int32, toKind string, toID int32) error {
-	q := moderationdb.New(db)
-	if err := q.MoveWaiting(ctx, moderationdb.MoveWaitingParams{ToKind: toKind, ToID: toID, FromKind: fromKind, FromID: fromID}); err != nil {
-		return fmt.Errorf("move the waiting texts: %w", err)
-	}
-	return DropPersonWaiting(ctx, db, fromKind, fromID)
-}
-
 // DropPersonWaiting forgets a deleted account's waiting texts.
 func DropPersonWaiting(ctx context.Context, db moderationdb.DBTX, kind string, id int32) error {
 	if err := moderationdb.New(db).DropPersonWaiting(ctx, moderationdb.DropPersonWaitingParams{PersonKind: kind, PersonID: id}); err != nil {
 		return fmt.Errorf("drop the waiting texts: %w", err)
 	}
 	return nil
+}
+
+// CountWaiting is how many texts wait.
+func CountWaiting(ctx context.Context, db moderationdb.DBTX) (int, error) {
+	n, err := moderationdb.New(db).CountWaiting(ctx)
+	return int(n), err
+}
+
+// tellWaitingFrom is the hour of the school's day from which the admins are told.
+const tellWaitingFrom = 10
+
+// TellWaiting tells the admins once a day, from ten in the morning, how many
+// texts wait for a person: the number and a link, never a text or a name.
+// now is in the school's time zone; notify is their Telegram chat. It says how
+// many it told of; 0 when it was not the time, nothing waits or it was told.
+func TellWaiting(ctx context.Context, pool *pgxpool.Pool, now time.Time, notify func(context.Context, string) error, link string) (int, error) {
+	if now.Hour() < tellWaitingFrom {
+		return 0, nil
+	}
+	q := moderationdb.New(pool)
+	n, err := q.CountWaiting(ctx)
+	if err != nil || n == 0 {
+		return 0, err
+	}
+	day := pgtype.Date{Time: time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC), Valid: true}
+	if first, err := q.WaitingToldToday(ctx, day); err != nil || first == 0 {
+		return 0, err
+	}
+	msg := fmt.Sprintf("%d new names, cup names or word decks wait for a person to look at them", n)
+	if n == 1 {
+		msg = "1 new name, cup name or word deck waits for a person to look at it"
+	}
+	msg += ", because their writers don't let the AI read them. Admin panel, Arena moderation, Waiting for a person"
+	if link != "" {
+		msg += ": " + link
+	}
+	if err := notify(ctx, msg); err != nil { // told next time instead
+		return 0, errors.Join(err, q.WaitingNotTold(context.WithoutCancel(ctx), day))
+	}
+	return int(n), nil
 }
 
 // Names are the names of a person that wait; null: none does.
@@ -120,6 +151,10 @@ var ErrGone = errors.New("it isn't there any more")
 type RefusedError struct{ Reason string }
 
 func (e *RefusedError) Error() string { return e.Reason }
+
+// ErrTaken: a username somebody else has now, whatever the office says to it.
+// It no longer waits, and its writer is told why.
+var ErrTaken = errors.New("someone else took this username meanwhile")
 
 // Decider does what a decision about a waiting text means: an accepted name is
 // set, a cup renamed, a deck shown.
@@ -225,30 +260,38 @@ func (h *WaitingHandler) decide(w http.ResponseWriter, r *http.Request) {
 	case errors.As(err, &refused):
 		httpx.WriteError(w, r, http.StatusConflict, "not_possible", refused.Reason)
 		return
-	case err != nil && !errors.Is(err, ErrGone):
+	case err != nil && !errors.Is(err, ErrGone) && !errors.Is(err, ErrTaken):
 		h.internal(w, r, "decide a waiting text", err)
 		return
 	}
-	n, err := q.TakeWaiting(ctx, moderationdb.TakeWaitingParams{ID: id, Body: row.Body})
-	if err != nil {
-		h.internal(w, r, "decide a waiting text", err)
+	taken := errors.Is(err, ErrTaken)
+	n, terr := q.TakeWaiting(ctx, moderationdb.TakeWaitingParams{ID: id, Body: row.Body})
+	if terr != nil {
+		h.internal(w, r, "decide a waiting text", terr)
 		return
 	}
 	if n == 1 {
-		h.log.InfoContext(ctx, "moderation: a waiting text was decided", "kind", row.Kind, "id", id, "accepted", *in.Accept, "by", h.by(ctx))
-		h.tell(ctx, q, wt, *in.Accept)
+		h.log.InfoContext(ctx, "moderation: a waiting text was decided", "kind", row.Kind, "id", id, "accepted", *in.Accept && !taken, "by", h.by(ctx))
+		h.tell(ctx, q, wt, *in.Accept, taken)
+	}
+	if taken && *in.Accept {
+		httpx.WriteError(w, r, http.StatusConflict, "not_possible", ErrTaken.Error()+"; its writer is asked to choose another one")
+		return
 	}
 	w.WriteHeader(http.StatusNoContent)
 }
 
 // tell lets the writer of a name know what was decided.
-func (h *WaitingHandler) tell(ctx context.Context, q *moderationdb.Queries, w Waiting, accepted bool) {
+func (h *WaitingHandler) tell(ctx context.Context, q *moderationdb.Queries, w Waiting, accepted, taken bool) {
 	what := map[string]string{WaitUsername: "username", WaitFirstName: "first name", WaitLastName: "last name", WaitCupName: "cup name"}[w.Kind]
 	if what == "" {
 		return // a deck says so itself
 	}
 	title, body := "Your new "+what+" is on", "Our team looked at “"+w.Text+"”. Other people see it now."
-	if !accepted {
+	switch {
+	case taken:
+		title, body = "Please choose another username", "Someone else took “"+w.Text+"” before our team could look at it. You can choose another one at any time."
+	case !accepted:
 		title, body = "Please choose another "+what, "Our team looked at “"+w.Text+"” and it doesn't fit our rules. You can choose another one at any time."
 	}
 	if err := q.TellWriter(ctx, moderationdb.TellWriterParams{PersonKind: w.PersonKind, PersonID: w.PersonID, Title: title, Body: strings.TrimSpace(body)}); err != nil {

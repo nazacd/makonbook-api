@@ -136,28 +136,24 @@ func (q *Queries) DeleteAnswers(ctx context.Context, arg DeleteAnswersParams) er
 }
 
 const moveAnswers = `-- name: MoveAnswers :exec
-INSERT INTO person_permissions (person_kind, person_id, what, allowed, version, answered_at)
-SELECT $1::text, $2::int, p.what, p.allowed, p.version, p.answered_at FROM person_permissions p
-WHERE p.person_kind = $3 AND p.person_id = $4
-ON CONFLICT (person_kind, person_id, what) DO UPDATE
-SET allowed = excluded.allowed, version = excluded.version, answered_at = excluded.answered_at
-WHERE person_permissions.answered_at < excluded.answered_at
+SELECT move_answers($1::text, $2::int, $3::text, $4::int)
 `
 
 type MoveAnswersParams struct {
-	ToKind   string
-	ToID     int32
 	FromKind string
 	FromID   int32
+	ToKind   string
+	ToID     int32
 }
 
-// One account becomes another's (spec 21.4): of two answers the later one stays.
+// One account becomes another's (spec 21.4), with the texts that wait for a
+// person: the rules are the function's (migration 00096).
 func (q *Queries) MoveAnswers(ctx context.Context, arg MoveAnswersParams) error {
 	_, err := q.db.Exec(ctx, moveAnswers,
-		arg.ToKind,
-		arg.ToID,
 		arg.FromKind,
 		arg.FromID,
+		arg.ToKind,
+		arg.ToID,
 	)
 	return err
 }
@@ -165,7 +161,6 @@ func (q *Queries) MoveAnswers(ctx context.Context, arg MoveAnswersParams) error 
 const setAI = `-- name: SetAI :exec
 INSERT INTO person_permissions (person_kind, person_id, what, allowed) VALUES ($1, $2, 'ai', $3)
 ON CONFLICT (person_kind, person_id, what) DO UPDATE SET allowed = excluded.allowed, answered_at = now()
-WHERE person_permissions.allowed <> excluded.allowed
 `
 
 type SetAIParams struct {

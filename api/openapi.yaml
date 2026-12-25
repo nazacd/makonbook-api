@@ -9609,16 +9609,18 @@ paths:
       security: [{ adminCookie: [] }]
       parameters:
         - { name: status, in: query, schema: { type: string, enum: [open, resolved], default: open } }
+        - { name: before, in: query, schema: { type: integer, format: int64 }, description: "The next page: the id of the last report of the page before" }
       responses:
         "200":
-          description: Newest first, at most 200
+          description: Newest first, 100 a page
           content:
             application/json:
               schema:
                 type: object
-                required: [reports]
+                required: [reports, more]
                 properties:
                   reports: { type: array, items: { $ref: "#/components/schemas/AdminTutorReport" } }
+                  more: { type: boolean, description: There are older ones }
         "400": { $ref: "#/components/responses/Error" }
         "401": { $ref: "#/components/responses/Error" }
 
@@ -9697,7 +9699,7 @@ paths:
           description: Decided already, or taken back
           content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
         "409":
-          description: "`version_conflict`: its writer changed it meanwhile; `not_possible`: someone else has the username now"
+          description: "`version_conflict`: its writer changed it meanwhile; `not_possible`: someone else has the username now (it no longer waits, and its writer is told so)"
           content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
 
   /v1/admin/practice/reports:
@@ -17533,12 +17535,13 @@ components:
 
     AdminModerationState:
       type: object
-      required: [on, model, open_reports, muted]
+      required: [on, model, open_reports, muted, waiting]
       properties:
         on: { type: boolean, description: "The check is on (ANTHROPIC_API_KEY is set)" }
         model: { type: string, description: The model that checks, empty when off }
         open_reports: { type: integer }
         muted: { type: integer, description: Players muted now }
+        waiting: { type: integer, description: Texts waiting for a person (spec 44.2) }
 
     AdminArenaPerson:
       type: object

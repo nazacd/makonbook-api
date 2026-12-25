@@ -95,6 +95,7 @@ type AppleLink struct {
 
 type AppleRevocation struct {
 	ID           int64
+	Account      []byte
 	ClientID     string
 	RefreshToken pgtype.Text
 	AuthCode     pgtype.Text
@@ -999,6 +1000,10 @@ type ModerationWaiting struct {
 	PersonID   int32
 	Body       string
 	CreatedAt  pgtype.Timestamptz
+}
+
+type ModerationWaitingTold struct {
+	Day pgtype.Date
 }
 
 type Notification struct {

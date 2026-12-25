@@ -69,6 +69,7 @@ type People interface {
 	Groups(ctx context.Context, kind string, id int32, today time.Time) ([]people.GroupInfo, error)
 	SetNames(ctx context.Context, kind string, id int32, firstName, lastName *string) error
 	SetName(ctx context.Context, kind string, id int32, first bool, name *string) error
+	AcceptName(ctx context.Context, kind string, id int32, first bool, name string) error
 }
 
 // DB is the database (a pool): queries, and transactions for sign-up.
@@ -124,10 +125,6 @@ type Service struct {
 
 	// mod checks the names people type (spec 33); nil: not checked.
 	mod *moderation.Service
-
-	// aiAllowed is told of a student who lets the AI read what they write
-	// again (WithAIAllowed); nil: nobody is.
-	aiAllowed func(ctx context.Context, tx pgx.Tx, student int32) error
 }
 
 // WithModeration checks usernames and the names people type themselves.

@@ -122,7 +122,8 @@ func (s *Service) makoOn() bool { return s.explainer != nil && s.explainer.On() 
 
 // makoFor says whom of these students Mako explains mistakes to: not those
 // who don't let the AI read what they write (spec 44.1). Their mistakes are
-// revised by the solution alone.
+// revised by the solution alone, and stay revised when the no is gone (the
+// database's keep_revised, 00096).
 func (s *Service) makoFor(ctx context.Context, students ...int32) (func(int32) bool, error) {
 	if !s.makoOn() {
 		return func(int32) bool { return false }, nil
@@ -132,14 +133,6 @@ func (s *Service) makoFor(ctx context.Context, students ...int32) (func(int32) b
 		return nil, err
 	}
 	return func(id int32) bool { return !refused[id] }, nil
-}
-
-// KeepRevised is for a student who lets the AI read what they write again: a
-// mistake that was revised by its solution alone stays revised, as when Mako
-// was asked and couldn't answer (asked_at), so no homework done meanwhile
-// opens again.
-func (s *Service) KeepRevised(ctx context.Context, tx pgx.Tx, student int32) error {
-	return foundationdb.New(tx).KeepRevised(ctx, student)
 }
 
 // HomeworkProgress is a student's core homework of a lesson, by the rule.

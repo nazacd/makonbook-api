@@ -152,9 +152,47 @@ func TestCheckNamesWithheld(t *testing.T) {
 	if err := pool.QueryRow(ctx, `SELECT count(*) FROM sat_name_checks`).Scan(&kept); err != nil || kept != 0 {
 		t.Errorf("%d answers kept that nobody gave (%v)", kept, err)
 	}
-	// Only the one who said yes is alike: asked.
+	// Whoever it could be counts, a candidate or not: one with exactly that
+	// name who joined after the test, one further down the list, someone
+	// only HolliHop's new list knows, a web account, a teacher.
+	later := cand(3, 1, in(1, "2026-05-01", ""))
+	for what, sql := range map[string]string{
+		"a student not asked about": `INSERT INTO students (client_id, hh_student_id, first_name, last_name, phone_raw, office_ids) VALUES (3, 3, 'Testbek', 'Sinovv', '', '{}');
+			INSERT INTO person_permissions (person_kind, person_id, what, allowed) VALUES ('student', 3, 'ai', false)`,
+		"a web account by the name it chose": `INSERT INTO students (client_id, hh_student_id, first_name, last_name, first_name_custom, last_name_custom, phone_raw, office_ids, source) VALUES (-1000005, -1000005, 'Student', '', 'Testbek', 'Sinovv', '', '{}', 'self');
+			INSERT INTO person_permissions (person_kind, person_id, what, allowed) VALUES ('student', -1000005, 'ai', false)`,
+		"a name that waits": `INSERT INTO students (client_id, hh_student_id, first_name, last_name, phone_raw, office_ids, source) VALUES (-1000006, -1000006, 'Student', '', '', '{}', 'self');
+			INSERT INTO person_permissions (person_kind, person_id, what, allowed) VALUES ('student', -1000006, 'ai', false);
+			INSERT INTO moderation_waiting (kind, person_kind, person_id, body) VALUES ('first_name', 'student', -1000006, 'Testbek'), ('last_name', 'student', -1000006, 'Sinovv')`,
+		"a teacher": `INSERT INTO teachers (id, first_name, last_name, phone_raw, fired) VALUES (7, 'Testbek', 'Sinovv', '', false);
+			INSERT INTO person_permissions (person_kind, person_id, what, allowed) VALUES ('teacher', 7, 'ai', false)`,
+		"HolliHop's list alone": `INSERT INTO person_permissions (person_kind, person_id, what, allowed) VALUES ('student', 1, 'ai', false)`,
+	} {
+		if _, err := pool.Exec(ctx, `DELETE FROM person_permissions`); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := pool.Exec(ctx, sql); err != nil {
+			t.Fatalf("%s: %v", what, err)
+		}
+		v, err := s.checkNames(ctx, q, b, "Testbek Sinovv", []Candidate{later, two}, test)
+		if err != nil || len(f.asked) != 0 || !v[2].Withheld {
+			t.Errorf("%s: %v, asked %v, %v", what, v, f.asked, err)
+		}
+	}
+	// Nor when it can't be told who said no.
+	if _, err := pool.Exec(ctx, `DELETE FROM person_permissions; ALTER TABLE person_permissions RENAME TO away`); err != nil {
+		t.Fatal(err)
+	}
+	if v, err := s.checkNames(ctx, q, b, "Testbek Sinovv", []Candidate{two}, test); err != nil || len(f.asked) != 0 || !v[2].Withheld {
+		t.Errorf("not known: %v, asked %v, %v", v, f.asked, err)
+	}
+	// Somebody with quite another name said no: asked.
+	if _, err := pool.Exec(ctx, `ALTER TABLE away RENAME TO person_permissions; INSERT INTO students (client_id, hh_student_id, first_name, last_name, phone_raw, office_ids) VALUES (4, 4, 'Dilnoza', 'Karimova', '', '{}');
+		INSERT INTO person_permissions (person_kind, person_id, what, allowed) VALUES ('student', 4, 'ai', false)`); err != nil {
+		t.Fatal(err)
+	}
 	if v, err := s.checkNames(ctx, q, b, "Testbek Sinovv", []Candidate{one}, test); err != nil || !v[1].Same || len(f.asked) != 1 {
-		t.Errorf("the other alone: %v %v %v", v, f.asked, err)
+		t.Errorf("nobody alike: %v %v %v", v, f.asked, err)
 	}
 }
 

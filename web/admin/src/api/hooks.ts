@@ -1,5 +1,6 @@
 import {
   keepPreviousData,
+  useInfiniteQuery,
   useMutation,
   useQuery,
   useQueryClient,
@@ -594,14 +595,17 @@ export type MakoReport = Schemas["AdminTutorReport"];
 
 /** Mako's answers students reported (spec 44.5): open or resolved, newest first. */
 export function useMakoReports(status: "open" | "resolved") {
-  return useQuery({
+  return useInfiniteQuery({
     queryKey: ["mako-reports", status],
-    queryFn: async () =>
-      (
-        await call(
-          api.GET("/v1/admin/tutor/reports", { params: { query: { status } } }),
-        )
-      ).reports,
+    initialPageParam: undefined as number | undefined,
+    queryFn: ({ pageParam }) =>
+      call(
+        api.GET("/v1/admin/tutor/reports", {
+          params: { query: { status, before: pageParam } },
+        }),
+      ),
+    getNextPageParam: (page) =>
+      page.more ? page.reports[page.reports.length - 1]?.id : undefined,
     refetchInterval: 60_000,
   });
 }
@@ -970,8 +974,9 @@ export function useActivityReport() {
 export type ArenaReport = Schemas["AdminArenaReport"];
 export type ArenaRemoved = Schemas["AdminArenaMessage"];
 
-export function useArenaModeration() {
+export function useArenaModeration(enabled = true) {
   return useQuery({
+    enabled,
     queryKey: ["arena-moderation"],
     queryFn: () => call(api.GET("/v1/admin/arena/moderation")),
     refetchInterval: 60_000,
@@ -1098,7 +1103,12 @@ export function useDecideText() {
         }),
       ),
     // Also after a refusal: it was decided or changed meanwhile.
-    onSettled: () => qc.invalidateQueries({ queryKey: ["waiting-texts"] }),
+    onSettled: () =>
+      Promise.all(
+        ["waiting-texts", "arena-moderation"].map((k) =>
+          qc.invalidateQueries({ queryKey: [k] }),
+        ),
+      ),
   });
 }
 

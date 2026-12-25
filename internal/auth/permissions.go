@@ -21,31 +21,12 @@ import (
 // what they write, and the chat's rules; and their names, which wait for a
 // person while the AI may not read them.
 
-// WithAIAllowed is told of a student who lets the AI read what they write
-// again after a no, inside the transaction that stores it (the courses keep
-// homework done meanwhile as done).
-func (s *Service) WithAIAllowed(f func(ctx context.Context, tx pgx.Tx, student int32) error) *Service {
-	s.aiAllowed = f
-	return s
-}
-
 // SetAIPermission stores whether the AI may read what a person writes.
 func (s *Service) SetAIPermission(ctx context.Context, pr Principal, allowed bool) error {
 	return postgres.InTx(ctx, s.db, func(tx pgx.Tx) error {
 		id, err := holdPerson(ctx, tx, pr.Kind, pr.ID)
 		if err != nil {
 			return err
-		}
-		if allowed && pr.Kind == people.KindStudent && s.aiAllowed != nil {
-			refused, err := permissions.AIRefused(ctx, tx, pr.Kind, id)
-			if err != nil {
-				return err
-			}
-			if refused {
-				if err := s.aiAllowed(ctx, tx, id); err != nil {
-					return err
-				}
-			}
 		}
 		return permissions.SetAI(ctx, tx, pr.Kind, id, allowed)
 	})
@@ -64,12 +45,25 @@ func (s *Service) AcceptChatRules(ctx context.Context, pr Principal, version int
 
 // DecideName is the office's word on a name that waited (moderation.Decider):
 // accepted, the person has it.
+//
+// A web account's names are set as its sign-up sets them, so that the school's
+// replace them once the person enrols; everyone else's are the ones they see
+// for themselves (spec 21.6).
 func (s *Service) DecideName(ctx context.Context, w moderation.Waiting, accept bool) error {
+	if w.Kind == moderation.WaitUsername {
+		taken, err := s.q.UsernameTaken(ctx, authdb.UsernameTakenParams{Username: w.Text, PersonKind: w.PersonKind, PersonID: w.PersonID})
+		if err != nil {
+			return fmt.Errorf("username taken: %w", err)
+		}
+		if taken {
+			return moderation.ErrTaken
+		}
+	}
 	if !accept {
 		return nil
 	}
 	if w.Kind != moderation.WaitUsername {
-		err := s.people.SetName(ctx, w.PersonKind, w.PersonID, w.Kind == moderation.WaitFirstName, &w.Text)
+		err := s.people.AcceptName(ctx, w.PersonKind, w.PersonID, w.Kind == moderation.WaitFirstName, w.Text)
 		if errors.Is(err, people.ErrNotFound) {
 			return moderation.ErrGone
 		}
@@ -80,7 +74,7 @@ func (s *Service) DecideName(ctx context.Context, w moderation.Waiting, accept b
 	})
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) && pgErr.Code == "23505" {
-		return &moderation.RefusedError{Reason: "someone else has this username now; refuse it, and they are asked to choose another"}
+		return moderation.ErrTaken
 	}
 	if err != nil {
 		return fmt.Errorf("set username: %w", err)

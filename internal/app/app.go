@@ -237,7 +237,6 @@ func Handler(d Deps) http.Handler {
 		courses = foundation.NewHandler(foundationSvc, authHandler.Require, authHandler.RequireContent)
 		courses.Register(mux)
 		appHomework = foundationSvc
-		authSvc.WithAIAllowed(foundationSvc.KeepRevised)
 	}
 	assignments.NewHandler(assignments.NewService(d.Pool, roadmapSvc, practiceSvc, d.Location), d.Location,
 		authHandler.Require, authHandler.RequireContent).Register(mux)

@@ -457,6 +457,10 @@ func (s *Service) UpdateDeck(ctx context.Context, student int32, id string, in D
 	if err != nil {
 		return err
 	}
+	was, err := deckWords(ctx, q, []pgtype.UUID{d.ID})
+	if err != nil {
+		return err
+	}
 	if err := q.UpdateDeck(ctx, vocabdb.UpdateDeckParams{ID: d.ID, Title: in.Title, Description: in.Description}); err != nil {
 		return err
 	}
@@ -474,8 +478,15 @@ func (s *Service) UpdateDeck(ctx context.Context, student int32, id string, in D
 		if err != nil {
 			return err
 		}
-		if err := moderation.ChangeWaiting(ctx, tx, moderation.WaitDeck, uuidString(d.ID), deckText(in.Title, in.Description, words[d.ID.Bytes])); err != nil {
+		whole := deckText(in.Title, in.Description, words[d.ID.Bytes])
+		if err := moderation.ChangeWaiting(ctx, tx, moderation.WaitDeck, uuidString(d.ID), whole); err != nil {
 			return err
+		}
+		// One the office refused, corrected: the office looks at it again.
+		if d.HiddenReason.String == deckRefused && whole != deckText(d.Title, d.Description, was[d.ID.Bytes]) {
+			if err := waitDeck(ctx, tx, student, d.ID, whole); err != nil {
+				return err
+			}
 		}
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -485,6 +496,21 @@ func (s *Service) UpdateDeck(ctx context.Context, student int32, id string, in D
 		return s.checkShared(ctx, student, d.ID)
 	}
 	return nil
+}
+
+// What an owner reads on a deck that waits for the office, and on one it
+// refused.
+const (
+	deckWaits   = "Other students will see it after our team has looked at it."
+	deckRefused = "Our team looked at this deck, and it doesn't fit our rules. You can still use it yourself. If you change it, we look at it again."
+)
+
+// waitDeck keeps a deck hidden until a person has looked at it (spec 44.2).
+func waitDeck(ctx context.Context, tx pgx.Tx, student int32, id pgtype.UUID, whole string) error {
+	if err := moderation.Wait(ctx, tx, moderation.Waiting{Kind: moderation.WaitDeck, Subject: uuidString(id), PersonKind: "student", PersonID: student, Text: whole}); err != nil {
+		return err
+	}
+	return vocabdb.New(tx).HideDeck(ctx, vocabdb.HideDeckParams{ID: id, Reason: pgtype.Text{String: deckWaits, Valid: true}})
 }
 
 // checkShared asks the automatic check about a shared deck; one it flags is
@@ -509,10 +535,7 @@ func (s *Service) checkShared(ctx context.Context, student int32, id pgtype.UUID
 	}
 	if v.Withheld { // its owner doesn't let the AI read it (spec 44.2)
 		return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-			if err := moderation.Wait(ctx, tx, moderation.Waiting{Kind: moderation.WaitDeck, Subject: uuidString(id), PersonKind: "student", PersonID: student, Text: whole}); err != nil {
-				return err
-			}
-			return vocabdb.New(tx).HideDeck(ctx, vocabdb.HideDeckParams{ID: id, Reason: pgtype.Text{String: "Other students will see it after our team has looked at it.", Valid: true}})
+			return waitDeck(ctx, tx, student, id, whole)
 		})
 	}
 	return q.HideDeck(ctx, vocabdb.HideDeckParams{ID: id, Reason: pgtype.Text{String: "Held by the automatic check until a teacher looks at it: " + v.Reason, Valid: true}})
@@ -557,7 +580,7 @@ func (s *Service) DecideDeck(ctx context.Context, w moderation.Waiting, accept b
 	if accept {
 		return q.UnhideDeck(ctx, id)
 	}
-	return q.HideDeck(ctx, vocabdb.HideDeckParams{ID: id, Reason: pgtype.Text{String: "Our team looked at this deck, and it doesn't fit our rules. You can still use it yourself.", Valid: true}})
+	return q.HideDeck(ctx, vocabdb.HideDeckParams{ID: id, Reason: pgtype.Text{String: deckRefused, Valid: true}})
 }
 
 // DeleteDeck removes a deck (its words stay for the reviews that point to them).

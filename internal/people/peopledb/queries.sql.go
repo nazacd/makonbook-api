@@ -1764,6 +1764,29 @@ func (q *Queries) SelfStudentPhones(ctx context.Context) ([]SelfStudentPhonesRow
 	return items, nil
 }
 
+const setSelfName = `-- name: SetSelfName :execrows
+UPDATE students
+SET first_name = CASE WHEN $1::boolean THEN $2::text ELSE first_name END,
+    last_name = CASE WHEN $1::boolean THEN last_name ELSE $2::text END
+WHERE client_id = $3 AND source = 'self'
+  AND CASE WHEN $1::boolean THEN first_name_custom ELSE last_name_custom END IS NULL
+`
+
+type SetSelfNameParams struct {
+	First    bool
+	Name     string
+	ClientID int32
+}
+
+// The name a web account signed up with, unless it chose its own since.
+func (q *Queries) SetSelfName(ctx context.Context, arg SetSelfNameParams) (int64, error) {
+	result, err := q.db.Exec(ctx, setSelfName, arg.First, arg.Name, arg.ClientID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const setSelfPhone = `-- name: SetSelfPhone :execrows
 UPDATE students SET login_phone = $1::text, phone_raw = $1::text
 WHERE client_id = $2 AND source = 'self' AND login_phone IS NULL

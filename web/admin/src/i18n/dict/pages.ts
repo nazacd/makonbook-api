@@ -515,6 +515,7 @@ export const ru: Dict = {
   'Open the question': 'Открыть вопрос',
   'The student asked': 'Ученик спросил',
   'Mako answered': 'Мако ответил',
+  'Show older ones': 'Показать более старые',
 
   // Term grades entered by hand (TermGrades.tsx).
   'Mid-term and final results of exams sat outside the platform. An exam set here gives its own results. Both count in the grades; students see them on their Rating page, parents in the app.':
@@ -1068,6 +1069,7 @@ export const uz: Dict = {
   'Open the question': 'Savolni ochish',
   'The student asked': 'Oʻquvchi soʻradi',
   'Mako answered': 'Mako javob berdi',
+  'Show older ones': 'Eskiroqlarini koʻrsatish',
 
   // Term grades entered by hand (TermGrades.tsx).
   'Mid-term and final results of exams sat outside the platform. An exam set here gives its own results. Both count in the grades; students see them on their Rating page, parents in the app.':

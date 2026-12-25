@@ -1136,7 +1136,8 @@ code { font: 12px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
   min-width: 20px; height: 20px; padding: 0 6px; margin-left: 7px; border-radius: 999px; display: inline-grid; place-items: center;
   background: var(--fill-watch); color: #fff; font-size: 11.5px; font-weight: 800; font-variant-numeric: tabular-nums;
 }
-.topbar-nav a.active .nav-badge { background: var(--on-primary); color: var(--primary); }
+.nav a .nav-badge { margin-left: auto; }
+.nav a.active .nav-badge, .topbar-nav a.active .nav-badge { background: var(--on-primary); color: var(--primary); }
 .h1-note { font-size: 15px; font-weight: 600; color: var(--text-3); letter-spacing: 0; margin-left: -2px; }
 
 /* To do: rows of what waits, then the days coming. */
