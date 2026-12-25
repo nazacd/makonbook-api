@@ -131,6 +131,9 @@ func TestNoReminder(t *testing.T) {
 		"cancelled": func(w *world) {
 			w.exec(`INSERT INTO rating_exceptions (group_id, date, action, created_by) VALUES (101, '2027-01-11', 'cancelled', 'x')`)
 		},
+		"a week off for the branch": func(w *world) {
+			w.exec(`INSERT INTO rating_weeks_off (week, office_id, created_by) VALUES ('2027-01-11', 3, 'x')`)
+		},
 		"switched off for the group": func(w *world) { w.exec(`INSERT INTO homework_reminders_off (group_id, by) VALUES (101, 'x')`) },
 		"a trial group":              func(w *world) { w.exec(`UPDATE groups SET name = 'Trial, Monday' WHERE id = 101`) },
 		"one to one":                 func(w *world) { w.exec(`UPDATE groups SET learning_type = 'IV ONLINE' WHERE id = 101`) },

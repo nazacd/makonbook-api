@@ -284,7 +284,8 @@ SELECT EXISTS (
     WHERE g.removed_at IS NULL AND @teacher_id::int = ANY (s.teacher_ids) AND (s.end_date IS NULL OR s.end_date >= @today::date));
 
 -- Groups' lessons between two days, as they will be held: HolliHop's lesson
--- days without those the office cancelled; with the day's teachers.
+-- days without those the office cancelled and without a week it marked as off
+-- (a holiday, spec 29.12); with the day's teachers.
 -- name: Lessons :many
 SELECT d.group_id, d.date AS day, min(s.begin_time)::time AS begin_time, max(s.end_time)::time AS end_time,
        (SELECT coalesce(array_agg(DISTINCT x ORDER BY x), '{}')
@@ -294,6 +295,8 @@ FROM lesson_days d
 JOIN schedule_items s ON s.group_id = d.group_id AND s.id = ANY (d.schedule_item_ids)
 WHERE d.group_id = ANY (@groups::int[]) AND d.date BETWEEN @from_day::date AND @to_day::date
   AND NOT EXISTS (SELECT 1 FROM rating_exceptions x WHERE x.group_id = d.group_id AND x.date = d.date AND x.action = 'cancelled')
+  AND NOT EXISTS (SELECT 1 FROM rating_weeks_off w JOIN groups g ON g.id = d.group_id
+                  WHERE w.week = date_trunc('week', d.date)::date AND (w.office_id IS NULL OR w.office_id = g.office_id))
 GROUP BY d.group_id, d.date, d.schedule_item_ids
 ORDER BY d.group_id, d.date;
 

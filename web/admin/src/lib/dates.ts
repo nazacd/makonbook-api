@@ -134,6 +134,18 @@ export function dayMonth(date: string): string {
   return formatDay(dayOf(date), { month: 'long' });
 }
 
+/** "4–10 January", "28 December – 3 January": a week by its Monday. */
+export function weekRange(monday: string): string {
+  const sunday = addDays(monday, 6);
+  const a = dayOf(monday);
+  return a.m === dayOf(sunday).m ? `${a.d}–${dayMonth(sunday)}` : `${dayMonth(monday)} – ${dayMonth(sunday)}`;
+}
+
+/** The Monday of a date's week. */
+export function mondayOf(date: string): string {
+  return addDays(date, -((dayOf(date).wd + 6) % 7));
+}
+
 /** "14:05", school time. */
 export function clock(iso: string): string {
   return timeFmt.format(new Date(iso));

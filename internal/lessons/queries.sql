@@ -5,6 +5,13 @@
 -- name: DeleteDaysBetween :exec
 DELETE FROM lesson_days WHERE date BETWEEN @date_from::date AND @date_to::date AND group_id > 0;
 
+-- The days read, now: also those with no lesson at all (the rating asks
+-- whether a week's days are known, spec 29.12).
+-- name: MarkDaysRead :exec
+INSERT INTO lesson_days_read (day, read_at)
+SELECT d::date, now() FROM generate_series(@date_from::date, @date_to::date, '1 day'::interval) d
+ON CONFLICT (day) DO UPDATE SET read_at = EXCLUDED.read_at;
+
 -- A day of a group HolliHop listed but the sync didn't store (shouldn't
 -- happen; both come from GetEdUnits) is skipped rather than failing the run.
 -- name: InsertDay :batchexec

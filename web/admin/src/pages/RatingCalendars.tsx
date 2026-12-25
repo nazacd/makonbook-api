@@ -2,10 +2,10 @@ import { CalendarRange, Trash2 } from 'lucide-react';
 import { Fragment, useState } from 'react';
 
 import { describe } from '../api/client';
-import { useDeleteRatingException, useRatingGroups, useSetRatingException, useSetRatingRequired, type RatingGroup } from '../api/hooks';
+import { useDeleteRatingException, useRatingGroups, useRatingSettings, useSetRatingException, useSetRatingRequired, type RatingGroup } from '../api/hooks';
 import { Empty, ErrorNotice, Loading, Notice, OfficeSelect, PageIcon, useOfficeParam } from '../components/ui';
 import { msg, t, tn } from '../i18n';
-import { shortDate, weekdayName } from '../lib/dates';
+import { plainDate, shortDate, weekdayName } from '../lib/dates';
 
 // Lesson calendars (spec 29.7): which groups' lessons must be rated, and the
 // changes to their lesson days. The days themselves are HolliHop's schedule:
@@ -19,6 +19,8 @@ export function RatingCalendarsPage() {
   const [officeId, setOfficeId] = useOfficeParam();
   const groups = useRatingGroups(officeId);
   const setRequired = useSetRatingRequired();
+  const rules = useRatingSettings().data;
+  const weeklyFrom = rules?.weekly_from;
   const [show, setShow] = useState<Show>('all');
   const [find, setFind] = useState('');
   const [open, setOpen] = useState<number | null>(null);
@@ -38,6 +40,7 @@ export function RatingCalendarsPage() {
             {t('Lesson calendars')}
           </h1>
           <p className="muted">{t('Which groups’ lessons must be rated. Lesson days come from HolliHop’s schedule; cancel a day or add a lesson here.')}</p>
+          {weeklyFrom && <p className="muted">{t('From {date} each student of a group that is switched on is rated once a week; single lessons needn’t be. A week with every lesson cancelled needs nothing.', { date: plainDate(weeklyFrom) })}</p>}
         </div>
         <div className="toolbar">
           <OfficeSelect value={officeId} onChange={setOfficeId} />
@@ -60,11 +63,17 @@ export function RatingCalendarsPage() {
             disabled={setRequired.isPending}
             onClick={() =>
               window.confirm(
-                tn(
-                  off.length,
-                  'Switch on {n} group? Their first lessons of each week will have to be rated, and missed ratings are fined.',
-                  'Switch on {n} groups? Their first lessons of each week will have to be rated, and missed ratings are fined.',
-                ),
+                rules?.weekly_started
+                  ? tn(
+                      off.length,
+                      'Switch on {n} group? Their students will have to be rated every week, and missed ratings are fined.',
+                      'Switch on {n} groups? Their students will have to be rated every week, and missed ratings are fined.',
+                    )
+                  : tn(
+                      off.length,
+                      'Switch on {n} group? Their first lessons of each week will have to be rated, and missed ratings are fined.',
+                      'Switch on {n} groups? Their first lessons of each week will have to be rated, and missed ratings are fined.',
+                    ),
               ) && setRequired.mutate({ ids: off.map((g) => g.id), required: true })
             }>
             {setRequired.isPending ? t('Saving…') : tn(off.length, 'Switch on the {n} group shown', 'Switch on the {n} groups shown')}

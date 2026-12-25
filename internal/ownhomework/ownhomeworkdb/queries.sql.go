@@ -1006,6 +1006,8 @@ FROM lesson_days d
 JOIN schedule_items s ON s.group_id = d.group_id AND s.id = ANY (d.schedule_item_ids)
 WHERE d.group_id = ANY ($1::int[]) AND d.date BETWEEN $2::date AND $3::date
   AND NOT EXISTS (SELECT 1 FROM rating_exceptions x WHERE x.group_id = d.group_id AND x.date = d.date AND x.action = 'cancelled')
+  AND NOT EXISTS (SELECT 1 FROM rating_weeks_off w JOIN groups g ON g.id = d.group_id
+                  WHERE w.week = date_trunc('week', d.date)::date AND (w.office_id IS NULL OR w.office_id = g.office_id))
 GROUP BY d.group_id, d.date, d.schedule_item_ids
 ORDER BY d.group_id, d.date
 `
@@ -1025,7 +1027,8 @@ type LessonsRow struct {
 }
 
 // Groups' lessons between two days, as they will be held: HolliHop's lesson
-// days without those the office cancelled; with the day's teachers.
+// days without those the office cancelled and without a week it marked as off
+// (a holiday, spec 29.12); with the day's teachers.
 func (q *Queries) Lessons(ctx context.Context, arg LessonsParams) ([]LessonsRow, error) {
 	rows, err := q.db.Query(ctx, lessons, arg.Groups, arg.FromDay, arg.ToDay)
 	if err != nil {

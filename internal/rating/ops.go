@@ -108,6 +108,9 @@ func (c calendar) teachers(d time.Time) []int32 {
 // a rating for every student enrolled before today. Nothing if today isn't
 // one of the week's mandatory lessons. Returns how many were written.
 func (s *Service) prepareGroup(ctx context.Context, q *ratingdb.Queries, group int32, cal calendar, today time.Time, cfg Settings) (int64, error) {
+	if cfg.weekly(today) {
+		return 0, nil // the week is due, not its lessons (29.12)
+	}
 	if !cal.mandatory(today, cfg.RequiredPerWeek) {
 		return 0, nil
 	}
@@ -126,8 +129,8 @@ func (s *Service) prepareGroup(ctx context.Context, q *ratingdb.Queries, group i
 // mandatory lesson today. Only ever for today: a day the worker didn't run
 // leaves nothing due, so nothing is fined for it. Safe to run again.
 func (s *Service) Prepare(ctx context.Context, today time.Time) (int64, error) {
-	cfg, err := s.settings(ctx)
-	if err != nil {
+	cfg, err := s.freshSettings(ctx)
+	if err != nil || cfg.weekly(today) {
 		return 0, err
 	}
 	q := ratingdb.New(s.pool)
@@ -152,9 +155,9 @@ func (s *Service) Prepare(ctx context.Context, today time.Time) (int64, error) {
 
 // Settle turns every due rating of a closed lesson that wasn't given into a
 // fine, once. A lesson closes when its last day to be rated is over. Returns
-// how many fines are new.
+// how many fines are new. (Weeks: SettleWeeks.)
 func (s *Service) Settle(ctx context.Context, today time.Time) (int64, error) {
-	cfg, err := s.settings(ctx)
+	cfg, err := s.freshSettings(ctx)
 	if err != nil {
 		return 0, err
 	}
@@ -258,7 +261,8 @@ func (s *Service) Remind(ctx context.Context, now time.Time) (int, error) {
 }
 
 // OpsLoop runs the day's work until ctx ends: what is due today, the fines
-// for what closed, the admins' summaries and the teachers' reminder.
+// for what closed, the admins' summaries and the teachers' reminder; for
+// lessons, and for weeks from the switch on (29.12).
 func (s *Service) OpsLoop(ctx context.Context, every time.Duration, loc *time.Location, notifier alert.Notifier, adminURL string, log *slog.Logger) {
 	for {
 		now := time.Now().In(loc)
@@ -276,10 +280,28 @@ func (s *Service) OpsLoop(ctx context.Context, every time.Duration, loc *time.Lo
 		if _, err := s.Report(ctx, today, notifier, adminURL); err != nil && ctx.Err() == nil {
 			log.Error("rating: daily report", "err", err)
 		}
+		if changed, err := s.PrepareWeeks(ctx, now); err != nil && ctx.Err() == nil {
+			log.Error("rating: weekly ratings due", "err", err)
+		} else if changed > 0 {
+			log.Info("rating: weekly ratings due", "changed", changed)
+		}
+		if fines, err := s.SettleWeeks(ctx, now); err != nil && ctx.Err() == nil {
+			log.Error("rating: settle weeks", "err", err)
+		} else if fines > 0 {
+			log.Info("rating: fines for missed weeks", "fines", fines)
+		}
+		if _, err := s.ReportWeeks(ctx, today, notifier, adminURL); err != nil && ctx.Err() == nil {
+			log.Error("rating: weekly report", "err", err)
+		}
 		if told, err := s.Remind(ctx, now); err != nil && ctx.Err() == nil {
 			log.Error("rating: reminders", "err", err)
 		} else if told > 0 {
 			log.Info("rating: teachers reminded", "teachers", told)
+		}
+		if told, err := s.RemindWeeks(ctx, now); err != nil && ctx.Err() == nil {
+			log.Error("rating: weekly reminders", "err", err)
+		} else if told > 0 {
+			log.Info("rating: teachers reminded of the week", "teachers", told)
 		}
 		select {
 		case <-ctx.Done():
@@ -299,12 +321,16 @@ type Missed struct {
 }
 
 type MissedItem struct {
-	ID          int64  `json:"id"`
-	Date        string `json:"date"`
-	GroupID     int32  `json:"group_id"`
-	GroupName   string `json:"group_name"`
-	StudentName string `json:"student_name"`
-	Status      string `json:"status"` // open | waived
+	ID   int64  `json:"id"`
+	Date string `json:"date"`
+	// Week (its Monday) and Until: a weekly rating's fine, Date is Until
+	// then. Null: a lesson's.
+	Week        *string `json:"week"`
+	Until       *string `json:"until"`
+	GroupID     int32   `json:"group_id"`
+	GroupName   string  `json:"group_name"`
+	StudentName string  `json:"student_name"`
+	Status      string  `json:"status"` // open | waived
 	// ShareUZS: the fine, split between the lesson's teachers.
 	ShareUZS int64 `json:"share_uzs"`
 }
@@ -322,7 +348,8 @@ func (s *Service) Missed(ctx context.Context, teacher int32, month time.Time) (M
 	out := Missed{Month: month.Format(monthLayout), Rules: cfg.rules(), Items: make([]MissedItem, 0, len(rows))}
 	for _, r := range rows {
 		share := int64(r.AmountUzs) / int64(max(1, r.Sharers))
-		out.Items = append(out.Items, MissedItem{ID: r.ID, Date: r.LessonDate.Time.Format(dayLayout), GroupID: r.GroupID, GroupName: r.GroupName,
+		week, until := weekOf(r.Week)
+		out.Items = append(out.Items, MissedItem{ID: r.ID, Date: r.Day.Time.Format(dayLayout), Week: week, Until: until, GroupID: r.GroupID, GroupName: r.GroupName,
 			StudentName: strings.TrimSpace(r.LastName + " " + r.FirstName), Status: r.Status, ShareUZS: share})
 		if r.Status == "open" {
 			out.OpenUZS += share

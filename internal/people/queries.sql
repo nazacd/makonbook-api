@@ -327,6 +327,17 @@ UPDATE lesson_ratings AS r SET student_client_id = @to_id::int
 WHERE r.student_client_id = @from_id::int
   AND NOT EXISTS (SELECT 1 FROM lesson_ratings t WHERE t.student_client_id = @to_id::int AND t.group_id = r.group_id AND t.lesson_date = r.lesson_date);
 
+-- And of weeks (29.12), with what was due.
+-- name: MoveStudentWeekRatings :exec
+UPDATE week_ratings AS r SET student_client_id = @to_id::int
+WHERE r.student_client_id = @from_id::int
+  AND NOT EXISTS (SELECT 1 FROM week_ratings t WHERE t.student_client_id = @to_id::int AND t.group_id = r.group_id AND t.week = r.week);
+
+-- name: MoveStudentWeekObligations :exec
+UPDATE week_obligations AS o SET student_client_id = @to_id::int
+WHERE o.student_client_id = @from_id::int
+  AND NOT EXISTS (SELECT 1 FROM week_obligations t WHERE t.student_client_id = @to_id::int AND t.group_id = o.group_id AND t.week = o.week);
+
 -- What was due for them (29.7) and their term grades (30) come along where the
 -- other has none for the same lesson, or the same group, year and term.
 -- name: MoveStudentObligations :exec

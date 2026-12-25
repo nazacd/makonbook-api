@@ -142,7 +142,7 @@ func (s *Service) AdminGroups(ctx context.Context, sc scope.Offices, today time.
 		}
 		for d := week; d.Before(week.AddDate(0, 0, 7)); d = d.AddDate(0, 0, 1) {
 			if c.lesson(d) {
-				ag.Week = append(ag.Week, GroupDay{Date: d.Format(dayLayout), Mandatory: c.mandatory(d, cfg.RequiredPerWeek)})
+				ag.Week = append(ag.Week, GroupDay{Date: d.Format(dayLayout), Mandatory: !cfg.weekly(d) && c.mandatory(d, cfg.RequiredPerWeek)})
 			}
 		}
 		out = append(out, ag)
@@ -165,7 +165,7 @@ func (s *Service) SetException(ctx context.Context, sc scope.Offices, by string,
 	if action != "cancelled" && action != "added" {
 		return &InputError{"the change is cancelled or added"}
 	}
-	reason = strings.TrimSpace(reason)
+	reason = cleanText(reason)
 	if utf8.RuneCountInString(reason) > 220 {
 		return &InputError{"a reason is at most 220 characters"}
 	}
@@ -202,7 +202,8 @@ func (s *Service) DeleteException(ctx context.Context, sc scope.Offices, group i
 type AdminReport struct {
 	Month     string         `json:"month"`
 	FineUZS   int            `json:"fine_uzs"`
-	Days      []ReportDay    `json:"days"`
+	Days      []ReportDay    `json:"days"` // of lessons
+	Weeks     []ReportWeek   `json:"weeks"`
 	Teachers  []TeacherTotal `json:"teachers"`
 	Penalties []AdminPenalty `json:"penalties"`
 	Totals    struct {
@@ -221,8 +222,19 @@ type ReportDay struct {
 	Missed    int    `json:"missed"`
 }
 
-// TeacherTotal: a teacher's fines of the month. A fine of a lesson with
-// several teachers is split between them.
+// ReportWeek is a settled week (29.12), in the month of its Sunday.
+type ReportWeek struct {
+	Week  string `json:"week"`
+	Until string `json:"until"`
+	// NotCounted: why the week wasn't counted (the figures are 0 then); null: it was.
+	NotCounted *NotCounted `json:"not_counted"`
+	Expected   int         `json:"expected"`
+	Completed  int         `json:"completed"`
+	Missed     int         `json:"missed"`
+}
+
+// TeacherTotal: a teacher's fines of the month. A fine of a lesson (or a
+// week) with several teachers is split between them.
 type TeacherTotal struct {
 	TeacherID int32  `json:"teacher_id"`
 	Name      string `json:"name"`
@@ -232,8 +244,11 @@ type TeacherTotal struct {
 }
 
 type AdminPenalty struct {
-	ID          int64      `json:"id"`
-	Date        string     `json:"date"`
+	ID   int64  `json:"id"`
+	Date string `json:"date"`
+	// Week (its Monday) and Until (Date): a weekly rating's. Null: a lesson's.
+	Week        *string    `json:"week"`
+	Until       *string    `json:"until"`
 	GroupID     int32      `json:"group_id"`
 	GroupName   string     `json:"group_name"`
 	Office      string     `json:"office"`
@@ -253,7 +268,7 @@ func (s *Service) AdminReport(ctx context.Context, sc scope.Offices, month time.
 		return AdminReport{}, err
 	}
 	q := ratingdb.New(s.pool)
-	out := AdminReport{Month: month.Format(monthLayout), FineUZS: cfg.FineUZS, Days: []ReportDay{}, Teachers: []TeacherTotal{}, Penalties: []AdminPenalty{}}
+	out := AdminReport{Month: month.Format(monthLayout), FineUZS: cfg.FineUZS, Days: []ReportDay{}, Weeks: []ReportWeek{}, Teachers: []TeacherTotal{}, Penalties: []AdminPenalty{}}
 	days, err := q.AdminDays(ctx, ratingdb.AdminDaysParams{Since: date(month), Until: date(month.AddDate(0, 1, 0)), AllOffices: sc.All, OfficeIds: sc.List()})
 	if err != nil {
 		return AdminReport{}, err
@@ -263,6 +278,17 @@ func (s *Service) AdminReport(ctx context.Context, sc scope.Offices, month time.
 		out.Totals.Expected += int(d.Expected)
 		out.Totals.Completed += int(d.Completed)
 		out.Totals.Missed += int(d.Missed)
+	}
+	weeks, err := q.AdminWeeks(ctx, ratingdb.AdminWeeksParams{Since: date(month), Until: date(month.AddDate(0, 1, 0)), AllOffices: sc.All, OfficeIds: sc.List()})
+	if err != nil {
+		return AdminReport{}, err
+	}
+	for _, w := range weeks {
+		out.Weeks = append(out.Weeks, ReportWeek{Week: w.Week.Time.Format(dayLayout), Until: w.Week.Time.AddDate(0, 0, 6).Format(dayLayout),
+			NotCounted: notCounted(w.NotCounted, w.Note), Expected: int(w.Expected), Completed: int(w.Completed), Missed: int(w.Missed)})
+		out.Totals.Expected += int(w.Expected)
+		out.Totals.Completed += int(w.Completed)
+		out.Totals.Missed += int(w.Missed)
 	}
 	rows, err := q.AdminPenalties(ctx, ratingdb.AdminPenaltiesParams{Since: date(month), Until: date(month.AddDate(0, 1, 0)), AllOffices: sc.All, OfficeIds: sc.List()})
 	if err != nil {
@@ -288,7 +314,8 @@ func (s *Service) AdminReport(ctx context.Context, sc scope.Offices, month time.
 	}
 	totals := map[int32]*TeacherTotal{}
 	for _, r := range rows {
-		p := AdminPenalty{ID: r.ID, Date: r.LessonDate.Time.Format(dayLayout), GroupID: r.GroupID, GroupName: r.GroupName, Office: r.Office,
+		week, until := weekOf(r.Week)
+		p := AdminPenalty{ID: r.ID, Date: r.Day.Time.Format(dayLayout), Week: week, Until: until, GroupID: r.GroupID, GroupName: r.GroupName, Office: r.Office,
 			StudentName: strings.TrimSpace(r.LastName + " " + r.FirstName), Teachers: []string{}, AmountUZS: int(r.AmountUzs), Status: r.Status, Note: r.ReviewNote}
 		if r.ReviewedBy.Valid {
 			by, at := r.ReviewedBy.String, r.ReviewedAt.Time.UTC()
@@ -333,7 +360,7 @@ func (s *Service) ReviewPenalty(ctx context.Context, sc scope.Offices, by string
 	if status != "open" && status != "waived" {
 		return &InputError{"the status is open or waived"}
 	}
-	note = strings.TrimSpace(note)
+	note = cleanText(note)
 	if utf8.RuneCountInString(note) > 500 {
 		return &InputError{"a note is at most 500 characters"}
 	}
@@ -357,13 +384,17 @@ func (s *Service) PenaltiesCSV(ctx context.Context, sc scope.Offices, month time
 		return err
 	}
 	c := csv.NewWriter(w)
-	_ = c.Write([]string{"Date", "Branch", "Group", "Teachers", "Student", "Amount (UZS)", "Status", "Reviewed by", "Note"})
+	_ = c.Write([]string{"Date", "Branch", "Group", "Teachers", "Student", "Amount (UZS)", "Status", "Reviewed by", "Note", "Week of"})
 	for _, p := range rep.Penalties {
 		by := ""
 		if p.ReviewedBy != nil {
 			by = *p.ReviewedBy
 		}
-		_ = c.Write([]string{p.Date, p.Office, p.GroupName, strings.Join(p.Teachers, ", "), p.StudentName, strconv.Itoa(p.AmountUZS), p.Status, by, p.Note})
+		week := "" // a lesson's
+		if p.Week != nil {
+			week = *p.Week
+		}
+		_ = c.Write([]string{p.Date, p.Office, p.GroupName, strings.Join(p.Teachers, ", "), p.StudentName, strconv.Itoa(p.AmountUZS), p.Status, by, p.Note, week})
 	}
 	_ = c.Write(nil)
 	_ = c.Write([]string{"Teacher", "Fines", "Not waived", "To pay (UZS)"})
@@ -401,7 +432,21 @@ func (s *Service) SaveSettings(ctx context.Context, by string, in Settings) (Set
 	case in.ReminderHour < 0 || in.ReminderHour > 23:
 		return Settings{}, &InputError{"the reminder's hour is 0 to 23"}
 	}
-	err := ratingdb.New(s.pool).SaveSettings(ctx, ratingdb.SaveSettingsParams{Alpha: in.Alpha, MinRatings: int16(in.MinRatings), MinGroups: int16(in.MinGroups), Top: int16(in.Top),
+	// The weeks begun already keep the extra days they were given: fewer
+	// count from the next week on (29.12).
+	old, err := s.freshSettings(ctx)
+	if err != nil {
+		return Settings{}, err
+	}
+	q := ratingdb.New(s.pool)
+	if in.EditDays < old.EditDays {
+		for _, sp := range s.openWeeks(old, s.now()) {
+			if err := q.KeepWeekDays(ctx, ratingdb.KeepWeekDaysParams{Week: date(sp.week), EditDays: pgtype.Int2{Int16: int16(old.EditDays), Valid: true}}); err != nil { //nolint:gosec // 0 to 14
+				return Settings{}, err
+			}
+		}
+	}
+	err = q.SaveSettings(ctx, ratingdb.SaveSettingsParams{Alpha: in.Alpha, MinRatings: int16(in.MinRatings), MinGroups: int16(in.MinGroups), Top: int16(in.Top),
 		EditDays: int16(in.EditDays), RequiredPerWeek: int16(in.RequiredPerWeek), FineUzs: int32(in.FineUZS), ReminderHour: int16(in.ReminderHour), UpdatedBy: by})
 	if err != nil {
 		return Settings{}, err
@@ -425,7 +470,7 @@ type HiddenStudent struct {
 func (s *Service) Hidden(ctx context.Context, sc scope.Offices, find string) ([]HiddenStudent, error) {
 	q := ratingdb.New(s.pool)
 	out := []HiddenStudent{}
-	if find = strings.TrimSpace(find); utf8.RuneCountInString(find) >= 2 {
+	if find = cleanText(find); utf8.RuneCountInString(find) >= 2 {
 		rows, err := q.FindStudents(ctx, ratingdb.FindStudentsParams{AllOffices: sc.All, OfficeIds: sc.List(), Q: find})
 		if err != nil {
 			return nil, err
@@ -476,6 +521,9 @@ func (s *Service) SetHidden(ctx context.Context, sc scope.Offices, by string, st
 func (h *Handler) RegisterAdmin(mux *http.ServeMux, rating, grades func(http.HandlerFunc) http.HandlerFunc) {
 	mux.HandleFunc("GET /v1/admin/rating/settings", rating(h.adminSettings))
 	mux.HandleFunc("PUT /v1/admin/rating/settings", rating(h.adminSaveSettings))
+	mux.HandleFunc("PUT /v1/admin/rating/weekly", rating(h.adminSaveWeekly))
+	mux.HandleFunc("GET /v1/admin/rating/weeks", rating(h.adminWeeks))
+	mux.HandleFunc("PUT /v1/admin/rating/weeks/{week}/off", rating(h.adminWeekOff))
 	mux.HandleFunc("GET /v1/admin/rating/groups", rating(h.adminGroups))
 	mux.HandleFunc("PUT /v1/admin/rating/groups/{id}", rating(h.adminSetRequired))
 	mux.HandleFunc("PUT /v1/admin/rating/groups/{id}/exceptions/{date}", rating(h.adminSetException))
@@ -511,7 +559,7 @@ func (h *Handler) adminSettings(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, r, "rating settings", err)
 		return
 	}
-	httpx.WriteJSON(w, r, http.StatusOK, out)
+	httpx.WriteJSON(w, r, http.StatusOK, h.settingsView(out))
 }
 
 func (h *Handler) adminSaveSettings(w http.ResponseWriter, r *http.Request) {
@@ -525,7 +573,7 @@ func (h *Handler) adminSaveSettings(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, r, "save rating settings", err)
 		return
 	}
-	httpx.WriteJSON(w, r, http.StatusOK, out)
+	httpx.WriteJSON(w, r, http.StatusOK, h.settingsView(out))
 }
 
 func (h *Handler) adminGroups(w http.ResponseWriter, r *http.Request) {
@@ -653,7 +701,12 @@ func (h *Handler) adminSettle(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, r, "settle ratings", err)
 		return
 	}
-	httpx.WriteJSON(w, r, http.StatusOK, map[string]any{"fines": fines})
+	weekly, err := h.svc.SettleWeeks(r.Context(), h.now())
+	if err != nil {
+		h.fail(w, r, "settle weekly ratings", err)
+		return
+	}
+	httpx.WriteJSON(w, r, http.StatusOK, map[string]any{"fines": fines + weekly})
 }
 
 func (h *Handler) adminHidden(w http.ResponseWriter, r *http.Request) {

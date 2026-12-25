@@ -169,6 +169,10 @@ INSERT INTO foundation_flow_actions (group_id, course, action, place, teacher_id
 INSERT INTO foundation_group_position (group_id, course, lesson, since, set_by_teacher) VALUES (7, 'c', 1, '2026-12-01', -1000001);
 INSERT INTO lesson_ratings (group_id, student_client_id, lesson_date, teacher_id, homework, progress, activity, attendance, behavior) VALUES (7, 11, '2026-12-01', -1000001, 1, 1, 1, 1, 1);
 INSERT INTO rating_obligations (group_id, student_client_id, lesson_date, teacher_ids) VALUES (7, 11, '2026-12-01', '{-1000001,60}');
+INSERT INTO week_ratings (group_id, student_client_id, week, teacher_id, homework, progress, activity, attendance, behavior, given_at) VALUES (7, 11, '2026-12-07', -1000001, 1, 1, 1, 1, 1, now());
+INSERT INTO week_lesson_teachers (group_id, day, teacher_ids, seen_at) VALUES (7, '2026-12-07', '{-1000001,60}', now());
+INSERT INTO week_rating_saves (group_id, student_client_id, week, teacher_id, content, given_at) VALUES (7, 11, '2026-12-07', -1000001, 'x', now());
+INSERT INTO week_obligations (group_id, student_client_id, week, last_lesson, teacher_ids) VALUES (7, 11, '2026-12-07', '2026-12-07', '{-1000001,60}');
 INSERT INTO rating_reminders (teacher_id, date, pending) VALUES (-1000001, '2026-12-01', 1), (50, '2026-12-01', 1), (-1000001, '2026-12-02', 1);
 INSERT INTO schedule_items (id, group_id, begin_time, end_time, weekdays, classroom, teacher_ids) VALUES (1, 7, '10:00', '11:00', 1, '', '{-1000001}');
 INSERT INTO vocab_user_decks (owner_client_id, title, hidden_by) VALUES (11, 'x', -1000001);
