@@ -2109,6 +2109,7 @@ export function useAttach(id: number) {
         : call(api.POST("/v1/admin/support/teachers/{id}/attached", { params: { header: CSRF, path: { id } }, body: { teacher_id: teacher } })),
     onSuccess: (d) => {
       qc.setQueryData(["support", "attached", id], d);
+      void qc.invalidateQueries({ queryKey: ["support", "teacher", id] }); // its log
       void qc.invalidateQueries({ queryKey: ["support", "attach-candidates"] });
       void qc.invalidateQueries({ queryKey: ["support", "checks"] });
     },

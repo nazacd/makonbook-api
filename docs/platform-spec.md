@@ -96,6 +96,7 @@ enrol).
 | D71 | **The admin panel in three languages** (13.3): English, Russian and **Uzbek in the Latin script**. It opens in the **browser's language** (Russian, Uzbek or English, whichever the browser prefers first; English otherwise), and EN, RU, UZ changes it, **kept in the browser**, not on the server. Everything the panel itself writes is translated; **what the API writes stays in English for now** (its errors, the credits' reasons, Claude's reasons), to translate in a later step. | 2026-12-21, the product owner. |
 | D72 | **One course model, the teacher-driven lesson flow, extra stops and delays** (section 42): the Foundation course's model becomes **every** course's (Foundation, Pre-SAT, Advanced; Math and English), each a package with its own versions, served side by side under `/v1/me/courses/{course}…`; the course's id is `<subject>-<level>-v2`, so the live Foundation course keeps `math-foundation-v2` and its paths. Multiple choice and grid-in exercises are marked in Go; exercises may name a reading passage. **The teacher drives the group**: a lesson (or extra stop) is not yet, learning or done for the group; a teacher starts the next one once every place before it is done, confirms it done (their approval is enough), adds **extra stops** (no limit; the API builds them: the most missed exercises, a fresh set, a new level check) or undoes the last action. This replaces the count from attendance (41.10) and the one-tap position. A group's student may start a place once the teacher has started it or marked the one before done; students without a group go in order. A student who has not passed a lesson's level check keeps going with the group (proposal, to confirm). Managers see each group's **delay** (its extra stops), planned and expected end in the admin panel. | 2026-12-24, the product owner (the curriculum repository's `docs/workflow-plan.md`, sections 1–3). |
 | D73 | **The homework rule, the support teacher's check, parent alerts** (section 43): a lesson's core homework is **done in the app** when every exercise is final, every mistake is **revised** (its solution opened and gone over with Mako) and **three similar problems are right** for each mistake (same set, never harder, easier ones when the same difficulty runs out; they keep coming until three are right or none is left). Each teacher has **one support teacher** (one serves several, never two teachers whose lessons start within 15 minutes of each other on a weekday; a schedule change that makes one tells the managers). At the start of each lesson of their teachers' groups the support teacher **marks each student done or not done** in the phone app (swipe cards, a button to go back one), covering the app's homework and paper or PDF homework; when they finish, the **parents of those not done are told** by SMS (Playmobile), a new Telegram bot (a parent shares their contact once; until then SMS only) and the app. The **parents' numbers are copied from HolliHop** (agreed, changing D6's and section 16's "no parent data"); students without one are listed in the HolliHop issues. | 2026-12-24, the product owner (the curriculum repository's `docs/workflow-plan.md`, sections 4, 5 and 7). |
+| D74 | **Support teachers without a HolliHop card** (36.6): HolliHop has no card for a support teacher with no students of their own, so the panel **makes their account** (name, phone, branch). They sign in with the phone as teachers do and have support lessons and homework checks, no groups, no ratings, no Arena. The sync never changes them. When HolliHop has a card with the **same phone and the same name**, the two **become one by themselves** and everything stays (password, sessions, linked accounts, attached teachers, checks, lessons, ratings); with another name someone with the support right in that branch **joins them or leaves them**. Whoever leaves is **switched off** (signed out, detached, not offered; the history stays) and can be switched on again; a HolliHop teacher only loses the support role. Every change is logged on the person's page. | 2026-12-25, the product owner. |
 | D44 | **Competitions** (section 26): editors make them in the admin panel from bank topics or reserved questions; strict (one attempt, the server's clock, answers hidden until the end); open to free accounts; prizes only as a line of text for now. | 2026-11-14. |
 | D43 | **The question bank** (section 22.8): every answer to a bank question is kept (`question_answers`) for solved counts and analytics; practice sets as a timed rush or at one's own pace with each question checked; analytics and the bank open to every student with a phone, no paid tier. | 2026-11-13. |
 | D42 | **Vocabulary, social** (section 11.4–11.6): word games (Pairs, Unscramble, Fill the gap) whose results are kept on the server and shown to teachers; a monthly **leaderboard** of everyone (names shortened) for all students, and of their own groups for enrolled students only; **students make decks**, private or shared with everyone, moderated by teachers and by students' reports. | 2026-11-11. |
@@ -172,6 +173,7 @@ Verified against the live account (read-only) on 2026-10-09/10 and the
 | **Registered student** (section 21) | Signed up themselves (`students.source = 'self'`, ids −1000001 and down), with a verified phone or none yet (then locked from the content, D31); not in HolliHop, no branch, no groups. Always active. Becomes the HolliHop student (**enrolled**) when the sync stores them with the same phone (D23). |
 | **Group roster** | Enrollments current on that date (dates + weekday mask) **∩** active students. |
 | **Active teacher** (may log in) | `Fired = false` **and** listed in `TeacherIds` of a current schedule item **and** valid unique phone. "Current" allows a margin: the item starts within 14 days and ended no more than 7 days ago, so teachers aren't logged out between one group ending and the next starting. |
+| **Support teacher the office added** (36.6) | `teachers.source = 'office'`, ids −1000001 and down; not in HolliHop, no groups. Active until the office switches the account off. Becomes the HolliHop teacher when the sync finds the same phone and name on an active teacher's card. |
 | **Attendance-enabled group** | `LearningType = GROUP` and office ≠ `ONLINE` (configurable). |
 | **Phone normalisation** | Parse with libphonenumber (Go: `github.com/nyaruka/phonenumbers`), default region `UZ`, so bare 9-digit numbers become `+998…`. Must pass `IsValidNumber` (catches wrong length and non-existent operator codes). Foreign numbers are allowed (e.g. `+1…`). Stored in E.164. |
 | **Conflicts** | A phone shared by two active people → **both** are excluded from login and listed in the admin *Data quality* page. Never silently pick one. |
@@ -202,6 +204,7 @@ full|incremental` runs one by hand.
 - Upsert by HolliHop id (`client_id` for students, `id` for teachers/groups/schedule items).
 - Sync writes **only HolliHop-sourced columns** (names, phone, status, offices, group links). It never touches app-owned columns (password hash, username, email, flags, the names people chose: `first_name_custom`, `last_name_custom`).
 - Self-registered students (D23, section 21) are never written, deactivated or counted (the mass-change guard counts HolliHop's students only). **Enrolment:** when a run is about to store a **new** student (ClientId not stored yet) who is active with a valid unique login phone, and a self-registered student has that login phone, the run re-keys that row to the ClientId instead (every foreign key to `students` cascades updates; `auth.MoveStudent` moves the password, username, sessions and Google link, which have none), fills the HolliHop columns and keeps its `activated_at`, so the password and sessions stay valid. A HolliHop person **already stored** (or a teacher) whose number is a self-registered student's isn't merged: the number stays with the self-registered account, the HolliHop person gets no login phone and an open `self_account_conflict` issue on the admins' HolliHop issues page.
+- Support teachers the office added (`teachers.source = 'office'`, 36.6) are never written, deactivated or counted either. After the login phones are planned, an account whose number HolliHop has now is **joined** to its card when the card is one working teacher's with the same name, new in this run or stored before (`people.JoinTeacher`, each in a savepoint); otherwise the account keeps the number, the HolliHop person gets no login phone and an open `support_account_conflict` issue, and the pair waits in the panel. A joined support teacher stays active while they give support lessons, also once their card has no lessons, until they are fired. The run and the panel give numbers out one at a time (an advisory lock).
 - Leaving → `deactivated_at = now()`, all sessions revoked immediately. Returning → reactivated, password reset to default, `must_change_password = true`.
 - Schedule items and enrollments: deleted and re-inserted inside the run's transaction (readers never see the gap). Only current and future enrollments of stored students are kept.
 - Cursor (`lastUpdatedFrom`) saved **only after the run commits**, using the response's `Now`.
@@ -223,7 +226,7 @@ full|incremental` runs one by hand.
 - **Sign-up, SMS codes, Google sign-in, own names:** section 21. Self-registered students have **no default password**: without their own they sign in with Google only.
 - **Errors:** unknown account and wrong password both answer 401 `invalid_credentials`; a locked account answers 429 `account_locked` with `Retry-After`.
 - **Admins:** HolliHop staff on our access list, signing in with their HolliHop login (D18). Practice-content editors: a list of trusted teachers (D21).
-- **Demo accounts (app store review):** `demo.student` and `demo.teacher` with the `DEMO_PASSWORD` setting (`internal/demo`, `makonbook demo [remove]`, refreshed daily by the worker): a fictional student (two classes, eight weeks of attendance, practice results rising, with ups and downs, from 1240 to 1520) and a fictional teacher (the Math class and an "open all day" class, so attendance can be taken at any hour), with ten fictional classmates. It lives in the mirror tables under **negative ids** (−1 … −999999; further down are self-registered students, real people, which the demo's commands never touch), which the sync never touches; admins' lessons, reports and code search leave them out, attendance in demo groups is never queued for HolliHop, and parents' reports about the demo child skip Telegram.
+- **Demo accounts (app store review):** `demo.student` and `demo.teacher` with the `DEMO_PASSWORD` setting (`internal/demo`, `makonbook demo [remove]`, refreshed daily by the worker): a fictional student (two classes, eight weeks of attendance, practice results rising, with ups and downs, from 1240 to 1520) and a fictional teacher (the Math class and an "open all day" class, so attendance can be taken at any hour), with ten fictional classmates. It lives in the mirror tables under **negative ids** (−1 … −999999; further down are self-registered students and the support teachers the office added (36.6), real people, which the demo's commands never touch), which the sync never touches; admins' lessons, reports and code search leave them out, attendance in demo groups is never queued for HolliHop, and parents' reports about the demo child skip Telegram.
 
 ## 8. Attendance (phase 2)
 
@@ -1044,8 +1047,8 @@ Deferred on purpose: stricter device policy (D14), substitute-teacher handling w
 
 ## 21. Accounts (built; reworked by D31)
 
-Sign-up is open to everyone, for **student accounts only** (D22); teachers and support teachers come only
-from HolliHop. Phone + password login (section 7) is unchanged, and also takes a username or an email. Built
+Sign-up is open to everyone, for **student accounts only** (D22); teachers come only from HolliHop, and support
+teachers from HolliHop or from the office's panel (36.6). Phone + password login (section 7) is unchanged, and also takes a username or an email. Built
 in `internal/auth` (codes, tickets, email, Google, Telegram, adding a phone and merging, photos, own names),
 `internal/people` (registered students, the enrolment link, the merge's rows), `internal/platform/sms` (the SMS
 gateway) and `internal/platform/mail` (SMTP).
@@ -1065,6 +1068,11 @@ student. A phone is added afterwards (21.4) unless Telegram shared it.
   packages, attempts, statistics, Ask later, reports, goals, the vocabulary deck and reviews
   (`auth.RequireContent`). `/v1/me`, profile, password, username, logout, adding a phone and the app config
   work. Enrolled people are never locked (a HolliHop person whose phone is unusable still has the app).
+- **A support teacher the office added** (36.6): a row in `teachers` with `source = 'office'` and an id from the
+  sequence `office_teacher_ids` (−1000001 and down). `Profile.kind` is `teacher`, `status` `enrolled`, `groups` empty,
+  `support` true, `arena` false. Everything of this section is theirs as any teacher's (the first password, SMS and
+  email codes, Google, Telegram, Apple; a web account without a phone that proves their number is merged into them).
+  When HolliHop has their card the id becomes the card's under the same session.
 - **Enrolled**: everyone in HolliHop, teachers too. A registered student becomes enrolled at the first sync
   that stores them from HolliHop with the same verified phone (D23, 6.2): same account, same password,
   username, Google and Telegram links, sessions, attempts, vocabulary, Ask later, reports and goals.
@@ -1193,7 +1201,7 @@ student. A phone is added afterwards (21.4) unless Telegram shared it.
   the credential go, then the student and everything they did (attempts, reviews, games, decks, goals,
   roadmaps, XP…), the same removal as folding a web account into a teacher (`people.MergeSelfStudent` with no
   target). No grace period and no way back; the email, number and linked accounts can start a new account.
-- An enrolled student or a teacher: `403 school_account`. They are HolliHop's and would come back with the next
+- An enrolled student or a teacher (one the office added too): `403 school_account`. They are HolliHop's and would come back with the next
   sync; the office removes them there.
 
 ### 21.9 Sign in with Apple
@@ -2217,7 +2225,8 @@ requests join.
 
 ### 36.1 Who is a support teacher
 HolliHop has no category or label for one: `GetTeachers` gives a name, the phones, a free-text status and Fired. So the
-office chooses them in the admin panel among the synced teachers (`support_teachers`, one row per teacher):
+office chooses them in the admin panel among the synced teachers, or makes an account for one HolliHop doesn't list
+(36.6) (`support_teachers`, one row per teacher):
 - **one branch** each (`office_id`): its students see them. A branch admin (e.g. Buxoro) adds only into their own
   branches, sees and changes only those, and chooses among the teachers of their branches' groups and the teachers who
   teach no group (HolliHop doesn't say where those work); a role that sees every branch (13.1) among every working
@@ -2226,13 +2235,13 @@ office chooses them in the admin panel among the synced teachers (`support_teach
 - what students read (a headline, about, subjects (none = both), languages, a usual room, a meeting link for online
   lessons), the **notice** (2 hours by default, 0 to 72: online cancelling and joining a session close this long before
   it starts) and **active** (off: students no longer find them; their planner and lessons stay).
-- removed only if they never had a request or a session (`409 support_used`: turned off instead). A teacher fired in
-  HolliHop drops out by themselves.
+- removed only if they never had a request or a session (`409 support_used`); otherwise **switched off** (36.6). A
+  teacher fired in HolliHop drops out by themselves.
 - `me.support` is true for them: the web shows them the planner.
 
 ### 36.2 The office's side
 The panel's Support section: the support teachers (by branch, with what is waiting, planned and held, and the ratings),
-"Add a support teacher" (search HolliHop's teachers, choose the branch), a teacher's page (the record, the weekly hours,
+"Add a support teacher" ("From HolliHop": search HolliHop's teachers, choose the branch; "New support teacher": 36.6), a teacher's page (the record, the weekly hours,
 the sessions and requests, the ratings with the students' names), **the topics** (subject, name, description, a
 session's length and seats by default; one list for every branch, so only the `support_topics` right (13.1); retired, never deleted; the
 old MakonBook's topics come with the migration: each section's four domains, a review of its mistakes, and time
@@ -2275,8 +2284,63 @@ Students: `GET /v1/me/support`, `POST /v1/me/support/requests`, `POST …/reques
 …/requests/{id}/rating`. Support teachers: `GET /v1/teacher/support`, `PUT …/profile`, `PUT …/hours`, `POST …/sessions`,
 `PUT …/sessions/{id}`, `POST …/sessions/{id}/done`, `POST …/sessions/{id}/cancel`, `POST …/requests/{id}/cancel`, `PUT
 …/requests/{id}/missed`. Admins: `/v1/admin/support/teachers` (list, add, one, change, remove, `…/{id}/hours`),
-`/v1/admin/support/candidates`, `/v1/admin/support/topics` (list, add, change), `/v1/admin/support/lessons`, `POST
+`/v1/admin/support/candidates`, `/v1/admin/support/accounts`, `…/teachers/{id}/account`, `…/off`, `…/on`,
+`/v1/admin/support/same-phone` (36.6), `/v1/admin/support/topics` (list, add, change), `/v1/admin/support/lessons`, `POST
 /v1/admin/support/sessions/{id}/cancel`. Notifications of kind `support`.
+
+### 36.6 Support teachers without a HolliHop card (D74)
+Built in `internal/support/accounts.go` (the office's side), `internal/people/office.go` and `join.go` (the rows, the
+numbers, the join); migrations 00093 and 00094. The `support` right, within the admin's branches, for all of it.
+
+- **The account:** `POST /v1/admin/support/accounts {first_name, last_name, phone, office_id, …}` with the record's
+  fields of 36.2. The phone is a mobile number, kept in E.164. They sign in as teachers do (7): the first time with the
+  last 4 digits, then a password of their own; the panel says so on their page. Names and phone can be corrected here
+  (`PUT …/teachers/{id}/account`), HolliHop's teachers' only in HolliHop; a new number ends the sessions and nothing else.
+- **A number that is someone's** is refused (409), and who is said only if this admin may see that person: a working
+  HolliHop teacher (`phone_hollihop_teacher`: the panel offers to choose them), another account made here
+  (`phone_support_teacher`), a switched-off one (`phone_switched_off`: switch it on), a student or a web account
+  (`phone_taken`). A fired teacher's or a former student's number is free.
+- **Who they are not:** they teach nobody, so they are in no list made from the schedule (ratings, fines, exam rooms,
+  attendance, the teachers one may attach), nor among the SAT results' teachers, the panel's staff search (its sign-in
+  asks HolliHop; a SATMAKON account is for them, 13.2), the sync's counts and its phone issues; every `/v1/arena` path
+  answers them `403 forbidden` (`Profile.arena` false).
+- **Joining.** The sync joins an account to a card (6.2) when the card is the only one in HolliHop with the number, a
+  working teacher's (they have a lesson on the schedule: 5), and the names are surely one person's
+  (`internal/platform/names`: the same words in any order, whatever the case, the apostrophes, Latin or Cyrillic;
+  patronymics left out; Karimov and Karimova are two people). Everything that names the account's id is moved to the
+  card's, listed column by column in `join.go`, and the account's row goes; a test reads the database's catalog and
+  fails when a column that can hold a teacher's id isn't in that list. HolliHop's names count from then on; the names
+  they chose for themselves stay.
+  - Where both have what only one can be, **the account's wins**, because it is what they sign in with today: password,
+    username, email, Telegram, photo, push settings, support profile and weekly hours. The log names what was dropped, and
+    keeps the other support profile. Sessions, Google and Apple accounts, support sessions, requests and ratings of both
+    stay. A student with a waiting request for one topic with both keeps one.
+  - A **switched-off** account is joined too, so the history comes back with the person; its password and sessions don't,
+    and the support role stays off.
+  - A pair that can't be joined never stops the run: it waits in the panel as `failed`.
+- **Same phone** (`GET /v1/admin/support/same-phone`; on Support → Teachers while there is any): another name (`name`), a
+  student's number (`student`), several people's in HolliHop (`shared`), a failed join (`failed`). The admin **joins**
+  them (`POST …/{id}/join`; a teacher's, and the only one with the number: else `409 support_not_joinable`) or says they
+  are **two people** (`…/leave`): the sync then never joins them, and the pair stays until the number is corrected on one side.
+- **Switching off** (`POST …/teachers/{id}/off {confirm, reason}`): first `409 support_confirm` with how many planned
+  sessions, waiting requests and attached teachers go. Then the sessions still to come and the requests are cancelled and
+  the students told, a session already begun counts as held, the teachers are detached (today's checks as in 43.2), and
+  students no longer find them. An account made here is signed out everywhere, can't sign in, and its number is free. A
+  HolliHop teacher stays a teacher (`me.support` false). **On again** (`…/on`): an account made here starts a new active
+  period (6.2), so with the last 4 digits; the teachers are attached again by hand.
+- **The log** (`support_log`): added, changed (which fields; numbers by their last two digits), hours, off, on,
+  removed, attached, detached, joined, left apart; who and when; on the person's page.
+- **Kept safe in the database:** a trigger skips any `DELETE` of an account made here but the join's own (the demo's
+  command of the images before 00093 deletes every teacher below zero), and another never lets a card take its number.
+
+```
+teachers          + source ('hollihop' | 'office'), office ⇔ id ≤ −1000001;  sequence office_teacher_ids
+support_teachers  + ended_at, ended_by (switched off while active is false)
+support_log       (id, teacher_id → teachers, at, by_name, action, detail jsonb)
+support_joins     (id, account_id → teachers, person_kind, person_id, reason, found_at, left_by, left_at, resolved_at)
+                   UNIQUE (account_id, person_kind, person_id)
+data_quality_issues kind + support_account_conflict
+```
 
 ## 37. Teachers' SAT results (built, for the admin panel; D55)
 
@@ -3437,6 +3501,10 @@ Built in `internal/foundation` (the rule), `internal/tutor` (Mako on a course's 
   several. The panel (the support right, a support teacher of the admin's branches; a branch admin attaches only a
   teacher of their branches' groups): `GET|POST /v1/admin/support/teachers/{id}/attached {teacher_id}`, `DELETE
   …/attached/{teacher}`, `GET /v1/admin/support/attach-candidates?q=`.
+- A support teacher the office added (36.6) serves teachers like any other, and is never one to attach. Switched off,
+  they serve nobody: all their teachers are detached at once. Joined to their HolliHop card, they keep their teachers,
+  checks and marks; the card's own attachment to the account goes (nobody is their own support teacher). Attaching and
+  detaching are in the support teacher's log.
 - **No clashes**: attaching is refused (`409 lesson_clash`, `error.overlaps`: weekdays, both lessons' teacher, group
   and start) when a lesson of the teacher's groups starts **less than 15 minutes** from a lesson of another teacher
   already attached, on a weekday both have, while both schedule items run (`schedule_items`); the same group, and

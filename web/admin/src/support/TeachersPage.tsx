@@ -256,7 +256,9 @@ function SamePhone() {
                 <td className="small muted">
                   {p.left_by
                     ? t('{who} said they are two people: correct the phone in HolliHop or on the account.', { who: p.left_by })
-                    : t(WHY[p.reason])}
+                    : p.switched_off
+                      ? t('The account is switched off, so the person in HolliHop signs in as usual. If they are one person, join them to keep the history.')
+                      : t(WHY[p.reason])}
                 </td>
                 <td className="nowrap">
                   <div className="toolbar" style={{ gap: 8, flexWrap: 'nowrap' }}>

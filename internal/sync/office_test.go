@@ -15,8 +15,9 @@ import (
 
 // officeAccount makes Aziza's account as the panel does (spec
 // 36.6), with a password of their own, and signs them in.
-func officeAccount(t *testing.T, pool *pgxpool.Pool, svc *auth.Service, last, phone string) (int32, string) {
+func officeAccount(t *testing.T, pool *pgxpool.Pool, svc *auth.Service, last string) (int32, string) {
 	t.Helper()
+	const phone = "+998935550010"
 	ctx := t.Context()
 	var id int32
 	if err := pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) (err error) {
@@ -80,7 +81,7 @@ func text(t *testing.T, pool *pgxpool.Pool, sql string) string {
 
 func TestSyncLeavesOfficeAccountsAlone(t *testing.T) {
 	pool, _, r, svc := office(t)
-	id, token := officeAccount(t, pool, svc, "Test", "+998935550010")
+	id, token := officeAccount(t, pool, svc, "Test")
 	if id != -1000001 {
 		t.Errorf("first account = %d", id)
 	}
@@ -97,7 +98,7 @@ func TestSyncLeavesOfficeAccountsAlone(t *testing.T) {
 
 func TestNewCardTakesTheOfficeAccount(t *testing.T) {
 	pool, src, r, svc := office(t)
-	id, token := officeAccount(t, pool, svc, "To'rayeva", "+998935550010")
+	id, token := officeAccount(t, pool, svc, "To'rayeva")
 	card(src, 77, "ТЎРАЕВА", "Азиза", "93 555 00 10")
 	res := run(t, r)
 	if len(res.JoinedTeachers) != 1 || res.JoinedTeachers[0].AccountID != id || res.JoinedTeachers[0].TeacherID != 77 {
@@ -140,7 +141,7 @@ func TestStoredCardTakesTheOfficeAccount(t *testing.T) {
 	if err := svc.ChangePassword(t.Context(), old.Principal, "", "the card's own"); err != nil {
 		t.Fatal(err)
 	}
-	_, token := officeAccount(t, pool, svc, "Test", "+998935550010")
+	_, token := officeAccount(t, pool, svc, "Test")
 	c.Mobile = "+998935550010"
 	res := run(t, r)
 	if len(res.JoinedTeachers) != 1 || strings.Join(res.JoinedTeachers[0].Dropped, " ") != "password" {
@@ -158,7 +159,7 @@ func TestStoredCardTakesTheOfficeAccount(t *testing.T) {
 
 func TestSameNumberOtherPeople(t *testing.T) {
 	pool, src, r, svc := office(t)
-	id, token := officeAccount(t, pool, svc, "Test", "+998935550010")
+	id, token := officeAccount(t, pool, svc, "Test")
 	works := func(when string) {
 		t.Helper()
 		if p, err := svc.Authenticate(t.Context(), token); err != nil || p.ID != id {
@@ -220,7 +221,7 @@ func TestSameNumberOtherPeople(t *testing.T) {
 // changed, and it waits in the panel.
 func TestFailedJoinIsReported(t *testing.T) {
 	pool, src, r, svc := office(t)
-	id, token := officeAccount(t, pool, svc, "Test", "+998935550010")
+	id, token := officeAccount(t, pool, svc, "Test")
 	if _, err := pool.Exec(t.Context(), `INSERT INTO sat_results (id, kind, source, validity, paper_name, test_date, total, reading_writing, math, match_outcome, status)
 			VALUES (1, 'pdf', 'import', 'original', 'X', '2026-10-03', 1200, 600, 600, 'matched', 'counted');
 		INSERT INTO sat_credits (result_id, subject) VALUES (1, 'math');
@@ -248,7 +249,7 @@ func TestFailedJoinIsReported(t *testing.T) {
 // person, its password doesn't.
 func TestSwitchedOffAccountComesBackAsACard(t *testing.T) {
 	pool, src, r, svc := office(t)
-	id, token := officeAccount(t, pool, svc, "Test", "+998935550010")
+	id, token := officeAccount(t, pool, svc, "Test")
 	if err := pgx.BeginFunc(t.Context(), pool, func(tx pgx.Tx) error {
 		if err := auth.EndSessions(t.Context(), tx, people.KindTeacher, id); err != nil {
 			return err

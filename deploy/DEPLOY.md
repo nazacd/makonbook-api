@@ -1214,6 +1214,45 @@ real (that flag lifts the sync's other mass-change guard too: look at what the
 run would do first). `docker compose logs worker |
 grep homework` shows the sending; numbers are never written to the log.
 
+## Support teachers without a HolliHop card (migrations 00093, 00094; spec 36.6)
+
+**What it does.** Support → Teachers → *Add a support teacher* → *New support teacher* makes the account of someone
+HolliHop doesn't list. They sign in with their phone, the first time with its last 4 digits. When HolliHop gets a card
+with the same phone and name (and a lesson on the schedule), the next sync makes the two one account; with another name
+the pair shows on Support → Teachers under *Same phone*. Someone who leaves is switched off on their page.
+
+**Deploy.** Nothing new in `.env`. `docker compose pull && docker compose run --rm api migrate up && docker compose up
+-d`, not during a sync nor a backup: 00093 locks `teachers` for a moment, waits at most 5 seconds for it, and then gives
+up with "canceling statement due to lock timeout" (nothing is applied: run it again a minute later). The old API and
+worker work on beside the new schema. Add the first accounts **after** `docker compose ps` shows the new `api` and
+`worker`: an old API doesn't show who was added here.
+
+**The demo's accounts.** The images before this one delete *every* teacher with an id below zero in one command only:
+`makonbook demo remove`, run by hand. (The daily refresh of the demo by the worker deletes no teacher.) From 00093 on the
+database itself keeps the accounts made here: the old command removes the demo and skips them. From this image on the
+command is limited to the demo's ids.
+
+**Roll back.** Set the previous `sha-…` in `.env` and `docker compose up -d`; **leave the migrations in place**. The
+accounts then go on working: they sign in, check homework and give support lessons, and the old sync leaves them alone.
+What the old image doesn't do meanwhile: make, correct, switch off or join accounts, or show their pages. A HolliHop
+card with an account's number gets no login phone and no issue until the new image is back; a *student* with an
+account's number makes both unable to sign in by phone until the number is corrected in HolliHop. A HolliHop teacher
+whose support role was switched off sees an empty planner again.
+
+Undoing the migrations as well (`migrate down` twice, with the new image still set) keeps the people but loses the log,
+the *Same phone* decisions and who was switched off by whom (they stay off); `migrate up` later marks the accounts as the
+office's again. Between the two, don't run `demo remove`: without the guard it stops with an error at the first account
+(it deletes nothing). Never run `DELETE FROM teachers` by hand.
+
+**When something is wrong.** `docker compose logs worker | grep "support teacher's account"` says who was joined, and who
+couldn't be and why (ids only; numbers are never in the log). A joined pair can't be taken apart by itself: Support → the
+teacher's page → *What the office did* says when it was and by whom, and `support_log.detail` keeps what gave way.
+
+```bash
+docker exec db psql -U postgres -d makonbook_api -c \
+  "SELECT count(*) FILTER (WHERE deactivated_at IS NULL) AS switched_on, count(*) AS made_here FROM teachers WHERE source = 'office';"
+```
+
 ## Push notifications (migration 00073; spec 39)
 
 What the app's notification list holds (new homework, exam times and results,

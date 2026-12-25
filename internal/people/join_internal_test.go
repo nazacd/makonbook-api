@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -361,5 +362,44 @@ func TestOfficeAccountsAreKept(t *testing.T) {
 	}
 	if n := value[int](t, pool, `SELECT count(*) FROM teachers WHERE login_phone = '+998901112233' AND id = -1000001`); n != 1 {
 		t.Error("the account lost its number")
+	}
+}
+
+// What someone does while the join runs is moved too: the join waits for it,
+// or it is refused; nothing is lost with the account's row.
+func TestJoinWaitsForWorkInProgress(t *testing.T) {
+	pool := testdb.New(t)
+	seed(t, pool, twoTeachers+`
+INSERT INTO groups (id, name, discipline, level, learning_type, office_id) VALUES (7, 'Math A', 'MATH', '', 'GROUP', 1);
+INSERT INTO students (client_id, hh_student_id, first_name, last_name, phone_raw, office_ids) VALUES (11, 1, 'A', 'A', '', '{}');
+INSERT INTO support_teachers (teacher_id, office_id, added_by) VALUES (-1000001, 1, 'Admin');
+INSERT INTO homework_checks (id, group_id, day, support_teacher_id, teacher_ids, starts_at, ends_at) VALUES
+  ('00000000-0000-0000-0000-0000000000b1', 7, '2026-12-01', -1000001, '{60}', now(), now());`)
+	marking, err := pool.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := marking.Exec(t.Context(), `INSERT INTO homework_marks (check_id, student_client_id, done, marked_by)
+		VALUES ('00000000-0000-0000-0000-0000000000b1', 11, true, -1000001)`); err != nil {
+		t.Fatal(err)
+	}
+	joined := make(chan error, 1)
+	go func() {
+		_, err := join(t, pool)
+		joined <- err
+	}()
+	select {
+	case err := <-joined:
+		t.Fatalf("the join didn't wait for the mark: %v", err)
+	case <-time.After(300 * time.Millisecond):
+	}
+	if err := marking.Commit(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-joined; err != nil {
+		t.Fatal(err)
+	}
+	if n := value[int](t, pool, `SELECT count(*) FROM homework_marks WHERE marked_by = 50`); n != 1 {
+		t.Errorf("marks of the card: %d, want the one made meanwhile", n)
 	}
 }
