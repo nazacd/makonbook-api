@@ -4,8 +4,11 @@ import { useState } from "react";
 import { describe } from "../api/client";
 import {
   useHandleParentReport,
+  useMe,
   useParentCodes,
   useParentReports,
+  useParentSettings,
+  useSaveParentSettings,
   type ParentReport,
 } from "../api/hooks";
 import {
@@ -42,7 +45,7 @@ export function ParentsPage() {
             {t("Parents")}</h1>
           <p className="muted">
             {t(
-              "Parents follow their child in the app with the child’s 5-digit parent code: classes, schedule and attendance, read only. Students find their code in the app’s Profile.",
+              "Parents follow their child in the app with the child’s 5-digit parent code: lessons, homework, grades and the teachers’ phone numbers, read only. Students find their code in the app’s Profile.",
             )}
           </p>
         </div>
@@ -81,6 +84,7 @@ export function ParentsPage() {
       )}
 
       <CodeLookup officeId={officeId} />
+      <SchoolPhone />
     </div>
   );
 }
@@ -155,6 +159,74 @@ function ReportCard({ report: r }: { report: ParentReport }) {
   );
 }
 
+// The school's phone, for the whole school: only who sees every branch changes it.
+function SchoolPhone() {
+  const settings = useParentSettings();
+  const canEdit = !!useMe().data?.all_branches;
+  if (settings.isPending) return <Loading />;
+  if (settings.isError)
+    return (
+      <ErrorNotice error={settings.error} title={t("Couldn’t load the phone")} />
+    );
+  return (
+    <SchoolPhoneForm
+      key={settings.data.updated_at}
+      saved={settings.data.school_phone}
+      canEdit={canEdit}
+    />
+  );
+}
+
+function SchoolPhoneForm({
+  saved,
+  canEdit,
+}: {
+  saved: string;
+  canEdit: boolean;
+}) {
+  const save = useSaveParentSettings();
+  const [phone, setPhone] = useState(saved);
+  return (
+    <form
+      className="card stack"
+      style={{ gap: 12 }}
+      onSubmit={(e) => {
+        e.preventDefault();
+        save.mutate({ school_phone: phone });
+      }}
+    >
+      <div>
+        <h2 style={{ margin: 0 }}>{t("The school’s phone")}</h2>
+        <p className="small muted" style={{ margin: "4px 0 0" }}>
+          {t(
+            "Parents can call it from the app, on the page with the teachers. Empty: the app shows none.",
+          )}
+        </p>
+      </div>
+      {save.isError && (
+        <Notice tone="error" title={t("Couldn’t save")}>
+          {describe(save.error)}
+        </Notice>
+      )}
+      <div className="toolbar">
+        <input
+          className="input"
+          type="tel"
+          aria-label={t("The school’s phone")}
+          disabled={!canEdit}
+          value={phone}
+          onChange={(e) => setPhone(e.target.value)}
+        />
+        {canEdit && (
+          <button className="btn" disabled={save.isPending || phone === saved}>
+            {save.isPending ? t("Saving…") : t("Save phone")}
+          </button>
+        )}
+      </div>
+    </form>
+  );
+}
+
 function CodeLookup({ officeId }: { officeId: number | undefined }) {
   const [q, setQ] = useState("");
   const codes = useParentCodes(q, officeId);
@@ -164,7 +236,7 @@ function CodeLookup({ officeId }: { officeId: number | undefined }) {
         <h2 style={{ margin: 0 }}>{t("Find a parent code")}</h2>
         <p className="small muted" style={{ margin: "4px 0 0" }}>
           {t(
-            "For a parent who asks the office. Give the code only to the student’s own parent: it shows where the child is and when.",
+            "For a parent who asks the office. Give the code only to the student’s own parent: it shows where the child is and when, and their grades.",
           )}
         </p>
       </div>

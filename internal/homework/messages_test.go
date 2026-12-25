@@ -208,7 +208,7 @@ func TestAbsence(t *testing.T) {
 		t.Errorf("the bot: %q", tg.sent[701])
 	}
 	notice := fmt.Sprintf(`SELECT count(*) FROM notifications WHERE person_kind = 'parent' AND person_id = 1 AND kind = 'attendance' AND title = 'Sardor darsga kelmadi'
-		AND body LIKE 'Matematika (Foundation Math 1), %%' AND link = '/parent/attendance/100' AND dedup_key = 'att:%s:1:absent'`, id)
+		AND body LIKE 'Matematika (Foundation Math 1), %%' AND link = '/parent/attendance/100?day=%s' AND dedup_key = 'att:%s:1:absent'`, w.svc.today().Format(time.DateOnly), id)
 	if n := w.count(notice); n != 1 {
 		t.Errorf("the app's notice: %d", n)
 	}

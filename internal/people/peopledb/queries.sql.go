@@ -1955,6 +1955,24 @@ func (q *Queries) SetTeacherNames(ctx context.Context, arg SetTeacherNamesParams
 	return result.RowsAffected(), nil
 }
 
+const setTelegramUsername = `-- name: SetTelegramUsername :execrows
+UPDATE teachers SET telegram_username = $1, updated_at = now() WHERE id = $2 AND source = 'hollihop'
+`
+
+type SetTelegramUsernameParams struct {
+	Username pgtype.Text
+	ID       int32
+}
+
+// Teachers from HolliHop alone: an account the office made has no card.
+func (q *Queries) SetTelegramUsername(ctx context.Context, arg SetTelegramUsernameParams) (int64, error) {
+	result, err := q.db.Exec(ctx, setTelegramUsername, arg.Username, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const settleSupportJoins = `-- name: SettleSupportJoins :exec
 UPDATE support_joins s SET resolved_at = now()
 WHERE s.resolved_at IS NULL
@@ -2174,6 +2192,50 @@ func (q *Queries) SystemNumberCounts(ctx context.Context, arg SystemNumberCounts
 	return i, err
 }
 
+const teacherCards = `-- name: TeacherCards :many
+
+SELECT teacher_id, first_name, last_name, coalesce(phone, '')::text AS phone, coalesce(telegram_username, '')::text AS telegram_username,
+       coalesce(photo_id, '')::text AS photo_id
+FROM teacher_cards WHERE teacher_id = ANY ($1::int[])
+`
+
+type TeacherCardsRow struct {
+	TeacherID        int32
+	FirstName        string
+	LastName         string
+	Phone            string
+	TelegramUsername string
+	PhotoID          string
+}
+
+// What parents see of teachers (spec 12.7: the view teacher_cards, 00105) ---------
+func (q *Queries) TeacherCards(ctx context.Context, ids []int32) ([]TeacherCardsRow, error) {
+	rows, err := q.db.Query(ctx, teacherCards, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []TeacherCardsRow
+	for rows.Next() {
+		var i TeacherCardsRow
+		if err := rows.Scan(
+			&i.TeacherID,
+			&i.FirstName,
+			&i.LastName,
+			&i.Phone,
+			&i.TelegramUsername,
+			&i.PhotoID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const teacherGroups = `-- name: TeacherGroups :many
 SELECT g.id, g.name, g.discipline, g.level, g.learning_type, coalesce(o.name, '')::text AS office
 FROM groups g
@@ -2248,6 +2310,64 @@ func (q *Queries) TeacherNames(ctx context.Context, ids []int32) ([]TeacherNames
 	for rows.Next() {
 		var i TeacherNamesRow
 		if err := rows.Scan(&i.ID, &i.FirstName, &i.LastName); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const teachersWithoutPhone = `-- name: TeachersWithoutPhone :many
+SELECT c.teacher_id, c.first_name, c.last_name, t.phone_raw,
+       coalesce((SELECT i.kind FROM data_quality_issues i WHERE i.person_kind = 'teacher' AND i.person_id = c.teacher_id
+                 AND i.resolved_at IS NULL AND i.kind <> 'support_account_conflict' ORDER BY i.id LIMIT 1), 'phone_missing')::text AS kind,
+       string_agg(DISTINCT g.name, ', ')::text AS groups
+FROM teacher_cards c
+JOIN teachers t ON t.id = c.teacher_id
+JOIN schedule_items s ON c.teacher_id = ANY (s.teacher_ids) AND (s.end_date IS NULL OR s.end_date >= $1::date)
+JOIN groups g ON g.id = s.group_id AND g.removed_at IS NULL
+WHERE c.phone IS NULL AND c.teacher_id > 0 AND ($2::bool OR g.office_id = ANY ($3::int[]))
+GROUP BY c.teacher_id, c.first_name, c.last_name, t.phone_raw
+ORDER BY c.last_name, c.first_name, c.teacher_id
+`
+
+type TeachersWithoutPhoneParams struct {
+	Today      pgtype.Date
+	AllOffices bool
+	OfficeIds  []int32
+}
+
+type TeachersWithoutPhoneRow struct {
+	TeacherID int32
+	FirstName string
+	LastName  string
+	PhoneRaw  string
+	Kind      string
+	Groups    string
+}
+
+// The teachers with a group of the branches now whose parents see no phone
+// number, and what is wrong with HolliHop's.
+func (q *Queries) TeachersWithoutPhone(ctx context.Context, arg TeachersWithoutPhoneParams) ([]TeachersWithoutPhoneRow, error) {
+	rows, err := q.db.Query(ctx, teachersWithoutPhone, arg.Today, arg.AllOffices, arg.OfficeIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []TeachersWithoutPhoneRow
+	for rows.Next() {
+		var i TeachersWithoutPhoneRow
+		if err := rows.Scan(
+			&i.TeacherID,
+			&i.FirstName,
+			&i.LastName,
+			&i.PhoneRaw,
+			&i.Kind,
+			&i.Groups,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

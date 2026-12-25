@@ -360,6 +360,20 @@ func (q *Queries) RevokeSession(ctx context.Context, id int64) error {
 	return err
 }
 
+const saveSettings = `-- name: SaveSettings :exec
+UPDATE parent_settings SET school_phone = $1, updated_by = $2, updated_at = now()
+`
+
+type SaveSettingsParams struct {
+	SchoolPhone string
+	UpdatedBy   string
+}
+
+func (q *Queries) SaveSettings(ctx context.Context, arg SaveSettingsParams) error {
+	_, err := q.db.Exec(ctx, saveSettings, arg.SchoolPhone, arg.UpdatedBy)
+	return err
+}
+
 const searchCodes = `-- name: SearchCodes :many
 SELECT s.client_id, s.first_name, s.last_name, c.code,
        coalesce((SELECT string_agg(g.name, ', ' ORDER BY g.name) FROM enrollments e JOIN groups g ON g.id = e.group_id
@@ -422,6 +436,25 @@ func (q *Queries) SearchCodes(ctx context.Context, arg SearchCodesParams) ([]Sea
 		return nil, err
 	}
 	return items, nil
+}
+
+const settings = `-- name: Settings :one
+
+SELECT school_phone, updated_by, updated_at FROM parent_settings
+`
+
+type SettingsRow struct {
+	SchoolPhone string
+	UpdatedBy   string
+	UpdatedAt   pgtype.Timestamptz
+}
+
+// The office's settings (12.7) ---------------------------------------------------
+func (q *Queries) Settings(ctx context.Context) (SettingsRow, error) {
+	row := q.db.QueryRow(ctx, settings)
+	var i SettingsRow
+	err := row.Scan(&i.SchoolPhone, &i.UpdatedBy, &i.UpdatedAt)
+	return i, err
 }
 
 const studentByCode = `-- name: StudentByCode :one

@@ -1305,6 +1305,7 @@ func (s *Service) RemoveWeek(ctx context.Context, teacher, group int32, day, now
 type WeekGrade struct {
 	Week      string  `json:"week"`
 	Until     string  `json:"until"`
+	GivenOn   string  `json:"-"` // the day the teacher gave it, school time
 	GroupID   int32   `json:"group_id"`
 	GroupName string  `json:"group_name"`
 	Grade     float64 `json:"grade"`
@@ -1314,21 +1315,57 @@ type WeekGrade struct {
 	TeacherName *string `json:"teacher_name"`
 }
 
-// weekGrades are a student's weeks that end in a month, newest first.
-func weekGrades(ctx context.Context, q *ratingdb.Queries, student int32, month time.Time) ([]WeekGrade, error) {
-	rows, err := q.StudentWeeks(ctx, ratingdb.StudentWeeksParams{Student: student, Since: date(month), Until: date(month.AddDate(0, 1, 0))})
+// weekGrades are a student's weeks that end from since until before until,
+// newest first.
+func (s *Service) weekGrades(ctx context.Context, q *ratingdb.Queries, student int32, since, until time.Time) ([]WeekGrade, error) {
+	rows, err := q.StudentWeeks(ctx, ratingdb.StudentWeeksParams{Student: student, Since: date(since), Until: date(until)})
 	if err != nil {
 		return nil, err
 	}
 	out := make([]WeekGrade, 0, len(rows))
 	for _, r := range rows {
-		w := WeekGrade{Week: r.Week.Time.Format(dayLayout), Until: r.Week.Time.AddDate(0, 0, 6).Format(dayLayout), GroupID: r.GroupID, GroupName: r.GroupName, From: "lessons",
+		w := WeekGrade{Week: r.Week.Time.Format(dayLayout), Until: r.Week.Time.AddDate(0, 0, 6).Format(dayLayout), GivenOn: r.RatedOn.Time.Format(dayLayout),
+			GroupID: r.GroupID, GroupName: r.GroupName, From: "lessons",
 			Scores: fives(r.Homework, r.Progress, r.Activity, r.Attendance, r.Behavior), Grade: outOfFive((r.Homework + r.Progress + r.Activity + r.Attendance + r.Behavior) / 5)}
 		if r.Weekly {
 			name := fullName(r.TeacherFirst, r.TeacherLast)
-			w.From, w.Comment, w.TeacherName = "week", &r.Comment, &name
+			w.From, w.Comment, w.TeacherName, w.GivenOn = "week", &r.Comment, &name, r.GivenAt.Time.In(s.loc).Format(dayLayout)
 		}
 		out = append(out, w)
 	}
 	return out, nil
+}
+
+// StudentWeeks are a student's weekly grades of the weeks that ended on or
+// after since, this one too, newest first (the parents' pages, spec 12.6).
+func (s *Service) StudentWeeks(ctx context.Context, student int32, since time.Time) ([]WeekGrade, error) {
+	return s.weekGrades(ctx, ratingdb.New(s.pool), student, since, s.today(s.now()).AddDate(0, 0, 7))
+}
+
+// MonthPlace is a student's month on the school's board: their rating as 0 to
+// 5 and, with enough ratings, their place.
+type MonthPlace struct {
+	Month string  `json:"month"`
+	Grade float64 `json:"grade"`
+	Place *int    `json:"place"`
+	Of    int     `json:"of"`
+}
+
+// StudentMonth is a student's present month; nil without a rating in it.
+func (s *Service) StudentMonth(ctx context.Context, student int32) (*MonthPlace, error) {
+	month := MonthOf(s.today(s.now()))
+	b, err := s.month(ctx, month)
+	if err != nil {
+		return nil, err
+	}
+	st := b.by[student]
+	if st == nil {
+		return nil, nil
+	}
+	out := MonthPlace{Month: month.Format(monthLayout), Grade: outOfFive(st.rating * 2), Of: len(b.ranked)}
+	if st.eligible && !st.hidden {
+		place := st.rank
+		out.Place = &place
+	}
+	return &out, nil
 }

@@ -720,3 +720,29 @@ WHERE @teacher_id::int = ANY (s.teacher_ids) AND g.office_id IS NOT NULL
 -- The branch a teacher is a support teacher of already.
 -- name: SupportOfficeOf :one
 SELECT office_id FROM support_teachers WHERE teacher_id = @teacher_id;
+
+-- What parents see of teachers (spec 12.7: the view teacher_cards, 00105) ---------
+
+-- name: TeacherCards :many
+SELECT teacher_id, first_name, last_name, coalesce(phone, '')::text AS phone, coalesce(telegram_username, '')::text AS telegram_username,
+       coalesce(photo_id, '')::text AS photo_id
+FROM teacher_cards WHERE teacher_id = ANY (@ids::int[]);
+
+-- Teachers from HolliHop alone: an account the office made has no card.
+-- name: SetTelegramUsername :execrows
+UPDATE teachers SET telegram_username = sqlc.narg('username'), updated_at = now() WHERE id = @id AND source = 'hollihop';
+
+-- The teachers with a group of the branches now whose parents see no phone
+-- number, and what is wrong with HolliHop's.
+-- name: TeachersWithoutPhone :many
+SELECT c.teacher_id, c.first_name, c.last_name, t.phone_raw,
+       coalesce((SELECT i.kind FROM data_quality_issues i WHERE i.person_kind = 'teacher' AND i.person_id = c.teacher_id
+                 AND i.resolved_at IS NULL AND i.kind <> 'support_account_conflict' ORDER BY i.id LIMIT 1), 'phone_missing')::text AS kind,
+       string_agg(DISTINCT g.name, ', ')::text AS groups
+FROM teacher_cards c
+JOIN teachers t ON t.id = c.teacher_id
+JOIN schedule_items s ON c.teacher_id = ANY (s.teacher_ids) AND (s.end_date IS NULL OR s.end_date >= @today::date)
+JOIN groups g ON g.id = s.group_id AND g.removed_at IS NULL
+WHERE c.phone IS NULL AND c.teacher_id > 0 AND (@all_offices::bool OR g.office_id = ANY (@office_ids::int[]))
+GROUP BY c.teacher_id, c.first_name, c.last_name, t.phone_raw
+ORDER BY c.last_name, c.first_name, c.teacher_id;

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"net/http"
 	"strconv"
 	"strings"
@@ -15,7 +16,6 @@ import (
 	"github.com/nazacd/makonbook-api/internal/auth"
 	"github.com/nazacd/makonbook-api/internal/people"
 	"github.com/nazacd/makonbook-api/internal/platform/httpx"
-	"github.com/nazacd/makonbook-api/internal/platform/ratelimit"
 )
 
 // Error codes of parents' access (see api/openapi.yaml).
@@ -24,13 +24,11 @@ const (
 	CodeInvalidReport = "invalid_report"
 )
 
-// A code has 5 digits, so it can be guessed: tries are limited per network
-// and per phone, and many wrong codes in an hour alert the admins.
+// Many wrong codes in an hour alert the admins (the limits: guard.go). One
+// network alone can't reach alarmWrong: it has its own.
 const (
-	tryWindow      = 15 * time.Minute
-	triesPerIP     = 10
-	triesPerDevice = 5
-	alarmWrong     = 50 // wrong codes in an hour, from anywhere
+	alarmWrong   = 50 // from anywhere
+	alarmNetwork = 20 // from one network
 )
 
 type Handler struct {
@@ -38,8 +36,7 @@ type Handler struct {
 	location   *time.Location
 	requireMe  func(http.HandlerFunc) http.HandlerFunc // auth.Require: students' and teachers' tokens
 	trustProxy bool
-	byIP       *ratelimit.Limiter
-	byDevice   *ratelimit.Limiter
+	guard      *guard
 	log        *slog.Logger
 
 	// seen is told that a child's parent used the app (spec 31).
@@ -57,8 +54,7 @@ type Handler struct {
 func NewHandler(svc *Service, location *time.Location, requireMe func(http.HandlerFunc) http.HandlerFunc, trustProxy bool, log *slog.Logger) *Handler {
 	return &Handler{
 		svc: svc, location: location, requireMe: requireMe, trustProxy: trustProxy, log: log,
-		byIP: ratelimit.New(triesPerIP, tryWindow), byDevice: ratelimit.New(triesPerDevice, tryWindow),
-		wrong: map[string]int{},
+		guard: newGuard(), wrong: map[string]int{},
 	}
 }
 
@@ -136,10 +132,12 @@ func (h *Handler) login(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, r, http.StatusBadRequest, httpx.CodeBadRequest, "code and device_id are required")
 		return
 	}
-	ip, now := httpx.ClientIP(r, h.trustProxy), time.Now()
-	if !h.byIP.Allow(ip, now) || !h.byDevice.Allow(req.DeviceID, now) {
-		w.Header().Set("Retry-After", strconv.Itoa(int(tryWindow.Seconds())))
-		httpx.WriteError(w, r, http.StatusTooManyRequests, httpx.CodeRateLimited, "too many tries, wait 15 minutes")
+	ip, now := network(httpx.ClientIP(r, h.trustProxy)), time.Now()
+	try, wait := h.guard.begin(ip, req.DeviceID, now)
+	if try == nil {
+		minutes := int(math.Ceil(wait.Minutes()))
+		w.Header().Set("Retry-After", strconv.Itoa(int(math.Ceil(wait.Seconds()))))
+		httpx.WriteError(w, r, http.StatusTooManyRequests, httpx.CodeRateLimited, fmt.Sprintf("too many wrong codes, try again in %d min", minutes))
 		return
 	}
 	token, child, err := h.svc.Login(r.Context(), req.Code, req.DeviceID)
@@ -148,14 +146,17 @@ func (h *Handler) login(w http.ResponseWriter, r *http.Request) {
 		h.wrongCode(r.Context(), ip, now)
 		httpx.WriteError(w, r, http.StatusUnauthorized, CodeInvalidCode, "no student has this code")
 	case err != nil:
+		try.undo()
 		h.internal(w, r, "login", err)
 	default:
+		try.right(child.ClientID)
 		httpx.WriteJSON(w, r, http.StatusOK, map[string]any{"token": token, "child": child})
 	}
 }
 
-// wrongCode counts a wrong code; past alarmWrong in an hour the admins are
-// told once, with the networks most of them came from.
+// wrongCode counts a wrong code; past alarmWrong in an hour, or alarmNetwork
+// from one network, the admins are told once, with the networks most of them
+// came from.
 func (h *Handler) wrongCode(ctx context.Context, ip string, now time.Time) {
 	h.mu.Lock()
 	hour := now.Truncate(time.Hour)
@@ -167,7 +168,7 @@ func (h *Handler) wrongCode(ctx context.Context, ip string, now time.Time) {
 	for _, n := range h.wrong {
 		total += n
 	}
-	alarm := total >= alarmWrong && !h.alarmed
+	alarm := (total >= alarmWrong || h.wrong[ip] >= alarmNetwork) && !h.alarmed
 	var top []string
 	if alarm {
 		h.alarmed = true

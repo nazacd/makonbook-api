@@ -60,6 +60,7 @@ func (h *Handler) registerAccounts(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/me/phone/verify", h.Require(h.myPhoneVerify))
 	mux.HandleFunc("POST /v1/me/phone/telegram", h.Require(h.myPhoneTelegram))
 	mux.HandleFunc("PUT /v1/me/profile", h.Require(h.setProfile))
+	mux.HandleFunc("PUT /v1/me/telegram-username", h.Require(h.setTelegramUsername))
 	mux.HandleFunc("PUT /v1/me/ai-permission", h.RequireAllowingDefaultPassword(h.setAIPermission))
 	mux.HandleFunc("PUT /v1/me/chat-rules", h.RequireAllowingDefaultPassword(h.acceptChatRules))
 	mux.HandleFunc("GET "+photoPath+"{id}", h.servePhoto)

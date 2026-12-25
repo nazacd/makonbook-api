@@ -618,3 +618,21 @@ func deref(s *string) string {
 	}
 	return *s
 }
+
+// OutOfFive is a percent as the 0 to 5 parents read, with one decimal (spec
+// 12.6): the course grade, its parts and each exam's result.
+func OutOfFive(percent float64) float64 { return round1(percent / 20) }
+
+// ResultDays is the school's date each of a student's exams' results came out
+// (last), by the exam's id.
+func (s *Service) ResultDays(ctx context.Context, student int32) (map[string]string, error) {
+	rows, err := examsdb.New(s.pool).ResultDays(ctx, student)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]string, len(rows))
+	for _, r := range rows {
+		out[uuidString(r.ExamID)] = s.day(r.PublishedAt)
+	}
+	return out, nil
+}

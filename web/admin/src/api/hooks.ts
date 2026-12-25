@@ -559,6 +559,30 @@ export function useParentCodes(q: string, officeId: number | undefined) {
   });
 }
 
+export type ParentSettings = Schemas["ParentSettings"];
+
+/** The parents' part of the app: the school's phone (spec 12.7). */
+export function useParentSettings() {
+  return useQuery({
+    queryKey: ["parent-settings"],
+    queryFn: () => call(api.GET("/v1/admin/parent-settings")),
+  });
+}
+
+export function useSaveParentSettings() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: { school_phone: string }) =>
+      call(
+        api.PUT("/v1/admin/parent-settings", {
+          params: { header: CSRF },
+          body,
+        }),
+      ),
+    onSuccess: (now) => qc.setQueryData(["parent-settings"], now),
+  });
+}
+
 export type PracticeReport = Schemas["AdminPracticeReport"];
 
 /** Students' issue reports on questions (spec 9.6): open or resolved, newest first. */

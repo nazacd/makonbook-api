@@ -1144,6 +1144,13 @@ type ParentSession struct {
 	RevokedAt       pgtype.Timestamptz
 }
 
+type ParentSetting struct {
+	One         bool
+	SchoolPhone string
+	UpdatedBy   string
+	UpdatedAt   pgtype.Timestamptz
+}
+
 type ParkedQuestion struct {
 	ID              pgtype.UUID
 	StudentClientID int32
@@ -1907,20 +1914,30 @@ type SyncRun struct {
 }
 
 type Teacher struct {
-	ID              int32
-	FirstName       string
-	LastName        string
-	PhoneRaw        string
-	LoginPhone      pgtype.Text
-	Fired           bool
-	DeactivatedAt   pgtype.Timestamptz
-	CreatedAt       pgtype.Timestamptz
-	UpdatedAt       pgtype.Timestamptz
-	ActivatedAt     pgtype.Timestamptz
-	FirstNameCustom pgtype.Text
-	LastNameCustom  pgtype.Text
-	Source          string
-	MissingAt       pgtype.Timestamptz
+	ID               int32
+	FirstName        string
+	LastName         string
+	PhoneRaw         string
+	LoginPhone       pgtype.Text
+	Fired            bool
+	DeactivatedAt    pgtype.Timestamptz
+	CreatedAt        pgtype.Timestamptz
+	UpdatedAt        pgtype.Timestamptz
+	ActivatedAt      pgtype.Timestamptz
+	FirstNameCustom  pgtype.Text
+	LastNameCustom   pgtype.Text
+	Source           string
+	MissingAt        pgtype.Timestamptz
+	TelegramUsername pgtype.Text
+}
+
+type TeacherCard struct {
+	TeacherID        int32
+	FirstName        string
+	LastName         string
+	TelegramUsername pgtype.Text
+	PhotoID          pgtype.Text
+	Phone            pgtype.Text
 }
 
 type TeacherPortrait struct {

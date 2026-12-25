@@ -41,6 +41,14 @@ UPDATE parent_sessions SET revoked_at = now() WHERE id = @id AND revoked_at IS N
 -- name: Child :one
 SELECT client_id, first_name, last_name FROM students WHERE client_id = @client_id;
 
+-- The office's settings (12.7) ---------------------------------------------------
+
+-- name: Settings :one
+SELECT school_phone, updated_by, updated_at FROM parent_settings;
+
+-- name: SaveSettings :exec
+UPDATE parent_settings SET school_phone = @school_phone, updated_by = @updated_by, updated_at = now();
+
 -- Reports ----------------------------------------------------------------------
 
 -- name: InsertReport :one

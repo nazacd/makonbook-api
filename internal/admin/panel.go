@@ -255,6 +255,9 @@ type dataQualityResponse struct {
 	Issues []people.OpenIssue   `json:"issues"` // people who can't sign in
 	// ParentNumbers: whether HolliHop lets the system write to the parents.
 	ParentNumbers people.SystemNumbers `json:"parent_numbers"`
+	// TeachersWithoutPhone: teachers whose students' parents see no number to
+	// call (spec 12.7).
+	TeachersWithoutPhone []people.TeacherWithoutPhone `json:"teachers_without_phone"`
 }
 
 // dataQuality is what admins should fix in HolliHop: groups (no teacher,
@@ -281,7 +284,12 @@ func (h *Handler) dataQuality(w http.ResponseWriter, r *http.Request) {
 		h.internal(w, r, "parents' numbers", err)
 		return
 	}
-	httpx.WriteJSON(w, r, http.StatusOK, dataQualityResponse{Groups: groups, Issues: issues, ParentNumbers: numbers})
+	silent, err := h.panel.People.TeachersWithoutPhone(r.Context(), sc, today)
+	if err != nil {
+		h.internal(w, r, "teachers without a phone", err)
+		return
+	}
+	httpx.WriteJSON(w, r, http.StatusOK, dataQualityResponse{Groups: groups, Issues: issues, ParentNumbers: numbers, TeachersWithoutPhone: silent})
 }
 
 // CodeNotMergeable: the accounts of a self_account_conflict issue changed

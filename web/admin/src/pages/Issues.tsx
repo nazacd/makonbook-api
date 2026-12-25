@@ -60,6 +60,7 @@ export function IssuesPage() {
   const people = all.filter((i) => !i.kind.startsWith('parent_phone'));
   const parents = all.filter((i) => i.kind.startsWith('parent_phone'));
   const numbers = data.data?.parent_numbers;
+  const silent = data.data?.teachers_without_phone ?? [];
   const canMerge = !!useMe().data?.rights.includes('merge_accounts');
   const merge = useMergeWebAccount();
   type Issue = (typeof people)[number];
@@ -263,6 +264,51 @@ export function IssuesPage() {
                     <tr>
                       <td colSpan={4}>
                         <Empty>{t('Every student has a parent’s number.')}</Empty>
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </section>
+
+          <section className="stack" style={{ gap: 10 }}>
+            <div>
+              <h2>
+                {t('Teachers parents can’t call')} <span className="faint tabular">{silent.length}</span>
+              </h2>
+              <p className="small muted" style={{ margin: '4px 0 0' }}>
+                {t('Parents see each teacher’s phone number in the app. These teachers have none that is surely their own. Correct it in HolliHop, or put their own number on the Employees page.')}
+              </p>
+            </div>
+            <div className="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>{t('Teacher')}</th>
+                    <th>{t('Problem')}</th>
+                    <th>{t('Phone in HolliHop')}</th>
+                    <th>{t('Groups')}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {silent.map((i) => (
+                    <tr key={i.id}>
+                      <td>
+                        {i.last_name} {i.first_name}
+                        <div className="small faint">{t('Teacher, HolliHop id {id}', { id: i.id })}</div>
+                      </td>
+                      <td>
+                        <span className="chip warning">{phoneProblem(i.kind)}</span>
+                      </td>
+                      <td className="tabular">{i.phone || <span className="faint">—</span>}</td>
+                      <td className="small muted">{i.groups}</td>
+                    </tr>
+                  ))}
+                  {silent.length === 0 && (
+                    <tr>
+                      <td colSpan={4}>
+                        <Empty>{t('Parents can call every teacher.')}</Empty>
                       </td>
                     </tr>
                   )}

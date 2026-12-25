@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strconv"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -58,7 +57,7 @@ func (s *Service) Absences(ctx context.Context) (int, error) {
 			}
 			a := about{kind: KindAbsence, session: l.ID, channels: Channels{SMS: after(smsSince), Telegram: after(tgSince)},
 				lesson: Lesson{Group: l.GroupName, Subject: subject, Day: l.Date.Time},
-				notice: push.Notice{Kind: "attendance", Link: "/parent/attendance/" + strconv.Itoa(int(l.GroupID)), Dedup: "att:" + uuidString(l.ID)}}
+				notice: push.Notice{Kind: "attendance", Link: push.LinkLesson(l.GroupID, dayString(l.Date)), Dedup: "att:" + uuidString(l.ID)}}
 			if doubt == "" {
 				if took, err := q.TakeAbsenceLesson(ctx, homeworkdb.TakeAbsenceLessonParams{SessionID: l.ID, Now: ts(now)}); err != nil {
 					return err

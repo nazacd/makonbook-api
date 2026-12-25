@@ -1,6 +1,6 @@
 // Package parents is parents' access (spec 12). There are no parent accounts:
 // every student has a permanent 5-digit parent code; a parent who enters it in
-// the app gets a read-only view of that child (classes, schedule, attendance)
+// the app gets a read-only view of that child (the pages: internal/parentpages)
 // and can report a problem to the admins. Parent sessions are kept apart from
 // students' and teachers' (auth), so a parent's token opens nothing else.
 package parents
@@ -192,6 +192,12 @@ func (s *Service) Authenticate(ctx context.Context, token string) (Session, erro
 	return Session{ID: row.ID, Student: row.StudentClientID, DeviceID: row.DeviceID}, nil
 }
 
+// ChildOf is the session's child.
+func (s *Service) ChildOf(ctx context.Context, sess Session) (Child, error) {
+	c, err := parentsdb.New(s.pool).Child(ctx, sess.Student)
+	return Child{ClientID: c.ClientID, FirstName: c.FirstName, LastName: c.LastName}, err
+}
+
 func (s *Service) Logout(ctx context.Context, sess Session) error {
 	return parentsdb.New(s.pool).RevokeSession(ctx, sess.ID)
 }
@@ -203,7 +209,7 @@ type ChildView struct {
 }
 
 func (s *Service) Child(ctx context.Context, sess Session, today time.Time) (ChildView, error) {
-	c, err := parentsdb.New(s.pool).Child(ctx, sess.Student)
+	c, err := s.ChildOf(ctx, sess)
 	if err != nil {
 		return ChildView{}, err
 	}
@@ -214,12 +220,50 @@ func (s *Service) Child(ctx context.Context, sess Session, today time.Time) (Chi
 	if groups == nil {
 		groups = []people.GroupInfo{}
 	}
-	return ChildView{Child: Child{ClientID: c.ClientID, FirstName: c.FirstName, LastName: c.LastName}, Groups: groups}, nil
+	return ChildView{Child: c, Groups: groups}, nil
 }
 
 // Attendance is the child's attendance table, as the student sees it.
 func (s *Service) Attendance(ctx context.Context, sess Session, today time.Time) ([]attendance.GroupAttendance, error) {
 	return s.attendance.StudentTable(ctx, sess.Student, today)
+}
+
+// Settings is what the office sets for the parents' part of the app.
+type Settings struct {
+	// SchoolPhone is the number parents can call (E.164); "" for none.
+	SchoolPhone string    `json:"school_phone"`
+	UpdatedBy   string    `json:"updated_by"`
+	UpdatedAt   time.Time `json:"updated_at"`
+}
+
+// Settings reads them.
+func (s *Service) Settings(ctx context.Context) (Settings, error) {
+	r, err := parentsdb.New(s.pool).Settings(ctx)
+	return Settings{SchoolPhone: r.SchoolPhone, UpdatedBy: r.UpdatedBy, UpdatedAt: r.UpdatedAt.Time.UTC()}, err
+}
+
+// SchoolPhone is the number parents can call; nil for none.
+func (s *Service) SchoolPhone(ctx context.Context) (*string, error) {
+	r, err := parentsdb.New(s.pool).Settings(ctx)
+	if err != nil || r.SchoolPhone == "" {
+		return nil, err
+	}
+	return &r.SchoolPhone, nil
+}
+
+// SaveSettings changes them. *InvalidError for a phone that isn't one.
+func (s *Service) SaveSettings(ctx context.Context, by, phone string) (Settings, error) {
+	if phone = strings.TrimSpace(phone); phone != "" {
+		e164, ok := people.NormalizePhone(phone)
+		if !ok {
+			return Settings{}, &InvalidError{"the phone is a number like +998 71 200 00 00"}
+		}
+		phone = e164
+	}
+	if err := parentsdb.New(s.pool).SaveSettings(ctx, parentsdb.SaveSettingsParams{SchoolPhone: phone, UpdatedBy: by}); err != nil {
+		return Settings{}, err
+	}
+	return s.Settings(ctx)
 }
 
 // Reports --------------------------------------------------------------------

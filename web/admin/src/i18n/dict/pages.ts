@@ -314,8 +314,8 @@ export const ru: Dict = {
   // Parents (Parents.tsx).
   '{when}, written in Uzbek': '{when}, на узбекском',
   '{when}, written in Russian': '{when}, на русском',
-  'Parents follow their child in the app with the child’s 5-digit parent code: classes, schedule and attendance, read only. Students find their code in the app’s Profile.':
-    'Родители следят за ребёнком в приложении по его 5-значному коду для родителей: группы, расписание и посещаемость, только просмотр. Ученики находят код в профиле приложения.',
+  'Parents follow their child in the app with the child’s 5-digit parent code: lessons, homework, grades and the teachers’ phone numbers, read only. Students find their code in the app’s Profile.':
+    'Родители следят за ребёнком в приложении по его 5-значному коду для родителей: уроки, домашние задания, оценки и телефоны учителей, только просмотр. Ученики находят код в профиле приложения.',
   'Show reports': 'Показать обращения',
   'To answer': 'Без ответа',
   Handled: 'Обработано',
@@ -326,8 +326,8 @@ export const ru: Dict = {
   'Answer the parent sees in the app (optional, in their language)': 'Ответ, который родитель увидит в приложении (необязательно, на его языке)',
   'Mark handled': 'Отметить обработанным',
   'Find a parent code': 'Найти код для родителей',
-  'For a parent who asks the office. Give the code only to the student’s own parent: it shows where the child is and when.':
-    'Для родителя, который обратился в администрацию. Давайте код только родителю самого ученика: по нему видно, где ребёнок и когда.',
+  'For a parent who asks the office. Give the code only to the student’s own parent: it shows where the child is and when, and their grades.':
+    'Для родителя, который обратился в администрацию. Давайте код только родителю самого ученика: по нему видно, где ребёнок и когда, и его оценки.',
   'Student’s name': 'Имя ученика',
   'Couldn’t search': 'Не удалось выполнить поиск',
   'No current student of your branches by that name.': 'В ваших филиалах нет текущего ученика с таким именем.',
@@ -712,6 +712,19 @@ export const ru: Dict = {
   'Parents without a number get no SMS or Telegram message when the support teacher marks homework not done, and neither does a number on more than 5 students. Put each parent’s own mobile number in the student’s contact persons in HolliHop.': 'Родители без номера не получат SMS и сообщение в Telegram, когда преподаватель поддержки отметит домашнее задание как не сделанное; не получит и номер, указанный больше чем у 5 учеников. Укажите собственный мобильный номер каждого родителя в контактных лицах ученика в HolliHop.',
   'One parent’s number on many students': 'Один номер родителя у многих учеников',
   'Every student has a parent’s number.': 'У всех учеников есть номер родителя.',
+
+  // The parents' part of the app: the school's phone, teachers without a number (spec 12.7).
+  'Couldn’t load the phone': 'Не удалось загрузить телефон',
+  'The school’s phone': 'Телефон школы',
+  'Parents can call it from the app, on the page with the teachers. Empty: the app shows none.':
+    'Родители могут позвонить по нему из приложения, на странице с учителями. Если поле пустое, приложение его не показывает.',
+  'Save phone': 'Сохранить телефон',
+  'Teachers parents can’t call':
+    'Учителя, которым родители не могут позвонить',
+  'Parents see each teacher’s phone number in the app. These teachers have none that is surely their own. Correct it in HolliHop, or put their own number on the Employees page.':
+    'Родители видят в приложении номер телефона каждого учителя. У этих учителей нет номера, который точно принадлежит им. Исправьте его в HolliHop или укажите их собственный номер на странице «Сотрудники».',
+  'Parents can call every teacher.':
+    'Родители могут позвонить каждому учителю.',
 };
 
 export const uz: Dict = {
@@ -1016,8 +1029,8 @@ export const uz: Dict = {
   // Parents (Parents.tsx).
   '{when}, written in Uzbek': '{when}, oʻzbek tilida',
   '{when}, written in Russian': '{when}, rus tilida',
-  'Parents follow their child in the app with the child’s 5-digit parent code: classes, schedule and attendance, read only. Students find their code in the app’s Profile.':
-    'Ota-onalar farzandini ilovada uning 5 xonali ota-ona kodi orqali kuzatadi: guruhlar, jadval va davomat, faqat koʻrish uchun. Oʻquvchilar kodini ilovadagi Profil boʻlimida topadi.',
+  'Parents follow their child in the app with the child’s 5-digit parent code: lessons, homework, grades and the teachers’ phone numbers, read only. Students find their code in the app’s Profile.':
+    'Ota-onalar farzandini ilovada uning 5 xonali ota-ona kodi orqali kuzatadi: darslar, uy vazifalari, baholar va oʻqituvchilarning telefon raqamlari, faqat koʻrish uchun. Oʻquvchilar kodini ilovadagi Profil boʻlimida topadi.',
   'Show reports': 'Murojaatlarni koʻrsatish',
   'To answer': 'Javob kutmoqda',
   Handled: 'Koʻrib chiqilgan',
@@ -1028,8 +1041,8 @@ export const uz: Dict = {
   'Answer the parent sees in the app (optional, in their language)': 'Ota-ona ilovada koʻradigan javob (ixtiyoriy, uning tilida)',
   'Mark handled': 'Koʻrib chiqildi deb belgilash',
   'Find a parent code': 'Ota-ona kodini topish',
-  'For a parent who asks the office. Give the code only to the student’s own parent: it shows where the child is and when.':
-    'Maʼmuriyatga murojaat qilgan ota-ona uchun. Kodni faqat oʻquvchining oʻz ota-onasiga bering: u bolaning qayerda va qachon ekanini koʻrsatadi.',
+  'For a parent who asks the office. Give the code only to the student’s own parent: it shows where the child is and when, and their grades.':
+    'Maʼmuriyatga murojaat qilgan ota-ona uchun. Kodni faqat oʻquvchining oʻz ota-onasiga bering: u bolaning qayerda va qachon ekanini va baholarini koʻrsatadi.',
   'Student’s name': 'Oʻquvchi ismi',
   'Couldn’t search': 'Qidirib boʻlmadi',
   'No current student of your branches by that name.': 'Filiallaringizda bunday ismli joriy oʻquvchi yoʻq.',
@@ -1371,4 +1384,17 @@ export const uz: Dict = {
   'Parents without a number get no SMS or Telegram message when the support teacher marks homework not done, and neither does a number on more than 5 students. Put each parent’s own mobile number in the student’s contact persons in HolliHop.': 'Qoʻshimcha yordam oʻqituvchisi uy vazifasini bajarilmagan deb belgilaganda, raqami yoʻq ota-onalarga SMS ham, Telegram xabari ham bormaydi; 5 tadan ortiq oʻquvchida turgan raqamga ham bormaydi. HolliHopʼda oʻquvchining kontakt shaxslariga har bir ota-onaning oʻz mobil raqamini yozing.',
   'One parent’s number on many students': 'Koʻp oʻquvchida bitta ota-ona raqami',
   'Every student has a parent’s number.': 'Barcha oʻquvchilarning ota-ona raqami bor.',
+
+  // The parents' part of the app: the school's phone, teachers without a number (spec 12.7).
+  'Couldn’t load the phone': 'Telefonni yuklab boʻlmadi',
+  'The school’s phone': 'Maktab telefoni',
+  'Parents can call it from the app, on the page with the teachers. Empty: the app shows none.':
+    'Ota-onalar unga ilovadan, oʻqituvchilar sahifasidan qoʻngʻiroq qila oladi. Boʻsh boʻlsa, ilova koʻrsatmaydi.',
+  'Save phone': 'Telefonni saqlash',
+  'Teachers parents can’t call':
+    'Ota-onalar qoʻngʻiroq qila olmaydigan oʻqituvchilar',
+  'Parents see each teacher’s phone number in the app. These teachers have none that is surely their own. Correct it in HolliHop, or put their own number on the Employees page.':
+    'Ota-onalar ilovada har bir oʻqituvchining telefon raqamini koʻradi. Bu oʻqituvchilarda aniq oʻziniki boʻlgan raqam yoʻq. HolliHopda toʻgʻrilang yoki «Xodimlar» sahifasida oʻz raqamini kiriting.',
+  'Parents can call every teacher.':
+    'Ota-onalar har bir oʻqituvchiga qoʻngʻiroq qila oladi.',
 };

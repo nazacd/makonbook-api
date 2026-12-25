@@ -17,6 +17,8 @@ func (h *Handler) registerParents(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/admin/parent-reports", parents(h.parentReports))
 	mux.HandleFunc("POST /v1/admin/parent-reports/{id}/handled", parents(h.handleParentReport))
 	mux.HandleFunc("GET /v1/admin/parent-codes", parents(h.parentCodes))
+	mux.HandleFunc("GET /v1/admin/parent-settings", parents(h.parentSettings))
+	mux.HandleFunc("PUT /v1/admin/parent-settings", parents(h.saveParentSettings))
 }
 
 func (h *Handler) parentReports(w http.ResponseWriter, r *http.Request) {
@@ -74,4 +76,42 @@ func (h *Handler) parentCodes(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	httpx.WriteJSON(w, r, http.StatusOK, map[string]any{"students": list})
+}
+
+func (h *Handler) parentSettings(w http.ResponseWriter, r *http.Request) {
+	out, err := h.panel.Parents.Settings(r.Context())
+	if err != nil {
+		h.internal(w, r, "parents' settings", err)
+		return
+	}
+	httpx.WriteJSON(w, r, http.StatusOK, out)
+}
+
+// saveParentSettings: for the whole school, so for who sees every branch.
+func (h *Handler) saveParentSettings(w http.ResponseWriter, r *http.Request) {
+	p, _ := PrincipalFrom(r.Context())
+	if !p.Scope().All {
+		httpx.WriteError(w, r, http.StatusForbidden, httpx.CodeForbidden, "only someone who sees every branch changes this")
+		return
+	}
+	var req struct {
+		SchoolPhone *string `json:"school_phone"`
+	}
+	if !httpx.DecodeJSON(w, r, &req) {
+		return
+	}
+	if req.SchoolPhone == nil {
+		httpx.WriteError(w, r, http.StatusBadRequest, httpx.CodeBadRequest, "school_phone is needed")
+		return
+	}
+	out, err := h.panel.Parents.SaveSettings(r.Context(), p.Name, *req.SchoolPhone)
+	var bad *parents.InvalidError
+	switch {
+	case errors.As(err, &bad):
+		httpx.WriteError(w, r, http.StatusUnprocessableEntity, "invalid_parent_settings", bad.Reason)
+	case err != nil:
+		h.internal(w, r, "save parents' settings", err)
+	default:
+		httpx.WriteJSON(w, r, http.StatusOK, out)
+	}
 }

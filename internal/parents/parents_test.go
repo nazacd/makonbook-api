@@ -251,29 +251,25 @@ func TestParents(t *testing.T) {
 	}
 }
 
-// Tries are limited per phone and per network; many wrong codes in an hour
-// tell the admins once.
-func TestGuessing(t *testing.T) {
-	note := &notes{}
-	h := NewHandler(&Service{notifier: note}, time.UTC, nil, true, slog.New(slog.NewTextHandler(io.Discard, nil)))
+// Many wrong codes in an hour tell the admins once; so do fewer from one
+// network, which can't reach that number by itself.
+func TestAlarm(t *testing.T) {
 	now := time.Date(2026, 10, 24, 10, 5, 0, 0, time.UTC)
-	allowed := 0
-	for range 20 {
-		if h.byDevice.Allow("phone", now) {
-			allowed++
+	for name, c := range map[string]struct {
+		networks int
+		says     string
+	}{"many networks": {4, `50 wrong codes this hour.*10\.0\.0\.`}, "one network": {1, `20 wrong codes this hour.*10\.0\.0\.0 \(20\)`}} {
+		note := &notes{}
+		h := NewHandler(&Service{notifier: note}, time.UTC, nil, true, slog.New(slog.DiscardHandler))
+		for i := range alarmWrong + 30 {
+			h.wrongCode(t.Context(), fmt.Sprintf("10.0.0.%d", i%c.networks), now)
 		}
-	}
-	if allowed != triesPerDevice {
-		t.Errorf("per phone: %d allowed", allowed)
-	}
-	for i := range alarmWrong + 30 {
-		h.wrongCode(t.Context(), fmt.Sprintf("10.0.0.%d", i%3), now)
-	}
-	if len(note.msgs) != 1 || !regexp.MustCompile(`50 wrong codes this hour.*10\.0\.0\.`).MatchString(note.msgs[0]) {
-		t.Errorf("alarm: %q", note.msgs)
-	}
-	h.wrongCode(t.Context(), "10.0.0.9", now.Add(time.Hour))
-	if len(note.msgs) != 1 {
-		t.Errorf("a new hour starts counting again: %q", note.msgs)
+		if len(note.msgs) != 1 || !regexp.MustCompile(c.says).MatchString(note.msgs[0]) {
+			t.Errorf("%s: %q", name, note.msgs)
+		}
+		h.wrongCode(t.Context(), "10.0.0.9", now.Add(time.Hour))
+		if len(note.msgs) != 1 {
+			t.Errorf("%s: a new hour starts counting again: %q", name, note.msgs)
+		}
 	}
 }

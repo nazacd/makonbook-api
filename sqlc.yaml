@@ -92,6 +92,14 @@ sql:
         sql_package: pgx/v5
   - engine: postgresql
     schema: db/migrations
+    queries: internal/parentpages/queries.sql
+    gen:
+      go:
+        package: parentpagesdb
+        out: internal/parentpages/parentpagesdb
+        sql_package: pgx/v5
+  - engine: postgresql
+    schema: db/migrations
     queries: internal/demo/queries.sql
     gen:
       go:

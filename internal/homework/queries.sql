@@ -302,6 +302,65 @@ LEFT JOIN offices o ON o.id = g.office_id
 WHERE m.student_client_id = @student_client_id AND c.day >= @since::date AND c.status = 'finished'
 ORDER BY c.day DESC, c.starts_at DESC, c.id;
 
+-- A child's lessons between two days, for their parents' diary (12.6): the
+-- lesson days they were on the group's list for, and every lesson the
+-- attendance (the app's or HolliHop's) or a finished homework check names them
+-- in. With what decides the state (diary.go): the attendance as Sight has it,
+-- HolliHop's own mark of a day that is over (its pass: absent), the check's.
+-- name: ChildLessons :many
+WITH days AS (
+    SELECT d.group_id, d.date FROM lesson_days d
+    JOIN enrollments e ON e.group_id = d.group_id AND e.student_client_id = @student
+    WHERE d.date BETWEEN @from_day::date AND @to_day::date
+      AND (e.begin_date IS NULL OR e.begin_date <= d.date) AND (e.end_date IS NULL OR e.end_date >= d.date)
+      AND (e.weekdays = 0 OR e.weekdays & (1 << (extract(isodow FROM d.date)::int - 1)) <> 0)
+    UNION
+    SELECT r.group_id, r.date FROM attendance_records r
+    WHERE r.student_client_id = @student AND r.date BETWEEN @from_day::date AND @to_day::date AND r.date < @today::date
+    UNION
+    SELECT se.group_id, se.date FROM attendance_marks m JOIN attendance_sessions se ON se.id = m.session_id
+    WHERE m.student_client_id = @student AND se.date BETWEEN @from_day::date AND @to_day::date AND m.state <> 'pending'
+    UNION
+    SELECT c.group_id, c.day FROM homework_marks m JOIN homework_checks c ON c.id = m.check_id
+    WHERE m.student_client_id = @student AND c.day BETWEEN @from_day::date AND @to_day::date AND c.status = 'finished'
+)
+SELECT d.group_id::int AS group_id, g.name AS group_name, d.date::date AS date, pl.begin_time::time AS begin_time, pl.end_time::time AS end_time,
+       coalesce(pl.room, '')::text AS room,
+       (se.id IS NOT NULL)::bool AS held, se.starts_at, se.ends_at,
+       coalesce(m.state, '')::text AS state, coalesce(m.source IN ('teacher', 'admin'), false)::bool AS by_hand,
+       (se.finished_at IS NOT NULL)::bool AS finished, coalesce(se.finished_by = 'auto', false)::bool AS by_itself,
+       greatest(se.ends_at, se.finished_at, x.marks_at)::timestamptz AS since, coalesce(x.there, 0)::int AS there, coalesce(x.absent, 0)::int AS absent,
+       r.pass, hm.done, c.ends_at AS check_ends_at
+FROM days d
+JOIN groups g ON g.id = d.group_id
+LEFT JOIN LATERAL (SELECT min(s.begin_time) AS begin_time, max(s.end_time) AS end_time,
+                          string_agg(DISTINCT s.classroom, ', ') FILTER (WHERE s.classroom <> '') AS room
+                   FROM lesson_days ld JOIN schedule_items s ON s.group_id = ld.group_id AND s.id = ANY (ld.schedule_item_ids)
+                   WHERE ld.group_id = d.group_id AND ld.date = d.date) pl ON true
+LEFT JOIN attendance_sessions se ON se.group_id = d.group_id AND se.date = d.date
+LEFT JOIN attendance_marks m ON m.session_id = se.id AND m.student_client_id = @student
+LEFT JOIN LATERAL (SELECT max(y.updated_at) AS marks_at,
+                          count(*) FILTER (WHERE y.state IN ('present', 'late')) AS there,
+                          count(*) FILTER (WHERE y.state = 'absent') AS absent
+                   FROM attendance_marks y WHERE y.session_id = se.id) x ON true
+LEFT JOIN attendance_records r ON r.group_id = d.group_id AND r.student_client_id = @student AND r.date = d.date AND r.date < @today::date
+LEFT JOIN homework_checks c ON c.group_id = d.group_id AND c.day = d.date AND c.status = 'finished'
+LEFT JOIN homework_marks hm ON hm.check_id = c.id AND hm.student_client_id = @student
+WHERE g.removed_at IS NULL OR d.date < @today::date
+ORDER BY d.date, pl.begin_time NULLS LAST, g.name, d.group_id;
+
+-- The months a child has a lesson in, from a day to today, newest first.
+-- name: ChildMonths :many
+SELECT DISTINCT date_trunc('month', x.date)::date AS month FROM (
+    SELECT d.date FROM lesson_days d JOIN enrollments e ON e.group_id = d.group_id AND e.student_client_id = @student
+    WHERE d.date BETWEEN @from_day::date AND @today::date
+      AND (e.begin_date IS NULL OR e.begin_date <= d.date) AND (e.end_date IS NULL OR e.end_date >= d.date)
+      AND (e.weekdays = 0 OR e.weekdays & (1 << (extract(isodow FROM d.date)::int - 1)) <> 0)
+    UNION SELECT r.date FROM attendance_records r WHERE r.student_client_id = @student AND r.date BETWEEN @from_day::date AND @today::date
+    UNION SELECT se.date FROM attendance_marks m JOIN attendance_sessions se ON se.id = m.session_id
+    WHERE m.student_client_id = @student AND m.state <> 'pending' AND se.date BETWEEN @from_day::date AND @today::date) x
+ORDER BY month DESC;
+
 -- The admin panel's checks of a day in the admin's branches.
 -- name: AdminChecks :many
 SELECT c.*, g.name AS group_name, coalesce(g.office_id, 0)::int AS office_id, coalesce(o.name, '')::text AS office_name,
