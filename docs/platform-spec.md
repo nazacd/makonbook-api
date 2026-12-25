@@ -2411,7 +2411,7 @@ Built in `internal/support`: `calendar.go` (who is free when), `booking.go` (boo
   group doesn't usually have counts for everybody in the group.
 - **`GET /v1/teacher/support-bookings/options?group_id=&students=&topic_id=&booking_id=`**: everything to book with, in
   one call, for a phone (a booking from the group's list in four taps): the support teacher or why there is no booking now; the topics,
-  the three booked last and a proposed one; the group's students with what they have; the free times (every half hour, and right after
+  the three booked last and a proposed one; the group's students with what they have at those times; the free times (every half hour, and right after
   something that ends), **those that suit all the chosen students first**, then those with the fewest busy, each naming its busy students;
   and the planned sessions with places left. The length is the topic's.
 - **`POST /v1/teacher/support-bookings`** `{key, student_ids, starts_at, topic_id | topic_text, note, only_mine}`: it stands

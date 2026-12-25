@@ -887,15 +887,9 @@ func (s *Service) SessionSlots(ctx context.Context, teacher int32, id string) (S
 	if err != nil {
 		return out, err
 	}
-	for i, st := range out.Students {
-		for _, b := range c.students[st.ID] {
-			if b.session != row.ID {
-				out.Students[i].Busy = append(out.Students[i].Busy, b)
-			}
-		}
-	}
 	out.Minutes = int(row.EndsAt.Time.Sub(row.StartsAt.Time) / time.Minute)
 	out.Slots = bestFirst(c.slots(teacher, out.Minutes, s.now(), ids, ids, leaving{row.ID, row.ID}), ids)
+	c.explain(out.Students, out.Slots, nil, row.ID)
 	return out, nil
 }
 

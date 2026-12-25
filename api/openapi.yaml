@@ -13677,7 +13677,7 @@ components:
         name: { type: string }
         photo_url: { type: [string, "null"] }
         chosen: { type: boolean }
-        busy: { type: array, items: { $ref: "#/components/schemas/SupportBusy" }, description: What they have in these days }
+        busy: { type: array, items: { $ref: "#/components/schemas/SupportBusy" }, description: "What they have at the times offered, and their support sessions" }
 
     SupportFreeSlot:
       type: object

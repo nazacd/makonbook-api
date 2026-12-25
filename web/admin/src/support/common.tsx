@@ -45,7 +45,7 @@ export function BookedBy({ s }: { s: SupportSession }) {
   const names = [...new Set([...s.bookings.map((b) => b.teacher.name), ...s.students.flatMap((x) => (x.booked_by ? [x.booked_by.name] : []))])];
   if (names.length === 0) return null;
   return (
-    <div className="small" style={{ marginTop: 4 }}>
+    <div className="small" style={{ marginTop: 4, minWidth: 160 }}>
       {t('Booked by {name}', { name: andList(names) })}
       {s.bookings.map((b) => (
         <div key={b.id} className="faint">

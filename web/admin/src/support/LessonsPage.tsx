@@ -40,7 +40,7 @@ export function SupportLessonsPage() {
             <PageIcon icon={CalendarClock} />
             {t('Support lessons')}
           </h1>
-          <p className="muted">{t('The sessions support teachers planned in your branches, and the students still waiting for one.')}</p>
+          <p className="muted">{t('The sessions planned in your branches by support teachers or booked by teachers, and the students still waiting for one.')}</p>
         </div>
       </div>
       <div className="toolbar">

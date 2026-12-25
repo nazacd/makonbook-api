@@ -116,6 +116,10 @@ func TestBookOptions(t *testing.T) {
 	if len(o.Students) != 2 || !o.Students[0].Chosen || o.Students[1].Chosen || o.Students[1].ID != 12 {
 		t.Fatalf("the group's students: %+v", o.Students)
 	}
+	// Math A, their mornings, is in nobody's way; Ali's Math C is.
+	if len(o.Students[1].Busy) != 0 || len(o.Students[0].Busy) != 2 || o.Students[0].Busy[0].Name != "Math C" {
+		t.Fatalf("what they have: %+v", o.Students)
+	}
 	// Tuesday 8: Kamola checks homework in Math C at 15:00 for 15 minutes,
 	// and Ali has Math C until 16:30. Bek doesn't.
 	if s := slotAt(o.Slots, dec(8, 14, 0)); s == nil || !s.Suits || len(s.Busy) != 0 {

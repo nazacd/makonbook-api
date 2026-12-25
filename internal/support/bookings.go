@@ -222,13 +222,6 @@ func (s *Service) BookOptions(ctx context.Context, teacher int32, in OptionsInpu
 	if err != nil {
 		return out, err
 	}
-	for i, st := range out.Students {
-		for _, b := range c.students[st.ID] {
-			if !but.students.Valid || b.session != but.students {
-				out.Students[i].Busy = append(out.Students[i].Busy, b)
-			}
-		}
-	}
 	if out.WhyNot != nil {
 		return out, nil
 	}
@@ -237,6 +230,7 @@ func (s *Service) BookOptions(ctx context.Context, teacher int32, in OptionsInpu
 	if out.Join, err = s.toJoin(ctx, q, c, *t, after, ids, chosen, out.Topic, but); err != nil {
 		return out, err
 	}
+	c.explain(out.Students, out.Slots, out.Join, but.students)
 	switch who := name(t.FirstName, t.LastName); {
 	case len(out.Join) > 0:
 	case len(c.hours[t.TeacherID]) == 0:
@@ -245,6 +239,22 @@ func (s *Service) BookOptions(ctx context.Context, teacher int32, in OptionsInpu
 		out.no(whyNoTime, who+" has no free time in the next 14 days.")
 	}
 	return out, nil
+}
+
+// explain gives each student what they have at the times offered, and their
+// support sessions; the lessons that are in nobody's way are left out, so a
+// phone gets little.
+func (c *calendar) explain(students []OptionStudent, slots []Slot, join []JoinOption, but pgtype.UUID) {
+	for i, st := range students {
+		for _, b := range c.students[st.ID] {
+			if (but.Valid && b.session == but) || (b.Kind == busyLesson &&
+				!slices.ContainsFunc(slots, func(s Slot) bool { return b.meets(s.StartsAt, s.EndsAt) }) &&
+				!slices.ContainsFunc(join, func(j JoinOption) bool { return b.meets(j.StartsAt, j.EndsAt) })) {
+				continue
+			}
+			students[i].Busy = append(students[i].Busy, b)
+		}
+	}
 }
 
 // optionTopics fills in the topics, the last ones booked, and the proposed

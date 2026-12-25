@@ -5,8 +5,8 @@ import type { Dict } from '../types';
 export const ru: Dict = {
   // Lessons (LessonsPage).
   'Support lessons': 'Уроки поддержки',
-  'The sessions support teachers planned in your branches, and the students still waiting for one.':
-    'Занятия, которые преподаватели поддержки запланировали в ваших филиалах, и ученики, которые ещё ждут занятия.',
+  'The sessions planned in your branches by support teachers or booked by teachers, and the students still waiting for one.':
+    'Занятия в ваших филиалах, которые запланировали преподаватели поддержки или на которые записали учителя, и ученики, которые ещё ждут занятия.',
   to: 'до',
   'Support teacher': 'Преподаватель поддержки',
   'Every support teacher': 'Все преподаватели поддержки',
@@ -299,8 +299,8 @@ export const ru: Dict = {
 
 export const uz: Dict = {
   'Support lessons': 'Qoʻshimcha yordam darslari',
-  'The sessions support teachers planned in your branches, and the students still waiting for one.':
-    'Qoʻshimcha yordam oʻqituvchilari filiallaringizda rejalashtirgan mashgʻulotlar va hali navbat kutayotgan oʻquvchilar.',
+  'The sessions planned in your branches by support teachers or booked by teachers, and the students still waiting for one.':
+    'Filiallaringizda qoʻshimcha yordam oʻqituvchilari rejalashtirgan yoki oʻqituvchilar yozgan mashgʻulotlar va hali navbat kutayotgan oʻquvchilar.',
   to: '–',
   'Support teacher': 'Qoʻshimcha yordam oʻqituvchisi',
   'Every support teacher': 'Barcha qoʻshimcha yordam oʻqituvchilari',

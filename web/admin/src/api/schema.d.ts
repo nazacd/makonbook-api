@@ -10484,7 +10484,7 @@ export interface components {
             name: string;
             photo_url: string | null;
             chosen: boolean;
-            /** @description What they have in these days */
+            /** @description What they have at the times offered, and their support sessions */
             busy: components["schemas"]["SupportBusy"][];
         };
         SupportFreeSlot: {
