@@ -351,9 +351,12 @@ WHERE st.group_id = ANY (@group_ids::int[]) AND (@student::int = 0 OR st.student
 ORDER BY s.starts_at, st.id;
 
 -- Ratings in these groups (spec 29): the five in halves add up to a percent.
+-- One a lesson, and one a week from the switch to weekly ratings on (29.12),
+-- on the week's Monday.
 -- name: GradeRatings :many
-SELECT student_client_id, group_id, lesson_date, (homework + progress + activity + attendance + behavior)::int AS points
-FROM lesson_ratings
+SELECT student_client_id::int AS student_client_id, group_id::int AS group_id, day::date AS lesson_date,
+       round(homework + progress + activity + attendance + behavior)::int AS points
+FROM rating_values
 WHERE group_id = ANY (@group_ids::int[]) AND (@student::int = 0 OR student_client_id = @student::int);
 
 -- A group's students now, and these others (who have something in it).
@@ -378,5 +381,6 @@ WHERE g.id IN (
       AND (e.begin_date IS NULL OR e.begin_date <= @today::date) AND (e.end_date IS NULL OR e.end_date >= @today::date)
     UNION SELECT t.group_id FROM term_grades t WHERE t.student_client_id = @student
     UNION SELECT st.group_id FROM exam_seats st WHERE st.student_client_id = @student
-    UNION SELECT r.group_id FROM lesson_ratings r WHERE r.student_client_id = @student)
+    UNION SELECT r.group_id FROM lesson_ratings r WHERE r.student_client_id = @student
+    UNION SELECT r.group_id FROM week_ratings r WHERE r.student_client_id = @student)
 ORDER BY g.name, g.id;

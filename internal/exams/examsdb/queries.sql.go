@@ -552,8 +552,9 @@ func (q *Queries) GradeMissed(ctx context.Context, arg GradeMissedParams) ([]Gra
 }
 
 const gradeRatings = `-- name: GradeRatings :many
-SELECT student_client_id, group_id, lesson_date, (homework + progress + activity + attendance + behavior)::int AS points
-FROM lesson_ratings
+SELECT student_client_id::int AS student_client_id, group_id::int AS group_id, day::date AS lesson_date,
+       round(homework + progress + activity + attendance + behavior)::int AS points
+FROM rating_values
 WHERE group_id = ANY ($1::int[]) AND ($2::int = 0 OR student_client_id = $2::int)
 `
 
@@ -570,6 +571,8 @@ type GradeRatingsRow struct {
 }
 
 // Ratings in these groups (spec 29): the five in halves add up to a percent.
+// One a lesson, and one a week from the switch to weekly ratings on (29.12),
+// on the week's Monday.
 func (q *Queries) GradeRatings(ctx context.Context, arg GradeRatingsParams) ([]GradeRatingsRow, error) {
 	rows, err := q.db.Query(ctx, gradeRatings, arg.GroupIds, arg.Student)
 	if err != nil {
@@ -1753,7 +1756,8 @@ WHERE g.id IN (
       AND (e.begin_date IS NULL OR e.begin_date <= $2::date) AND (e.end_date IS NULL OR e.end_date >= $2::date)
     UNION SELECT t.group_id FROM term_grades t WHERE t.student_client_id = $1
     UNION SELECT st.group_id FROM exam_seats st WHERE st.student_client_id = $1
-    UNION SELECT r.group_id FROM lesson_ratings r WHERE r.student_client_id = $1)
+    UNION SELECT r.group_id FROM lesson_ratings r WHERE r.student_client_id = $1
+    UNION SELECT r.group_id FROM week_ratings r WHERE r.student_client_id = $1)
 ORDER BY g.name, g.id
 `
 

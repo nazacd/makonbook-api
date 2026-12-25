@@ -161,6 +161,8 @@ INSERT INTO foundation_flow_actions (group_id, course, action, place, teacher_id
 INSERT INTO foundation_group_position (group_id, course, lesson, since, set_by_teacher) VALUES (7, 'c', 1, '2026-12-01', -1000001);
 INSERT INTO lesson_ratings (group_id, student_client_id, lesson_date, teacher_id, homework, progress, activity, attendance, behavior) VALUES (7, 11, '2026-12-01', -1000001, 1, 1, 1, 1, 1);
 INSERT INTO rating_obligations (group_id, student_client_id, lesson_date, teacher_ids) VALUES (7, 11, '2026-12-01', '{-1000001,60}');
+INSERT INTO week_ratings (group_id, student_client_id, week, teacher_id, homework, progress, activity, attendance, behavior, given_at) VALUES (7, 11, '2026-12-07', -1000001, 1, 1, 1, 1, 1, now());
+INSERT INTO week_obligations (group_id, student_client_id, week, last_lesson, teacher_ids) VALUES (7, 11, '2026-12-07', '2026-12-07', '{-1000001,60}');
 INSERT INTO rating_reminders (teacher_id, date, pending) VALUES (-1000001, '2026-12-01', 1), (50, '2026-12-01', 1), (-1000001, '2026-12-02', 1);
 INSERT INTO schedule_items (id, group_id, begin_time, end_time, weekdays, classroom, teacher_ids) VALUES (1, 7, '10:00', '11:00', 1, '', '{-1000001}');
 INSERT INTO vocab_user_decks (owner_client_id, title, hidden_by) VALUES (11, 'x', -1000001);
@@ -439,13 +441,11 @@ func TestMigratingDownAndUpKeepsAccounts(t *testing.T) {
 	seed(t, pool, twoTeachers+`
 UPDATE teachers SET deactivated_at = now(), login_phone = NULL WHERE id = -1000001;
 INSERT INTO support_teachers (teacher_id, office_id, active, ended_at, ended_by, added_by) VALUES (-1000001, 1, false, now(), 'Admin', 'Admin');`)
-	for range 3 { // 00095, 00094, 00093
+	// Down to before 00093, whatever came after it.
+	for value[int](t, pool, `SELECT count(*) FROM information_schema.columns WHERE table_name = 'teachers' AND column_name = 'source'`) != 0 {
 		if err := migrate.Down(t.Context(), pool, io.Discard); err != nil {
 			t.Fatal(err)
 		}
-	}
-	if n := value[int](t, pool, `SELECT count(*) FROM information_schema.columns WHERE table_name = 'teachers' AND column_name = 'source'`); n != 0 {
-		t.Fatal("00093 is still there")
 	}
 	if err := migrate.Up(t.Context(), pool, io.Discard); err != nil {
 		t.Fatal(err)

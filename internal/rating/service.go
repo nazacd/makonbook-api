@@ -1,7 +1,8 @@
-// Package rating is the teachers' rating (spec 29): after a lesson a teacher
-// rates each student of the group on five things, and from a month's ratings
-// each student gets a number and, with enough of them, a place on the
-// school's board. It reads groups, enrolments and attendance; it changes no
+// Package rating is the teachers' rating (spec 29): after a lesson, or once a
+// week from the Monday the office sets (29.12, weeks.go), a teacher rates
+// each student of the group on five things, and from a month's ratings each
+// student gets a number and, with enough of them, a place on the school's
+// board. It reads groups, enrolments and attendance; it changes no
 // score, grade or XP.
 package rating
 
@@ -102,9 +103,17 @@ type Settings struct {
 	// FineUZS for each rating that was due and not given.
 	FineUZS int `json:"fine_uzs"`
 	// ReminderHour of the evening reminder, school time.
-	ReminderHour int       `json:"reminder_hour"`
-	UpdatedBy    string    `json:"updated_by"`
-	UpdatedAt    time.Time `json:"updated_at"`
+	ReminderHour int `json:"reminder_hour"`
+	// WeeklyFrom is the Monday from which a week is rated, not a lesson
+	// (29.12); null: not set. Changed by itself (SaveWeeklyFrom).
+	WeeklyFrom *string   `json:"weekly_from"`
+	UpdatedBy  string    `json:"updated_by"`
+	UpdatedAt  time.Time `json:"updated_at"`
+}
+
+// weekly: the week d is in is rated as a whole (29.12).
+func (c Settings) weekly(d time.Time) bool {
+	return c.WeeklyFrom != nil && d.Format(dayLayout) >= *c.WeeklyFrom
 }
 
 // Rules, as the API tells students and teachers, so no client hard-codes them.
@@ -116,14 +125,18 @@ type Rules struct {
 	EditDays        int     `json:"edit_days"`
 	RequiredPerWeek int     `json:"required_per_week"`
 	FineUZS         int     `json:"fine_uzs"`
+	// WeeklyFrom: the Monday from which a week is rated, not a lesson; null: not set.
+	WeeklyFrom *string `json:"weekly_from"`
 }
 
 func (c Settings) rules() Rules {
-	return Rules{Alpha: c.Alpha, MinRatings: c.MinRatings, MinGroups: c.MinGroups, Top: c.Top, EditDays: c.EditDays, RequiredPerWeek: c.RequiredPerWeek, FineUZS: c.FineUZS}
+	return Rules{Alpha: c.Alpha, MinRatings: c.MinRatings, MinGroups: c.MinGroups, Top: c.Top, EditDays: c.EditDays, RequiredPerWeek: c.RequiredPerWeek, FineUZS: c.FineUZS, WeeklyFrom: c.WeeklyFrom}
 }
 
 type Service struct {
 	pool *pgxpool.Pool
+	loc  *time.Location // the school's
+	app  AppHomework    // nil: the courses are off
 
 	mu       sync.Mutex
 	boards   map[string]cached // by month, "2006-01"
@@ -141,12 +154,17 @@ func (s *Service) settings(ctx context.Context) (Settings, error) {
 	if !at.IsZero() && time.Since(at) < boardTTL {
 		return c, nil
 	}
+	return s.freshSettings(ctx)
+}
+
+// freshSettings reads the rules as they are now: what fines are made by.
+func (s *Service) freshSettings(ctx context.Context) (Settings, error) {
 	r, err := ratingdb.New(s.pool).Settings(ctx)
 	if err != nil {
 		return Settings{}, err
 	}
-	c = Settings{Alpha: r.Alpha, MinRatings: int(r.MinRatings), MinGroups: int(r.MinGroups), Top: int(r.Top), EditDays: int(r.EditDays),
-		RequiredPerWeek: int(r.RequiredPerWeek), FineUZS: int(r.FineUzs), ReminderHour: int(r.ReminderHour), UpdatedBy: r.UpdatedBy, UpdatedAt: r.UpdatedAt.Time.UTC()}
+	c := Settings{Alpha: r.Alpha, MinRatings: int(r.MinRatings), MinGroups: int(r.MinGroups), Top: int(r.Top), EditDays: int(r.EditDays),
+		RequiredPerWeek: int(r.RequiredPerWeek), FineUZS: int(r.FineUzs), ReminderHour: int(r.ReminderHour), WeeklyFrom: dayp(r.WeeklyFrom), UpdatedBy: r.UpdatedBy, UpdatedAt: r.UpdatedAt.Time.UTC()}
 	s.mu.Lock()
 	s.cfg, s.cfgAt = c, time.Now()
 	s.mu.Unlock()
@@ -181,10 +199,24 @@ type cached struct {
 }
 
 func NewService(pool *pgxpool.Pool) *Service {
-	return &Service{pool: pool, boards: map[string]cached{}}
+	return &Service{pool: pool, loc: time.UTC, boards: map[string]cached{}}
 }
 
+// WithLocation sets the school's time zone: when a week closes.
+func (s *Service) WithLocation(loc *time.Location) *Service { s.loc = loc; return s }
+
+// WithApp lets the suggestions read the homework done in the app's courses.
+func (s *Service) WithApp(a AppHomework) *Service { s.app = a; return s }
+
 func date(t time.Time) pgtype.Date { return pgtype.Date{Time: t, Valid: true} }
+
+func dayp(d pgtype.Date) *string {
+	if !d.Valid {
+		return nil
+	}
+	v := d.Time.Format(dayLayout)
+	return &v
+}
 
 const (
 	dayLayout   = "2006-01-02"
@@ -233,8 +265,9 @@ type stream struct {
 	student, group int32
 }
 
-// compute builds a month from its ratings, oldest first, by the rules; the
-// hidden have their figure but no place.
+// compute builds a month from its ratings (one a lesson; one a week from the
+// switch on, 29.12), oldest first, by the rules; the hidden have their figure
+// but no place.
 func compute(rows []ratingdb.SpanRatingsRow, cfg Settings, hidden map[int32]bool) *monthBoard {
 	b := &monthBoard{by: map[int32]*standing{}, groups: map[[2]int32]*stream{}}
 	var order [][2]int32
@@ -244,7 +277,7 @@ func compute(rows []ratingdb.SpanRatingsRow, cfg Settings, hidden map[int32]bool
 			st = &standing{student: r.StudentClientID, first: r.FirstName, last: r.LastName}
 			b.by[r.StudentClientID] = st
 		}
-		sc := scoresOf(r.Homework, r.Progress, r.Activity, r.Attendance, r.Behavior)
+		sc := Scores{r.Homework / 2, r.Progress / 2, r.Activity / 2, r.Attendance / 2, r.Behavior / 2}
 		for i, v := range sc.list() {
 			st.sums[i] += v
 		}
@@ -427,13 +460,16 @@ type Standing struct {
 	Groups   []GroupStream `json:"groups"`
 }
 
-// Entry is one rating, as its student reads it.
+// Entry is one rating, as its student reads it: of a lesson, or of a week
+// (Week its Monday, Until its Sunday; Date the day it was given).
 type Entry struct {
-	ID          int64  `json:"id"`
-	Date        string `json:"date"`
-	GroupID     int32  `json:"group_id"`
-	GroupName   string `json:"group_name"`
-	TeacherName string `json:"teacher_name"`
+	ID          int64   `json:"id"`
+	Date        string  `json:"date"`
+	Week        *string `json:"week"`
+	Until       *string `json:"until"`
+	GroupID     int32   `json:"group_id"`
+	GroupName   string  `json:"group_name"`
+	TeacherName string  `json:"teacher_name"`
 	Scores
 	Mean    float64 `json:"mean"`
 	Comment string  `json:"comment"`
@@ -449,6 +485,8 @@ type Mine struct {
 	Participants int        `json:"participants"`
 	Board        []BoardRow `json:"board"`
 	History      []Entry    `json:"history"`
+	// Weeks that end in the month, newest first: the week's grade, 0 to 5.
+	Weeks []WeekGrade `json:"weeks"`
 	// TermGrades: every official term result (spec 30), newest first.
 	TermGrades []TermGrade `json:"term_grades"`
 }
@@ -465,7 +503,7 @@ func (s *Service) Mine(ctx context.Context, student int32, month, today time.Tim
 		return Mine{}, err
 	}
 	q := ratingdb.New(s.pool)
-	out := Mine{Month: month.Format(monthLayout), Rules: cfg.rules(), Participants: len(b.ranked), Board: boardOf(b, student, cfg.Top), Mine: Standing{Groups: []GroupStream{}}, History: []Entry{}}
+	out := Mine{Month: month.Format(monthLayout), Rules: cfg.rules(), Participants: len(b.ranked), Board: boardOf(b, student, cfg.Top), Mine: Standing{Groups: []GroupStream{}}, History: []Entry{}, Weeks: []WeekGrade{}}
 	if st := b.by[student]; st != nil {
 		rating := st.rating
 		crit := Scores{round2(st.sums[0] / float64(st.ratings)), round2(st.sums[1] / float64(st.ratings)), round2(st.sums[2] / float64(st.ratings)), round2(st.sums[3] / float64(st.ratings)), round2(st.sums[4] / float64(st.ratings))}
@@ -481,7 +519,15 @@ func (s *Service) Mine(ctx context.Context, student int32, month, today time.Tim
 	}
 	for _, r := range rows {
 		sc := scoresOf(r.Homework, r.Progress, r.Activity, r.Attendance, r.Behavior)
-		out.History = append(out.History, Entry{ID: r.ID, Date: r.LessonDate.Time.Format(dayLayout), GroupID: r.GroupID, GroupName: r.GroupName, TeacherName: strings.TrimSpace(r.TeacherFirst + " " + r.TeacherLast), Scores: sc, Mean: sc.Mean(), Comment: r.Comment})
+		e := Entry{ID: r.ID, Date: r.Day.Time.Format(dayLayout), GroupID: r.GroupID, GroupName: r.GroupName, TeacherName: strings.TrimSpace(r.TeacherFirst + " " + r.TeacherLast), Scores: sc, Mean: sc.Mean(), Comment: r.Comment}
+		if r.Week.Valid { // r.Day is its Sunday
+			until := e.Date
+			e.Week, e.Until, e.Date = dayp(r.Week), &until, r.GivenAt.Time.In(s.loc).Format(dayLayout)
+		}
+		out.History = append(out.History, e)
+	}
+	if out.Weeks, err = weekGrades(ctx, q, student, month); err != nil {
+		return Mine{}, err
 	}
 	months, err := q.StudentMonths(ctx, student)
 	if err != nil {
@@ -623,7 +669,8 @@ func (s *Service) Sheet(ctx context.Context, teacher, group int32, day, today ti
 	if err != nil {
 		return Sheet{}, err
 	}
-	out.Required = required && out.Lesson && cal.mandatory(day, cfg.RequiredPerWeek)
+	// (In a week that is rated as a whole no lesson is due by itself, 29.12.)
+	out.Required = required && out.Lesson && !cfg.weekly(day) && cal.mandatory(day, cfg.RequiredPerWeek)
 	if out.Required && day.Equal(today) {
 		if _, err := s.prepareGroup(ctx, q, group, cal, today, cfg); err != nil {
 			return Sheet{}, err

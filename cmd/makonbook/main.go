@@ -509,8 +509,8 @@ func worker(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 	go exams.NewService(pool, cfg.Location, log).Loop(ctx, 5*time.Minute, log)
 	// The test library's imports and PDFs (spec 40.5).
 	go examTests(cfg, pool, log).Loop(ctx)
-	// The rating's day (spec 29.7 on): what is due today, the fines for lessons
-	// that closed, the admins' summary and the teachers' evening reminder.
+	// The rating's day (spec 29.7 on) and week (29.12): what is due, the fines
+	// for what closed, the admins' summary and the teachers' evening reminder.
 	{
 		var notifier alert.Notifier = alert.Log{Logger: log}
 		if cfg.TelegramBotToken != "" {
@@ -520,7 +520,7 @@ func worker(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 		if cfg.AdminHost != "" {
 			adminURL = "https://" + cfg.AdminHost
 		}
-		go rating.NewService(pool).OpsLoop(ctx, 10*time.Minute, cfg.Location, notifier, adminURL, log)
+		go rating.NewService(pool).WithLocation(cfg.Location).OpsLoop(ctx, 10*time.Minute, cfg.Location, notifier, adminURL, log)
 	}
 	// What the notifications table holds goes to people's phones (spec 37).
 	if p, err := newPusher(cfg, pool, log); err != nil {

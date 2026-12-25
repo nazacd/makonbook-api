@@ -169,7 +169,8 @@ func Handler(d Deps) http.Handler {
 	lessons.NewHandler(lessonsSvc, d.Location, authHandler.Require).Register(mux)
 	xpSvc := gamification.NewService(d.Pool, d.Location, d.Log)
 	gamification.NewHandler(xpSvc, authHandler.RequireContent).Register(mux)
-	ratingHandler := rating.NewHandler(rating.NewService(d.Pool), d.Location, authHandler.Require, authHandler.RequireContent)
+	ratingSvc := rating.NewService(d.Pool)
+	ratingHandler := rating.NewHandler(ratingSvc, d.Location, authHandler.Require, authHandler.RequireContent)
 	ratingHandler.Register(mux)
 	attendanceSvc := attendance.NewService(d.Pool, lessonsSvc).WithXP(xpSvc.Hook())
 	attendance.NewHandler(attendanceSvc, d.Location, authHandler.Require).Register(mux)
@@ -232,6 +233,7 @@ func Handler(d Deps) http.Handler {
 		courses = foundation.NewHandler(foundationSvc, authHandler.Require, authHandler.RequireContent)
 		courses.Register(mux)
 		appHomework = foundationSvc
+		ratingSvc.WithApp(foundationSvc) // the weekly ratings' suggestions (spec 29.12)
 	}
 	assignments.NewHandler(assignments.NewService(d.Pool, roadmapSvc, practiceSvc, d.Location), d.Location,
 		authHandler.Require, authHandler.RequireContent).Register(mux)

@@ -21,9 +21,9 @@ func day(s string) time.Time {
 
 // row is a rating of all five at v (in points), for compute.
 func row(id int64, student, group int32, date string, v float64, first, last string) ratingdb.SpanRatingsRow {
-	h := int16(v * 2)
+	h := v * 2
 	return ratingdb.SpanRatingsRow{ID: id, StudentClientID: student, FirstName: first, LastName: last, GroupID: group, GroupName: map[int32]string{7: "Math", 8: "English"}[group],
-		LessonDate: pgtype.Date{Time: day(date), Valid: true}, Homework: h, Progress: h, Activity: h, Attendance: h, Behavior: h}
+		Day: pgtype.Date{Time: day(date), Valid: true}, Homework: h, Progress: h, Activity: h, Attendance: h, Behavior: h}
 }
 
 // defaults are the rules as the migration sets them.

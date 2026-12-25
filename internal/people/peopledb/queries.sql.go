@@ -1370,6 +1370,39 @@ func (q *Queries) MoveStudentTermGrades(ctx context.Context, arg MoveStudentTerm
 	return err
 }
 
+const moveStudentWeekObligations = `-- name: MoveStudentWeekObligations :exec
+UPDATE week_obligations AS o SET student_client_id = $1::int
+WHERE o.student_client_id = $2::int
+  AND NOT EXISTS (SELECT 1 FROM week_obligations t WHERE t.student_client_id = $1::int AND t.group_id = o.group_id AND t.week = o.week)
+`
+
+type MoveStudentWeekObligationsParams struct {
+	ToID   int32
+	FromID int32
+}
+
+func (q *Queries) MoveStudentWeekObligations(ctx context.Context, arg MoveStudentWeekObligationsParams) error {
+	_, err := q.db.Exec(ctx, moveStudentWeekObligations, arg.ToID, arg.FromID)
+	return err
+}
+
+const moveStudentWeekRatings = `-- name: MoveStudentWeekRatings :exec
+UPDATE week_ratings AS r SET student_client_id = $1::int
+WHERE r.student_client_id = $2::int
+  AND NOT EXISTS (SELECT 1 FROM week_ratings t WHERE t.student_client_id = $1::int AND t.group_id = r.group_id AND t.week = r.week)
+`
+
+type MoveStudentWeekRatingsParams struct {
+	ToID   int32
+	FromID int32
+}
+
+// And of weeks (29.12), with what was due.
+func (q *Queries) MoveStudentWeekRatings(ctx context.Context, arg MoveStudentWeekRatingsParams) error {
+	_, err := q.db.Exec(ctx, moveStudentWeekRatings, arg.ToID, arg.FromID)
+	return err
+}
+
 const moveStudentXP = `-- name: MoveStudentXP :exec
 UPDATE xp_events AS e SET student_client_id = $1::int
 WHERE e.student_client_id = $2::int

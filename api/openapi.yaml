@@ -4996,7 +4996,8 @@ paths:
     get:
       summary: A teacher's fines for ratings that were due and not given
       description: |
-        Spec 29.8. Each is one student of one lesson. A fine of a lesson with
+        Spec 29.8. Each is one student of one lesson, or of one week (29.12).
+        A fine of a lesson with
         several teachers is split between them (`share_uzs`).
       operationId: missedRatings
       tags: [rating]
@@ -5019,10 +5020,12 @@ paths:
                     type: array
                     items:
                       type: object
-                      required: [id, date, group_id, group_name, student_name, status, share_uzs]
+                      required: [id, date, week, until, group_id, group_name, student_name, status, share_uzs]
                       properties:
                         id: { type: integer }
-                        date: { type: string, format: date }
+                        date: { type: string, format: date, description: "The lesson's; a week's fine is of its Sunday" }
+                        week: { type: [string, "null"], format: date, description: "A weekly rating's fine (29.12): the week's Monday. Null: a lesson's" }
+                        until: { type: [string, "null"], format: date, description: "The week's Sunday, else null" }
                         group_id: { type: integer }
                         group_name: { type: string }
                         student_name: { type: string }
@@ -5262,6 +5265,7 @@ paths:
         from) and the student's month in this group. A lesson can be rated on
         its own day and for `rules.edit_days` after (by default none: until
         midnight, school time), and only on a day the group has a lesson;
+        in a week rated as a whole (29.12) too, but none is due then;
         anything else reads with `editable` false. Opening today's sheet of a
         lesson that must be rated writes what is due for it. 403 for a group
         the teacher doesn't teach.
@@ -5334,6 +5338,123 @@ paths:
       parameters:
         - { name: id, in: path, required: true, schema: { type: integer } }
         - { name: date, in: path, required: true, schema: { type: string, format: date } }
+        - { name: client_id, in: path, required: true, schema: { type: integer } }
+      responses:
+        "204": { description: Removed }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+  /v1/teacher/rating/week:
+    get:
+      summary: A week of all the teacher's groups, to rate each student once
+      description: |
+        Spec 29.12. From the Monday the office sets (`weekly_from`) a teacher
+        rates each student of a group once a week, 0 to 5. `on` says whether
+        this week is rated so; while it is false the lessons are rated one by
+        one (`/v1/teacher/groups/{id}/ratings`), and there are no groups here.
+        `missing` counts the students whose rating is due and not given yet,
+        by the week or by a lesson of it.
+      operationId: teacherRatingWeek
+      tags: [rating]
+      security: [{ bearer: [] }]
+      parameters:
+        - { name: week, in: query, required: false, schema: { type: string, format: date }, description: "Any day of the week; this week without it" }
+      responses:
+        "200":
+          description: The week
+          content: { application/json: { schema: { $ref: "#/components/schemas/TeacherRatingWeek" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /v1/teacher/groups/{id}/week-ratings:
+    get:
+      summary: A group's week to rate
+      description: |
+        Spec 29.12. The group's students now, each with the weekly rating if
+        there is one, the ratings of single lessons, the attendance, last
+        week's rating and suggestions for the five scores (never saved by the
+        API; null where nothing is known). 409 `weekly_off` for a week before
+        `weekly_from`; 403 for a group the teacher doesn't teach.
+      operationId: weekRatingSheet
+      tags: [rating]
+      security: [{ bearer: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer } }
+        - { name: week, in: query, required: false, schema: { type: string, format: date }, description: "Any day of the week; this week without it" }
+      responses:
+        "200":
+          description: The group's week
+          content: { application/json: { schema: { $ref: "#/components/schemas/WeekRatingSheet" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /v1/teacher/groups/{id}/week-ratings/{week}:
+    put:
+      summary: Save weekly ratings, of one student or of many
+      description: |
+        Spec 29.12. Each student on their own: what can't be saved is
+        `refused` with a code and the rest is saved. Safe to send again. A
+        rating counts from when the teacher made it: now, less the time from
+        `saved_at` to `sent_at` by the phone's clock (now without them). One
+        made before the week closed is taken until `accepts_until`; an older
+        one never takes the place of a newer one (`older`). Whole requests
+        fail with 409 `weekly_off`, 422 `invalid_date`, 422 `invalid_rating`
+        (no ratings, or more than 100), 503 `unavailable` (try again).
+      operationId: saveWeekRatings
+      tags: [rating]
+      security: [{ bearer: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer } }
+        - { name: week, in: path, required: true, schema: { type: string, format: date }, description: "Any day of the week" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [ratings]
+              properties:
+                sent_at: { type: string, format: date-time, description: "When this request leaves, by the phone's clock" }
+                ratings:
+                  type: array
+                  minItems: 1
+                  maxItems: 100
+                  items:
+                    type: object
+                    required: [client_id, homework, progress, activity, attendance, behavior]
+                    properties:
+                      client_id: { type: integer }
+                      homework: { type: integer, minimum: 0, maximum: 5 }
+                      progress: { type: integer, minimum: 0, maximum: 5 }
+                      activity: { type: integer, minimum: 0, maximum: 5 }
+                      attendance: { type: integer, minimum: 0, maximum: 5 }
+                      behavior: { type: integer, minimum: 0, maximum: 5 }
+                      comment: { type: [string, "null"], maxLength: 500, description: "Left out or null: the saved one stays; empty: it goes" }
+                      saved_at: { type: string, format: date-time, description: "When the teacher made it, by the phone's clock" }
+      responses:
+        "200":
+          description: How each went, in the order sent, and the group's figures now
+          content: { application/json: { schema: { $ref: "#/components/schemas/WeekRatingsSaved" } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+  /v1/teacher/groups/{id}/week-ratings/{week}/{client_id}:
+    delete:
+      summary: Take back a student's weekly rating
+      description: While the week is open (409 `rating_closed` after, 409 `weekly_off` before `weekly_from`). 404 if there was none.
+      operationId: removeWeekRating
+      tags: [rating]
+      security: [{ bearer: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer } }
+        - { name: week, in: path, required: true, schema: { type: string, format: date } }
         - { name: client_id, in: path, required: true, schema: { type: integer } }
       responses:
         "204": { description: Removed }
@@ -7011,7 +7132,8 @@ paths:
       description: |
         Spec 29.6. They apply from now: to the months as they are computed,
         and to what closes and is fined afterwards. 422 `invalid_rating` for
-        a value out of range.
+        a value out of range. `weekly_from` is changed by itself
+        (`/v1/admin/rating/weekly`); here it is ignored.
       operationId: adminSaveRatingSettings
       tags: [admin]
       security: [{ adminCookie: [] }]
@@ -7027,6 +7149,54 @@ paths:
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
         "422": { $ref: "#/components/responses/Error" }
+  /v1/admin/rating/weekly:
+    put:
+      summary: From which Monday a week is rated, not a lesson (the rating right)
+      description: |
+        Spec 29.12. A Monday still to come, or null to take it back. Once it
+        has come it stays: 409 `weekly_started`. 422 `invalid_rating` for a
+        day that isn't a Monday to come.
+      operationId: adminSetWeeklyRatings
+      tags: [admin]
+      security: [{ adminCookie: [] }]
+      parameters:
+        - $ref: "#/components/parameters/AdminCSRF"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [from]
+              properties:
+                from: { type: [string, "null"], format: date }
+      responses:
+        "200":
+          description: The rules as saved
+          content: { application/json: { schema: { $ref: "#/components/schemas/RatingSettings" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /v1/admin/rating/weeks:
+    get:
+      summary: A week's ratings by group and teacher, with who is missing
+      description: |
+        Spec 29.12. The groups of the admin's branches with a lesson that
+        week, by name. A settled group's figures are as it was settled;
+        the others' as they stand now.
+      operationId: adminRatingWeek
+      tags: [admin]
+      security: [{ adminCookie: [] }]
+      parameters:
+        - { name: week, in: query, required: false, schema: { type: string, format: date }, description: "Any day of the week; this week without it" }
+        - { name: office_id, in: query, required: false, schema: { type: integer }, description: "One of the admin's branches" }
+      responses:
+        "200":
+          description: The week
+          content: { application/json: { schema: { $ref: "#/components/schemas/AdminRatingWeek" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
   /v1/admin/rating/groups:
     get:
       summary: The groups with lessons, whether they must be rated, and their lesson days
@@ -7034,7 +7204,7 @@ paths:
         Spec 29.7. A group's lesson days are its schedule's (from HolliHop),
         with the changes made here: a day cancelled or a lesson added. A
         group that is `required` has ratings due for its first lessons of
-        each week.
+        each week, or one a week (29.12).
       operationId: adminRatingGroups
       tags: [admin]
       security: [{ adminCookie: [] }]
@@ -15875,10 +16045,294 @@ components:
         activity: { type: number, minimum: 0, maximum: 10, multipleOf: 0.5 }
         attendance: { type: number, minimum: 0, maximum: 10, multipleOf: 0.5 }
         behavior: { type: number, minimum: 0, maximum: 10, multipleOf: 0.5 }
+    WeekScores:
+      type: object
+      description: The five things a week is rated on, each 0 to 5 (a point is two of 0 to 10), with one decimal where it is a mean
+      required: [homework, progress, activity, attendance, behavior]
+      properties:
+        homework: { type: number, minimum: 0, maximum: 5 }
+        progress: { type: number, minimum: 0, maximum: 5 }
+        activity: { type: number, minimum: 0, maximum: 5 }
+        attendance: { type: number, minimum: 0, maximum: 5 }
+        behavior: { type: number, minimum: 0, maximum: 5 }
+    WeekGrade:
+      description: A student's week in a group, 0 to 5
+      allOf:
+        - $ref: "#/components/schemas/WeekScores"
+        - type: object
+          required: [week, until, group_id, group_name, grade, from, comment, teacher_name]
+          properties:
+            week: { type: string, format: date, description: "Its Monday" }
+            until: { type: string, format: date, description: "Its Sunday" }
+            group_id: { type: integer }
+            group_name: { type: string }
+            grade: { type: number, minimum: 0, maximum: 5, description: "The mean of the five, one decimal" }
+            from: { type: string, enum: [week, lessons], description: "week: the teacher's weekly rating; lessons: worked out from the week's lesson ratings (also before weekly ratings began)" }
+            comment: { type: [string, "null"], description: "Null with `lessons`" }
+            teacher_name: { type: [string, "null"], description: "Null with `lessons`" }
+    WeekLimits:
+      type: object
+      description: A week (Monday to Sunday, school time) and until when it can be rated
+      required: [week, until, closes_on, closes_at]
+      properties:
+        week: { type: string, format: date, description: "Its Monday" }
+        until: { type: string, format: date, description: "Its Sunday" }
+        closes_on: { type: string, format: date, description: "The last day to rate it, until 23:59: the Sunday, or later with the office's extra days" }
+        closes_at: { type: string, format: date-time, description: "The midnight after `closes_on`" }
+    WeekCounts:
+      type: object
+      required: [students, rated, due, missing]
+      properties:
+        students: { type: integer }
+        rated: { type: integer, description: "With a rating of the week or of a lesson in it, due or not" }
+        due: { type: integer, description: "Whose rating must be given" }
+        missing: { type: integer, description: "Due and not given yet" }
+    WeekState:
+      type: string
+      enum: [open, not_open, closed, no_lessons]
+      description: "not_open: the week, or the group's first lesson of it, is still to come; no_lessons: the group has none that week"
+    TeacherRatingWeek:
+      allOf:
+        - $ref: "#/components/schemas/WeekLimits"
+        - $ref: "#/components/schemas/WeekCounts"
+        - type: object
+          required: [on, weekly_from, this_week, state, accepts_until, open_weeks, groups, rules]
+          properties:
+            on: { type: boolean, description: "This week is rated as a whole; false: by lesson, and nothing is listed" }
+            weekly_from: { type: [string, "null"], format: date }
+            this_week: { type: string, format: date, description: "The current week's Monday" }
+            state: { $ref: "#/components/schemas/WeekState" }
+            accepts_until: { type: string, format: date-time, description: "A rating made before `closes_at` and sent later is taken until then" }
+            open_weeks:
+              type: array
+              description: The weeks that can be rated now, newest first
+              items:
+                allOf:
+                  - $ref: "#/components/schemas/WeekLimits"
+                  - type: object
+                    required: [missing]
+                    properties:
+                      missing: { type: integer }
+            groups:
+              type: array
+              description: The teacher's groups, by name
+              items:
+                allOf:
+                  - $ref: "#/components/schemas/WeekCounts"
+                  - type: object
+                    required: [id, name, office, required, state, lessons, opens_on]
+                    properties:
+                      id: { type: integer }
+                      name: { type: string }
+                      office: { type: string }
+                      required: { type: boolean, description: "The office switched the group on: missing ratings are fined" }
+                      state: { $ref: "#/components/schemas/WeekState" }
+                      lessons: { type: array, items: { type: string, format: date } }
+                      opens_on: { type: [string, "null"], format: date, description: "The first lesson; null with none" }
+            rules: { $ref: "#/components/schemas/RatingRules" }
+    WeekRating:
+      description: A weekly rating as it is saved
+      allOf:
+        - $ref: "#/components/schemas/WeekScores"
+        - type: object
+          required: [grade, comment, teacher_name, given_at, updated_at]
+          properties:
+            grade: { type: number, minimum: 0, maximum: 5 }
+            comment: { type: string }
+            teacher_name: { type: string, description: "Who saved it last" }
+            given_at: { type: string, format: date-time, description: "When the teacher made it" }
+            updated_at: { type: string, format: date-time, description: "When it came" }
+    RatingSuggestion:
+      description: A score the platform would give, with the reason; null where nothing is known
+      oneOf:
+        - type: "null"
+        - type: object
+          required: [score, code, reason, facts]
+          properties:
+            score: { type: integer, minimum: 0, maximum: 5 }
+            code: { type: string, enum: [attendance, homework_checks, homework_app, level_check, homework_answers, last_rating] }
+            reason: { type: string, description: "A few words, in English" }
+            facts:
+              type: object
+              description: |
+                The numbers behind it, by code. attendance: lessons, came, late;
+                homework_checks: checks, done; homework_app: homeworks, done,
+                exercises, exercises_done; level_check: checks, percent;
+                homework_answers: answers, right; last_rating: none.
+              additionalProperties: { type: integer }
+    WeekRatingSheet:
+      allOf:
+        - $ref: "#/components/schemas/WeekLimits"
+        - type: object
+          required: [group, required, teachers, state, opens_on, accepts_until, lessons, rated, due, missing, rules, students]
+          properties:
+            group:
+              type: object
+              required: [id, name]
+              properties:
+                id: { type: integer }
+                name: { type: string }
+            required: { type: boolean }
+            teachers: { type: array, items: { type: string }, description: "Who share a missed rating's fine" }
+            state: { $ref: "#/components/schemas/WeekState" }
+            opens_on: { type: [string, "null"], format: date }
+            accepts_until: { type: string, format: date-time }
+            lessons: { type: array, items: { type: string, format: date } }
+            rated: { type: integer }
+            due: { type: integer }
+            missing: { type: integer }
+            rules: { $ref: "#/components/schemas/RatingRules" }
+            students:
+              type: array
+              description: The group's students now, by surname
+              items:
+                type: object
+                required: [client_id, first_name, last_name, photo_url, due, not_due, rated, grade, rating, attendance, lesson_ratings, last_week, suggestions]
+                properties:
+                  client_id: { type: integer }
+                  first_name: { type: string }
+                  last_name: { type: string }
+                  photo_url: { type: [string, "null"] }
+                  due: { type: boolean, description: "The rating must be given" }
+                  not_due:
+                    type: [string, "null"]
+                    enum: [not_required, no_lessons, joined_late, absent, null]
+                    description: "Why it needn't be: the group isn't switched on; no lesson of theirs this week; joined on the day of the last lesson or later; absent from every lesson. They can be rated all the same"
+                  rated: { type: boolean }
+                  grade: { type: [number, "null"], description: "The week's grade, 0 to 5: the weekly rating's, else the lessons'" }
+                  rating:
+                    oneOf:
+                      - type: "null"
+                      - $ref: "#/components/schemas/WeekRating"
+                  attendance:
+                    type: array
+                    description: Their lessons of the week
+                    items:
+                      type: object
+                      required: [date, state]
+                      properties:
+                        date: { type: string, format: date }
+                        state: { type: [string, "null"], enum: [present, late, absent, null], description: "Null: not known" }
+                  lesson_ratings:
+                    type: array
+                    items:
+                      type: object
+                      required: [date, grade, teacher_name]
+                      properties:
+                        date: { type: string, format: date }
+                        grade: { type: number, minimum: 0, maximum: 5 }
+                        teacher_name: { type: string }
+                  last_week:
+                    description: The rating of the week before, or null
+                    oneOf:
+                      - type: "null"
+                      - allOf:
+                          - $ref: "#/components/schemas/WeekScores"
+                          - type: object
+                            required: [week, grade, mine]
+                            properties:
+                              week: { type: string, format: date }
+                              grade: { type: number, minimum: 0, maximum: 5 }
+                              mine: { type: boolean, description: "This teacher gave it" }
+                  suggestions:
+                    type: object
+                    required: [homework, progress, activity, attendance, behavior]
+                    properties:
+                      homework: { $ref: "#/components/schemas/RatingSuggestion" }
+                      progress: { $ref: "#/components/schemas/RatingSuggestion" }
+                      activity: { $ref: "#/components/schemas/RatingSuggestion" }
+                      attendance: { $ref: "#/components/schemas/RatingSuggestion" }
+                      behavior: { $ref: "#/components/schemas/RatingSuggestion" }
+    WeekRatingsSaved:
+      allOf:
+        - $ref: "#/components/schemas/WeekCounts"
+        - type: object
+          required: [week, state, results]
+          properties:
+            week: { type: string, format: date }
+            state: { $ref: "#/components/schemas/WeekState" }
+            results:
+              type: array
+              description: One for each rating sent, in that order
+              items:
+                type: object
+                required: [client_id, status, code, message, rating]
+                properties:
+                  client_id: { type: integer }
+                  status: { type: string, enum: [saved, older, refused], description: "older: a newer rating is there and stays" }
+                  code: { type: [string, "null"], enum: [rating_closed, not_open, no_lessons, not_in_group, invalid_rating, null], description: "Why it was refused; sending it again won't help" }
+                  message: { type: [string, "null"] }
+                  rating:
+                    description: As it is saved now; null when refused
+                    oneOf:
+                      - type: "null"
+                      - $ref: "#/components/schemas/WeekRating"
+    AdminRatingWeek:
+      allOf:
+        - $ref: "#/components/schemas/WeekLimits"
+        - $ref: "#/components/schemas/WeekCounts"
+        - type: object
+          required: [on, weekly_from, this_week, state, settles_at, fines, open_uzs, groups, teachers]
+          properties:
+            on: { type: boolean, description: "False: the week is rated by lesson, and nothing is listed" }
+            weekly_from: { type: [string, "null"], format: date }
+            this_week: { type: string, format: date }
+            state: { $ref: "#/components/schemas/WeekState" }
+            settles_at: { type: string, format: date-time, description: "When missing ratings become fines" }
+            fines: { type: integer }
+            open_uzs: { type: integer, description: "The fines not waived" }
+            groups:
+              type: array
+              items:
+                allOf:
+                  - $ref: "#/components/schemas/WeekCounts"
+                  - type: object
+                    required: [id, name, office, required, state, settled, lessons, teachers, missing_students]
+                    properties:
+                      id: { type: integer }
+                      name: { type: string }
+                      office: { type: string }
+                      required: { type: boolean }
+                      state: { $ref: "#/components/schemas/WeekState" }
+                      settled: { type: boolean }
+                      lessons: { type: array, items: { type: string, format: date } }
+                      teachers: { type: array, items: { type: string }, description: "Who share a fine" }
+                      missing_students:
+                        type: array
+                        items:
+                          type: object
+                          required: [client_id, name, fine]
+                          properties:
+                            client_id: { type: integer }
+                            name: { type: string }
+                            fine:
+                              description: Once the week is settled
+                              oneOf:
+                                - type: "null"
+                                - type: object
+                                  required: [id, amount_uzs, status]
+                                  properties:
+                                    id: { type: integer }
+                                    amount_uzs: { type: integer }
+                                    status: { type: string, enum: [open, waived] }
+            teachers:
+              type: array
+              description: The most missing first. A student two teachers share counts for each
+              items:
+                type: object
+                required: [id, name, groups, rated, due, missing, open_uzs]
+                properties:
+                  id: { type: integer }
+                  name: { type: string }
+                  groups: { type: integer }
+                  rated: { type: integer, description: "Of those due" }
+                  due: { type: integer }
+                  missing: { type: integer }
+                  open_uzs: { type: integer, description: "Their share of the fines not waived" }
     RatingRules:
       type: object
       description: The rating's rules as they are now (the rating right changes them, spec 29.6)
-      required: [alpha, min_ratings, min_groups, top, edit_days, required_per_week, fine_uzs]
+      required: [alpha, min_ratings, min_groups, top, edit_days, required_per_week, fine_uzs, weekly_from]
       properties:
         alpha: { type: number, description: "The weight of the newest rating in a group's month figure" }
         min_ratings: { type: integer, description: "Ratings in a group in the month for the group to count" }
@@ -15887,6 +16341,7 @@ components:
         edit_days: { type: integer, description: "Days after a lesson's own day that it can still be rated or changed (0: that day only)" }
         required_per_week: { type: integer, description: "A required group's first lessons of the week that must be rated" }
         fine_uzs: { type: integer, description: "The fine for a rating that was due and not given" }
+        weekly_from: { type: [string, "null"], format: date, description: "The Monday from which each student is rated once a week, 0 to 5, and not by lesson (29.12); null: not set" }
     RatingBoardRow:
       type: object
       required: [rank, name, rating, ratings, me]
@@ -15907,8 +16362,9 @@ components:
         qualifies: { type: boolean, description: "Enough ratings for the group to count" }
     MyRating:
       type: object
-      required: [month, months, rules, mine, participants, board, history, term_grades]
+      required: [month, months, rules, mine, participants, board, history, weeks, term_grades]
       properties:
+        weeks: { type: array, description: "The weeks that end in the month, newest first, a line a group: the week's grade, 0 to 5 (29.12)", items: { $ref: "#/components/schemas/WeekGrade" } }
         term_grades: { type: array, description: "Every official term result (spec 30), newest first", items: { $ref: "#/components/schemas/TermGrade" } }
         month: { type: string, description: "YYYY-MM" }
         months: { type: array, items: { type: string }, description: "The months with ratings, newest first, always with this one and the current one" }
@@ -15937,10 +16393,12 @@ components:
             allOf:
               - $ref: "#/components/schemas/RatingScores"
               - type: object
-                required: [id, date, group_id, group_name, teacher_name, mean, comment]
+                required: [id, date, week, until, group_id, group_name, teacher_name, mean, comment]
                 properties:
                   id: { type: integer }
-                  date: { type: string, format: date }
+                  date: { type: string, format: date, description: "The lesson's; a weekly rating's: the day it was given" }
+                  week: { type: [string, "null"], format: date, description: "A weekly rating (29.12): the week's Monday. Null: a lesson's" }
+                  until: { type: [string, "null"], format: date, description: "The week's Sunday, else null" }
                   group_id: { type: integer }
                   group_name: { type: string }
                   teacher_name: { type: string }
@@ -16191,6 +16649,9 @@ components:
         reminder_hour: { type: integer, minimum: 0, maximum: 23, description: "School time" }
         updated_by: { type: string }
         updated_at: { type: string, format: date-time }
+        weekly_from: { type: [string, "null"], format: date, readOnly: true, description: "The Monday from which a week is rated, not a lesson (29.12); null: not set" }
+        weekly_started: { type: boolean, readOnly: true, description: "That Monday has come: it can't be changed any more" }
+        next_monday: { type: string, format: date, readOnly: true, description: "The first Monday that can be set" }
     AdminRatingGroup:
       type: object
       required: [id, name, office, required, updated_by, weekdays, teachers, week, exceptions]
@@ -16224,8 +16685,20 @@ components:
               created_by: { type: string }
     AdminRatingReport:
       type: object
-      required: [month, fine_uzs, days, teachers, penalties, totals]
+      required: [month, fine_uzs, days, weeks, teachers, penalties, totals]
       properties:
+        weeks:
+          type: array
+          description: The settled weeks (29.12) that end in the month, newest first
+          items:
+            type: object
+            required: [week, until, expected, completed, missed]
+            properties:
+              week: { type: string, format: date }
+              until: { type: string, format: date }
+              expected: { type: integer }
+              completed: { type: integer }
+              missed: { type: integer }
         month: { type: string }
         fine_uzs: { type: integer, description: "The fine as it is set now" }
         days:
@@ -16255,10 +16728,12 @@ components:
           type: array
           items:
             type: object
-            required: [id, date, group_id, group_name, office, student_name, teachers, amount_uzs, status, reviewed_by, reviewed_at, note]
+            required: [id, date, week, until, group_id, group_name, office, student_name, teachers, amount_uzs, status, reviewed_by, reviewed_at, note]
             properties:
               id: { type: integer }
-              date: { type: string, format: date }
+              date: { type: string, format: date, description: "The lesson's; a week's fine is of its Sunday" }
+              week: { type: [string, "null"], format: date, description: "A weekly rating's: the week's Monday. Null: a lesson's" }
+              until: { type: [string, "null"], format: date }
               group_id: { type: integer }
               group_name: { type: string }
               office: { type: string }
@@ -16553,7 +17028,7 @@ components:
           description: |
             homework (a parent's): the support teacher marked the child's homework not done (spec 43.4);
             assignment: work from a teacher, or its deadline (spec 23); rating:
-            a teacher rated a lesson (spec 29); exam: a mid-term or final exam,
+            a teacher rated a lesson or a week (spec 29); exam: a mid-term or final exam,
             its time, results or a re-check (spec 35); support: a support
             lesson or request (spec 36); arena: a friend request or a cup
             (spec 32); practice: a new mock test; competition: a contest
@@ -16572,7 +17047,7 @@ components:
       required: [id, kind, title, body, link, created_at, read]
       properties:
         id: { type: integer }
-        kind: { type: string, enum: [attendance, homework, rating, exam, office], description: "attendance: the child was absent (told 10 minutes after the lesson's end or after its attendance was finished or its marks last changed, whichever is latest) or late; homework: the support teacher marked the child's homework not done (link /parent/homework); rating: a teacher rated a lesson; exam: a term exam's results; office: the office answered this phone's report. More may come." }
+        kind: { type: string, enum: [attendance, homework, rating, exam, office], description: "attendance: the child was absent (told 10 minutes after the lesson's end or after its attendance was finished or its marks last changed, whichever is latest) or late; homework: the support teacher marked the child's homework not done (link /parent/homework); rating: a teacher rated a lesson or a week; exam: a term exam's results; office: the office answered this phone's report. More may come." }
         title: { type: string }
         body: { type: string }
         link: { type: [string, "null"], description: "Where the phone app opens it: /parent/attendance/{groupId}, /parent/rating, /parent/report" }

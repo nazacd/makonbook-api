@@ -3438,7 +3438,8 @@ export interface paths {
         };
         /**
          * A teacher's fines for ratings that were due and not given
-         * @description Spec 29.8. Each is one student of one lesson. A fine of a lesson with
+         * @description Spec 29.8. Each is one student of one lesson, or of one week (29.12).
+         *     A fine of a lesson with
          *     several teachers is split between them (`share_uzs`).
          */
         get: operations["missedRatings"];
@@ -3649,6 +3650,7 @@ export interface paths {
          *     from) and the student's month in this group. A lesson can be rated on
          *     its own day and for `rules.edit_days` after (by default none: until
          *     midnight, school time), and only on a day the group has a lesson;
+         *     in a week rated as a whole (29.12) too, but none is due then;
          *     anything else reads with `editable` false. Opening today's sheet of a
          *     lesson that must be rated writes what is due for it. 403 for a group
          *     the teacher doesn't teach.
@@ -3703,6 +3705,102 @@ export interface paths {
          * @description While the lesson can still be changed (409 `rating_closed` after, `not_lesson_day` for a day without a lesson). 404 if there was none.
          */
         delete: operations["removeRating"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/teacher/rating/week": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * A week of all the teacher's groups, to rate each student once
+         * @description Spec 29.12. From the Monday the office sets (`weekly_from`) a teacher
+         *     rates each student of a group once a week, 0 to 5. `on` says whether
+         *     this week is rated so; while it is false the lessons are rated one by
+         *     one (`/v1/teacher/groups/{id}/ratings`), and there are no groups here.
+         *     `missing` counts the students whose rating is due and not given yet,
+         *     by the week or by a lesson of it.
+         */
+        get: operations["teacherRatingWeek"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/teacher/groups/{id}/week-ratings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * A group's week to rate
+         * @description Spec 29.12. The group's students now, each with the weekly rating if
+         *     there is one, the ratings of single lessons, the attendance, last
+         *     week's rating and suggestions for the five scores (never saved by the
+         *     API; null where nothing is known). 409 `weekly_off` for a week before
+         *     `weekly_from`; 403 for a group the teacher doesn't teach.
+         */
+        get: operations["weekRatingSheet"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/teacher/groups/{id}/week-ratings/{week}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Save weekly ratings, of one student or of many
+         * @description Spec 29.12. Each student on their own: what can't be saved is
+         *     `refused` with a code and the rest is saved. Safe to send again. A
+         *     rating counts from when the teacher made it: now, less the time from
+         *     `saved_at` to `sent_at` by the phone's clock (now without them). One
+         *     made before the week closed is taken until `accepts_until`; an older
+         *     one never takes the place of a newer one (`older`). Whole requests
+         *     fail with 409 `weekly_off`, 422 `invalid_date`, 422 `invalid_rating`
+         *     (no ratings, or more than 100), 503 `unavailable` (try again).
+         */
+        put: operations["saveWeekRatings"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/teacher/groups/{id}/week-ratings/{week}/{client_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Take back a student's weekly rating
+         * @description While the week is open (409 `rating_closed` after, 409 `weekly_off` before `weekly_from`). 404 if there was none.
+         */
+        delete: operations["removeWeekRating"];
         options?: never;
         head?: never;
         patch?: never;
@@ -5050,9 +5148,54 @@ export interface paths {
          * Change the rating's rules (the rating right)
          * @description Spec 29.6. They apply from now: to the months as they are computed,
          *     and to what closes and is fined afterwards. 422 `invalid_rating` for
-         *     a value out of range.
+         *     a value out of range. `weekly_from` is changed by itself
+         *     (`/v1/admin/rating/weekly`); here it is ignored.
          */
         put: operations["adminSaveRatingSettings"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/rating/weekly": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * From which Monday a week is rated, not a lesson (the rating right)
+         * @description Spec 29.12. A Monday still to come, or null to take it back. Once it
+         *     has come it stays: 409 `weekly_started`. 422 `invalid_rating` for a
+         *     day that isn't a Monday to come.
+         */
+        put: operations["adminSetWeeklyRatings"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/rating/weeks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * A week's ratings by group and teacher, with who is missing
+         * @description Spec 29.12. The groups of the admin's branches with a lesson that
+         *     week, by name. A settled group's figures are as it was settled;
+         *     the others' as they stand now.
+         */
+        get: operations["adminRatingWeek"];
+        put?: never;
         post?: never;
         delete?: never;
         options?: never;
@@ -5072,7 +5215,7 @@ export interface paths {
          * @description Spec 29.7. A group's lesson days are its schedule's (from HolliHop),
          *     with the changes made here: a day cancelled or a lesson added. A
          *     group that is `required` has ratings due for its first lessons of
-         *     each week.
+         *     each week, or one a week (29.12).
          */
         get: operations["adminRatingGroups"];
         put?: never;
@@ -12855,6 +12998,289 @@ export interface components {
             attendance: number;
             behavior: number;
         };
+        /** @description The five things a week is rated on, each 0 to 5 (a point is two of 0 to 10), with one decimal where it is a mean */
+        WeekScores: {
+            homework: number;
+            progress: number;
+            activity: number;
+            attendance: number;
+            behavior: number;
+        };
+        /** @description A student's week in a group, 0 to 5 */
+        WeekGrade: components["schemas"]["WeekScores"] & {
+            /**
+             * Format: date
+             * @description Its Monday
+             */
+            week: string;
+            /**
+             * Format: date
+             * @description Its Sunday
+             */
+            until: string;
+            group_id: number;
+            group_name: string;
+            /** @description The mean of the five, one decimal */
+            grade: number;
+            /**
+             * @description week: the teacher's weekly rating; lessons: worked out from the week's lesson ratings (also before weekly ratings began)
+             * @enum {string}
+             */
+            from: "week" | "lessons";
+            /** @description Null with `lessons` */
+            comment: string | null;
+            /** @description Null with `lessons` */
+            teacher_name: string | null;
+        };
+        /** @description A week (Monday to Sunday, school time) and until when it can be rated */
+        WeekLimits: {
+            /**
+             * Format: date
+             * @description Its Monday
+             */
+            week: string;
+            /**
+             * Format: date
+             * @description Its Sunday
+             */
+            until: string;
+            /**
+             * Format: date
+             * @description The last day to rate it, until 23:59: the Sunday, or later with the office's extra days
+             */
+            closes_on: string;
+            /**
+             * Format: date-time
+             * @description The midnight after `closes_on`
+             */
+            closes_at: string;
+        };
+        WeekCounts: {
+            students: number;
+            /** @description With a rating of the week or of a lesson in it, due or not */
+            rated: number;
+            /** @description Whose rating must be given */
+            due: number;
+            /** @description Due and not given yet */
+            missing: number;
+        };
+        /**
+         * @description not_open: the week, or the group's first lesson of it, is still to come; no_lessons: the group has none that week
+         * @enum {string}
+         */
+        WeekState: "open" | "not_open" | "closed" | "no_lessons";
+        TeacherRatingWeek: components["schemas"]["WeekLimits"] & components["schemas"]["WeekCounts"] & {
+            /** @description This week is rated as a whole; false: by lesson, and nothing is listed */
+            on: boolean;
+            /** Format: date */
+            weekly_from: string | null;
+            /**
+             * Format: date
+             * @description The current week's Monday
+             */
+            this_week: string;
+            state: components["schemas"]["WeekState"];
+            /**
+             * Format: date-time
+             * @description A rating made before `closes_at` and sent later is taken until then
+             */
+            accepts_until: string;
+            /** @description The weeks that can be rated now, newest first */
+            open_weeks: (components["schemas"]["WeekLimits"] & {
+                missing: number;
+            })[];
+            /** @description The teacher's groups, by name */
+            groups: (components["schemas"]["WeekCounts"] & {
+                id: number;
+                name: string;
+                office: string;
+                /** @description The office switched the group on: missing ratings are fined */
+                required: boolean;
+                state: components["schemas"]["WeekState"];
+                lessons: string[];
+                /**
+                 * Format: date
+                 * @description The first lesson; null with none
+                 */
+                opens_on: string | null;
+            })[];
+            rules: components["schemas"]["RatingRules"];
+        };
+        /** @description A weekly rating as it is saved */
+        WeekRating: components["schemas"]["WeekScores"] & {
+            grade: number;
+            comment: string;
+            /** @description Who saved it last */
+            teacher_name: string;
+            /**
+             * Format: date-time
+             * @description When the teacher made it
+             */
+            given_at: string;
+            /**
+             * Format: date-time
+             * @description When it came
+             */
+            updated_at: string;
+        };
+        /** @description A score the platform would give, with the reason; null where nothing is known */
+        RatingSuggestion: null | {
+            score: number;
+            /** @enum {string} */
+            code: "attendance" | "homework_checks" | "homework_app" | "level_check" | "homework_answers" | "last_rating";
+            /** @description A few words, in English */
+            reason: string;
+            /**
+             * @description The numbers behind it, by code. attendance: lessons, came, late;
+             *     homework_checks: checks, done; homework_app: homeworks, done,
+             *     exercises, exercises_done; level_check: checks, percent;
+             *     homework_answers: answers, right; last_rating: none.
+             */
+            facts: {
+                [key: string]: number;
+            };
+        };
+        WeekRatingSheet: components["schemas"]["WeekLimits"] & {
+            group: {
+                id: number;
+                name: string;
+            };
+            required: boolean;
+            /** @description Who share a missed rating's fine */
+            teachers: string[];
+            state: components["schemas"]["WeekState"];
+            /** Format: date */
+            opens_on: string | null;
+            /** Format: date-time */
+            accepts_until: string;
+            lessons: string[];
+            rated: number;
+            due: number;
+            missing: number;
+            rules: components["schemas"]["RatingRules"];
+            /** @description The group's students now, by surname */
+            students: {
+                client_id: number;
+                first_name: string;
+                last_name: string;
+                photo_url: string | null;
+                /** @description The rating must be given */
+                due: boolean;
+                /**
+                 * @description Why it needn't be: the group isn't switched on; no lesson of theirs this week; joined on the day of the last lesson or later; absent from every lesson. They can be rated all the same
+                 * @enum {string|null}
+                 */
+                not_due: "not_required" | "no_lessons" | "joined_late" | "absent" | null;
+                rated: boolean;
+                /** @description The week's grade, 0 to 5: the weekly rating's, else the lessons' */
+                grade: number | null;
+                rating: null | components["schemas"]["WeekRating"];
+                /** @description Their lessons of the week */
+                attendance: {
+                    /** Format: date */
+                    date: string;
+                    /**
+                     * @description Null: not known
+                     * @enum {string|null}
+                     */
+                    state: "present" | "late" | "absent" | null;
+                }[];
+                lesson_ratings: {
+                    /** Format: date */
+                    date: string;
+                    grade: number;
+                    teacher_name: string;
+                }[];
+                /** @description The rating of the week before, or null */
+                last_week: null | (components["schemas"]["WeekScores"] & {
+                    /** Format: date */
+                    week: string;
+                    grade: number;
+                    /** @description This teacher gave it */
+                    mine: boolean;
+                });
+                suggestions: {
+                    homework: components["schemas"]["RatingSuggestion"];
+                    progress: components["schemas"]["RatingSuggestion"];
+                    activity: components["schemas"]["RatingSuggestion"];
+                    attendance: components["schemas"]["RatingSuggestion"];
+                    behavior: components["schemas"]["RatingSuggestion"];
+                };
+            }[];
+        };
+        WeekRatingsSaved: components["schemas"]["WeekCounts"] & {
+            /** Format: date */
+            week: string;
+            state: components["schemas"]["WeekState"];
+            /** @description One for each rating sent, in that order */
+            results: {
+                client_id: number;
+                /**
+                 * @description older: a newer rating is there and stays
+                 * @enum {string}
+                 */
+                status: "saved" | "older" | "refused";
+                /**
+                 * @description Why it was refused; sending it again won't help
+                 * @enum {string|null}
+                 */
+                code: "rating_closed" | "not_open" | "no_lessons" | "not_in_group" | "invalid_rating" | null;
+                message: string | null;
+                /** @description As it is saved now; null when refused */
+                rating: null | components["schemas"]["WeekRating"];
+            }[];
+        };
+        AdminRatingWeek: components["schemas"]["WeekLimits"] & components["schemas"]["WeekCounts"] & {
+            /** @description False: the week is rated by lesson, and nothing is listed */
+            on: boolean;
+            /** Format: date */
+            weekly_from: string | null;
+            /** Format: date */
+            this_week: string;
+            state: components["schemas"]["WeekState"];
+            /**
+             * Format: date-time
+             * @description When missing ratings become fines
+             */
+            settles_at: string;
+            fines: number;
+            /** @description The fines not waived */
+            open_uzs: number;
+            groups: (components["schemas"]["WeekCounts"] & {
+                id: number;
+                name: string;
+                office: string;
+                required: boolean;
+                state: components["schemas"]["WeekState"];
+                settled: boolean;
+                lessons: string[];
+                /** @description Who share a fine */
+                teachers: string[];
+                missing_students: {
+                    client_id: number;
+                    name: string;
+                    /** @description Once the week is settled */
+                    fine: null | {
+                        id: number;
+                        amount_uzs: number;
+                        /** @enum {string} */
+                        status: "open" | "waived";
+                    };
+                }[];
+            })[];
+            /** @description The most missing first. A student two teachers share counts for each */
+            teachers: {
+                id: number;
+                name: string;
+                groups: number;
+                /** @description Of those due */
+                rated: number;
+                due: number;
+                missing: number;
+                /** @description Their share of the fines not waived */
+                open_uzs: number;
+            }[];
+        };
         /** @description The rating's rules as they are now (the rating right changes them, spec 29.6) */
         RatingRules: {
             /** @description The weight of the newest rating in a group's month figure */
@@ -12871,6 +13297,11 @@ export interface components {
             required_per_week: number;
             /** @description The fine for a rating that was due and not given */
             fine_uzs: number;
+            /**
+             * Format: date
+             * @description The Monday from which each student is rated once a week, 0 to 5, and not by lesson (29.12); null: not set
+             */
+            weekly_from: string | null;
         };
         RatingBoardRow: {
             rank: number;
@@ -12891,6 +13322,8 @@ export interface components {
             qualifies: boolean;
         };
         MyRating: {
+            /** @description The weeks that end in the month, newest first, a line a group: the week's grade, 0 to 5 (29.12) */
+            weeks: components["schemas"]["WeekGrade"][];
             /** @description Every official term result (spec 30), newest first */
             term_grades: components["schemas"]["TermGrade"][];
             /** @description YYYY-MM */
@@ -12916,8 +13349,21 @@ export interface components {
             /** @description The month's ratings, newest first */
             history: (components["schemas"]["RatingScores"] & {
                 id: number;
-                /** Format: date */
+                /**
+                 * Format: date
+                 * @description The lesson's; a weekly rating's: the day it was given
+                 */
                 date: string;
+                /**
+                 * Format: date
+                 * @description A weekly rating (29.12): the week's Monday. Null: a lesson's
+                 */
+                week: string | null;
+                /**
+                 * Format: date
+                 * @description The week's Sunday, else null
+                 */
+                until: string | null;
                 group_id: number;
                 group_name: string;
                 teacher_name: string;
@@ -13170,6 +13616,18 @@ export interface components {
             updated_by: string;
             /** Format: date-time */
             updated_at: string;
+            /**
+             * Format: date
+             * @description The Monday from which a week is rated, not a lesson (29.12); null: not set
+             */
+            readonly weekly_from?: string | null;
+            /** @description That Monday has come: it can't be changed any more */
+            readonly weekly_started?: boolean;
+            /**
+             * Format: date
+             * @description The first Monday that can be set
+             */
+            readonly next_monday?: string;
         };
         AdminRatingGroup: {
             id: number;
@@ -13199,6 +13657,16 @@ export interface components {
             }[];
         };
         AdminRatingReport: {
+            /** @description The settled weeks (29.12) that end in the month, newest first */
+            weeks: {
+                /** Format: date */
+                week: string;
+                /** Format: date */
+                until: string;
+                expected: number;
+                completed: number;
+                missed: number;
+            }[];
             month: string;
             /** @description The fine as it is set now */
             fine_uzs: number;
@@ -13221,8 +13689,18 @@ export interface components {
             }[];
             penalties: {
                 id: number;
-                /** Format: date */
+                /**
+                 * Format: date
+                 * @description The lesson's; a week's fine is of its Sunday
+                 */
                 date: string;
+                /**
+                 * Format: date
+                 * @description A weekly rating's: the week's Monday. Null: a lesson's
+                 */
+                week: string | null;
+                /** Format: date */
+                until: string | null;
                 group_id: number;
                 group_name: string;
                 office: string;
@@ -13479,7 +13957,7 @@ export interface components {
             /**
              * @description homework (a parent's): the support teacher marked the child's homework not done (spec 43.4);
              *     assignment: work from a teacher, or its deadline (spec 23); rating:
-             *     a teacher rated a lesson (spec 29); exam: a mid-term or final exam,
+             *     a teacher rated a lesson or a week (spec 29); exam: a mid-term or final exam,
              *     its time, results or a re-check (spec 35); support: a support
              *     lesson or request (spec 36); arena: a friend request or a cup
              *     (spec 32); practice: a new mock test; competition: a contest
@@ -13502,7 +13980,7 @@ export interface components {
         ParentNotification: {
             id: number;
             /**
-             * @description attendance: the child was absent (told 10 minutes after the lesson's end or after its attendance was finished or its marks last changed, whichever is latest) or late; homework: the support teacher marked the child's homework not done (link /parent/homework); rating: a teacher rated a lesson; exam: a term exam's results; office: the office answered this phone's report. More may come.
+             * @description attendance: the child was absent (told 10 minutes after the lesson's end or after its attendance was finished or its marks last changed, whichever is latest) or late; homework: the support teacher marked the child's homework not done (link /parent/homework); rating: a teacher rated a lesson or a week; exam: a term exam's results; office: the office answered this phone's report. More may come.
              * @enum {string}
              */
             kind: "attendance" | "homework" | "rating" | "exam" | "office";
@@ -23090,8 +23568,21 @@ export interface operations {
                         open_uzs: number;
                         items: {
                             id: number;
-                            /** Format: date */
+                            /**
+                             * Format: date
+                             * @description The lesson's; a week's fine is of its Sunday
+                             */
                             date: string;
+                            /**
+                             * Format: date
+                             * @description A weekly rating's fine (29.12): the week's Monday. Null: a lesson's
+                             */
+                            week: string | null;
+                            /**
+                             * Format: date
+                             * @description The week's Sunday, else null
+                             */
+                            until: string | null;
                             group_id: number;
                             group_name: string;
                             student_name: string;
@@ -23466,6 +23957,144 @@ export interface operations {
             path: {
                 id: number;
                 date: string;
+                client_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Removed */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+        };
+    };
+    teacherRatingWeek: {
+        parameters: {
+            query?: {
+                /** @description Any day of the week; this week without it */
+                week?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The week */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TeacherRatingWeek"];
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            422: components["responses"]["Error"];
+        };
+    };
+    weekRatingSheet: {
+        parameters: {
+            query?: {
+                /** @description Any day of the week; this week without it */
+                week?: string;
+            };
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The group's week */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WeekRatingSheet"];
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+            422: components["responses"]["Error"];
+        };
+    };
+    saveWeekRatings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+                /** @description Any day of the week */
+                week: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /**
+                     * Format: date-time
+                     * @description When this request leaves, by the phone's clock
+                     */
+                    sent_at?: string;
+                    ratings: {
+                        client_id: number;
+                        homework: number;
+                        progress: number;
+                        activity: number;
+                        attendance: number;
+                        behavior: number;
+                        /** @description Left out or null: the saved one stays; empty: it goes */
+                        comment?: string | null;
+                        /**
+                         * Format: date-time
+                         * @description When the teacher made it, by the phone's clock
+                         */
+                        saved_at?: string;
+                    }[];
+                };
+            };
+        };
+        responses: {
+            /** @description How each went, in the order sent, and the group's figures now */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WeekRatingsSaved"];
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+            422: components["responses"]["Error"];
+            503: components["responses"]["Error"];
+        };
+    };
+    removeWeekRating: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+                week: string;
                 client_id: number;
             };
             cookie?: never;
@@ -25987,6 +26616,67 @@ export interface operations {
             };
             401: components["responses"]["Error"];
             403: components["responses"]["Error"];
+            422: components["responses"]["Error"];
+        };
+    };
+    adminSetWeeklyRatings: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Any value. Proves the request comes from the admin panel's own page. */
+                "X-MakonBook-Admin": components["parameters"]["AdminCSRF"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** Format: date */
+                    from: string | null;
+                };
+            };
+        };
+        responses: {
+            /** @description The rules as saved */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RatingSettings"];
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+            422: components["responses"]["Error"];
+        };
+    };
+    adminRatingWeek: {
+        parameters: {
+            query?: {
+                /** @description Any day of the week; this week without it */
+                week?: string;
+                /** @description One of the admin's branches */
+                office_id?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The week */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminRatingWeek"];
+                };
+            };
+            401: components["responses"]["Error"];
             422: components["responses"]["Error"];
         };
     };

@@ -115,6 +115,33 @@ func TellParentsRating(ctx context.Context, db pushdb.DBTX, student int32, group
 	return err
 }
 
+// weekIn is a week as each language says it: "21–27-dekabr", "28 декабря – 3
+// января", "21 to 27 December".
+func weekIn(week time.Time) (uz, ru, en string) {
+	until := week.AddDate(0, 0, 6)
+	uzTo, ruTo, enTo := dayIn(until)
+	if week.Month() == until.Month() {
+		n := strconv.Itoa(week.Day())
+		return n + "–" + uzTo, n + "–" + ruTo, n + " to " + enTo
+	}
+	uzFrom, ruFrom, enFrom := dayIn(week)
+	return uzFrom + " – " + uzTo, ruFrom + " – " + ruTo, enFrom + " to " + enTo
+}
+
+// TellParentsWeekRating tells a child's parents that a teacher rated a week
+// (spec 29.12), once per group and week. Without the grade: the teacher may
+// still change it, and the page shows it as it is.
+func TellParentsWeekRating(ctx context.Context, db pushdb.DBTX, student, groupID int32, group string, week time.Time) error {
+	uzWeek, ruWeek, enWeek := weekIn(week)
+	_, err := tellParents(ctx, db, time.Now(), student, Notice{Kind: "rating", Link: "/parent/rating",
+		Dedup: fmt.Sprintf("week-rating:parent:%d:%d:%s", student, groupID, week.Format(time.DateOnly))}, func(name string) (uz, ru, en Text) {
+		return Text{Title: "Haftalik baho: " + group, Body: fmt.Sprintf("%s: %s haftasi uchun baho qo‘yildi.", name, uzWeek)},
+			Text{Title: "Оценка за неделю: " + group, Body: fmt.Sprintf("%s: есть оценка за неделю %s.", name, ruWeek)},
+			Text{Title: "Weekly rating: " + group, Body: fmt.Sprintf("%s has a rating for the week of %s.", name, enWeek)}
+	})
+	return err
+}
+
 // TellParentsExam tells a child's parents a term exam's result (spec 35),
 // when the results are published.
 func TellParentsExam(ctx context.Context, db pushdb.DBTX, student int32, label string, correct, total, percent int) error {

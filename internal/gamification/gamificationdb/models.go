@@ -1376,14 +1376,15 @@ type RatingObligation struct {
 }
 
 type RatingPenalty struct {
-	ID           int64
-	ObligationID int64
-	AmountUzs    int32
-	Status       string
-	CreatedAt    pgtype.Timestamptz
-	ReviewedBy   pgtype.Text
-	ReviewedAt   pgtype.Timestamptz
-	ReviewNote   string
+	ID               int64
+	ObligationID     pgtype.Int8
+	AmountUzs        int32
+	Status           string
+	CreatedAt        pgtype.Timestamptz
+	ReviewedBy       pgtype.Text
+	ReviewedAt       pgtype.Timestamptz
+	ReviewNote       string
+	WeekObligationID pgtype.Int8
 }
 
 type RatingReminder struct {
@@ -1405,6 +1406,34 @@ type RatingSetting struct {
 	ReminderHour    int16
 	UpdatedBy       string
 	UpdatedAt       pgtype.Timestamptz
+	WeeklyFrom      pgtype.Date
+}
+
+type RatingValue struct {
+	ID              int64
+	StudentClientID int32
+	GroupID         int32
+	Day             pgtype.Date
+	CountsOn        pgtype.Date
+	Weekly          bool
+	Homework        float64
+	Progress        float64
+	Activity        float64
+	Attendance      float64
+	Behavior        float64
+}
+
+type RatingWeekReport struct {
+	Week      pgtype.Date
+	Expected  int32
+	Completed int32
+	Missed    int32
+	SentAt    pgtype.Timestamptz
+}
+
+type RatingWeekRun struct {
+	Week    pgtype.Date
+	LastRun pgtype.Timestamptz
 }
 
 type Region struct {
@@ -2063,6 +2092,35 @@ type VocabWord struct {
 	RemovedAt    pgtype.Timestamptz
 	CreatedAt    pgtype.Timestamptz
 	UpdatedAt    pgtype.Timestamptz
+}
+
+type WeekObligation struct {
+	ID              int64
+	GroupID         int32
+	StudentClientID int32
+	Week            pgtype.Date
+	LastLesson      pgtype.Date
+	TeacherIds      []int32
+	Outcome         pgtype.Text
+	SettledAt       pgtype.Timestamptz
+	CreatedAt       pgtype.Timestamptz
+}
+
+type WeekRating struct {
+	ID              int64
+	GroupID         int32
+	StudentClientID int32
+	Week            pgtype.Date
+	TeacherID       int32
+	Homework        int16
+	Progress        int16
+	Activity        int16
+	Attendance      int16
+	Behavior        int16
+	Comment         string
+	GivenAt         pgtype.Timestamptz
+	CreatedAt       pgtype.Timestamptz
+	UpdatedAt       pgtype.Timestamptz
 }
 
 type XpEvent struct {
