@@ -105,15 +105,17 @@ type JoinOption struct {
 // BookOptions is everything the booking sheet shows.
 type BookOptions struct {
 	With
-	Subject  *string         `json:"subject"` // the group's, null: not known
-	Topics   []Topic         `json:"topics"`  // the group's subject first
-	Recent   []Topic         `json:"recent"`
-	Topic    *int64          `json:"topic"`
-	Minutes  int             `json:"minutes"`
-	Until    string          `json:"until"` // the last day to choose
-	Students []OptionStudent `json:"students"`
-	Slots    []Slot          `json:"slots"`
-	Join     []JoinOption    `json:"join"`
+	Subject *string `json:"subject"` // the group's, null: not known
+	Topics  []Topic `json:"topics"`  // the group's subject first
+	Recent  []Topic `json:"recent"`
+	Topic   *int64  `json:"topic"`
+	Minutes int     `json:"minutes"`
+	// OwnWordsMinutes is the length for a topic in the teacher's own words.
+	OwnWordsMinutes int             `json:"own_words_minutes"`
+	Until           string          `json:"until"` // the last day to choose
+	Students        []OptionStudent `json:"students"`
+	Slots           []Slot          `json:"slots"`
+	Join            []JoinOption    `json:"join"`
 }
 
 // OptionsInput is what the sheet was opened for.
@@ -121,6 +123,7 @@ type OptionsInput struct {
 	GroupID   int32
 	Students  []int32
 	TopicID   int64
+	OwnWords  bool // the topic will be in the teacher's own words
 	BookingID string
 }
 
@@ -131,7 +134,7 @@ func topicRow(r supportdb.GetTopicRow) Topic {
 // BookOptions reads everything a teacher needs to book, or to move a booking.
 func (s *Service) BookOptions(ctx context.Context, teacher int32, in OptionsInput) (BookOptions, error) {
 	q := supportdb.New(s.pool)
-	out := BookOptions{Topics: []Topic{}, Recent: []Topic{}, Minutes: writtenMins, Students: []OptionStudent{}, Slots: []Slot{}, Join: []JoinOption{},
+	out := BookOptions{Topics: []Topic{}, Recent: []Topic{}, Minutes: writtenMins, OwnWordsMinutes: writtenMins, Students: []OptionStudent{}, Slots: []Slot{}, Join: []JoinOption{},
 		Until: s.today().Time.AddDate(0, 0, bookDays-1).Format(time.DateOnly)}
 	with, t, err := s.with(ctx, q, teacher)
 	if err != nil {
@@ -162,7 +165,7 @@ func (s *Service) BookOptions(ctx context.Context, teacher int32, in OptionsInpu
 		if len(in.Students) == 0 {
 			in.Students = b.again
 		}
-		if in.TopicID == 0 {
+		if in.TopicID == 0 && !in.OwnWords {
 			in.TopicID = b.Topic.ID
 		}
 	}
@@ -216,6 +219,9 @@ func (s *Service) BookOptions(ctx context.Context, teacher int32, in OptionsInpu
 	}
 	if err := s.optionTopics(ctx, q, teacher, t, subject, in.TopicID, &out); err != nil {
 		return out, err
+	}
+	if in.OwnWords {
+		out.Topic, out.Minutes = nil, writtenMins
 	}
 	if t == nil {
 		return out, nil

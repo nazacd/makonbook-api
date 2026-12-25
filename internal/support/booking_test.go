@@ -395,6 +395,25 @@ func TestOwnWords(t *testing.T) {
 	if b2.Topic.ID != b.Topic.ID || b3.Topic.ID != 101 || !b2.OnlyMine {
 		t.Fatalf("topics: %+v %+v", b2.Topic, b3.Topic)
 	}
+	// Always an hour, as the sheet said, though the office's topic of that name
+	// is longer.
+	b4 := mustBook(t, svc, 3, BookInput{Key: "00000000-0000-4000-8000-000000000009", StudentIDs: []int32{12}, StartsAt: dec(10, 17, 0), TopicText: "Geometry"})
+	if b4.Topic.ID != 102 || !b4.EndsAt.Equal(dec(10, 18, 0)) {
+		t.Fatalf("an hour: %+v", b4)
+	}
+	if o, _ := svc.BookOptions(ctx, 3, OptionsInput{Students: []int32{12}, OwnWords: true, TopicID: 102}); o.Minutes != 60 || o.OwnWordsMinutes != 60 || o.Topic != nil {
+		t.Fatalf("the sheet: %+v", o)
+	}
+	if o, _ := svc.BookOptions(ctx, 3, OptionsInput{BookingID: b4.ID}); o.Minutes != 60 {
+		t.Fatalf("it keeps its length: %d", o.Minutes)
+	}
+	at := dec(17, 17, 0)
+	if b4, _ = svc.ChangeBooking(ctx, 3, b4.ID, ChangeInput{StartsAt: &at}); !b4.EndsAt.Equal(dec(17, 18, 0)) {
+		t.Fatalf("moved: %+v", b4)
+	}
+	if _, err := svc.CancelBooking(ctx, 3, b4.ID, "x"); err != nil {
+		t.Fatal(err)
+	}
 	// Nobody chooses from them, and the office doesn't list them.
 	v, _ := svc.StudentView(ctx, 12)
 	if len(v.Topics) != 3 || len(v.Teachers[0].Sessions) != 1 {
@@ -406,7 +425,7 @@ func TestOwnWords(t *testing.T) {
 	if _, err := svc.SaveTopic(ctx, scope.Offices{All: true}, 0, TopicInput{Subject: "math", Name: "Monday's test", Minutes: 60, Capacity: 5, Active: true}); err != nil {
 		t.Fatalf("the office may have one of that name: %v", err)
 	}
-	if o, _ := svc.BookOptions(ctx, 3, OptionsInput{GroupID: 7}); len(o.Recent) != 2 {
+	if o, _ := svc.BookOptions(ctx, 3, OptionsInput{GroupID: 7}); len(o.Recent) != 3 {
 		t.Fatalf("recent: %+v", o.Recent)
 	}
 	// Umid gives both subjects, and no group says one: the teacher does.

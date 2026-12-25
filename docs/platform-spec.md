@@ -2534,7 +2534,7 @@ Built in `internal/support`: `calendar.go` (who is free when), `booking.go` (boo
   at once. The app's `key` makes sending again safe. Two teachers wanting one time are taken one after the other: the
   second hears `409 support_slot_taken` with the three `nearest` free times that suit their students; a busy student is `409
   support_students_busy` with who has what. A topic in the teacher's **own words** is a topic of its own (`support_topics.written`) that nobody
-  else chooses from and the panel doesn't list. The **note** is for the support teacher (and the office); no student and no parent ever gets it.
+  else chooses from and the panel doesn't list; such a session is **60 minutes**, also when the office has a topic of that name (`own_words=true` gives the times for it). The **note** is for the support teacher (and the office); no student and no parent ever gets it.
 - **It is an ordinary session** from then on (seats, room and link as always): shown to the students and the support teacher as others with "booked by"; the students waiting for its topic, and
   later ones, join it while there are places, unless the teacher said `only_mine` (which can be changed later, while no other teacher's booking is in the session). Held, missed, rated and reminded of (39.8) as others; the teacher who booked sees who came.
 - **One place or one request:** a student doesn't wait for a topic they have a place to come for with the same support teacher. Whatever gives them the place (a booking,

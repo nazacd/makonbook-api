@@ -11125,6 +11125,8 @@ export interface components {
             topic: number | null;
             /** @description The slots' length */
             minutes: number;
+            /** @description How long a session with `topic_text` is (60), also when the office has a topic of that name */
+            own_words_minutes: number;
             /**
              * Format: date
              * @description The last day to choose
@@ -25412,7 +25414,7 @@ export interface operations {
                     starts_at?: string;
                     /** Format: int64 */
                     topic_id?: number;
-                    /** @description In place of `topic_id`: the teacher's own words, which the students see */
+                    /** @description In place of `topic_id`: the teacher's own words, which the students see. The session is `own_words_minutes` long (60) */
                     topic_text?: string;
                     /**
                      * @description With `topic_text`, when the options' `subject` is null
@@ -25473,6 +25475,8 @@ export interface operations {
                 students?: string;
                 /** @description The times are for its length */
                 topic_id?: number;
+                /** @description The topic will be in the teacher's own words: the times are for `own_words_minutes`, whatever `topic_id` says */
+                own_words?: boolean;
                 /** @description To move this booking: its students and topic; its own place counts as free */
                 booking_id?: string;
             };

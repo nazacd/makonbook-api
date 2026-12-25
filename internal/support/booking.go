@@ -260,6 +260,16 @@ func bookTopic(ctx context.Context, q *supportdb.Queries, t supportdb.GetSupport
 	return supportdb.GetTopicRow(topic), err
 }
 
+// topicLength is how long a session is: as its topic says, and always
+// writtenMins for one in the teacher's own words (id 0), whatever topic has
+// that name, so the times they were shown hold.
+func topicLength(id int64, topic supportdb.GetTopicRow) time.Duration {
+	if id == 0 {
+		return writtenMins * time.Minute
+	}
+	return time.Duration(topic.Minutes) * time.Minute
+}
+
 // subjectOf is the subject the names of the students' groups say, "" when
 // they say different ones or none.
 func subjectOf(own []supportdb.OwnStudentsRow, students []int32) string {
@@ -370,7 +380,7 @@ func (s *Service) Book(ctx context.Context, teacher int32, in BookInput) (out Bo
 				return err
 			}
 			p.topic, p.start = topic, in.StartsAt.Truncate(time.Minute)
-			p.end = p.start.Add(time.Duration(topic.Minutes) * time.Minute)
+			p.end = p.start.Add(topicLength(in.TopicID, topic))
 			if err := s.checkStart(p.start, t); err != nil {
 				return err
 			}
@@ -782,8 +792,8 @@ func (s *Service) change(ctx context.Context, q *supportdb.Queries, h heldBookin
 		if err != nil {
 			return err
 		}
-		if to.ID != topic.ID {
-			topic, minutes = to, time.Duration(to.Minutes)*time.Minute
+		if to.ID != topic.ID || (in.TopicID == 0 && in.StartsAt != nil) {
+			topic, minutes = to, topicLength(in.TopicID, to)
 		}
 	}
 	if with != was.TeacherID && in.SessionID == "" && !teaches(t.Subjects, topic.Subject) {

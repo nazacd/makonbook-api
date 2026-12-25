@@ -5177,7 +5177,7 @@ paths:
                 student_ids: { type: array, minItems: 1, maxItems: 50, items: { type: integer } }
                 starts_at: { type: string, format: date-time }
                 topic_id: { type: integer, format: int64 }
-                topic_text: { type: string, minLength: 3, maxLength: 80, description: "In place of `topic_id`: the teacher's own words, which the students see" }
+                topic_text: { type: string, minLength: 3, maxLength: 80, description: "In place of `topic_id`: the teacher's own words, which the students see. The session is `own_words_minutes` long (60)" }
                 subject: { type: string, enum: [english, math], description: "With `topic_text`, when the options' `subject` is null" }
                 session_id: { type: string, format: uuid, description: "Join this planned session, in place of `starts_at` and the topic" }
                 note: { type: string, maxLength: 500, description: "For the support teacher; the students never see it" }
@@ -5210,6 +5210,7 @@ paths:
         - { name: group_id, in: query, schema: { type: integer }, description: The group the teacher came from; all its students are listed }
         - { name: students, in: query, schema: { type: string, example: "11,12" }, description: The chosen students' ids }
         - { name: topic_id, in: query, schema: { type: integer, format: int64 }, description: The times are for its length }
+        - { name: own_words, in: query, schema: { type: boolean }, description: "The topic will be in the teacher's own words: the times are for `own_words_minutes`, whatever `topic_id` says" }
         - { name: booking_id, in: query, schema: { type: string, format: uuid }, description: "To move this booking: its students and topic; its own place counts as free" }
       responses:
         "200":
@@ -14483,13 +14484,14 @@ components:
       allOf:
         - $ref: "#/components/schemas/SupportBookWith"
         - type: object
-          required: [subject, topics, recent, topic, minutes, until, students, slots, join]
+          required: [subject, topics, recent, topic, minutes, own_words_minutes, until, students, slots, join]
           properties:
             subject: { type: [string, "null"], enum: [english, math, null], description: "What the group's name says, or the support teacher's only one" }
             topics: { type: array, items: { $ref: "#/components/schemas/SupportTopic" }, description: "Those the support teacher gives, the subject's first" }
             recent: { type: array, items: { $ref: "#/components/schemas/SupportTopic" }, description: "The three the teacher booked last, own words too" }
             topic: { type: [integer, "null"], format: int64, description: The one asked for, or proposed }
             minutes: { type: integer, description: The slots' length }
+            own_words_minutes: { type: integer, description: "How long a session with `topic_text` is (60), also when the office has a topic of that name" }
             until: { type: string, format: date, description: The last day to choose }
             students: { type: array, items: { $ref: "#/components/schemas/SupportBookStudent" } }
             slots: { type: array, items: { $ref: "#/components/schemas/SupportFreeSlot" }, description: "Best first" }

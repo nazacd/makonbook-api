@@ -78,7 +78,7 @@ func (h *Handler) bookings(w http.ResponseWriter, r *http.Request, teacher int32
 func (h *Handler) bookOptions(w http.ResponseWriter, r *http.Request, teacher int32) {
 	bad := func(what string) { httpx.WriteError(w, r, http.StatusUnprocessableEntity, CodeInvalid, what) }
 	v := r.URL.Query()
-	in := OptionsInput{BookingID: v.Get("booking_id")}
+	in := OptionsInput{BookingID: v.Get("booking_id"), OwnWords: v.Get("own_words") == "true"}
 	if g := v.Get("group_id"); g != "" {
 		id, err := strconv.ParseInt(g, 10, 32)
 		if err != nil {
