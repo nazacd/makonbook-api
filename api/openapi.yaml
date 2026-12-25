@@ -13175,7 +13175,7 @@ components:
         person_id: { type: [integer, "null"], description: "Null without `can_decide`" }
         name: { type: [string, "null"], description: "Theirs in HolliHop; null without `can_decide`" }
         can_decide: { type: boolean, description: "The admin has the support right for both people; otherwise a manager decides" }
-        reason: { type: string, enum: [name, student, shared, failed], description: "name: not exactly the same first name and surname; student: a student's number; shared: several HolliHop people have it; failed: the sync tried to join them and couldn't" }
+        reason: { type: string, enum: [name, branch, student, shared, failed], description: "name: not exactly the same first name and surname; branch: the same, but the teacher teaches (or gives support lessons) in a branch that neither is the account's nor belongs to who made it; student: a student's number; shared: several HolliHop people have it; failed: the sync tried to join them and couldn't" }
         can_join: { type: boolean }
         found_at: { type: string, format: date-time }
         left_by: { type: [string, "null"], description: Who said they are two people }

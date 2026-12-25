@@ -1741,21 +1741,23 @@ type SupportSession struct {
 }
 
 type SupportTeacher struct {
-	TeacherID   int32
-	OfficeID    int32
-	Headline    string
-	Bio         string
-	Subjects    []string
-	Languages   string
-	Room        string
-	MeetingLink string
-	NoticeHours int16
-	Active      bool
-	AddedBy     string
-	CreatedAt   pgtype.Timestamptz
-	UpdatedAt   pgtype.Timestamptz
-	EndedAt     pgtype.Timestamptz
-	EndedBy     pgtype.Text
+	TeacherID      int32
+	OfficeID       int32
+	Headline       string
+	Bio            string
+	Subjects       []string
+	Languages      string
+	Room           string
+	MeetingLink    string
+	NoticeHours    int16
+	Active         bool
+	AddedBy        string
+	CreatedAt      pgtype.Timestamptz
+	UpdatedAt      pgtype.Timestamptz
+	EndedAt        pgtype.Timestamptz
+	EndedBy        pgtype.Text
+	VouchedAll     bool
+	VouchedOffices []int32
 }
 
 type SupportTopic struct {

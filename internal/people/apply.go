@@ -129,7 +129,7 @@ func Apply(ctx context.Context, tx pgx.Tx, s Snapshot) (Result, error) {
 	if err := linkSelfAccounts(ctx, q, plan, fresh, &res); err != nil {
 		return res, err
 	}
-	if err := joinOfficeAccounts(ctx, tx, q, &plan, &res); err != nil {
+	if err := joinOfficeAccounts(ctx, tx, q, &plan, s.Today, &res); err != nil {
 		return res, err
 	}
 	if err := applyParents(ctx, q, s, &res); err != nil {

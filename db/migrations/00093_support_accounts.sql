@@ -62,7 +62,12 @@ CREATE TRIGGER keep_office_login_phone BEFORE UPDATE OF login_phone ON teachers
 -- earlier image may turn one on without knowing of it).
 ALTER TABLE support_teachers
     ADD COLUMN ended_at timestamptz,
-    ADD COLUMN ended_by text;
+    ADD COLUMN ended_by text,
+    -- An account's: the branches of whoever last wrote its name and number
+    -- (all: every branch). The sync joins it by itself to a card that teaches
+    -- elsewhere only within them.
+    ADD COLUMN vouched_all boolean NOT NULL DEFAULT false,
+    ADD COLUMN vouched_offices integer[] NOT NULL DEFAULT '{}';
 -- Accounts an earlier Down left switched off: off still, so they can be
 -- switched on.
 UPDATE support_teachers st SET active = false, ended_at = t.deactivated_at, ended_by = ''
@@ -88,9 +93,10 @@ CREATE TABLE support_joins (
     account_id  integer NOT NULL REFERENCES teachers ON DELETE CASCADE,
     person_kind text NOT NULL CHECK (person_kind IN ('student', 'teacher')),
     person_id   integer NOT NULL,          -- HolliHop's
-    -- name: another name; student: a student's number; shared: several people
+    -- name: another name; branch: the same name, but the card teaches only in
+    -- branches nobody vouched for the account in; student: a student's number; shared: several people
     -- in HolliHop have the number; failed: joining them went wrong.
-    reason      text NOT NULL CHECK (reason IN ('name', 'student', 'shared', 'failed')),
+    reason      text NOT NULL CHECK (reason IN ('name', 'branch', 'student', 'shared', 'failed')),
     found_at    timestamptz NOT NULL DEFAULT now(),
     left_by     text,
     left_at     timestamptz,
@@ -117,7 +123,7 @@ ALTER TABLE data_quality_issues ADD CONSTRAINT data_quality_issues_kind_check
                     'parent_phone_missing', 'parent_phone_shared'));
 DROP TABLE support_joins;
 DROP TABLE support_log;
-ALTER TABLE support_teachers DROP COLUMN ended_by, DROP COLUMN ended_at;
+ALTER TABLE support_teachers DROP COLUMN vouched_offices, DROP COLUMN vouched_all, DROP COLUMN ended_by, DROP COLUMN ended_at;
 DROP TRIGGER keep_office_login_phone ON teachers;
 DROP FUNCTION keep_office_login_phone();
 DROP TRIGGER keep_office_teacher ON teachers;

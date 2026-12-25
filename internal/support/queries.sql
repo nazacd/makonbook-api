@@ -331,6 +331,10 @@ SELECT id, name FROM offices WHERE @all_offices::bool OR id = ANY (@office_ids::
 INSERT INTO support_teachers (teacher_id, office_id, headline, bio, subjects, languages, room, meeting_link, notice_hours, active, added_by)
 VALUES (@teacher_id, @office_id, @headline, @bio, @subjects, @languages, @room, @meeting_link, @notice_hours, @active, @added_by);
 
+-- Who wrote an account's name and number may speak for these branches.
+-- name: Vouch :exec
+UPDATE support_teachers SET vouched_all = @every, vouched_offices = @office_ids::int[] WHERE teacher_id = @teacher_id;
+
 -- name: UpdateSupportTeacher :exec
 UPDATE support_teachers SET office_id = @office_id, headline = @headline, bio = @bio, subjects = @subjects,
        languages = @languages, room = @room, meeting_link = @meeting_link, notice_hours = @notice_hours,

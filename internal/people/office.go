@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -196,6 +198,7 @@ type JoinFailure struct {
 // Reasons of a pair the sync left for a person (support_joins.reason).
 const (
 	JoinOtherName = "name"    // the number is a teacher's with another name
+	JoinBranch    = "branch"  // the same name, but the card isn't in the account's branch (mayJoin)
 	JoinStudent   = "student" // a student's
 	JoinShared    = "shared"  // several people's in HolliHop
 	JoinFailed    = "failed"  // joining them went wrong
@@ -204,7 +207,8 @@ const (
 // joinOfficeAccounts handles the office's accounts (spec 36.6) whose number
 // HolliHop has now, on a card new in this run or on one stored before whose
 // number was changed: when it is one working teacher's with exactly the same
-// first name and surname (names.Same), the account is joined to the card (JoinTeacher). Otherwise the
+// first name and surname (names.Same), in a branch the account's maker may
+// speak for (mayJoin), the account is joined to the card (JoinTeacher). Otherwise the
 // account keeps the number, the HolliHop person gets none and an issue, and
 // the pair is shown in the panel for someone to decide; a pair someone left
 // apart is never joined here. A switched-off account holds no number: it is
@@ -212,7 +216,7 @@ const (
 //
 // One pair that can't be joined never stops the run: its savepoint is rolled
 // back and the pair is shown.
-func joinOfficeAccounts(ctx context.Context, tx pgx.Tx, q *peopledb.Queries, plan *loginPlan, res *Result) error {
+func joinOfficeAccounts(ctx context.Context, tx pgx.Tx, q *peopledb.Queries, plan *loginPlan, today time.Time, res *Result) error {
 	accounts, err := q.OfficeTeachers(ctx)
 	if err != nil {
 		return fmt.Errorf("the office's accounts: %w", err)
@@ -247,6 +251,14 @@ func joinOfficeAccounts(ctx context.Context, tx pgx.Tx, q *peopledb.Queries, pla
 		case one.Kind == KindStudent:
 			reason = JoinStudent
 		case names.Same(names.Name{First: a.FirstName, Last: a.LastName}, names.Name{First: one.FirstName, Last: one.LastName}) && !apart[[2]int32{a.ID, one.ID}]:
+			may, err := mayJoin(ctx, q, a, one.ID, today)
+			if err != nil {
+				return err
+			}
+			if !may {
+				reason = JoinBranch
+				break
+			}
 			joined, err := tryJoin(ctx, tx, a.ID, one.ID)
 			if ctx.Err() != nil {
 				return ctx.Err()
@@ -258,7 +270,7 @@ func joinOfficeAccounts(ctx context.Context, tx pgx.Tx, q *peopledb.Queries, pla
 			reason = JoinFailed
 			res.JoinsFailed = append(res.JoinsFailed, JoinFailure{AccountID: a.ID, TeacherID: one.ID, Error: err.Error()})
 		}
-		if !a.Active && reason != JoinOtherName && reason != JoinFailed {
+		if !a.Active && (reason == JoinStudent || reason == JoinShared) {
 			continue // the number isn't theirs any more
 		}
 		for _, h := range holders {
@@ -283,6 +295,36 @@ func joinOfficeAccounts(ctx context.Context, tx pgx.Tx, q *peopledb.Queries, pla
 	}
 	sortIssues(plan.issues)
 	return nil
+}
+
+// mayJoin: the sync joins an account to a card by itself only when whoever
+// made it could speak for that teacher, since nobody is asked: the card
+// teaches in the account's own branch (now or within TeacherLeadDays), or
+// the one who last wrote the account's name and number has the support right
+// in every branch the card teaches in. A card that is a support teacher
+// already must be so in one of those branches too. Otherwise someone with
+// the right for both decides, so an account made with another branch's
+// teacher's name and number is never theirs by itself.
+func mayJoin(ctx context.Context, q *peopledb.Queries, a peopledb.OfficeTeachersRow, card int32, today time.Time) (bool, error) {
+	if a.VouchedAll {
+		return true, nil
+	}
+	vouched := func(office int32) bool { return slices.Contains(a.VouchedOffices, office) }
+	support, err := q.SupportOfficeOf(ctx, card)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return false, fmt.Errorf("the card's support branch: %w", err)
+	}
+	if err == nil && support != a.OfficeID && !vouched(support) {
+		return false, nil
+	}
+	teaches, err := q.CardOffices(ctx, peopledb.CardOfficesParams{TeacherID: card, Today: date(today), Soon: date(today.AddDate(0, 0, TeacherLeadDays))})
+	if err != nil {
+		return false, fmt.Errorf("the card's branches: %w", err)
+	}
+	if slices.Contains(teaches, a.OfficeID) {
+		return true, nil
+	}
+	return len(teaches) > 0 && !slices.ContainsFunc(teaches, func(o int32) bool { return !vouched(o) }), nil
 }
 
 // tryJoin joins in a savepoint, so a failure leaves the run as it was.

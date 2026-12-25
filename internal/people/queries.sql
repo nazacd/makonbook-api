@@ -619,7 +619,9 @@ WHERE id = @id AND source = 'office' AND deactivated_at IS NOT NULL;
 
 -- The office's accounts, those switched on first.
 -- name: OfficeTeachers :many
-SELECT t.id, t.first_name, t.last_name, t.phone_raw, (t.deactivated_at IS NULL)::bool AS active, coalesce(o.name, '')::text AS office
+SELECT t.id, t.first_name, t.last_name, t.phone_raw, (t.deactivated_at IS NULL)::bool AS active, coalesce(o.name, '')::text AS office,
+       coalesce(st.office_id, 0)::int AS office_id, coalesce(st.vouched_all, false)::bool AS vouched_all,
+       coalesce(st.vouched_offices, '{}')::int[] AS vouched_offices
 FROM teachers t LEFT JOIN support_teachers st ON st.teacher_id = t.id LEFT JOIN offices o ON o.id = st.office_id
 WHERE t.source = 'office'
 ORDER BY (t.deactivated_at IS NULL) DESC, t.id DESC;
@@ -665,3 +667,14 @@ SELECT id FROM teachers WHERE id = @id FOR KEY SHARE;
 -- name: JoinedInto :one
 SELECT teacher_id FROM support_log WHERE action = 'joined' AND detail ->> 'account_id' = @account_id::text
 ORDER BY id DESC LIMIT 1;
+
+-- The branches a HolliHop teacher teaches in: now, or from a day soon.
+-- name: CardOffices :many
+SELECT DISTINCT g.office_id::int AS office_id
+FROM schedule_items s JOIN groups g ON g.id = s.group_id AND g.removed_at IS NULL
+WHERE @teacher_id::int = ANY (s.teacher_ids) AND g.office_id IS NOT NULL
+  AND (s.begin_date IS NULL OR s.begin_date <= @soon::date) AND (s.end_date IS NULL OR s.end_date >= @today::date);
+
+-- The branch a teacher is a support teacher of already.
+-- name: SupportOfficeOf :one
+SELECT office_id FROM support_teachers WHERE teacher_id = @teacher_id;

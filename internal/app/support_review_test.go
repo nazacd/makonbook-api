@@ -309,3 +309,36 @@ func TestNamesAndNumbers(t *testing.T) {
 		t.Errorf("merge: %v", err)
 	}
 }
+
+// Whose word an account's name and number are: whoever wrote them last. The
+// sync goes by it (internal/sync).
+func TestWhoVouchesForAnAccount(t *testing.T) {
+	p := newPanel(t)
+	vouched := func(what, want string) {
+		t.Helper()
+		var got string
+		if err := p.pool.QueryRow(t.Context(), `SELECT vouched_all::text || ' ' || vouched_offices::text FROM support_teachers WHERE teacher_id = -1000001`).Scan(&got); err != nil {
+			t.Fatal(err)
+		}
+		if got != want {
+			t.Errorf("%s: %s, want %s", what, got, want)
+		}
+	}
+	account := map[string]any{"first_name": "Aziza", "last_name": "Test", "phone": "901112233", "office_id": 1, "active": true}
+	if s, b := p.do("POST", "/v1/admin/support/accounts", "manager", "", account); s != 201 {
+		t.Fatalf("%d %v", s, b)
+	}
+	vouched("made by a manager", "true {}")
+	change := func(who, last string) {
+		t.Helper()
+		if s, b := p.do("PUT", "/v1/admin/support/teachers/-1000001/account", who, "", map[string]any{"first_name": "Aziza", "last_name": last, "phone": "901112233"}); s != 200 {
+			t.Fatalf("%d %v", s, b)
+		}
+	}
+	change("novza", "Test")
+	vouched("saved as it was", "true {}")
+	change("novza", "Aliyeva")
+	vouched("another name, by Novza's admin", "false {1}")
+	change("manager", "Test")
+	vouched("corrected by a manager", "true {}")
+}

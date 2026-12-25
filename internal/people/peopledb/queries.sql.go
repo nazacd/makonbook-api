@@ -45,6 +45,40 @@ func (q *Queries) AddParentDrop(ctx context.Context, dropped int32) error {
 	return err
 }
 
+const cardOffices = `-- name: CardOffices :many
+SELECT DISTINCT g.office_id::int AS office_id
+FROM schedule_items s JOIN groups g ON g.id = s.group_id AND g.removed_at IS NULL
+WHERE $1::int = ANY (s.teacher_ids) AND g.office_id IS NOT NULL
+  AND (s.begin_date IS NULL OR s.begin_date <= $2::date) AND (s.end_date IS NULL OR s.end_date >= $3::date)
+`
+
+type CardOfficesParams struct {
+	TeacherID int32
+	Soon      pgtype.Date
+	Today     pgtype.Date
+}
+
+// The branches a HolliHop teacher teaches in: now, or from a day soon.
+func (q *Queries) CardOffices(ctx context.Context, arg CardOfficesParams) ([]int32, error) {
+	rows, err := q.db.Query(ctx, cardOffices, arg.TeacherID, arg.Soon, arg.Today)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []int32
+	for rows.Next() {
+		var office_id int32
+		if err := rows.Scan(&office_id); err != nil {
+			return nil, err
+		}
+		items = append(items, office_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const changeOfficeTeacher = `-- name: ChangeOfficeTeacher :exec
 UPDATE teachers SET first_name = $1, last_name = $2, phone_raw = $3::text,
        login_phone = CASE WHEN deactivated_at IS NULL THEN $3::text END, updated_at = now()
@@ -1344,19 +1378,24 @@ func (q *Queries) MoveStudentXP(ctx context.Context, arg MoveStudentXPParams) er
 }
 
 const officeTeachers = `-- name: OfficeTeachers :many
-SELECT t.id, t.first_name, t.last_name, t.phone_raw, (t.deactivated_at IS NULL)::bool AS active, coalesce(o.name, '')::text AS office
+SELECT t.id, t.first_name, t.last_name, t.phone_raw, (t.deactivated_at IS NULL)::bool AS active, coalesce(o.name, '')::text AS office,
+       coalesce(st.office_id, 0)::int AS office_id, coalesce(st.vouched_all, false)::bool AS vouched_all,
+       coalesce(st.vouched_offices, '{}')::int[] AS vouched_offices
 FROM teachers t LEFT JOIN support_teachers st ON st.teacher_id = t.id LEFT JOIN offices o ON o.id = st.office_id
 WHERE t.source = 'office'
 ORDER BY (t.deactivated_at IS NULL) DESC, t.id DESC
 `
 
 type OfficeTeachersRow struct {
-	ID        int32
-	FirstName string
-	LastName  string
-	PhoneRaw  string
-	Active    bool
-	Office    string
+	ID             int32
+	FirstName      string
+	LastName       string
+	PhoneRaw       string
+	Active         bool
+	Office         string
+	OfficeID       int32
+	VouchedAll     bool
+	VouchedOffices []int32
 }
 
 // The office's accounts, those switched on first.
@@ -1376,6 +1415,9 @@ func (q *Queries) OfficeTeachers(ctx context.Context) ([]OfficeTeachersRow, erro
 			&i.PhoneRaw,
 			&i.Active,
 			&i.Office,
+			&i.OfficeID,
+			&i.VouchedAll,
+			&i.VouchedOffices,
 		); err != nil {
 			return nil, err
 		}
@@ -1945,6 +1987,18 @@ func (q *Queries) StudentsWithoutParentPhone(ctx context.Context) ([]StudentsWit
 		return nil, err
 	}
 	return items, nil
+}
+
+const supportOfficeOf = `-- name: SupportOfficeOf :one
+SELECT office_id FROM support_teachers WHERE teacher_id = $1
+`
+
+// The branch a teacher is a support teacher of already.
+func (q *Queries) SupportOfficeOf(ctx context.Context, teacherID int32) (int32, error) {
+	row := q.db.QueryRow(ctx, supportOfficeOf, teacherID)
+	var office_id int32
+	err := row.Scan(&office_id)
+	return office_id, err
 }
 
 const switchOffOfficeTeacher = `-- name: SwitchOffOfficeTeacher :exec

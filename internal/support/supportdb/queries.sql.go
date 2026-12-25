@@ -2173,6 +2173,22 @@ func (q *Queries) UpdateTopic(ctx context.Context, arg UpdateTopicParams) (int64
 	return result.RowsAffected(), nil
 }
 
+const vouch = `-- name: Vouch :exec
+UPDATE support_teachers SET vouched_all = $1, vouched_offices = $2::int[] WHERE teacher_id = $3
+`
+
+type VouchParams struct {
+	Every     bool
+	OfficeIds []int32
+	TeacherID int32
+}
+
+// Who wrote an account's name and number may speak for these branches.
+func (q *Queries) Vouch(ctx context.Context, arg VouchParams) error {
+	_, err := q.db.Exec(ctx, vouch, arg.Every, arg.OfficeIds, arg.TeacherID)
+	return err
+}
+
 const waitingFor = `-- name: WaitingFor :many
 SELECT r.id, r.student_client_id, coalesce(st.first_name_custom, st.first_name)::text AS first_name,
        coalesce(st.last_name_custom, st.last_name)::text AS last_name, r.topic_id, r.note, r.created_at

@@ -275,6 +275,9 @@ func (s *Service) CreateAccount(ctx context.Context, sc scope.Offices, by string
 		if err := s.insertTeacher(ctx, q, id, by, in.TeacherInput); err != nil {
 			return err
 		}
+		if err := vouch(ctx, q, sc, id); err != nil {
+			return err
+		}
 		return s.logChange(ctx, q, id, by, "added", map[string]any{"made_here": true})
 	})
 	if err != nil {
@@ -328,6 +331,9 @@ func (s *Service) ChangeAccount(ctx context.Context, sc scope.Offices, by string
 		if err := people.ChangeOfficeTeacher(ctx, tx, people.OfficeTeacher{ID: teacher, FirstName: in.FirstName, LastName: in.LastName, Phone: in.Phone}); err != nil {
 			return err
 		}
+		if err := vouch(ctx, q, sc, teacher); err != nil {
+			return err
+		}
 		detail["fields"] = fields
 		return s.logChange(ctx, q, teacher, by, "changed", detail)
 	})
@@ -335,6 +341,13 @@ func (s *Service) ChangeAccount(ctx context.Context, sc scope.Offices, by string
 		return AdminTeacherDetail{}, err
 	}
 	return s.Teacher(ctx, sc, teacher)
+}
+
+// vouch keeps whose word an account's name and number are: the branches of
+// the admin who wrote them last. The sync joins the account by itself to a
+// card of another branch only within them (people.mayJoin).
+func vouch(ctx context.Context, q *supportdb.Queries, sc scope.Offices, teacher int32) error {
+	return q.Vouch(ctx, supportdb.VouchParams{TeacherID: teacher, Every: sc.All, OfficeIds: sc.List()})
 }
 
 // SwitchOff ends someone's support role: an account made here is signed out

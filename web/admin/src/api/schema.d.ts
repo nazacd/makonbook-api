@@ -10176,10 +10176,10 @@ export interface components {
             /** @description The admin has the support right for both people; otherwise a manager decides */
             can_decide: boolean;
             /**
-             * @description name: not exactly the same first name and surname; student: a student's number; shared: several HolliHop people have it; failed: the sync tried to join them and couldn't
+             * @description name: not exactly the same first name and surname; branch: the same, but the teacher teaches (or gives support lessons) in a branch that neither is the account's nor belongs to who made it; student: a student's number; shared: several HolliHop people have it; failed: the sync tried to join them and couldn't
              * @enum {string}
              */
-            reason: "name" | "student" | "shared" | "failed";
+            reason: "name" | "branch" | "student" | "shared" | "failed";
             can_join: boolean;
             /** Format: date-time */
             found_at: string;

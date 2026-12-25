@@ -207,6 +207,7 @@ function NewAccount() {
 
 const WHY: Record<SupportSamePhone['reason'], string> = {
   name: msg('The name isn’t exactly the same in HolliHop. If they are one person, join them; otherwise correct the phone in HolliHop or on the account.'),
+  branch: msg('The same name, but this teacher works in another branch, so they weren’t joined by themselves. If they are one person, join them; otherwise correct the phone in HolliHop or on the account.'),
   student: msg('A student’s phone in HolliHop. Correct it in HolliHop or on the account.'),
   shared: msg('Several people in HolliHop have this phone. Correct it there first.'),
   failed: msg('The same name, but joining them by itself went wrong. Try to join them here; if it fails again, tell the developer.'),

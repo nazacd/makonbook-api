@@ -338,3 +338,71 @@ func TestSyncAsksAboutNamesThatDiffer(t *testing.T) {
 		t.Errorf("the same name: %+v", res)
 	}
 }
+
+// The sync asks nobody, so it joins only where someone could speak for the
+// teacher: in the account's own branch, or in the branches of who made it.
+// Else an admin could take another branch's teacher over with an account in
+// their name and with their number.
+func TestSyncJoinsOnlyInVouchedBranches(t *testing.T) {
+	// The card teaches in BUXORO (4); the account is NOVZA's (3).
+	elsewhere := func(src *fakeSource, begins string) {
+		src.teachers = append(src.teachers, hollihop.Teacher{ID: 77, FirstName: "Aziza", LastName: "Test", Mobile: "+998935550010"})
+		src.units = append(src.units, hollihop.EdUnit{ID: 200, Name: "B", LearningType: "GROUP", OfficeOrCompanyID: 4, OfficeOrCompanyName: "BUXORO",
+			ScheduleItems: []hollihop.ScheduleItem{{ID: 2, BeginDate: begins, BeginTime: "14:00", EndTime: "15:30", Weekdays: 21, TeacherIDs: []int32{77}}}})
+	}
+	waits := func(t *testing.T, pool *pgxpool.Pool, r *Runner, svc *auth.Service, token string) {
+		t.Helper()
+		if res := run(t, r); len(res.JoinedTeachers) != 0 || text(t, pool, reason) != people.JoinBranch || res.Issues[people.IssueSupportAccount] != 1 {
+			t.Errorf("joined %+v, %s", res.JoinedTeachers, text(t, pool, reason))
+		}
+		if p, err := svc.Authenticate(t.Context(), token); err != nil || p.ID != -1000001 {
+			t.Errorf("the account: %+v %v", p, err)
+		}
+	}
+	joins := func(t *testing.T, r *Runner) {
+		t.Helper()
+		if res := run(t, r); len(res.JoinedTeachers) != 1 {
+			t.Errorf("not joined: %+v", res)
+		}
+	}
+
+	t.Run("another branch, then the account's", func(t *testing.T) {
+		pool, src, r, svc := office(t)
+		_, token := officeAccount(t, pool, svc, "Test")
+		elsewhere(src, "2026-09-01")
+		waits(t, pool, r, svc, token)
+		// Whoever made it speaks for another branch, not for this one.
+		exec(t, pool, `UPDATE support_teachers SET vouched_offices = '{3,5}'`)
+		waits(t, pool, r, svc, token)
+		// They get a lesson in NOVZA, from a day soon.
+		src.units[0].ScheduleItems = append(src.units[0].ScheduleItems, hollihop.ScheduleItem{ID: 3, BeginDate: "2026-10-20",
+			BeginTime: "16:00", EndTime: "17:00", Weekdays: 2, TeacherIDs: []int32{77}})
+		joins(t, r)
+	})
+	t.Run("made by someone of both branches", func(t *testing.T) {
+		pool, src, r, svc := office(t)
+		officeAccount(t, pool, svc, "Test")
+		exec(t, pool, `UPDATE support_teachers SET vouched_offices = '{3,4}'`)
+		elsewhere(src, "2026-10-20") // within 14 days
+		joins(t, r)
+	})
+	t.Run("made by someone of every branch", func(t *testing.T) {
+		pool, src, r, svc := office(t)
+		officeAccount(t, pool, svc, "Test")
+		exec(t, pool, `UPDATE support_teachers SET vouched_all = true`)
+		elsewhere(src, "2026-09-01")
+		joins(t, r)
+	})
+	t.Run("another branch's support teacher", func(t *testing.T) {
+		pool, src, r, svc := office(t)
+		_, token := officeAccount(t, pool, svc, "Test")
+		card(src, 77, "Aziza", "Tests", "+998935550010") // teaches in NOVZA
+		run(t, r)
+		exec(t, pool, `INSERT INTO offices (id, name) VALUES (4, 'BUXORO') ON CONFLICT DO NOTHING;
+			INSERT INTO support_teachers (teacher_id, office_id, added_by) VALUES (77, 4, 'x')`)
+		src.teachers[1].LastName = "Test"
+		waits(t, pool, r, svc, token)
+		exec(t, pool, `UPDATE support_teachers SET vouched_offices = '{4}' WHERE teacher_id < 0`)
+		joins(t, r)
+	})
+}

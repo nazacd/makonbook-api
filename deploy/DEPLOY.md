@@ -1218,8 +1218,9 @@ grep homework` shows the sending; numbers are never written to the log.
 
 **What it does.** Support → Teachers → *Add a support teacher* → *New support teacher* makes the account of someone
 HolliHop doesn't list. They sign in with their phone, the first time with its last 4 digits. When HolliHop gets a card
-with the same phone, first name and surname (and a lesson on the schedule), the next sync makes the two one account; when
-the name differs at all the pair shows on Support → Teachers under *Same phone*. Someone who leaves is switched off on their page.
+with the same phone, first name and surname (and a lesson on the schedule in that branch), the next sync makes the two one account; when
+the name differs at all, or the card teaches only outside the account's branch and those of who made it, the pair shows on
+Support → Teachers under *Same phone*. Someone who leaves is switched off on their page.
 
 **Deploy.** Nothing new in `.env`. `docker compose pull && docker compose run --rm api migrate up && docker compose up
 -d`, not during a sync nor a backup: 00093 locks `teachers` for a moment, waits at most 5 seconds for it, and then gives
@@ -1247,7 +1248,8 @@ their page does it at once; either way with the last 4 digits of the phone as th
 Undoing the migrations as well (`migrate down` three times, with the new image still set) keeps the people but loses the
 log, the *Same phone* decisions and who switched someone off (they stay off, and can be switched on after a later `migrate
 up`, which marks the accounts as the office's again). It also forgets who was joined, so those without lessons in
-HolliHop are then let go like other teachers. Between the two, don't run `demo remove`: without the guard it stops with an error at the first account
+HolliHop are then let go like other teachers, and whose word each account is: the sync then joins those left only to a card
+of their own branch. Between the two, don't run `demo remove`: without the guard it stops with an error at the first account
 (it deletes nothing). Never run `DELETE FROM teachers` by hand.
 
 **When something is wrong.** `docker compose logs worker | grep "support teacher's account"` says who was joined, and who
