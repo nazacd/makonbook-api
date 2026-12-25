@@ -152,7 +152,7 @@ func TestSupportTeachersByBranch(t *testing.T) {
 	if _, err := svc.Teacher(ctx, buxoro, 3); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("Buxoro opens Novza's: %v", err)
 	}
-	if _, err := svc.ChangeTeacher(ctx, buxoro, 3, TeacherInput{OfficeID: 2}); !errors.Is(err, ErrNotFound) {
+	if _, err := svc.ChangeTeacher(ctx, buxoro, "Admin", 3, TeacherInput{OfficeID: 2}); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("Buxoro changes Novza's: %v", err)
 	}
 	// Buxoro adds its own, and one teaching no group.
@@ -171,7 +171,7 @@ func TestSupportTeachersByBranch(t *testing.T) {
 	if ok, _ := svc.IsSupportTeacher(ctx, 6); ok {
 		t.Fatal("6 isn't")
 	}
-	if err := svc.RemoveTeacher(ctx, buxoro, 5); err != nil {
+	if err := svc.RemoveTeacher(ctx, buxoro, "Admin", 5); err != nil {
 		t.Fatal(err)
 	}
 
@@ -384,7 +384,7 @@ func TestSupportLessons(t *testing.T) {
 	if d.Removable || len(d.Reviews) != 1 || d.Reviews[0].Student != "Bek Aliyev" {
 		t.Fatalf("the office's page: %+v", d)
 	}
-	if err := svc.RemoveTeacher(ctx, all, 3); code(err) != CodeUsed {
+	if err := svc.RemoveTeacher(ctx, all, "Manager", 3); code(err) != CodeUsed {
 		t.Fatalf("removing one with lessons: %v", err)
 	}
 
@@ -438,7 +438,7 @@ func TestSupportLimits(t *testing.T) {
 		}
 	}
 	// Turned off: students no longer find them.
-	if _, err := svc.ChangeTeacher(ctx, all, 3, TeacherInput{OfficeID: 1, Active: false}); err != nil {
+	if _, err := svc.ChangeTeacher(ctx, all, "Manager", 3, TeacherInput{OfficeID: 1, Active: false}); err != nil {
 		t.Fatal(err)
 	}
 	if v, _ := svc.StudentView(ctx, 11); len(v.Teachers) != 0 || len(v.Requests) != OpenLimit {

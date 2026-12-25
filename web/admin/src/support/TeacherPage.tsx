@@ -17,7 +17,8 @@ import { dateTime } from '../lib/dates';
 import { useNow } from '../lib/now';
 import { quoted } from '../school/charts';
 import { AttachedTeachers } from './Attached';
-import { HoursEditor, SessionChip, sessionWhen, Stars, STUDENT_STATUS, SUBJECT } from './common';
+import { AccountPanel, SupportLog, SwitchPanel } from './Account';
+import { AboutFields, BranchAndSubjects, HoursEditor, recordInput, SessionChip, sessionWhen, Stars, STUDENT_STATUS, SUBJECT, type SupportRecord } from './common';
 
 // A support teacher (spec 36.2): the record the office keeps, the weekly
 // hours, what is planned and waiting, what was held and the reviews.
@@ -30,11 +31,6 @@ export function SupportTeacherPage() {
   return <Teacher key={q.data.profile.id} data={q.data} />;
 }
 
-type Subject = 'english' | 'math';
-
-/** Two fields a row where they fit. */
-const FIELDS = { gridTemplateColumns: 'repeat(auto-fit, minmax(min(200px, 100%), 1fr))', gap: 12 };
-
 function Teacher({ data }: { data: SupportTeacherDetail }) {
   const p = data.profile;
   const navigate = useNavigate();
@@ -42,14 +38,16 @@ function Teacher({ data }: { data: SupportTeacherDetail }) {
   const change = useChangeSupportTeacher(p.id);
   const hours = useSupportHours(p.id);
   const remove = useRemoveSupportTeacher(p.id);
-  const [office, setOffice] = useState(p.office.id);
-  const [subjects, setSubjects] = useState<Subject[]>(p.subjects.length === 0 ? ['english', 'math'] : p.subjects);
-  const [headline, setHeadline] = useState(p.headline);
-  const [bio, setBio] = useState(p.bio);
-  const [languages, setLanguages] = useState(p.languages);
-  const [room, setRoom] = useState(p.room);
-  const [link, setLink] = useState(p.meeting_link);
-  const [notice, setNotice] = useState(p.notice_hours);
+  const [record, setRecord] = useState<SupportRecord>({
+    office: p.office.id,
+    subjects: p.subjects.length === 0 ? ['english', 'math'] : p.subjects,
+    headline: p.headline,
+    bio: p.bio,
+    languages: p.languages,
+    room: p.room,
+    link: p.meeting_link,
+    notice: p.notice_hours,
+  });
   const [saved, setSaved] = useState(false);
   const offices = data.offices.some((o) => o.id === p.office.id) ? data.offices : [p.office, ...data.offices];
   const waiting = data.waiting.reduce((n, w) => n + w.requests.length, 0);
@@ -57,22 +55,8 @@ function Teacher({ data }: { data: SupportTeacherDetail }) {
   const submit = (e: FormEvent) => {
     e.preventDefault();
     setSaved(false);
-    change.mutate(
-      {
-        office_id: office,
-        active: p.active,
-        subjects: subjects.length === 2 ? [] : subjects,
-        headline,
-        bio,
-        languages,
-        room,
-        meeting_link: link,
-        notice_hours: notice,
-      },
-      { onSuccess: () => setSaved(true) },
-    );
+    change.mutate(recordInput(record, p.active), { onSuccess: () => setSaved(true) });
   };
-  const toggle = (s: Subject) => setSubjects(subjects.includes(s) ? subjects.filter((x) => x !== s) : [...subjects, s]);
 
   return (
     <div className="stack">
@@ -83,7 +67,7 @@ function Teacher({ data }: { data: SupportTeacherDetail }) {
           </div>
           <h1>
             <PageIcon icon={LifeBuoy} />
-            {p.name}
+            {p.name} {data.account && <span className="chip accent">{t('Added here')}</span>}
           </h1>
           <p className="muted">
             {data.added_by
@@ -91,37 +75,40 @@ function Teacher({ data }: { data: SupportTeacherDetail }) {
               : t('Support teacher of {branch}. Added by someone on {when}.', { branch: p.office.name, when: dateTime(data.added_at) })}
           </p>
         </div>
-        <div className="toolbar">
-          <span className="small muted">{p.active ? t('Students find them') : t('Hidden from students')}</span>
-          <button
-            className={`switch ${p.active ? 'on' : ''}`}
-            role="switch"
-            aria-checked={p.active}
-            aria-label={t('Students find them')}
-            disabled={change.isPending}
-            onClick={() =>
-              change.mutate({
-                office_id: p.office.id,
-                active: !p.active,
-                subjects: p.subjects,
-                headline: p.headline,
-                bio: p.bio,
-                languages: p.languages,
-                room: p.room,
-                meeting_link: p.meeting_link,
-                notice_hours: p.notice_hours,
-              })
-            }>
-            <span />
-          </button>
-        </div>
+        {!data.off_at && (
+          <div className="toolbar">
+            <span className="small muted">{p.active ? t('Students find them') : t('Hidden from students')}</span>
+            <button
+              className={`switch ${p.active ? 'on' : ''}`}
+              role="switch"
+              aria-checked={p.active}
+              aria-label={t('Students find them')}
+              disabled={change.isPending}
+              onClick={() =>
+                change.mutate({
+                  office_id: p.office.id,
+                  active: !p.active,
+                  subjects: p.subjects,
+                  headline: p.headline,
+                  bio: p.bio,
+                  languages: p.languages,
+                  room: p.room,
+                  meeting_link: p.meeting_link,
+                  notice_hours: p.notice_hours,
+                })
+              }>
+              <span />
+            </button>
+          </div>
+        )}
       </div>
-      {!data.employed && (
+      {data.off_at && <SwitchPanel data={data} />}
+      {!data.employed && !data.account && (
         <Notice tone="warning" title={t('Gone from HolliHop')}>
           {t('HolliHop says they were fired or no longer lists them, so students don’t see them and they can’t sign in. Their sessions and history stay here.')}
         </Notice>
       )}
-      {!p.active && data.employed && (
+      {!p.active && data.employed && !data.off_at && (
         <Notice tone="info">
           {t('Turned off: students don’t find them and can’t ask them for a topic. They still see their planner, and what is planned stays planned.')}
         </Notice>
@@ -146,86 +133,40 @@ function Teacher({ data }: { data: SupportTeacherDetail }) {
         </div>
       </div>
 
-      <AttachedTeachers id={p.id} name={p.name} />
+      {data.account && <AccountPanel key={JSON.stringify(data.account)} data={data} account={data.account} />}
 
-      <div className="grid-2" style={{ alignItems: 'start' }}>
-        <form className="panel" onSubmit={submit}>
-          <h2>{t('What students read')}</h2>
-          <div className="grid-2" style={FIELDS}>
-            <div className="field">
-              <label htmlFor="s-office">{t('Branch')}</label>
-              <select id="s-office" className="select" value={office} onChange={(e) => setOffice(Number(e.target.value))}>
-                {offices.map((o) => (
-                  <option key={o.id} value={o.id}>
-                    {o.name}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div className="field">
-              <label>{t('Subjects')}</label>
-              <div className="toolbar" style={{ gap: 14, minHeight: 36 }}>
-                {(['english', 'math'] as const).map((s) => (
-                  <label key={s} className="check" style={{ fontWeight: 500 }}>
-                    <input type="checkbox" checked={subjects.includes(s)} onChange={() => toggle(s)} /> {t(SUBJECT[s])}
-                  </label>
-                ))}
-              </div>
-            </div>
-          </div>
-          <div className="field">
-            <label htmlFor="s-headline">{t('Headline')}</label>
-            <input id="s-headline" className="input" maxLength={120} value={headline} onChange={(e) => setHeadline(e.target.value)} placeholder={t('Math support, algebra and data')} />
-          </div>
-          <div className="field">
-            <label htmlFor="s-bio">{t('About|bio')}</label>
-            <textarea id="s-bio" className="textarea" rows={4} maxLength={2000} value={bio} onChange={(e) => setBio(e.target.value)} />
-          </div>
-          <div className="grid-2" style={FIELDS}>
-            <div className="field">
-              <label htmlFor="s-lang">{t('Languages')}</label>
-              <input id="s-lang" className="input" maxLength={120} value={languages} onChange={(e) => setLanguages(e.target.value)} placeholder={t('Uzbek, Russian, English')} />
-            </div>
-            <div className="field">
-              <label htmlFor="s-room">{t('Room')}</label>
-              <input id="s-room" className="input" maxLength={80} value={room} onChange={(e) => setRoom(e.target.value)} placeholder={t('Room 4')} />
-            </div>
-            <div className="field">
-              <label htmlFor="s-link">{t('Online lesson link')}</label>
-              {/* i18n-ignore: an address, not words */}
-              <input id="s-link" className="input" type="url" maxLength={500} value={link} onChange={(e) => setLink(e.target.value)} placeholder="https://meet.google.com/…" />
-            </div>
-            <div className="field">
-              <label htmlFor="s-notice">{t('Notice, in hours')}</label>
-              <input id="s-notice" className="input" type="number" min={0} max={72} value={notice} onChange={(e) => setNotice(Math.max(0, Math.min(72, Number(e.target.value) || 0)))} />
-            </div>
-          </div>
-          <p className="small muted" style={{ margin: 0 }}>
-            {t('Students join a session or cancel online until this long before it starts. The teacher can change the headline, about, languages, room and link themselves.')}
-          </p>
-          {change.isError && <ErrorNotice error={change.error} title={t('Not saved')} />}
-          <div className="toolbar">
-            <button className="btn" type="submit" disabled={change.isPending || subjects.length === 0}>
-              {change.isPending ? t('Saving…') : t('Save')}
-            </button>
-            <span className="small muted">{subjects.length === 0 ? t('Choose at least one subject.') : saved ? t('Saved.') : ''}</span>
-          </div>
-        </form>
+      {!data.off_at && <AttachedTeachers id={p.id} name={p.name} />}
 
-        <div className="panel">
-          <h2>{t('Weekly hours')}</h2>
-          <p className="small muted" style={{ marginTop: 0 }}>
-            {t('School time. Sessions are planned inside these windows; students see them on the teacher’s card.')}
-          </p>
-          <HoursEditor
-            key={JSON.stringify(data.hours)}
-            hours={data.hours}
-            saving={hours.isPending}
-            onSave={(h) => hours.mutate(h)}
-            error={hours.isError ? <ErrorNotice error={hours.error} title={t('Not saved')} /> : undefined}
-          />
+      {!data.off_at && (
+        <div className="grid-2" style={{ alignItems: 'start' }}>
+          <form className="panel" onSubmit={submit}>
+            <h2>{t('What students read')}</h2>
+            <BranchAndSubjects value={record} onChange={setRecord} offices={offices} />
+            <AboutFields value={record} onChange={setRecord} />
+            {change.isError && <ErrorNotice error={change.error} title={t('Not saved')} />}
+            <div className="toolbar">
+              <button className="btn" type="submit" disabled={change.isPending || record.subjects.length === 0}>
+                {change.isPending ? t('Saving…') : t('Save')}
+              </button>
+              <span className="small muted">{record.subjects.length === 0 ? t('Choose at least one subject.') : saved ? t('Saved.') : ''}</span>
+            </div>
+          </form>
+
+          <div className="panel">
+            <h2>{t('Weekly hours')}</h2>
+            <p className="small muted" style={{ marginTop: 0 }}>
+              {t('School time. Sessions are planned inside these windows; students see them on the teacher’s card.')}
+            </p>
+            <HoursEditor
+              key={JSON.stringify(data.hours)}
+              hours={data.hours}
+              saving={hours.isPending}
+              onSave={(h) => hours.mutate(h)}
+              error={hours.isError ? <ErrorNotice error={hours.error} title={t('Not saved')} /> : undefined}
+            />
+          </div>
         </div>
-      </div>
+      )}
 
       <div className="panel">
         <h2>
@@ -301,12 +242,15 @@ function Teacher({ data }: { data: SupportTeacherDetail }) {
         )}
       </div>
 
-      {data.removable && (
+      <SupportLog log={data.log} />
+
+      {!data.off_at && !data.removable && <SwitchPanel data={data} />}
+      {data.removable && !data.off_at && (
         <div className="panel">
           <div className="setting">
             <span>
               <b>{t('Remove')}</b>
-              <div className="small muted">{t('They have never had a request, so they can be taken off the list entirely. Once they have, turn them off instead.')}</div>
+              <div className="small muted">{t('They have never had a request, so they can be taken off the list entirely. Once they have, switch them off instead.')}</div>
             </span>
             <button
               className="btn danger"

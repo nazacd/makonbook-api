@@ -299,7 +299,7 @@ func TestAttach(t *testing.T) {
 	if cs, _ := w.svc.Clashes(ctx, all); len(cs) != 1 || cs[0].ResolvedAt == nil {
 		t.Errorf("resolved: %+v", cs)
 	}
-	if got, err := w.svc.Detach(ctx, all, 20, 12); err != nil || len(got) != 2 {
+	if got, err := w.svc.Detach(ctx, all, "Manager", 20, 12); err != nil || len(got) != 2 {
 		t.Errorf("detach: %v %v", got, err)
 	}
 }

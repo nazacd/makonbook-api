@@ -241,10 +241,18 @@ func (s *Service) Attach(ctx context.Context, sc scope.Offices, by string, suppo
 	if len(found) > 0 {
 		return nil, &ClashError{Overlaps: found}
 	}
-	if n, err := q.Attach(ctx, homeworkdb.AttachParams{TeacherID: teacher, SupportTeacherID: support, AttachedBy: by}); err != nil {
+	if err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		q := homeworkdb.New(tx)
+		n, err := q.Attach(ctx, homeworkdb.AttachParams{TeacherID: teacher, SupportTeacherID: support, AttachedBy: by})
+		if err != nil {
+			return err
+		}
+		if n == 0 { // attached elsewhere, or the support teacher switched off, at the same moment
+			return &StateError{CodeAttached, "this just changed: look again"}
+		}
+		return q.LogSupport(ctx, homeworkdb.LogSupportParams{SupportTeacherID: support, ByName: by, Action: "attached", TeacherID: teacher})
+	}); err != nil {
 		return nil, err
-	} else if n == 0 { // attached elsewhere at the same moment
-		return nil, &StateError{CodeAttached, "this teacher was just given a support teacher"}
 	}
 	if err := s.Plan(ctx); err != nil {
 		s.log.Warn("homework: plan the checks after attaching", "err", err)
@@ -255,17 +263,23 @@ func (s *Service) Attach(ctx context.Context, sc scope.Offices, by string, suppo
 // Detach detaches a teacher from a support teacher, who can no longer mark
 // or read their checks. Today's checks nothing was marked in go; one with
 // marks waits for the support teacher attached next.
-func (s *Service) Detach(ctx context.Context, sc scope.Offices, support, teacher int32) ([]AttachedTeacher, error) {
+func (s *Service) Detach(ctx context.Context, sc scope.Offices, by string, support, teacher int32) ([]AttachedTeacher, error) {
 	q := homeworkdb.New(s.pool)
 	if _, err := s.supportInScope(ctx, q, sc, support); err != nil {
 		return nil, err
 	}
-	n, err := q.Detach(ctx, homeworkdb.DetachParams{TeacherID: teacher, SupportTeacherID: support})
-	if err != nil {
+	if err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		q := homeworkdb.New(tx)
+		n, err := q.Detach(ctx, homeworkdb.DetachParams{TeacherID: teacher, SupportTeacherID: support})
+		if err != nil {
+			return err
+		}
+		if n == 0 {
+			return ErrNotFound
+		}
+		return q.LogSupport(ctx, homeworkdb.LogSupportParams{SupportTeacherID: support, ByName: by, Action: "detached", TeacherID: teacher})
+	}); err != nil {
 		return nil, err
-	}
-	if n == 0 {
-		return nil, ErrNotFound
 	}
 	if err := s.Plan(ctx); err != nil {
 		s.log.Warn("homework: plan the checks after detaching", "err", err)

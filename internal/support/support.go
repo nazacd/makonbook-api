@@ -1,7 +1,8 @@
 // Package support is the support lessons (spec 36): extra lessons in small
 // groups with a branch's support teachers. HolliHop has no mark for a support
-// teacher, so admins choose them among the synced teachers, each for one
-// branch (a branch admin only for their own). A student of the branch asks
+// teacher, so admins choose them among the synced teachers, or make an
+// account for one HolliHop has no card for, each for one branch (a branch
+// admin only for their own). A student of the branch asks
 // for a topic; the support teacher plans a session for it inside their weekly
 // hours and the waiting requests join it, oldest first; later requests join a
 // planned session that is still open. Students cancel online until a few
@@ -95,6 +96,25 @@ type Service struct {
 	location *time.Location
 	log      *slog.Logger
 	now      func() time.Time
+	// plan lays out the day's homework checks again (homework.Service.Plan);
+	// ownPassword says whether someone set a password of their own. nil: not
+	// wired (tests).
+	plan        func(ctx context.Context) error
+	ownPassword func(ctx context.Context, kind string, id int32) (bool, error)
+}
+
+// WithPlan has the day's homework checks laid out again after a support
+// teacher is switched off, removed or joined.
+func (s *Service) WithPlan(plan func(ctx context.Context) error) *Service {
+	s.plan = plan
+	return s
+}
+
+// WithOwnPassword lets the office see who still signs in with the first
+// password.
+func (s *Service) WithOwnPassword(f func(ctx context.Context, kind string, id int32) (bool, error)) *Service {
+	s.ownPassword = f
+	return s
 }
 
 func NewService(pool *pgxpool.Pool, location *time.Location, log *slog.Logger) *Service {
@@ -122,7 +142,8 @@ func (s *Service) closeOld(ctx context.Context, q *supportdb.Queries) error {
 }
 
 // IsSupportTeacher says whether a teacher has the support lessons' planner
-// (me.support): chosen by an admin, still working at SAT MAKON.
+// (me.support): chosen by an admin, still working at SAT MAKON, not switched
+// off.
 func (s *Service) IsSupportTeacher(ctx context.Context, teacher int32) (bool, error) {
 	return supportdb.New(s.pool).IsSupportTeacher(ctx, teacher)
 }

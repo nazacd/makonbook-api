@@ -3,6 +3,7 @@ package support
 import (
 	"context"
 	"errors"
+	"slices"
 	"sort"
 	"time"
 
@@ -10,12 +11,13 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/nazacd/makonbook-api/internal/people"
 	"github.com/nazacd/makonbook-api/internal/platform/scope"
 	"github.com/nazacd/makonbook-api/internal/support/supportdb"
 )
 
 // The office's side (spec 36.2): choosing support teachers among HolliHop's
-// teachers, each for one branch (a branch admin only for theirs), their
+// teachers (or making their account: accounts.go), each for one branch (a branch admin only for theirs), their
 // profile and hours, the topics (every branch's), and the lessons.
 
 // AdminTeacher is a support teacher in the office's list.
@@ -27,10 +29,12 @@ type AdminTeacher struct {
 	Subjects []string `json:"subjects"`
 	Headline string   `json:"headline"`
 	Active   bool     `json:"active"`
-	Employed bool     `json:"employed"` // false: fired or gone from HolliHop
-	Waiting  int      `json:"waiting"`  // requests waiting for a time
-	Planned  int      `json:"planned"`  // sessions planned
-	Done     int      `json:"done"`     // sessions held
+	Employed bool     `json:"employed"`  // false: fired or gone from HolliHop, or switched off
+	MadeHere bool     `json:"made_here"` // added in the panel: HolliHop has no card
+	Off      bool     `json:"off"`       // the role (or the account made here) is switched off
+	Waiting  int      `json:"waiting"`   // requests waiting for a time
+	Planned  int      `json:"planned"`   // sessions planned
+	Done     int      `json:"done"`      // sessions held
 	Ratings  int      `json:"ratings"`
 	Average  float64  `json:"average"`
 }
@@ -48,7 +52,7 @@ func (s *Service) Teachers(ctx context.Context, sc scope.Offices) ([]AdminTeache
 	out := make([]AdminTeacher, 0, len(rows))
 	for _, r := range rows {
 		t := AdminTeacher{ID: r.TeacherID, Name: name(r.FirstName, r.LastName), PhotoURL: photoURL(r.PhotoID), Office: Office{r.OfficeID, r.OfficeName},
-			Subjects: r.Subjects, Headline: r.Headline, Active: r.Active, Employed: r.Employed, Waiting: int(r.Waiting), Planned: int(r.Planned),
+			Subjects: r.Subjects, Headline: r.Headline, Active: r.Active, Employed: r.Employed, MadeHere: r.MadeHere, Off: r.Ended, Waiting: int(r.Waiting), Planned: int(r.Planned),
 			Done: int(r.Done), Ratings: int(r.Ratings)}
 		if t.Ratings > 0 {
 			t.Average = float64(int(r.Average*10+0.5)) / 10
@@ -173,6 +177,12 @@ type AdminTeacherDetail struct {
 	Average   float64        `json:"average"`
 	Removable bool           `json:"removable"` // never had a request or a session
 	Offices   []Office       `json:"offices"`   // the admin's branches, to move them to
+	// Account: someone the office added here (null: HolliHop's teacher).
+	Account *Account `json:"account"`
+	// OffAt: switched off then, by OffBy (null: on).
+	OffAt *time.Time `json:"off_at"`
+	OffBy *string    `json:"off_by"`
+	Log   []LogEntry `json:"log"`
 }
 
 // NamedReview is a rating with the student's name: the office's to read.
@@ -219,7 +229,24 @@ func (s *Service) Teacher(ctx context.Context, sc scope.Offices, teacher int32) 
 	if err != nil {
 		return AdminTeacherDetail{}, err
 	}
-	out.Removable = !used
+	// An account made here is switched off instead: without the role it
+	// would be a teacher of nothing.
+	out.Removable = !used && !t.MadeHere
+	if t.MadeHere {
+		out.Account = &Account{FirstName: t.AccountFirst, LastName: t.AccountLast, Phone: t.PhoneRaw}
+		if s.ownPassword != nil && t.Employed {
+			if out.Account.OwnPassword, err = s.ownPassword(ctx, people.KindTeacher, teacher); err != nil {
+				return AdminTeacherDetail{}, err
+			}
+		}
+	}
+	if t.Ended {
+		at, by := t.EndedAt.Time.UTC(), t.EndedBy
+		out.OffAt, out.OffBy = &at, &by
+	}
+	if out.Log, err = s.logOf(ctx, q, teacher); err != nil {
+		return AdminTeacherDetail{}, err
+	}
 	if out.Offices, _, err = s.offices(ctx, q, sc); err != nil {
 		return AdminTeacherDetail{}, err
 	}
@@ -246,31 +273,24 @@ func (s *Service) AddTeacher(ctx context.Context, sc scope.Offices, by string, i
 			if sc.Has(cur.OfficeID) {
 				where = cur.OfficeName
 			}
+			if cur.Ended {
+				return &StateError{CodeTaken, "They were a support teacher of " + where + ": switch them on in the list instead."}
+			}
 			return &StateError{CodeTaken, "They're a support teacher of " + where + " already."}
 		} else if !errors.Is(err, pgx.ErrNoRows) {
 			return err
 		}
-		if !sc.All {
-			taught, err := q.CandidateOffices(ctx, supportdb.CandidateOfficesParams{TeacherID: in.TeacherID, Today: s.today()})
-			if err != nil {
-				return err
-			}
-			mine := len(taught) == 0
-			for _, o := range taught {
-				mine = mine || sc.Has(o)
-			}
-			if !mine {
-				return &InputError{"they teach in other branches: ask their branch's admin, or a manager"}
-			}
+		mine, err := s.mayChoose(ctx, q, sc, in.TeacherID)
+		if err != nil {
+			return err
 		}
-		err = q.InsertSupportTeacher(ctx, supportdb.InsertSupportTeacherParams{TeacherID: in.TeacherID, OfficeID: in.OfficeID, Headline: in.Headline,
-			Bio: in.Bio, Subjects: in.Subjects, Languages: in.Languages, Room: in.Room, MeetingLink: in.MeetingLink,
-			NoticeHours: int16(in.NoticeHours), Active: in.Active, AddedBy: by}) //nolint:gosec // 0…72
-		var pg *pgconn.PgError
-		if errors.As(err, &pg) && pg.Code == "23505" {
-			return &StateError{CodeTaken, "They're a support teacher already."}
+		if !mine {
+			return &InputError{"they teach in other branches: ask their branch's admin, or a manager"}
 		}
-		return err
+		if err := s.insertTeacher(ctx, q, in.TeacherID, by, in); err != nil {
+			return err
+		}
+		return s.logChange(ctx, q, in.TeacherID, by, "added", nil)
 	})
 	if err != nil {
 		return AdminTeacherDetail{}, err
@@ -278,9 +298,20 @@ func (s *Service) AddTeacher(ctx context.Context, sc scope.Offices, by string, i
 	return s.Teacher(ctx, sc, in.TeacherID)
 }
 
+func (s *Service) insertTeacher(ctx context.Context, q *supportdb.Queries, id int32, by string, in TeacherInput) error {
+	err := q.InsertSupportTeacher(ctx, supportdb.InsertSupportTeacherParams{TeacherID: id, OfficeID: in.OfficeID, Headline: in.Headline,
+		Bio: in.Bio, Subjects: in.Subjects, Languages: in.Languages, Room: in.Room, MeetingLink: in.MeetingLink,
+		NoticeHours: int16(in.NoticeHours), Active: in.Active, AddedBy: by}) //nolint:gosec // 0…72
+	var pg *pgconn.PgError
+	if errors.As(err, &pg) && pg.Code == "23505" {
+		return &StateError{CodeTaken, "They're a support teacher already."}
+	}
+	return err
+}
+
 // ChangeTeacher changes a support teacher's record; a branch admin keeps
 // them in their branches.
-func (s *Service) ChangeTeacher(ctx context.Context, sc scope.Offices, teacher int32, in TeacherInput) (AdminTeacherDetail, error) {
+func (s *Service) ChangeTeacher(ctx context.Context, sc scope.Offices, by string, teacher int32, in TeacherInput) (AdminTeacherDetail, error) {
 	if err := in.check(sc); err != nil {
 		return AdminTeacherDetail{}, err
 	}
@@ -289,7 +320,18 @@ func (s *Service) ChangeTeacher(ctx context.Context, sc scope.Offices, teacher i
 		if _, err := s.adminTeacher(ctx, q, sc, teacher); err != nil {
 			return err
 		}
-		if _, err := q.LockSupportTeacher(ctx, teacher); err != nil {
+		lock, err := q.LockSupportTeacher(ctx, teacher)
+		if err != nil {
+			return err
+		}
+		if lock.Ended {
+			return &StateError{CodeOff, "They're switched off: switch them on first."}
+		}
+		was, err := s.adminTeacher(ctx, q, sc, teacher) // as it is under the lock
+		if err != nil {
+			return err
+		}
+		if err := s.logRecord(ctx, q, by, was, in); err != nil {
 			return err
 		}
 		return q.UpdateSupportTeacher(ctx, supportdb.UpdateSupportTeacherParams{TeacherID: teacher, OfficeID: in.OfficeID, Headline: in.Headline,
@@ -302,8 +344,40 @@ func (s *Service) ChangeTeacher(ctx context.Context, sc scope.Offices, teacher i
 	return s.Teacher(ctx, sc, teacher)
 }
 
+// logRecord logs what a change of the record changes, if anything.
+func (s *Service) logRecord(ctx context.Context, q *supportdb.Queries, by string, was supportdb.GetSupportTeacherRow, in TeacherInput) error {
+	fields, detail := []string{}, map[string]any{}
+	for _, f := range []struct {
+		name string
+		same bool
+	}{
+		{"headline", was.Headline == in.Headline}, {"bio", was.Bio == in.Bio}, {"subjects", slices.Equal(was.Subjects, in.Subjects)},
+		{"languages", was.Languages == in.Languages}, {"room", was.Room == in.Room}, {"meeting_link", was.MeetingLink == in.MeetingLink},
+		{"notice_hours", int(was.NoticeHours) == in.NoticeHours}, {"active", was.Active == in.Active}, {"office", was.OfficeID == in.OfficeID},
+	} {
+		if !f.same {
+			fields = append(fields, f.name)
+		}
+	}
+	if len(fields) == 0 {
+		return nil
+	}
+	if was.OfficeID != in.OfficeID {
+		_, names, err := s.offices(ctx, q, scope.Offices{All: true})
+		if err != nil {
+			return err
+		}
+		detail["office_from"], detail["office_to"] = was.OfficeName, names[in.OfficeID]
+	}
+	if was.Active != in.Active {
+		detail["active"] = in.Active
+	}
+	detail["fields"] = fields
+	return s.logChange(ctx, q, was.TeacherID, by, "changed", detail)
+}
+
 // SetHours replaces a support teacher's weekly hours, for the office.
-func (s *Service) SetHours(ctx context.Context, sc scope.Offices, teacher int32, in []Window) (AdminTeacherDetail, error) {
+func (s *Service) SetHours(ctx context.Context, sc scope.Offices, by string, teacher int32, in []Window) (AdminTeacherDetail, error) {
 	raw, err := checkWindows(in)
 	if err != nil {
 		return AdminTeacherDetail{}, err
@@ -316,6 +390,9 @@ func (s *Service) SetHours(ctx context.Context, sc scope.Offices, teacher int32,
 		if _, err := q.LockSupportTeacher(ctx, teacher); err != nil {
 			return err
 		}
+		if err := s.logChange(ctx, q, teacher, by, "hours", nil); err != nil {
+			return err
+		}
 		return saveWindows(ctx, q, teacher, raw)
 	})
 	if err != nil {
@@ -325,12 +402,17 @@ func (s *Service) SetHours(ctx context.Context, sc scope.Offices, teacher int32,
 }
 
 // RemoveTeacher takes back the choice of a support teacher who never had a
-// request or a session; one who had is turned off instead.
-func (s *Service) RemoveTeacher(ctx context.Context, sc scope.Offices, teacher int32) error {
-	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+// request or a session; one who had is switched off instead, and so is an
+// account made here.
+func (s *Service) RemoveTeacher(ctx context.Context, sc scope.Offices, by string, teacher int32) error {
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := supportdb.New(tx)
-		if _, err := s.adminTeacher(ctx, q, sc, teacher); err != nil {
+		t, err := s.adminTeacher(ctx, q, sc, teacher)
+		if err != nil {
 			return err
+		}
+		if t.MadeHere {
+			return &StateError{CodeUsed, "Their account was made here: switch it off instead."}
 		}
 		if _, err := q.LockSupportTeacher(ctx, teacher); err != nil {
 			return err
@@ -340,10 +422,18 @@ func (s *Service) RemoveTeacher(ctx context.Context, sc scope.Offices, teacher i
 			return err
 		}
 		if used {
-			return &StateError{CodeUsed, "They have had requests or lessons: turn them off instead, so the history stays."}
+			return &StateError{CodeUsed, "They have had requests or lessons: switch them off instead, so the history stays."}
+		}
+		if err := s.logChange(ctx, q, teacher, by, "removed", nil); err != nil {
+			return err
 		}
 		return q.DeleteSupportTeacher(ctx, teacher)
 	})
+	if err != nil {
+		return err
+	}
+	s.replan(ctx) // whom they served has no support teacher now
+	return nil
 }
 
 // AdminTopic is a topic with how often it was asked for.

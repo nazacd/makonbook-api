@@ -1,8 +1,9 @@
 -- The store reviewers' demo account (internal/demo). It lives in the HolliHop
 -- mirror tables under negative ids, which the sync leaves alone, so the app
 -- shows it like any student. Nothing else writes these rows. People's ids are
--- -1 … -999999: further down are self-registered students (spec 21),
--- which are real people and never the demo's.
+-- -1 … -999999: further down are self-registered students (spec 21) and the
+-- support teachers the office added (spec 36.6), which are real people and
+-- never the demo's.
 
 -- name: UpsertOffice :exec
 INSERT INTO offices (id, name, utc_offset) VALUES (@id, @name, '+05:00')
@@ -107,7 +108,7 @@ DELETE FROM students WHERE client_id BETWEEN -999999 AND -1;
 DELETE FROM groups WHERE id < 0;
 
 -- name: DeleteTeachers :exec
-DELETE FROM teachers WHERE id < 0;
+DELETE FROM teachers WHERE id BETWEEN -999999 AND -1;
 
 -- name: DeleteOffices :exec
 DELETE FROM offices WHERE id < 0;

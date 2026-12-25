@@ -1,0 +1,285 @@
+package sync
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/nazacd/makonbook-api/internal/auth"
+	"github.com/nazacd/makonbook-api/internal/hollihop"
+	"github.com/nazacd/makonbook-api/internal/people"
+	"github.com/nazacd/makonbook-api/internal/platform/testdb"
+)
+
+// officeAccount makes Aziza's account as the panel does (spec
+// 36.6), with a password of their own, and signs them in.
+func officeAccount(t *testing.T, pool *pgxpool.Pool, svc *auth.Service, last, phone string) (int32, string) {
+	t.Helper()
+	ctx := t.Context()
+	var id int32
+	if err := pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) (err error) {
+		if err = people.LockPhones(ctx, tx); err != nil {
+			return err
+		}
+		if id, err = people.CreateOfficeTeacher(ctx, tx, "Aziza", last, phone); err != nil {
+			return err
+		}
+		_, err = tx.Exec(ctx, `INSERT INTO support_teachers (teacher_id, office_id, added_by) VALUES ($1, 3, 'Admin')`, id)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	res, err := svc.Login(ctx, phone, phone[len(phone)-4:], "phone") // the first password: the last 4 digits
+	if err != nil || !res.Principal.MustChangePassword || !res.Principal.Office {
+		t.Fatalf("first sign-in: %+v %v", res.Principal, err)
+	}
+	if err := svc.ChangePassword(ctx, res.Principal, "", "a strong one"); err != nil {
+		t.Fatal(err)
+	}
+	return id, res.Token
+}
+
+func run(t *testing.T, r *Runner) people.Result {
+	t.Helper()
+	rep, err := r.Run(t.Context(), ModeFull, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return rep.People
+}
+
+// card gives HolliHop a teacher with a lesson.
+func card(src *fakeSource, id int32, first, last, mobile string) *hollihop.Teacher {
+	src.teachers = append(src.teachers, hollihop.Teacher{ID: id, FirstName: first, LastName: last, Mobile: mobile})
+	it := &src.units[0].ScheduleItems[0]
+	it.TeacherIDs = append(it.TeacherIDs, id)
+	return &src.teachers[len(src.teachers)-1]
+}
+
+func office(t *testing.T) (*pgxpool.Pool, *fakeSource, *Runner, *auth.Service) {
+	t.Helper()
+	pool := testdb.New(t)
+	src := newFixture(3)
+	r := newRunner(pool, src, &fakeNotifier{})
+	run(t, r)
+	return pool, src, r, auth.NewService(pool, people.NewDirectory(pool), auth.NewHasher())
+}
+
+const reason = `SELECT coalesce((SELECT reason FROM support_joins WHERE resolved_at IS NULL), 'none')`
+
+func text(t *testing.T, pool *pgxpool.Pool, sql string) string {
+	t.Helper()
+	var s string
+	if err := pool.QueryRow(t.Context(), sql).Scan(&s); err != nil {
+		t.Fatalf("%s: %v", sql, err)
+	}
+	return s
+}
+
+func TestSyncLeavesOfficeAccountsAlone(t *testing.T) {
+	pool, _, r, svc := office(t)
+	id, token := officeAccount(t, pool, svc, "Test", "+998935550010")
+	if id != -1000001 {
+		t.Errorf("first account = %d", id)
+	}
+	for range 2 {
+		res := run(t, r)
+		if res.ActiveTeachersBefore != 1 || res.ActiveTeachers != 1 || len(res.JoinedTeachers)+len(res.DeactivatedTeachers)+res.Issues[people.IssueSupportAccount] != 0 {
+			t.Errorf("people = %+v", res)
+		}
+	}
+	if p, err := svc.Authenticate(t.Context(), token); err != nil || p.ID != id || p.MustChangePassword {
+		t.Errorf("session after two runs: %+v %v", p, err)
+	}
+}
+
+func TestNewCardTakesTheOfficeAccount(t *testing.T) {
+	pool, src, r, svc := office(t)
+	id, token := officeAccount(t, pool, svc, "To'rayeva", "+998935550010")
+	card(src, 77, "ТЎРАЕВА", "Азиза", "93 555 00 10")
+	res := run(t, r)
+	if len(res.JoinedTeachers) != 1 || res.JoinedTeachers[0].AccountID != id || res.JoinedTeachers[0].TeacherID != 77 {
+		t.Fatalf("joined = %+v, failed = %+v", res.JoinedTeachers, res.JoinsFailed)
+	}
+	p, err := svc.Authenticate(t.Context(), token)
+	if err != nil || p.ID != 77 || p.MustChangePassword || p.Office {
+		t.Errorf("the session after joining: %+v %v", p, err)
+	}
+	if res, err := svc.Login(t.Context(), "+998935550010", "a strong one", "web"); err != nil || res.Principal.ID != 77 {
+		t.Errorf("signing in after joining: %+v %v", res.Principal, err)
+	}
+	if by := text(t, pool, `SELECT by_name FROM support_log WHERE teacher_id = 77 AND action = 'joined'`); by != people.SyncName {
+		t.Errorf("by %q", by)
+	}
+	// The card's last lesson ends: they are a support teacher still.
+	src.units[0].ScheduleItems[0].TeacherIDs = []int32{10}
+	run(t, r)
+	if _, err := svc.Authenticate(t.Context(), token); err != nil {
+		t.Errorf("a joined support teacher without lessons: %v", err)
+	}
+	// Fired in HolliHop: gone.
+	src.teachers[1].Fired = true
+	run(t, r)
+	if _, err := svc.Authenticate(t.Context(), token); err == nil {
+		t.Error("fired, and still signed in")
+	}
+}
+
+// A card stored long ago whose number is corrected later, and one with a
+// password of its own.
+func TestStoredCardTakesTheOfficeAccount(t *testing.T) {
+	pool, src, r, svc := office(t)
+	c := card(src, 77, "Aziza", "Test", "+998935550099")
+	run(t, r)
+	old, err := svc.Login(t.Context(), "+998935550099", "0099", "phone")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.ChangePassword(t.Context(), old.Principal, "", "the card's own"); err != nil {
+		t.Fatal(err)
+	}
+	_, token := officeAccount(t, pool, svc, "Test", "+998935550010")
+	c.Mobile = "+998935550010"
+	res := run(t, r)
+	if len(res.JoinedTeachers) != 1 || strings.Join(res.JoinedTeachers[0].Dropped, " ") != "password" {
+		t.Fatalf("joined = %+v, failed = %+v", res.JoinedTeachers, res.JoinsFailed)
+	}
+	for _, tk := range []string{token, old.Token} {
+		if p, err := svc.Authenticate(t.Context(), tk); err != nil || p.ID != 77 {
+			t.Errorf("session: %+v %v", p, err)
+		}
+	}
+	if _, err := svc.Login(t.Context(), "+998935550010", "a strong one", "web"); err != nil {
+		t.Errorf("the account's password: %v", err)
+	}
+}
+
+func TestSameNumberOtherPeople(t *testing.T) {
+	pool, src, r, svc := office(t)
+	id, token := officeAccount(t, pool, svc, "Test", "+998935550010")
+	works := func(when string) {
+		t.Helper()
+		if p, err := svc.Authenticate(t.Context(), token); err != nil || p.ID != id {
+			t.Errorf("%s: the account's session: %+v %v", when, p, err)
+		}
+		if res, err := svc.Login(t.Context(), "+998935550010", "a strong one", "web"); err != nil || res.Principal.ID != id {
+			t.Errorf("%s: signing in: %+v %v", when, res.Principal, err)
+		}
+	}
+
+	// A teacher with another name.
+	c := card(src, 77, "Botir", "Test", "+998935550010")
+	res := run(t, r)
+	if len(res.JoinedTeachers) != 0 || res.Issues[people.IssueSupportAccount] != 1 || text(t, pool, reason) != people.JoinOtherName {
+		t.Fatalf("another name: %+v, %s", res, text(t, pool, reason))
+	}
+	works("another name")
+	if n := count(t, pool, `SELECT count(*) FROM teachers WHERE id = 77 AND login_phone IS NULL`); n != 1 {
+		t.Error("the card got the account's number")
+	}
+
+	// Someone left them apart: not even the same name joins them.
+	if _, err := pool.Exec(t.Context(), `UPDATE support_joins SET left_at = now(), left_by = 'Admin'`); err != nil {
+		t.Fatal(err)
+	}
+	c.FirstName = "Aziza"
+	if res := run(t, r); len(res.JoinedTeachers) != 0 || text(t, pool, reason) != people.JoinOtherName {
+		t.Errorf("left apart: %+v", res)
+	}
+	works("left apart")
+
+	// The number is corrected in HolliHop: settled, the card signs in.
+	c.Mobile = "+998935550077"
+	if res := run(t, r); res.Issues[people.IssueSupportAccount] != 0 || text(t, pool, reason) != "none" {
+		t.Errorf("corrected: %+v", res)
+	}
+	if n := count(t, pool, `SELECT count(*) FROM teachers WHERE id = 77 AND login_phone = '+998935550077'`); n != 1 {
+		t.Error("the card has no number after the correction")
+	}
+
+	// A student's number.
+	src.students[0].Mobile = "+998935550010"
+	if res := run(t, r); res.Issues[people.IssueSupportAccount] != 1 || text(t, pool, reason) != people.JoinStudent {
+		t.Errorf("a student: %+v, %s", res, text(t, pool, reason))
+	}
+	works("a student's")
+
+	// Several people's in HolliHop, one of them with the same name: nobody
+	// can say.
+	card(src, 78, "Aziza", "Test", "+998935550010")
+	res = run(t, r)
+	if len(res.JoinedTeachers) != 0 || count(t, pool, `SELECT count(*) FROM support_joins WHERE resolved_at IS NULL AND reason = 'shared'`) != 2 {
+		t.Errorf("shared: %+v", res)
+	}
+	works("shared")
+}
+
+// A pair that can't be joined doesn't stop the run: nothing of it is
+// changed, and it waits in the panel.
+func TestFailedJoinIsReported(t *testing.T) {
+	pool, src, r, svc := office(t)
+	id, token := officeAccount(t, pool, svc, "Test", "+998935550010")
+	if _, err := pool.Exec(t.Context(), `INSERT INTO sat_results (id, kind, source, validity, paper_name, test_date, total, reading_writing, math, match_outcome, status)
+			VALUES (1, 'pdf', 'import', 'original', 'X', '2026-10-03', 1200, 600, 600, 'matched', 'counted');
+		INSERT INTO sat_credits (result_id, subject) VALUES (1, 'math');
+		INSERT INTO sat_credit_shares (result_id, subject, teacher_id, points) VALUES (1, 'math', -1000001, 1), (1, 'math', 77, 1)`); err != nil {
+		t.Fatal(err)
+	}
+	card(src, 77, "Aziza", "Test", "+998935550010")
+	src.students[1].FirstName = "Changed"
+	res := run(t, r)
+	if len(res.JoinedTeachers) != 0 || len(res.JoinsFailed) != 1 || text(t, pool, reason) != people.JoinFailed {
+		t.Fatalf("people = %+v, %s", res, text(t, pool, reason))
+	}
+	if strings.Contains(res.JoinsFailed[0].Error, "93555") {
+		t.Errorf("a number in the log: %s", res.JoinsFailed[0].Error)
+	}
+	if p, err := svc.Authenticate(t.Context(), token); err != nil || p.ID != id {
+		t.Errorf("the account after a failed join: %+v %v", p, err)
+	}
+	if n := count(t, pool, `SELECT count(*) FROM students WHERE first_name = 'Changed'`); n != 1 {
+		t.Error("the run stopped")
+	}
+}
+
+// A switched-off account holds no number; its history comes back with the
+// person, its password doesn't.
+func TestSwitchedOffAccountComesBackAsACard(t *testing.T) {
+	pool, src, r, svc := office(t)
+	id, token := officeAccount(t, pool, svc, "Test", "+998935550010")
+	if err := pgx.BeginFunc(t.Context(), pool, func(tx pgx.Tx) error {
+		if err := auth.EndSessions(t.Context(), tx, people.KindTeacher, id); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(t.Context(), `UPDATE support_teachers SET active = false, ended_at = now(), ended_by = 'Admin'`); err != nil {
+			return err
+		}
+		return people.SwitchOfficeTeacher(t.Context(), tx, id, false)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.Login(t.Context(), "+998935550010", "a strong one", "web"); err == nil {
+		t.Error("switched off, and signed in")
+	}
+	// A student may have the number now: no question for anyone.
+	src.students[0].Mobile = "+998935550010"
+	if res := run(t, r); res.Issues[people.IssueSupportAccount] != 0 || text(t, pool, reason) != "none" {
+		t.Errorf("a student with a free number: %+v", res)
+	}
+	src.students[0].Mobile = "+998902000001"
+	card(src, 77, "Aziza", "Test", "+998935550010")
+	if res := run(t, r); len(res.JoinedTeachers) != 1 {
+		t.Fatalf("people = %+v", res)
+	}
+	if _, err := svc.Authenticate(t.Context(), token); err == nil {
+		t.Error("the old session works")
+	}
+	if res, err := svc.Login(t.Context(), "+998935550010", "0010", "web"); err != nil || !res.Principal.MustChangePassword || res.Principal.ID != 77 {
+		t.Errorf("the first password: %+v %v", res.Principal, err)
+	}
+	if n := count(t, pool, `SELECT count(*) FROM support_teachers WHERE teacher_id = 77 AND ended_at IS NOT NULL AND NOT active`); n != 1 {
+		t.Error("the role came back by itself")
+	}
+}

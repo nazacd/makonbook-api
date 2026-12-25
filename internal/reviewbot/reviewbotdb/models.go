@@ -1685,6 +1685,27 @@ type SupportHour struct {
 	Ends      pgtype.Time
 }
 
+type SupportJoin struct {
+	ID         int64
+	AccountID  int32
+	PersonKind string
+	PersonID   int32
+	Reason     string
+	FoundAt    pgtype.Timestamptz
+	LeftBy     pgtype.Text
+	LeftAt     pgtype.Timestamptz
+	ResolvedAt pgtype.Timestamptz
+}
+
+type SupportLog struct {
+	ID        int64
+	TeacherID int32
+	At        pgtype.Timestamptz
+	ByName    string
+	Action    string
+	Detail    []byte
+}
+
 type SupportRequest struct {
 	ID              pgtype.UUID
 	StudentClientID int32
@@ -1733,6 +1754,8 @@ type SupportTeacher struct {
 	AddedBy     string
 	CreatedAt   pgtype.Timestamptz
 	UpdatedAt   pgtype.Timestamptz
+	EndedAt     pgtype.Timestamptz
+	EndedBy     pgtype.Text
 }
 
 type SupportTopic struct {
@@ -1776,6 +1799,7 @@ type Teacher struct {
 	ActivatedAt     pgtype.Timestamptz
 	FirstNameCustom pgtype.Text
 	LastNameCustom  pgtype.Text
+	Source          string
 }
 
 type TeacherPortrait struct {

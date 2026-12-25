@@ -281,7 +281,7 @@ func (p *OwnProfile) check() error {
 
 func (s *Service) supportTeacher(ctx context.Context, q *supportdb.Queries, teacher int32) (supportdb.GetSupportTeacherRow, error) {
 	t, err := q.GetSupportTeacher(ctx, teacher)
-	if errors.Is(err, pgx.ErrNoRows) || (err == nil && !t.Employed) {
+	if errors.Is(err, pgx.ErrNoRows) || (err == nil && (!t.Employed || t.Ended)) {
 		return t, ErrForbidden
 	}
 	return t, err
@@ -358,8 +358,10 @@ func (s *Service) Plan(ctx context.Context, teacher int32, in PlanInput) (PlanRe
 		if err != nil {
 			return err
 		}
-		if _, err := q.LockSupportTeacher(ctx, teacher); err != nil {
+		if lock, err := q.LockSupportTeacher(ctx, teacher); err != nil {
 			return err
+		} else if lock.Ended { // switched off at the same moment
+			return ErrForbidden
 		}
 		topic, err := q.GetTopic(ctx, in.TopicID)
 		if errors.Is(err, pgx.ErrNoRows) || (err == nil && (!topic.Active || !teaches(t.Subjects, topic.Subject))) {

@@ -105,7 +105,7 @@ func TestLiveAttachment(t *testing.T) {
 	w.exec(`UPDATE teachers SET fired = true WHERE id = 20`)
 	refused("no longer working", 20)
 	w.exec(`UPDATE teachers SET fired = false WHERE id = 20`)
-	if _, err := w.svc.Detach(ctx, all, 20, 10); err != nil {
+	if _, err := w.svc.Detach(ctx, all, "Manager", 20, 10); err != nil {
 		t.Fatal(err)
 	}
 	refused("detached", 20)

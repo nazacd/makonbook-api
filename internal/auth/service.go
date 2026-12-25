@@ -88,6 +88,9 @@ type Principal struct {
 	// NeedsPhone: a registered student without a phone yet; the content is
 	// locked until they add one (403 phone_required, spec 21.4).
 	NeedsPhone bool
+	// Office: a support teacher the office added, with no HolliHop card
+	// (spec 36.6).
+	Office bool
 }
 
 type Service struct {
@@ -228,7 +231,7 @@ func (s *Service) openSession(ctx context.Context, q *authdb.Queries, p people.P
 		Token:     token,
 		ExpiresAt: expires,
 		Principal: Principal{SessionID: row.ID, Kind: p.Kind, ID: p.ID, MustChangePassword: mustChange, Registered: p.Registered,
-			NeedsPhone: p.Registered && p.LoginPhone == ""},
+			NeedsPhone: p.Registered && p.LoginPhone == "", Office: p.Office},
 	}, nil
 }
 
@@ -354,7 +357,7 @@ func (s *Service) Authenticate(ctx context.Context, token string) (Principal, er
 
 	_, custom := ownPassword(row.PasswordHash, row.PasswordChangedAt, p)
 	return Principal{SessionID: row.ID, Kind: p.Kind, ID: p.ID, MustChangePassword: usesDefault(p, custom), Registered: p.Registered,
-		NeedsPhone: p.Registered && p.LoginPhone == ""}, nil
+		NeedsPhone: p.Registered && p.LoginPhone == "", Office: p.Office}, nil
 }
 
 // ChangePassword replaces the password (the default one included) after
@@ -468,6 +471,9 @@ type Profile struct {
 	// Support: a teacher the office made a support teacher (spec 36); always
 	// false for students.
 	Support bool `json:"support"`
+	// Arena: the Arena is open to them: not to a support teacher the office
+	// added, with no HolliHop card (spec 36.6).
+	Arena bool `json:"arena"`
 }
 
 // Profile statuses.
@@ -512,7 +518,7 @@ func (s *Service) Profile(ctx context.Context, pr Principal, today time.Time) (P
 		HasPassword:        hasPassword,
 		Groups:             groups,
 	}
-	prof.Onboarded = true
+	prof.Onboarded, prof.Arena = true, !p.Office
 	if p.Registered {
 		prof.Status = StatusRegistered
 		prof.Onboarded = false

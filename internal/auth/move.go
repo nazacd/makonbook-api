@@ -31,3 +31,29 @@ func MoveStudent(ctx context.Context, tx authdb.DBTX, from, to int32) error {
 	}
 	return nil
 }
+
+// EndSessions signs a person out everywhere, inside the caller's transaction
+// (a support teacher's account switched off, or its number changed: spec
+// 36.6). Their password and linked accounts stay.
+func EndSessions(ctx context.Context, db authdb.DBTX, kind string, id int32) error {
+	if _, err := authdb.New(db).RevokeAllSessions(ctx, authdb.RevokeAllSessionsParams{PersonKind: kind, PersonID: id}); err != nil {
+		return fmt.Errorf("end the sessions: %w", err)
+	}
+	return nil
+}
+
+// HasOwnPassword says whether a person has set a password of their own in
+// this active period; until then they sign in with the last 4 digits of
+// their number.
+func (s *Service) HasOwnPassword(ctx context.Context, kind string, id int32) (bool, error) {
+	p, err := s.people.Get(ctx, kind, id)
+	if err != nil {
+		return false, err
+	}
+	c, err := s.credential(ctx, p)
+	if err != nil {
+		return false, err
+	}
+	_, has := ownPassword(c.PasswordHash, c.PasswordChangedAt, p)
+	return has, nil
+}

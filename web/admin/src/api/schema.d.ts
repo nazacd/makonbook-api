@@ -5849,7 +5849,7 @@ export interface paths {
         };
         /**
          * The support teachers of the admin's branches
-         * @description Spec 36.2. HolliHop has no mark for a support teacher; the office chooses them, each for one branch.
+         * @description Spec 36.2. HolliHop has no mark for a support teacher; the office chooses them or makes their account (36.6), each for one branch.
          */
         get: operations["adminSupportTeachers"];
         put?: never;
@@ -5901,13 +5901,13 @@ export interface paths {
         get: operations["adminSupportTeacher"];
         /**
          * Change a support teacher
-         * @description The office stays one of the admin's branches. Turned off (`active` false), students no longer find them; their planner stays.
+         * @description The office stays one of the admin's branches. Turned off (`active` false), students no longer find them; their planner stays. 409 `support_off` while they are switched off (36.6).
          */
         put: operations["adminChangeSupportTeacher"];
         post?: never;
         /**
          * Take back the choice of a support teacher
-         * @description Only one who never had a request or a session (409 `support_used`: turn them off instead).
+         * @description Only one who never had a request or a session (409 `support_used`: switch them off instead, POST …/off), never an account made here.
          */
         delete: operations["adminRemoveSupportTeacher"];
         options?: never;
@@ -5926,6 +5926,162 @@ export interface paths {
         /** Replace a support teacher's weekly hours */
         put: operations["adminSupportHours"];
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/support/accounts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Make the account of a support teacher HolliHop has no card for
+         * @description Spec 36.6. For one of the admin's branches. They sign in with the phone as teachers do: the first time with
+         *     its last 4 digits, then a password of their own. Their id is below zero until HolliHop has a card with the
+         *     same phone and name: the sync then joins the two, and the id is the card's. A number that is someone's
+         *     already is refused (409): `phone_hollihop_teacher` (a working HolliHop teacher: choose them in
+         *     `POST /v1/admin/support/teachers`), `phone_support_teacher`, `phone_switched_off` (an account made here that
+         *     is switched off: switch it on), `phone_taken` (a student's or a web account's). `error.teacher` is who, when
+         *     the admin may do that; the message says who only if the admin may see them. 422 `invalid_support`.
+         */
+        post: operations["adminAddSupportAccount"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/support/teachers/{id}/account": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Correct the name and the phone of an account made here
+         * @description Spec 36.6. HolliHop's teachers are changed in HolliHop (422 `invalid_support`). A new number signs them out
+         *     everywhere; the password and the linked accounts stay. A number that is someone's: 409, as when making one.
+         */
+        put: operations["adminChangeSupportAccount"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/support/teachers/{id}/off": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Switch a support teacher off
+         * @description Spec 36.6. An account made here is signed out everywhere and can't sign in; a HolliHop teacher only stops being
+         *     a support teacher. Students no longer find them, the teachers they serve are detached, their planned sessions
+         *     and the requests waiting are cancelled and the students told. With any of those, first 409 `support_confirm`
+         *     with `error.sessions`, `error.waiting` and `error.teachers` (how many), until `confirm` is true. The history
+         *     stays. 409 `support_off` when they are off already.
+         */
+        post: operations["adminSwitchSupportOff"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/support/teachers/{id}/on": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Switch a support teacher on again
+         * @description Spec 36.6. What was cancelled stays cancelled, and their teachers are attached again by hand. An account made
+         *     here starts like a new one: the last 4 digits of the phone, once (409 as when making one, if the number is
+         *     someone's by now). 409 `support_on` when they are on, `support_off` when HolliHop says they left.
+         */
+        post: operations["adminSwitchSupportOn"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/support/same-phone": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Accounts made here whose number a HolliHop person has too
+         * @description Spec 36.6. Those of the admin's branches the sync didn't join by itself, the ones to decide first. Until it is
+         *     settled the account keeps the number and the HolliHop person can't sign in.
+         */
+        get: operations["adminSupportSamePhone"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/support/same-phone/{id}/join": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * They are one person; join them
+         * @description Spec 36.6. Everything of the account (password, sessions, linked accounts, attached teachers, checks, support
+         *     lessons, ratings) becomes the HolliHop teacher's, and the account goes. It can't be undone. 409
+         *     `support_not_joinable`: a student's number, several HolliHop people have it, or the teacher no longer works.
+         */
+        post: operations["adminJoinSupportAccount"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/support/same-phone/{id}/leave": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * They are two people; leave them
+         * @description Spec 36.6. The sync never joins them. The number must still be corrected, in HolliHop or on the account.
+         */
+        post: operations["adminLeaveSupportAccount"];
         delete?: never;
         options?: never;
         head?: never;
@@ -6744,7 +6900,9 @@ export interface paths {
         };
         /**
          * The signed-in person in the Arena (students with a phone, free accounts included, and teachers)
-         * @description Spec 32. Their card (a teacher's says so), settings, ratings per
+         * @description Spec 32. Not for a support teacher whose account the office made
+         *     (36.6): every /v1/arena path answers them 403 `forbidden`, and
+         *     `Profile.arena` is false. Their card (a teacher's says so), settings, ratings per
          *     subject with rank, record, place in the queue, the match they are
          *     playing, how many are online and playing, and the formats.
          */
@@ -9067,10 +9225,10 @@ export interface components {
             /** @description As typed in HolliHop */
             phone: string;
             /**
-             * @description self_account_conflict: the number is a self-registered account's, which the sync merges only with a new HolliHop student; parent_phone_missing: HolliHop gives an active student no valid parent's mobile number (spec 12.5), so their parents get no SMS or bot message; parent_phone_shared: a parent's number is on more than 5 active students, so nothing is sent to it and it can't be linked in the bot
+             * @description self_account_conflict: the number is a self-registered account's, which the sync merges only with a new HolliHop student; parent_phone_missing: HolliHop gives an active student no valid parent's mobile number (spec 12.5), so their parents get no SMS or bot message; parent_phone_shared: a parent's number is on more than 5 active students, so nothing is sent to it and it can't be linked in the bot; support_account_conflict: the number is a support teacher's account made in the panel (spec 36.6), joined or left apart in Support
              * @enum {string}
              */
-            kind: "phone_missing" | "phone_invalid" | "phone_duplicate" | "self_account_conflict" | "parent_phone_missing" | "parent_phone_shared";
+            kind: "phone_missing" | "phone_invalid" | "phone_duplicate" | "self_account_conflict" | "parent_phone_missing" | "parent_phone_shared" | "support_account_conflict";
             detail: string;
             /** Format: date-time */
             since: string;
@@ -9864,6 +10022,7 @@ export interface components {
             at: string;
         };
         AdminSupportTeacher: {
+            /** @description Below zero for an account made here */
             id: number;
             name: string;
             photo_url: string | null;
@@ -9871,8 +10030,12 @@ export interface components {
             subjects: ("english" | "math")[];
             headline: string;
             active: boolean;
-            /** @description false: fired or gone from HolliHop */
+            /** @description false: fired or gone from HolliHop, or an account made here that is off */
             employed: boolean;
+            /** @description The office made their account; HolliHop has no card (36.6) */
+            made_here: boolean;
+            /** @description Switched off (36.6) */
+            off: boolean;
             waiting: number;
             planned: number;
             done: number;
@@ -9911,10 +10074,97 @@ export interface components {
                 student: string;
             })[];
             average: number;
-            /** @description Never had a request or a session */
+            /** @description A HolliHop teacher who never had a request or a session */
             removable: boolean;
             /** @description The admin's branches */
             offices: components["schemas"]["SupportOffice"][];
+            /** @description An account made here; null for a HolliHop teacher */
+            account: null | components["schemas"]["SupportAccount"];
+            /**
+             * Format: date-time
+             * @description Switched off then; null: on
+             */
+            off_at: string | null;
+            off_by: string | null;
+            /** @description What the office and the sync did, the latest first */
+            log: components["schemas"]["SupportLogEntry"][];
+        };
+        SupportAccountInput: {
+            first_name: string;
+            last_name: string;
+            /**
+             * @description A mobile number in any common format
+             * @example +998 90 123 45 67
+             */
+            phone: string;
+        };
+        SupportAccountNew: components["schemas"]["SupportAccountInput"] & components["schemas"]["SupportTeacherInput"];
+        SupportAccount: {
+            first_name: string;
+            last_name: string;
+            /** @description E.164 */
+            phone: string;
+            /** @description They have set one; until then the last 4 digits of the phone sign them in */
+            own_password: boolean;
+        };
+        SupportLogEntry: {
+            /** Format: date-time */
+            at: string;
+            /** @description The admin, or "HolliHop sync" */
+            by: string;
+            /** @enum {string} */
+            action: "added" | "changed" | "hours" | "off" | "on" | "removed" | "attached" | "detached" | "joined" | "left_apart";
+            /** @description What changed: `fields` with `name_from`, `name_to`, `phone_from`, `phone_to` (last two digits only), `office_from`, `office_to`, `active`; `made_here`; `sessions`, `waiting`, `teachers`, `reason` of switching off; `teacher` attached or detached; `dropped`: what both had when joined and only one can */
+            detail: {
+                made_here?: boolean;
+                fields?: string[];
+                name_from?: string;
+                name_to?: string;
+                phone_from?: string;
+                phone_to?: string;
+                office_from?: string;
+                office_to?: string;
+                active?: boolean;
+                sessions?: number;
+                waiting?: number;
+                teachers?: string[];
+                reason?: string;
+                teacher?: string;
+                dropped?: ("password" | "username" | "email" | "telegram" | "photo" | "support_profile")[];
+            };
+        };
+        SupportSamePhones: {
+            pairs: components["schemas"]["SupportSamePhone"][];
+        };
+        SupportSamePhone: {
+            /** Format: int64 */
+            id: number;
+            account: components["schemas"]["SupportPerson"];
+            office: components["schemas"]["SupportOffice"];
+            /** @description E.164 */
+            phone: string;
+            /** @description The account is off, so the number is the HolliHop person's */
+            switched_off: boolean;
+            /**
+             * @description The HolliHop person
+             * @enum {string}
+             */
+            kind: "teacher" | "student";
+            person_id: number;
+            /** @description Theirs in HolliHop; null: a student of another branch */
+            name: string | null;
+            /**
+             * @description name: another name; student: a student's number; shared: several HolliHop people have it; failed: the sync tried to join them and couldn't
+             * @enum {string}
+             */
+            reason: "name" | "student" | "shared" | "failed";
+            can_join: boolean;
+            /** Format: date-time */
+            found_at: string;
+            /** @description Who said they are two people */
+            left_by: string | null;
+            /** Format: date-time */
+            left_at: string | null;
         };
         AdminSupportTopic: components["schemas"]["SupportTopic"] & {
             position: number;
@@ -13508,7 +13758,7 @@ export interface components {
         Profile: {
             /** @enum {string} */
             kind: "student" | "teacher";
-            /** @description HolliHop client id (students) or teacher id */
+            /** @description HolliHop client id (students) or teacher id; below zero for a web account and for a support teacher whose account the office made. It becomes HolliHop's when HolliHop has them, the session going on */
             id: number;
             /** @description Their own (PUT /v1/me/profile), else HolliHop's */
             first_name: string;
@@ -13536,6 +13786,8 @@ export interface components {
             onboarded?: boolean;
             /** @description Teachers the office made support teachers (spec 36): they have GET /v1/teacher/support. Always false for students */
             support?: boolean;
+            /** @description The Arena is open to them: false for a support teacher whose account the office made (spec 36.6), who has no groups either */
+            arena?: boolean;
             /** @description Current and upcoming groups (enrolled in, or teaching). */
             groups: components["schemas"]["Group"][];
         };
@@ -13728,7 +13980,7 @@ export interface components {
                  * @description Stable machine-readable code.
                  * @enum {string}
                  */
-                code: "not_found" | "internal" | "unavailable" | "bad_request" | "unauthorized" | "forbidden" | "rate_limited" | "invalid_credentials" | "account_locked" | "password_change_required" | "wrong_password" | "weak_password" | "invalid_username" | "username_taken" | "attendance_disabled" | "too_early" | "lesson_over" | "session_closed" | "invalid_code" | "code_expired" | "not_in_roster" | "device_already_used" | "marked_absent" | "edit_window_closed" | "not_admin" | "set_by_admin" | "role_protected" | "own_access" | "fired" | "version_conflict" | "invalid_question" | "invalid_attempt" | "attempt_id_taken" | "invalid_reviews" | "invalid_parent_code" | "invalid_report" | "test_not_found" | "invalid_parked" | "report_id_taken" | "invalid_goals" | "sms_unavailable" | "invalid_phone" | "too_many_tries" | "invalid_ticket" | "invalid_profile" | "no_account" | "google_taken" | "invalid_email" | "email_taken" | "email_unavailable" | "telegram_unavailable" | "telegram_no_phone" | "phone_already_set" | "phone_required" | "photo_too_large" | "invalid_photo" | "google_unavailable" | "apple_unavailable" | "school_account" | "enrolled_only" | "invalid_onboarding" | "not_needed" | "lesson_locked" | "no_questions" | "finished" | "invalid_answers" | "invalid_assessment" | "invalid_assignment" | "assignment_closed" | "not_open" | "not_an_assessment" | "has_work" | "invalid_page" | "invalid_games" | "invalid_deck" | "too_many_decks" | "deck_too_small" | "own_deck" | "invalid_practice" | "practice_open" | "already_checked" | "not_mergeable" | "competition_locked" | "invalid_competition" | "time_up" | "already_attempted" | "not_live" | "not_checkable" | "in_match" | "invalid_arena" | "not_your_match" | "match_over" | "question_closed" | "already_answered" | "invalid_choice" | "match_not_over" | "blocked" | "not_friends" | "not_accepting" | "no_room" | "slow_down" | "yourself" | "no_cup" | "cup_full" | "cup_started" | "wrong_password" | "not_cup_creator" | "too_few_players" | "too_many_cups" | "muted" | "name_not_allowed" | "tutor_off" | "tutor_limit" | "tutor_busy" | "tutor_unavailable" | "not_remixable" | "similar_done" | "similar_open" | "support_attached" | "support_not_available" | "lesson_clash" | "check_not_open" | "check_closed" | "mark_changed" | "nothing_to_take_back" | "students_unmarked" | "invalid_homework_check" | "not_support_teacher" | "remix_failed" | "remix_limit" | "invalid_tutor" | "invalid_push_token" | "invalid_push" | "no_course" | "marker_unavailable" | "not_markable" | "no_items" | "no_extra_practice" | "attempt_finished" | "not_own_pace" | "not_a_test" | "item_final" | "self_item" | "not_self_item" | "invalid_answer" | "students_only" | "not_foundation_group" | "not_course_group" | "place_not_ready" | "place_not_learning" | "extra_stop_not_here" | "nothing_to_undo" | "flow_changed" | "position_retired" | "reason_required";
+                code: "not_found" | "internal" | "unavailable" | "bad_request" | "unauthorized" | "forbidden" | "rate_limited" | "invalid_credentials" | "account_locked" | "password_change_required" | "wrong_password" | "weak_password" | "invalid_username" | "username_taken" | "attendance_disabled" | "too_early" | "lesson_over" | "session_closed" | "invalid_code" | "code_expired" | "not_in_roster" | "device_already_used" | "marked_absent" | "edit_window_closed" | "not_admin" | "set_by_admin" | "role_protected" | "own_access" | "fired" | "version_conflict" | "invalid_question" | "invalid_attempt" | "attempt_id_taken" | "invalid_reviews" | "invalid_parent_code" | "invalid_report" | "test_not_found" | "invalid_parked" | "report_id_taken" | "invalid_goals" | "sms_unavailable" | "invalid_phone" | "too_many_tries" | "invalid_ticket" | "invalid_profile" | "no_account" | "google_taken" | "invalid_email" | "email_taken" | "email_unavailable" | "telegram_unavailable" | "telegram_no_phone" | "phone_already_set" | "phone_required" | "photo_too_large" | "invalid_photo" | "google_unavailable" | "apple_unavailable" | "school_account" | "enrolled_only" | "invalid_onboarding" | "not_needed" | "lesson_locked" | "no_questions" | "finished" | "invalid_answers" | "invalid_assessment" | "invalid_assignment" | "assignment_closed" | "not_open" | "not_an_assessment" | "has_work" | "invalid_page" | "invalid_games" | "invalid_deck" | "too_many_decks" | "deck_too_small" | "own_deck" | "invalid_practice" | "practice_open" | "already_checked" | "not_mergeable" | "competition_locked" | "invalid_competition" | "time_up" | "already_attempted" | "not_live" | "not_checkable" | "in_match" | "invalid_arena" | "not_your_match" | "match_over" | "question_closed" | "already_answered" | "invalid_choice" | "match_not_over" | "blocked" | "not_friends" | "not_accepting" | "no_room" | "slow_down" | "yourself" | "no_cup" | "cup_full" | "cup_started" | "wrong_password" | "not_cup_creator" | "too_few_players" | "too_many_cups" | "muted" | "name_not_allowed" | "tutor_off" | "tutor_limit" | "tutor_busy" | "tutor_unavailable" | "not_remixable" | "similar_done" | "similar_open" | "support_attached" | "support_not_available" | "phone_hollihop_teacher" | "phone_support_teacher" | "phone_switched_off" | "phone_taken" | "support_confirm" | "support_off" | "support_on" | "support_not_joinable" | "lesson_clash" | "check_not_open" | "check_closed" | "mark_changed" | "nothing_to_take_back" | "students_unmarked" | "invalid_homework_check" | "not_support_teacher" | "remix_failed" | "remix_limit" | "invalid_tutor" | "invalid_push_token" | "invalid_push" | "no_course" | "marker_unavailable" | "not_markable" | "no_items" | "no_extra_practice" | "attempt_finished" | "not_own_pace" | "not_a_test" | "item_final" | "self_item" | "not_self_item" | "invalid_answer" | "students_only" | "not_foundation_group" | "not_course_group" | "place_not_ready" | "place_not_learning" | "extra_stop_not_here" | "nothing_to_undo" | "flow_changed" | "position_retired" | "reason_required";
                 /** @description Human-readable explanation; may change. */
                 message: string;
                 /** @description For a rejected form (`invalid_question`): what is wrong, per field (e.g. `stem`, `choices.B`). For `lesson_locked` and `enrolled_only` (the courses, spec 42.3): `lock`, why it is locked: `enrolled_only`, `not_started` (the group's teacher has not started it nor done the place before) or `previous_lesson`. */
@@ -13753,6 +14005,14 @@ export interface components {
                 place?: string;
                 /** @description `lesson_clash`: the lessons */
                 overlaps?: components["schemas"]["SupportOverlap"][];
+                /** @description `phone_hollihop_teacher`, `phone_support_teacher`, `phone_switched_off`: whose number it is, if the admin may see them */
+                teacher?: null | components["schemas"]["SupportPerson"];
+                /** @description `support_confirm`: planned sessions that would be cancelled */
+                sessions?: number;
+                /** @description `support_confirm`: requests waiting that would be cancelled */
+                waiting?: number;
+                /** @description `support_confirm`: teachers that would be detached */
+                teachers?: number;
                 request_id?: string;
             };
         };
@@ -27424,6 +27684,219 @@ export interface operations {
             403: components["responses"]["Error"];
             404: components["responses"]["Error"];
             422: components["responses"]["Error"];
+        };
+    };
+    adminAddSupportAccount: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Any value. Proves the request comes from the admin panel's own page. */
+                "X-MakonBook-Admin": components["parameters"]["AdminCSRF"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SupportAccountNew"];
+            };
+        };
+        responses: {
+            /** @description The support teacher */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminSupportTeacherDetail"];
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+            422: components["responses"]["Error"];
+        };
+    };
+    adminChangeSupportAccount: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Any value. Proves the request comes from the admin panel's own page. */
+                "X-MakonBook-Admin": components["parameters"]["AdminCSRF"];
+            };
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SupportAccountInput"];
+            };
+        };
+        responses: {
+            /** @description The support teacher */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminSupportTeacherDetail"];
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+            422: components["responses"]["Error"];
+        };
+    };
+    adminSwitchSupportOff: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Any value. Proves the request comes from the admin panel's own page. */
+                "X-MakonBook-Admin": components["parameters"]["AdminCSRF"];
+            };
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    confirm?: boolean;
+                    /** @description The students read it */
+                    reason?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description The support teacher */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminSupportTeacherDetail"];
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+            422: components["responses"]["Error"];
+        };
+    };
+    adminSwitchSupportOn: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Any value. Proves the request comes from the admin panel's own page. */
+                "X-MakonBook-Admin": components["parameters"]["AdminCSRF"];
+            };
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The support teacher */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminSupportTeacherDetail"];
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+        };
+    };
+    adminSupportSamePhone: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The pairs */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SupportSamePhones"];
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+        };
+    };
+    adminJoinSupportAccount: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Any value. Proves the request comes from the admin panel's own page. */
+                "X-MakonBook-Admin": components["parameters"]["AdminCSRF"];
+            };
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The HolliHop teacher, whose page the support teacher's is now */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        teacher_id: number;
+                    };
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+        };
+    };
+    adminLeaveSupportAccount: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Any value. Proves the request comes from the admin panel's own page. */
+                "X-MakonBook-Admin": components["parameters"]["AdminCSRF"];
+            };
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The pairs */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SupportSamePhones"];
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
         };
     };
     adminSupportTopics: {

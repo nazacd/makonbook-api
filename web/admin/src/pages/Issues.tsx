@@ -16,6 +16,7 @@ const PHONE: Record<string, string> = {
   self_account_conflict: msg('Phone number of a web account'),
   parent_phone_missing: msg('No parent’s number'),
   parent_phone_shared: msg('One parent’s number on many students'),
+  support_account_conflict: msg('Phone number of a support teacher’s account'),
 };
 
 /** A phone problem in the panel's language; an unknown kind as it is. */

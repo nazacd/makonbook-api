@@ -31,6 +31,9 @@ type Person struct {
 	// Registered: a student who signed up themselves and isn't (yet) in
 	// HolliHop (spec 21). Everyone else is enrolled.
 	Registered bool
+	// Office: a support teacher the office added in the panel, with no card
+	// in HolliHop (spec 36.6): they teach no group.
+	Office bool
 }
 
 // Directory is the read API of this feature. Other features (auth,
@@ -56,7 +59,7 @@ func (d *Directory) ByLoginPhone(ctx context.Context, phone string) (Person, err
 	}
 	r := rows[0]
 	p := person(r.Kind, r.ID, r.FirstName, r.LastName, r.LoginPhone, r.DeactivatedAt, r.ActivatedAt)
-	p.Registered = r.Source == SourceSelf
+	p.Registered, p.Office = r.Source == SourceSelf, r.Source == SourceOffice
 	return p, nil
 }
 
@@ -76,7 +79,9 @@ func (d *Directory) Get(ctx context.Context, kind string, id int32) (Person, err
 		if err != nil {
 			return Person{}, notFound(err)
 		}
-		return person(kind, r.ID, r.FirstName, r.LastName, r.LoginPhone, r.DeactivatedAt, r.ActivatedAt), nil
+		p := person(kind, r.ID, r.FirstName, r.LastName, r.LoginPhone, r.DeactivatedAt, r.ActivatedAt)
+		p.Office = r.Source == SourceOffice
+		return p, nil
 	default:
 		return Person{}, ErrNotFound
 	}

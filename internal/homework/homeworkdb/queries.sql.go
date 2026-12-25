@@ -493,18 +493,22 @@ func (q *Queries) AlertsToReport(ctx context.Context) ([]AlertsToReportRow, erro
 }
 
 const attach = `-- name: Attach :execrows
-INSERT INTO support_attachments (teacher_id, support_teacher_id, attached_by) VALUES ($1, $2, $3)
+INSERT INTO support_attachments (teacher_id, support_teacher_id, attached_by)
+SELECT $1::int, st.teacher_id, $2::text FROM support_teachers st
+WHERE st.teacher_id = $3::int AND st.active FOR SHARE
 ON CONFLICT (teacher_id) DO NOTHING
 `
 
 type AttachParams struct {
 	TeacherID        int32
-	SupportTeacherID int32
 	AttachedBy       string
+	SupportTeacherID int32
 }
 
+// Only while the support teacher is on: one switched off at the same moment
+// gets nobody.
 func (q *Queries) Attach(ctx context.Context, arg AttachParams) (int64, error) {
-	result, err := q.db.Exec(ctx, attach, arg.TeacherID, arg.SupportTeacherID, arg.AttachedBy)
+	result, err := q.db.Exec(ctx, attach, arg.TeacherID, arg.AttachedBy, arg.SupportTeacherID)
 	if err != nil {
 		return 0, err
 	}
@@ -517,7 +521,7 @@ SELECT t.id, coalesce(t.first_name_custom, t.first_name)::text AS first_name,
        coalesce(a.support_teacher_id, 0)::int AS support_teacher_id
 FROM teachers t
 LEFT JOIN support_attachments a ON a.teacher_id = t.id
-WHERE t.deactivated_at IS NULL AND NOT t.fired
+WHERE t.deactivated_at IS NULL AND NOT t.fired AND t.source = 'hollihop'
   AND EXISTS (SELECT 1 FROM schedule_items s JOIN groups g ON g.id = s.group_id AND g.removed_at IS NULL
               WHERE t.id = ANY (s.teacher_ids) AND (s.end_date IS NULL OR s.end_date >= $1::date)
                 AND ($2::bool OR g.office_id = ANY ($3::int[])))
@@ -1473,6 +1477,30 @@ func (q *Queries) LockWaits(ctx context.Context, arg LockWaitsParams) ([]LockWai
 	return items, nil
 }
 
+const logSupport = `-- name: LogSupport :exec
+INSERT INTO support_log (teacher_id, by_name, action, detail)
+SELECT $1::int, $2::text, $3::text, jsonb_build_object('teacher', (t.first_name || ' ' || t.last_name))
+FROM teachers t WHERE t.id = $4::int
+`
+
+type LogSupportParams struct {
+	SupportTeacherID int32
+	ByName           string
+	Action           string
+	TeacherID        int32
+}
+
+// What the office did, on the support teacher's page (36.6).
+func (q *Queries) LogSupport(ctx context.Context, arg LogSupportParams) error {
+	_, err := q.db.Exec(ctx, logSupport,
+		arg.SupportTeacherID,
+		arg.ByName,
+		arg.Action,
+		arg.TeacherID,
+	)
+	return err
+}
+
 const loseAlerts = `-- name: LoseAlerts :execrows
 UPDATE homework_alerts SET status = 'unknown', to_report = true, error = 'the worker stopped while sending: it may have arrived'
 WHERE status = 'sending' AND next_at <= $1::timestamptz
@@ -2093,7 +2121,7 @@ func (q *Queries) TakeAbsenceLesson(ctx context.Context, arg TakeAbsenceLessonPa
 const teacher = `-- name: Teacher :one
 SELECT id, coalesce(first_name_custom, first_name)::text AS first_name, coalesce(last_name_custom, last_name)::text AS last_name,
        (deactivated_at IS NULL AND NOT fired)::bool AS employed
-FROM teachers WHERE id = $1
+FROM teachers WHERE id = $1 AND source = 'hollihop'
 `
 
 type TeacherRow struct {
@@ -2147,6 +2175,7 @@ func (q *Queries) TeacherNames(ctx context.Context, ids []int32) ([]TeacherNames
 }
 
 const teacherOffices = `-- name: TeacherOffices :many
+
 SELECT DISTINCT coalesce(g.office_id, 0)::int AS office_id
 FROM schedule_items s JOIN groups g ON g.id = s.group_id AND g.removed_at IS NULL
 WHERE $1::int = ANY (s.teacher_ids) AND g.office_id IS NOT NULL
@@ -2158,6 +2187,7 @@ type TeacherOfficesParams struct {
 	Today     pgtype.Date
 }
 
+// the office's accounts teach no group
 // The branches of the groups a teacher teaches now.
 func (q *Queries) TeacherOffices(ctx context.Context, arg TeacherOfficesParams) ([]int32, error) {
 	rows, err := q.db.Query(ctx, teacherOffices, arg.TeacherID, arg.Today)

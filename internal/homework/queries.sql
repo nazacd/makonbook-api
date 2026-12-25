@@ -13,7 +13,7 @@ WHERE st.teacher_id = @teacher_id;
 -- name: Teacher :one
 SELECT id, coalesce(first_name_custom, first_name)::text AS first_name, coalesce(last_name_custom, last_name)::text AS last_name,
        (deactivated_at IS NULL AND NOT fired)::bool AS employed
-FROM teachers WHERE id = @id;
+FROM teachers WHERE id = @id AND source = 'hollihop'; -- the office's accounts teach no group
 
 -- The branches of the groups a teacher teaches now.
 -- name: TeacherOffices :many
@@ -37,9 +37,19 @@ SELECT a.support_teacher_id, coalesce(t.first_name_custom, t.first_name)::text A
 FROM support_attachments a JOIN teachers t ON t.id = a.support_teacher_id
 WHERE a.teacher_id = @teacher_id;
 
+-- Only while the support teacher is on: one switched off at the same moment
+-- gets nobody.
 -- name: Attach :execrows
-INSERT INTO support_attachments (teacher_id, support_teacher_id, attached_by) VALUES (@teacher_id, @support_teacher_id, @attached_by)
+INSERT INTO support_attachments (teacher_id, support_teacher_id, attached_by)
+SELECT @teacher_id::int, st.teacher_id, @attached_by::text FROM support_teachers st
+WHERE st.teacher_id = @support_teacher_id::int AND st.active FOR SHARE
 ON CONFLICT (teacher_id) DO NOTHING;
+
+-- What the office did, on the support teacher's page (36.6).
+-- name: LogSupport :exec
+INSERT INTO support_log (teacher_id, by_name, action, detail)
+SELECT @support_teacher_id::int, @by_name::text, @action::text, jsonb_build_object('teacher', (t.first_name || ' ' || t.last_name))
+FROM teachers t WHERE t.id = @teacher_id::int;
 
 -- name: Detach :execrows
 DELETE FROM support_attachments WHERE teacher_id = @teacher_id AND support_teacher_id = @support_teacher_id;
@@ -74,7 +84,7 @@ SELECT t.id, coalesce(t.first_name_custom, t.first_name)::text AS first_name,
        coalesce(a.support_teacher_id, 0)::int AS support_teacher_id
 FROM teachers t
 LEFT JOIN support_attachments a ON a.teacher_id = t.id
-WHERE t.deactivated_at IS NULL AND NOT t.fired
+WHERE t.deactivated_at IS NULL AND NOT t.fired AND t.source = 'hollihop'
   AND EXISTS (SELECT 1 FROM schedule_items s JOIN groups g ON g.id = s.group_id AND g.removed_at IS NULL
               WHERE t.id = ANY (s.teacher_ids) AND (s.end_date IS NULL OR s.end_date >= @today::date)
                 AND (@all_offices::bool OR g.office_id = ANY (@office_ids::int[])))

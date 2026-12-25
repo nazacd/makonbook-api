@@ -112,6 +112,15 @@ func TestAccessManagement(t *testing.T) {
 	if staff, _ := body["staff"].([]any); len(staff) != 1 || staff[0].(map[string]any)["member_type"] != "Teacher" {
 		t.Errorf("teacher search: %v", body)
 	}
+	// A support teacher the office added has no HolliHop login to give a
+	// role to (spec 36.6).
+	if _, err := e.pool.Exec(t.Context(), `INSERT INTO teachers (id, first_name, last_name, phone_raw, fired, source)
+		VALUES (-1000001, 'Aziza', 'Officeova', '', false, 'office')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, body, _ = e.do("GET", "/v1/admin/staff?q=Officeova", boss, nil, false); len(body["staff"].([]any)) != 0 {
+		t.Errorf("an account made here in the staff search: %v", body)
+	}
 
 	// Grant: the name comes from HolliHop; an admin's branches are checked.
 	status, body, _ := e.do("PUT", "/v1/admin/access/employee/4", boss, map[string]any{"role": "admin", "office_ids": []int{4}}, true)

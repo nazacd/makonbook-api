@@ -305,7 +305,7 @@ func (h *Handler) adminDetach(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p, _ := admin.PrincipalFrom(r.Context())
-	out, err := h.svc.Detach(r.Context(), p.Scope(), id, teacher)
+	out, err := h.svc.Detach(r.Context(), p.Scope(), p.Name, id, teacher)
 	if err != nil {
 		h.fail(w, r, "detach", err)
 		return

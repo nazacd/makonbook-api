@@ -1,0 +1,254 @@
+package people
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/nazacd/makonbook-api/internal/people/peopledb"
+	"github.com/nazacd/makonbook-api/internal/platform/names"
+)
+
+// Support teachers' accounts the office makes in the panel for people
+// HolliHop has no card for (spec 36.6): rows of teachers with source
+// 'office' and ids of their own. The support feature decides who may; here
+// are the rows, who has a number, and the sync's join (joinOfficeAccounts).
+
+// phonesLock is the advisory lock of whoever gives out numbers.
+const phonesLock int64 = 0x4d616b50686f6e65 // "MakPhone"
+
+// LockPhones makes the caller's transaction the only one that gives numbers
+// out (accounts made, changed, switched on or joined, and the sync's run),
+// until it ends. A sync's transaction takes some seconds: wait for it.
+func LockPhones(ctx context.Context, tx pgx.Tx) error {
+	return peopledb.New(tx).LockPhones(ctx, phonesLock)
+}
+
+// Holder is someone who has a number.
+type Holder struct {
+	PersonKey
+	Name      string // HolliHop's, or the account's
+	Source    string
+	Active    bool    // false only for an office account that is switched off
+	OfficeIDs []int32 // a student's branches in HolliHop
+}
+
+// PhoneHolders is everyone active whose number, however it is written, is
+// phone (E.164): students and teachers, web accounts, the office's accounts
+// (also those switched off).
+func PhoneHolders(ctx context.Context, db peopledb.DBTX, phone string) ([]Holder, error) {
+	rows, err := peopledb.New(db).ListPhoneHolders(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("who has the number: %w", err)
+	}
+	var out []Holder
+	for _, r := range rows {
+		if r.LoginPhone != phone {
+			if e164, ok := NormalizePhone(r.PhoneRaw); !ok || e164 != phone {
+				continue
+			}
+		}
+		out = append(out, Holder{PersonKey: PersonKey{r.PersonKind, r.PersonID}, Name: strings.TrimSpace(r.FirstName + " " + r.LastName),
+			Source: r.Source, Active: r.Active, OfficeIDs: r.OfficeIds})
+	}
+	return out, nil
+}
+
+// OfficeTeacher is an account the office made.
+type OfficeTeacher struct {
+	ID                  int32
+	FirstName, LastName string
+	Phone               string // E.164
+	Active              bool
+}
+
+// CreateOfficeTeacher makes an account that signs in with phone (E.164) from
+// now on. The caller holds LockPhones and saw that nobody has the number.
+func CreateOfficeTeacher(ctx context.Context, tx pgx.Tx, firstName, lastName, phone string) (int32, error) {
+	id, err := peopledb.New(tx).InsertOfficeTeacher(ctx, peopledb.InsertOfficeTeacherParams{FirstName: firstName, LastName: lastName, Phone: phone})
+	if err != nil {
+		return 0, fmt.Errorf("make the account: %w", err)
+	}
+	return id, nil
+}
+
+// LockOfficeTeacher reads an account the office made, to change it in the
+// caller's transaction. ErrNotFound for a HolliHop teacher.
+func LockOfficeTeacher(ctx context.Context, tx pgx.Tx, id int32) (OfficeTeacher, error) {
+	r, err := peopledb.New(tx).LockOfficeTeacher(ctx, id)
+	if err != nil {
+		return OfficeTeacher{}, notFound(err)
+	}
+	return OfficeTeacher{ID: r.ID, FirstName: r.FirstName, LastName: r.LastName, Phone: r.PhoneRaw, Active: r.Active}, nil
+}
+
+// ChangeOfficeTeacher corrects an account's names and number (the caller
+// holds LockPhones).
+func ChangeOfficeTeacher(ctx context.Context, tx pgx.Tx, t OfficeTeacher) error {
+	return peopledb.New(tx).ChangeOfficeTeacher(ctx, peopledb.ChangeOfficeTeacherParams{ID: t.ID, FirstName: t.FirstName, LastName: t.LastName, Phone: t.Phone})
+}
+
+// SwitchOfficeTeacher switches an account off (nobody signs in to it, and its
+// number is free) or on again: a new active period, on the default password,
+// as for anyone who returns (the caller holds LockPhones).
+func SwitchOfficeTeacher(ctx context.Context, tx pgx.Tx, id int32, on bool) error {
+	if on {
+		return peopledb.New(tx).SwitchOnOfficeTeacher(ctx, id)
+	}
+	return peopledb.New(tx).SwitchOffOfficeTeacher(ctx, id)
+}
+
+// JoinByHand joins an office account to a HolliHop teacher with its number,
+// as someone decided in the panel: JoinTeacher, and the number signs the
+// teacher in at once rather than after the next sync. ErrNotJoinable unless
+// the teacher works and is the only one in HolliHop with the number.
+func JoinByHand(ctx context.Context, tx pgx.Tx, account, teacher int32, by string) (Join, error) {
+	a, err := LockOfficeTeacher(ctx, tx, account)
+	if errors.Is(err, ErrNotFound) {
+		return Join{}, ErrNotJoinable
+	} else if err != nil {
+		return Join{}, err
+	}
+	holders, err := PhoneHolders(ctx, tx, a.Phone)
+	if err != nil {
+		return Join{}, err
+	}
+	found := false
+	for _, h := range holders {
+		switch {
+		case h.Source == SourceOffice:
+		case h.Kind == KindTeacher && h.ID == teacher:
+			found = true
+		default:
+			return Join{}, ErrNotJoinable
+		}
+	}
+	if !found {
+		return Join{}, ErrNotJoinable
+	}
+	j, err := JoinTeacher(ctx, tx, account, teacher, by)
+	if err != nil {
+		return Join{}, err
+	}
+	if err := peopledb.New(tx).SetTeacherLoginPhones(ctx, peopledb.SetTeacherLoginPhonesParams{Ids: []int32{teacher}, Phones: []string{a.Phone}}); err != nil {
+		return Join{}, fmt.Errorf("give login phone: %w", err)
+	}
+	return j, nil
+}
+
+// JoinFailure is a pair the sync couldn't join; it is shown in the panel.
+type JoinFailure struct {
+	AccountID int32  `json:"account_id"`
+	TeacherID int32  `json:"teacher_id"`
+	Error     string `json:"error"`
+}
+
+// Reasons of a pair the sync left for a person (support_joins.reason).
+const (
+	JoinOtherName = "name"    // the number is a teacher's with another name
+	JoinStudent   = "student" // a student's
+	JoinShared    = "shared"  // several people's in HolliHop
+	JoinFailed    = "failed"  // joining them went wrong
+)
+
+// joinOfficeAccounts handles the office's accounts (spec 36.6) whose number
+// HolliHop has now, on a card new in this run or on one stored before whose
+// number was changed: when it is one working teacher's with surely the same
+// name, the account is joined to the card (JoinTeacher). Otherwise the
+// account keeps the number, the HolliHop person gets none and an issue, and
+// the pair is shown in the panel for someone to decide; a pair someone left
+// apart is never joined here. A switched-off account holds no number: it is
+// joined, so its history comes back with the person, or shown.
+//
+// One pair that can't be joined never stops the run: its savepoint is rolled
+// back and the pair is shown.
+func joinOfficeAccounts(ctx context.Context, tx pgx.Tx, q *peopledb.Queries, plan *loginPlan, res *Result) error {
+	accounts, err := q.OfficeTeachers(ctx)
+	if err != nil {
+		return fmt.Errorf("the office's accounts: %w", err)
+	}
+	apart := map[[2]int32]bool{}
+	if len(accounts) > 0 {
+		rows, err := q.LeftApart(ctx)
+		if err != nil {
+			return fmt.Errorf("accounts left apart: %w", err)
+		}
+		for _, r := range rows {
+			if r.PersonKind == KindTeacher {
+				apart[[2]int32{r.AccountID, r.PersonID}] = true
+			}
+		}
+	}
+	open := peopledb.SettleSupportJoinsParams{AccountIds: []int32{}, PersonKinds: []string{}, PersonIds: []int32{}}
+	for _, a := range accounts {
+		phone, ok := NormalizePhone(a.PhoneRaw)
+		if !ok {
+			continue
+		}
+		holders := plan.holders[phone]
+		if len(holders) == 0 {
+			continue
+		}
+		name := strings.TrimSpace(a.FirstName + " " + a.LastName)
+		reason := JoinOtherName
+		one := holders[0]
+		switch {
+		case len(holders) > 1:
+			reason = JoinShared
+		case one.Kind == KindStudent:
+			reason = JoinStudent
+		case names.Same(name, one.Name) && !apart[[2]int32{a.ID, one.ID}]:
+			joined, err := tryJoin(ctx, tx, a.ID, one.ID)
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			if err == nil {
+				res.JoinedTeachers = append(res.JoinedTeachers, joined)
+				continue
+			}
+			reason = JoinFailed
+			res.JoinsFailed = append(res.JoinsFailed, JoinFailure{AccountID: a.ID, TeacherID: one.ID, Error: err.Error()})
+		}
+		if !a.Active && reason != JoinOtherName && reason != JoinFailed {
+			continue // the number isn't theirs any more
+		}
+		for _, h := range holders {
+			if err := q.UpsertSupportJoin(ctx, peopledb.UpsertSupportJoinParams{AccountID: a.ID, PersonKind: h.Kind, PersonID: h.ID, Reason: reason}); err != nil {
+				return fmt.Errorf("account %d has a HolliHop number: %w", a.ID, err)
+			}
+			open.AccountIds = append(open.AccountIds, a.ID)
+			open.PersonKinds = append(open.PersonKinds, h.Kind)
+			open.PersonIds = append(open.PersonIds, h.ID)
+			key := PersonKey{h.Kind, h.ID}
+			if _, has := plan.login[key]; !a.Active || !has {
+				continue
+			}
+			delete(plan.login, key)
+			plan.issues = append(plan.issues, Issue{Person: key, Kind: IssueSupportAccount, Detail: fmt.Sprintf(
+				"mobile %s is the number of a support teacher's account added in the panel (%s, id %d); if it is the same person, "+
+					"join them in Support, Same phone; otherwise correct the number in HolliHop or on that account", phone, name, a.ID)})
+		}
+	}
+	if err := q.SettleSupportJoins(ctx, open); err != nil {
+		return fmt.Errorf("settle the pairs with one number: %w", err)
+	}
+	sortIssues(plan.issues)
+	return nil
+}
+
+// tryJoin joins in a savepoint, so a failure leaves the run as it was.
+func tryJoin(ctx context.Context, tx pgx.Tx, account, teacher int32) (Join, error) {
+	sp, err := tx.Begin(ctx)
+	if err != nil {
+		return Join{}, err
+	}
+	j, err := JoinTeacher(ctx, sp, account, teacher, SyncName)
+	if err != nil {
+		_ = sp.Rollback(context.WithoutCancel(ctx))
+		return Join{}, err
+	}
+	return j, sp.Commit(ctx)
+}

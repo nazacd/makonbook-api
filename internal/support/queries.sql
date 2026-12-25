@@ -18,7 +18,9 @@ SELECT st.teacher_id, coalesce(t.first_name_custom, t.first_name)::text AS first
        coalesce(t.last_name_custom, t.last_name)::text AS last_name, c.photo_id,
        st.office_id, o.name AS office_name, st.headline, st.bio, st.subjects, st.languages, st.room,
        st.meeting_link, st.notice_hours, st.active, st.added_by, st.created_at,
-       (t.deactivated_at IS NULL AND NOT t.fired)::bool AS employed
+       (t.deactivated_at IS NULL AND NOT t.fired)::bool AS employed,
+       (t.source = 'office')::bool AS made_here, t.first_name AS account_first, t.last_name AS account_last, t.phone_raw,
+       (st.ended_at IS NOT NULL AND NOT st.active)::bool AS ended, st.ended_at, coalesce(st.ended_by, '')::text AS ended_by
 FROM support_teachers st
 JOIN teachers t ON t.id = st.teacher_id
 JOIN offices o ON o.id = st.office_id
@@ -26,12 +28,15 @@ LEFT JOIN credentials c ON c.person_kind = 'teacher' AND c.person_id = st.teache
 WHERE st.teacher_id = @teacher_id;
 
 -- name: LockSupportTeacher :one
-SELECT teacher_id, notice_hours, active FROM support_teachers WHERE teacher_id = @teacher_id FOR UPDATE;
+SELECT teacher_id, notice_hours, active, (ended_at IS NOT NULL AND NOT active)::bool AS ended
+FROM support_teachers WHERE teacher_id = @teacher_id FOR UPDATE;
 
+-- Chosen by the office, working, and not taken back (ended_at counts while
+-- the role is off).
 -- name: IsSupportTeacher :one
 SELECT EXISTS (
     SELECT 1 FROM support_teachers st JOIN teachers t ON t.id = st.teacher_id
-    WHERE st.teacher_id = @teacher_id AND t.deactivated_at IS NULL AND NOT t.fired
+    WHERE st.teacher_id = @teacher_id AND t.deactivated_at IS NULL AND NOT t.fired AND (st.ended_at IS NULL OR st.active)
 )::bool;
 
 -- name: HoursOf :many
@@ -271,6 +276,7 @@ SELECT st.teacher_id, coalesce(t.first_name_custom, t.first_name)::text AS first
        coalesce(t.last_name_custom, t.last_name)::text AS last_name, c.photo_id,
        st.office_id, o.name AS office_name, st.subjects, st.headline, st.active,
        (t.deactivated_at IS NULL AND NOT t.fired)::bool AS employed,
+       (t.source = 'office')::bool AS made_here, (st.ended_at IS NOT NULL AND NOT st.active)::bool AS ended,
        (SELECT count(*) FROM support_requests r WHERE r.teacher_id = st.teacher_id AND r.status = 'waiting')::int AS waiting,
        (SELECT count(*) FROM support_sessions s WHERE s.teacher_id = st.teacher_id AND s.status = 'scheduled')::int AS planned,
        (SELECT count(*) FROM support_sessions s WHERE s.teacher_id = st.teacher_id AND s.status = 'done')::int AS done,
@@ -285,7 +291,8 @@ ORDER BY o.name, lower(coalesce(t.first_name_custom, t.first_name)), st.teacher_
 
 -- HolliHop's teachers who could become support teachers: working, not one
 -- already, with the branches of the groups they teach now. A branch admin
--- sees those who teach in their branches and those who teach no group.
+-- sees those who teach in their branches and those who teach no group. (The
+-- accounts the office made are support teachers already.)
 -- name: Candidates :many
 WITH taught AS (
     SELECT DISTINCT unnest(si.teacher_ids) AS teacher_id, g.office_id
@@ -297,7 +304,7 @@ SELECT t.id, coalesce(t.first_name_custom, t.first_name)::text AS first_name,
        coalesce(array_agg(DISTINCT tg.office_id) FILTER (WHERE tg.office_id IS NOT NULL), '{}')::int[] AS office_ids
 FROM teachers t
 LEFT JOIN taught tg ON tg.teacher_id = t.id
-WHERE t.deactivated_at IS NULL AND NOT t.fired
+WHERE t.deactivated_at IS NULL AND NOT t.fired AND t.source = 'hollihop'
   AND NOT EXISTS (SELECT 1 FROM support_teachers st WHERE st.teacher_id = t.id)
   AND (@query::text = '' OR (coalesce(t.first_name_custom, t.first_name) || ' ' || coalesce(t.last_name_custom, t.last_name)) ILIKE '%' || @query::text || '%'
        OR (coalesce(t.last_name_custom, t.last_name) || ' ' || coalesce(t.first_name_custom, t.first_name)) ILIKE '%' || @query::text || '%')
@@ -312,7 +319,7 @@ FROM schedule_items si JOIN groups g ON g.id = si.group_id AND g.removed_at IS N
 WHERE @teacher_id::int = ANY (si.teacher_ids) AND (si.end_date IS NULL OR si.end_date >= @today::date) AND g.office_id IS NOT NULL;
 
 -- name: TeacherState :one
-SELECT (deactivated_at IS NULL AND NOT fired)::bool AS employed FROM teachers WHERE id = @id;
+SELECT (deactivated_at IS NULL AND NOT fired)::bool AS employed FROM teachers WHERE id = @id AND source = 'hollihop';
 
 -- name: Offices :many
 SELECT id, name FROM offices WHERE @all_offices::bool OR id = ANY (@office_ids::int[]) ORDER BY name;
@@ -381,3 +388,76 @@ WHERE r.status = 'waiting' AND (@all_offices::bool OR st.office_id = ANY (@offic
   AND (@teacher_id::int = 0 OR r.teacher_id = @teacher_id::int)
 ORDER BY r.created_at
 LIMIT 500;
+
+-- Accounts the office makes, switching off and on (36.6) --------------------------
+
+-- name: Log :exec
+INSERT INTO support_log (teacher_id, by_name, action, detail) VALUES (@teacher_id, @by_name, @action, @detail);
+
+-- name: LogOf :many
+SELECT at, by_name, action, detail FROM support_log WHERE teacher_id = @teacher_id ORDER BY at DESC, id DESC LIMIT 200;
+
+-- What switching off would take away.
+-- name: OpenWork :one
+SELECT (SELECT count(*) FROM support_sessions s WHERE s.teacher_id = @teacher_id::int AND s.status = 'scheduled' AND s.starts_at > sqlc.arg(now)::timestamptz)::int AS sessions,
+       (SELECT count(*) FROM support_requests r WHERE r.teacher_id = @teacher_id::int AND r.status = 'waiting')::int AS waiting,
+       (SELECT count(*) FROM support_attachments a WHERE a.support_teacher_id = @teacher_id::int)::int AS teachers;
+
+-- name: ScheduledIDs :many
+SELECT id FROM support_sessions WHERE teacher_id = @teacher_id AND status = 'scheduled' ORDER BY starts_at;
+
+-- name: WaitingRequests :many
+SELECT r.id, r.student_client_id, tp.name AS topic_name
+FROM support_requests r JOIN support_topics tp ON tp.id = r.topic_id
+WHERE r.teacher_id = @teacher_id AND r.status = 'waiting'
+ORDER BY r.created_at
+FOR UPDATE OF r;
+
+-- name: DetachAll :many
+DELETE FROM support_attachments a USING teachers t
+WHERE a.support_teacher_id = @teacher_id AND t.id = a.teacher_id
+RETURNING (t.first_name || ' ' || t.last_name)::text AS name;
+
+-- name: EndRole :exec
+UPDATE support_teachers SET active = false, ended_at = now(), ended_by = @ended_by, updated_at = now() WHERE teacher_id = @teacher_id;
+
+-- name: BeginRole :exec
+UPDATE support_teachers SET active = true, ended_at = NULL, ended_by = NULL, updated_at = now() WHERE teacher_id = @teacher_id;
+
+-- A student is one the admin may see: theirs in HolliHop, or in a group of
+-- their branches.
+-- name: StudentInOffices :one
+SELECT EXISTS (
+    SELECT 1 FROM students s WHERE s.client_id = @student_client_id
+      AND (s.office_ids && @office_ids::int[] OR EXISTS (
+          SELECT 1 FROM enrollments e JOIN groups g ON g.id = e.group_id
+          WHERE e.student_client_id = s.client_id AND g.office_id = ANY (@office_ids::int[])))
+)::bool;
+
+-- The office's accounts of the admin's branches whose number a HolliHop
+-- person has too, those to decide first.
+-- name: SamePhone :many
+SELECT j.id, j.account_id, a.first_name AS account_first, a.last_name AS account_last, a.phone_raw,
+       (a.deactivated_at IS NOT NULL)::bool AS switched_off, st.office_id, o.name AS office_name,
+       j.person_kind, j.person_id, coalesce(t.first_name, s.first_name, '')::text AS first_name,
+       coalesce(t.last_name, s.last_name, '')::text AS last_name, j.reason, j.found_at, j.left_by, j.left_at
+FROM support_joins j
+JOIN teachers a ON a.id = j.account_id
+JOIN support_teachers st ON st.teacher_id = j.account_id
+JOIN offices o ON o.id = st.office_id
+LEFT JOIN teachers t ON j.person_kind = 'teacher' AND t.id = j.person_id
+LEFT JOIN students s ON j.person_kind = 'student' AND s.client_id = j.person_id
+WHERE j.resolved_at IS NULL AND (@all_offices::bool OR st.office_id = ANY (@office_ids::int[]))
+ORDER BY (j.left_at IS NOT NULL), j.found_at, j.id;
+
+-- name: SamePhonePair :one
+SELECT j.id, j.account_id, j.person_kind, j.person_id, j.reason, st.office_id
+FROM support_joins j JOIN support_teachers st ON st.teacher_id = j.account_id
+WHERE j.id = @id AND j.resolved_at IS NULL;
+
+-- name: LeaveApart :execrows
+UPDATE support_joins SET left_by = @left_by, left_at = now() WHERE id = @id AND resolved_at IS NULL AND left_at IS NULL;
+
+-- The account's number was corrected: nothing to decide any more.
+-- name: SettlePairsOf :exec
+UPDATE support_joins SET resolved_at = now() WHERE account_id = @account_id AND resolved_at IS NULL;

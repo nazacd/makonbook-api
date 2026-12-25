@@ -255,8 +255,8 @@ func Handler(d Deps) http.Handler {
 		examtests.NewHandler(d.ExamTests).Register(mux, adminHandler.Need(admin.RightExams))
 	}
 	// Support lessons (spec 36): the support teachers admins choose among
-	// HolliHop's, branch by branch.
-	supportSvc := support.NewService(d.Pool, d.Location, d.Log)
+	// HolliHop's, or make an account for, branch by branch.
+	supportSvc := support.NewService(d.Pool, d.Location, d.Log).WithOwnPassword(authSvc.HasOwnPassword)
 	authSvc.WithSupport(supportSvc.IsSupportTeacher)
 	supportHandler := support.NewHandler(supportSvc, authHandler.Require)
 	supportHandler.Register(mux)
@@ -267,6 +267,7 @@ func Handler(d Deps) http.Handler {
 	if appHomework != nil {
 		homeworkSvc.WithApp(appHomework)
 	}
+	supportSvc.WithPlan(homeworkSvc.Plan)
 	homeworkHandler := homework.NewHandler(homeworkSvc, authHandler.Require, supportSvc.IsSupportTeacher)
 	homeworkHandler.Register(mux)
 	homeworkHandler.RegisterParent(mux, func(next func(http.ResponseWriter, *http.Request, int32)) http.HandlerFunc {

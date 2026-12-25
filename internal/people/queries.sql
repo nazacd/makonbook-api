@@ -3,7 +3,9 @@
 -- Negative ids aren't in HolliHop, and the sync never removes, deactivates or
 -- rewrites them: -1 … -999999 is the store reviewers' demo account
 -- (internal/demo), -1000001 and below are self-registered students
--- (source 'self', spec 21), until linkSelfAccounts re-keys one.
+-- (source 'self', spec 21), until linkSelfAccounts re-keys one, and among
+-- teachers the support teachers the office added (source 'office', spec
+-- 36.6), until JoinTeacher moves one to their HolliHop card.
 -- The sync never writes the name overrides (first/last_name_custom).
 
 -- name: UpsertOffices :batchexec
@@ -43,8 +45,10 @@ VALUES (@id, @group_id, @begin_date, @end_date, @begin_time, @end_time, @weekday
 -- name: ListTeacherIDs :many
 SELECT id FROM teachers;
 
+-- The office's own accounts don't count: the mass-change guard is about
+-- HolliHop's teachers.
 -- name: CountActiveTeachers :one
-SELECT count(*) FROM teachers WHERE deactivated_at IS NULL;
+SELECT count(*) FROM teachers WHERE deactivated_at IS NULL AND source = 'hollihop';
 
 -- name: UpsertTeachers :batchexec
 INSERT INTO teachers (id, first_name, last_name, phone_raw, fired)
@@ -208,7 +212,7 @@ SELECT 'student'::text AS kind, client_id AS id, coalesce(first_name_custom, fir
 FROM students WHERE login_phone = @phone::text
 UNION ALL
 SELECT 'teacher'::text, id, coalesce(first_name_custom, first_name)::text, coalesce(last_name_custom, last_name)::text,
-       login_phone, deactivated_at, activated_at, 'hollihop'::text
+       login_phone, deactivated_at, activated_at, source
 FROM teachers WHERE login_phone = @phone::text;
 
 -- name: GetStudent :one
@@ -218,7 +222,7 @@ FROM students WHERE client_id = @client_id;
 
 -- name: GetTeacher :one
 SELECT id, coalesce(first_name_custom, first_name)::text AS first_name,
-       coalesce(last_name_custom, last_name)::text AS last_name, login_phone, deactivated_at, activated_at
+       coalesce(last_name_custom, last_name)::text AS last_name, login_phone, deactivated_at, activated_at, source
 FROM teachers WHERE id = @id;
 
 -- Accounts (spec 21) ------------------------------------------------------------
@@ -569,3 +573,78 @@ WITH n AS (
 SELECT count(*) FILTER (WHERE allowed)::int AS allowed, count(*) FILTER (WHERE NOT allowed)::int AS not_allowed,
        count(*) FILTER (WHERE allowed IS NULL)::int AS not_said
 FROM n;
+
+-- Support teachers' accounts the office makes (spec 36.6) ------------------------
+
+-- Who has which number is decided by one at a time: the sync's run, an
+-- account made or changed in the panel, a join.
+-- name: LockPhones :exec
+SELECT pg_advisory_xact_lock(@key::bigint);
+
+-- Active people's numbers, web accounts and the office's too, and the
+-- numbers of the office's accounts that are switched off.
+-- name: ListPhoneHolders :many
+SELECT 'student'::text AS person_kind, client_id AS person_id, phone_raw, coalesce(login_phone, '')::text AS login_phone,
+       first_name, last_name, source, true AS active, office_ids
+FROM students WHERE deactivated_at IS NULL
+UNION ALL
+SELECT 'teacher'::text, id, phone_raw, coalesce(login_phone, '')::text, first_name, last_name, source, deactivated_at IS NULL, '{}'::int[]
+FROM teachers WHERE deactivated_at IS NULL OR source = 'office';
+
+-- name: InsertOfficeTeacher :one
+INSERT INTO teachers (id, first_name, last_name, phone_raw, login_phone, fired, source)
+VALUES (nextval('office_teacher_ids')::int, @first_name, @last_name, @phone::text, @phone::text, false, 'office')
+RETURNING id;
+
+-- name: LockOfficeTeacher :one
+SELECT id, first_name, last_name, phone_raw, (deactivated_at IS NULL)::bool AS active
+FROM teachers WHERE id = @id AND source = 'office'
+FOR UPDATE;
+
+-- A switched-off account signs in with nothing: its number is free.
+-- name: ChangeOfficeTeacher :exec
+UPDATE teachers SET first_name = @first_name, last_name = @last_name, phone_raw = @phone::text,
+       login_phone = CASE WHEN deactivated_at IS NULL THEN @phone::text END, updated_at = now()
+WHERE id = @id AND source = 'office';
+
+-- name: SwitchOffOfficeTeacher :exec
+UPDATE teachers SET deactivated_at = now(), login_phone = NULL, updated_at = now()
+WHERE id = @id AND source = 'office' AND deactivated_at IS NULL;
+
+-- Back like anyone who returns (spec 6.2): a new active period, so the
+-- default password again.
+-- name: SwitchOnOfficeTeacher :exec
+UPDATE teachers SET deactivated_at = NULL, activated_at = now(), login_phone = phone_raw, updated_at = now()
+WHERE id = @id AND source = 'office' AND deactivated_at IS NOT NULL;
+
+-- The office's accounts, those switched on first.
+-- name: OfficeTeachers :many
+SELECT id, first_name, last_name, phone_raw, (deactivated_at IS NULL)::bool AS active
+FROM teachers WHERE source = 'office'
+ORDER BY (deactivated_at IS NULL) DESC, id DESC;
+
+-- Pairs of an office account and a HolliHop person with one number that
+-- someone decided to leave apart.
+-- name: LeftApart :many
+SELECT account_id, person_kind, person_id FROM support_joins WHERE left_at IS NOT NULL;
+
+-- name: UpsertSupportJoin :exec
+INSERT INTO support_joins (account_id, person_kind, person_id, reason)
+VALUES (@account_id, @person_kind, @person_id, @reason)
+ON CONFLICT (account_id, person_kind, person_id) DO UPDATE
+SET reason = EXCLUDED.reason, resolved_at = NULL,
+    found_at = CASE WHEN support_joins.resolved_at IS NULL THEN support_joins.found_at ELSE now() END;
+
+-- name: SettleSupportJoins :exec
+UPDATE support_joins s SET resolved_at = now()
+WHERE s.resolved_at IS NULL
+  AND NOT EXISTS (
+      SELECT 1 FROM (SELECT unnest(@account_ids::int[]) AS account_id, unnest(@person_kinds::text[]) AS person_kind, unnest(@person_ids::int[]) AS person_id) AS c
+      WHERE c.account_id = s.account_id AND c.person_kind = s.person_kind AND c.person_id = s.person_id);
+
+-- HolliHop teachers who came from an account the office made and give support
+-- lessons still.
+-- name: JoinedSupportTeachers :many
+SELECT t.id FROM teachers t JOIN support_teachers st ON st.teacher_id = t.id AND st.active
+WHERE t.source = 'hollihop' AND t.deactivated_at IS NULL
+  AND EXISTS (SELECT 1 FROM support_log l WHERE l.teacher_id = t.id AND l.action = 'joined');
