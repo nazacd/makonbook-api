@@ -22,6 +22,7 @@ import (
 	"github.com/nazacd/makonbook-api/internal/auth/authdb"
 	"github.com/nazacd/makonbook-api/internal/moderation"
 	"github.com/nazacd/makonbook-api/internal/people"
+	"github.com/nazacd/makonbook-api/internal/permissions"
 	"github.com/nazacd/makonbook-api/internal/platform/mail"
 	"github.com/nazacd/makonbook-api/internal/platform/postgres"
 	"github.com/nazacd/makonbook-api/internal/platform/ratelimit"
@@ -67,6 +68,7 @@ type People interface {
 	Get(ctx context.Context, kind string, id int32) (people.Person, error)
 	Groups(ctx context.Context, kind string, id int32, today time.Time) ([]people.GroupInfo, error)
 	SetNames(ctx context.Context, kind string, id int32, firstName, lastName *string) error
+	SetName(ctx context.Context, kind string, id int32, first bool, name *string) error
 }
 
 // DB is the database (a pool): queries, and transactions for sign-up.
@@ -122,6 +124,10 @@ type Service struct {
 
 	// mod checks the names people type (spec 33); nil: not checked.
 	mod *moderation.Service
+
+	// aiAllowed is told of a student who lets the AI read what they write
+	// again (WithAIAllowed); nil: nobody is.
+	aiAllowed func(ctx context.Context, tx pgx.Tx, student int32) error
 }
 
 // WithModeration checks usernames and the names people type themselves.
@@ -130,13 +136,14 @@ func (s *Service) WithModeration(m *moderation.Service) *Service {
 	return s
 }
 
-// checkName asks the automatic check about a name someone typed.
-func (s *Service) checkName(ctx context.Context, kind string, id int32, label, value string) error {
+// checkName asks the automatic check about a name someone typed. waits: they
+// don't let the AI read it, so a person looks first (spec 44.2).
+func (s *Service) checkName(ctx context.Context, kind string, id int32, label, value string) (waits bool, err error) {
 	v := s.mod.Check(ctx, moderation.Input{Kind: moderation.KindName, Text: label + ": " + value, Subject: label, PersonKind: kind, PersonID: id})
-	if !v.Allowed {
-		return ErrNameNotAllowed
+	if !v.Allowed && !v.Withheld {
+		return false, ErrNameNotAllowed
 	}
-	return nil
+	return v.Withheld, nil
 }
 
 func NewService(db DB, p People, h *Hasher) *Service {
@@ -426,26 +433,40 @@ func holdPerson(ctx context.Context, tx pgx.Tx, kind string, id int32) (int32, e
 	return people.HoldTeacher(ctx, tx, id)
 }
 
-// SetUsername sets (or changes) the person's optional login name.
-func (s *Service) SetUsername(ctx context.Context, pr Principal, username string) (string, error) {
+// SetUsername sets (or changes) the person's optional login name, or keeps it
+// for a person to read first (waits).
+func (s *Service) SetUsername(ctx context.Context, pr Principal, username string) (name string, waits bool, err error) {
 	u, err := normalizeUsername(username)
 	if err != nil {
-		return "", &ValidationError{Field: "username", Err: err}
+		return "", false, &ValidationError{Field: "username", Err: err}
 	}
-	if err := s.checkName(ctx, pr.Kind, pr.ID, "username", u); err != nil {
-		return "", err
+	if waits, err = s.checkName(ctx, pr.Kind, pr.ID, "username", u); err != nil {
+		return "", false, err
+	}
+	if waits {
+		who := authdb.GetCredentialParams{PersonKind: pr.Kind, PersonID: pr.ID}
+		if c, err := s.q.GetCredential(ctx, who); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return "", false, fmt.Errorf("get credential: %w", err)
+		} else if err != nil || c.Username.String != u { // a new one
+			if taken, err := s.q.UsernameTaken(ctx, authdb.UsernameTakenParams{Username: u, PersonKind: pr.Kind, PersonID: pr.ID}); err != nil {
+				return "", false, fmt.Errorf("username taken: %w", err)
+			} else if taken {
+				return "", false, ErrUsernameTaken
+			}
+			return u, true, s.waitName(ctx, pr.Kind, pr.ID, moderation.WaitUsername, u)
+		}
 	}
 	err = s.write(ctx, pr.Kind, pr.ID, func(q *authdb.Queries, id int32) error {
 		return q.SetUsername(ctx, authdb.SetUsernameParams{PersonKind: pr.Kind, PersonID: id, Username: pgtype.Text{String: u, Valid: true}})
 	})
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) && pgErr.Code == "23505" { // unique_violation
-		return "", ErrUsernameTaken
+		return "", false, ErrUsernameTaken
 	}
 	if err != nil {
-		return "", fmt.Errorf("set username: %w", err)
+		return "", false, fmt.Errorf("set username: %w", err)
 	}
-	return u, nil
+	return u, false, moderation.Unwait(ctx, s.db, pr.Kind, pr.ID, moderation.WaitUsername, "")
 }
 
 // Logout ends the current session.
@@ -499,6 +520,12 @@ type Profile struct {
 	// Arena: the Arena is open to them: not to a support teacher the office
 	// added, with no HolliHop card (spec 36.6).
 	Arena bool `json:"arena"`
+	// AIPermission is whether the AI may read what they write, ChatRules the
+	// edition of the Arena chat's rules they accepted, NamesWaiting the names
+	// a person reads before they show (spec 44).
+	AIPermission permissions.AI        `json:"ai_permission"`
+	ChatRules    permissions.ChatRules `json:"chat_rules"`
+	NamesWaiting moderation.Names      `json:"names_waiting"`
 }
 
 // Profile statuses.
@@ -557,6 +584,12 @@ func (s *Service) Profile(ctx context.Context, pr Principal, today time.Time) (P
 		if prof.Support, err = s.support(ctx, p.ID); err != nil {
 			return Profile{}, fmt.Errorf("support: %w", err)
 		}
+	}
+	if prof.AIPermission, prof.ChatRules, err = permissions.Of(ctx, s.db, p.Kind, p.ID); err != nil {
+		return Profile{}, err
+	}
+	if prof.NamesWaiting, err = moderation.WaitingNames(ctx, s.db, p.Kind, p.ID); err != nil {
+		return Profile{}, err
 	}
 	if p.LoginPhone != "" {
 		prof.Phone = &p.LoginPhone

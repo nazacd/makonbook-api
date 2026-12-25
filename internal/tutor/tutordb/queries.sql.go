@@ -43,6 +43,99 @@ func (q *Queries) AddHelp(ctx context.Context, arg AddHelpParams) error {
 	return err
 }
 
+const adminReport = `-- name: AdminReport :one
+SELECT r.id, r.student_client_id, r.target, r.kind, r.question_id, r.course, r.course_item, r.question, r.asked, r.answer, r.model, r.reason, r.note, r.status, r.created_at, r.resolved_at, r.resolved_by, s.first_name, s.last_name
+FROM tutor_reports r JOIN students s ON s.client_id = r.student_client_id
+WHERE r.id = $1
+`
+
+type AdminReportRow struct {
+	TutorReport TutorReport
+	FirstName   string
+	LastName    string
+}
+
+func (q *Queries) AdminReport(ctx context.Context, id int64) (AdminReportRow, error) {
+	row := q.db.QueryRow(ctx, adminReport, id)
+	var i AdminReportRow
+	err := row.Scan(
+		&i.TutorReport.ID,
+		&i.TutorReport.StudentClientID,
+		&i.TutorReport.Target,
+		&i.TutorReport.Kind,
+		&i.TutorReport.QuestionID,
+		&i.TutorReport.Course,
+		&i.TutorReport.CourseItem,
+		&i.TutorReport.Question,
+		&i.TutorReport.Asked,
+		&i.TutorReport.Answer,
+		&i.TutorReport.Model,
+		&i.TutorReport.Reason,
+		&i.TutorReport.Note,
+		&i.TutorReport.Status,
+		&i.TutorReport.CreatedAt,
+		&i.TutorReport.ResolvedAt,
+		&i.TutorReport.ResolvedBy,
+		&i.FirstName,
+		&i.LastName,
+	)
+	return i, err
+}
+
+const adminReports = `-- name: AdminReports :many
+SELECT r.id, r.student_client_id, r.target, r.kind, r.question_id, r.course, r.course_item, r.question, r.asked, r.answer, r.model, r.reason, r.note, r.status, r.created_at, r.resolved_at, r.resolved_by, s.first_name, s.last_name
+FROM tutor_reports r JOIN students s ON s.client_id = r.student_client_id
+WHERE r.status = $1
+ORDER BY r.created_at DESC, r.id DESC
+LIMIT 200
+`
+
+type AdminReportsRow struct {
+	TutorReport TutorReport
+	FirstName   string
+	LastName    string
+}
+
+func (q *Queries) AdminReports(ctx context.Context, status string) ([]AdminReportsRow, error) {
+	rows, err := q.db.Query(ctx, adminReports, status)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []AdminReportsRow
+	for rows.Next() {
+		var i AdminReportsRow
+		if err := rows.Scan(
+			&i.TutorReport.ID,
+			&i.TutorReport.StudentClientID,
+			&i.TutorReport.Target,
+			&i.TutorReport.Kind,
+			&i.TutorReport.QuestionID,
+			&i.TutorReport.Course,
+			&i.TutorReport.CourseItem,
+			&i.TutorReport.Question,
+			&i.TutorReport.Asked,
+			&i.TutorReport.Answer,
+			&i.TutorReport.Model,
+			&i.TutorReport.Reason,
+			&i.TutorReport.Note,
+			&i.TutorReport.Status,
+			&i.TutorReport.CreatedAt,
+			&i.TutorReport.ResolvedAt,
+			&i.TutorReport.ResolvedBy,
+			&i.FirstName,
+			&i.LastName,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const allCountedSince = `-- name: AllCountedSince :one
 SELECT count(*)::int FROM tutor_messages WHERE counted AND created_at >= $1
 `
@@ -75,6 +168,51 @@ func (q *Queries) AnswerRemix(ctx context.Context, arg AnswerRemixParams) error 
 		arg.RemixID,
 	)
 	return err
+}
+
+const answerToReport = `-- name: AnswerToReport :one
+
+SELECT m.id, m.body, m.model, t.question_id, t.remix_id, t.course, t.course_item,
+       coalesce((SELECT p.body FROM tutor_messages p WHERE p.thread_id = m.thread_id AND p.role = 'student' AND p.id < m.id
+                 ORDER BY p.id DESC LIMIT 1), '')::text AS asked
+FROM tutor_messages m
+JOIN tutor_threads t ON t.id = m.thread_id
+WHERE m.id = $1 AND m.role = 'mako' AND t.student_client_id = $2
+`
+
+type AnswerToReportParams struct {
+	ID      int64
+	Student int32
+}
+
+type AnswerToReportRow struct {
+	ID         int64
+	Body       string
+	Model      string
+	QuestionID pgtype.UUID
+	RemixID    pgtype.UUID
+	Course     pgtype.Text
+	CourseItem pgtype.Text
+	Asked      string
+}
+
+// "Report this answer" (spec 44.5) ----------------------------------------------
+// An answer of Mako in one of the student's conversations, with what they had
+// asked and what the conversation is about.
+func (q *Queries) AnswerToReport(ctx context.Context, arg AnswerToReportParams) (AnswerToReportRow, error) {
+	row := q.db.QueryRow(ctx, answerToReport, arg.ID, arg.Student)
+	var i AnswerToReportRow
+	err := row.Scan(
+		&i.ID,
+		&i.Body,
+		&i.Model,
+		&i.QuestionID,
+		&i.RemixID,
+		&i.Course,
+		&i.CourseItem,
+		&i.Asked,
+	)
+	return i, err
 }
 
 const answered = `-- name: Answered :one
@@ -219,6 +357,27 @@ func (q *Queries) CourseExplanation(ctx context.Context, arg CourseExplanationPa
 	return i, err
 }
 
+const courseItemText = `-- name: CourseItemText :one
+SELECT i.student FROM foundation_items i
+JOIN foundation_versions v ON v.version = i.version
+WHERE v.course_id = $1::text AND i.item_id = $2::text
+ORDER BY i.version DESC
+LIMIT 1
+`
+
+type CourseItemTextParams struct {
+	Course string
+	Item   string
+}
+
+// A course's exercise as the student reads it, from the live version.
+func (q *Queries) CourseItemText(ctx context.Context, arg CourseItemTextParams) ([]byte, error) {
+	row := q.db.QueryRow(ctx, courseItemText, arg.Course, arg.Item)
+	var student []byte
+	err := row.Scan(&student)
+	return student, err
+}
+
 const courseRefused = `-- name: CourseRefused :one
 SELECT EXISTS (SELECT 1 FROM tutor_threads
                WHERE student_client_id = $1 AND course = $2 AND course_item = $3 AND refused_at IS NOT NULL)
@@ -235,6 +394,27 @@ func (q *Queries) CourseRefused(ctx context.Context, arg CourseRefusedParams) (b
 	var exists bool
 	err := row.Scan(&exists)
 	return exists, err
+}
+
+const explanationID = `-- name: ExplanationID :one
+SELECT m.id FROM tutor_messages m
+JOIN tutor_threads t ON t.id = m.thread_id
+WHERE t.id = $1 AND t.student_client_id = $2 AND t.course IS NOT NULL AND m.role = 'mako'
+ORDER BY m.id DESC
+LIMIT 1
+`
+
+type ExplanationIDParams struct {
+	ThreadID pgtype.UUID
+	Student  int32
+}
+
+// The explanation of a homework mistake: its conversation's only answer.
+func (q *Queries) ExplanationID(ctx context.Context, arg ExplanationIDParams) (int64, error) {
+	row := q.db.QueryRow(ctx, explanationID, arg.ThreadID, arg.Student)
+	var id int64
+	err := row.Scan(&id)
+	return id, err
 }
 
 const getGuide = `-- name: GetGuide :one
@@ -329,6 +509,22 @@ func (q *Queries) GetThread(ctx context.Context, arg GetThreadParams) (TutorThre
 		&i.RefusedAt,
 	)
 	return i, err
+}
+
+const hasReported = `-- name: HasReported :one
+SELECT EXISTS (SELECT 1 FROM tutor_reports WHERE student_client_id = $1 AND target = $2)
+`
+
+type HasReportedParams struct {
+	Student int32
+	Target  string
+}
+
+func (q *Queries) HasReported(ctx context.Context, arg HasReportedParams) (bool, error) {
+	row := q.db.QueryRow(ctx, hasReported, arg.Student, arg.Target)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
 }
 
 const helpFor = `-- name: HelpFor :many
@@ -532,6 +728,48 @@ func (q *Queries) InsertRemixTry(ctx context.Context, arg InsertRemixTryParams) 
 	return err
 }
 
+const insertReport = `-- name: InsertReport :execrows
+INSERT INTO tutor_reports (student_client_id, target, kind, question_id, course, course_item, question, asked, answer, model, reason, note)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+ON CONFLICT (student_client_id, target) DO NOTHING
+`
+
+type InsertReportParams struct {
+	Student    int32
+	Target     string
+	Kind       string
+	QuestionID pgtype.UUID
+	Course     pgtype.Text
+	CourseItem pgtype.Text
+	Question   string
+	Asked      string
+	Answer     string
+	Model      string
+	Reason     string
+	Note       string
+}
+
+func (q *Queries) InsertReport(ctx context.Context, arg InsertReportParams) (int64, error) {
+	result, err := q.db.Exec(ctx, insertReport,
+		arg.Student,
+		arg.Target,
+		arg.Kind,
+		arg.QuestionID,
+		arg.Course,
+		arg.CourseItem,
+		arg.Question,
+		arg.Asked,
+		arg.Answer,
+		arg.Model,
+		arg.Reason,
+		arg.Note,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const insertThread = `-- name: InsertThread :one
 
 INSERT INTO tutor_threads (student_client_id, question_id, remix_id, assessment_id, mode)
@@ -571,6 +809,23 @@ func (q *Queries) InsertThread(ctx context.Context, arg InsertThreadParams) (Tut
 		&i.CourseItem,
 		&i.RefusedAt,
 	)
+	return i, err
+}
+
+const latestGuide = `-- name: LatestGuide :one
+SELECT guide, model FROM tutor_guides WHERE question_id = $1 ORDER BY version DESC LIMIT 1
+`
+
+type LatestGuideRow struct {
+	Guide []byte
+	Model string
+}
+
+// The newest guide of a question.
+func (q *Queries) LatestGuide(ctx context.Context, questionID pgtype.UUID) (LatestGuideRow, error) {
+	row := q.db.QueryRow(ctx, latestGuide, questionID)
+	var i LatestGuideRow
+	err := row.Scan(&i.Guide, &i.Model)
 	return i, err
 }
 
@@ -662,6 +917,52 @@ func (q *Queries) RemixTriesSince(ctx context.Context, arg RemixTriesSinceParams
 	return items, nil
 }
 
+const reportedTargets = `-- name: ReportedTargets :many
+SELECT target FROM tutor_reports WHERE student_client_id = $1 AND target = ANY ($2::text[])
+`
+
+type ReportedTargetsParams struct {
+	Student int32
+	Targets []string
+}
+
+// Which answers the student has reported.
+func (q *Queries) ReportedTargets(ctx context.Context, arg ReportedTargetsParams) ([]string, error) {
+	rows, err := q.db.Query(ctx, reportedTargets, arg.Student, arg.Targets)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var target string
+		if err := rows.Scan(&target); err != nil {
+			return nil, err
+		}
+		items = append(items, target)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const reportsSince = `-- name: ReportsSince :one
+SELECT count(*)::int FROM tutor_reports WHERE student_client_id = $1 AND created_at >= $2
+`
+
+type ReportsSinceParams struct {
+	Student int32
+	Since   pgtype.Timestamptz
+}
+
+func (q *Queries) ReportsSince(ctx context.Context, arg ReportsSinceParams) (int32, error) {
+	row := q.db.QueryRow(ctx, reportsSince, arg.Student, arg.Since)
+	var column_1 int32
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const seeRemix = `-- name: SeeRemix :exec
 INSERT INTO tutor_remix_seen (student_client_id, remix_id) VALUES ($1, $2)
 ON CONFLICT DO NOTHING
@@ -674,6 +975,26 @@ type SeeRemixParams struct {
 
 func (q *Queries) SeeRemix(ctx context.Context, arg SeeRemixParams) error {
 	_, err := q.db.Exec(ctx, seeRemix, arg.Student, arg.RemixID)
+	return err
+}
+
+const setReportStatus = `-- name: SetReportStatus :exec
+UPDATE tutor_reports
+SET status = $1::text,
+    resolved_at = CASE WHEN $1::text = 'resolved' THEN now() END,
+    resolved_by = CASE WHEN $1::text = 'resolved' THEN $2::text END
+WHERE id = $3 AND status <> $1::text
+`
+
+type SetReportStatusParams struct {
+	Status string
+	By     string
+	ID     int64
+}
+
+// Setting it as it is already changes nothing (who resolved it stays).
+func (q *Queries) SetReportStatus(ctx context.Context, arg SetReportStatusParams) error {
+	_, err := q.db.Exec(ctx, setReportStatus, arg.Status, arg.By, arg.ID)
 	return err
 }
 

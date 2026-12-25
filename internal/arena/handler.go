@@ -10,6 +10,7 @@ import (
 
 	"github.com/nazacd/makonbook-api/internal/arena/arenadb"
 	"github.com/nazacd/makonbook-api/internal/auth"
+	"github.com/nazacd/makonbook-api/internal/permissions"
 	"github.com/nazacd/makonbook-api/internal/platform/httpx"
 )
 
@@ -138,6 +139,8 @@ func (h *Handler) fail(w http.ResponseWriter, r *http.Request, what string, err 
 			"error":       map[string]string{"code": CodeMuted, "message": "you can't write in the chats for a while", "request_id": httpx.RequestID(r.Context())},
 			"muted_until": muted.Until,
 		})
+	case errors.Is(err, permissions.ErrAIRefused):
+		httpx.WriteError(w, r, http.StatusForbidden, permissions.CodeAINotAllowed, err.Error())
 	case errors.Is(err, ErrNameNotAllowed):
 		httpx.WriteError(w, r, http.StatusUnprocessableEntity, CodeNameNotOK, "that name can't be used; choose another")
 	case errors.As(err, &invalid):

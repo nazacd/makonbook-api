@@ -17,6 +17,8 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/nazacd/makonbook-api/internal/hollihop"
+	"github.com/nazacd/makonbook-api/internal/people"
+	"github.com/nazacd/makonbook-api/internal/permissions"
 	"github.com/nazacd/makonbook-api/internal/places"
 	db "github.com/nazacd/makonbook-api/internal/satresults/satresultsdb"
 )
@@ -772,6 +774,21 @@ func (s *Service) checkNames(ctx context.Context, q *db.Queries, b *book, name s
 	out := map[int32]NameVerdict{}
 	for _, v := range before {
 		out[v.StudentID] = NameVerdict{Same: v.Same, Reason: v.Reason}
+	}
+	// A student who doesn't let the AI read about them (spec 44.1): neither
+	// the name on the certificate, which may be theirs, nor their own is
+	// sent. A person decides, as after a no; nothing of it is kept.
+	refused, err := permissions.AIRefusedAmong(ctx, s.pool, people.KindStudent, ids)
+	if err != nil {
+		return nil, err
+	}
+	if len(refused) > 0 {
+		for _, c := range ask {
+			if _, ok := out[c.ID]; !ok {
+				out[c.ID] = NameVerdict{Withheld: true, Reason: "Not checked: a student with a similar name doesn't let the AI read their data. Please compare the names yourself."}
+			}
+		}
+		return out, nil
 	}
 	for _, c := range ask {
 		if _, ok := out[c.ID]; ok {

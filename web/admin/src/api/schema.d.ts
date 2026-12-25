@@ -607,8 +607,59 @@ export interface paths {
          *     back to HolliHop's — only for people in HolliHop: a registered student
          *     needs both. A name typed here goes through the automatic check (spec
          *     33): `422 name_not_allowed` when it is unfit to show other students.
+         *     For someone who said no to the AI (spec 44.2) a new name waits for a
+         *     person instead: it is in the answer's `names_waiting`, and the old one
+         *     stays meanwhile.
          */
         put: operations["saveProfile"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/me/ai-permission": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Say whether the AI may read what you write
+         * @description Spec 44.1. Whether what a person writes may go to the AI company
+         *     behind Mako and the check of chat. Asked once by the app, changed at
+         *     any time. Not asked: everything works as before. No: nothing of theirs
+         *     is sent; Mako and writing in the Arena's chats answer `403
+         *     ai_not_allowed`, a homework mistake doesn't need Mako, and names, cup
+         *     names and shared decks wait for a person.
+         */
+        put: operations["setAIPermission"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/me/chat-rules": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Accept the Arena chat's rules
+         * @description Spec 44.3. `version` is the edition of the rules the app shows; ask
+         *     again when the profile's `chat_rules.version` is null or lower. An
+         *     older edition never replaces a newer one. Nothing is refused to
+         *     someone who hasn't accepted them.
+         */
+        put: operations["acceptChatRules"];
         post?: never;
         delete?: never;
         options?: never;
@@ -637,7 +688,9 @@ export interface paths {
          *     number and linked accounts are free for a new account afterwards.
          *     SAT MAKON's own students and teachers (`status: enrolled`, teachers)
          *     get `403 school_account`: they are in the school's records and only
-         *     the office removes them.
+         *     the office removes them. Sign in with Apple is also revoked at Apple,
+         *     afterwards (spec 21.9). The body is optional, and nothing in it can
+         *     stop the deletion.
          */
         delete: operations["deleteMe"];
         options?: never;
@@ -3878,7 +3931,8 @@ export interface paths {
          *     tools, today's allowance, the hints already opened in this set, and
          *     earlier conversations. `403 tutor_off` in a Question Rush, an exam or
          *     a competition still being played; `403 enrolled_only` for free
-         *     accounts and teachers.
+         *     accounts and teachers; `403 ai_not_allowed` for someone who said no to
+         *     the AI (spec 44.1), here and for the hints, remixes and messages.
          */
         get: operations["tutorOpen"];
         put?: never;
@@ -3947,6 +4001,32 @@ export interface paths {
         get: operations["tutorThread"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/me/tutor/reports": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Report an answer of Mako
+         * @description Spec 44.5. Names exactly one answer: `message_id` (his message in a
+         *     conversation), `thread_id` (his explanation of a homework mistake),
+         *     `question_id` with `hint` (1 to 3), or `remix_id`. Once per person and
+         *     answer: sent again, nothing changes. The office reads the question,
+         *     what was asked just before and this answer; not the rest of the
+         *     conversation. Also for someone who said no to the AI since. At most 30
+         *     a day (`429 rate_limited`).
+         */
+        post: operations["tutorReport"];
         delete?: never;
         options?: never;
         head?: never;
@@ -6844,6 +6924,81 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/admin/tutor/reports": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Mako's answers students reported (the reports right) */
+        get: operations["adminTutorReports"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/tutor/reports/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Resolve a reported answer, or open it again (the reports right) */
+        put: operations["adminSetTutorReport"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/waiting-texts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Texts waiting for a person (the arena right)
+         * @description Spec 44.2. Names, cup names and shared decks of those who don't let the AI read them, oldest first, at most 200.
+         */
+        get: operations["adminWaitingTexts"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/waiting-texts/{id}/decide": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Accept a waiting text, or not (the arena right)
+         * @description Accepted, the person has the name, the cup its name, and other
+         *     students see the deck. The writer of a name is told either way.
+         */
+        post: operations["adminDecideWaitingText"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/admin/practice/reports": {
         parameters: {
             query?: never;
@@ -7360,7 +7515,8 @@ export interface paths {
          *     `removed`. In a match's chat, a spectator's message reaches the
          *     players only once the open question closes. `429 slow_down`; `403
          *     muted` (with `muted_until`) for a player whose messages kept being
-         *     taken down.
+         *     taken down; `403 ai_not_allowed` for someone who said no to the AI
+         *     (spec 44.1): they read the chats, and don't write in them.
          */
         post: operations["arenaSend"];
         delete?: never;
@@ -7402,7 +7558,7 @@ export interface paths {
         head?: never;
         /**
          * Edit one's own message
-         * @description Checked again like a new one (spec 33); a message taken down can't be edited. `403 muted`.
+         * @description Checked again like a new one (spec 33); a message taken down can't be edited. `403 muted`; `403 ai_not_allowed` (spec 44.1).
          */
         patch: operations["arenaEditMessage"];
         trace?: never;
@@ -7428,7 +7584,8 @@ export interface paths {
          *     weeks); a listed cup is announced in the global chat. `409
          *     too_many_cups` when the reader has three waiting to start; `422
          *     name_not_allowed` when the automatic check (spec 33) finds the name
-         *     unfit to list.
+         *     unfit to list. For someone who said no to the AI (spec 44.2) the cup is
+         *     made as "Cup <code>" and gets its name when a person accepts it.
          */
         post: operations["arenaMakeCup"];
         delete?: never;
@@ -12573,6 +12730,62 @@ export interface components {
             body: string;
             /** Format: date-time */
             created_at: string;
+            /** @description Mako's answer, and the reader reported it (in a conversation read again) */
+            reported?: boolean;
+        };
+        TutorReported: {
+            reported: boolean;
+        };
+        /** @description An answer of Mako a student reported, with the words as they were (spec 44.5). */
+        AdminTutorReport: {
+            /** Format: int64 */
+            id: number;
+            /**
+             * @description What he said: in a conversation, about a homework mistake, a hint, a new question he made
+             * @enum {string}
+             */
+            kind: "message" | "explanation" | "hint" | "remix";
+            /**
+             * Format: uuid
+             * @description The bank's question; null for a course's exercise
+             */
+            question_id: string | null;
+            course: string | null;
+            course_item: string | null;
+            /** @description The passage, the question and its choices, in the content format */
+            question: string;
+            /** @description What the student had asked; empty for a hint or a remix */
+            asked: string;
+            answer: string;
+            /** @enum {string} */
+            reason: "wrong" | "unclear" | "offensive" | "other";
+            note: string;
+            /** @enum {string} */
+            status: "open" | "resolved";
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            resolved_at: string | null;
+            /** @description The admin's name */
+            resolved_by: string | null;
+            student: components["schemas"]["PracticeStudent"];
+        };
+        /** @description A name, a cup's name or a shared deck of someone who doesn't let the AI read it (spec 44.2). */
+        AdminWaitingText: {
+            /** Format: int64 */
+            id: number;
+            /** @enum {string} */
+            kind: "username" | "first_name" | "last_name" | "cup_name" | "deck";
+            text: string;
+            /** Format: date-time */
+            created_at: string;
+            person: {
+                /** @enum {string} */
+                kind: "student" | "teacher";
+                id: number;
+                first_name: string;
+                last_name: string;
+            };
         };
         TutorThread: {
             /** Format: uuid */
@@ -13783,6 +13996,8 @@ export interface components {
         };
         Username: {
             username: string;
+            /** @description In the answer: a person reads it first (spec 44.2); not to be sent */
+            waiting?: boolean;
         };
         Profile: {
             /** @enum {string} */
@@ -13817,6 +14032,25 @@ export interface components {
             support?: boolean;
             /** @description The Arena is open to them: false for a support teacher whose account the office made (spec 36.6), who has no groups either */
             arena?: boolean;
+            /** @description Whether the AI may read what they write (`PUT /v1/me/ai-permission`, spec 44.1) */
+            ai_permission?: {
+                /** @description null: not asked yet */
+                allowed: boolean | null;
+                /** Format: date-time */
+                answered_at: string | null;
+            };
+            /** @description The latest edition of the Arena chat's rules they accepted (`PUT /v1/me/chat-rules`, spec 44.3) */
+            chat_rules?: {
+                version: number | null;
+                /** Format: date-time */
+                accepted_at: string | null;
+            };
+            /** @description New names a person reads before they show, for someone who said no to the AI (spec 44.2); null: none */
+            names_waiting?: {
+                username: string | null;
+                first_name: string | null;
+                last_name: string | null;
+            };
             /** @description Current and upcoming groups (enrolled in, or teaching). */
             groups: components["schemas"]["Group"][];
         };
@@ -13989,6 +14223,13 @@ export interface components {
             /** @description The server sends push notifications (spec 39): the phone app asks for permission and registers its token only then */
             push?: boolean;
             /**
+             * @description The address for the app's rules and privacy pages; absent while none is set
+             * @example help@example.com
+             */
+            contact_email?: string;
+            /** @description The privacy policy */
+            privacy_url?: string;
+            /**
              * @description The web app's origin (`https://sat.makonbook.uz`), where Google's
              *     and Telegram's callbacks live; empty when neither is configured.
              *     The phone app opens `{web_origin}/v1/auth/google/start?return=app`
@@ -14009,7 +14250,7 @@ export interface components {
                  * @description Stable machine-readable code.
                  * @enum {string}
                  */
-                code: "not_found" | "internal" | "unavailable" | "bad_request" | "unauthorized" | "forbidden" | "rate_limited" | "invalid_credentials" | "account_locked" | "password_change_required" | "wrong_password" | "weak_password" | "invalid_username" | "username_taken" | "attendance_disabled" | "too_early" | "lesson_over" | "session_closed" | "invalid_code" | "code_expired" | "not_in_roster" | "device_already_used" | "marked_absent" | "edit_window_closed" | "not_admin" | "set_by_admin" | "role_protected" | "own_access" | "fired" | "version_conflict" | "invalid_question" | "invalid_attempt" | "attempt_id_taken" | "invalid_reviews" | "invalid_parent_code" | "invalid_report" | "test_not_found" | "invalid_parked" | "report_id_taken" | "invalid_goals" | "sms_unavailable" | "invalid_phone" | "too_many_tries" | "invalid_ticket" | "invalid_profile" | "no_account" | "google_taken" | "invalid_email" | "email_taken" | "email_unavailable" | "telegram_unavailable" | "telegram_no_phone" | "phone_already_set" | "phone_required" | "photo_too_large" | "invalid_photo" | "google_unavailable" | "apple_unavailable" | "school_account" | "enrolled_only" | "invalid_onboarding" | "not_needed" | "lesson_locked" | "no_questions" | "finished" | "invalid_answers" | "invalid_assessment" | "invalid_assignment" | "assignment_closed" | "not_open" | "not_an_assessment" | "has_work" | "invalid_page" | "invalid_games" | "invalid_deck" | "too_many_decks" | "deck_too_small" | "own_deck" | "invalid_practice" | "practice_open" | "already_checked" | "not_mergeable" | "competition_locked" | "invalid_competition" | "time_up" | "already_attempted" | "not_live" | "not_checkable" | "in_match" | "invalid_arena" | "not_your_match" | "match_over" | "question_closed" | "already_answered" | "invalid_choice" | "match_not_over" | "blocked" | "not_friends" | "not_accepting" | "no_room" | "slow_down" | "yourself" | "no_cup" | "cup_full" | "cup_started" | "wrong_password" | "not_cup_creator" | "too_few_players" | "too_many_cups" | "muted" | "name_not_allowed" | "tutor_off" | "tutor_limit" | "tutor_busy" | "tutor_unavailable" | "not_remixable" | "similar_done" | "similar_open" | "support_attached" | "support_not_available" | "phone_hollihop_teacher" | "phone_support_teacher" | "phone_switched_off" | "phone_taken" | "support_confirm" | "support_off" | "support_on" | "support_not_joinable" | "support_ask_manager" | "lesson_clash" | "check_not_open" | "check_closed" | "mark_changed" | "nothing_to_take_back" | "students_unmarked" | "invalid_homework_check" | "not_support_teacher" | "remix_failed" | "remix_limit" | "invalid_tutor" | "invalid_push_token" | "invalid_push" | "no_course" | "marker_unavailable" | "not_markable" | "no_items" | "no_extra_practice" | "attempt_finished" | "not_own_pace" | "not_a_test" | "item_final" | "self_item" | "not_self_item" | "invalid_answer" | "students_only" | "not_foundation_group" | "not_course_group" | "place_not_ready" | "place_not_learning" | "extra_stop_not_here" | "nothing_to_undo" | "flow_changed" | "position_retired" | "reason_required";
+                code: "not_found" | "internal" | "unavailable" | "bad_request" | "unauthorized" | "forbidden" | "rate_limited" | "invalid_credentials" | "account_locked" | "password_change_required" | "wrong_password" | "weak_password" | "invalid_username" | "username_taken" | "attendance_disabled" | "too_early" | "lesson_over" | "session_closed" | "invalid_code" | "code_expired" | "not_in_roster" | "device_already_used" | "marked_absent" | "edit_window_closed" | "not_admin" | "set_by_admin" | "role_protected" | "own_access" | "fired" | "version_conflict" | "invalid_question" | "invalid_attempt" | "attempt_id_taken" | "invalid_reviews" | "invalid_parent_code" | "invalid_report" | "test_not_found" | "invalid_parked" | "report_id_taken" | "invalid_goals" | "sms_unavailable" | "invalid_phone" | "too_many_tries" | "invalid_ticket" | "invalid_profile" | "no_account" | "google_taken" | "invalid_email" | "email_taken" | "email_unavailable" | "telegram_unavailable" | "telegram_no_phone" | "phone_already_set" | "phone_required" | "photo_too_large" | "invalid_photo" | "google_unavailable" | "apple_unavailable" | "school_account" | "enrolled_only" | "invalid_onboarding" | "not_needed" | "lesson_locked" | "no_questions" | "finished" | "invalid_answers" | "invalid_assessment" | "invalid_assignment" | "assignment_closed" | "not_open" | "not_an_assessment" | "has_work" | "invalid_page" | "invalid_games" | "invalid_deck" | "too_many_decks" | "deck_too_small" | "own_deck" | "invalid_practice" | "practice_open" | "already_checked" | "not_mergeable" | "competition_locked" | "invalid_competition" | "time_up" | "already_attempted" | "not_live" | "not_checkable" | "in_match" | "invalid_arena" | "not_your_match" | "match_over" | "question_closed" | "already_answered" | "invalid_choice" | "match_not_over" | "blocked" | "not_friends" | "not_accepting" | "no_room" | "slow_down" | "yourself" | "no_cup" | "cup_full" | "cup_started" | "wrong_password" | "not_cup_creator" | "too_few_players" | "too_many_cups" | "muted" | "name_not_allowed" | "tutor_off" | "tutor_limit" | "tutor_busy" | "tutor_unavailable" | "not_remixable" | "similar_done" | "similar_open" | "support_attached" | "support_not_available" | "phone_hollihop_teacher" | "phone_support_teacher" | "phone_switched_off" | "phone_taken" | "support_confirm" | "support_off" | "support_on" | "support_not_joinable" | "support_ask_manager" | "lesson_clash" | "check_not_open" | "check_closed" | "mark_changed" | "nothing_to_take_back" | "students_unmarked" | "invalid_homework_check" | "not_support_teacher" | "remix_failed" | "remix_limit" | "invalid_tutor" | "ai_not_allowed" | "not_possible" | "invalid_push_token" | "invalid_push" | "no_course" | "marker_unavailable" | "not_markable" | "no_items" | "no_extra_practice" | "attempt_finished" | "not_own_pace" | "not_a_test" | "item_final" | "self_item" | "not_self_item" | "invalid_answer" | "students_only" | "not_foundation_group" | "not_course_group" | "place_not_ready" | "place_not_learning" | "extra_stop_not_here" | "nothing_to_undo" | "flow_changed" | "position_retired" | "reason_required";
                 /** @description Human-readable explanation; may change. */
                 message: string;
                 /** @description For a rejected form (`invalid_question`): what is wrong, per field (e.g. `stem`, `choices.B`). For `lesson_locked` and `enrolled_only` (the courses, spec 42.3): `lock`, why it is locked: `enrolled_only`, `not_started` (the group's teacher has not started it nor done the place before) or `previous_lesson`. */
@@ -14094,10 +14335,10 @@ export interface components {
             severity: "none" | "low" | "medium" | "high";
             reason: string;
             /**
-             * @description What the check did: removed the message, renamed the cup, found it already taken down, left it to the office (none), or didn't judge it (cheating); undone by the office
+             * @description What the check did: removed the message, renamed the cup, found it already taken down, left it to the office (none), or didn't judge it (not_judged: cheating; withheld: its writer doesn't let the AI read it); undone by the office
              * @enum {string}
              */
-            action: "none" | "removed" | "renamed" | "already" | "not_judged" | "undone";
+            action: "none" | "removed" | "renamed" | "already" | "not_judged" | "withheld" | "undone";
             /** @description What was judged */
             text?: string;
             /** @description A renamed cup's name before */
@@ -15892,7 +16133,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Saved (lower-cased) */
+            /** @description Saved (lower-cased); or, with `waiting` true, kept for a person to read first (spec 44.2), the old one staying meanwhile */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -16100,6 +16341,8 @@ export interface operations {
                     /** @description The rules of `/v1/auth/password` */
                     password: string;
                     device_id?: string;
+                    /** @description For an app that asks before sign-up whether the AI may read what they write (spec 44.1). False: the names aren't sent to it; the account starts as "Student" and they wait for a person (`names_waiting`). Left out: not asked */
+                    ai_permission?: boolean;
                 };
             };
         };
@@ -16439,6 +16682,8 @@ export interface operations {
                 "application/json": {
                     /** @description Apple's identity token (`identityToken` of the credential) */
                     identity_token: string;
+                    /** @description Apple's one-time code (`authorizationCode` of the credential). Always send it: with it, deleting the account can revoke the sign-in at Apple (spec 21.9) */
+                    authorization_code?: string;
                     /** @description The given name Apple handed the app, if it did */
                     first_name?: string;
                     /** @description The family name Apple handed the app, if it did */
@@ -16957,6 +17202,62 @@ export interface operations {
             };
         };
     };
+    setAIPermission: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    allowed: boolean;
+                };
+            };
+        };
+        responses: {
+            /** @description The profile, with the answer */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Profile"];
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+        };
+    };
+    acceptChatRules: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    version: number;
+                };
+            };
+        };
+        responses: {
+            /** @description The profile, with the version accepted */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Profile"];
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+        };
+    };
     getMe: {
         parameters: {
             query?: never;
@@ -16985,7 +17286,14 @@ export interface operations {
             path?: never;
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": {
+                    /** @description A new one-time code of Sign in with Apple, for someone who signed in with an app that didn't send one */
+                    apple_authorization_code?: string;
+                };
+            };
+        };
         responses: {
             /** @description Deleted; the token no longer works */
             204: {
@@ -23731,8 +24039,10 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
-                        /** @description Set up on the server, and the reader is an enrolled student */
+                        /** @description Set up on the server, the reader is an enrolled student, and didn't say no to the AI */
                         available: boolean;
+                        /** @description Their answer about the AI (`/v1/me/ai-permission`); null: not asked yet */
+                        permission: boolean | null;
                         /** @description Typed messages left today */
                         left: number;
                         limit: number;
@@ -23859,6 +24169,73 @@ export interface operations {
             };
             401: components["responses"]["Error"];
             404: components["responses"]["Error"];
+        };
+    };
+    tutorReport: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** Format: int64 */
+                    message_id?: number;
+                    /** Format: uuid */
+                    thread_id?: string;
+                    /** Format: uuid */
+                    question_id?: string;
+                    hint?: number;
+                    /** Format: uuid */
+                    remix_id?: string;
+                    /** @enum {string} */
+                    reason: "wrong" | "unclear" | "offensive" | "other";
+                    note?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description They had reported it before */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TutorReported"];
+                };
+            };
+            /** @description Reported */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TutorReported"];
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            /** @description Not an answer Mako gave them */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description `invalid_tutor`: no such reason, a long note, or not exactly one answer named */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            429: components["responses"]["Error"];
         };
     };
     tutorRemix: {
@@ -29217,6 +29594,141 @@ export interface operations {
             413: components["responses"]["Error"];
         };
     };
+    adminTutorReports: {
+        parameters: {
+            query?: {
+                status?: "open" | "resolved";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Newest first, at most 200 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        reports: components["schemas"]["AdminTutorReport"][];
+                    };
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+        };
+    };
+    adminSetTutorReport: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Any value. Proves the request comes from the admin panel's own page. */
+                "X-MakonBook-Admin": components["parameters"]["AdminCSRF"];
+            };
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @enum {string} */
+                    status: "open" | "resolved";
+                };
+            };
+        };
+        responses: {
+            /** @description The report */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminTutorReport"];
+                };
+            };
+            401: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            422: components["responses"]["Error"];
+        };
+    };
+    adminWaitingTexts: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The texts */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        texts: components["schemas"]["AdminWaitingText"][];
+                    };
+                };
+            };
+            401: components["responses"]["Error"];
+        };
+    };
+    adminDecideWaitingText: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Any value. Proves the request comes from the admin panel's own page. */
+                "X-MakonBook-Admin": components["parameters"]["AdminCSRF"];
+            };
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    accept: boolean;
+                    /** @description The text as it was read */
+                    text: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Decided */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            /** @description Decided already, or taken back */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description `version_conflict`: its writer changed it meanwhile; `not_possible`: someone else has the username now */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
     adminPracticeReports: {
         parameters: {
             query?: {
@@ -30169,6 +30681,7 @@ export interface operations {
                 };
             };
             401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
             404: components["responses"]["Error"];
             422: components["responses"]["Error"];
         };
@@ -31659,7 +32172,7 @@ export interface operations {
                 };
             };
             401: components["responses"]["Error"];
-            /** @description `enrolled_only`: a free account (Mako isn't needed then); `students_only` */
+            /** @description `enrolled_only`: a free account (Mako isn't needed then); `ai_not_allowed`: they said no to the AI (nor is he then; an explanation they already have still comes back); `students_only` */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -31843,7 +32356,7 @@ export interface operations {
                 };
             };
             401: components["responses"]["Error"];
-            /** @description `enrolled_only`: a free account (Mako isn't needed then); `students_only` */
+            /** @description `enrolled_only`: a free account (Mako isn't needed then); `ai_not_allowed`: they said no to the AI (nor is he then; an explanation they already have still comes back); `students_only` */
             403: {
                 headers: {
                     [name: string]: unknown;

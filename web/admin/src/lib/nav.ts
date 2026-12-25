@@ -135,7 +135,10 @@ export const AREAS: Area[] = [
     ],
   },
   { id: 'competitions', label: msg('Competitions'), icon: Trophy, tabs: [{ to: '/competitions', label: msg('Competitions'), right: 'practice' }] },
-  { id: 'reports', label: msg('Issue reports'), icon: Flag, tabs: [{ to: '/reports', label: msg('Issue reports'), right: 'reports' }] },
+  { id: 'reports', label: msg('Issue reports'), icon: Flag, tabs: [
+      { to: '/reports', label: msg('Questions'), right: 'reports' },
+      { to: '/reports/mako', label: msg('Mako’s answers'), right: 'reports' },
+    ] },
   { id: 'arena', label: msg('Arena moderation'), icon: ShieldAlert, tabs: [{ to: '/arena', label: msg('Arena moderation'), right: 'arena' }] },
   {
     id: 'courses',

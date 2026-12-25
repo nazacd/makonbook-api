@@ -8,7 +8,9 @@ import {
   useArenaRemoved,
   useArenaReports,
   useCloseArenaReport,
+  useDecideText,
   useUnmute,
+  useWaitingTexts,
   type ArenaRemoved,
   type ArenaReport,
 } from '../api/hooks';
@@ -45,18 +47,19 @@ const WHERE: Record<string, string> = { global: msg('Global chat'), match: msg('
 /** A known word in the panel's language, else the value as it came. */
 const word = (table: Record<string, string>, key: string) => (table[key] ? t(table[key]) : key);
 
-type Tab = 'open' | 'closed' | 'removed' | 'muted';
+type Tab = 'open' | 'closed' | 'waiting' | 'removed' | 'muted';
 
-const TAB: Record<Tab, string> = { open: msg('Open reports'), closed: msg('Closed'), removed: msg('Taken down'), muted: msg('Muted') };
+const TAB: Record<Tab, string> = { open: msg('Open reports'), closed: msg('Closed'), waiting: msg('Waiting for a person'), removed: msg('Taken down'), muted: msg('Muted') };
 
 export function ArenaPage() {
   const [tab, setTab] = useState<Tab>('open');
   const state = useArenaModeration();
   const open = useArenaReports('open');
   const closed = useArenaReports('closed');
+  const waiting = useWaitingTexts();
   const removed = useArenaRemoved();
   const mutes = useArenaMutes();
-  const counts: Record<Tab, number | undefined> = { open: open.data?.length, closed: closed.data?.length, removed: removed.data?.length, muted: mutes.data?.length };
+  const counts: Record<Tab, number | undefined> = { open: open.data?.length, closed: closed.data?.length, waiting: waiting.data?.length, removed: removed.data?.length, muted: mutes.data?.length };
 
   return (
     <div className="stack">
@@ -71,7 +74,7 @@ export function ArenaPage() {
           </p>
         </div>
         <div className="seg" role="tablist" aria-label={t('What to show')} style={{ maxWidth: '100%', overflowX: 'auto' }}>
-          {(['open', 'closed', 'removed', 'muted'] as const).map((k) => (
+          {(['open', 'closed', 'waiting', 'removed', 'muted'] as const).map((k) => (
             <button key={k} role="tab" aria-selected={tab === k} className={tab === k ? 'on' : ''} onClick={() => setTab(k)}>
               {t(TAB[k])}
               {counts[k] != null && <span className="count">{counts[k]}</span>}
@@ -93,6 +96,8 @@ export function ArenaPage() {
 
       {tab === 'open' || tab === 'closed' ? (
         <Reports query={tab === 'open' ? open : closed} closedTab={tab === 'closed'} />
+      ) : tab === 'waiting' ? (
+        <WaitingTexts query={waiting} />
       ) : tab === 'removed' ? (
         <Removed query={removed} />
       ) : (
@@ -106,6 +111,7 @@ function Verdict({ r }: { r: ArenaReport }) {
   const ai = r.ai;
   if (!ai) return <span className="small faint">{r.resolved_at ? t('Not checked') : t('Being checked')}</span>;
   if (ai.action === 'not_judged') return <span className="small faint">{t('Not for the check: a person decides on cheating.')}</span>;
+  if (ai.action === 'withheld') return <span className="small faint">{t('Not checked: its writer doesn’t let the AI read it. Please look at it yourself.')}</span>;
   if (ai.action === 'already') return <span className="small faint">{t('Already taken down.')}</span>;
   const did =
     ai.action === 'removed'
@@ -246,6 +252,68 @@ function Reports({ query, closedTab }: { query: ReturnType<typeof useArenaReport
           </tbody>
         </table>
       </div>
+    </>
+  );
+}
+
+const TEXT: Record<string, string> = { username: msg('Username'), first_name: msg('First name'), last_name: msg('Last name'), cup_name: msg('Cup name'), deck: msg('Word deck') };
+
+function WaitingTexts({ query }: { query: ReturnType<typeof useWaitingTexts> }) {
+  const decide = useDecideText();
+  if (query.isPending) return <Loading />;
+  if (query.isError) return <ErrorNotice error={query.error} title={t('Couldn’t load the texts')} />;
+  return (
+    <>
+      <p className="small muted">
+        {t('Some people don’t let the AI read what they write. Their new names, cup names and shared decks wait here, and other people see them once you accept them.')}
+      </p>
+      {decide.isError && <ErrorNotice error={decide.error} title={t('Couldn’t change it')} />}
+      {query.data.length === 0 ? (
+        <div className="table-wrap">
+          <Empty>{t('Nothing is waiting.')}</Empty>
+        </div>
+      ) : (
+        <div className="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>{t('Sent|when')}</th>
+                <th>{t('Writer')}</th>
+                <th>{t('Text')}</th>
+                <th />
+              </tr>
+            </thead>
+            <tbody>
+              {query.data.map((w) => {
+                const busy = decide.isPending && decide.variables?.id === w.id;
+                return (
+                  <tr key={w.id}>
+                    <td className="small muted nowrap">{dateTime(w.created_at)}</td>
+                    <td className="nowrap">
+                      {w.person.last_name} {w.person.first_name}
+                      <div className="small faint">{w.person.kind === 'teacher' ? t('teacher {id}', { id: w.person.id }) : t('student {id}', { id: w.person.id })}</div>
+                    </td>
+                    <td>
+                      <span className="chip plain">{word(TEXT, w.kind)}</span>
+                      <div className="small report-text">{w.text}</div>
+                    </td>
+                    <td className="nowrap">
+                      <div className="toolbar">
+                        <button className="btn small" disabled={busy} onClick={() => decide.mutate({ id: w.id, accept: true, text: w.text })}>
+                          {t('Accept|text')}
+                        </button>
+                        <button className="btn secondary small" disabled={busy} onClick={() => decide.mutate({ id: w.id, accept: false, text: w.text })}>
+                          {t('Refuse|text')}
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
     </>
   );
 }

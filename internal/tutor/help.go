@@ -51,6 +51,8 @@ type Message struct {
 	Role      string    `json:"role"` // student, mako
 	Body      string    `json:"body"`
 	CreatedAt time.Time `json:"created_at"`
+	// Reported: Mako's answer, and the student reported it (spec 44.5).
+	Reported bool `json:"reported"`
 }
 
 // Thread is a conversation, with where Solve together stands.
@@ -147,7 +149,11 @@ func (s *Service) Thread(ctx context.Context, who Who, id string) (Thread, error
 	if err != nil {
 		return Thread{}, err
 	}
-	return s.threadOut(ctx, t)
+	out, err := s.threadOut(ctx, t)
+	if err != nil {
+		return Thread{}, err
+	}
+	return out, s.markReported(ctx, who, out.Messages)
 }
 
 func (s *Service) threadOut(ctx context.Context, t tutordb.TutorThread) (Thread, error) {

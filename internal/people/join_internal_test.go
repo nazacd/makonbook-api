@@ -133,6 +133,8 @@ INSERT INTO notifications (person_kind, person_id, kind, title, body) VALUES ('t
 INSERT INTO activity_days (person_kind, person_id, day) VALUES ('teacher', -1000001, '2026-12-01'), ('teacher', -1000001, '2026-12-02'), ('teacher', 50, '2026-12-02');
 INSERT INTO library_progress (person_kind, person_id, book_id, page) VALUES ('teacher', -1000001, 'b1', 40), ('teacher', 50, 'b1', 12), ('teacher', -1000001, 'b2', 3);
 INSERT INTO moderation_checks (kind, outcome, person_kind, person_id) VALUES ('name', 'allowed', 'teacher', -1000001);
+INSERT INTO moderation_waiting (kind, person_kind, person_id, body) VALUES ('username', 'teacher', -1000001, 'new.one'), ('username', 'teacher', 50, 'old.one'), ('first_name', 'teacher', 50, 'Old');
+INSERT INTO person_permissions (person_kind, person_id, what, allowed, version) VALUES ('teacher', -1000001, 'ai', false, 0), ('teacher', 50, 'ai', true, 0), ('teacher', 50, 'chat_rules', true, 2);
 INSERT INTO support_teachers (teacher_id, office_id, headline, room, added_by) VALUES (-1000001, 1, 'Made here', '12', 'Admin'), (50, 2, 'From HolliHop', '7', 'Manager');
 INSERT INTO support_hours (teacher_id, weekday, starts, ends) VALUES (-1000001, 1, '10:00', '12:00'), (50, 1, '11:00', '13:00'), (50, 2, '11:00', '13:00');
 INSERT INTO support_sessions (id, teacher_id, topic_id, starts_at, ends_at, capacity) VALUES
@@ -260,6 +262,7 @@ func TestJoinMovesEverything(t *testing.T) {
 	// No row went but those only one of the two can have.
 	gone := map[string]int{"teachers": 1, "support_teachers": 1, "support_hours": 2, "credentials": 1, "telegram_links": 1, "push_prefs": 1,
 		"activity_days": 1, "library_progress": 1, "rating_reminders": 1, "support_joins": 1,
+		"person_permissions": 1, "moderation_waiting": 1, // what they answered and typed last
 		"support_attachments": 1,  // the card's own support teacher was the account
 		"support_clashes":     1,  // the account against the card
 		"notifications":       -1, // both had a lesson now
@@ -275,11 +278,13 @@ func TestJoinMovesEverything(t *testing.T) {
 		`SELECT concat_ws(' ', username, password_hash, email, failed_attempts) FROM credentials WHERE person_id = 50`: "aziza hash-account aziza@example.com 2",
 		`SELECT count(*)::text FROM auth_sessions s JOIN teachers t ON t.id = s.person_id
 			WHERE s.person_kind = 'teacher' AND s.revoked_at IS NULL AND s.created_at >= t.activated_at`: "2",
-		`SELECT person_id::text FROM push_devices d JOIN auth_sessions s ON s.id = d.auth_session_id`:    "50",
-		`SELECT string_agg(sub, ' ' ORDER BY sub) FROM google_links WHERE person_id = 50`:                "g1 g2",
-		`SELECT telegram_id::text FROM telegram_links WHERE person_id = 50`:                              "777",
-		`SELECT quiet::text FROM push_prefs WHERE person_id = 50 AND device_id = 'phone'`:                "false",
-		`SELECT string_agg(page::text, ' ' ORDER BY book_id) FROM library_progress WHERE person_id = 50`: "40 3",
+		`SELECT person_id::text FROM push_devices d JOIN auth_sessions s ON s.id = d.auth_session_id`:                                "50",
+		`SELECT string_agg(sub, ' ' ORDER BY sub) FROM google_links WHERE person_id = 50`:                                            "g1 g2",
+		`SELECT telegram_id::text FROM telegram_links WHERE person_id = 50`:                                                          "777",
+		`SELECT quiet::text FROM push_prefs WHERE person_id = 50 AND device_id = 'phone'`:                                            "false",
+		`SELECT string_agg(page::text, ' ' ORDER BY book_id) FROM library_progress WHERE person_id = 50`:                             "40 3",
+		`SELECT string_agg(concat_ws(' ', what, allowed, version), ', ' ORDER BY what) FROM person_permissions WHERE person_id = 50`: "ai f 0, chat_rules t 2",
+		`SELECT string_agg(body, ' ' ORDER BY kind) FROM moderation_waiting WHERE person_id = 50`:                                    "Old new.one",
 		// HolliHop's names from now on, the one they chose for themselves kept.
 		`SELECT concat_ws(' ', first_name, last_name, first_name_custom, source) FROM teachers WHERE id = 50`: "AZIZA TEST Azi hollihop",
 		// The support role is the account's; every session, request and rating stayed.
@@ -439,13 +444,13 @@ func TestMigratingDownAndUpKeepsAccounts(t *testing.T) {
 	seed(t, pool, twoTeachers+`
 UPDATE teachers SET deactivated_at = now(), login_phone = NULL WHERE id = -1000001;
 INSERT INTO support_teachers (teacher_id, office_id, active, ended_at, ended_by, added_by) VALUES (-1000001, 1, false, now(), 'Admin', 'Admin');`)
-	for range 3 { // 00095, 00094, 00093
+	there := func() int {
+		return value[int](t, pool, `SELECT count(*) FROM information_schema.columns WHERE table_name = 'teachers' AND column_name = 'source'`)
+	}
+	for there() > 0 { // down to and with 00093
 		if err := migrate.Down(t.Context(), pool, io.Discard); err != nil {
 			t.Fatal(err)
 		}
-	}
-	if n := value[int](t, pool, `SELECT count(*) FROM information_schema.columns WHERE table_name = 'teachers' AND column_name = 'source'`); n != 0 {
-		t.Fatal("00093 is still there")
 	}
 	if err := migrate.Up(t.Context(), pool, io.Discard); err != nil {
 		t.Fatal(err)

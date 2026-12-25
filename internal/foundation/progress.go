@@ -328,7 +328,11 @@ func (s *Service) standing(ctx context.Context, who Who, lc *liveCourse) (*stand
 	if err != nil {
 		return nil, err
 	}
-	st.setRevisions(revs, !who.Registered && s.makoOn())
+	mako, err := s.makoFor(ctx, who.ID)
+	if err != nil {
+		return nil, err
+	}
+	st.setRevisions(revs, !who.Registered && mako(who.ID))
 	return st, nil
 }
 

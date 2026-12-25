@@ -1265,6 +1265,16 @@ func (q *Queries) Jumps(ctx context.Context, arg JumpsParams) ([]JumpsRow, error
 	return items, nil
 }
 
+const keepRevised = `-- name: KeepRevised :exec
+UPDATE foundation_revisions SET asked_at = now()
+WHERE student_client_id = $1 AND solution_opened_at IS NOT NULL AND explained_at IS NULL AND asked_at IS NULL
+`
+
+func (q *Queries) KeepRevised(ctx context.Context, student int32) error {
+	_, err := q.db.Exec(ctx, keepRevised, student)
+	return err
+}
+
 const latestVersion = `-- name: LatestVersion :one
 
 SELECT version, package_hash, git_commit, commit_date, dirty, course, imported_at

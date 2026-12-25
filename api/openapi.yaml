@@ -192,7 +192,7 @@ paths:
             schema: { $ref: "#/components/schemas/Username" }
       responses:
         "200":
-          description: Saved (lower-cased)
+          description: Saved (lower-cased); or, with `waiting` true, kept for a person to read first (spec 44.2), the old one staying meanwhile
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Username" }
@@ -339,6 +339,7 @@ paths:
                 last_name: { type: string, description: 1–60 characters after trimming }
                 password: { type: string, minLength: 8, maxLength: 128, description: The rules of `/v1/auth/password` }
                 device_id: { type: string, maxLength: 100 }
+                ai_permission: { type: boolean, description: "For an app that asks before sign-up whether the AI may read what they write (spec 44.1). False: the names aren't sent to it; the account starts as \"Student\" and they wait for a person (`names_waiting`). Left out: not asked" }
       responses:
         "200":
           description: Signed in
@@ -592,6 +593,7 @@ paths:
               required: [identity_token]
               properties:
                 identity_token: { type: string, description: "Apple's identity token (`identityToken` of the credential)" }
+                authorization_code: { type: string, maxLength: 2000, description: "Apple's one-time code (`authorizationCode` of the credential). Always send it: with it, deleting the account can revoke the sign-in at Apple (spec 21.9)" }
                 first_name: { type: string, maxLength: 400, description: "The given name Apple handed the app, if it did" }
                 last_name: { type: string, maxLength: 400, description: "The family name Apple handed the app, if it did" }
                 device_id: { type: string, maxLength: 100 }
@@ -934,6 +936,9 @@ paths:
         back to HolliHop's — only for people in HolliHop: a registered student
         needs both. A name typed here goes through the automatic check (spec
         33): `422 name_not_allowed` when it is unfit to show other students.
+        For someone who said no to the AI (spec 44.2) a new name waits for a
+        person instead: it is in the answer's `names_waiting`, and the old one
+        stays meanwhile.
       operationId: saveProfile
       tags: [accounts]
       security: [{ bearer: [] }]
@@ -960,6 +965,62 @@ paths:
           description: "`invalid_profile`, `name_not_allowed`"
           content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
 
+  /v1/me/ai-permission:
+    put:
+      summary: Say whether the AI may read what you write
+      description: |
+        Spec 44.1. Whether what a person writes may go to the AI company
+        behind Mako and the check of chat. Asked once by the app, changed at
+        any time. Not asked: everything works as before. No: nothing of theirs
+        is sent; Mako and writing in the Arena's chats answer `403
+        ai_not_allowed`, a homework mistake doesn't need Mako, and names, cup
+        names and shared decks wait for a person.
+      operationId: setAIPermission
+      tags: [accounts]
+      security: [{ bearer: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [allowed]
+              properties:
+                allowed: { type: boolean }
+      responses:
+        "200":
+          description: The profile, with the answer
+          content: { application/json: { schema: { $ref: "#/components/schemas/Profile" } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+
+  /v1/me/chat-rules:
+    put:
+      summary: Accept the Arena chat's rules
+      description: |
+        Spec 44.3. `version` is the edition of the rules the app shows; ask
+        again when the profile's `chat_rules.version` is null or lower. An
+        older edition never replaces a newer one. Nothing is refused to
+        someone who hasn't accepted them.
+      operationId: acceptChatRules
+      tags: [accounts]
+      security: [{ bearer: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [version]
+              properties:
+                version: { type: integer, minimum: 1, maximum: 1000 }
+      responses:
+        "200":
+          description: The profile, with the version accepted
+          content: { application/json: { schema: { $ref: "#/components/schemas/Profile" } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+
   /v1/me:
     get:
       summary: The logged-in person, with their groups
@@ -984,10 +1045,20 @@ paths:
         number and linked accounts are free for a new account afterwards.
         SAT MAKON's own students and teachers (`status: enrolled`, teachers)
         get `403 school_account`: they are in the school's records and only
-        the office removes them.
+        the office removes them. Sign in with Apple is also revoked at Apple,
+        afterwards (spec 21.9). The body is optional, and nothing in it can
+        stop the deletion.
       operationId: deleteMe
       tags: [accounts]
       security: [{ bearer: [] }]
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                apple_authorization_code: { type: string, maxLength: 2000, description: "A new one-time code of Sign in with Apple, for someone who signed in with an app that didn't send one" }
       responses:
         "204": { description: Deleted; the token no longer works }
         "401": { $ref: "#/components/responses/Error" }
@@ -5497,9 +5568,10 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [available, left, limit]
+                required: [available, permission, left, limit]
                 properties:
-                  available: { type: boolean, description: "Set up on the server, and the reader is an enrolled student" }
+                  available: { type: boolean, description: "Set up on the server, the reader is an enrolled student, and didn't say no to the AI" }
+                  permission: { type: [boolean, "null"], description: "Their answer about the AI (`/v1/me/ai-permission`); null: not asked yet" }
                   left: { type: integer, description: Typed messages left today }
                   limit: { type: integer }
         "401": { $ref: "#/components/responses/Error" }
@@ -5513,7 +5585,8 @@ paths:
         tools, today's allowance, the hints already opened in this set, and
         earlier conversations. `403 tutor_off` in a Question Rush, an exam or
         a competition still being played; `403 enrolled_only` for free
-        accounts and teachers.
+        accounts and teachers; `403 ai_not_allowed` for someone who said no to
+        the AI (spec 44.1), here and for the hints, remixes and messages.
       operationId: tutorOpen
       tags: [tutor]
       security: [{ bearer: [] }]
@@ -5609,6 +5682,52 @@ paths:
           content: { application/json: { schema: { $ref: "#/components/schemas/TutorThread" } } }
         "401": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
+
+  /v1/me/tutor/reports:
+    post:
+      summary: Report an answer of Mako
+      description: |
+        Spec 44.5. Names exactly one answer: `message_id` (his message in a
+        conversation), `thread_id` (his explanation of a homework mistake),
+        `question_id` with `hint` (1 to 3), or `remix_id`. Once per person and
+        answer: sent again, nothing changes. The office reads the question,
+        what was asked just before and this answer; not the rest of the
+        conversation. Also for someone who said no to the AI since. At most 30
+        a day (`429 rate_limited`).
+      operationId: tutorReport
+      tags: [tutor]
+      security: [{ bearer: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reason]
+              properties:
+                message_id: { type: integer, format: int64 }
+                thread_id: { type: string, format: uuid }
+                question_id: { type: string, format: uuid }
+                hint: { type: integer, minimum: 1, maximum: 3 }
+                remix_id: { type: string, format: uuid }
+                reason: { type: string, enum: [wrong, unclear, offensive, other] }
+                note: { type: string, maxLength: 500 }
+      responses:
+        "200":
+          description: They had reported it before
+          content: { application/json: { schema: { $ref: "#/components/schemas/TutorReported" } } }
+        "201":
+          description: Reported
+          content: { application/json: { schema: { $ref: "#/components/schemas/TutorReported" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404":
+          description: Not an answer Mako gave them
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "422":
+          description: "`invalid_tutor`: no such reason, a long note, or not exactly one answer named"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "429": { $ref: "#/components/responses/Error" }
 
   /v1/me/tutor/questions/{id}/remix:
     post:
@@ -9482,6 +9601,105 @@ paths:
         "403": { $ref: "#/components/responses/Error" }
         "413": { $ref: "#/components/responses/Error" }
 
+  /v1/admin/tutor/reports:
+    get:
+      summary: Mako's answers students reported (the reports right)
+      operationId: adminTutorReports
+      tags: [admin]
+      security: [{ adminCookie: [] }]
+      parameters:
+        - { name: status, in: query, schema: { type: string, enum: [open, resolved], default: open } }
+      responses:
+        "200":
+          description: Newest first, at most 200
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [reports]
+                properties:
+                  reports: { type: array, items: { $ref: "#/components/schemas/AdminTutorReport" } }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+
+  /v1/admin/tutor/reports/{id}:
+    put:
+      summary: Resolve a reported answer, or open it again (the reports right)
+      operationId: adminSetTutorReport
+      tags: [admin]
+      security: [{ adminCookie: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer, format: int64 } }
+        - $ref: "#/components/parameters/AdminCSRF"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [status]
+              properties:
+                status: { type: string, enum: [open, resolved] }
+      responses:
+        "200":
+          description: The report
+          content: { application/json: { schema: { $ref: "#/components/schemas/AdminTutorReport" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+
+  /v1/admin/waiting-texts:
+    get:
+      summary: Texts waiting for a person (the arena right)
+      description: Spec 44.2. Names, cup names and shared decks of those who don't let the AI read them, oldest first, at most 200.
+      operationId: adminWaitingTexts
+      tags: [admin]
+      security: [{ adminCookie: [] }]
+      responses:
+        "200":
+          description: The texts
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [texts]
+                properties:
+                  texts: { type: array, items: { $ref: "#/components/schemas/AdminWaitingText" } }
+        "401": { $ref: "#/components/responses/Error" }
+
+  /v1/admin/waiting-texts/{id}/decide:
+    post:
+      summary: Accept a waiting text, or not (the arena right)
+      description: |
+        Accepted, the person has the name, the cup its name, and other
+        students see the deck. The writer of a name is told either way.
+      operationId: adminDecideWaitingText
+      tags: [admin]
+      security: [{ adminCookie: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer, format: int64 } }
+        - $ref: "#/components/parameters/AdminCSRF"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [accept, text]
+              properties:
+                accept: { type: boolean }
+                text: { type: string, description: The text as it was read }
+      responses:
+        "204": { description: Decided }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "404":
+          description: Decided already, or taken back
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "409":
+          description: "`version_conflict`: its writer changed it meanwhile; `not_possible`: someone else has the username now"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+
   /v1/admin/practice/reports:
     get:
       summary: Students' issue reports on questions (the reports right)
@@ -10096,7 +10314,8 @@ paths:
         `removed`. In a match's chat, a spectator's message reaches the
         players only once the open question closes. `429 slow_down`; `403
         muted` (with `muted_until`) for a player whose messages kept being
-        taken down.
+        taken down; `403 ai_not_allowed` for someone who said no to the AI
+        (spec 44.1): they read the chats, and don't write in them.
       operationId: arenaSend
       tags: [arena]
       security: [{ bearer: [] }]
@@ -10146,7 +10365,7 @@ paths:
   /v1/arena/messages/{id}:
     patch:
       summary: Edit one's own message
-      description: Checked again like a new one (spec 33); a message taken down can't be edited. `403 muted`.
+      description: Checked again like a new one (spec 33); a message taken down can't be edited. `403 muted`; `403 ai_not_allowed` (spec 44.1).
       operationId: arenaEditMessage
       tags: [arena]
       security: [{ bearer: [] }]
@@ -10166,6 +10385,7 @@ paths:
           description: The message
           content: { application/json: { schema: { $ref: "#/components/schemas/ArenaMessage" } } }
         "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
         "422": { $ref: "#/components/responses/Error" }
     delete:
@@ -10209,7 +10429,8 @@ paths:
         weeks); a listed cup is announced in the global chat. `409
         too_many_cups` when the reader has three waiting to start; `422
         name_not_allowed` when the automatic check (spec 33) finds the name
-        unfit to list.
+        unfit to list. For someone who said no to the AI (spec 44.2) the cup is
+        made as "Cup <code>" and gets its name when a person accepts it.
       operationId: arenaMakeCup
       tags: [arena]
       security: [{ bearer: [] }]
@@ -11268,7 +11489,7 @@ paths:
           content: { application/json: { schema: { $ref: "#/components/schemas/FoundationExplained" } } }
         "401": { $ref: "#/components/responses/Error" }
         "403":
-          description: "`enrolled_only`: a free account (Mako isn't needed then); `students_only`"
+          description: "`enrolled_only`: a free account (Mako isn't needed then); `ai_not_allowed`: they said no to the AI (nor is he then; an explanation they already have still comes back); `students_only`"
           content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
         "404":
           description: Not one of the lesson's mistakes
@@ -11383,7 +11604,7 @@ paths:
           content: { application/json: { schema: { $ref: "#/components/schemas/FoundationExplained" } } }
         "401": { $ref: "#/components/responses/Error" }
         "403":
-          description: "`enrolled_only`: a free account (Mako isn't needed then); `students_only`"
+          description: "`enrolled_only`: a free account (Mako isn't needed then); `ai_not_allowed`: they said no to the AI (nor is he then; an explanation they already have still comes back); `students_only`"
           content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
         "404":
           description: Not one of the lesson's mistakes
@@ -15588,6 +15809,52 @@ components:
         role: { type: string, enum: [student, mako] }
         body: { type: string, description: "The content format: paragraphs, \\( \\) formulas, **bold**" }
         created_at: { type: string, format: date-time }
+        reported: { type: boolean, description: "Mako's answer, and the reader reported it (in a conversation read again)" }
+
+    TutorReported:
+      type: object
+      required: [reported]
+      properties:
+        reported: { type: boolean }
+
+    AdminTutorReport:
+      type: object
+      description: An answer of Mako a student reported, with the words as they were (spec 44.5).
+      required: [id, kind, question_id, course, course_item, question, asked, answer, reason, note, status, created_at, resolved_at, resolved_by, student]
+      properties:
+        id: { type: integer, format: int64 }
+        kind: { type: string, enum: [message, explanation, hint, remix], description: "What he said: in a conversation, about a homework mistake, a hint, a new question he made" }
+        question_id: { type: [string, "null"], format: uuid, description: The bank's question; null for a course's exercise }
+        course: { type: [string, "null"] }
+        course_item: { type: [string, "null"] }
+        question: { type: string, description: "The passage, the question and its choices, in the content format" }
+        asked: { type: string, description: What the student had asked; empty for a hint or a remix }
+        answer: { type: string }
+        reason: { type: string, enum: [wrong, unclear, offensive, other] }
+        note: { type: string }
+        status: { type: string, enum: [open, resolved] }
+        created_at: { type: string, format: date-time }
+        resolved_at: { type: [string, "null"], format: date-time }
+        resolved_by: { type: [string, "null"], description: The admin's name }
+        student: { $ref: "#/components/schemas/PracticeStudent" }
+
+    AdminWaitingText:
+      type: object
+      description: A name, a cup's name or a shared deck of someone who doesn't let the AI read it (spec 44.2).
+      required: [id, kind, text, created_at, person]
+      properties:
+        id: { type: integer, format: int64 }
+        kind: { type: string, enum: [username, first_name, last_name, cup_name, deck] }
+        text: { type: string }
+        created_at: { type: string, format: date-time }
+        person:
+          type: object
+          required: [kind, id, first_name, last_name]
+          properties:
+            kind: { type: string, enum: [student, teacher] }
+            id: { type: integer }
+            first_name: { type: string }
+            last_name: { type: string }
 
     TutorThread:
       type: object
@@ -16852,6 +17119,7 @@ components:
         username:
           type: string
           pattern: "^[a-zA-Z][a-zA-Z0-9_.]{2,29}$"
+        waiting: { type: boolean, description: "In the answer: a person reads it first (spec 44.2); not to be sent" }
 
     Profile:
       type: object
@@ -16876,6 +17144,28 @@ components:
         onboarded: { type: boolean, description: "Registered students: they have sent onboarding (POST /v1/me/onboarding). Always true for enrolled students and teachers" }
         support: { type: boolean, description: "Teachers the office made support teachers (spec 36): they have GET /v1/teacher/support. Always false for students" }
         arena: { type: boolean, description: "The Arena is open to them: false for a support teacher whose account the office made (spec 36.6), who has no groups either" }
+        ai_permission:
+          type: object
+          description: "Whether the AI may read what they write (`PUT /v1/me/ai-permission`, spec 44.1)"
+          required: [allowed, answered_at]
+          properties:
+            allowed: { type: [boolean, "null"], description: "null: not asked yet" }
+            answered_at: { type: [string, "null"], format: date-time }
+        chat_rules:
+          type: object
+          description: "The latest edition of the Arena chat's rules they accepted (`PUT /v1/me/chat-rules`, spec 44.3)"
+          required: [version, accepted_at]
+          properties:
+            version: { type: [integer, "null"] }
+            accepted_at: { type: [string, "null"], format: date-time }
+        names_waiting:
+          type: object
+          description: "New names a person reads before they show, for someone who said no to the AI (spec 44.2); null: none"
+          required: [username, first_name, last_name]
+          properties:
+            username: { type: [string, "null"] }
+            first_name: { type: [string, "null"] }
+            last_name: { type: [string, "null"] }
         groups:
           type: array
           description: Current and upcoming groups (enrolled in, or teaching).
@@ -17026,6 +17316,8 @@ components:
         telegram: { type: boolean, description: Telegram sign-in is available }
         apple: { type: boolean, description: "Sign in with Apple is available (the phone app shows it on iPhones)" }
         push: { type: boolean, description: "The server sends push notifications (spec 39): the phone app asks for permission and registers its token only then" }
+        contact_email: { type: string, description: "The address for the app's rules and privacy pages; absent while none is set", example: help@example.com }
+        privacy_url: { type: string, description: The privacy policy }
         web_origin:
           type: string
           description: |
@@ -17193,6 +17485,8 @@ components:
                 - remix_failed
                 - remix_limit
                 - invalid_tutor
+                - ai_not_allowed
+                - not_possible
                 - invalid_push_token
                 - invalid_push
                 - no_course
@@ -17286,8 +17580,8 @@ components:
         reason: { type: string }
         action:
           type: string
-          enum: [none, removed, renamed, already, not_judged, undone]
-          description: "What the check did: removed the message, renamed the cup, found it already taken down, left it to the office (none), or didn't judge it (cheating); undone by the office"
+          enum: [none, removed, renamed, already, not_judged, withheld, undone]
+          description: "What the check did: removed the message, renamed the cup, found it already taken down, left it to the office (none), or didn't judge it (not_judged: cheating; withheld: its writer doesn't let the AI read it); undone by the office"
         text: { type: string, description: What was judged }
         before: { type: string, description: "A renamed cup's name before" }
         listed: { type: boolean, description: A renamed cup was listed before }

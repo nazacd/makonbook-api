@@ -590,6 +590,36 @@ export function useSetReportStatus() {
   });
 }
 
+export type MakoReport = Schemas["AdminTutorReport"];
+
+/** Mako's answers students reported (spec 44.5): open or resolved, newest first. */
+export function useMakoReports(status: "open" | "resolved") {
+  return useQuery({
+    queryKey: ["mako-reports", status],
+    queryFn: async () =>
+      (
+        await call(
+          api.GET("/v1/admin/tutor/reports", { params: { query: { status } } }),
+        )
+      ).reports,
+    refetchInterval: 60_000,
+  });
+}
+
+export function useSetMakoReportStatus() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, status }: { id: number; status: "open" | "resolved" }) =>
+      call(
+        api.PUT("/v1/admin/tutor/reports/{id}", {
+          params: { path: { id }, header: CSRF },
+          body: { status },
+        }),
+      ),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["mako-reports"] }),
+  });
+}
+
 // ---- Competitions (the practice right; spec 26) ----
 
 export type Competition = Schemas["Competition"];
@@ -1035,6 +1065,40 @@ export function useUnmute() {
         }),
       ),
     onSuccess: refresh,
+  });
+}
+
+export type WaitingText = Schemas["AdminWaitingText"];
+
+/** Texts of those who don't let the AI read them, waiting for a person (spec 44.2). */
+export function useWaitingTexts() {
+  return useQuery({
+    queryKey: ["waiting-texts"],
+    queryFn: async () => (await call(api.GET("/v1/admin/waiting-texts"))).texts,
+    refetchInterval: 60_000,
+  });
+}
+
+export function useDecideText() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({
+      id,
+      accept,
+      text,
+    }: {
+      id: number;
+      accept: boolean;
+      text: string;
+    }) =>
+      call(
+        api.POST("/v1/admin/waiting-texts/{id}/decide", {
+          params: { path: { id }, header: CSRF },
+          body: { accept, text },
+        }),
+      ),
+    // Also after a refusal: it was decided or changed meanwhile.
+    onSettled: () => qc.invalidateQueries({ queryKey: ["waiting-texts"] }),
   });
 }
 

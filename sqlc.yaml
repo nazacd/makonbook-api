@@ -252,3 +252,11 @@ sql:
         package: parentbotdb
         out: internal/parentbot/parentbotdb
         sql_package: pgx/v5
+  - engine: postgresql
+    schema: db/migrations
+    queries: internal/permissions/queries.sql
+    gen:
+      go:
+        package: permissionsdb
+        out: internal/permissions/permissionsdb
+        sql_package: pgx/v5
