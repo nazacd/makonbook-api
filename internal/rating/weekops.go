@@ -39,7 +39,9 @@ import (
 //     never more. A fine is of the teacher with the most of the week's lessons
 //     (whoPays), and who leaves takes their share along;
 //   - what is due is kept in a week marked as off too, and the mark looked at
-//     only when it is settled: taken back, it is as if it had never been;
+//     only when it is settled. Nobody is ever fined for a week they were told
+//     is off: when the mark stood as the week closed, or in its last day,
+//     taking it back counts the week for the figures only (toldOff);
 //   - a group's week is settled once, LateArrivals after it closed, under the
 //     same lock as a save, and the database allows one fine a student and week.
 
@@ -236,13 +238,20 @@ func (s *Service) SettleWeeks(ctx context.Context, now time.Time) (int64, error)
 			return fines, err
 		}
 		for _, id := range groups {
-			n, err := s.settleWeek(ctx, id, w, cfg.FineUZS)
+			n, err := s.settleWeek(ctx, id, sp, cfg.FineUZS)
 			if err != nil {
 				return fines, err
 			}
 			fines += n
 		}
-		if err := q.WeekSettled(ctx, date(w)); err != nil {
+		// Not while a mark is being taken back (changeWeekOff).
+		if err := postgres.InTx(ctx, s.pool, func(tx pgx.Tx) error {
+			q := ratingdb.New(tx)
+			if err := q.LockWeek(ctx, ratingdb.LockWeekParams{Week: date(w)}); err != nil {
+				return err
+			}
+			return q.WeekSettled(ctx, date(w))
+		}); err != nil {
 			return fines, err
 		}
 	}
@@ -345,8 +354,9 @@ func (s *Service) factSkip(ctx context.Context, q *ratingdb.Queries, sp span) (w
 
 // settleWeek settles one group's week, as it stood on the Sunday with what is
 // known now.
-func (s *Service) settleWeek(ctx context.Context, group int32, week time.Time, fine int) (int64, error) {
+func (s *Service) settleWeek(ctx context.Context, group int32, sp span, fine int) (int64, error) {
 	var fines int64
+	week := sp.week
 	err := postgres.InTx(ctx, s.pool, func(tx pgx.Tx) error {
 		fines = 0
 		q := ratingdb.New(tx)
@@ -374,6 +384,9 @@ func (s *Service) settleWeek(ctx context.Context, group int32, week time.Time, f
 			return settle(outcomeExcused, "", nil, all...)
 		}
 		g := groups[0]
+		if err := toldOff(ctx, q, sp, groups); err != nil {
+			return err
+		}
 		if why := g.notCounted(); why != nil {
 			return settle(outcomeExcused, *why, nil, all...)
 		}
@@ -411,6 +424,9 @@ func (s *Service) settleWeek(ctx context.Context, group int32, week time.Time, f
 			}
 			if err := settle(outcomeMissed, "", owe, r.ID); err != nil {
 				return err
+			}
+			if g.noFines {
+				continue
 			}
 			n, err := q.InsertWeekPenalties(ctx, ratingdb.InsertWeekPenaltiesParams{Ids: []int64{r.ID}, AmountUzs: int32(amount)}) //nolint:gosec // at most 10,000,000 (checked when saved)
 			if err != nil {
@@ -518,6 +534,9 @@ func weekSummary(ctx context.Context, q *ratingdb.Queries, w ratingdb.Unreported
 	msg := head + fmt.Sprintf("%d due, %d given, %d missed", w.Expected, w.Completed, w.Missed)
 	if w.OpenUzs > 0 {
 		msg += fmt.Sprintf(" (%s UZS in fines to review)", thousands(w.OpenUzs))
+	}
+	if w.Unfined > 0 {
+		more = append([]string{fmt.Sprintf("No fine for %d of them: their teachers had been told that it was a week off.", w.Unfined)}, more...)
 	}
 	return strings.Join(append([]string{msg + "."}, more...), "\n"), nil
 }

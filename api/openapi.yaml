@@ -7327,9 +7327,11 @@ paths:
       description: |
         Spec 29.12. While a week is marked nobody is asked for it or fined. A
         week to come, this one, or the one just past until it is settled.
-        Taken back, the week is counted as if it had never been marked: at
-        its usual time, or within ten minutes when that has passed; possible
-        until a week after the usual time. 409 `rating_closed` after either.
+        Taken back, the week is counted, at its usual time, or within ten
+        minutes when that has passed; possible until a week after the usual
+        time. While it is still open its teachers get a notice. Nobody is
+        fined for a week they were told is off: when the mark stood as it
+        closed, or was taken back less than 24 hours before. 409 `rating_closed` after either.
         The whole school only by an admin of every branch (404 otherwise);
         404 too when there is no mark to take back. Every change is kept with
         who, when and why.
@@ -16795,13 +16797,15 @@ components:
               description: The office's marks of this week as off
               items:
                 type: object
-                required: [office_id, office, reason, by, missing, otherwise, can_take_back]
+                required: [office_id, office, reason, by, missing, no_fines, fined, otherwise, can_take_back]
                 properties:
                   office_id: { type: [integer, "null"], description: "Null: the whole school" }
                   office: { type: string }
                   reason: { type: string }
                   by: { type: string }
                   missing: { type: integer, description: "The ratings due and not given that count again when it is taken back (0 while another mark covers them)" }
+                  no_fines: { type: boolean, description: "Taking it back now would fine nobody, because the teachers were told that the week is off" }
+                  fined: { type: integer, description: "How many of `missing` would become fines" }
                   otherwise: { $ref: "#/components/schemas/WeekNotCounted", description: "Why the week isn't counted all the same when it is taken back; null: it is" }
                   can_take_back: { type: boolean }
             off_log:
@@ -16827,7 +16831,7 @@ components:
                 allOf:
                   - $ref: "#/components/schemas/WeekCounts"
                   - type: object
-                    required: [id, name, office, required, state, settled, not_counted, lessons, teachers, missing_students]
+                    required: [id, name, office, required, state, settled, not_counted, no_fines, lessons, teachers, missing_students]
                     properties:
                       id: { type: integer }
                       name: { type: string }
@@ -16835,6 +16839,7 @@ components:
                       required: { type: boolean }
                       state: { $ref: "#/components/schemas/WeekState" }
                       settled: { type: boolean }
+                      no_fines: { type: boolean, description: "The teachers had been told that the week was off, so nobody is fined, also when it is counted" }
                       not_counted: { $ref: "#/components/schemas/WeekNotCounted" }
                       lessons: { type: array, items: { type: string, format: date } }
                       teachers: { type: array, items: { type: string }, description: "Whose a fine is (the most of the week's lessons)" }

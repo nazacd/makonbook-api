@@ -1390,8 +1390,10 @@ worker work on beside the new schema.
 4. Rating → Lesson calendars: the groups that must be rated are the ones switched on there, as before.
 
 **Holidays.** Where HolliHop has no lesson days in a week nothing is due. To be sure, or for a branch: Rating → Weekly ratings → the
-week → *Mark this week as off*, ahead or until it is counted. Taken back, the week is counted as if it had never been marked; the
-page says beforehand what that means, and keeps who did it, when and why.
+week → *Mark this week as off*, ahead or until it is counted. Taken back more than a day before the week closes, everything is
+due again and its teachers get a notice; later than that nobody is fined for the week, whatever happens to the mark, because they were
+told it was off. A mark made only after the week closed (on Monday) leaves the fines as they were when it is taken back. The page says
+beforehand which of these it is, and keeps who did it, when and why.
 
 The week before that Monday closes by the old rules. The first weekly fines come a week later, on Monday at 12:00 (a
 rating made in time on a phone without a connection may come until then), and with them the summary in the admins' chat.

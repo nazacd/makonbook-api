@@ -13,16 +13,16 @@ import (
 
 var allOffices = scope.Offices{All: true}
 
-func (e weekEnv) takeBack(week string, now time.Time, office *int32) {
+func (e weekEnv) takeBack(now time.Time, office *int32) {
 	e.Helper()
-	if err := e.svc.UnmarkWeekOff(e.Context(), allOffices, "Lola", day(week), now, office, "It was the other branch"); err != nil {
+	if err := e.svc.UnmarkWeekOff(e.Context(), allOffices, "Lola", day("2027-01-04"), now, office, "It was the other branch"); err != nil {
 		e.Fatal(err)
 	}
 }
 
-func (e weekEnv) markOff(week string, now time.Time, office *int32) {
+func (e weekEnv) markOff(now time.Time, office *int32) {
 	e.Helper()
-	if err := e.svc.MarkWeekOff(e.Context(), allOffices, "Aziz", day(week), now, office, "Snow"); err != nil {
+	if err := e.svc.MarkWeekOff(e.Context(), allOffices, "Aziz", day("2027-01-04"), now, office, "Snow"); err != nil {
 		e.Fatal(err)
 	}
 }
@@ -35,20 +35,21 @@ func (e weekEnv) days() {
 	}
 }
 
-// N1, N2: a week marked as off and taken back is counted as if it had never
-// been marked, whenever that was: nothing is lost, and nothing is fined twice.
+// N1, N2: a mark made after the week had closed, or taken back in good time, is
+// as if it had never been: nothing is lost, and nothing is fined twice. (A mark
+// that stood when the week closed: weeks_review3_test.go.)
 func TestAMarkTakenBack(t *testing.T) {
 	one := int32(1)
 	for name, c := range map[string]struct {
 		mark, back time.Time
 		office     *int32
 	}{
-		"on Sunday evening":              {at("2027-01-10", "21:20"), at("2027-01-10", "21:50"), nil},
-		"marked on Wednesday":            {at("2027-01-06", "12:00"), at("2027-01-11", "09:00"), nil},
-		"a branch, back on Monday":       {at("2027-01-10", "21:20"), at("2027-01-11", "09:00"), &one},
-		"on Monday morning":              {at("2027-01-11", "09:00"), at("2027-01-11", "10:00"), nil},
-		"after the usual time":           {at("2027-01-10", "21:20"), at("2027-01-11", "15:00"), nil},
-		"a branch, after the usual time": {at("2027-01-08", "10:00"), at("2027-01-13", "15:00"), &one},
+		"on Monday morning":         {at("2027-01-11", "09:00"), at("2027-01-11", "10:00"), nil},
+		"at the last moment":        {at("2027-01-11", "00:00"), at("2027-01-11", "11:59"), nil},
+		"a branch, on Monday":       {at("2027-01-11", "09:00"), at("2027-01-11", "11:00"), &one},
+		"after the usual time":      {at("2027-01-11", "09:00"), at("2027-01-11", "15:00"), nil},
+		"a branch, two days later":  {at("2027-01-11", "09:00"), at("2027-01-13", "15:00"), &one},
+		"in the middle of the week": {at("2027-01-06", "12:00"), at("2027-01-08", "09:00"), nil},
 	} {
 		t.Run(name, func(t *testing.T) {
 			e := newWeek(t)
@@ -62,11 +63,11 @@ func TestAMarkTakenBack(t *testing.T) {
 					step = 20 * time.Minute
 				}
 				if !c.mark.IsZero() && !now.Before(c.mark) {
-					e.markOff("2027-01-04", c.mark, c.office)
+					e.markOff(c.mark, c.office)
 					c.mark = time.Time{}
 				}
 				if c.mark.IsZero() && !c.back.IsZero() && !now.Before(c.back) {
-					e.takeBack("2027-01-04", c.back, c.office)
+					e.takeBack(c.back, c.office)
 					c.back = time.Time{}
 				}
 				fines += e.tick(now)
@@ -98,8 +99,8 @@ func TestWhatTakingBackWillDo(t *testing.T) {
 	one := int32(1)
 	e.days()
 	e.save(3, 7, at("2027-01-10", "20:30"), all5(11, 4))
-	e.markOff("2027-01-04", at("2027-01-10", "21:20"), nil)
-	e.tick(at("2027-01-10", "21:30"))
+	e.markOff(at("2027-01-10", "20:40"), nil)
+	e.tick(at("2027-01-10", "20:50"))
 	if n := e.count(`SELECT count(*) FROM notifications WHERE person_kind = 'teacher'`); n != 0 {
 		t.Fatal("reminded")
 	}
@@ -115,9 +116,11 @@ func TestWhatTakingBackWillDo(t *testing.T) {
 		}
 	}
 	look(at("2027-01-10", "22:00"), 1, 4, true)
+	e.exec(`DELETE FROM rating_weeks_off; DELETE FROM rating_weeks_off_log`) // from here on: marked only on Monday
+	e.markOff(at("2027-01-11", "08:00"), nil)
 	look(at("2027-01-11", "09:00"), 1, 4, true)
 	// Marked for the branch as well: taking one of the two back counts nothing that the other still covers.
-	e.markOff("2027-01-04", at("2027-01-11", "09:30"), &one)
+	e.markOff(at("2027-01-11", "09:30"), &one)
 	look(at("2027-01-11", "09:31"), 2, 2, true)
 	if n := e.tick(at("2027-01-11", "12:00")); n != 0 {
 		t.Fatalf("fines: %d", n)
@@ -136,7 +139,7 @@ func TestWhatTakingBackWillDo(t *testing.T) {
 	if err := e.svc.UnmarkWeekOff(t.Context(), allOffices, "Lola", day("2027-01-04"), at("2027-01-12", "12:00"), nil, " "); !errors.As(err, &bad) {
 		t.Fatalf("without a reason: %v", err)
 	}
-	e.takeBack("2027-01-04", at("2027-01-12", "12:00"), nil)
+	e.takeBack(at("2027-01-12", "12:00"), nil)
 	if n := e.tick(at("2027-01-12", "12:10")); n != 2 {
 		t.Fatalf("the other branch's fines: %d", n)
 	}

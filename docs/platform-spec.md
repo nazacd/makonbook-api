@@ -1852,11 +1852,18 @@ Built in `internal/rating` (`weeks.go`: what a week is and the teachers' side, `
     teacher for any of them (a single lesson without a teacher is left out of the count). The summary names these groups, ten
     at most.
   The first three are decided once, as the settling begins (`rating_weeks`), and a week not counted has no figures anywhere.
-- **A mark taken back** (until a week after the usual settling) has one result, whenever it is: the week is counted as if it had
-  never been marked, at its usual time, or at the worker's next round when that has passed (the summary then says so). What is due
-  is kept all the while and only the settling looks at the mark; there are no reminders while it is there. Nobody can rate a
-  week that has closed. The panel says before the button is pressed how many ratings would become fines, and when. Every mark and
-  every taking back is kept with who, when and why (`rating_weeks_off_log`) and shown on the week.
+- **A mark taken back** (until a week after the usual settling): the week is counted, at its usual time, or at the worker's next round
+  when that has passed (the summary then says so). What is due is kept all the while and only the settling looks at the mark; there
+  are no reminders while it is there. **Nobody is ever fined for a week they were told is off** (`toldOff`, from the log below):
+  - taken back while the week is open, everything is due again from then on, and the teachers of the groups get a notice that the
+    week counts after all, with the deadline. With **less than 24 hours** (`TimeToRate`) left, nobody is fined for that week, and
+    the notice says so;
+  - when the mark **stood as the week closed**, taking it back counts the week for the figures only: missing ratings are missed, with
+    no fine, ever;
+  - a mark made only **after** the week had closed told nobody anything: taken back, the fines are as if it had never been made.
+  `pays` is false in such a week. The panel says before the button is pressed which of these it is, and how many ratings would become
+  fines. Every mark and every taking back is kept with who, when and why (`rating_weeks_off_log`) and shown on the week.
+- A week is closed only when none of its rows is open, whichever worker comes first.
 - **Any rating in the week counts**: the weekly one, or one of any lesson. **The week's grade**, 0 to 5 with one decimal: the
   mean of the weekly rating's five, else of the week's lessons' ratings.
 - **Due** (`week_obligations`): in a group that is switched on, each student of the group who **joined before the week's

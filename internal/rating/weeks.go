@@ -39,6 +39,9 @@ const (
 	// TakeBackFor is how long after the usual settling a mark as a week off
 	// can still be taken back: later the fines would come out of nowhere.
 	TakeBackFor = 7 * 24 * time.Hour
+	// TimeToRate is how long before a week closes a mark as off must have been
+	// taken back for its missed ratings to be fined.
+	TimeToRate = 24 * time.Hour
 	// clockSlack is how far a phone's clock may go back between saving and
 	// sending without having jumped.
 	clockSlack = time.Minute
@@ -208,6 +211,7 @@ type weekGroup struct {
 	unwritten bool
 	skip      string // why the week isn't counted for the group; "": it is, but for off
 	off       bool   // the office marked it as a week off
+	noFines   bool   // the teachers had been told that it was off (toldOff)
 	students  []*weekStudent
 	cal       *weekCalendar
 }
@@ -795,9 +799,12 @@ func (s *Service) TeacherWeek(ctx context.Context, teacher int32, day, now time.
 	if err != nil {
 		return TeacherWeek{}, err
 	}
+	if err := toldOff(ctx, q, sp, groups); err != nil {
+		return TeacherWeek{}, err
+	}
 	for _, g := range groups {
 		one := out.add(g)
-		out.Groups = append(out.Groups, TeacherWeekGroup{ID: g.ID, Name: g.Name, Office: g.Office, Required: g.Required, State: g.state(sp, today, now), NotCounted: g.notCounted(), Pays: slices.Contains(whoPays(g.taught), teacher),
+		out.Groups = append(out.Groups, TeacherWeekGroup{ID: g.ID, Name: g.Name, Office: g.Office, Required: g.Required, State: g.state(sp, today, now), NotCounted: g.notCounted(), Pays: !g.noFines && slices.Contains(whoPays(g.taught), teacher),
 			Lessons: dates(g.lessons), OpensOn: g.opensOn(), WeekCounts: one})
 	}
 	for _, o := range s.openWeeks(cfg, now) {

@@ -233,7 +233,7 @@ type Off = RatingWeek['off'][number];
 /** What marking the week does, now. */
 function markWords(d: RatingWeek): string {
   if (d.state === 'closed') return t('The week has closed. When it is marked, its missing ratings are not fined.');
-  return t('While it is marked, teachers aren’t asked to rate this week, and nobody is fined for it. They still can rate it.');
+  return t('While it is marked, teachers aren’t asked to rate this week, and nobody is fined for it. They still can rate it. If you take the mark back less than a day before the week closes, or later, nobody is fined for it either.');
 }
 
 /** What taking a mark back does, now. */
@@ -243,12 +243,19 @@ function takeBackWords(d: RatingWeek, o: Off): string {
     if (others && o.missing === 0) return t('The week stays off here: the other mark covers it too.');
   }
   if (o.otherwise) return `${t('The week isn’t counted all the same.')} ${t(SKIP[o.otherwise] ?? '')}`;
-  if (d.state !== 'closed') return t('The week is counted as if it had never been marked: teachers can rate it until {date}, 23:59, and what is missing becomes a fine on {when}.', { date: plainDate(d.closes_on), when: dateTime(d.settles_at) });
+  if (d.state === 'not_open') return t('The week hasn’t begun: it is then a week like any other.');
+  if (d.state !== 'closed') {
+    const until = { date: plainDate(d.closes_on), when: dateTime(d.settles_at) };
+    return o.no_fines
+      ? t('The week is then counted, and its teachers get a message now that they can rate it until {date}, 23:59. Nobody is fined for it: they were told it was a week off, and less than a day is left.', until)
+      : t('Everything is due again from now on. The teachers get a message now that they can rate the week until {date}, 23:59; what is missing becomes a fine on {when}.', until);
+  }
+  if (o.no_fines) return tn(o.missing, 'The week is then counted for the figures only: {n} rating is missing. Nobody is fined, because the teachers were told it was a week off when they could still rate it.', 'The week is then counted for the figures only: {n} ratings are missing. Nobody is fined, because the teachers were told it was a week off when they could still rate it.');
   if (o.missing === 0) return t('The week is counted as if it had never been marked. No rating is missing, so there will be no fine.');
   const n = { when: dateTime(d.settles_at) };
   return d.can_mark_off && !d.waiting_until
-    ? tn(o.missing, 'The week is counted as if it had never been marked. It has closed: nobody can rate it any more, and {n} missing rating becomes a fine on {when}.', 'The week is counted as if it had never been marked. It has closed: nobody can rate it any more, and {n} missing ratings become fines on {when}.', n)
-    : tn(o.missing, 'The week is counted as if it had never been marked. It has closed: nobody can rate it any more, and {n} missing rating becomes a fine within minutes.', 'The week is counted as if it had never been marked. It has closed: nobody can rate it any more, and {n} missing ratings become fines within minutes.');
+    ? tn(o.fined, 'The week is counted as if it had never been marked. It has closed: nobody can rate it any more, and {n} missing rating becomes a fine on {when}.', 'The week is counted as if it had never been marked. It has closed: nobody can rate it any more, and {n} missing ratings become fines on {when}.', n)
+    : tn(o.fined, 'The week is counted as if it had never been marked. It has closed: nobody can rate it any more, and {n} missing rating becomes a fine within minutes.', 'The week is counted as if it had never been marked. It has closed: nobody can rate it any more, and {n} missing ratings become fines within minutes.');
 }
 
 const whose = (o: { office_id: number | null; office: string }) => (o.office_id === null ? t('The whole school') : o.office);
@@ -404,6 +411,7 @@ function GroupRow({ group: g }: { group: Group }) {
           <span className="faint">{g.due > 0 ? t('All rated') : t('Nothing due')}</span>
         ) : (
           <span style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+            {g.no_fines && <span className="small faint" style={{ flexBasis: '100%' }}>{t('No fines: the teachers were told it was a week off')}</span>}
             {g.missing_students.map((s) => (
               <span key={s.client_id} className={`chip plain ${s.fine?.status === 'waived' ? 'success' : s.fine ? 'danger' : 'warning'}`} title={!s.fine ? undefined : s.fine.status === 'waived' ? t('Waived') : uzs(s.fine.amount_uzs)}>
                 {s.name}

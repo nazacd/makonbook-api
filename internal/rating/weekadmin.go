@@ -3,9 +3,11 @@ package rating
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"slices"
 	"sort"
+	"strings"
 	"time"
 	"unicode/utf8"
 
@@ -16,6 +18,7 @@ import (
 	"github.com/nazacd/makonbook-api/internal/platform/httpx"
 	"github.com/nazacd/makonbook-api/internal/platform/postgres"
 	"github.com/nazacd/makonbook-api/internal/platform/scope"
+	"github.com/nazacd/makonbook-api/internal/push"
 	"github.com/nazacd/makonbook-api/internal/rating/ratingdb"
 )
 
@@ -80,6 +83,10 @@ type WeekOff struct {
 	// Missing are the ratings due and not given that count again when this
 	// mark is taken back (0 while another mark covers them).
 	Missing int `json:"missing"`
+	// NoFines: taking it back now would fine nobody, because the teachers were
+	// told that the week is off; Fined: how many of Missing would become fines.
+	NoFines bool `json:"no_fines"`
+	Fined   int  `json:"fined"`
 	// Otherwise: why the week isn't counted all the same when the mark is taken
 	// back; null: it is.
 	Otherwise *string `json:"otherwise"`
@@ -104,9 +111,10 @@ func (s *Service) MarkWeekOff(ctx context.Context, sc scope.Offices, by string, 
 	return s.changeWeekOff(ctx, sc, by, day, now, office, true, reason)
 }
 
-// UnmarkWeekOff takes the mark back: the week is counted as if it had never
-// been marked, at its usual time, or at the worker's next round when that has
-// passed. ErrNotFound if there was none, ErrClosed TakeBackFor after the usual
+// UnmarkWeekOff takes the mark back: the week is counted, at its usual time, or
+// at the worker's next round when that has passed. While the week is open its
+// teachers are told. Nobody is fined for a week they were told is off
+// (toldOff). ErrNotFound if there was none, ErrClosed TakeBackFor after the usual
 // time.
 func (s *Service) UnmarkWeekOff(ctx context.Context, sc scope.Offices, by string, day, now time.Time, office *int32, reason string) error {
 	return s.changeWeekOff(ctx, sc, by, day, now, office, false, reason)
@@ -173,8 +181,109 @@ func (s *Service) changeWeekOff(ctx context.Context, sc scope.Offices, by string
 		if err != nil {
 			return err
 		}
-		return q.LogWeekOff(ctx, ratingdb.LogWeekOffParams{Week: week, OfficeID: of, Off: off, Reason: reason, ByName: by, At: pgtype.Timestamptz{Time: now, Valid: true}})
+		if err := q.LogWeekOff(ctx, ratingdb.LogWeekOffParams{Week: week, OfficeID: of, Off: off, Reason: reason, ByName: by, At: pgtype.Timestamptz{Time: now, Valid: true}}); err != nil || off {
+			return err
+		}
+		return s.tellCountsAfterAll(ctx, tx, sp, of, now)
 	})
+}
+
+// toldOff says for which groups the teachers had been told that the week is off:
+// a mark of theirs stood when the week closed, or was taken back less than
+// TimeToRate before. For those nobody is fined, whatever becomes of the mark.
+// One made only after the week had closed told nobody anything.
+func toldOff(ctx context.Context, q *ratingdb.Queries, sp span, groups []*weekGroup) error {
+	log, err := q.WeekOffLog(ctx, date(sp.week))
+	if err != nil {
+		return err
+	}
+	for _, g := range groups {
+		g.noFines = stoodInTheEnd(log, pgtype.Int4{}, sp, time.Time{}) || (g.OfficeID.Valid && stoodInTheEnd(log, g.OfficeID, sp, time.Time{}))
+	}
+	return nil
+}
+
+// stoodInTheEnd: a mark for the office (or the school) stood when the week
+// closed or in its last day, by the log (newest first). until: when one that
+// stands still would be taken back; zero: it stays.
+func stoodInTheEnd(log []ratingdb.WeekOffLogRow, office pgtype.Int4, sp span, until time.Time) bool {
+	late := sp.closesAt.Add(-TimeToRate)
+	var from time.Time // of the mark that stands
+	for i := len(log) - 1; i >= 0; i-- {
+		l := log[i]
+		switch {
+		case l.OfficeID != office:
+		case l.Off:
+			if from.IsZero() {
+				from = l.At.Time
+			}
+		default:
+			if !from.IsZero() && from.Before(sp.closesAt) && l.At.Time.After(late) {
+				return true
+			}
+			from = time.Time{}
+		}
+	}
+	return !from.IsZero() && from.Before(sp.closesAt) && (until.IsZero() || until.After(late))
+}
+
+// tellCountsAfterAll tells the teachers of the groups a mark covered that the
+// week counts after all, while it is open: until when they can rate it.
+func (s *Service) tellCountsAfterAll(ctx context.Context, tx pgx.Tx, sp span, office pgtype.Int4, now time.Time) error {
+	today := s.today(now)
+	if sp.state(today, now) != WeekOpen {
+		return nil
+	}
+	q := ratingdb.New(tx)
+	ids, err := q.RequiredGroups(ctx)
+	if err != nil {
+		return err
+	}
+	groups, err := s.loadWeek(ctx, q, ids, sp.week, today)
+	if err != nil {
+		return err
+	}
+	if err := toldOff(ctx, q, sp, groups); err != nil {
+		return err
+	}
+	names, fines := map[int32][]string{}, map[int32]bool{}
+	for _, g := range groups {
+		if (office.Valid && g.OfficeID != office) || g.notCounted() != nil || len(g.lessons) == 0 {
+			continue
+		}
+		teachers, err := q.ActiveTeachers(ctx, g.teachers)
+		if err != nil {
+			return err
+		}
+		for _, t := range teachers {
+			names[t] = append(names[t], g.Name)
+			fines[t] = fines[t] || !g.noFines
+		}
+	}
+	for t, of := range names {
+		until := sp.closesOn.Format("Monday")
+		if sp.closesOn.Sub(today) >= 7*24*time.Hour {
+			until = sp.closesOn.Format("2 January")
+		}
+		body := fmt.Sprintf("The week of %s is not a week off any more for %s. ", weekWords(sp.week), andList(of))
+		if fines[t] {
+			body += "Please rate your students until " + until + ", 23:59."
+		} else {
+			body += "You can rate your students until " + until + ", 23:59. Nobody is fined for this week."
+		}
+		if _, err := push.Notify(ctx, tx, push.Notice{PersonKind: push.KindTeacher, PersonID: t, Kind: "rating", Link: "/rating",
+			Title: "This week counts after all", Body: body, Expires: sp.closesAt}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func andList(names []string) string {
+	if len(names) < 2 {
+		return strings.Join(names, "")
+	}
+	return strings.Join(names[:len(names)-1], ", ") + " and " + names[len(names)-1]
 }
 
 // canTakeBack: a mark can be taken back while the week isn't being settled,
@@ -248,6 +357,9 @@ type AdminWeekGroup struct {
 	Lessons    []string `json:"lessons"`
 	Teachers   []string `json:"teachers"`
 	WeekCounts
+	// NoFines: the teachers were told that the week was off, so nobody is
+	// fined, also when it is counted.
+	NoFines         bool             `json:"no_fines"`
 	MissingStudents []MissingStudent `json:"missing_students"`
 }
 
@@ -315,6 +427,9 @@ func (s *Service) AdminWeek(ctx context.Context, sc scope.Offices, day, now time
 			teacherIDs[t] = true
 		}
 	}
+	if err := toldOff(ctx, q, sp, groups); err != nil {
+		return AdminWeek{}, err
+	}
 	if err := s.missingUnderMarks(ctx, q, sp, now, ids, groups, &out); err != nil {
 		return AdminWeek{}, err
 	}
@@ -347,7 +462,7 @@ func (s *Service) AdminWeek(ctx context.Context, sc scope.Offices, day, now time
 		if len(g.lessons) == 0 && len(ended) == 0 {
 			continue
 		}
-		v := AdminWeekGroup{ID: g.ID, Name: g.Name, Office: g.Office, Required: g.Required, State: g.state(sp, today, now), Settled: g.Settled, NotCounted: g.notCounted(),
+		v := AdminWeekGroup{ID: g.ID, Name: g.Name, Office: g.Office, Required: g.Required, State: g.state(sp, today, now), Settled: g.Settled, NotCounted: g.notCounted(), NoFines: g.noFines,
 			Lessons: dates(g.lessons), Teachers: []string{}, MissingStudents: []MissingStudent{}}
 		if today.Before(sp.week) && g.skip == SkipDays {
 			v.NotCounted = nil
@@ -543,6 +658,21 @@ func (s *Service) missingUnderMarks(ctx context.Context, q *ratingdb.Queries, sp
 			return nil
 		}
 	}
+	log, err := q.WeekOffLog(ctx, date(sp.week))
+	if err != nil {
+		return err
+	}
+	// fined: a rating missing in the group would be, were every mark taken back now.
+	fined := func(g *weekGroup) bool {
+		return !stoodInTheEnd(log, pgtype.Int4{}, sp, now) && !(g.OfficeID.Valid && stoodInTheEnd(log, g.OfficeID, sp, now))
+	}
+	for i, o := range out.Off {
+		var of pgtype.Int4
+		if o.OfficeID != nil {
+			of = pgtype.Int4{Int32: *o.OfficeID, Valid: true}
+		}
+		out.Off[i].NoFines = stoodInTheEnd(log, of, sp, now) || (of.Valid && stoodInTheEnd(log, pgtype.Int4{}, sp, now))
+	}
 	kept := map[groupStudent]bool{}
 	for _, r := range rows {
 		kept[groupStudent{r.GroupID, r.StudentClientID}] = true
@@ -562,6 +692,9 @@ func (s *Service) missingUnderMarks(ctx context.Context, q *ratingdb.Queries, sp
 		for _, st := range g.students {
 			if st.owed && !st.rated() && (now.Before(sp.closesAt) || kept[groupStudent{g.ID, st.id}]) {
 				only.Missing++
+				if fined(g) {
+					only.Fined++
+				}
 			}
 		}
 	}
