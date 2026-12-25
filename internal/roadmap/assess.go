@@ -542,13 +542,16 @@ func (s *Service) Submit(ctx context.Context, who Who, id string, in Answers) (A
 // marker: those are marked here, before the assessment is locked, and
 // remembered.
 func (s *Service) grader(ctx context.Context, row roadmapdb.RoadmapAssessment, in Answers) (func(context.Context, practice.PackageQuestion, string) (bool, error), error) {
-	type key struct{ id, answer string }
+	type key struct {
+		id, answer string
+		version    int32 // corrected in between: marked by the new answer
+	}
 	known := map[key]bool{}
 	grade := func(ctx context.Context, q practice.PackageQuestion, answer string) (bool, error) {
 		if !q.Own {
 			return q.Correct(answer), nil
 		}
-		k := key{q.ID, answer}
+		k := key{q.ID, answer, q.Version}
 		if right, ok := known[k]; ok {
 			return right, nil
 		}

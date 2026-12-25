@@ -65,8 +65,8 @@ type Options struct {
 	QuestionCuts bool
 	// MaxQuestions an outline may count; more is no import (0: any number).
 	MaxQuestions int
-	// ReadWhole: the percent of an unnumbered part's questions that must be
-	// read whole (0: 90). Fewer than all are told to the Book (Short).
+	// ReadWhole: the percent of a part's questions that must be read whole
+	// (0: 90). Fewer than all are told to the Book (Short).
 	ReadWhole int
 	// MaxAnswer is a written answer's longest form (0: 12).
 	MaxAnswer int
@@ -667,7 +667,7 @@ func (s *Importer) readModule(ctx context.Context, part []byte, subject string, 
 		}
 	}
 	missing := unread(byNumber, m)
-	if len(missing)*10 > m.Questions {
+	if len(missing)*100 > m.Questions*(100-s.readWhole()) {
 		msg := fmt.Sprintf("%s: Claude couldn't read %s whole (%s).", where, numberList(missing), whyUnread(byNumber, missing))
 		if notes := readNotes(byNumber); notes != "" {
 			msg += " Its note: " + notes
@@ -887,19 +887,17 @@ func numberList(ns []int) string {
 	return "questions " + strings.Join(parts[:len(parts)-1], ", ") + " and " + parts[len(parts)-1]
 }
 
-// readShort says what is wrong with a module's read, or "": too few
-// questions Claude could read whole (a stem, and choices for a multiple
-// choice one) for the count the outline gave, with Claude's own notes.
-func readShort(read []ReadQuestion, expected int) string { return shortOf(read, expected, 90) }
-
-func (s *Importer) short(read []ReadQuestion, expected int) string {
+func (s *Importer) readWhole() int {
 	if s.ReadWhole > 0 {
-		return shortOf(read, expected, s.ReadWhole)
+		return s.ReadWhole
 	}
-	return readShort(read, expected)
+	return 90
 }
 
-func shortOf(read []ReadQuestion, expected, percent int) string {
+// short says what is wrong with a module's read, or "": too few
+// questions Claude could read whole (a stem, and choices for a multiple
+// choice one) for the count the outline gave, with Claude's own notes.
+func (s *Importer) short(read []ReadQuestion, expected int) string {
 	var notes []string
 	for _, r := range read {
 		if note := strings.TrimSpace(r.Unclear); note != "" && !slices.Contains(notes, clip(note, 300)) && len(notes) < 3 {
@@ -908,7 +906,7 @@ func shortOf(read []ReadQuestion, expected, percent int) string {
 	}
 	n := wholeCount(read)
 	// The outline's count can be off by one or so: a tenth is let through.
-	if n > 0 && n*100 >= expected*percent {
+	if n > 0 && n*100 >= expected*s.readWhole() {
 		return ""
 	}
 	msg := fmt.Sprintf("Claude read %d whole questions where the outline counted %d.", n, expected)

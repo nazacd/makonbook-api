@@ -26,7 +26,7 @@ import (
 const MaxPicture = 900 << 10
 
 const (
-	maxPictureSide  = 6000 // pixels, before it is made smaller
+	maxPictureSide  = 4000 // pixels, before it is made smaller
 	keptPictureSide = 1400
 )
 

@@ -261,6 +261,23 @@ func (q *Queries) DropParts(ctx context.Context, uploadID int64) error {
 	return err
 }
 
+const dropSpareUploads = `-- name: DropSpareUploads :exec
+DELETE FROM homework_uploads u
+WHERE u.teacher_id = $1 AND u.set_id IS NULL
+  AND u.id NOT IN (SELECT x.id FROM homework_uploads x WHERE x.teacher_id = $1 AND x.set_id IS NULL ORDER BY x.id DESC LIMIT $2)
+`
+
+type DropSpareUploadsParams struct {
+	TeacherID int32
+	Keep      int32
+}
+
+// A teacher's unfinished uploads but the latest few: their parts take room.
+func (q *Queries) DropSpareUploads(ctx context.Context, arg DropSpareUploadsParams) error {
+	_, err := q.db.Exec(ctx, dropSpareUploads, arg.TeacherID, arg.Keep)
+	return err
+}
+
 const finishImport = `-- name: FinishImport :exec
 UPDATE homework_imports SET finished_at = now(), heartbeat_at = now(), error = $1,
        questions = (SELECT count(*) FROM homework_set_questions q WHERE q.set_id = homework_imports.set_id)
@@ -793,15 +810,17 @@ func (q *Queries) InsertQuestion(ctx context.Context, arg InsertQuestionParams) 
 
 const insertSet = `-- name: InsertSet :one
 
-INSERT INTO homework_sets (teacher_id, title, subject, state, file_name, file_sha, pages)
-VALUES ($1, $2, $3, 'reading', $4, $5, $6)
+INSERT INTO homework_sets (id, teacher_id, title, subject, state, file, file_name, file_sha, pages)
+VALUES ($1, $2, $3, $4, 'reading', $5, $6, $7, $8)
 RETURNING id, teacher_id, title, subject, state, problem, note, file, file_name, file_sha, pages, page_files, old_files, archived_at, created_at, updated_at
 `
 
 type InsertSetParams struct {
+	ID        pgtype.UUID
 	TeacherID int32
 	Title     string
 	Subject   string
+	File      pgtype.Text
 	FileName  string
 	FileSha   []byte
 	Pages     pgtype.Int4
@@ -810,9 +829,11 @@ type InsertSetParams struct {
 // Sets ------------------------------------------------------------------------------
 func (q *Queries) InsertSet(ctx context.Context, arg InsertSetParams) (HomeworkSet, error) {
 	row := q.db.QueryRow(ctx, insertSet,
+		arg.ID,
 		arg.TeacherID,
 		arg.Title,
 		arg.Subject,
+		arg.File,
 		arg.FileName,
 		arg.FileSha,
 		arg.Pages,
@@ -1713,20 +1734,6 @@ func (q *Queries) SetFigures(ctx context.Context, arg SetFiguresParams) error {
 		arg.SetID,
 		arg.Number,
 	)
-	return err
-}
-
-const setFile = `-- name: SetFile :exec
-UPDATE homework_sets SET file = $1 WHERE id = $2
-`
-
-type SetFileParams struct {
-	File pgtype.Text
-	ID   pgtype.UUID
-}
-
-func (q *Queries) SetFile(ctx context.Context, arg SetFileParams) error {
-	_, err := q.db.Exec(ctx, setFile, arg.File, arg.ID)
 	return err
 }
 

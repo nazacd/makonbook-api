@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/ledongthuc/pdf"
@@ -28,6 +29,10 @@ const PartSize = 512 << 10
 
 // uploadKept is how long an upload that wasn't finished waits.
 const uploadKept = 24 * time.Hour
+
+// unfinishedKept is how many unfinished uploads a teacher has at most: a new
+// one takes the place of the oldest.
+const unfinishedKept = 5
 
 // UploadInput is what comes with a file.
 type UploadInput struct {
@@ -90,6 +95,9 @@ func (s *Service) StartUpload(ctx context.Context, teacher int32, in UploadInput
 	}
 	if err := q.StartUpload(ctx, ownhomeworkdb.StartUploadParams{TeacherID: teacher, Key: key, Size: int32(in.Size), Name: name, //nolint:gosec // at most 40 MB
 		Subject: in.Subject, Title: title}); err != nil {
+		return Upload{}, err
+	}
+	if err := q.DropSpareUploads(ctx, ownhomeworkdb.DropSpareUploadsParams{TeacherID: teacher, Keep: unfinishedKept}); err != nil {
 		return Upload{}, err
 	}
 	if up, err = q.GetUpload(ctx, ownhomeworkdb.GetUploadParams{TeacherID: teacher, Key: key}); err != nil {
@@ -193,11 +201,6 @@ func (s *Service) FinishUpload(ctx context.Context, teacher int32, key string, a
 				return err
 			}
 		}
-		// Counted and let in one at a time, so two uploads at once don't
-		// both take the last import.
-		if err := q.LockLimits(ctx, lockLimits); err != nil {
-			return err
-		}
 		l, err := s.limits(ctx, q, teacher)
 		if err != nil {
 			return err
@@ -212,16 +215,24 @@ func (s *Service) FinishUpload(ctx context.Context, teacher int32, key string, a
 		if pages > l.MaxPages {
 			return tooManyPages(pages, l.MaxPages)
 		}
-		row, err := q.InsertSet(ctx, ownhomeworkdb.InsertSetParams{TeacherID: teacher, Title: up.Title, Subject: up.Subject, FileName: up.Name,
-			FileSha: sum[:], Pages: pgtype.Int4{Int32: int32(pages), Valid: pages > 0}}) //nolint:gosec // small
-		if err != nil {
-			return err
-		}
-		id, file = row.ID, fileKey(row.ID, "original.pdf")
+		id = pgtype.UUID{Bytes: uuid.New(), Valid: true}
+		file = fileKey(id, "original.pdf")
 		if err := s.store.Put(ctx, file, body, "application/pdf"); err != nil {
 			return err
 		}
-		if err := q.SetFile(ctx, ownhomeworkdb.SetFileParams{ID: id, File: text(file)}); err != nil {
+		// Counted and let in one at a time, so two uploads at once don't
+		// both take the last import.
+		if err := q.LockLimits(ctx, lockLimits); err != nil {
+			return err
+		}
+		if l, err = s.limits(ctx, q, teacher); err != nil {
+			return err
+		}
+		if err := l.refusal(); err != nil {
+			return err
+		}
+		if _, err := q.InsertSet(ctx, ownhomeworkdb.InsertSetParams{ID: id, TeacherID: teacher, Title: up.Title, Subject: up.Subject, File: text(file), FileName: up.Name,
+			FileSha: sum[:], Pages: pgtype.Int4{Int32: int32(pages), Valid: pages > 0}}); err != nil { //nolint:gosec // small
 			return err
 		}
 		if _, err := q.InsertImport(ctx, ownhomeworkdb.InsertImportParams{SetID: id, TeacherID: teacher, Pages: int32(pages)}); err != nil { //nolint:gosec // small

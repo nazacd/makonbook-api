@@ -3812,7 +3812,7 @@ solutions), its steps kept in `homework_imports`, so a restart or **Try again** 
   in the worker itself (`internal/platform/pdfpages`: PDFium in a WebAssembly sandbox with no files, no network, 400 MB and 90 seconds
   a page at most);
 - figures are shown **as they are printed** (no redraw), and each question is cut out of its page as a light JPEG, as is every page;
-- at most 120 questions; of a part whose questions have no numbers 60 % must be read whole, and fewer than the PDF seems to have is told on the set (`note`).
+- at most 120 questions; 60 % of a part must be read whole, and fewer than the PDF seems to have is told on the set (`note`).
 
 The teacher gets a notification (kind `homework`, category `teaching`): "Ready to check", "Ready to give", or "Couldn't read" with a plain
 reason and what to do (`problem`: `no_questions`, `too_many_questions`, `too_many_pages`, `unreadable`, `unclear`, `stopped`; the last two can be

@@ -30,6 +30,12 @@ INSERT INTO homework_uploads (teacher_id, key, size, name, subject, title)
 VALUES (@teacher_id, @key, @size, @name, @subject, @title)
 ON CONFLICT (teacher_id, key) DO NOTHING;
 
+-- A teacher's unfinished uploads but the latest few: their parts take room.
+-- name: DropSpareUploads :exec
+DELETE FROM homework_uploads u
+WHERE u.teacher_id = @teacher_id AND u.set_id IS NULL
+  AND u.id NOT IN (SELECT x.id FROM homework_uploads x WHERE x.teacher_id = @teacher_id AND x.set_id IS NULL ORDER BY x.id DESC LIMIT @keep);
+
 -- name: GetUpload :one
 SELECT * FROM homework_uploads WHERE teacher_id = @teacher_id AND key = @key;
 
@@ -60,12 +66,9 @@ WHERE (set_id IS NULL AND created_at < @unfinished) OR created_at < @finished;
 -- Sets ------------------------------------------------------------------------------
 
 -- name: InsertSet :one
-INSERT INTO homework_sets (teacher_id, title, subject, state, file_name, file_sha, pages)
-VALUES (@teacher_id, @title, @subject, 'reading', @file_name, @file_sha, sqlc.narg(pages))
+INSERT INTO homework_sets (id, teacher_id, title, subject, state, file, file_name, file_sha, pages)
+VALUES (@id, @teacher_id, @title, @subject, 'reading', @file, @file_name, @file_sha, sqlc.narg(pages))
 RETURNING *;
-
--- name: SetFile :exec
-UPDATE homework_sets SET file = @file WHERE id = @id;
 
 -- The teacher's latest set made from the same file.
 -- name: SetOfFile :one
