@@ -664,7 +664,7 @@ func (s *Service) missingUnderMarks(ctx context.Context, q *ratingdb.Queries, sp
 	}
 	// fined: a rating missing in the group would be, were every mark taken back now.
 	fined := func(g *weekGroup) bool {
-		return !stoodInTheEnd(log, pgtype.Int4{}, sp, now) && !(g.OfficeID.Valid && stoodInTheEnd(log, g.OfficeID, sp, now))
+		return !stoodInTheEnd(log, pgtype.Int4{}, sp, now) && (!g.OfficeID.Valid || !stoodInTheEnd(log, g.OfficeID, sp, now))
 	}
 	for i, o := range out.Off {
 		var of pgtype.Int4
