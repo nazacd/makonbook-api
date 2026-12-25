@@ -3536,8 +3536,9 @@ export interface paths {
         };
         /**
          * The teacher's bookings of support sessions
-         * @description Spec 36.7. Those to come (and those the support teacher or the office cancelled, whose time hasn't passed: they can be
-         *     booked again in one step), and 60 days back with who came. Any teacher; `support_teacher` is the one attached to them.
+         * @description Spec 36.7. Every one to come (and those the support teacher or the office cancelled, whose time hasn't passed: they can be
+         *     booked again in one step), and a page of the others with who came. Any teacher; `support_teacher` is the one attached to them.
+         *     422 `invalid_support` for a page that can't be.
          */
         get: operations["supportBookings"];
         put?: never;
@@ -10445,6 +10446,8 @@ export interface components {
             message: string;
             /** @description lesson: who */
             students: components["schemas"]["SupportPerson"][];
+            /** @description lesson: false when they may have it (an extra lesson of their group) */
+            sure: boolean;
         };
         SupportBookWith: {
             /** @description The support teacher attached to the teacher */
@@ -10478,6 +10481,8 @@ export interface components {
             starts_at: string;
             /** Format: date-time */
             ends_at: string;
+            /** @description False: a lesson of the student's group on a day that isn't one of theirs in HolliHop. They may have it */
+            sure: boolean;
         };
         SupportBookStudent: {
             id: number;
@@ -10492,10 +10497,12 @@ export interface components {
             starts_at: string;
             /** Format: date-time */
             ends_at: string;
-            /** @description None of the chosen students is busy (none chosen, none of all) */
+            /** @description None of the chosen students is busy or may be (none chosen, none of all) */
             suits: boolean;
             /** @description The listed students who are busy then */
             busy: number[];
+            /** @description Those who may have a lesson then: the teacher decides */
+            maybe: number[];
         };
         SupportBookOptions: components["schemas"]["SupportBookWith"] & {
             /**
@@ -10538,6 +10545,7 @@ export interface components {
                 same_topic: boolean;
                 suits: boolean;
                 busy: number[];
+                maybe: number[];
             }[];
         };
         SupportBooking: {
@@ -23988,7 +23996,12 @@ export interface operations {
     };
     supportBookings: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Of `past` */
+                offset?: number;
+                /** @description Of `past` */
+                limit?: number;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -24002,15 +24015,18 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SupportBookWith"] & {
-                        /** @description By time */
+                        /** @description By time, all of them on every page */
                         coming: components["schemas"]["SupportBooking"][];
-                        /** @description Latest first */
+                        /** @description Latest first, a page */
                         past: components["schemas"]["SupportBooking"][];
+                        /** @description How many past ones there are (0 on a page past the end) */
+                        past_total: number;
                     };
                 };
             };
             401: components["responses"]["Error"];
             403: components["responses"]["Error"];
+            422: components["responses"]["Error"];
         };
     };
     bookSupport: {
@@ -24167,6 +24183,8 @@ export interface operations {
                     /** @description The whole list */
                     student_ids?: number[];
                     note?: string;
+                    /** @description Whether others may join. Closing leaves those in it; 422 `invalid_support` while another teacher's booking is in the session, or the support teacher planned it (send `starts_at` too, to have a session of one's own). Without effect with `session_id` */
+                    only_mine?: boolean;
                     /** @description Told to the students left out */
                     reason?: string;
                 };

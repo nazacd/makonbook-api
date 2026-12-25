@@ -5124,11 +5124,15 @@ paths:
     get:
       summary: The teacher's bookings of support sessions
       description: |
-        Spec 36.7. Those to come (and those the support teacher or the office cancelled, whose time hasn't passed: they can be
-        booked again in one step), and 60 days back with who came. Any teacher; `support_teacher` is the one attached to them.
+        Spec 36.7. Every one to come (and those the support teacher or the office cancelled, whose time hasn't passed: they can be
+        booked again in one step), and a page of the others with who came. Any teacher; `support_teacher` is the one attached to them.
+        422 `invalid_support` for a page that can't be.
       operationId: supportBookings
       tags: [support]
       security: [{ bearer: [] }]
+      parameters:
+        - { name: offset, in: query, schema: { type: integer, minimum: 0, default: 0 }, description: Of `past` }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 20 }, description: Of `past` }
       responses:
         "200":
           description: The bookings
@@ -5138,12 +5142,14 @@ paths:
                 allOf:
                   - $ref: "#/components/schemas/SupportBookWith"
                   - type: object
-                    required: [coming, past]
+                    required: [coming, past, past_total]
                     properties:
-                      coming: { type: array, items: { $ref: "#/components/schemas/SupportBooking" }, description: By time }
-                      past: { type: array, items: { $ref: "#/components/schemas/SupportBooking" }, description: Latest first }
+                      coming: { type: array, items: { $ref: "#/components/schemas/SupportBooking" }, description: "By time, all of them on every page" }
+                      past: { type: array, items: { $ref: "#/components/schemas/SupportBooking" }, description: "Latest first, a page" }
+                      past_total: { type: integer, description: "How many past ones there are (0 on a page past the end)" }
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
     post:
       summary: Book a support session for the teacher's own students
       description: |
@@ -5248,6 +5254,7 @@ paths:
                 subject: { type: string, enum: [english, math] }
                 student_ids: { type: array, minItems: 1, maxItems: 50, items: { type: integer }, description: The whole list }
                 note: { type: string, maxLength: 500 }
+                only_mine: { type: boolean, description: "Whether others may join. Closing leaves those in it; 422 `invalid_support` while another teacher's booking is in the session, or the support teacher planned it (send `starts_at` too, to have a session of one's own). Without effect with `session_id`" }
                 reason: { type: string, maxLength: 300, description: Told to the students left out }
       responses:
         "200":
@@ -13628,7 +13635,7 @@ components:
     SupportProblem:
       type: object
       description: "Something changed under a booking. The lesson still stands until somebody moves or cancels it."
-      required: [code, message, students]
+      required: [code, message, students, sure]
       properties:
         code:
           type: string
@@ -13636,6 +13643,7 @@ components:
           description: "support_off: the support teacher is off or gone; lesson: a student has a lesson then; support_lesson, homework_check: the support teacher has one then; hours: outside their weekly hours; detached: no longer this teacher's support teacher"
         message: { type: string }
         students: { type: array, items: { $ref: "#/components/schemas/SupportPerson" }, description: "lesson: who" }
+        sure: { type: boolean, description: "lesson: false when they may have it (an extra lesson of their group)" }
 
     SupportBookWith:
       type: object
@@ -13662,12 +13670,13 @@ components:
 
     SupportBusy:
       type: object
-      required: [kind, name, starts_at, ends_at]
+      required: [kind, name, starts_at, ends_at, sure]
       properties:
         kind: { type: string, enum: [lesson, support] }
         name: { type: string, description: "The group's, or the support session's topic" }
         starts_at: { type: string, format: date-time }
         ends_at: { type: string, format: date-time }
+        sure: { type: boolean, description: "False: a lesson of the student's group on a day that isn't one of theirs in HolliHop. They may have it" }
 
     SupportBookStudent:
       type: object
@@ -13681,12 +13690,13 @@ components:
 
     SupportFreeSlot:
       type: object
-      required: [starts_at, ends_at, suits, busy]
+      required: [starts_at, ends_at, suits, busy, maybe]
       properties:
         starts_at: { type: string, format: date-time }
         ends_at: { type: string, format: date-time }
-        suits: { type: boolean, description: "None of the chosen students is busy (none chosen, none of all)" }
+        suits: { type: boolean, description: "None of the chosen students is busy or may be (none chosen, none of all)" }
         busy: { type: array, items: { type: integer }, description: The listed students who are busy then }
+        maybe: { type: array, items: { type: integer }, description: "Those who may have a lesson then: the teacher decides" }
 
     SupportBookOptions:
       allOf:
@@ -13707,7 +13717,7 @@ components:
               description: Planned sessions of the support teacher with places left, the same topic first
               items:
                 type: object
-                required: [session_id, topic, starts_at, ends_at, room, places, taken, same_topic, suits, busy]
+                required: [session_id, topic, starts_at, ends_at, room, places, taken, same_topic, suits, busy, maybe]
                 properties:
                   session_id: { type: string, format: uuid }
                   topic: { $ref: "#/components/schemas/SupportTopicRef" }
@@ -13719,6 +13729,7 @@ components:
                   same_topic: { type: boolean }
                   suits: { type: boolean }
                   busy: { type: array, items: { type: integer } }
+                  maybe: { type: array, items: { type: integer } }
 
     SupportBooking:
       type: object

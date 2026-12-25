@@ -35,11 +35,6 @@ const (
 	studentLock  = 0x73757070 // the students' advisory locks ("supp")
 )
 
-// TeacherBooks says whether the teacher who booked may change and cancel a
-// booking too, not only the student and the support teacher (proposed to the
-// owner, not confirmed yet).
-const TeacherBooks = true
-
 // The statuses of a booking.
 const (
 	BookingBooked    = "booked"
@@ -114,6 +109,7 @@ type ChangeInput struct {
 	TopicText  string     `json:"topic_text"`
 	Subject    string     `json:"subject"`
 	Note       *string    `json:"note"`
+	OnlyMine   *bool      `json:"only_mine"`
 	Reason     string     `json:"reason"` // told to the students left out
 }
 
@@ -362,6 +358,9 @@ func (s *Service) Book(ctx context.Context, teacher int32, in BookInput) (out Bo
 		if err := lockStudents(ctx, q, students); err != nil {
 			return err
 		}
+		if in.SessionID != "" {
+			in.OnlyMine = false // others are in it
+		}
 		p := placing{t: t, students: students, onlyMine: in.OnlyMine}
 		if in.SessionID != "" {
 			p.join = in.SessionID
@@ -381,7 +380,7 @@ func (s *Service) Book(ctx context.Context, teacher int32, in BookInput) (out Bo
 			return err
 		}
 		if id, err = q.InsertBooking(ctx, supportdb.InsertBookingParams{Key: key, TeacherID: teacher, SessionID: session.ID,
-			OnlyMine: in.OnlyMine, Note: note}); err != nil {
+			OnlyMine: in.OnlyMine, MaybeOk: p.maybe, Note: note}); err != nil {
 			return err
 		}
 		booker, err := bookerName(ctx, q, id, session.ID)
@@ -389,7 +388,7 @@ func (s *Service) Book(ctx context.Context, teacher int32, in BookInput) (out Bo
 			return err
 		}
 		for _, student := range students {
-			if err := seat(ctx, q, student, pgtype.UUID{}, id, session); err != nil {
+			if err := s.seat(ctx, q, student, supportdb.BookingStudentsRow{}, id, session); err != nil {
 				return err
 			}
 			if err := s.tellBooked(ctx, q, student, booker, session, t); err != nil {
@@ -419,6 +418,7 @@ type placing struct {
 	start    time.Time
 	end      time.Time
 	onlyMine bool
+	maybe    bool // place says so: a student may have a lesson then
 }
 
 // place finds or makes the session of a booking, with places for its
@@ -452,6 +452,7 @@ func (s *Service) place(ctx context.Context, q *supportdb.Queries, p *placing, b
 		return none, err
 	}
 	after := s.now().Add(notice(p.t.NoticeHours))
+	p.maybe = len(c.perhaps(p.students, p.start, p.end, p.names, but.students)) > 0
 	if p.join != "" {
 		if clashes := c.clashes(p.students, p.start, p.end, p.names, but.students); len(clashes) > 0 {
 			return none, &SlotError{Message: clashText(clashes) + " Please choose another time.", Clashes: clashes,
@@ -483,13 +484,24 @@ func (s *Service) bookCalendar(ctx context.Context, q *supportdb.Queries, suppor
 	return s.calendar(ctx, q, []int32{support}, students, s.now(), until)
 }
 
-// seat gives a student a place of a booking in its session: the place they
-// had (row), their own request that waits for this topic, or a new one.
-func seat(ctx context.Context, q *supportdb.Queries, student int32, row, booking pgtype.UUID, session supportdb.GetSessionRow) error {
-	if !row.Valid {
-		waiting, err := q.WaitingRequestOf(ctx, supportdb.WaitingRequestOfParams{StudentClientID: student, TeacherID: session.TeacherID, TopicID: session.TopicID})
-		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-			return err
+// seat is the one way a student gets a place of a booking in its session. A
+// student doesn't wait for a topic they have a place for: their own request
+// that waits for it with this support teacher becomes the place. Else it is
+// the place they had in the booking (had), or a new one.
+//
+// When both are there, what they had goes: a request of theirs for another
+// topic waits for that again, and a place only the teacher booked is no more.
+func (s *Service) seat(ctx context.Context, q *supportdb.Queries, student int32, had supportdb.BookingStudentsRow, booking pgtype.UUID, session supportdb.GetSessionRow) error {
+	row := had.ID
+	waiting, err := q.WaitingRequestOf(ctx, supportdb.WaitingRequestOfParams{StudentClientID: student, TeacherID: session.TeacherID, TopicID: session.TopicID})
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return err
+	}
+	if err == nil && waiting != row {
+		if row.Valid && had.Status != StatusCancelled {
+			if err := s.letGo(ctx, q, had); err != nil {
+				return err
+			}
 		}
 		row = waiting
 	}
@@ -498,6 +510,19 @@ func seat(ctx context.Context, q *supportdb.Queries, student int32, row, booking
 			SessionID: session.ID, BookingID: booking})
 	}
 	return q.PlaceRequest(ctx, supportdb.PlaceRequestParams{ID: row, SessionID: session.ID, BookingID: booking, TeacherID: session.TeacherID, TopicID: session.TopicID})
+}
+
+// letGo takes a place out of a booking without a word to anybody: the
+// student has another.
+func (s *Service) letGo(ctx context.Context, q *supportdb.Queries, had supportdb.BookingStudentsRow) error {
+	waits, err := q.CanWait(ctx, supportdb.CanWaitParams{ID: had.ID, Now: ts(s.now())})
+	if err != nil {
+		return err
+	}
+	if waits {
+		return q.BackToWaiting(ctx, supportdb.BackToWaitingParams{ID: had.ID, LetGo: true})
+	}
+	return q.DeleteRequest(ctx, had.ID)
 }
 
 // fill lets the students who wait for a topic into its new session, as a
@@ -672,7 +697,7 @@ func placesOf(rows []supportdb.BookingStudentsRow) []supportdb.BookingStudentsRo
 // or the office cancelled is booked again so, for the same students.
 func (s *Service) ChangeBooking(ctx context.Context, teacher int32, id string, in ChangeInput) (Booking, error) {
 	bid, ok := parseUUID(id)
-	if !ok || !TeacherBooks {
+	if !ok {
 		return Booking{}, ErrNotFound
 	}
 	reason, err := trimmed(in.Reason, reasonMax, "the reason")
@@ -787,17 +812,28 @@ func (s *Service) change(ctx context.Context, q *supportdb.Queries, h heldBookin
 			return err
 		}
 	}
+	shared := false
+	if h.b.OnlyMine = h.b.OnlyMine && !was.Open; in.OnlyMine != nil && *in.OnlyMine != h.b.OnlyMine {
+		h.b.OnlyMine, shared = *in.OnlyMine, true
+	}
 	now := was
 	switch {
 	case !moves && topic.ID == was.TopicID:
-		err = s.addTo(ctx, q, h, t, added)
+		if err = s.addTo(ctx, q, h, t, added); err == nil && shared {
+			err = s.share(ctx, q, h, t)
+		}
 	default:
 		now, err = s.move(ctx, q, h, t, topic, start, start.Add(minutes), wanted, in.SessionID)
+		if err == nil && shared && now.ID == was.ID {
+			along := h
+			along.session = now
+			err = s.share(ctx, q, along, t)
+		}
 	}
 	if err != nil {
 		return err
 	}
-	return s.tellChanged(ctx, q, h, t, now, stay, added, left, in.Note != nil && *in.Note != h.b.Note)
+	return s.tellChanged(ctx, q, h, t, now, stay, added, left, shared || (in.Note != nil && *in.Note != h.b.Note))
 }
 
 // takeOut cancels a student's place for the teacher who booked it; a request
@@ -806,13 +842,13 @@ func (s *Service) takeOut(ctx context.Context, q *supportdb.Queries, h heldBooki
 	r := h.rows[student]
 	if h.gone { // they know it is cancelled, and a request of their own waits already
 		if r.Status == StatusWaiting {
-			return nil
+			return q.BackToWaiting(ctx, supportdb.BackToWaitingParams{ID: r.ID, LetGo: true})
 		}
 		return q.CancelRequest(ctx, supportdb.CancelRequestParams{ID: r.ID, CancelledBy: optText("teacher"), CancelReason: reason, CancelDetail: optText(detailBooker)})
 	}
 	body := s.when(h.session.StartsAt.Time) + ": " + h.booker + " took you off it, so you don't need to come." + reasonText(reason)
-	if waits, err := s.release(ctx, q, r.ID, student, r.Asked, h.session, supportdb.CancelRequestParams{CancelledBy: optText("teacher"),
-		CancelReason: reason, CancelDetail: optText(detailBooker)}); err != nil {
+	if waits, err := s.release(ctx, q, r.ID, supportdb.CancelRequestParams{CancelledBy: optText("teacher"),
+		CancelReason: reason, CancelDetail: optText(detailBooker)}, true); err != nil {
 		return err
 	} else if waits {
 		body += " Your own request waits for a new time."
@@ -820,18 +856,16 @@ func (s *Service) takeOut(ctx context.Context, q *supportdb.Queries, h heldBooki
 	return s.notify(ctx, q, "student", student, "Support lesson cancelled: "+h.session.TopicName, body)
 }
 
-// release takes a booked or cancelled place out of its session: a request the
-// student made waits for a new time, unless they asked again meanwhile;
-// anything else is cancelled so.
-func (s *Service) release(ctx context.Context, q *supportdb.Queries, id pgtype.UUID, student int32, asked bool, session supportdb.GetSessionRow, how supportdb.CancelRequestParams) (waits bool, err error) {
-	if asked {
-		again, err := q.HasWaiting(ctx, supportdb.HasWaitingParams{StudentClientID: student, TeacherID: session.TeacherID, TopicID: session.TopicID})
-		if err != nil {
-			return false, err
-		}
-		if !again {
-			return true, q.BackToWaiting(ctx, id)
-		}
+// release takes a place out of its session. A request the student made waits
+// for a new time again, for the topic they asked for, unless they have
+// another open for it (CanWait); anything else is cancelled so. letGo: the
+// booking has no part in it any more.
+func (s *Service) release(ctx context.Context, q *supportdb.Queries, id pgtype.UUID, how supportdb.CancelRequestParams, letGo bool) (waits bool, err error) {
+	if waits, err = q.CanWait(ctx, supportdb.CanWaitParams{ID: id, Now: ts(s.now())}); err != nil {
+		return false, err
+	}
+	if waits {
+		return true, q.BackToWaiting(ctx, supportdb.BackToWaitingParams{ID: id, LetGo: letGo})
 	}
 	how.ID = id
 	return false, q.CancelRequest(ctx, how)
@@ -863,18 +897,47 @@ func (s *Service) addTo(ctx context.Context, q *supportdb.Queries, h heldBooking
 	if err != nil {
 		return err
 	}
+	if len(c.perhaps(added, start, end, names, pgtype.UUID{})) > 0 {
+		if err := q.SetMaybeOK(ctx, supportdb.SetMaybeOKParams{ID: h.b.ID, MaybeOk: true}); err != nil {
+			return err
+		}
+	}
 	if clashes := c.clashes(added, start, end, names, pgtype.UUID{}); len(clashes) > 0 {
 		return &SlotError{Message: clashText(clashes) + " Please choose another time.", Clashes: clashes,
 			Nearest: c.nearest(t.TeacherID, int(end.Sub(start)/time.Minute), s.now().Add(notice(t.NoticeHours)), start,
 				append(slices.Clone(added), h.here...), leaving{h.session.ID, h.session.ID})}
 	}
 	for _, id := range added {
-		if err := seat(ctx, q, id, h.rows[id].ID, h.b.ID, h.session); err != nil {
+		if err := s.seat(ctx, q, id, h.rows[id], h.b.ID, h.session); err != nil {
 			return err
 		}
 	}
 	return nil
 }
+
+// share opens a booking's session to others, or closes it to them. Those in
+// it stay.
+func (s *Service) share(ctx context.Context, q *supportdb.Queries, h heldBooking, t supportdb.GetSupportTeacherRow) error {
+	in, err := q.BookingsIn(ctx, []pgtype.UUID{h.session.ID})
+	if err != nil {
+		return err
+	}
+	if h.b.OnlyMine && (!h.session.Booked || slices.ContainsFunc(in, func(b supportdb.BookingsInRow) bool { return b.ID != h.b.ID && !b.CancelledAt.Valid })) {
+		return &InputError{"this lesson isn't only yours to close: choose another time to have your students alone"}
+	}
+	if err := q.SetOnlyMine(ctx, supportdb.SetOnlyMineParams{ID: h.b.ID, OnlyMine: h.b.OnlyMine}); err != nil {
+		return err
+	}
+	if err := q.SetOpen(ctx, supportdb.SetOpenParams{ID: h.session.ID, Open: !h.b.OnlyMine}); err != nil {
+		return err
+	}
+	return s.fill(ctx, q, h.session, t, !h.b.OnlyMine)
+}
+
+// ownSession: a booking alone in a session made for it takes the session
+// along when it moves, so its time is free for it. Otherwise the session
+// stays where it is.
+func ownSession(booked bool, others int) bool { return booked && others == 0 }
 
 // move takes a booking to another time or topic, or into a planned session:
 // with its session when that was made for it and nobody else is in it.
@@ -886,7 +949,10 @@ func (s *Service) move(ctx context.Context, q *supportdb.Queries, h heldBooking,
 	if err != nil {
 		return none, err
 	}
-	alone := !h.gone && was.Booked && leftIn.Everybody == leftIn.Mine
+	alone := !h.gone && ownSession(was.Booked, int(leftIn.Everybody-leftIn.Mine))
+	if join != "" {
+		h.b.OnlyMine = false
+	}
 	var but leaving
 	if !h.gone {
 		but.students = was.ID
@@ -914,10 +980,10 @@ func (s *Service) move(ctx context.Context, q *supportdb.Queries, h heldBooking,
 			Capacity: seats(was.Capacity, len(students)), Open: was.Open}); err != nil {
 			return none, err
 		}
-		if err := q.ForgetReminders(ctx, uuidString(was.ID)); err != nil {
+		if err := q.SetMaybeOK(ctx, supportdb.SetMaybeOKParams{ID: h.b.ID, MaybeOk: len(c.perhaps(students, start, end, names, but.students)) > 0}); err != nil {
 			return none, err
 		}
-		if err := q.SetRequestsTopic(ctx, supportdb.SetRequestsTopicParams{SessionID: was.ID, TopicID: topic.ID}); err != nil {
+		if err := q.ForgetReminders(ctx, uuidString(was.ID)); err != nil {
 			return none, err
 		}
 		now, err := q.GetSession(ctx, was.ID)
@@ -925,10 +991,8 @@ func (s *Service) move(ctx context.Context, q *supportdb.Queries, h heldBooking,
 			return none, err
 		}
 		for _, id := range students {
-			if h.rows[id].Status != StatusBooked {
-				if err := seat(ctx, q, id, h.rows[id].ID, h.b.ID, now); err != nil {
-					return none, err
-				}
+			if err := s.seat(ctx, q, id, h.rows[id], h.b.ID, now); err != nil {
+				return none, err
 			}
 		}
 		return now, nil
@@ -940,8 +1004,14 @@ func (s *Service) move(ctx context.Context, q *supportdb.Queries, h heldBooking,
 	if err := q.MoveBooking(ctx, supportdb.MoveBookingParams{ID: h.b.ID, SessionID: now.ID}); err != nil {
 		return none, err
 	}
+	if err := q.SetOnlyMine(ctx, supportdb.SetOnlyMineParams{ID: h.b.ID, OnlyMine: h.b.OnlyMine}); err != nil {
+		return none, err
+	}
+	if err := q.SetMaybeOK(ctx, supportdb.SetMaybeOKParams{ID: h.b.ID, MaybeOk: p.maybe}); err != nil {
+		return none, err
+	}
 	for _, id := range students {
-		if err := seat(ctx, q, id, h.rows[id].ID, h.b.ID, now); err != nil {
+		if err := s.seat(ctx, q, id, h.rows[id], h.b.ID, now); err != nil {
 			return none, err
 		}
 	}
@@ -1032,7 +1102,7 @@ func (s *Service) afterLeaving(ctx context.Context, q *supportdb.Queries, sessio
 // taken off, and the session ends if nobody else is in it.
 func (s *Service) CancelBooking(ctx context.Context, teacher int32, id, reason string) (Booking, error) {
 	bid, ok := parseUUID(id)
-	if !ok || !TeacherBooks {
+	if !ok {
 		return Booking{}, ErrNotFound
 	}
 	reason, err := trimmed(reason, reasonMax, "the reason")
@@ -1057,8 +1127,8 @@ func (s *Service) CancelBooking(ctx context.Context, teacher int32, id, reason s
 		}
 		for _, student := range h.here {
 			r := h.rows[student]
-			waits, err := s.release(ctx, q, r.ID, student, r.Asked, h.session, supportdb.CancelRequestParams{CancelledBy: optText("teacher"),
-				CancelReason: reason, CancelDetail: optText(detailBooker)})
+			waits, err := s.release(ctx, q, r.ID, supportdb.CancelRequestParams{CancelledBy: optText("teacher"),
+				CancelReason: reason, CancelDetail: optText(detailBooker)}, false)
 			if err != nil {
 				return err
 			}

@@ -10,6 +10,9 @@ ALTER TABLE support_requests
     -- The student asked for it: when its session is cancelled it waits for a
     -- new time. False: a teacher's booking alone.
     ADD COLUMN asked boolean NOT NULL DEFAULT true,
+    -- The topic they asked for, when the booking's is another now: what they
+    -- wait for again when it is cancelled.
+    ADD COLUMN asked_topic_id bigint REFERENCES support_topics,
     -- More about a cancelled one of a booking: the teacher who booked took it
     -- back ('booker'), or the support teacher or the office ended the whole
     -- booking ('session'), so it comes along when that teacher chooses another
@@ -40,4 +43,4 @@ CREATE UNIQUE INDEX support_topics_name_idx ON support_topics (subject, lower(na
 ALTER TABLE support_topics DROP COLUMN written;
 ALTER TABLE support_sessions DROP COLUMN booked;
 DROP INDEX support_requests_booking_idx;
-ALTER TABLE support_requests DROP COLUMN cancel_detail, DROP COLUMN asked, DROP COLUMN booking_id;
+ALTER TABLE support_requests DROP COLUMN cancel_detail, DROP COLUMN asked_topic_id, DROP COLUMN asked, DROP COLUMN booking_id;

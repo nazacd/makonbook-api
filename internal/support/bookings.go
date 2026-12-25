@@ -3,6 +3,7 @@ package support
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"sort"
 	"time"
@@ -98,6 +99,7 @@ type JoinOption struct {
 	SameTopic bool      `json:"same_topic"`
 	Suits     bool      `json:"suits"`
 	Busy      []int32   `json:"busy"`
+	Maybe     []int32   `json:"maybe"`
 }
 
 // BookOptions is everything the booking sheet shows.
@@ -153,7 +155,7 @@ func (s *Service) BookOptions(ctx context.Context, teacher int32, in OptionsInpu
 		if b.Status == BookingBooked {
 			sid, _ := parseUUID(b.SessionID)
 			but.students = sid
-			if b.Others == 0 {
+			if b.own {
 				but.support = sid
 			}
 		}
@@ -217,6 +219,9 @@ func (s *Service) BookOptions(ctx context.Context, teacher int32, in OptionsInpu
 	}
 	if t == nil {
 		return out, nil
+	}
+	if moving != nil && in.TopicID == moving.Topic.ID { // it keeps its length
+		out.Minutes = int(moving.EndsAt.Sub(moving.StartsAt) / time.Minute)
 	}
 	c, err := s.bookCalendar(ctx, q, t.TeacherID, ids, time.Time{})
 	if err != nil {
@@ -292,7 +297,9 @@ func (s *Service) optionTopics(ctx context.Context, q *supportdb.Queries, teache
 		if err != nil {
 			return err
 		}
-		out.Topic, out.Minutes = &tp.ID, int(tp.Minutes)
+		if out.Minutes = int(tp.Minutes); given(tp.Subject) { // else: another must be chosen
+			out.Topic = &tp.ID
+		}
 		return nil
 	}
 	if len(out.Recent) > 0 {
@@ -315,11 +322,9 @@ func (s *Service) toJoin(ctx context.Context, q *supportdb.Queries, c *calendar,
 			continue
 		}
 		j := JoinOption{SessionID: uuidString(r.ID), Topic: TopicRef{r.TopicID, r.Subject, r.TopicName}, StartsAt: r.StartsAt.Time.UTC(), EndsAt: r.EndsAt.Time.UTC(),
-			Room: r.Room, Places: int(r.Capacity) - int(r.Taken), Taken: int(r.Taken), SameTopic: topic != nil && *topic == r.TopicID, Suits: true,
-			Busy: c.busyOf(ids, r.StartsAt.Time, r.EndsAt.Time, but.students)}
-		for _, id := range j.Busy {
-			j.Suits = j.Suits && !slices.Contains(chosen, id)
-		}
+			Room: r.Room, Places: int(r.Capacity) - int(r.Taken), Taken: int(r.Taken), SameTopic: topic != nil && *topic == r.TopicID}
+		j.Busy, j.Maybe = c.busyOf(ids, r.StartsAt.Time, r.EndsAt.Time, but.students)
+		j.Suits = suits(chosen, j.Busy, j.Maybe)
 		out = append(out, j)
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].SameTopic && !out[j].SameTopic })
@@ -359,6 +364,7 @@ type Booking struct {
 	CreatedAt      time.Time       `json:"created_at"`
 
 	again []int32 // who comes along when it moves
+	own   bool    // …and so does the session (ownSession)
 }
 
 // whoCancelled says which person cancelled a request, null while it stands.
@@ -378,10 +384,13 @@ func whoCancelled(by, detail pgtype.Text) *string {
 	return &who
 }
 
-func (s *Service) bookingsOf(ctx context.Context, q *supportdb.Queries, p supportdb.BookingsOfParams) ([]Booking, error) {
+func (s *Service) bookingsOf(ctx context.Context, q *supportdb.Queries, p supportdb.BookingsOfParams) (out []Booking, total int, err error) {
 	rows, err := q.BookingsOf(ctx, p)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
+	}
+	if len(rows) > 0 {
+		total = int(rows[0].Total)
 	}
 	ids := make([]pgtype.UUID, len(rows))
 	coming := []planned{}
@@ -393,7 +402,7 @@ func (s *Service) bookingsOf(ctx context.Context, q *supportdb.Queries, p suppor
 	}
 	students, err := q.BookingStudents(ctx, ids)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	by := map[pgtype.UUID][]supportdb.BookingStudentsRow{}
 	for _, r := range students {
@@ -401,15 +410,16 @@ func (s *Service) bookingsOf(ctx context.Context, q *supportdb.Queries, p suppor
 	}
 	problems, err := s.problems(ctx, q, coming)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	now := s.now()
-	out := make([]Booking, 0, len(rows))
+	out = make([]Booking, 0, len(rows))
 	for _, r := range rows {
 		b := Booking{ID: uuidString(r.ID), Status: BookingBooked, SessionID: uuidString(r.SessionID), StartsAt: r.StartsAt.Time.UTC(), EndsAt: r.EndsAt.Time.UTC(),
 			Topic: TopicRef{r.TopicID, r.Subject, r.TopicName}, SupportTeacher: Person{r.SupportTeacherID, name(r.SupportFirst, r.SupportLast)}, Room: r.Room,
 			MeetingLink: r.MeetingLink, Note: r.Note, SessionNote: r.SessionNote, OnlyMine: r.OnlyMine, Students: []BookedStudent{}, Others: int(r.Others),
-			Problem: problems[r.ID], CancelledBy: textPtr(r.CancelledBy), CancelReason: r.CancelReason, CreatedAt: r.CreatedAt.Time.UTC()}
+			Problem: problems[r.ID], CancelledBy: textPtr(r.CancelledBy), CancelReason: r.CancelReason, CreatedAt: r.CreatedAt.Time.UTC(),
+			own: ownSession(r.Booked, int(r.Others))}
 		switch {
 		case r.CancelledAt.Valid:
 			b.Status = BookingCancelled
@@ -431,11 +441,11 @@ func (s *Service) bookingsOf(ctx context.Context, q *supportdb.Queries, p suppor
 			}
 			b.Students = append(b.Students, st)
 		}
-		b.CanCancel = TeacherBooks && b.Status == BookingBooked && now.Before(b.StartsAt)
-		b.CanChange = b.CanCancel || (TeacherBooks && gone && len(b.again) > 0 && *b.CancelledBy != byStudent && *b.CancelledBy != byBooker)
+		b.CanCancel = b.Status == BookingBooked && now.Before(b.StartsAt)
+		b.CanChange = b.CanCancel || (gone && len(b.again) > 0 && *b.CancelledBy != byStudent && *b.CancelledBy != byBooker)
 		out = append(out, b)
 	}
-	return out, nil
+	return out, total, nil
 }
 
 // booking reads one booking.
@@ -453,7 +463,7 @@ func (s *Service) bookingOf(ctx context.Context, id pgtype.UUID, teacher int32) 
 			return Booking{}, err
 		}
 	}
-	list, err := s.bookingsOf(ctx, q, supportdb.BookingsOfParams{ID: id, Since: ts(time.Unix(0, 0))})
+	list, _, err := s.bookingsOf(ctx, q, supportdb.BookingsOfParams{ID: id, Now: ts(s.now()), Page: 1})
 	if err != nil {
 		return Booking{}, err
 	}
@@ -478,14 +488,28 @@ func (s *Service) Booking(ctx context.Context, teacher int32, id string) (Bookin
 // Bookings is a teacher's list.
 type Bookings struct {
 	With
-	Coming []Booking `json:"coming"` // booked, by time, and those to book again
-	Past   []Booking `json:"past"`   // latest first
+	Coming    []Booking `json:"coming"` // booked, by time, and those to book again: all of them
+	Past      []Booking `json:"past"`   // the others, latest first, a page
+	PastTotal int       `json:"past_total"`
 }
 
-// Bookings lists a teacher's bookings: those to come, and 60 days back.
-func (s *Service) Bookings(ctx context.Context, teacher int32) (Bookings, error) {
+const (
+	comingMax = 1000 // never reached: 14 days of bookings
+	pastPage  = 20   // unless the app asks for another number
+	pastMax   = 100
+)
+
+// Bookings lists a teacher's bookings: every one to come, and a page of the
+// past ones (limit 0: pastPage).
+func (s *Service) Bookings(ctx context.Context, teacher int32, offset, limit int) (Bookings, error) {
 	q := supportdb.New(s.pool)
-	out := Bookings{Coming: []Booking{}, Past: []Booking{}}
+	var out Bookings
+	if limit == 0 {
+		limit = pastPage
+	}
+	if offset < 0 || offset > 1_000_000 || limit < 1 || limit > pastMax {
+		return out, &InputError{fmt.Sprintf("limit is 1 to %d, and offset not below 0", pastMax)}
+	}
 	if err := s.closeOldNow(ctx); err != nil {
 		return out, err
 	}
@@ -499,18 +523,11 @@ func (s *Service) Bookings(ctx context.Context, teacher int32) (Bookings, error)
 	if out.With, _, err = s.with(ctx, q, teacher); err != nil {
 		return out, err
 	}
-	now := s.now()
-	list, err := s.bookingsOf(ctx, q, supportdb.BookingsOfParams{TeacherID: teacher, Since: ts(now.Add(-historySince))})
-	if err != nil {
+	p := supportdb.BookingsOfParams{TeacherID: teacher, Now: ts(s.now()), Coming: true, Page: comingMax}
+	if out.Coming, _, err = s.bookingsOf(ctx, q, p); err != nil {
 		return out, err
 	}
-	for _, b := range list {
-		if b.Status == BookingBooked || (b.Status == BookingCancelled && b.CanChange && b.EndsAt.After(now)) {
-			out.Coming = append(out.Coming, b)
-		} else {
-			out.Past = append(out.Past, b)
-		}
-	}
-	slices.Reverse(out.Past)
-	return out, nil
+	p.Coming, p.Page, p.Skip = false, int32(limit), int32(offset) //nolint:gosec // checked
+	out.Past, out.PastTotal, err = s.bookingsOf(ctx, q, p)
+	return out, err
 }

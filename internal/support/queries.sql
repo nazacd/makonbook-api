@@ -216,8 +216,8 @@ SELECT s.id, s.teacher_id, s.topic_id, s.starts_at, s.ends_at, s.capacity, s.roo
        s.open, s.status, s.cancel_reason
 FROM support_sessions s
 WHERE s.teacher_id = @teacher_id AND (s.status = 'scheduled' OR s.starts_at >= @since)
-ORDER BY s.starts_at
-LIMIT 200;
+ORDER BY (s.status = 'scheduled') DESC, CASE WHEN s.status = 'scheduled' THEN s.starts_at END, s.starts_at DESC
+LIMIT 300;
 
 -- name: SessionPeople :many
 SELECT r.id, r.session_id, r.student_client_id, coalesce(st.first_name_custom, st.first_name)::text AS first_name,
@@ -248,11 +248,13 @@ INSERT INTO support_sessions (teacher_id, topic_id, starts_at, ends_at, capacity
 VALUES (@teacher_id, @topic_id, @starts_at, @ends_at, @capacity, @room, @meeting_link, @note, @open, @booked)
 RETURNING id;
 
--- The requests waiting for this teacher and topic, oldest first.
+-- The requests waiting for a session's teacher and topic, oldest first, of
+-- students who aren't in it.
 -- name: WaitingForTopic :many
-SELECT id, student_client_id FROM support_requests
-WHERE teacher_id = @teacher_id AND topic_id = @topic_id AND status = 'waiting'
-ORDER BY created_at
+SELECT r.id, r.student_client_id FROM support_requests r
+WHERE r.teacher_id = @teacher_id AND r.topic_id = @topic_id AND r.status = 'waiting'
+  AND NOT EXISTS (SELECT 1 FROM support_requests o WHERE o.session_id = @session_id AND o.student_client_id = r.student_client_id AND o.status <> 'cancelled')
+ORDER BY r.created_at
 FOR UPDATE;
 
 -- A waiting request joins a session; a booking it was once in has no part in
@@ -292,15 +294,30 @@ FOR UPDATE;
 -- name: FinishBooked :exec
 UPDATE support_requests SET status = 'done', updated_at = now() WHERE session_id = @session_id AND status = 'booked';
 
--- (A booking keeps it: its teacher may choose another time first.)
+-- A place becomes a request that waits for the topic the student asked for.
+-- (A booking keeps it, unless told to let go: its teacher may choose another
+-- time first.)
 -- name: BackToWaiting :exec
-UPDATE support_requests SET status = 'waiting', session_id = NULL, updated_at = now() WHERE id = @id;
+UPDATE support_requests SET status = 'waiting', session_id = NULL, topic_id = coalesce(asked_topic_id, topic_id), asked_topic_id = NULL,
+       booking_id = CASE WHEN @let_go::bool THEN NULL ELSE booking_id END, cancelled_by = NULL, cancel_reason = '', cancel_detail = NULL, updated_at = now()
+WHERE id = @id;
 
--- name: HasWaiting :one
-SELECT EXISTS (
-    SELECT 1 FROM support_requests WHERE student_client_id = @student_client_id AND teacher_id = @teacher_id
-      AND topic_id = @topic_id AND status = 'waiting'
-)::bool;
+-- Whether the student's request can wait again for what they asked: they made
+-- it, have nothing else open for that topic with that support teacher (a
+-- waiting request, or a place to come), and that teacher gives the subject.
+-- name: CanWait :one
+SELECT (r.asked AND (st.subjects = '{}' OR tp.subject = ANY (st.subjects)) AND NOT EXISTS (
+    SELECT 1 FROM support_requests o LEFT JOIN support_sessions s ON s.id = o.session_id
+    WHERE o.id <> r.id AND o.student_client_id = r.student_client_id AND o.teacher_id = r.teacher_id AND o.topic_id = tp.id
+      AND (o.status = 'waiting' OR (o.status = 'booked' AND s.status = 'scheduled' AND s.ends_at > sqlc.arg(now)::timestamptz))
+))::bool
+FROM support_requests r
+JOIN support_topics tp ON tp.id = coalesce(r.asked_topic_id, r.topic_id)
+JOIN support_teachers st ON st.teacher_id = r.teacher_id
+WHERE r.id = @id;
+
+-- name: DeleteRequest :exec
+DELETE FROM support_requests WHERE id = @id;
 
 -- Admins --------------------------------------------------------------------------
 
@@ -610,8 +627,8 @@ WHERE s.teacher_id = @teacher_id AND s.status = 'scheduled' AND s.open AND s.sta
 ORDER BY s.starts_at;
 
 -- name: InsertBooking :one
-INSERT INTO support_bookings (key, teacher_id, session_id, only_mine, note)
-VALUES (@key, @teacher_id, @session_id, @only_mine, @note)
+INSERT INTO support_bookings (key, teacher_id, session_id, only_mine, maybe_ok, note)
+VALUES (@key, @teacher_id, @session_id, @only_mine, @maybe_ok, @note)
 RETURNING id;
 
 -- name: BookingByKey :one
@@ -639,7 +656,7 @@ WHERE id = @id AND cancelled_at IS NULL;
 
 -- The bookings in sessions, the first made first.
 -- name: BookingsIn :many
-SELECT b.id, b.session_id, b.teacher_id, b.note, b.cancelled_at, b.cancelled_by,
+SELECT b.id, b.session_id, b.teacher_id, b.note, b.maybe_ok, b.cancelled_at, b.cancelled_by,
        coalesce(t.first_name_custom, t.first_name)::text AS first_name, coalesce(t.last_name_custom, t.last_name)::text AS last_name
 FROM support_bookings b JOIN teachers t ON t.id = b.teacher_id
 WHERE b.session_id = ANY (@session_ids::uuid[])
@@ -653,9 +670,10 @@ WHERE r.booking_id = ANY (@booking_ids::uuid[])
 ORDER BY first_name, last_name, r.created_at;
 
 -- Puts a student's place of a booking into a session (back in, when it was
--- cancelled with its session).
+-- cancelled with its session). A request of their own remembers its topic.
 -- name: PlaceRequest :exec
 UPDATE support_requests SET status = 'booked', session_id = @session_id, booking_id = @booking_id, teacher_id = @teacher_id, topic_id = @topic_id,
+       asked_topic_id = CASE WHEN asked AND coalesce(asked_topic_id, topic_id) <> @topic_id THEN coalesce(asked_topic_id, topic_id) END,
        cancelled_by = NULL, cancel_reason = '', cancel_detail = NULL, updated_at = now()
 WHERE id = @id;
 
@@ -675,9 +693,15 @@ WHERE id = @id;
 -- name: SetCapacity :exec
 UPDATE support_sessions SET capacity = @capacity, updated_at = now() WHERE id = @id;
 
--- The students' places follow their session's topic.
--- name: SetRequestsTopic :exec
-UPDATE support_requests SET topic_id = @topic_id, updated_at = now() WHERE session_id = @session_id AND status = 'booked';
+-- name: SetOpen :exec
+UPDATE support_sessions SET open = @open, updated_at = now() WHERE id = @id;
+
+-- name: SetOnlyMine :exec
+UPDATE support_bookings SET only_mine = @only_mine, updated_at = now() WHERE id = @id;
+
+-- Whether the teacher was told that a student may have a lesson then.
+-- name: SetMaybeOK :exec
+UPDATE support_bookings SET maybe_ok = @maybe_ok WHERE id = @id;
 
 -- A session that moved is reminded of again.
 -- name: ForgetReminders :exec
@@ -687,20 +711,32 @@ UPDATE notifications SET dedup_key = NULL WHERE dedup_key LIKE 'support-soon:' |
 SELECT count(*) FILTER (WHERE booking_id = @booking_id)::int AS mine, count(*)::int AS everybody
 FROM support_requests WHERE session_id = @session_id AND status = 'booked';
 
--- A teacher's bookings still to come or since a day, by their session's time.
+-- One booking (id), or a teacher's: those to come, by time (booked, or
+-- cancelled by the support teacher or the office and to be booked again), or
+-- the others, the latest first. total counts them without the page.
 -- name: BookingsOf :many
-SELECT b.id, b.teacher_id, b.session_id, b.note, b.only_mine, b.cancelled_at, b.cancelled_by, b.cancel_reason, b.created_at,
+WITH mine AS (
+    SELECT b.*, (s.ends_at > sqlc.arg(now)::timestamptz AND (
+            (b.cancelled_at IS NULL AND s.status = 'scheduled')
+            OR ((b.cancelled_by IN ('support_teacher', 'office') OR (b.cancelled_at IS NULL AND s.status = 'cancelled'))
+                AND EXISTS (SELECT 1 FROM support_requests r WHERE r.booking_id = b.id AND (r.status = 'waiting' OR r.cancel_detail = 'session')))
+        ))::bool AS coming
+    FROM support_bookings b JOIN support_sessions s ON s.id = b.session_id
+    WHERE b.teacher_id = @teacher_id OR b.id = @id
+)
+SELECT b.id, b.teacher_id, b.session_id, b.note, (b.only_mine AND NOT s.open)::bool AS only_mine, b.cancelled_at, b.cancelled_by, b.cancel_reason, b.created_at,
        s.teacher_id AS support_teacher_id, coalesce(t.first_name_custom, t.first_name)::text AS support_first,
        coalesce(t.last_name_custom, t.last_name)::text AS support_last, s.topic_id, tp.subject, tp.name AS topic_name,
-       s.starts_at, s.ends_at, s.room, s.meeting_link, s.note AS session_note, s.status AS session_status, s.cancel_reason AS session_reason,
-       (SELECT count(*) FROM support_requests r WHERE r.session_id = s.id AND r.status <> 'cancelled' AND r.booking_id IS DISTINCT FROM b.id)::int AS others
-FROM support_bookings b
+       s.starts_at, s.ends_at, s.room, s.meeting_link, s.note AS session_note, s.status AS session_status, s.cancel_reason AS session_reason, s.booked,
+       (SELECT count(*) FROM support_requests r WHERE r.session_id = s.id AND r.status <> 'cancelled' AND r.booking_id IS DISTINCT FROM b.id)::int AS others,
+       (count(*) OVER ())::int AS total
+FROM mine b
 JOIN support_sessions s ON s.id = b.session_id
 JOIN support_topics tp ON tp.id = s.topic_id
 JOIN teachers t ON t.id = s.teacher_id
-WHERE (b.teacher_id = @teacher_id OR b.id = @id) AND s.ends_at >= @since
-ORDER BY s.starts_at, b.created_at
-LIMIT 300;
+WHERE b.id = @id OR b.coming = @coming::bool
+ORDER BY CASE WHEN b.coming THEN s.starts_at END, s.starts_at DESC, b.created_at, b.id
+LIMIT sqlc.arg(page)::int OFFSET sqlc.arg(skip)::int;
 
 -- The planned sessions still to come that teachers booked: looked at again
 -- for what has changed since (hours, lessons, the support teacher).

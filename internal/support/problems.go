@@ -36,6 +36,7 @@ type Problem struct {
 	Code     string   `json:"code"`
 	Message  string   `json:"message"`
 	Students []Person `json:"students"` // code lesson: who
+	Sure     bool     `json:"sure"`     // code lesson: false when they may have it (an extra lesson of their group)
 }
 
 // planned is a planned session to look at.
@@ -123,13 +124,16 @@ func (s *Service) problems(ctx context.Context, q *supportdb.Queries, sessions [
 		p := at[b.SessionID]
 		who := called[p.support]
 		clashes := lessonsOnly(c.clashes(in[b.ID], p.start, p.end, names, p.id))
+		if len(clashes) == 0 && !b.MaybeOk { // one the teacher hasn't seen when they chose the time
+			clashes = c.perhaps(in[b.ID], p.start, p.end, names, p.id)
+		}
 		has := c.supportBusy(p.support, p.start, p.end)
-		pr := &Problem{Students: []Person{}}
+		pr := &Problem{Students: []Person{}, Sure: true}
 		switch {
 		case !working[p.support]:
 			pr.Code, pr.Message = ProblemOff, who+" doesn't give support lessons any more."
 		case len(clashes) > 0:
-			pr.Code, pr.Message = ProblemLesson, clashText(clashes)
+			pr.Code, pr.Message, pr.Sure = ProblemLesson, clashText(clashes), clashes[0].Busy.Sure
 			for _, cl := range clashes {
 				if !slices.Contains(pr.Students, cl.Student) {
 					pr.Students = append(pr.Students, cl.Student)
@@ -203,6 +207,9 @@ func (s *Service) TellProblems(ctx context.Context) (int, error) {
 		}
 		p := at[b.SessionID]
 		key := strings.Join([]string{"support-problem", uuidString(b.ID), p.start.Format("200601021504"), pr.Code}, ":")
+		if !pr.Sure {
+			key += "?"
+		}
 		title := "Look at a booked lesson: " + topic[b.SessionID]
 		what := s.when(p.start) + ". " + pr.Message + " The lesson still stands. You can move it or cancel it."
 		wrote := false

@@ -323,7 +323,7 @@ func TestBook(t *testing.T) {
 	if _, err := svc.CompleteSession(ctx, 5, b.SessionID); err != nil {
 		t.Fatal(err)
 	}
-	list, err := svc.Bookings(ctx, 3)
+	list, err := svc.Bookings(ctx, 3, 0, 0)
 	if err != nil || len(list.Coming) != 0 || len(list.Past) != 1 || list.Past[0].Status != BookingHeld || list.Past[0].CanCancel ||
 		list.Past[0].Students[0].Status != StatusDone || list.Past[0].Students[1].Status != StatusMissed {
 		t.Fatalf("who came: %+v %v", list, err)
@@ -557,7 +557,7 @@ func TestSupportTeacherCancelsAndMoves(t *testing.T) {
 	if m := last(told(t, pool, "teacher", 3)); !strings.Contains(m, "is cancelled by Kamola Nazarova. Reason: I'm ill. You can choose another time") {
 		t.Fatalf("Sarvar: %s", m)
 	}
-	l, _ := svc.Bookings(ctx, 3)
+	l, _ := svc.Bookings(ctx, 3, 0, 0)
 	if len(l.Coming) != 1 || l.Coming[0].Status != BookingCancelled || !l.Coming[0].CanChange || *l.Coming[0].CancelledBy != "support_teacher" {
 		t.Fatalf("to book again: %+v", l.Coming)
 	}

@@ -1,6 +1,7 @@
 package support
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"slices"
@@ -18,9 +19,6 @@ import (
 // inside their weekly hours but for their other sessions, their homework
 // checks (43.3) and the lessons they teach themselves. A student is busy in
 // their own lessons and support sessions.
-//
-// The owner hasn't confirmed yet that the time comes from the weekly hours:
-// changing that is changing freeAt and slots.
 
 const (
 	bookDays   = 14               // teachers book today and the days after it, this many in all
@@ -44,7 +42,10 @@ type Busy struct {
 	Name     string    `json:"name"` // the group's, or the topic's
 	StartsAt time.Time `json:"starts_at"`
 	EndsAt   time.Time `json:"ends_at"`
-	session  pgtype.UUID
+	// Sure is false for a lesson of the student's group on a day that isn't
+	// one of theirs in HolliHop: an extra lesson, perhaps for them too.
+	Sure    bool `json:"sure"`
+	session pgtype.UUID
 }
 
 func (b Busy) meets(start, end time.Time) bool {
@@ -74,7 +75,7 @@ func (s *Service) calendar(ctx context.Context, q *supportdb.Queries, supports, 
 	}
 	for _, r := range sessions {
 		c.support[r.TeacherID] = append(c.support[r.TeacherID], Busy{Kind: busySupport, Name: r.TopicName,
-			StartsAt: r.StartsAt.Time.UTC(), EndsAt: r.EndsAt.Time.UTC(), session: r.ID})
+			StartsAt: r.StartsAt.Time.UTC(), EndsAt: r.EndsAt.Time.UTC(), Sure: true, session: r.ID})
 	}
 	own, err := q.StudentSessionsBetween(ctx, supportdb.StudentSessionsBetweenParams{StudentIds: students, Since: ts(from), Until: ts(to)})
 	if err != nil {
@@ -82,7 +83,7 @@ func (s *Service) calendar(ctx context.Context, q *supportdb.Queries, supports, 
 	}
 	for _, r := range own {
 		c.students[r.StudentClientID] = append(c.students[r.StudentClientID], Busy{Kind: busySupport, Name: r.TopicName,
-			StartsAt: r.StartsAt.Time.UTC(), EndsAt: r.EndsAt.Time.UTC(), session: r.ID})
+			StartsAt: r.StartsAt.Time.UTC(), EndsAt: r.EndsAt.Time.UTC(), Sure: true, session: r.ID})
 	}
 	if err := c.readLessons(ctx, q, supports, students); err != nil {
 		return nil, err
@@ -162,18 +163,16 @@ func (c *calendar) addDay(periods []supportdb.LessonPeriodsRow, supports []int32
 	weekday := (int(day.Weekday()) + 6) % 7 // Monday 0
 	teachers := []int32{}
 	for _, p := range periods {
-		// A lesson moved to a day the group doesn't usually have is everybody's,
-		// whatever days a student comes on.
-		moved := p.Weekdays&(1<<weekday) == 0
 		b := Busy{Kind: busyLesson, Name: p.GroupName, StartsAt: c.s.at(day, minutesOf(p.BeginTime)), EndsAt: c.s.at(day, minutesOf(p.EndTime))}
 		for _, e := range enrolled {
-			if (e.BeginDate.Valid && e.BeginDate.Time.After(day)) || (e.EndDate.Valid && e.EndDate.Time.Before(day)) ||
-				(e.Weekdays != 0 && !moved && e.Weekdays&(1<<weekday) == 0) || slices.Contains(c.students[e.StudentClientID], b) {
+			if (e.BeginDate.Valid && e.BeginDate.Time.After(day)) || (e.EndDate.Valid && e.EndDate.Time.Before(day)) {
 				continue
 			}
-			c.students[e.StudentClientID] = append(c.students[e.StudentClientID], b)
+			if b.Sure = surelyTheirs(e.Weekdays, p.Weekdays, weekday); !slices.Contains(c.students[e.StudentClientID], b) {
+				c.students[e.StudentClientID] = append(c.students[e.StudentClientID], b)
+			}
 		}
-		b.Kind = busyOwn
+		b.Kind, b.Sure = busyOwn, true
 		for _, id := range supports {
 			if slices.Contains(p.TeacherIds, id) {
 				c.support[id] = append(c.support[id], b)
@@ -194,10 +193,19 @@ func (c *calendar) addDay(periods []supportdb.LessonPeriodsRow, supports []int32
 		}
 		if slices.Contains(supports, id) {
 			start := c.s.at(day, minutesOf(first.BeginTime))
-			c.support[id] = append(c.support[id], Busy{Kind: busyCheck, Name: first.GroupName, StartsAt: start, EndsAt: start.Add(checkTakes)})
+			c.support[id] = append(c.support[id], Busy{Kind: busyCheck, Name: first.GroupName, StartsAt: start, EndsAt: start.Add(checkTakes), Sure: true})
 		}
 		return
 	}
+}
+
+// surelyTheirs says whether a group's lesson is surely a student's. It is
+// when they come on every day (days 0) or on this one, and when a lesson of
+// their days was moved here (item: the days its schedule item has). Any other
+// lesson of the group HolliHop lists, an extra one say, may be theirs: nobody
+// knows, so it is shown, and the teacher decides.
+func surelyTheirs(days, item int16, weekday int) bool {
+	return days == 0 || days&(1<<weekday) != 0 || (item&(1<<weekday) == 0 && item&days != 0)
 }
 
 // supportHas is what a support teacher has then, but for one session.
@@ -216,11 +224,12 @@ func (c *calendar) freeAt(support int32, start, end time.Time, but pgtype.UUID) 
 	return c.s.inHours(c.hours[support], start, end) && c.supportHas(support, start, end, but) == nil
 }
 
-// studentHas is what a student has then, but for one session.
-func (c *calendar) studentHas(student int32, start, end time.Time, but pgtype.UUID) []Busy {
+// studentHas is what a student surely has then, or may have (sure false), but
+// for one session.
+func (c *calendar) studentHas(student int32, start, end time.Time, but pgtype.UUID, sure bool) []Busy {
 	var out []Busy
 	for _, b := range c.students[student] {
-		if b.meets(start, end) && (!but.Valid || b.session != but) {
+		if b.Sure == sure && b.meets(start, end) && (!but.Valid || b.session != but) {
 			out = append(out, b)
 		}
 	}
@@ -231,22 +240,31 @@ func (c *calendar) studentHas(student int32, start, end time.Time, but pgtype.UU
 type Slot struct {
 	StartsAt time.Time `json:"starts_at"`
 	EndsAt   time.Time `json:"ends_at"`
-	Suits    bool      `json:"suits"` // none of the chosen students is busy
+	Suits    bool      `json:"suits"` // none of the chosen students is busy, or may be
 	Busy     []int32   `json:"busy"`  // the students who are
+	Maybe    []int32   `json:"maybe"` // those who may have a lesson
 }
 
 // leaving is what a session to be moved leaves behind: its own place counts as
 // free for the support teacher (support) and for its students (students).
 type leaving struct{ support, students pgtype.UUID }
 
-func (c *calendar) busyOf(students []int32, start, end time.Time, but pgtype.UUID) []int32 {
-	out := []int32{}
+// busyOf are the students who are busy then, and those who may be.
+func (c *calendar) busyOf(students []int32, start, end time.Time, but pgtype.UUID) (busy, maybe []int32) {
+	busy, maybe = []int32{}, []int32{}
 	for _, id := range students {
-		if len(c.studentHas(id, start, end, but)) > 0 {
-			out = append(out, id)
+		if len(c.studentHas(id, start, end, but, true)) > 0 {
+			busy = append(busy, id)
+		} else if len(c.studentHas(id, start, end, but, false)) > 0 {
+			maybe = append(maybe, id)
 		}
 	}
-	return out
+	return busy, maybe
+}
+
+// suits: none of the chosen is among those who can't, or perhaps can't.
+func suits(chosen []int32, not ...[]int32) bool {
+	return !slices.ContainsFunc(slices.Concat(not...), func(id int32) bool { return slices.Contains(chosen, id) })
 }
 
 // slots are a support teacher's free times that start after a moment, by
@@ -273,12 +291,8 @@ func (c *calendar) slots(support int32, minutes int, after time.Time, students, 
 					continue
 				}
 				if start.After(after) {
-					busy := c.busyOf(students, start, end, but.students)
-					suits := true
-					for _, id := range busy {
-						suits = suits && !slices.Contains(chosen, id)
-					}
-					out = append(out, Slot{StartsAt: start, EndsAt: end, Suits: suits, Busy: busy})
+					busy, maybe := c.busyOf(students, start, end, but.students)
+					out = append(out, Slot{StartsAt: start, EndsAt: end, Suits: suits(chosen, busy, maybe), Busy: busy, Maybe: maybe})
 				}
 				m = (m/slotStep + 1) * slotStep
 			}
@@ -288,20 +302,19 @@ func (c *calendar) slots(support int32, minutes int, after time.Time, students, 
 }
 
 // bestFirst puts the times that suit all the chosen students first, then
-// those with the fewest of them busy, each by time.
+// those with the fewest of them busy, then with the fewest who may be, each
+// by time.
 func bestFirst(in []Slot, chosen []int32) []Slot {
-	busy := func(s Slot) int {
-		n := 0
-		for _, id := range s.Busy {
+	of := func(ids []int32) (n int) {
+		for _, id := range ids {
 			if slices.Contains(chosen, id) {
 				n++
 			}
 		}
 		return n
 	}
-	sort.SliceStable(in, func(i, j int) bool {
-		a, b := busy(in[i]), busy(in[j])
-		return a < b || (a == b && in[i].StartsAt.Before(in[j].StartsAt))
+	slices.SortStableFunc(in, func(a, b Slot) int {
+		return cmp.Or(cmp.Compare(of(a.Busy), of(b.Busy)), cmp.Compare(of(a.Maybe), of(b.Maybe)), a.StartsAt.Compare(b.StartsAt))
 	})
 	return in
 }
@@ -348,10 +361,20 @@ func (c *calendar) check(support int32, start, end, after time.Time, students []
 		Nearest: c.nearest(support, minutes, after, start, students, but)}
 }
 
+// clashes are what the students surely have then; perhaps is what they may
+// have.
 func (c *calendar) clashes(students []int32, start, end time.Time, names map[int32]string, but pgtype.UUID) []Clash {
+	return c.clashesOf(students, start, end, names, but, true)
+}
+
+func (c *calendar) perhaps(students []int32, start, end time.Time, names map[int32]string, but pgtype.UUID) []Clash {
+	return c.clashesOf(students, start, end, names, but, false)
+}
+
+func (c *calendar) clashesOf(students []int32, start, end time.Time, names map[int32]string, but pgtype.UUID, sure bool) []Clash {
 	out := []Clash{}
 	for _, id := range students {
-		for _, b := range c.studentHas(id, start, end, but) {
+		for _, b := range c.studentHas(id, start, end, but, sure) {
 			out = append(out, Clash{Student: Person{id, names[id]}, Busy: b})
 		}
 	}
@@ -363,6 +386,12 @@ func clashText(clashes []Clash) string {
 	who := map[int32]bool{}
 	for _, c := range clashes {
 		who[c.Student.ID] = true
+	}
+	if !clashes[0].Busy.Sure {
+		if len(who) > 1 {
+			return fmt.Sprintf("%d students may have a lesson then.", len(who))
+		}
+		return clashes[0].Student.Name + " may have " + clashes[0].Busy.Name + " then."
 	}
 	if len(who) > 1 {
 		return fmt.Sprintf("%d students have something else then.", len(who))

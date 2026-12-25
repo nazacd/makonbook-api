@@ -51,7 +51,7 @@ export function BookedBy({ s }: { s: SupportSession }) {
         <div key={b.id} className="faint">
           {b.problem && s.status === 'scheduled' && (
             <span className="chip warning" title={b.problem.message}>
-              {t(PROBLEM[b.problem.code])}
+              {b.problem.sure ? t(PROBLEM[b.problem.code]) : t('A student may have a lesson then')}
             </span>
           )}
           {b.note && <div>{t('For the support teacher: {note}', { note: quoted(b.note) })}</div>}

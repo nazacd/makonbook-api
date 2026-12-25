@@ -56,7 +56,18 @@ func failFull(w http.ResponseWriter, r *http.Request, e *FullError) {
 }
 
 func (h *Handler) bookings(w http.ResponseWriter, r *http.Request, teacher int32) {
-	out, err := h.svc.Bookings(r.Context(), teacher)
+	number := func(name string) int {
+		v := r.URL.Query().Get(name)
+		if v == "" {
+			return 0
+		}
+		n, err := strconv.Atoi(v)
+		if err != nil {
+			return -1 // refused
+		}
+		return n
+	}
+	out, err := h.svc.Bookings(r.Context(), teacher, number("offset"), number("limit"))
 	if err != nil {
 		h.fail(w, r, "support bookings", err)
 		return

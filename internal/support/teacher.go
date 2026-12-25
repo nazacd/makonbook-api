@@ -532,7 +532,7 @@ func (s *Service) Plan(ctx context.Context, teacher int32, in PlanInput) (PlanRe
 // first, as long as there are places; each student is told. clashed: they
 // are booked elsewhere then and keep waiting.
 func (s *Service) joinWaiting(ctx context.Context, q *supportdb.Queries, session supportdb.GetSessionRow, t supportdb.GetSupportTeacherRow, places int) (joined, clashed int, err error) {
-	waiting, err := q.WaitingForTopic(ctx, supportdb.WaitingForTopicParams{TeacherID: session.TeacherID, TopicID: session.TopicID})
+	waiting, err := q.WaitingForTopic(ctx, supportdb.WaitingForTopicParams{TeacherID: session.TeacherID, TopicID: session.TopicID, SessionID: session.ID})
 	if err != nil {
 		return 0, 0, err
 	}
@@ -732,7 +732,7 @@ func (s *Service) cancelSession(ctx context.Context, q *supportdb.Queries, row s
 			how.CancelDetail = optText(detailSession)
 			body += " " + booker[b.BookingID] + " can choose another time: you'll get a message. You don't need to do anything."
 		}
-		waits, err := s.release(ctx, q, b.ID, b.StudentClientID, b.Asked, row, how)
+		waits, err := s.release(ctx, q, b.ID, how, false)
 		if err != nil {
 			return err
 		}
@@ -968,6 +968,10 @@ func (s *Service) MoveSession(ctx context.Context, teacher int32, id string, sta
 		for _, b := range bookings {
 			if b.CancelledAt.Valid {
 				continue
+			}
+			// They haven't seen who may have a lesson then: that is told.
+			if err := q.SetMaybeOK(ctx, supportdb.SetMaybeOKParams{ID: b.ID}); err != nil {
+				return err
 			}
 			if err := s.tellBooker(ctx, q, b.TeacherID, b.ID, "Support lesson moved: "+was.TopicName, moved+" "+who+" moved it."); err != nil {
 				return err
