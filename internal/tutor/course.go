@@ -179,8 +179,14 @@ func (s *Service) explainCourseItem(ctx context.Context, who Who, c CourseItem) 
 	if typed := strings.TrimSpace(strings.Join(c.Typed, "; ")); typed != "" {
 		r.Picked = &typed
 	}
+	if err := s.allowed(ctx, who); err != nil {
+		return "", "", err
+	}
 	reply, err := s.brain.Reply(ctx, r, nil)
 	if err != nil {
+		return "", "", err
+	}
+	if err := s.allowed(ctx, who); err != nil { // a no while he was writing: nothing is kept
 		return "", "", err
 	}
 	if reply.Refused || strings.TrimSpace(reply.Text) == "" { // not an explanation: remembered, and counted once

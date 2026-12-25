@@ -1017,7 +1017,7 @@ the names still waiting or counted without a person are asked about again.
 The statistics show each teacher's portrait (spec 37.10). One at a time:
 Results settings → Teacher portraits → Upload. All at once, from a folder of
 pictures each named by the teacher's HolliHop id (`117.jpg` or
-`117-khusniddinov-akhmad.jpg`; JPEG, PNG or WebP, at most 512 KB):
+`117-yusupov-kamron.jpg`; JPEG, PNG or WebP, at most 512 KB):
 
 ```bash
 scp -r portraits/ deploy@<vps>:/tmp/portraits
@@ -1214,14 +1214,16 @@ real (that flag lifts the sync's other mass-change guard too: look at what the
 run would do first). `docker compose logs worker |
 grep homework` shows the sending; numbers are never written to the log.
 
-## What the app stores ask for (migrations 00096 and 00097; spec 44)
+## What the app stores ask for (migrations 00097 and 00098; spec 45)
 
 **What it does.** The phone app asks once whether the AI may read what a person writes, lets them report an answer of
 Mako, shows the Arena chat's rules, and links the privacy policy. Nothing changes for the web and for older apps, which
 don't ask.
 
-**Deploy.** `docker compose pull && docker compose run --rm api migrate up && docker compose up -d`. 00096 only makes new
-tables; 00097 adds two empty columns to `apple_links` and gives up after 5 seconds if it can't have it (run it again).
+**Deploy.** `docker compose pull && docker compose run --rm api migrate up && docker compose up -d`. 00097 only makes new
+tables; 00098 adds two empty columns to `apple_links` and triggers to `students`, `support_log`, `data_quality_issues` and
+`auth_sessions`, which stops writing to them for a moment (not during a sync nor a backup). It waits 5 seconds at most and then
+gives up with "canceling statement due to lock timeout": nothing of it is applied, run it again a minute later.
 The old API and worker work on beside the new schema. In `.env`, all optional:
 
 - `CONTACT_EMAIL`: the address people see in the app's rules and privacy pages. Use the school's, and the same one as in
@@ -1230,13 +1232,55 @@ The old API and worker work on beside the new schema. In `.env`, all optional:
 - `APPLE_TEAM_ID`, `APPLE_KEY_ID`, `APPLE_PRIVATE_KEY`: see *Sign in with Apple* below.
 
 **Someone should look, daily.** Admin panel → Arena moderation → *Waiting for a person*: the new names, cup names and shared
-decks of those who said no to the AI; other people see them once they are accepted. Issue reports → *Mako's answers*: what
+decks of those who said no to the AI; other people see them once they are accepted. The number is in the menu, and once a day,
+from 10:00, the alerts chat (`TELEGRAM_ALERT_CHAT_ID`) hears how many wait. Only the CEO and the IT moderator have this page. Issue reports → *Mako's answers*: what
 students reported.
 
-**Roll back.** Set the previous `sha-…` in `.env` and `docker compose up -d`; **leave the migrations in place**. Mind that the
-old image doesn't know anybody's no: while it runs, what those people write goes to the AI again. If it must run for more
-than a moment, empty `ANTHROPIC_API_KEY` meanwhile. Undoing the migrations as well (`migrate down` twice) forgets everybody's
-answers, the reports and what still waits.
+**Roll back.** The old image doesn't know anybody's no and would send their texts from its first minute, so the AI's key goes
+out **in the same step**. Leave the migrations in place. Put the previous commit in the first line and run it as one block. If
+something fails, run it again as it is: it changes nothing before it has the old image, and never overwrites the copy of `.env`:
+
+```bash
+cd /opt/makonbook-api && OLD=sha-<the previous commit> &&
+docker pull "nazacd/makonbook-api:$OLD" &&
+{ [ -e .env.before-rollback ] || { date -u +%FT%TZ > .rollback-began && cp -p .env .env.before-rollback; }; } &&
+sed -i -e "s|^API_IMAGE=.*|API_IMAGE=nazacd/makonbook-api:$OLD|" -e 's|^ANTHROPIC_API_KEY=.*|ANTHROPIC_API_KEY=|' .env &&
+grep -E '^(API_IMAGE|ANTHROPIC_API_KEY)=' .env && cat .rollback-began &&
+docker compose up -d
+```
+
+It must print the old `sha-…`, a key with nothing after the `=`, and the time it began (no `API_IMAGE` line? add
+one to `.env`, or the newest image starts). A `.env.before-rollback` left from an earlier rollback must be gone before you begin:
+the way back below removes it. The API's log then says `what students write isn't checked`.
+
+*Meanwhile, for everybody*: chat messages, names, cup names, shared decks and reports are checked by nobody, so someone should
+read the Arena's chat and its open reports; Mako is off, and homework goes on without him; SAT names are matched by likeness
+only; question reports go to the editors; the examiners can't import a PDF. Nothing waits in the panel: what those who said no
+write shows at once, like everybody's. An account deleted now isn't revoked at Apple.
+
+*Nothing to repair*: the no of people whose accounts are merged, joined or enrolled meanwhile, and what waited of a deleted
+account. The database takes care of both, whatever image runs (00098).
+
+*Going back to the new image*:
+
+```bash
+cd /opt/makonbook-api && BEGAN=$(cat .rollback-began)
+# Homework finished without Mako stays finished when he is back.
+docker exec db psql -U postgres -d makonbook_api -c \
+  "UPDATE foundation_revisions SET asked_at = now() WHERE solution_opened_at IS NOT NULL AND explained_at IS NULL AND asked_at IS NULL;"
+[ -e .env.before-rollback ] && cp -p .env.before-rollback .env && docker compose pull && docker compose up -d && rm .env.before-rollback
+# What nobody checked: read it once.
+docker exec db psql -U postgres -d makonbook_api -c \
+  "SELECT id, channel, created_at, body FROM arena_messages WHERE created_at >= '$BEGAN' AND review = 'none' AND player_id IS NOT NULL ORDER BY id;"
+docker exec db psql -U postgres -d makonbook_api -c \
+  "SELECT code, name FROM arena_cups WHERE created_at >= '$BEGAN'; SELECT title, description FROM vocab_user_decks WHERE published_at >= '$BEGAN';"
+```
+
+A message that must go: report it in the app, and take it down under Arena moderation. A text that waited since before the
+rollback may be older than what the person has now: refuse it if so.
+
+Undoing the migrations as well (`migrate down` twice, with the new image) forgets everybody's answers, the reports, what still
+waits and what is still to revoke at Apple.
 
 ```bash
 docker exec db psql -U postgres -d makonbook_api -c \
@@ -1296,6 +1340,33 @@ teacher's page → *What the office did* says when it was and by whom, and `supp
 docker exec db psql -U postgres -d makonbook_api -c \
   "SELECT count(*) FILTER (WHERE deactivated_at IS NULL) AS switched_on, count(*) AS made_here FROM teachers WHERE source = 'office';"
 ```
+
+## Employees (migration 00096; spec 44)
+
+The panel's Employees page (CEO, IT moderator, managers: the `staff` right) is filled once from the office's staff list,
+the Excel file, with the studio portraits beside it. Neither is ever committed: the list has everyone's phone.
+
+```bash
+scp staff.xlsx deploy@<vps>:/tmp/staff.xlsx
+scp -r staff-portraits/ deploy@<vps>:/tmp/staff-portraits
+docker compose run --rm -v /tmp/staff.xlsx:/staff.xlsx:ro -v /tmp/staff-portraits:/portraits:ro \
+  api staff load /staff.xlsx /portraits --support
+rm -r /tmp/staff.xlsx /tmp/staff-portraits
+```
+
+- It reads HolliHop's employees with the API's `HOLLIHOP_*` (without them, nobody is joined to a HolliHop employee;
+  teachers still are). Cleaners are left out.
+- The portraits are named by the list's №: `12.jpg` or `12-any-name.jpg`. They become the photos of those who have none;
+  a teacher's portrait made before stays.
+- `--support` makes the list's ACADEMIC SUPPORT rows (interns too) support teachers of their branches (spec 36.6). Rows
+  without a mobile number are skipped: add them on Support → Teachers once they have one. Leave the flag out to load the
+  list and photos only.
+- It ends with a report: who was joined to HolliHop and how, what to look at (a number that is someone else's, a name
+  several people have), the photos set and kept, and the support teachers made and not made, with why. Go through "to
+  look at" on the Employees page.
+- Running it again updates the same people by their № and keeps what was set in the panel; support teachers already made
+  are skipped. People are found by their №: a row whose name doesn't agree with the person under that № on the page is
+  left alone and named in the report (a list renumbered), so add newcomers at the end of the list.
 
 ## Weekly ratings (migration 00099; spec 29.12)
 
@@ -1529,6 +1600,14 @@ again by the worker for about three weeks; what still waits:
 docker exec db psql -U postgres -d makonbook_api -c \
   "SELECT id, tries, next_at, created_at FROM apple_revocations ORDER BY id;"
 ```
+
+At Apple there is one permission for each person and app, and revoking ends it as a whole. So when someone deletes their
+account and signs in with Apple again before the worker came by (a minute; longer while Apple is out of reach), the old one is no longer
+revoked: the new account's deletion does it. Only a sign-in in the same second as the worker's call can still be ended; the
+person then signs in once more.
+
+The tokens are stored as Apple gives them, so they are in the backups too. Without the key, which is only in `.env`, they are of
+no use to anybody.
 
 A key that leaked: *Revoke* it on the same page at Apple, make a new one, and
 change the three lines.

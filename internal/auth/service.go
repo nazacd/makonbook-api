@@ -69,6 +69,7 @@ type People interface {
 	Groups(ctx context.Context, kind string, id int32, today time.Time) ([]people.GroupInfo, error)
 	SetNames(ctx context.Context, kind string, id int32, firstName, lastName *string) error
 	SetName(ctx context.Context, kind string, id int32, first bool, name *string) error
+	AcceptName(ctx context.Context, kind string, id int32, first bool, name string) error
 }
 
 // DB is the database (a pool): queries, and transactions for sign-up.
@@ -124,10 +125,6 @@ type Service struct {
 
 	// mod checks the names people type (spec 33); nil: not checked.
 	mod *moderation.Service
-
-	// aiAllowed is told of a student who lets the AI read what they write
-	// again (WithAIAllowed); nil: nobody is.
-	aiAllowed func(ctx context.Context, tx pgx.Tx, student int32) error
 }
 
 // WithModeration checks usernames and the names people type themselves.
@@ -137,7 +134,7 @@ func (s *Service) WithModeration(m *moderation.Service) *Service {
 }
 
 // checkName asks the automatic check about a name someone typed. waits: they
-// don't let the AI read it, so a person looks first (spec 44.2).
+// don't let the AI read it, so a person looks first (spec 45.2).
 func (s *Service) checkName(ctx context.Context, kind string, id int32, label, value string) (waits bool, err error) {
 	v := s.mod.Check(ctx, moderation.Input{Kind: moderation.KindName, Text: label + ": " + value, Subject: label, PersonKind: kind, PersonID: id})
 	if !v.Allowed && !v.Withheld {
@@ -522,7 +519,7 @@ type Profile struct {
 	Arena bool `json:"arena"`
 	// AIPermission is whether the AI may read what they write, ChatRules the
 	// edition of the Arena chat's rules they accepted, NamesWaiting the names
-	// a person reads before they show (spec 44).
+	// a person reads before they show (spec 45).
 	AIPermission permissions.AI        `json:"ai_permission"`
 	ChatRules    permissions.ChatRules `json:"chat_rules"`
 	NamesWaiting moderation.Names      `json:"names_waiting"`

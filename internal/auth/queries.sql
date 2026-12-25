@@ -211,13 +211,22 @@ VALUES (@sub, @person_kind, @person_id, @email);
 UPDATE apple_links SET refresh_token = @refresh_token, client_id = @client_id WHERE sub = @sub;
 
 -- name: PersonApple :many
-SELECT refresh_token, client_id FROM apple_links WHERE person_kind = @person_kind AND person_id = @person_id;
+SELECT sub, refresh_token, client_id FROM apple_links WHERE person_kind = @person_kind AND person_id = @person_id;
 
 -- name: QueueAppleToken :exec
-INSERT INTO apple_revocations (client_id, refresh_token) VALUES (@client_id, @refresh_token);
+INSERT INTO apple_revocations (account, client_id, refresh_token) VALUES (@account, @client_id, @refresh_token);
 
 -- name: QueueAppleCode :exec
-INSERT INTO apple_revocations (client_id, auth_code) VALUES (@client_id, @auth_code);
+INSERT INTO apple_revocations (account, client_id, auth_code) VALUES (@account, @client_id, @auth_code);
+
+-- The person signs in with Apple anew: what they had before isn't revoked any
+-- more, because at Apple it is the same permission as the new one.
+-- name: ForgetAppleRevocations :exec
+DELETE FROM apple_revocations WHERE account = @account;
+
+-- Whether a note is still there, right before it is acted on.
+-- name: AppleRevocationStands :one
+SELECT EXISTS (SELECT 1 FROM apple_revocations WHERE id = @id);
 
 -- name: DueAppleRevocations :many
 SELECT * FROM apple_revocations WHERE next_at <= @now ORDER BY next_at, id LIMIT 50;

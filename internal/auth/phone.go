@@ -11,7 +11,6 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/nazacd/makonbook-api/internal/auth/authdb"
-	"github.com/nazacd/makonbook-api/internal/moderation"
 	"github.com/nazacd/makonbook-api/internal/people"
 	"github.com/nazacd/makonbook-api/internal/permissions"
 )
@@ -192,9 +191,6 @@ func mergeInto(ctx context.Context, q *authdb.Queries, tx pgx.Tx, u, o people.Pe
 		return fmt.Errorf("merge: credential: %w", err)
 	}
 	if err := permissions.Move(ctx, tx, u.Kind, u.ID, o.Kind, o.ID); err != nil {
-		return fmt.Errorf("merge: %w", err)
-	}
-	if err := moderation.MoveWaiting(ctx, tx, u.Kind, u.ID, o.Kind, o.ID); err != nil {
 		return fmt.Errorf("merge: %w", err)
 	}
 	to := int32(0)

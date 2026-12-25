@@ -11,8 +11,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5"
-
 	"github.com/nazacd/makonbook-api/internal/permissions"
 )
 
@@ -299,7 +297,7 @@ func TestMakoCannotAnswer(t *testing.T) {
 	}
 }
 
-// Someone who doesn't let the AI read what they write (spec 44.1) revises by
+// Someone who doesn't let the AI read what they write (spec 45.1) revises by
 // the solution alone, and what is done so stays done when they let it again.
 func TestHomeworkWithoutTheAI(t *testing.T) {
 	const get, post = http.MethodGet, http.MethodPost
@@ -322,18 +320,19 @@ func TestHomeworkWithoutTheAI(t *testing.T) {
 	if m, pr := mistakeIn(r), r.body["progress"].(map[string]any); m["revised"] != true || m["asked"] != false || pr["mako_required"] != false || pr["revised"] != 1.0 {
 		t.Errorf("after a no: %s", r.raw)
 	}
-	// Yes again: it stays revised, though Mako is needed for the next one.
-	if err := pgx.BeginFunc(t.Context(), e.pool, func(tx pgx.Tx) error {
-		if err := e.svc.KeepRevised(t.Context(), tx, student); err != nil {
-			return err
+	// The no gone, whichever way: it stays revised, though Mako is needed for
+	// the next one.
+	for _, gone := range []string{`UPDATE person_permissions SET allowed = true`, `DELETE FROM person_permissions`} {
+		for _, sql := range []string{`UPDATE foundation_revisions SET asked_at = NULL`, `INSERT INTO person_permissions (person_kind, person_id, what, allowed)
+			SELECT DISTINCT 'student', student_client_id, 'ai', false FROM foundation_attempts ON CONFLICT (person_kind, person_id, what) DO UPDATE SET allowed = false`, gone} {
+			if _, err := e.pool.Exec(t.Context(), sql); err != nil {
+				t.Fatal(err)
+			}
 		}
-		return permissions.SetAI(t.Context(), tx, "student", student, true)
-	}); err != nil {
-		t.Fatal(err)
-	}
-	r = e.do(get, hwPath, one, "")
-	if m, pr := mistakeIn(r), r.body["progress"].(map[string]any); m["revised"] != true || pr["mako_required"] != true {
-		t.Errorf("after a yes: %s", r.raw)
+		r = e.do(get, hwPath, one, "")
+		if m, pr := mistakeIn(r), r.body["progress"].(map[string]any); m["revised"] != true || pr["mako_required"] != true {
+			t.Errorf("after %s: %s", gone, r.raw)
+		}
 	}
 }
 

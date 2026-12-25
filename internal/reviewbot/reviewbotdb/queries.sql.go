@@ -482,7 +482,7 @@ type PostReportsRow struct {
 }
 
 // The reports a post carried, oldest first.
-// withheld: its student doesn't let the AI read what they write (spec 44).
+// withheld: its student doesn't let the AI read what they write (spec 45).
 func (q *Queries) PostReports(ctx context.Context, postID pgtype.Int8) ([]PostReportsRow, error) {
 	rows, err := q.db.Query(ctx, postReports, postID)
 	if err != nil {

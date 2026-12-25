@@ -193,14 +193,7 @@ export const ru: Dict = {
   'Has results': 'Есть результаты',
   'No results yet': 'Пока без результатов',
   'left|teacher': 'больше не работает',
-  'Replace': 'Заменить',
-  'Upload': 'Загрузить',
   'Remove {name}’s portrait?': 'Убрать портрет преподавателя {name}?',
-  'The picture is too large, even made smaller.': 'Фото слишком большое, даже после уменьшения.',
-  'That isn’t a picture SATMAKON can use.': 'SATMAKON не может использовать это фото.',
-  'The picture couldn’t be read.': 'Не удалось прочитать фото.',
-  'That isn’t a picture the browser can open (JPEG, PNG or WebP).': 'Браузер не может открыть это фото (нужен JPEG, PNG или WebP).',
-  'The browser can’t draw the picture.': 'Браузер не может отрисовать фото.',
   'not counted yet': 'ещё не засчитан',
   'Results settings': 'Настройки результатов',
   'What counts for a teacher, and the corrections HolliHop can’t make itself.':
@@ -498,7 +491,6 @@ export const ru: Dict = {
   'Studied here before the test': 'В группе у нас до теста',
   'Not in a group before the test': 'До теста не был в группе',
   '{subject} with {teacher}': '{subject}, преподаватель {teacher}',
-  'Choose|action': 'Выбрать',
   'Find another student in HolliHop': 'Найти другого ученика в HolliHop',
 };
 
@@ -679,14 +671,7 @@ export const uz: Dict = {
   'Has results': 'Natijalari bor',
   'No results yet': 'Hali natija yoʻq',
   'left|teacher': 'ishdan ketgan',
-  'Replace': 'Almashtirish',
-  'Upload': 'Yuklash',
   'Remove {name}’s portrait?': '{name} portretini olib tashlaysizmi?',
-  'The picture is too large, even made smaller.': 'Surat kichraytirilgandan keyin ham juda katta.',
-  'That isn’t a picture SATMAKON can use.': 'SATMAKON bu suratdan foydalana olmaydi.',
-  'The picture couldn’t be read.': 'Suratni oʻqib boʻlmadi.',
-  'That isn’t a picture the browser can open (JPEG, PNG or WebP).': 'Brauzer bu suratni ocha olmaydi (JPEG, PNG yoki WebP kerak).',
-  'The browser can’t draw the picture.': 'Brauzer suratni koʻrsata olmaydi.',
   'not counted yet': 'hali hisoblanmagan',
   'Results settings': 'Natijalar sozlamalari',
   'What counts for a teacher, and the corrections HolliHop can’t make itself.':
@@ -954,6 +939,5 @@ export const uz: Dict = {
   'Studied here before the test': 'Testdan oldin guruhimizda',
   'Not in a group before the test': 'Testdan oldin guruhda boʻlmagan',
   '{subject} with {teacher}': '{subject}, oʻqituvchi {teacher}',
-  'Choose|action': 'Tanlash',
   'Find another student in HolliHop': 'HolliHopda boshqa oʻquvchini topish',
 };

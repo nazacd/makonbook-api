@@ -19,6 +19,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/nazacd/makonbook-api/internal/moderation"
 	"github.com/nazacd/makonbook-api/internal/people"
 	"github.com/nazacd/makonbook-api/internal/permissions"
@@ -233,10 +235,33 @@ func TestAppleRevoked(t *testing.T) {
 	if n := count(`SELECT count(*) FROM apple_revocations`); n != 0 {
 		t.Errorf("%d still waiting", n)
 	}
+	// Back with the same Apple account before the worker came by: at Apple the
+	// old permission is the new one, so it isn't revoked, until they leave again.
+	_, had := apple.calls()
+	token = in("sub-6", "code-6")
+	until(`SELECT count(*) FROM apple_links WHERE refresh_token = 'token-of-code-6'`)
+	leave(token, nil)
+	leave(in("sub-7", ""), map[string]string{"apple_authorization_code": "code-7"})
+	token = in("sub-6", "code-6b")
+	until(`SELECT count(*) FROM apple_links WHERE refresh_token = 'token-of-code-6b'`)
+	at = time.Now().Add(time.Second)
+	run(1) // the other one's
+	if _, revoked := apple.calls(); revoked != had+1 || apple.revoked[revoked-1] != "token-of-code-7" {
+		t.Errorf("revoked: %v", apple.revoked)
+	}
+	leave(token, nil)
+	at = time.Now().Add(time.Second)
+	run(1)
+	if l := apple.revoked[len(apple.revoked)-1]; l != "token-of-code-6b" {
+		t.Errorf("left again: %v", l)
+	}
+	if a.count(`SELECT count(*) FROM apple_revocations WHERE position('sub-' in encode(account, 'escape')) > 0`) != 0 {
+		t.Error("a note says whose it is")
+	}
 	// Whatever the body is, the account goes.
 	leave(in("sub-5", ""), "not an object")
 	// Given up after many tries.
-	if _, err := a.pool.Exec(t.Context(), `INSERT INTO apple_revocations (client_id, refresh_token, tries) VALUES ('uz.makonbook.app', 'x', 29)`); err != nil {
+	if _, err := a.pool.Exec(t.Context(), `INSERT INTO apple_revocations (account, client_id, refresh_token, tries) VALUES ('x', 'uz.makonbook.app', 'x', 29)`); err != nil {
 		t.Fatal(err)
 	}
 	apple.answer = http.StatusServiceUnavailable
@@ -283,49 +308,85 @@ func TestPhoneCodeWorksAfterBusy(t *testing.T) {
 	}
 }
 
+// allowed is a person's answer about the AI, "" when they weren't asked.
+func (a accounts) allowed(kind string, id int32) string {
+	a.t.Helper()
+	ai, _, err := permissions.Of(a.t.Context(), a.pool, kind, id)
+	if err != nil {
+		a.t.Fatal(err)
+	}
+	switch {
+	case ai.Allowed == nil:
+		return ""
+	case *ai.Allowed:
+		return "yes"
+	}
+	return "no"
+}
+
+func (a accounts) run(sql string, args ...any) {
+	a.t.Helper()
+	if _, err := a.pool.Exec(a.t.Context(), sql, args...); err != nil {
+		a.t.Fatal(err)
+	}
+}
+
+func (a accounts) count(sql string, args ...any) (n int) {
+	a.t.Helper()
+	if err := a.pool.QueryRow(a.t.Context(), sql, args...).Scan(&n); err != nil {
+		a.t.Fatal(err)
+	}
+	return n
+}
+
 // What someone answered and typed goes where the account goes (21.4), and
-// with it when it is deleted.
+// with it when it is deleted. A no stays a no, whichever account said it and
+// when.
 func TestAnswersFollowTheAccount(t *testing.T) {
 	a := setupAccounts(t, nil)
-	ctx := t.Context()
 	a.svc.WithModeration(moderation.New(a.pool, &rudeNames{}, "test", tashkent, slogDiscard()))
-	allowed := func(kind string, id int32) *bool {
-		t.Helper()
-		ai, _, err := permissions.Of(ctx, a.pool, kind, id)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return ai.Allowed
-	}
-	// Student 1 said yes long ago; the web account that turns out to be
-	// theirs said no since: the later answer stays.
-	if _, err := a.pool.Exec(ctx, `INSERT INTO person_permissions (person_kind, person_id, what, allowed, version, answered_at) VALUES
-		('student', 1, 'ai', true, 0, now() - interval '30 days'), ('student', 1, 'chat_rules', true, 3, now() - interval '30 days')`); err != nil {
-		t.Fatal(err)
-	}
-	token, u := a.emailSignup("later@example.com", "Aziz")
-	uid := int32(u["id"].(float64))
-	if r := a.do("PUT", "/v1/me/ai-permission", token, map[string]bool{"allowed": false}); r.status != http.StatusOK {
-		t.Fatal(r.status)
-	}
-	if r := a.do("PUT", "/v1/auth/username", token, map[string]string{"username": "aziz.new"}); r.status != http.StatusOK || r.body["waiting"] != true {
-		t.Fatalf("username: %d %v", r.status, r.body)
-	}
+	// Student 1 said no 30 days ago; the web account that turns out to be
+	// theirs says yes today.
+	a.run(`INSERT INTO person_permissions (person_kind, person_id, what, allowed, version, answered_at) VALUES
+		('student', 1, 'ai', false, 0, now() - interval '30 days'), ('student', 1, 'chat_rules', true, 3, now() - interval '30 days')`)
+	token, _ := a.emailSignup("later@example.com", "Aziz")
+	a.do("PUT", "/v1/me/ai-permission", token, map[string]bool{"allowed": true})
+	a.do("PUT", "/v1/me/chat-rules", token, map[string]int{"version": 2})
 	r := a.addPhone(token, "+998902001234")
 	user := r.body["user"].(map[string]any)
-	if user["id"] != 1.0 || user["ai_permission"].(map[string]any)["allowed"] != false || user["chat_rules"].(map[string]any)["version"] != 3.0 ||
-		user["names_waiting"].(map[string]any)["username"] != "aziz.new" {
+	if user["id"] != 1.0 || user["ai_permission"].(map[string]any)["allowed"] != false || user["chat_rules"].(map[string]any)["version"] != 3.0 {
 		t.Errorf("merged: %v", user)
 	}
-	if allowed("student", uid) != nil {
-		t.Error("the old account still has an answer")
+	if a.count(`SELECT count(*) FROM person_permissions WHERE person_id = 1 AND what = 'ai' AND answered_at < now() - interval '29 days'`) != 1 {
+		t.Error("the date isn't the no's")
 	}
-	// Enrolled (the sync): theirs under the new id.
-	if err := MoveStudent(ctx, a.pool, 1, 2); err != nil {
+	// The other way round: the web account says no, the teacher had said yes
+	// since. What waits goes along, but not the names: theirs are the school's.
+	token, u := a.emailSignup("no@example.com", "Nickname")
+	uid := int32(u["id"].(float64))
+	a.do("PUT", "/v1/me/ai-permission", token, map[string]bool{"allowed": false})
+	a.do("PUT", "/v1/me/profile", token, map[string]string{"first_name": "Another", "last_name": "Name"})
+	if r := a.do("PUT", "/v1/auth/username", token, map[string]string{"username": "new.one"}); r.status != http.StatusOK || r.body["waiting"] != true {
+		t.Fatalf("username: %d %v", r.status, r.body)
+	}
+	a.run(`INSERT INTO person_permissions (person_kind, person_id, what, allowed, answered_at) VALUES ('teacher', 10, 'ai', true, now() + interval '1 day')`)
+	r = a.addPhone(token, "+998901000010")
+	user = r.body["user"].(map[string]any)
+	if waits := user["names_waiting"].(map[string]any); user["kind"] != "teacher" || a.allowed("teacher", 10) != "no" ||
+		waits["first_name"] != nil || waits["last_name"] != nil || waits["username"] != "new.one" {
+		t.Errorf("into a teacher: %v", user)
+	}
+	if a.allowed("student", uid) != "" || a.count(`SELECT count(*) FROM moderation_waiting WHERE person_id = $1`, uid) != 0 {
+		t.Error("the old account still has something")
+	}
+
+	// The same answer again renews its date.
+	a.run(`UPDATE person_permissions SET answered_at = now() - interval '30 days'`)
+	if err := permissions.SetAI(t.Context(), a.pool, "student", 1, false); err != nil {
 		t.Fatal(err)
 	}
-	if v := allowed("student", 2); v == nil || *v {
-		t.Errorf("after enrolling: %v", v)
+	if a.count(`SELECT count(*) FROM person_permissions WHERE person_id = 1 AND what = 'ai' AND answered_at > now() - interval '1 minute'`) != 1 {
+		t.Error("said again, the answer kept its old date")
 	}
 
 	// Deleted: nothing left.
@@ -336,9 +397,83 @@ func TestAnswersFollowTheAccount(t *testing.T) {
 	if r := a.do("DELETE", "/v1/me", token, nil); r.status != http.StatusNoContent {
 		t.Fatal(r.status)
 	}
-	var left int
-	if err := a.pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM person_permissions WHERE person_id = $1) + (SELECT count(*) FROM moderation_waiting WHERE person_id = $1)`, uid).Scan(&left); err != nil || left != 0 {
-		t.Errorf("left of a deleted account: %d (%v)", left, err)
+	if n := a.count(`SELECT (SELECT count(*) FROM person_permissions WHERE person_id = $1) + (SELECT count(*) FROM moderation_waiting WHERE person_id = $1)`, uid); n != 0 {
+		t.Errorf("left of a deleted account: %d", n)
+	}
+}
+
+// Someone who enrols keeps their no, and gets the school's name whatever they
+// had typed, waiting or accepted.
+func TestNoFollowsWhoEnrols(t *testing.T) {
+	a := setupAccounts(t, nil)
+	a.svc.WithModeration(moderation.New(a.pool, &rudeNames{}, "test", tashkent, slogDiscard()))
+	for i, accepted := range []bool{false, true} {
+		email := []string{"a@example.com", "b@example.com"}[i]
+		r := a.do("POST", "/v1/auth/signup", "", map[string]any{"email_ticket": a.emailCode(email).body["email_ticket"], "first_name": "Nickname",
+			"last_name": "Web", "password": "a good password", "ai_permission": false})
+		id := int32(r.body["user"].(map[string]any)["id"].(float64))
+		if accepted {
+			if err := a.svc.DecideName(t.Context(), moderation.Waiting{Kind: moderation.WaitFirstName, PersonKind: "student", PersonID: id, Text: "Nickname"}, true); err != nil {
+				t.Fatal(err)
+			}
+			if p, err := a.svc.people.Get(t.Context(), "student", id); err != nil || p.FirstName != "Nickname" {
+				t.Fatalf("accepted: %+v %v", p, err)
+			}
+		}
+		to := int32(501 + i) // as people.Link does it, whatever image runs
+		a.run(`UPDATE students SET client_id = $1, hh_student_id = $1, first_name = 'School', last_name = 'Name', source = 'hollihop' WHERE client_id = $2`, to, id)
+		if p, err := a.svc.people.Get(t.Context(), "student", to); err != nil || p.FirstName != "School" || p.LastName != "Name" {
+			t.Errorf("accepted %v: %+v %v", accepted, p, err)
+		}
+		if a.allowed("student", to) != "no" || a.allowed("student", id) != "" || a.count(`SELECT count(*) FROM moderation_waiting`) != 0 {
+			t.Errorf("accepted %v: the no or the names didn't follow", accepted)
+		}
+	}
+}
+
+// An image from before the answers doesn't move them: the database does
+// (00098). Here is what those images run.
+func TestNoSurvivesAnOlderImage(t *testing.T) {
+	a := setupAccounts(t, nil)
+	self := func(id int32) {
+		a.run(`INSERT INTO students (client_id, hh_student_id, first_name, last_name, phone_raw, office_ids, source) VALUES ($1, $1, 'W', 'P', '', '{}', 'self')`, id)
+		a.run(`INSERT INTO person_permissions (person_kind, person_id, what, allowed) VALUES ('student', $1, 'ai', false)`, id)
+		a.run(`INSERT INTO moderation_waiting (kind, person_kind, person_id, body) VALUES ('username', 'student', $1, 'w')`, id)
+	}
+	inTx := func(sql ...string) {
+		t.Helper()
+		if err := pgx.BeginFunc(t.Context(), a.pool, func(tx pgx.Tx) error {
+			for _, s := range sql {
+				if _, err := tx.Exec(t.Context(), s); err != nil {
+					return err
+				}
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const session = `INSERT INTO auth_sessions (person_kind, person_id, device_id, token_hash, expires_at) VALUES ('student', 1, 'x', sha256(random()::text::bytea), now() + interval '1 day')`
+
+	// Deleting an account is nobody else's no, also on the same connection.
+	self(-1000101)
+	inTx(`DELETE FROM students WHERE client_id = -1000101`)
+	inTx(session)
+	if a.allowed("student", 1) != "" || a.count(`SELECT count(*) FROM moderation_waiting`) != 0 {
+		t.Error("a deleted account's no went to somebody, or its username still waits")
+	}
+	// Merged by proving a number: the owner is signed in at the end.
+	self(-1000102)
+	inTx(`DELETE FROM students WHERE client_id = -1000102`, session)
+	if a.allowed("student", 1) != "no" {
+		t.Error("a merge lost the no")
+	}
+	// Merged in the panel: the issue is settled.
+	self(-1000103)
+	a.run(`INSERT INTO data_quality_issues (person_kind, person_id, kind, detail) VALUES ('teacher', 10, 'self_account_conflict', 'x')`)
+	inTx(`DELETE FROM students WHERE client_id = -1000103`, `UPDATE data_quality_issues SET resolved_at = now() WHERE person_id = 10 AND kind = 'self_account_conflict'`, session)
+	if a.allowed("teacher", 10) != "no" {
+		t.Error("a merge in the panel lost the no")
 	}
 }
 

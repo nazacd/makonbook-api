@@ -42,6 +42,7 @@ import (
 	"github.com/nazacd/makonbook-api/internal/roadmap"
 	"github.com/nazacd/makonbook-api/internal/satresults"
 	"github.com/nazacd/makonbook-api/internal/school"
+	"github.com/nazacd/makonbook-api/internal/staff"
 	"github.com/nazacd/makonbook-api/internal/support"
 	"github.com/nazacd/makonbook-api/internal/system"
 	"github.com/nazacd/makonbook-api/internal/system/systemdb"
@@ -112,7 +113,7 @@ type Deps struct {
 	// leaves it off.
 	Apple *auth.AppleConfig
 	// ContactEmail and PrivacyURL are what the app's rules and privacy pages
-	// name (spec 44.4); an empty address is left out.
+	// name (spec 45.4); an empty address is left out.
 	ContactEmail, PrivacyURL string
 	// Moderation checks what students write for others (spec 33); nil: off.
 	Moderation *moderation.Service
@@ -239,7 +240,6 @@ func Handler(d Deps) http.Handler {
 		courses.Register(mux)
 		appHomework = foundationSvc
 		ratingSvc.WithApp(foundationSvc) // the weekly ratings' suggestions (spec 29.12)
-		authSvc.WithAIAllowed(foundationSvc.KeepRevised)
 	}
 	assignments.NewHandler(assignments.NewService(d.Pool, roadmapSvc, practiceSvc, d.Location), d.Location,
 		authHandler.Require, authHandler.RequireContent).Register(mux)
@@ -250,7 +250,7 @@ func Handler(d Deps) http.Handler {
 	}
 	adminHandler := admin.NewHandler(admin.NewService(d.Pool, d.HolliHop), panel, d.TrustProxy, d.SecureCookies)
 	adminHandler.Register(mux)
-	tutorHandler.RegisterAdmin(mux, adminHandler.Need(admin.RightReports)) // Mako's reported answers (spec 44.5)
+	tutorHandler.RegisterAdmin(mux, adminHandler.Need(admin.RightReports)) // Mako's reported answers (spec 45.5)
 	ratingHandler.RegisterAdmin(mux, adminHandler.Need(admin.RightRating), adminHandler.Need(admin.RightExams))
 	if courses != nil {
 		// The flows and delays (spec 42.6); large lesson changes' review apart.
@@ -291,6 +291,14 @@ func Handler(d Deps) http.Handler {
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	// The school's employees (spec 44): the Employees page, and their photos
+	// for anyone signed in (the profile shows their own).
+	var staffHH staff.HolliHop
+	if d.HolliHop != nil {
+		staffHH = d.HolliHop
+	}
+	staffSvc := staff.NewService(d.Pool, staffHH, satresults.NewService(d.Pool, nil))
+	staff.NewHandler(staffSvc).RegisterAdmin(mux, adminHandler.Need(admin.RightStaff), adminHandler.Require)
 	// Where each office belongs in both statistics (spec 38.5): the Online
 	// department, an offline branch in a region, or left out.
 	placesSvc := places.NewService(d.Pool)
@@ -317,7 +325,7 @@ func Handler(d Deps) http.Handler {
 	arenaHandler := arena.NewHandler(engine, authHandler.RequireContent)
 	arenaHandler.Register(mux)
 	arenaHandler.RegisterAdmin(mux, adminHandler.Need(admin.RightArena))
-	// What those wrote who don't let the AI read it waits for a person (spec 44.2).
+	// What those wrote who don't let the AI read it waits for a person (spec 45.2).
 	moderation.NewWaitingHandler(d.Pool, d.Log, func(ctx context.Context) string {
 		p, _ := admin.PrincipalFrom(ctx)
 		return p.Name

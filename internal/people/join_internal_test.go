@@ -23,7 +23,7 @@ var notTeachers = map[string]string{
 	"goose_db_version.version_id": "a migration", "group_deny_reasons.user_id": "Telegram's id", "group_posts.chat_id": "Telegram's id",
 	"group_posts.photo_ids": "messages", "group_posts.vote_id": "a message", "group_reason_requests.user_id": "Telegram's id",
 	"group_votes.user_id": "Telegram's id", "hollihop_outbox.group_id": "a group", "hollihop_outbox.student_client_id": "a student",
-	"lesson_days.schedule_item_ids": "schedule items", "office_places.office_id": "a branch", "parent_bot_chats.chat_id": "Telegram's id",
+	"lesson_days.schedule_item_ids": "schedule items", "office_places.office_id": "a branch", "staff.employee_id": "a HolliHop employee", "parent_bot_chats.chat_id": "Telegram's id",
 	"question_ai_reviews.csv_id": "a question's", "sat_credit_shares.group_id": "a group", "sat_credit_shares.office_id": "a branch",
 	"sat_credits.group_id": "a group", "sat_credits.office_id": "a branch", "sat_name_checks.student_id": "a student",
 	"sat_name_links.student_id": "a student", "sat_posts.chat_id": "Telegram's id", "sat_posts.message_id": "Telegram's id",
@@ -133,8 +133,8 @@ INSERT INTO notifications (person_kind, person_id, kind, title, body) VALUES ('t
 INSERT INTO activity_days (person_kind, person_id, day) VALUES ('teacher', -1000001, '2026-12-01'), ('teacher', -1000001, '2026-12-02'), ('teacher', 50, '2026-12-02');
 INSERT INTO library_progress (person_kind, person_id, book_id, page) VALUES ('teacher', -1000001, 'b1', 40), ('teacher', 50, 'b1', 12), ('teacher', -1000001, 'b2', 3);
 INSERT INTO moderation_checks (kind, outcome, person_kind, person_id) VALUES ('name', 'allowed', 'teacher', -1000001);
-INSERT INTO moderation_waiting (kind, person_kind, person_id, body) VALUES ('username', 'teacher', -1000001, 'new.one'), ('username', 'teacher', 50, 'old.one'), ('first_name', 'teacher', 50, 'Old');
-INSERT INTO person_permissions (person_kind, person_id, what, allowed, version) VALUES ('teacher', -1000001, 'ai', false, 0), ('teacher', 50, 'ai', true, 0), ('teacher', 50, 'chat_rules', true, 2);
+INSERT INTO moderation_waiting (kind, person_kind, person_id, body) VALUES ('username', 'teacher', -1000001, 'new.one'), ('username', 'teacher', 50, 'old.one'), ('first_name', 'teacher', 50, 'Old'), ('last_name', 'teacher', -1000001, 'Typed');
+INSERT INTO person_permissions (person_kind, person_id, what, allowed, version) VALUES ('teacher', -1000001, 'ai', true, 0), ('teacher', 50, 'ai', false, 0), ('teacher', 50, 'chat_rules', true, 2);
 INSERT INTO support_teachers (teacher_id, office_id, headline, room, added_by) VALUES (-1000001, 1, 'Made here', '12', 'Admin'), (50, 2, 'From HolliHop', '7', 'Manager');
 INSERT INTO support_hours (teacher_id, weekday, starts, ends) VALUES (-1000001, 1, '10:00', '12:00'), (50, 1, '11:00', '13:00'), (50, 2, '11:00', '13:00');
 INSERT INTO support_sessions (id, teacher_id, topic_id, starts_at, ends_at, capacity) VALUES
@@ -175,6 +175,7 @@ INSERT INTO sat_credit_shares (result_id, subject, teacher_id, points) VALUES (1
 INSERT INTO sat_senders (telegram_id, name, teacher_id) VALUES (1, 'x', -1000001);
 INSERT INTO sat_teacher_merges (teacher_id, into_id, set_by) VALUES (-1000001, 70, 'x'), (71, -1000001, 'x');
 INSERT INTO teacher_portraits (teacher_id, photo_id) VALUES (-1000001, 'p');
+INSERT INTO staff (name, teacher_id) VALUES ('x', -1000001);
 INSERT INTO admin_access (member_type, member_id, role) VALUES ('Teacher', -1000001, 'methodist'), ('Employee', -1000001, 'manager');
 INSERT INTO admin_sessions (token_hash, member_type, member_id, expires_at) VALUES ('z', 'Teacher', -1000001, now() + interval '1 day');
 INSERT INTO admin_access_changes (member_type, member_id, by_type, by_id) VALUES ('Teacher', -1000001, 'Teacher', -1000001);
@@ -266,7 +267,7 @@ func TestJoinMovesEverything(t *testing.T) {
 	// No row went but those only one of the two can have.
 	gone := map[string]int{"teachers": 1, "support_teachers": 1, "support_hours": 2, "credentials": 1, "telegram_links": 1, "push_prefs": 1,
 		"activity_days": 1, "library_progress": 1, "rating_reminders": 1, "support_joins": 1,
-		"person_permissions": 1, "moderation_waiting": 1, // what they answered and typed last
+		"person_permissions": 1, "moderation_waiting": 2, // what they answered and typed last, and a name
 		"support_attachments": 1,  // the card's own support teacher was the account
 		"support_clashes":     1,  // the account against the card
 		"notifications":       -1, // both had a lesson now

@@ -488,6 +488,42 @@ func (s *Service) FindPeople(ctx context.Context, term string) ([]Person, error)
 	return out, nil
 }
 
+// StaffEntry is who a panel member is on the employees' list (spec 44), and
+// their photo: their own there, or their teacher portrait.
+func (s *Service) StaffEntry(ctx context.Context, p Principal) (*string, *StaffEntry, error) {
+	q := admindb.New(s.pool)
+	e, err := q.StaffProfile(ctx, admindb.StaffProfileParams{MemberType: p.MemberType, MemberID: p.MemberID})
+	switch {
+	case err == nil:
+		position := e.Position
+		if position == "" {
+			position = e.EmployeePosition
+		}
+		return photoURL(e.PhotoID), &StaffEntry{Name: e.Name, Position: position, Office: e.OfficeName, Phone: e.Phone}, nil
+	case !errors.Is(err, pgx.ErrNoRows):
+		return nil, nil, fmt.Errorf("staff profile: %w", err)
+	case p.MemberType != TypeTeacher:
+		return nil, nil, nil
+	}
+	photo, err := q.OwnPortrait(ctx, p.MemberID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil, nil
+	}
+	if err != nil {
+		return nil, nil, fmt.Errorf("own portrait: %w", err)
+	}
+	return photoURL(photo), nil, nil
+}
+
+// photoURL is where the panel shows a photo (internal/staff serves it).
+func photoURL(id string) *string {
+	if id == "" {
+		return nil
+	}
+	u := "/v1/admin/photos/" + id
+	return &u
+}
+
 // Changes is the access list's history, newest first.
 func (s *Service) Changes(ctx context.Context, limit int32) ([]admindb.AdminAccessChange, error) {
 	return admindb.New(s.pool).ListChanges(ctx, limit)

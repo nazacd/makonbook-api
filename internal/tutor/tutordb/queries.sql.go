@@ -85,10 +85,16 @@ func (q *Queries) AdminReport(ctx context.Context, id int64) (AdminReportRow, er
 const adminReports = `-- name: AdminReports :many
 SELECT r.id, r.student_client_id, r.target, r.kind, r.question_id, r.course, r.course_item, r.question, r.asked, r.answer, r.model, r.reason, r.note, r.status, r.created_at, r.resolved_at, r.resolved_by, s.first_name, s.last_name
 FROM tutor_reports r JOIN students s ON s.client_id = r.student_client_id
-WHERE r.status = $1
-ORDER BY r.created_at DESC, r.id DESC
-LIMIT 200
+WHERE r.status = $1 AND r.id < $2
+ORDER BY r.id DESC
+LIMIT $3
 `
+
+type AdminReportsParams struct {
+	Status string
+	Before int64
+	Lim    int32
+}
 
 type AdminReportsRow struct {
 	TutorReport TutorReport
@@ -96,8 +102,8 @@ type AdminReportsRow struct {
 	LastName    string
 }
 
-func (q *Queries) AdminReports(ctx context.Context, status string) ([]AdminReportsRow, error) {
-	rows, err := q.db.Query(ctx, adminReports, status)
+func (q *Queries) AdminReports(ctx context.Context, arg AdminReportsParams) ([]AdminReportsRow, error) {
+	rows, err := q.db.Query(ctx, adminReports, arg.Status, arg.Before, arg.Lim)
 	if err != nil {
 		return nil, err
 	}
@@ -196,7 +202,7 @@ type AnswerToReportRow struct {
 	Asked      string
 }
 
-// "Report this answer" (spec 44.5) ----------------------------------------------
+// "Report this answer" (spec 45.5) ----------------------------------------------
 // An answer of Mako in one of the student's conversations, with what they had
 // asked and what the conversation is about.
 func (q *Queries) AnswerToReport(ctx context.Context, arg AnswerToReportParams) (AnswerToReportRow, error) {
@@ -812,21 +818,14 @@ func (q *Queries) InsertThread(ctx context.Context, arg InsertThreadParams) (Tut
 	return i, err
 }
 
-const latestGuide = `-- name: LatestGuide :one
-SELECT guide, model FROM tutor_guides WHERE question_id = $1 ORDER BY version DESC LIMIT 1
+const lockReports = `-- name: LockReports :exec
+SELECT pg_advisory_xact_lock(hashtextextended('tutor_reports:' || $1::int, 0))
 `
 
-type LatestGuideRow struct {
-	Guide []byte
-	Model string
-}
-
-// The newest guide of a question.
-func (q *Queries) LatestGuide(ctx context.Context, questionID pgtype.UUID) (LatestGuideRow, error) {
-	row := q.db.QueryRow(ctx, latestGuide, questionID)
-	var i LatestGuideRow
-	err := row.Scan(&i.Guide, &i.Model)
-	return i, err
+// A student's reports are stored one at a time, so the day's limit holds.
+func (q *Queries) LockReports(ctx context.Context, student int32) error {
+	_, err := q.db.Exec(ctx, lockReports, student)
+	return err
 }
 
 const missingGuides = `-- name: MissingGuides :many

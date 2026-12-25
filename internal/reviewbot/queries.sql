@@ -138,7 +138,7 @@ RETURNING id;
 UPDATE practice_reports SET group_post_id = @post_id WHERE id = ANY(@ids::uuid[]);
 
 -- The reports a post carried, oldest first.
--- withheld: its student doesn't let the AI read what they write (spec 44).
+-- withheld: its student doesn't let the AI read what they write (spec 45).
 -- name: PostReports :many
 SELECT id, reason, text, ai_refused('student', student_client_id)::boolean AS withheld
 FROM practice_reports WHERE group_post_id = @post_id ORDER BY created_at, id;

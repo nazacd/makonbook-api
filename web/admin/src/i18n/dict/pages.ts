@@ -46,16 +46,12 @@ export const ru: Dict = {
     'Латинские буквы, цифры, «_» или «.», в начале буква. С ним входят в панель.',
   'After saving you get a link to send them. It works once, for 48 hours: they choose their own password there.':
     'После сохранения вы получите ссылку, которую нужно ему отправить. Она одноразовая и действует 48 часов: по ней он сам задаст пароль.',
-  Role: 'Роль',
   'An admin sees only these branches. Every other role sees all of them.': 'Администратор видит только эти филиалы. Остальные роли видят все.',
   'Make the account': 'Создать аккаунт',
   'Choose a role.': 'Выберите роль.',
   'Choose at least one branch.': 'Выберите хотя бы один филиал.',
   Person: 'Человек',
   'A teacher or HolliHop staff, by name': 'Преподаватель или сотрудник HolliHop, по имени',
-  'Searching…': 'Ищем…',
-  'No one found.': 'Никого не нашли.',
-  Fired: 'Уволен(а)',
   'Given {role} ({branches})': 'Выдана роль «{role}» ({branches})',
   'Given {role}': 'Выдана роль «{role}»',
   'Access taken away (was {role}, {branches})': 'Доступ забран (была роль «{role}», {branches})',
@@ -204,7 +200,6 @@ export const ru: Dict = {
   'All changes, newest first': 'Все изменения, сначала новые',
   'Show everyone’s': 'Показать всех',
   Lesson: 'Урок',
-  Office: 'Администрация',
   'No changes.': 'Изменений нет.',
   'Showing the newest {n}. Narrow the dates to see older ones.': 'Показаны последние {n}. Сузьте даты, чтобы увидеть более ранние.',
 
@@ -646,6 +641,7 @@ export const ru: Dict = {
   'Open the question': 'Открыть вопрос',
   'The student asked': 'Ученик спросил',
   'Mako answered': 'Мако ответил',
+  'Show older ones': 'Показать более старые',
 
   // Term grades entered by hand (TermGrades.tsx).
   'Mid-term and final results of exams sat outside the platform. An exam set here gives its own results. Both count in the grades; students see them on their Rating page, parents in the app.':
@@ -748,16 +744,12 @@ export const uz: Dict = {
     'Lotin harflari, raqamlar, «_» yoki «.», boshida harf. Panelga shu bilan kiradi.',
   'After saving you get a link to send them. It works once, for 48 hours: they choose their own password there.':
     'Saqlagach, unga yuborish uchun havola olasiz. Havola bir martalik va 48 soat ishlaydi: u oʻsha yerda oʻz parolini tanlaydi.',
-  Role: 'Rol',
   'An admin sees only these branches. Every other role sees all of them.': 'Admin faqat shu filiallarni koʻradi. Qolgan rollar hammasini koʻradi.',
   'Make the account': 'Akkaunt yaratish',
   'Choose a role.': 'Rolni tanlang.',
   'Choose at least one branch.': 'Kamida bitta filialni tanlang.',
   Person: 'Kishi',
   'A teacher or HolliHop staff, by name': 'Oʻqituvchi yoki HolliHop xodimi, ism boʻyicha',
-  'Searching…': 'Qidirilmoqda…',
-  'No one found.': 'Hech kim topilmadi.',
-  Fired: 'Ishdan boʻshatilgan',
   'Given {role} ({branches})': '«{role}» roli berildi ({branches})',
   'Given {role}': '«{role}» roli berildi',
   'Access taken away (was {role}, {branches})': 'Ruxsat olib qoʻyildi (rol «{role}» edi, {branches})',
@@ -901,7 +893,6 @@ export const uz: Dict = {
   'All changes, newest first': 'Barcha oʻzgarishlar, avval yangilari',
   'Show everyone’s': 'Hammasini koʻrsatish',
   Lesson: 'Dars',
-  Office: 'Maʼmuriyat',
   'No changes.': 'Oʻzgarishlar yoʻq.',
   'Showing the newest {n}. Narrow the dates to see older ones.': 'Eng yangi {n} tasi koʻrsatilgan. Eskilarini koʻrish uchun sanalarni toraytiring.',
 
@@ -1315,6 +1306,7 @@ export const uz: Dict = {
   'Open the question': 'Savolni ochish',
   'The student asked': 'Oʻquvchi soʻradi',
   'Mako answered': 'Mako javob berdi',
+  'Show older ones': 'Eskiroqlarini koʻrsatish',
 
   // Term grades entered by hand (TermGrades.tsx).
   'Mid-term and final results of exams sat outside the platform. An exam set here gives its own results. Both count in the grades; students see them on their Rating page, parents in the app.':

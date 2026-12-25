@@ -1,8 +1,8 @@
 -- +goose Up
--- What the app stores ask for (spec 44): a person's permission for AI and the
+-- What the app stores ask for (spec 45): a person's permission for AI and the
 -- Arena chat's rules they accepted, the texts of those who said no waiting
 -- for a person, reports on Mako's answers, and Apple's sign-ins to revoke.
--- New tables only; 00097 has the change to a table in use.
+-- New tables only; 00098 has the change to a table in use.
 
 -- What a person answered, the latest answer only. No row: not asked.
 CREATE TABLE person_permissions (
@@ -36,6 +36,59 @@ CREATE TABLE moderation_waiting (
     UNIQUE (person_kind, person_id, kind, subject)
 );
 
+-- The days the admins were told how many texts wait: once a day.
+CREATE TABLE moderation_waiting_told (
+    day date PRIMARY KEY
+);
+
+-- One account becomes another (they are merged, or the person is in HolliHop
+-- now): what was answered and what waits goes along. A no stays a no,
+-- whichever of the two said it and when; the newest edition of the chat's
+-- rules counts; of two waiting texts the later one stays. First and last names
+-- that wait are dropped: the other account has the school's.
+-- +goose StatementBegin
+CREATE FUNCTION move_answers(from_kind text, from_id integer, to_kind text, to_id integer) RETURNS void LANGUAGE plpgsql AS $$
+BEGIN
+    INSERT INTO person_permissions AS o (person_kind, person_id, what, allowed, version, answered_at)
+    SELECT to_kind, to_id, p.what, p.allowed, p.version, p.answered_at FROM person_permissions p
+    WHERE p.person_kind = from_kind AND p.person_id = from_id
+    ON CONFLICT (person_kind, person_id, what) DO UPDATE SET
+        answered_at = CASE WHEN o.allowed = excluded.allowed THEN greatest(o.answered_at, excluded.answered_at)
+                           WHEN o.allowed THEN excluded.answered_at ELSE o.answered_at END,
+        allowed = o.allowed AND excluded.allowed,
+        version = greatest(o.version, excluded.version);
+    DELETE FROM person_permissions WHERE person_kind = from_kind AND person_id = from_id;
+
+    DELETE FROM moderation_waiting WHERE person_kind = from_kind AND person_id = from_id AND kind IN ('first_name', 'last_name');
+    DELETE FROM moderation_waiting t USING moderation_waiting f
+    WHERE t.person_kind = to_kind AND t.person_id = to_id AND f.person_kind = from_kind AND f.person_id = from_id
+      AND t.kind = f.kind AND t.subject = f.subject AND t.created_at <= f.created_at;
+    UPDATE moderation_waiting f SET person_kind = to_kind, person_id = to_id
+    WHERE f.person_kind = from_kind AND f.person_id = from_id
+      AND NOT EXISTS (SELECT 1 FROM moderation_waiting t WHERE t.person_kind = to_kind AND t.person_id = to_id
+                      AND t.kind = f.kind AND t.subject = f.subject);
+    DELETE FROM moderation_waiting WHERE person_kind = from_kind AND person_id = from_id;
+END
+$$;
+-- +goose StatementEnd
+
+-- Homework done while someone's no stood is done: once the no is gone,
+-- whichever way, the mistakes revised by their solution alone count as those
+-- Mako was asked about and couldn't answer (spec 43.1).
+-- +goose StatementBegin
+CREATE FUNCTION keep_revised() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    UPDATE foundation_revisions SET asked_at = now()
+    WHERE student_client_id = OLD.person_id AND solution_opened_at IS NOT NULL AND explained_at IS NULL AND asked_at IS NULL;
+    RETURN NULL;
+END
+$$;
+-- +goose StatementEnd
+CREATE TRIGGER keep_revised AFTER UPDATE OF allowed ON person_permissions
+    FOR EACH ROW WHEN (OLD.person_kind = 'student' AND OLD.what = 'ai' AND NOT OLD.allowed AND NEW.allowed) EXECUTE FUNCTION keep_revised();
+CREATE TRIGGER keep_revised_forgotten AFTER DELETE ON person_permissions
+    FOR EACH ROW WHEN (OLD.person_kind = 'student' AND OLD.what = 'ai' AND NOT OLD.allowed) EXECUTE FUNCTION keep_revised();
+
 -- "Report this answer": a wrong or bad answer of Mako, for the panel. target
 -- names the answer ("message:12", "hint:<question>:2", "remix:<id>"): one
 -- report a person each. The words are kept as they were.
@@ -64,9 +117,12 @@ CREATE TABLE tutor_reports (
 CREATE INDEX tutor_reports_status ON tutor_reports (status, created_at DESC);
 
 -- Sign in with Apple of deleted accounts, still to be revoked at Apple (spec
--- 21.9): a token, or the code to trade for one. Nothing says whose it was.
+-- 21.9): a token, or the code to trade for one. account is the SHA-256 of
+-- Apple's own id for the account: nobody can be named by it, but the same
+-- person signing in anew with Apple is known, and the note then goes.
 CREATE TABLE apple_revocations (
     id            bigserial PRIMARY KEY,
+    account       bytea NOT NULL,
     client_id     text NOT NULL,             -- the app it was given to
     refresh_token text,
     auth_code     text,
@@ -76,6 +132,7 @@ CREATE TABLE apple_revocations (
     CHECK ((refresh_token IS NULL) <> (auth_code IS NULL))
 );
 CREATE INDEX apple_revocations_next ON apple_revocations (next_at);
+CREATE INDEX apple_revocations_account ON apple_revocations (account);
 
 -- As 00095: what is written for an office account that is being joined to its
 -- HolliHop card goes to the card.
@@ -88,6 +145,9 @@ CREATE TRIGGER follow_joined_teacher BEFORE INSERT ON moderation_waiting
 -- The people's answers go with it: everyone counts as not asked again.
 DROP TABLE apple_revocations;
 DROP TABLE tutor_reports;
+DROP TABLE person_permissions;
+DROP FUNCTION keep_revised();
+DROP FUNCTION move_answers(text, integer, text, integer);
+DROP TABLE moderation_waiting_told;
 DROP TABLE moderation_waiting;
 DROP FUNCTION ai_refused(text, integer);
-DROP TABLE person_permissions;

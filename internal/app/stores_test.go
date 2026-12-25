@@ -141,7 +141,7 @@ func (p *panel) until(what, sql string) {
 const settled = `SELECT (count(*) = 0)::int FROM arena_messages WHERE review = 'pending'`
 
 // Someone who wasn't asked is where they were; someone who said no sends the
-// AI nothing, and nothing else is refused to them (spec 44.1, 44.2).
+// AI nothing, and nothing else is refused to them (spec 45.1, 45.2).
 func TestNoToTheAI(t *testing.T) {
 	p, models, ali, dana := newStores(t)
 	const chat = "/v1/arena/chat/global"
@@ -258,9 +258,47 @@ func TestNoToTheAI(t *testing.T) {
 	p.check("an old text", 409, "version_conflict")(decide("username", true, "ali.other"))
 	p.check("username", 204, "")(decide("username", true, text["username"]))
 	p.check("username again", 404, "not_found")(decide("username", true, text["username"]))
+	if b := p.check("the menu's number", 200, "")(p.do("GET", "/v1/admin/arena/moderation", "it", "", nil)); b["waiting"] != 3.0 {
+		t.Errorf("the menu says %v wait, want 3", b["waiting"])
+	}
 	p.check("name", 204, "")(decide("first_name", false, text["first_name"]))
 	p.check("cup", 204, "")(decide("cup_name", true, text["cup_name"]))
-	p.check("deck", 204, "")(decide("deck", true, text["deck"]))
+	// The deck: refused; sent again as it was it stays so; corrected, it is
+	// looked at again, and accepted.
+	p.check("deck", 204, "")(decide("deck", false, text["deck"]))
+	const refusedDecks = `SELECT count(*) FROM vocab_user_decks WHERE hidden_reason LIKE '%doesn''t fit our rules%'`
+	change := func(title string) {
+		t.Helper()
+		if s, b := p.do("PUT", "/v1/vocab/decks/"+deckID, "", ali, map[string]any{"title": title, "description": "", "words": words}); s >= 300 {
+			t.Fatalf("change the deck: %d %v", s, b)
+		}
+	}
+	change("Mine")
+	if p.value(refusedDecks) != 1 || p.value(`SELECT count(*) FROM moderation_waiting`) != 0 {
+		t.Error("the same deck waits again")
+	}
+	change("Corrected")
+	again := p.check("texts", 200, "")(p.do("GET", texts, "it", "", nil))["texts"].([]any)
+	if len(again) != 1 || p.value(refusedDecks) != 0 || !strings.HasPrefix(again[0].(map[string]any)["text"].(string), "Title: Corrected") {
+		t.Fatalf("a corrected deck: %v", again)
+	}
+	id["deck"] = fmt.Sprint(int64(again[0].(map[string]any)["id"].(float64)))
+	p.check("deck again", 204, "")(decide("deck", true, again[0].(map[string]any)["text"].(string)))
+	// A username somebody else took meanwhile: whatever the office says, they
+	// are told the right reason.
+	for i, accept := range []bool{true, false} {
+		name := fmt.Sprintf("wish%d", i)
+		p.check("wish", 200, "")(p.do("PUT", "/v1/auth/username", "", ali, map[string]any{"username": name}))
+		p.check("dana takes it", 200, "")(p.do("PUT", "/v1/auth/username", "", dana, map[string]any{"username": name}))
+		id["username"] = fmt.Sprint(p.value(`SELECT id::int FROM moderation_waiting`))
+		if s, b := decide("username", accept, name); (accept && at(b, "error.code") != "not_possible") || (!accept && s != 204) {
+			t.Errorf("accept %v: %d %v", accept, s, b)
+		}
+		if p.value(`SELECT count(*) FROM moderation_waiting`) != 0 ||
+			p.value(`SELECT count(*) FROM notifications WHERE person_id = 11 AND body LIKE 'Someone else took “`+name+`”%' AND body NOT LIKE '%rules%'`) != 1 {
+			t.Errorf("accept %v: they weren't told why, or it still waits", accept)
+		}
+	}
 	b = p.check("me", 200, "")(p.do("GET", "/v1/me", "", ali, nil))
 	if b["username"] != "ali.wish" || b["first_name"] != "Ali" || at(b, "names_waiting.first_name") != nil || at(b, "names_waiting.username") != nil {
 		t.Errorf("after the decisions: %v", b)
@@ -271,8 +309,8 @@ func TestNoToTheAI(t *testing.T) {
 	if n := p.value(`SELECT count(*) FROM vocab_user_decks WHERE hidden_at IS NULL AND published_at IS NOT NULL`); n != 1 {
 		t.Error("the deck is still hidden")
 	}
-	if n := p.value(`SELECT count(*) FROM notifications WHERE person_kind = 'student' AND person_id = 11 AND kind = 'office'`); n != 3 {
-		t.Errorf("they were told %d times, want 3 (the deck says it itself)", n)
+	if n := p.value(`SELECT count(*) FROM notifications WHERE person_kind = 'student' AND person_id = 11 AND kind = 'office'`); n != 5 {
+		t.Errorf("they were told %d times, want 5 (the deck says it itself)", n)
 	}
 
 	// Yes again: as before, and a new name is on at once.
@@ -285,7 +323,7 @@ func TestNoToTheAI(t *testing.T) {
 }
 
 // The rules a person accepted: the highest edition stays, and nobody needs one
-// to write (44.3). The pages' addresses are in the app's configuration (44.4).
+// to write (45.3). The pages' addresses are in the app's configuration (45.4).
 func TestChatRulesAndPages(t *testing.T) {
 	p := newPanel(t, func(d *Deps) { d.PrivacyURL = "https://example.com/privacy" })
 	_, token := p.signIn("+998900000004", "0004") // a teacher, on their first password
@@ -302,7 +340,7 @@ func TestChatRulesAndPages(t *testing.T) {
 	}
 }
 
-// "Report this answer" (44.5): once per person and answer, and in the panel
+// "Report this answer" (45.5): once per person and answer, and in the panel
 // with the question, what was asked and the answer.
 func TestReportMako(t *testing.T) {
 	p, _, ali, dana := newStores(t)
@@ -354,6 +392,20 @@ func TestReportMako(t *testing.T) {
 		t.Errorf("open again: %v", b)
 	}
 	p.check("no such report", 404, "not_found")(p.do("PUT", panel+"/999", "manager", "", map[string]any{"status": "open"}))
-	p.exec(`INSERT INTO tutor_reports (student_client_id, target, kind, question, answer, reason) SELECT 13, 'x:' || n, 'hint', '', '', 'other' FROM generate_series(1, 30) n`)
+	p.exec(`INSERT INTO tutor_reports (student_client_id, target, kind, question, answer, reason) SELECT 13, 'x:' || n, 'hint', '', '', 'other' FROM generate_series(1, 230) n`)
 	p.check("too many", 429, "rate_limited")(p.do("POST", reports, "", dana, map[string]any{"question_id": question, "hint": 1, "reason": "wrong"}))
+	// Nothing is pushed out of the panel's list: it goes on, page by page.
+	seen, before, pages := map[float64]bool{}, "", 0
+	for more := true; more; pages++ {
+		b := p.check("a page", 200, "")(p.do("GET", panel+"?status=open"+before, "manager", "", nil))
+		for _, x := range b["reports"].([]any) {
+			id := x.(map[string]any)["id"].(float64)
+			seen[id], before = true, fmt.Sprintf("&before=%d", int64(id))
+		}
+		more = b["more"].(bool)
+	}
+	if len(seen) != 235 || pages != 3 {
+		t.Errorf("%d reports on %d pages, want 235 on 3", len(seen), pages)
+	}
+	p.check("a page of nothing", 400, "bad_request")(p.do("GET", panel+"?before=x", "manager", "", nil))
 }

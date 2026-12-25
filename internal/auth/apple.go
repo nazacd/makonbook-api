@@ -154,6 +154,12 @@ func (s *Service) AppleSignIn(ctx context.Context, identityToken, authorizationC
 	q := authdb.New(tx)
 	dir := people.NewDirectory(tx)
 
+	// Someone who deleted their account and comes back: Apple's permission is
+	// one per person and app, so revoking the old one would end this one too.
+	if err := q.ForgetAppleRevocations(ctx, appleAccount(acc.Sub)); err != nil {
+		return LoginResult{}, fmt.Errorf("apple revocations: %w", err)
+	}
+
 	var p people.Person
 	found := false
 	if link, err := q.AppleLinkBySub(ctx, acc.Sub); err == nil {

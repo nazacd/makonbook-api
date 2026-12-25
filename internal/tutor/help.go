@@ -51,7 +51,7 @@ type Message struct {
 	Role      string    `json:"role"` // student, mako
 	Body      string    `json:"body"`
 	CreatedAt time.Time `json:"created_at"`
-	// Reported: Mako's answer, and the student reported it (spec 44.5).
+	// Reported: Mako's answer, and the student reported it (spec 45.5).
 	Reported bool `json:"reported"`
 }
 
@@ -393,9 +393,16 @@ func (s *Service) answer(ctx context.Context, who Who, c Context, g Guide, t tut
 	if req.Kind == KindAsk && c.Mode == ModeFull {
 		onText = ev.Text
 	}
+	// Asked again: making the guide may have taken a minute.
+	if err := s.allowed(ctx, who); err != nil {
+		return "", Reply{}, false, err
+	}
 	reply, err := s.brain.Reply(ctx, req, onText)
 	if err != nil {
 		return "", Reply{}, false, fmt.Errorf("%w: reply: %w", ErrUnavailable, err)
+	}
+	if err := s.allowed(ctx, who); err != nil { // a no while he was writing: nothing is kept
+		return "", Reply{}, false, err
 	}
 	if c.Mode == ModeGuide && leaksAnswer(reply.Text, c.Question) {
 		s.log.Info("tutor: a reply named the answer while work was open; replaced", "question", c.Question.ID)

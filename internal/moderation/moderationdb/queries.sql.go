@@ -27,6 +27,17 @@ func (q *Queries) ChangeWaiting(ctx context.Context, arg ChangeWaitingParams) er
 	return err
 }
 
+const countWaiting = `-- name: CountWaiting :one
+SELECT count(*)::int FROM moderation_waiting
+`
+
+func (q *Queries) CountWaiting(ctx context.Context) (int32, error) {
+	row := q.db.QueryRow(ctx, countWaiting)
+	var column_1 int32
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const dropPersonWaiting = `-- name: DropPersonWaiting :exec
 DELETE FROM moderation_waiting WHERE person_kind = $1 AND person_id = $2
 `
@@ -184,30 +195,6 @@ func (q *Queries) ListWaiting(ctx context.Context) ([]ListWaitingRow, error) {
 	return items, nil
 }
 
-const moveWaiting = `-- name: MoveWaiting :exec
-UPDATE moderation_waiting w SET person_kind = $1, person_id = $2
-WHERE w.person_kind = $3 AND w.person_id = $4
-  AND NOT EXISTS (SELECT 1 FROM moderation_waiting o
-                  WHERE o.person_kind = $1 AND o.person_id = $2 AND o.kind = w.kind AND o.subject = w.subject)
-`
-
-type MoveWaitingParams struct {
-	ToKind   string
-	ToID     int32
-	FromKind string
-	FromID   int32
-}
-
-func (q *Queries) MoveWaiting(ctx context.Context, arg MoveWaitingParams) error {
-	_, err := q.db.Exec(ctx, moveWaiting,
-		arg.ToKind,
-		arg.ToID,
-		arg.FromKind,
-		arg.FromID,
-	)
-	return err
-}
-
 const pruneChecks = `-- name: PruneChecks :execrows
 DELETE FROM moderation_checks
 WHERE (outcome = 'allowed' AND created_at < now() - interval '30 days')
@@ -278,7 +265,7 @@ type WaitParams struct {
 	Body       string
 }
 
-// Texts waiting for a person (spec 44.2): their writer doesn't let the AI read them.
+// Texts waiting for a person (spec 45.2): their writer doesn't let the AI read them.
 func (q *Queries) Wait(ctx context.Context, arg WaitParams) error {
 	_, err := q.db.Exec(ctx, wait,
 		arg.Kind,
@@ -323,4 +310,26 @@ func (q *Queries) WaitingNames(ctx context.Context, arg WaitingNamesParams) ([]W
 		return nil, err
 	}
 	return items, nil
+}
+
+const waitingNotTold = `-- name: WaitingNotTold :exec
+DELETE FROM moderation_waiting_told WHERE day = $1
+`
+
+func (q *Queries) WaitingNotTold(ctx context.Context, day pgtype.Date) error {
+	_, err := q.db.Exec(ctx, waitingNotTold, day)
+	return err
+}
+
+const waitingToldToday = `-- name: WaitingToldToday :execrows
+INSERT INTO moderation_waiting_told (day) VALUES ($1) ON CONFLICT DO NOTHING
+`
+
+// Once a day (0 rows: told already).
+func (q *Queries) WaitingToldToday(ctx context.Context, day pgtype.Date) (int64, error) {
+	result, err := q.db.Exec(ctx, waitingToldToday, day)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }

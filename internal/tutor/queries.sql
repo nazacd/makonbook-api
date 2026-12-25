@@ -163,7 +163,7 @@ WHERE t.student_client_id = @student AND t.course = @course AND t.course_item = 
 ORDER BY m.id DESC
 LIMIT 1;
 
--- "Report this answer" (spec 44.5) ----------------------------------------------
+-- "Report this answer" (spec 45.5) ----------------------------------------------
 
 -- An answer of Mako in one of the student's conversations, with what they had
 -- asked and what the conversation is about.
@@ -183,10 +183,6 @@ WHERE t.id = @thread_id AND t.student_client_id = @student AND t.course IS NOT N
 ORDER BY m.id DESC
 LIMIT 1;
 
--- The newest guide of a question.
--- name: LatestGuide :one
-SELECT guide, model FROM tutor_guides WHERE question_id = @question_id ORDER BY version DESC LIMIT 1;
-
 -- A course's exercise as the student reads it, from the live version.
 -- name: CourseItemText :one
 SELECT i.student FROM foundation_items i
@@ -194,6 +190,10 @@ JOIN foundation_versions v ON v.version = i.version
 WHERE v.course_id = @course::text AND i.item_id = @item::text
 ORDER BY i.version DESC
 LIMIT 1;
+
+-- A student's reports are stored one at a time, so the day's limit holds.
+-- name: LockReports :exec
+SELECT pg_advisory_xact_lock(hashtextextended('tutor_reports:' || @student::int, 0));
 
 -- name: InsertReport :execrows
 INSERT INTO tutor_reports (student_client_id, target, kind, question_id, course, course_item, question, asked, answer, model, reason, note)
@@ -213,9 +213,9 @@ SELECT target FROM tutor_reports WHERE student_client_id = @student AND target =
 -- name: AdminReports :many
 SELECT sqlc.embed(r), s.first_name, s.last_name
 FROM tutor_reports r JOIN students s ON s.client_id = r.student_client_id
-WHERE r.status = @status
-ORDER BY r.created_at DESC, r.id DESC
-LIMIT 200;
+WHERE r.status = @status AND r.id < @before
+ORDER BY r.id DESC
+LIMIT @lim;
 
 -- name: AdminReport :one
 SELECT sqlc.embed(r), s.first_name, s.last_name

@@ -75,8 +75,6 @@ var teacherRefs = []teacherRef{
 	{Table: "activity_days", Column: "person_id", Where: aTeacher, Unique: []string{"day"}},
 	{Table: "library_progress", Column: "person_id", Where: aTeacher, Unique: []string{"book_id"}}, // the further page first
 	{Table: "moderation_checks", Column: "person_id", Where: aTeacher},
-	{Table: "moderation_waiting", Column: "person_id", Where: aTeacher, Unique: []string{"kind", "subject"}, AccountWins: true},
-	{Table: "person_permissions", Column: "person_id", Where: aTeacher, Unique: []string{"what"}, AccountWins: true},
 
 	// Support (the role itself, its requests, clashes and attachments by hand).
 	{Table: "support_sessions", Column: "teacher_id"},
@@ -113,6 +111,9 @@ var teacherRefs = []teacherRef{
 	{Table: "sat_teacher_merges", Column: "into_id"},
 	{Table: "teacher_portraits", Column: "teacher_id"},
 
+	// The school's employees (spec 44).
+	{Table: "staff", Column: "teacher_id"},
+
 	// The panel's history (the access itself by hand).
 	{Table: "admin_access_changes", Column: "member_id", Where: "x.member_type = 'Teacher'"},
 	{Table: "admin_access_changes", Column: "by_id", Where: "x.by_type = 'Teacher'"},
@@ -135,6 +136,8 @@ var teacherRefsByHand = map[string]string{
 	"admin_sessions.member_id":               "joinRest",
 	"arena_players.person_id":                "joinRest",
 	"data_quality_issues.person_id":          "joinRest",
+	"person_permissions.person_id":           "the join's line in the support log moves them (00098)",
+	"moderation_waiting.person_id":           "the join's line in the support log moves them (00098)",
 	"support_joins.account_id":               "goes with the account: the support log has the join",
 	"support_joins.person_id":                "HolliHop's person, never an office account",
 }

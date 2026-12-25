@@ -2,11 +2,12 @@ import { ChevronDown, LogOut, Moon, Sun, type LucideIcon } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { Link, Navigate, NavLink, Outlet, useLocation } from 'react-router';
 
-import { useMe, useSignOut, type Profile } from '../api/hooks';
+import { useArenaModeration, useMe, useSignOut, type Profile } from '../api/hooks';
 import { homeOf, LAYOUT, layoutFor, placeOf, scopeLine, tabsFor, type Area } from '../lib/nav';
 import { useNow } from '../lib/now';
 import { useTheme } from '../lib/theme';
 import { useWork, workCount } from '../exams/common';
+import { initials } from '../lib/names';
 import { t, tn } from '../i18n';
 import { SignIn } from '../pages/SignIn';
 import { Wordmark } from './brand/Logo';
@@ -21,23 +22,25 @@ import { ErrorNotice, Loading, Notice } from './ui';
 
 const MORE_KEY = 'mb.admin.more';
 
-function Item({ area, me, active }: { area: Area; me: Profile; active: boolean }) {
+/** How many wait, beside a menu's word; nothing for none. */
+function Badge({ n }: { n: number }) {
+  if (n === 0) return null;
+  return (
+    <span className="nav-badge" aria-label={', ' + tn(n, '{n} waiting', '{n} waiting')}>
+      {n}
+    </span>
+  );
+}
+
+function Item({ area, me, active, waiting }: { area: Area; me: Profile; active: boolean; waiting: number }) {
   const I: LucideIcon = area.icon;
   return (
     <Link to={tabsFor(me, area)[0]?.to ?? '/'} className={active ? 'active' : undefined} aria-current={active ? 'page' : undefined}>
       <I size={18} strokeWidth={1.9} aria-hidden />
       <span>{t(area.label)}</span>
+      <Badge n={waiting} />
     </Link>
   );
-}
-
-function initials(name: string) {
-  return name
-    .split(/\s+/)
-    .map((w) => w[0])
-    .join('')
-    .slice(0, 2)
-    .toUpperCase();
 }
 
 function Foot({ me }: { me: Profile }) {
@@ -45,15 +48,15 @@ function Foot({ me }: { me: Profile }) {
   const { dark, toggle } = useTheme();
   return (
     <div className="sidebar-foot">
-      <div className="who">
+      <Link to="/profile" className="who" aria-label={t('Your profile')} title={t('Your profile')}>
         <span className="who-avatar" aria-hidden>
-          {initials(me.name)}
+          {me.photo_url ? <img src={me.photo_url} alt="" /> : initials(me.name)}
         </span>
         <div className="who-text">
           <div>{me.name}</div>
           <div className="small faint">{scopeLine(me)}</div>
         </div>
-      </div>
+      </Link>
       <div className="foot-row">
         <LangSwitch />
         <button className="icon-btn" onClick={toggle} aria-label={dark ? t('Light mode') : t('Dark mode')} title={dark ? t('Light mode') : t('Dark mode')}>
@@ -97,8 +100,6 @@ function Page({ me }: { me: Profile }) {
 
 export function Shell() {
   const me = useMe();
-  const { pathname } = useLocation();
-  const [moreOpen, setMoreOpen] = useState(() => localStorage.getItem(MORE_KEY) === '1');
 
   if (me.isPending) return <Loading />;
   if (me.isError) {
@@ -112,6 +113,15 @@ export function Shell() {
 
   const p = me.data;
   if (p.role === 'examiner') return <TopShell me={p} />;
+  return <SideShell p={p} />;
+}
+
+function SideShell({ p }: { p: Profile }) {
+  const { pathname } = useLocation();
+  const [moreOpen, setMoreOpen] = useState(() => localStorage.getItem(MORE_KEY) === '1');
+  // The texts waiting for a person (spec 45.2), for those who may decide.
+  const texts = useArenaModeration(p.rights.includes('arena')).data?.waiting ?? 0;
+  const waiting = (a: Area) => (a.id === 'arena' ? texts : 0);
 
   const { main, more } = layoutFor(p);
   const here = placeOf(pathname)?.area.id;
@@ -128,15 +138,16 @@ export function Shell() {
         <Wordmark panel={t(LAYOUT[p.role].title)} />
         <nav className="nav" aria-label={t('Main')}>
           {main.map((a) => (
-            <Item key={a.id} area={a} me={p} active={a.id === here} />
+            <Item key={a.id} area={a} me={p} active={a.id === here} waiting={waiting(a)} />
           ))}
           {more.length > 0 && (
             <>
               <button type="button" className="nav-more" aria-expanded={showMore} onClick={toggleMore}>
                 <span>{t('More')}</span>
+                {!showMore && <Badge n={more.reduce((n, a) => n + waiting(a), 0)} />}
                 <ChevronDown size={16} aria-hidden />
               </button>
-              {showMore && more.map((a) => <Item key={a.id} area={a} me={p} active={a.id === here} />)}
+              {showMore && more.map((a) => <Item key={a.id} area={a} me={p} active={a.id === here} waiting={waiting(a)} />)}
             </>
           )}
         </nav>
@@ -165,11 +176,7 @@ function TopShell({ me }: { me: Profile }) {
           {exams.map((tab) => (
             <Link key={tab.to} to={tab.to} className={place?.tab === tab ? 'active' : undefined} aria-current={place?.tab === tab ? 'page' : undefined}>
               {t(tab.label)}
-              {(badge[tab.to] ?? 0) > 0 && (
-                <span className="nav-badge" aria-label={', ' + tn(badge[tab.to]!, '{n} waiting', '{n} waiting')}>
-                  {badge[tab.to]}
-                </span>
-              )}
+              <Badge n={badge[tab.to] ?? 0} />
             </Link>
           ))}
         </nav>

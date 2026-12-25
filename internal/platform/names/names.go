@@ -57,5 +57,9 @@ func Same(a, b Name) bool {
 	return HasLetter(first) && HasLetter(last) && first == plain(b.First) && last == plain(b.Last)
 }
 
+// Plain writes a name one way, to compare it: small letters, single spaces,
+// no apostrophes, Cyrillic in Latin letter by letter.
+func Plain(s string) string { return plain(s) }
+
 // HasLetter reports whether there is a letter in s: a name needs one.
 func HasLetter(s string) bool { return strings.ContainsFunc(s, unicode.IsLetter) }
