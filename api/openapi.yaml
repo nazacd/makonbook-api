@@ -11085,6 +11085,185 @@ paths:
         "403": { $ref: "#/components/responses/Error" }
         "422": { $ref: "#/components/responses/Error" }
         "503": { $ref: "#/components/responses/Error" }
+  /v1/admin/employees:
+    get:
+      summary: The school's employees (the staff right)
+      description: >-
+        Spec 44. Everyone who works at SAT MAKON, from the office's staff list and the panel, those still working
+        first, in the list's order; with the branches to choose from. A teacher's photo is their portrait (spec 37.10).
+      operationId: adminEmployees
+      tags: [admin]
+      security: [{ adminCookie: [] }]
+      responses:
+        "200":
+          description: The employees
+          content: { application/json: { schema: { $ref: "#/components/schemas/EmployeesListing" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+    post:
+      summary: Add an employee
+      description: >-
+        Spec 44. A HolliHop employee newly joined is asked of HolliHop for their name and position (503 `unavailable`
+        when it doesn't answer). A teacher, employee or panel account joined to another employee answers 409
+        `employee_linked`.
+      operationId: adminAddEmployee
+      tags: [admin]
+      security: [{ adminCookie: [] }]
+      parameters:
+        - $ref: "#/components/parameters/AdminCSRF"
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/EmployeeInput" } } }
+      responses:
+        "200":
+          description: The employee
+          content: { application/json: { schema: { $ref: "#/components/schemas/Employee" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "409":
+          description: "`employee_linked`: the teacher, employee or account is another employee's"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "422":
+          description: "`invalid_employee`"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "503": { $ref: "#/components/responses/Error" }
+  /v1/admin/employees/people:
+    get:
+      summary: People an employee can be joined to
+      description: >-
+        Spec 44. Teachers (ours, HolliHop's and office accounts), the panel's SATMAKON accounts and HolliHop's
+        employees whose name has `q` (two letters at least); each says the employee they are joined to already.
+        Without HolliHop, or while it doesn't answer (`employees_missing`), its employees are left out.
+      operationId: adminEmployeePeople
+      tags: [admin]
+      security: [{ adminCookie: [] }]
+      parameters:
+        - { name: q, in: query, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: The people
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [people, employees_missing]
+                properties:
+                  people: { type: array, items: { $ref: "#/components/schemas/EmployeePerson" } }
+                  employees_missing: { type: boolean, description: "HolliHop didn't answer: its employees aren't among them" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+  /v1/admin/employees/{id}:
+    put:
+      summary: Change an employee
+      description: >-
+        Spec 44. The whole record, as POST takes it. A teacher joined now who has no portrait takes the employee's
+        photo as their portrait. `left` true keeps the day they were first marked as left.
+      operationId: adminChangeEmployee
+      tags: [admin]
+      security: [{ adminCookie: [] }]
+      parameters:
+        - $ref: "#/components/parameters/AdminCSRF"
+        - { name: id, in: path, required: true, schema: { type: integer, format: int32 } }
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/EmployeeInput" } } }
+      responses:
+        "200":
+          description: The employee
+          content: { application/json: { schema: { $ref: "#/components/schemas/Employee" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409":
+          description: "`employee_linked`"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "422":
+          description: "`invalid_employee`"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "503": { $ref: "#/components/responses/Error" }
+    delete:
+      summary: Remove an employee
+      description: Spec 44. Their own photo goes with them; a teacher's portrait stays.
+      operationId: adminDeleteEmployee
+      tags: [admin]
+      security: [{ adminCookie: [] }]
+      parameters:
+        - $ref: "#/components/parameters/AdminCSRF"
+        - { name: id, in: path, required: true, schema: { type: integer, format: int32 } }
+      responses:
+        "204": { description: Removed }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+  /v1/admin/employees/{id}/photo:
+    put:
+      summary: Set an employee's photo
+      description: |
+        Spec 44. The picture is the raw body (JPEG, PNG or WebP, at most
+        512 KB and 4096 pixels a side); its bytes decide what it is. A
+        teacher's becomes their portrait (spec 37.10), on the results board
+        and in the app too. The old photo is deleted; the new one has a new URL.
+      operationId: adminSetEmployeePhoto
+      tags: [admin]
+      security: [{ adminCookie: [] }]
+      parameters:
+        - $ref: "#/components/parameters/AdminCSRF"
+        - { name: id, in: path, required: true, schema: { type: integer, format: int32 } }
+      requestBody:
+        required: true
+        content:
+          image/jpeg: { schema: { type: string, format: binary } }
+          image/png: { schema: { type: string, format: binary } }
+          image/webp: { schema: { type: string, format: binary } }
+      responses:
+        "200":
+          description: The employee
+          content: { application/json: { schema: { $ref: "#/components/schemas/Employee" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "413":
+          description: "`photo_too_large`: over 512 KB"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "422":
+          description: "`invalid_photo`: not a JPEG, PNG or WebP picture, or over 4096 pixels a side"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+    delete:
+      summary: Take an employee's photo away
+      description: Spec 44. A teacher's portrait goes with it.
+      operationId: adminRemoveEmployeePhoto
+      tags: [admin]
+      security: [{ adminCookie: [] }]
+      parameters:
+        - $ref: "#/components/parameters/AdminCSRF"
+        - { name: id, in: path, required: true, schema: { type: integer, format: int32 } }
+      responses:
+        "200":
+          description: The employee
+          content: { application/json: { schema: { $ref: "#/components/schemas/Employee" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+  /v1/admin/photos/{id}:
+    get:
+      summary: A photo, on the panel's origin
+      description: >-
+        Spec 44. An employee's photo or a teacher's portrait, for anyone signed in to the panel (the profile shows
+        their own). The same photo is public at `/v1/photos/{id}`.
+      operationId: adminPhoto
+      tags: [admin]
+      security: [{ adminCookie: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: The picture
+          content:
+            image/jpeg: { schema: { type: string, format: binary } }
+            image/png: { schema: { type: string, format: binary } }
+            image/webp: { schema: { type: string, format: binary } }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
   /v1/admin/places:
     get:
       summary: The departments, regions and branches (the school right)
@@ -12293,7 +12472,7 @@ components:
 
     AdminRight:
       type: string
-      enum: [school, results, results_settings, activity, attendance, hollihop, merge_accounts, rating, exams, support, support_lessons, support_topics, parents, practice, reports, arena, courses, course_reviews, access]
+      enum: [school, staff, results, results_settings, activity, attendance, hollihop, merge_accounts, rating, exams, support, support_lessons, support_topics, parents, practice, reports, arena, courses, course_reviews, access]
       description: What the panel lets someone see or do; every admin route needs one (else 403 `forbidden`).
 
     PracticeTestSummary:
@@ -16793,7 +16972,7 @@ components:
 
     AdminProfile:
       type: object
-      required: [name, member_type, member_id, role, rights, all_branches, offices]
+      required: [name, member_type, member_id, role, rights, all_branches, offices, photo_url, employee]
       properties:
         name: { type: string }
         member_type: { type: string, enum: [Employee, Teacher, Account], description: "As HolliHop reports it, or Account for a SATMAKON account" }
@@ -16805,6 +16984,94 @@ components:
           type: array
           description: The branches they can see (all of them but for an admin).
           items: { $ref: "#/components/schemas/Office" }
+        photo_url:
+          type: [string, "null"]
+          description: >-
+            Spec 44. Their photo as an employee, or their teacher portrait (spec 37.10), on the panel's origin; null
+            when there is none.
+        employee:
+          description: Who they are on the school's employees' list (spec 44); null when they aren't on it.
+          oneOf:
+            - type: "null"
+            - type: object
+              required: [name, position, office, phone]
+              properties:
+                name: { type: string }
+                position: { type: string, description: "The list's, else HolliHop's" }
+                office: { type: string, description: "The branch's name, or empty" }
+                phone: { type: string }
+
+    EmployeesListing:
+      type: object
+      required: [employees, offices]
+      properties:
+        employees: { type: array, items: { $ref: "#/components/schemas/Employee" } }
+        offices: { type: array, items: { $ref: "#/components/schemas/Office" } }
+
+    EmployeeLink:
+      type: object
+      required: [id, name]
+      properties:
+        id: { type: integer, format: int32 }
+        name: { type: string }
+        position: { type: string, description: "A HolliHop employee's position" }
+        fired: { type: boolean, description: "A HolliHop teacher who no longer teaches here" }
+        office: { type: boolean, description: "A teacher who is an account made in the panel (spec 36.6), not a HolliHop card" }
+
+    Employee:
+      type: object
+      description: Spec 44. One of the school's people.
+      required: [id, name, office_id, office_name, position, phone, note, list_row, teacher, hollihop_employee, account, photo_url, portrait, left_at, updated_at, updated_by]
+      properties:
+        id: { type: integer, format: int32 }
+        name: { type: string }
+        office_id: { type: [integer, "null"], format: int32 }
+        office_name: { type: string }
+        position: { type: string, description: "As the list or the office has it; HolliHop's is with `hollihop_employee`" }
+        phone: { type: string, description: "E.164 where it reads as a number" }
+        note: { type: string }
+        list_row: { type: [integer, "null"], format: int32, description: "Their number on the staff list, which a new load updates" }
+        teacher:
+          description: The teacher they are (HolliHop's, or an office account)
+          oneOf: [{ type: "null" }, { $ref: "#/components/schemas/EmployeeLink" }]
+        hollihop_employee:
+          description: HolliHop's employee they are
+          oneOf: [{ type: "null" }, { $ref: "#/components/schemas/EmployeeLink" }]
+        account:
+          description: The SATMAKON panel account they are (spec 13.2)
+          oneOf: [{ type: "null" }, { $ref: "#/components/schemas/EmployeeLink" }]
+        photo_url: { type: [string, "null"], description: "On the panel's origin" }
+        portrait: { type: boolean, description: "The photo is their teacher portrait (spec 37.10)" }
+        left_at: { type: [string, "null"], format: date-time, description: "When they were marked as left" }
+        updated_at: { type: string, format: date-time }
+        updated_by: { type: string }
+
+    EmployeeInput:
+      type: object
+      required: [name]
+      properties:
+        name: { type: string, maxLength: 120 }
+        office_id: { type: [integer, "null"], format: int32 }
+        position: { type: string, maxLength: 80 }
+        phone: { type: string, description: "Any common format; kept in E.164" }
+        note: { type: string, maxLength: 500 }
+        teacher_id: { type: [integer, "null"], format: int32 }
+        employee_id: { type: [integer, "null"], format: int32, description: HolliHop's employee id }
+        account_id: { type: [integer, "null"], format: int32 }
+        left: { type: boolean }
+
+    EmployeePerson:
+      type: object
+      required: [type, id, name, position, fired, office, offices, staff_id]
+      properties:
+        type: { type: string, enum: [teacher, employee, account] }
+        id: { type: integer, format: int32 }
+        name: { type: string }
+        position: { type: string, description: "A HolliHop employee's position, Teacher, or an account's username" }
+        fired: { type: boolean }
+        office: { type: boolean, description: "A teacher who is an account made in the panel (spec 36.6), not a HolliHop card" }
+        offices: { type: array, items: { type: string } }
+        staff_id: { type: [integer, "null"], format: int32, description: "The employee they are joined to already" }
 
     Office:
       type: object

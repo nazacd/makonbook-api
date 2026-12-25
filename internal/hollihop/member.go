@@ -80,6 +80,20 @@ func (c *Client) GetEmployee(ctx context.Context, id int32) (e Employee, ok bool
 	return r.Employees[0], true, nil
 }
 
+// ListEmployees returns every employee, those who left too.
+func (c *Client) ListEmployees(ctx context.Context) ([]Employee, error) {
+	var out []Employee
+	err := c.paged(ctx, "GetEmployees", nil, func(body []byte) (int, error) {
+		var r struct{ Employees []Employee }
+		if err := json.Unmarshal(body, &r); err != nil {
+			return 0, err
+		}
+		out = append(out, r.Employees...)
+		return len(r.Employees), nil
+	})
+	return out, err
+}
+
 // FindEmployees searches employees by name, phone or email (HolliHop's
 // "term"), for granting panel access by name.
 func (c *Client) FindEmployees(ctx context.Context, term string) ([]Employee, error) {

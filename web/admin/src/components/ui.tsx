@@ -1,5 +1,5 @@
-import type { LucideIcon } from 'lucide-react';
-import type { ReactNode } from 'react';
+import { X, type LucideIcon } from 'lucide-react';
+import { useId, useLayoutEffect, useRef, type ReactNode } from 'react';
 import { useSearchParams } from 'react-router';
 
 import { describe } from '../api/client';
@@ -120,5 +120,57 @@ export function PageIcon({ icon: I }: { icon: LucideIcon }) {
     <span className="page-icon" aria-hidden>
       <I size={19} strokeWidth={2} />
     </span>
+  );
+}
+
+/**
+ * A panel at the side over the dimmed page, for an editor (a full-screen
+ * sheet on a phone): a modal <dialog>, so the page behind can't be reached.
+ * Escape, a click on the dimmed page and the cross all ask onClose, which may
+ * decline (unsaved changes); the parent unmounts the drawer to close it.
+ */
+export function Drawer({ title, onClose, children, footer }: { title: ReactNode; onClose: () => void; children: ReactNode; footer?: ReactNode }) {
+  const ref = useRef<HTMLDialogElement>(null);
+  const pressedOutside = useRef(false);
+  const id = useId();
+  // Opened once drawn (then the field marked data-autofocus takes the
+  // focus); closed before it leaves the page, so the browser gives the focus
+  // back to what opened it.
+  useLayoutEffect(() => {
+    const d = ref.current;
+    if (d && !d.open) {
+      d.showModal();
+      d.querySelector<HTMLElement>('[data-autofocus]')?.focus();
+    }
+    return () => d?.close();
+  }, []);
+  return (
+    <dialog
+      ref={ref}
+      className="drawer"
+      aria-labelledby={id}
+      onKeyDown={(e) => {
+        if (e.key !== 'Escape') return;
+        e.preventDefault(); // the dialog would close itself
+        onClose();
+      }}
+      onCancel={(e) => {
+        e.preventDefault();
+        onClose();
+      }}
+      onMouseDown={(e) => (pressedOutside.current = e.target === e.currentTarget)}
+      onClick={(e) => {
+        if (pressedOutside.current && e.target === e.currentTarget) onClose();
+        pressedOutside.current = false;
+      }}>
+      <div className="drawer-head">
+        <h2 id={id}>{title}</h2>
+        <button type="button" className="icon-btn" onClick={onClose} aria-label={t('Close')} title={t('Close')}>
+          <X size={17} aria-hidden />
+        </button>
+      </div>
+      <div className="drawer-body">{children}</div>
+      {footer && <div className="drawer-foot">{footer}</div>}
+    </dialog>
   );
 }

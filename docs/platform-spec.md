@@ -97,6 +97,7 @@ enrol).
 | D72 | **One course model, the teacher-driven lesson flow, extra stops and delays** (section 42): the Foundation course's model becomes **every** course's (Foundation, Pre-SAT, Advanced; Math and English), each a package with its own versions, served side by side under `/v1/me/courses/{course}…`; the course's id is `<subject>-<level>-v2`, so the live Foundation course keeps `math-foundation-v2` and its paths. Multiple choice and grid-in exercises are marked in Go; exercises may name a reading passage. **The teacher drives the group**: a lesson (or extra stop) is not yet, learning or done for the group; a teacher starts the next one once every place before it is done, confirms it done (their approval is enough), adds **extra stops** (no limit; the API builds them: the most missed exercises, a fresh set, a new level check) or undoes the last action. This replaces the count from attendance (41.10) and the one-tap position. A group's student may start a place once the teacher has started it or marked the one before done; students without a group go in order. A student who has not passed a lesson's level check keeps going with the group (proposal, to confirm). Managers see each group's **delay** (its extra stops), planned and expected end in the admin panel. | 2026-12-24, the product owner (the curriculum repository's `docs/workflow-plan.md`, sections 1–3). |
 | D73 | **The homework rule, the support teacher's check, parent alerts** (section 43): a lesson's core homework is **done in the app** when every exercise is final, every mistake is **revised** (its solution opened and gone over with Mako) and **three similar problems are right** for each mistake (same set, never harder, easier ones when the same difficulty runs out; they keep coming until three are right or none is left). Each teacher has **one support teacher** (one serves several, never two teachers whose lessons start within 15 minutes of each other on a weekday; a schedule change that makes one tells the managers). At the start of each lesson of their teachers' groups the support teacher **marks each student done or not done** in the phone app (swipe cards, a button to go back one), covering the app's homework and paper or PDF homework; when they finish, the **parents of those not done are told** by SMS (Playmobile), a new Telegram bot (a parent shares their contact once; until then SMS only) and the app. The **parents' numbers are copied from HolliHop** (agreed, changing D6's and section 16's "no parent data"); students without one are listed in the HolliHop issues. | 2026-12-24, the product owner (the curriculum repository's `docs/workflow-plan.md`, sections 4, 5 and 7). |
 | D74 | **Support teachers without a HolliHop card** (36.6): HolliHop has no card for a support teacher with no students of their own, so the panel **makes their account** (name, phone, branch). They sign in with the phone as teachers do and have support lessons and homework checks, no groups, no ratings, no Arena. The sync never changes them. When HolliHop has a card with the **same phone, first name and surname**, the two **become one by themselves** and everything stays (password, sessions, linked accounts, attached teachers, checks, lessons, ratings); when the name differs at all, or the card is in another branch, someone with the support right for both people **joins them or leaves them**. Whoever leaves is **switched off** (signed out, detached, not offered; the history stays) and can be switched on again; a HolliHop teacher only loses the support role. Every change is logged on the person's page. | 2026-12-25, the product owner. |
+| D75 | **Employees** (section 44): the school's employees, from the office's staff list (an Excel file), are a page of the admin panel for the CEO and the managers (the `staff` right): each with a photo, name, position and branch, and **who they are in HolliHop** (a teacher, an employee, or both) when the names agree; a phone in common counts only with the name, never alone. A teacher's photo **is** their teacher portrait (37), so the results board shows the same; the portraits made before stay. Whoever signs in to the panel finds their own photo and details on their **profile**. Cleaners are left off. The list's academic support staff, interns too, were made **support teachers** of their branches once, from the list: only those with a phone to sign in with (36.6). The photos are redrawn as studio portraits like the teachers'; neither they nor the list are kept in the repository. | 2026-12-25, the product owner. |
 | D44 | **Competitions** (section 26): editors make them in the admin panel from bank topics or reserved questions; strict (one attempt, the server's clock, answers hidden until the end); open to free accounts; prizes only as a line of text for now. | 2026-11-14. |
 | D43 | **The question bank** (section 22.8): every answer to a bank question is kept (`question_answers`) for solved counts and analytics; practice sets as a timed rush or at one's own pace with each question checked; analytics and the bank open to every student with a phone, no paid tier. | 2026-11-13. |
 | D42 | **Vocabulary, social** (section 11.4–11.6): word games (Pairs, Unscramble, Fill the gap) whose results are kept on the server and shown to teachers; a monthly **leaderboard** of everyone (names shortened) for all students, and of their own groups for enrolled students only; **students make decks**, private or shared with everyone, moderated by teachers and by students' reports. | 2026-11-11. |
@@ -697,13 +698,14 @@ Each person on the access list has one role. The server keeps the rights of each
 | `arena` | The Arena's moderation (32, 33) |
 | `courses` | The courses' flows and delays (42.6) |
 | `course_reviews` | Reviewing and undoing large lesson changes (42.6) |
+| `staff` | The employees, their photos and who they are in HolliHop (44) |
 | `access` | The access list and its history |
 
 | Role | Rights | Branches | Panel |
 |---|---|---|---|
-| CEO | all | all | Opens on the school overview; SAT results, Who uses it and Admins in the sidebar; the rest under More |
+| CEO | all | all | Opens on the school overview; Employees, SAT results, Who uses it and Admins in the sidebar; the rest under More |
 | IT moderator | all | all | Everything in the sidebar |
-| Manager | all but `exams` and `arena` | all | Figures, attendance, HolliHop, the rating, support, Courses and Admins; parents, practice, competitions and reports under More |
+| Manager | all but `exams` and `arena` | all | Figures, Employees, attendance, HolliHop, the rating, support, Courses and Admins; parents, practice, competitions and reports under More |
 | Admin | `attendance`, `hollihop`, `support`, `support_lessons`, `parents`, `courses` | their own | Attendance, HolliHop, Support, Parents, Courses (Delays) |
 | Methodist | `practice`, `reports`, `support`, `support_topics`, `course_reviews` | all | Practice tests, competitions, reports, support teachers and topics, Courses (Reviews) |
 | Examiner | `exams` | all | No sidebar: a top bar with To do, Exams, Re-checks and Term grades |
@@ -2370,6 +2372,8 @@ support_joins     (id, account_id → teachers, person_kind, person_id, reason, 
 data_quality_issues kind + support_account_conflict
 ```
 
+- **From the staff list** (D75, 44.4): `makonbook staff load … --support` made the list's academic support staff support teachers once, each in their branch: a HolliHop teacher as they are, anyone else as an account here with the list's number, vouched for in that branch only. Without a mobile number to sign in with nobody is made; what the rules above refuse (another's number, a support teacher already) is skipped and named in its report.
+
 ## 37. Teachers' SAT results (built, for the admin panel; D55)
 
 The CEO's statistics of the teachers' results: their students' SAT scores. Teachers post the students' score reports in
@@ -3694,3 +3698,73 @@ enrollments           + joined
 data_quality_issues   kind + parent_phone_missing, parent_phone_shared;  notifications kind + homework
 ```
 Down removes them all (and the rows of the new kinds).
+
+## 44. Employees (built, for the admin panel; D75)
+
+The school's employees, everyone on the office's staff list but the cleaners: teachers, support teachers and interns,
+managers, the office. Built in `internal/staff` (migration 00096); the panel's `src/staff/` and `src/pages/Profile.tsx`.
+
+### 44.1 The record
+```
+staff (id, name, office_id → offices, position, phone (E.164 when it is a number), note,
+       list_row UNIQUE (the person's № on the list, for loading it again),
+       teacher_id UNIQUE → teachers, employee_id UNIQUE (HolliHop's employee), account_id UNIQUE → admin_accounts (13.2),
+       employee_name, employee_position (HolliHop's, kept when joined and on each load),
+       photo_id UNIQUE → photos, left_at, created_at, updated_at, updated_by)
+```
+- **Who they are:** a HolliHop teacher, a HolliHop employee (HolliHop keeps the office as employees), a SATMAKON account,
+  any of them or none; one employee each. A teacher joined to an account here (36.6) follows it (`join.go` lists
+  `staff.teacher_id`).
+- **The position** is the list's, else HolliHop's employee position. The name is the list's, as people write it;
+  HolliHop's stands beside it.
+- **The photo.** For an employee who is a teacher it **is** their teacher portrait (37.10, `teacher_portraits`, through
+  merges): set or removed here, it changes there, and the results board and the app show the same. Everyone else's is in
+  `staff.photo_id`. Joining a teacher who has no portrait gives them the employee's photo. JPEG, PNG or WebP, 512 KB at
+  most (`413 photo_too_large`, `422 invalid_photo`); the panel crops it to 3:4 first. The panel reads photos at
+  `GET /v1/admin/photos/{id}` (anyone signed in to the panel).
+
+### 44.2 The page (`staff` right: the CEO, the IT moderator, the managers)
+- `GET /v1/admin/employees`: everyone with their branch, position, phone, note, who they are in HolliHop (name, position,
+  left), the photo, whether it is a teacher portrait, and left; and the branches.
+- `POST /v1/admin/employees`, `PUT /v1/admin/employees/{id}` (the fields, who they are, `left`), `DELETE …/{id}`.
+  `422 invalid_employee` (a name with a letter; lengths; a phone that isn't one; a branch, teacher or account that isn't
+  there), `409 employee_linked` (that person is someone else's already), `503 unavailable` (HolliHop didn't answer when
+  an employee was newly joined: their name and position are asked of it then).
+- `GET /v1/admin/employees/people?q=`: HolliHop's teachers, HolliHop's employees and the accounts whose name has the
+  words, with the employee each is already.
+- `PUT|DELETE /v1/admin/employees/{id}/photo`: the photo, the request's body as it is.
+- The panel: a grid of cards (the portrait, else initials; name, position, branch, a HolliHop mark), counts, a branch and
+  a kind filter (teachers, support, the office, interns, from the position), a search and those who left; an employee's
+  page edits all of the above.
+
+### 44.3 The profile
+`GET /v1/admin/me` also gives `photo_url` and `employee {name, position, office, phone}` when the signed-in person is an
+employee (a teacher by `teacher_id`, a HolliHop employee by `employee_id`, an account by `account_id`); a teacher who is
+on no list still has their portrait. The panel's Profile (the name at the foot of the sidebar) shows them with the role and
+branches; without a photo it says that the office sets it.
+
+### 44.4 Loading the list
+`makonbook staff load <list.xlsx> [<folder>] [--support]`, on the server (deploy/DEPLOY.md). The list and the photos are
+never in the repository.
+- **The file:** the first sheet; the columns found by their headings (№, Ism Familiya, Filial, Lavozim, Telefon raqami,
+  Izoh, or the same in English or Russian), under any title rows. Rows without a name, and cleaners, are left out.
+- **Again:** a person is found by their № on the list and updated; who they are in HolliHop, a photo and left, once set
+  (here or in the panel), stay. A № whose name no longer agrees with the page's (a list renumbered) is left as it is and
+  reported.
+- **The branch** by its name (any case); one that isn't there is reported.
+- **Who they are in HolliHop**, teachers and then employees (HolliHop's whole list, with `HOLLIHOP_*`), each only if
+  nobody has them yet:
+  1. the same phone and names that agree (the same words in any order, spellings the Latin alphabet allows such as x, h
+     and kh, or a surname that begins alike);
+  2. else the only one with the same words for a name (working people before those who left);
+  3. else the only one with a name spelt nearly so.
+  A phone in common under **another name** is never joined: interns often give their mentor's number. It is reported, as
+  are names several people have.
+- **Photos:** a picture in the folder named by the №, `12.jpg` or `12-anything.jpg`, becomes the photo of whoever has
+  none; a teacher's portrait made before stays.
+- **`--support`:** each row whose position begins with ACADEMIC SUPPORT (interns too) becomes a support teacher of its
+  branch (36.6): a HolliHop teacher through `AddTeacher` (it needs HolliHop's number to sign in with), anyone else as an
+  account with the list's mobile number (the surname is the word ending -ov, -ova, -ev, -eva, else -zoda, else the last),
+  their photo becoming its portrait. No number, no support teacher; the support rules' refusals are skipped too.
+- **The report** says what was added and updated, who was joined and how, what to look at on the page, the photos set and
+  kept, and the support teachers made and not made, with why.

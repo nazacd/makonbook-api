@@ -446,6 +446,20 @@ func (q *Queries) Offices(ctx context.Context) ([]OfficesRow, error) {
 	return items, nil
 }
 
+const ownPortrait = `-- name: OwnPortrait :one
+SELECT photo_id FROM teacher_portraits
+WHERE teacher_id = coalesce((SELECT m.into_id FROM sat_teacher_merges m WHERE m.teacher_id = $1::integer), $1::integer)
+`
+
+// A teacher's portrait (spec 37.10), for a teacher who isn't on the
+// employees' list.
+func (q *Queries) OwnPortrait(ctx context.Context, teacherID int32) (string, error) {
+	row := q.db.QueryRow(ctx, ownPortrait, teacherID)
+	var photo_id string
+	err := row.Scan(&photo_id)
+	return photo_id, err
+}
+
 const recordChange = `-- name: RecordChange :exec
 INSERT INTO admin_access_changes (at, by_type, by_id, by_name, member_type, member_id, name,
                                   role_before, role_after, offices_before, offices_after)
@@ -589,6 +603,51 @@ func (q *Queries) SetSetup(ctx context.Context, arg SetSetupParams) (AdminAccoun
 		&i.SetupHash,
 		&i.SetupExpiresAt,
 		&i.CreatedAt,
+	)
+	return i, err
+}
+
+const staffProfile = `-- name: StaffProfile :one
+SELECT s.name, s.position, s.employee_position, coalesce(btrim(o.name), '')::text AS office_name, s.phone,
+       coalesce(tp.photo_id, s.photo_id, '')::text AS photo_id
+FROM staff s
+LEFT JOIN offices o ON o.id = s.office_id
+LEFT JOIN teacher_portraits tp
+       ON tp.teacher_id = coalesce((SELECT m.into_id FROM sat_teacher_merges m WHERE m.teacher_id = s.teacher_id), s.teacher_id)
+WHERE ($1::text = 'Teacher' AND s.teacher_id = $2::integer)
+   OR ($1::text = 'Employee' AND s.employee_id = $2::integer)
+   OR ($1::text = 'Account' AND s.account_id = $2::integer)
+ORDER BY s.left_at IS NOT NULL, s.id
+LIMIT 1
+`
+
+type StaffProfileParams struct {
+	MemberType string
+	MemberID   int32
+}
+
+type StaffProfileRow struct {
+	Name             string
+	Position         string
+	EmployeePosition string
+	OfficeName       string
+	Phone            string
+	PhotoID          string
+}
+
+// The employee (spec 44) a panel member is: by their HolliHop teacher or
+// employee card, or their SATMAKON account. A teacher's photo is their
+// portrait when they have one.
+func (q *Queries) StaffProfile(ctx context.Context, arg StaffProfileParams) (StaffProfileRow, error) {
+	row := q.db.QueryRow(ctx, staffProfile, arg.MemberType, arg.MemberID)
+	var i StaffProfileRow
+	err := row.Scan(
+		&i.Name,
+		&i.Position,
+		&i.EmployeePosition,
+		&i.OfficeName,
+		&i.Phone,
+		&i.PhotoID,
 	)
 	return i, err
 }

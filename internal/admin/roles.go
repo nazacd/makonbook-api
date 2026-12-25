@@ -44,6 +44,7 @@ type Right string
 
 const (
 	RightSchool          Right = "school"           // the school's figures (spec 38)
+	RightStaff           Right = "staff"            // the school's employees, their photos (spec 44)
 	RightResults         Right = "results"          // SAT results: statistics, certificates
 	RightResultsSettings Right = "results_settings" // thresholds, merges, the bot's senders, portraits
 	RightActivity        Right = "activity"         // who uses the platform
@@ -66,7 +67,7 @@ const (
 
 // AllRights in the panel's order.
 var AllRights = []Right{
-	RightSchool, RightResults, RightResultsSettings, RightActivity, RightAttendance, RightHolliHop, RightMergeAccounts,
+	RightSchool, RightStaff, RightResults, RightResultsSettings, RightActivity, RightAttendance, RightHolliHop, RightMergeAccounts,
 	RightRating, RightExams, RightSupport, RightSupportLessons, RightSupportTopics, RightParents, RightPractice,
 	RightReports, RightArena, RightCourses, RightCourseReviews, RightAccess,
 }
@@ -77,7 +78,7 @@ var roleRights = map[Role][]Right{
 	// Everything but the exams (the examiners') and the Arena (the IT
 	// moderator's).
 	RoleManager: {
-		RightSchool, RightResults, RightResultsSettings, RightActivity, RightAttendance, RightHolliHop, RightMergeAccounts,
+		RightSchool, RightStaff, RightResults, RightResultsSettings, RightActivity, RightAttendance, RightHolliHop, RightMergeAccounts,
 		RightRating, RightSupport, RightSupportLessons, RightSupportTopics, RightParents, RightPractice, RightReports,
 		RightCourses, RightCourseReviews, RightAccess,
 	},

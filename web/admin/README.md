@@ -29,3 +29,17 @@ Signing in needs `HOLLIHOP_BASE_URL` and `HOLLIHOP_AUTHKEY` on the local API
   its tokens are copied into `src/styles.css` (light and dark; the toggle is in
   the sidebar) and the logo into `src/components/brand`. Keep them in step by
   hand when the web's change.
+
+The employees (spec 44): **Employees** (`src/staff`, the `staff` right: the
+CEO, the IT moderator and managers) is everyone who works at the school, as
+cards with their photo, found by name, phone or position, branch, group
+(teachers, support, office and interns, read from the position, which the
+staff list writes in capitals and the page shows in sentence case,
+`staff/people.ts`) and whether they left. A card opens the editor in a drawer
+(`Drawer` in `src/components/ui.tsx`): the details, the teacher, HolliHop
+employee and panel account the person is joined to, the photo (cropped to 3 by
+4 like the portraits, `src/lib/portrait.ts`; a teacher's photo is their
+portrait on the results board and in the app), Mark as left and Remove.
+**Profile** (`src/pages/Profile.tsx`, every role, opened from the name in the
+sidebar's foot) shows the signed-in person their photo and their line on that
+list, then their role and branches.

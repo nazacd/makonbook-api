@@ -183,6 +183,7 @@ type Employee struct {
 	FirstName string   `json:"FirstName"`
 	LastName  string   `json:"LastName"`
 	Position  string   `json:"Position"`
+	Mobile    string   `json:"Mobile"`
 	Fired     bool     `json:"Fired"`
 	Offices   []Office `json:"Offices"`
 }
