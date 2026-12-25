@@ -807,6 +807,33 @@ export function useRatingWeek(week: string, officeId: number | undefined) {
   });
 }
 
+export function useMarkWeekOff() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ week, officeId, reason }: { week: string; officeId: number | null; reason: string }) =>
+      call(
+        api.PUT("/v1/admin/rating/weeks/{week}/off", {
+          params: { header: CSRF, path: { week } },
+          body: { office_id: officeId, reason },
+        }),
+      ),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["rating"] }),
+  });
+}
+
+export function useUnmarkWeekOff() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ week, officeId }: { week: string; officeId: number | null }) =>
+      call(
+        api.DELETE("/v1/admin/rating/weeks/{week}/off", {
+          params: { header: CSRF, path: { week }, query: { office_id: officeId ?? undefined } },
+        }),
+      ),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["rating"] }),
+  });
+}
+
 export function useRatingGroups(officeId: number | undefined) {
   return useQuery({
     queryKey: ["rating", "groups", officeId],

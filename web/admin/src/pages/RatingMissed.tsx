@@ -148,9 +148,17 @@ export function RatingMissedPage() {
                         <td className="nowrap">
                           <Link to={`/rating/weeks?week=${w.week}${officeId !== undefined ? `&office=${officeId}` : ''}`}>{weekRange(w.week)}</Link>
                         </td>
-                        <td className="num">{w.expected}</td>
-                        <td className="num">{w.completed}</td>
-                        <td className="num">{w.missed > 0 ? <span className="chip warning plain">{w.missed}</span> : 0}</td>
+                        {w.not_counted ? (
+                          <td colSpan={3} className="small faint">
+                            {t('This week was not counted.')}
+                          </td>
+                        ) : (
+                          <>
+                            <td className="num">{w.expected}</td>
+                            <td className="num">{w.completed}</td>
+                            <td className="num">{w.missed > 0 ? <span className="chip warning plain">{w.missed}</span> : 0}</td>
+                          </>
+                        )}
                       </tr>
                     ))}
                     {d.days.map((day) => (

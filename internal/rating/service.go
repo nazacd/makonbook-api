@@ -15,6 +15,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
@@ -109,6 +110,16 @@ type Settings struct {
 	WeeklyFrom *string   `json:"weekly_from"`
 	UpdatedBy  string    `json:"updated_by"`
 	UpdatedAt  time.Time `json:"updated_at"`
+
+	// kept are the extra days that weeks were given before the setting was
+	// lowered, by their Monday (29.12): a week never closes earlier than its
+	// teachers were told.
+	kept map[string]int
+}
+
+// daysAfter is how many days after its Sunday a week can still be rated.
+func (c Settings) daysAfter(week time.Time) int {
+	return max(c.EditDays, c.kept[week.Format(dayLayout)])
 }
 
 // weekly: the week d is in is rated as a whole (29.12).
@@ -137,6 +148,7 @@ type Service struct {
 	pool *pgxpool.Pool
 	loc  *time.Location // the school's
 	app  AppHomework    // nil: the courses are off
+	now  func() time.Time
 
 	mu       sync.Mutex
 	boards   map[string]cached // by month, "2006-01"
@@ -159,12 +171,23 @@ func (s *Service) settings(ctx context.Context) (Settings, error) {
 
 // freshSettings reads the rules as they are now: what fines are made by.
 func (s *Service) freshSettings(ctx context.Context) (Settings, error) {
-	r, err := ratingdb.New(s.pool).Settings(ctx)
+	q := ratingdb.New(s.pool)
+	r, err := q.Settings(ctx)
+	if err != nil {
+		return Settings{}, err
+	}
+	weeks, err := q.Weeks(ctx, date(s.today(s.now()).AddDate(0, 0, -weeksBack)))
 	if err != nil {
 		return Settings{}, err
 	}
 	c := Settings{Alpha: r.Alpha, MinRatings: int(r.MinRatings), MinGroups: int(r.MinGroups), Top: int(r.Top), EditDays: int(r.EditDays),
 		RequiredPerWeek: int(r.RequiredPerWeek), FineUZS: int(r.FineUzs), ReminderHour: int(r.ReminderHour), WeeklyFrom: dayp(r.WeeklyFrom), UpdatedBy: r.UpdatedBy, UpdatedAt: r.UpdatedAt.Time.UTC()}
+	c.kept = map[string]int{}
+	for _, w := range weeks {
+		if w.EditDays.Valid {
+			c.kept[w.Week.Time.Format(dayLayout)] = int(w.EditDays.Int16)
+		}
+	}
 	s.mu.Lock()
 	s.cfg, s.cfgAt = c, time.Now()
 	s.mu.Unlock()
@@ -199,7 +222,7 @@ type cached struct {
 }
 
 func NewService(pool *pgxpool.Pool) *Service {
-	return &Service{pool: pool, loc: time.UTC, boards: map[string]cached{}}
+	return &Service{pool: pool, loc: time.UTC, now: time.Now, boards: map[string]cached{}}
 }
 
 // WithLocation sets the school's time zone: when a week closes.
@@ -207,6 +230,17 @@ func (s *Service) WithLocation(loc *time.Location) *Service { s.loc = loc; retur
 
 // WithApp lets the suggestions read the homework done in the app's courses.
 func (s *Service) WithApp(a AppHomework) *Service { s.app = a; return s }
+
+// cleanText is what somebody typed, without what can't be kept or seen
+// (control characters but new lines and tabs, broken UTF-8), trimmed.
+func cleanText(s string) string {
+	return strings.TrimSpace(strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) && r != '\n' && r != '\t' {
+			return -1
+		}
+		return r
+	}, strings.ToValidUTF8(s, "")))
+}
 
 func date(t time.Time) pgtype.Date { return pgtype.Date{Time: t, Valid: true} }
 
@@ -809,7 +843,7 @@ func (s *Service) Save(ctx context.Context, teacher, group int32, day, today tim
 			}
 			h[i] = x
 		}
-		comment := strings.TrimSpace(r.Comment)
+		comment := cleanText(r.Comment)
 		if utf8.RuneCountInString(comment) > CommentMax {
 			return Sheet{}, &InputError{fmt.Sprintf("a comment is at most %d characters", CommentMax)}
 		}

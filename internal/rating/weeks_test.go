@@ -58,7 +58,13 @@ const weekSchool = `
 func newWeek(t *testing.T) weekEnv {
 	e := weekEnv{t, testdb.New(t), nil}
 	e.exec(weekSchool)
+	e.hollihop("2026-12-28", "2027-02-28")
+	// Who taught each lesson, as the worker would have written it on its day.
+	e.exec(`INSERT INTO week_lesson_teachers (group_id, day, teacher_ids, seen_at)
+		SELECT d.group_id, d.date, array_agg(DISTINCT t), now() FROM lesson_days d JOIN schedule_items s ON s.id = ANY (d.schedule_item_ids), unnest(s.teacher_ids) t
+		WHERE d.date >= '2027-01-04' GROUP BY 1, 2`)
 	e.svc = NewService(e.pool).WithLocation(tashkent)
+	setClock(e.svc, at("2027-01-04", "09:00"))
 	return e
 }
 
@@ -81,6 +87,7 @@ func (e weekEnv) count(sql string) (n int) {
 func (e weekEnv) tick(now time.Time) (fines int64) {
 	e.Helper()
 	ctx, today := e.Context(), e.svc.today(now)
+	setClock(e.svc, now)
 	if _, err := e.svc.Prepare(ctx, today); err != nil {
 		e.Fatal(err)
 	}
@@ -349,10 +356,14 @@ func TestWhoIsDue(t *testing.T) {
 		"left on Saturday":              {`UPDATE enrollments SET end_date = '2027-01-09' WHERE student_client_id = 13`, sunday, "7/11 7/12", "gone"},
 		"deactivated":                   {`UPDATE students SET deactivated_at = now() WHERE client_id = 13`, friday, "7/11 7/12", "gone"},
 		"comes on no day of the week":   {`UPDATE enrollments SET weekdays = 32 WHERE student_client_id = 13`, friday, "7/11 7/12", NotDueNoLessons},
+		"a week off for the school":     {`INSERT INTO rating_weeks_off (week, reason, created_by) VALUES ('2027-01-04', 'New Year', 'x')`, friday, "", NotDueNotCounted},
+		"a week off for the branch":     {`INSERT INTO rating_weeks_off (week, office_id, created_by) VALUES ('2027-01-04', 1, 'x')`, friday, "", NotDueNotCounted},
+		"a week off for another branch": {`INSERT INTO rating_weeks_off (week, office_id, created_by) VALUES ('2027-01-04', 2, 'x')`, friday, "7/11 7/12 7/13", ""},
+		"HolliHop's days not read":      {`DELETE FROM lesson_days_read WHERE day = '2027-01-10'`, friday, "", NotDueNotCounted},
 		"a cancelled week":              {`INSERT INTO rating_exceptions (group_id, date, action, created_by) SELECT 7, d, 'cancelled', 'x' FROM unnest('{2027-01-04,2027-01-06,2027-01-08}'::date[]) d`, friday, "", NotDueNoLessons},
 		"one lesson left":               {`INSERT INTO rating_exceptions (group_id, date, action, created_by) SELECT 7, d, 'cancelled', 'x' FROM unnest('{2027-01-06,2027-01-08}'::date[]) d`, friday, "7/11 7/12 7/13", ""},
-		"called off in HolliHop":        {`INSERT INTO lesson_days (group_id, date, minutes, schedule_item_ids) VALUES (8, '2027-01-05', 60, '{2}')`, friday, "", NotDueNoLessons},
-		"HolliHop's days":               {`INSERT INTO lesson_days (group_id, date, minutes, schedule_item_ids) VALUES (7, '2027-01-04', 60, '{1}'); UPDATE enrollments SET begin_date = '2027-01-04', joined = '2027-01-04' WHERE student_client_id = 13`, friday, "7/11 7/12", NotDueJoinedLate},
+		"called off in HolliHop":        {`DELETE FROM lesson_days WHERE group_id = 7`, friday, "", NotDueNoLessons},
+		"HolliHop's days":               {`DELETE FROM lesson_days WHERE group_id = 7 AND date > '2027-01-04'; UPDATE enrollments SET begin_date = '2027-01-04', joined = '2027-01-04' WHERE student_client_id = 13`, friday, "7/11 7/12", NotDueJoinedLate},
 		"the teacher left":              {`UPDATE teachers SET deactivated_at = now() WHERE id = 3`, friday, "", ""},
 		"the group is gone":             {`UPDATE groups SET removed_at = now() WHERE id = 7`, friday, "", "no group"},
 		"absent from all in HolliHop":   {`INSERT INTO attendance_records (group_id, student_client_id, date, pass) SELECT 7, 13, d, true FROM unnest('{2027-01-04,2027-01-06,2027-01-08}'::date[]) d`, friday, "7/11 7/12", NotDueAbsent},
@@ -672,8 +683,8 @@ func TestOffline(t *testing.T) {
 	if r := send(monday9, monday9, monday9.Add(-time.Hour), all5(12, 4)); r.Status != SaveRefused || *r.Code != CodeRatingClosed {
 		t.Fatalf("made on Monday: %+v", r)
 	}
-	if r := send(monday9, monday9, monday9.Add(time.Hour), all5(12, 4)); r.Status != SaveRefused {
-		t.Fatalf("made later than sent: %+v", r)
+	if r := send(monday9, monday9, monday9.Add(30*time.Second), all5(12, 4)); r.Status != SaveRefused {
+		t.Fatalf("made a moment later than sent: %+v", r)
 	}
 	// An older one doesn't take the place of a newer one; the same again does nothing.
 	if r := send(monday9, monday9, monday9.Add(-11*time.Hour), all5(11, 1)); r.Status != SaveOlder || r.Rating.Grade != 4 {
@@ -706,11 +717,16 @@ func TestWhoShares(t *testing.T) {
 	if s := share(); s != "{3,4}" {
 		t.Fatalf("both: %s", s)
 	}
-	// Teacher 3 gives English up after Tuesday: they can still rate the week, but aren't fined for it.
+	// Teacher 3 gives English up after Tuesday's lesson: they taught it, so they can rate the week and share it, whatever
+	// the schedule says since.
 	e.exec(`UPDATE schedule_items SET end_date = '2027-01-05' WHERE id = 2`)
 	e.tick(at("2027-01-07", "10:00"))
-	if s := share(); s != "{4}" {
+	if s := share(); s != "{3,4}" {
 		t.Fatalf("after Tuesday: %s", s)
+	}
+	e.exec(`UPDATE schedule_items SET teacher_ids = '{4}' WHERE id = 2`)
+	if tw, err := e.svc.TeacherWeek(t.Context(), 3, day("2027-01-07"), at("2027-01-07", "10:00")); err != nil || len(tw.Groups) != 2 {
+		t.Fatalf("their groups: %+v %v", tw.Groups, err)
 	}
 	if r := e.save(3, 8, at("2027-01-07", "10:00"), all5(11, 5)); r.Results[0].Status != SaveSaved {
 		t.Fatalf("still their week: %+v", r)
@@ -852,7 +868,7 @@ func TestSuggestions(t *testing.T) {
 	is("done in the app", s[11].Homework, 5, "Homework done in the app")
 	is("answered", s[12].Homework, 4, "20 of 20 homework exercises answered in the app")
 	is("not begun", s[13].Homework, 0, "0 of 20 homework exercises answered in the app")
-	if !app.from.Equal(day("2026-12-28")) || !app.day.Equal(day("2027-01-08")) {
+	if !app.from.Equal(day("2027-01-01")) || !app.day.Equal(day("2027-01-08")) {
 		t.Fatalf("asked for %s to %s", app.from, app.day)
 	}
 	e.exec(`INSERT INTO assignments (id, group_id, teacher_id, kind, title, subject, question_ids, opens_at, due_at)

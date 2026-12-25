@@ -433,6 +433,45 @@ export const ru: Dict = {
   'All rated': 'Все оценены',
   'Nothing due': 'Не требуется',
 
+  'Switch on {n} group? Their first lessons of each week will have to be rated, and missed ratings are fined.': {
+    one: 'Включить {n} группу? Первые уроки каждой недели придётся оценивать, а за неоценённые будут штрафы.',
+    few: 'Включить {n} группы? Первые уроки каждой недели придётся оценивать, а за неоценённые будут штрафы.',
+    many: 'Включить {n} групп? Первые уроки каждой недели придётся оценивать, а за неоценённые будут штрафы.',
+    other: 'Включить {n} группы? Первые уроки каждой недели придётся оценивать, а за неоценённые будут штрафы.',
+  },
+  '{n} group is switched on. Each student missed in a week will be a fine of {amount} soʻm.': {
+    one: 'Включена {n} группа. За каждого неоценённого ученика в неделю будет штраф {amount} сум.',
+    few: 'Включены {n} группы. За каждого неоценённого ученика в неделю будет штраф {amount} сум.',
+    many: 'Включено {n} групп. За каждого неоценённого ученика в неделю будет штраф {amount} сум.',
+    other: 'Включено {n} группы. За каждого неоценённого ученика в неделю будет штраф {amount} сум.',
+  },
+  'A holiday week: mark it as off under Weekly ratings, for a branch or the whole school, by the Monday after it, 12:00. When the platform can’t be sure what happened (HolliHop’s lesson days weren’t read, or it was down on Sunday evening), the week isn’t counted and nobody is fined.':
+    'Неделя каникул: отметьте её как выходную в разделе «Еженедельные оценки», для филиала или для всей школы, до следующего понедельника, 12:00. Если платформа не может быть уверена, что было на неделе (дни уроков из HolliHop не прочитаны или она не работала в воскресенье вечером), неделя не считается и штрафов нет.',
+  'This week was not counted.': 'Эта неделя не считалась.',
+  'The office marked this week as off. Nothing is due in it, and nobody is fined.':
+    'Офис отметил эту неделю как выходную. Оценивать её не нужно, штрафов нет.',
+  'HolliHop’s lesson days of this week weren’t read, so it isn’t known which lessons were held. Nothing is due in it, and nobody is fined.':
+    'Дни уроков этой недели из HolliHop не прочитаны, поэтому неизвестно, какие уроки прошли. Оценивать её не обязательно, штрафов нет.',
+  'The platform was down in the last hours of this week, so it isn’t counted and nobody is fined.':
+    'В последние часы этой недели платформа не работала, поэтому неделя не считается и штрафов нет.',
+  'A week off': 'Выходная неделя',
+  'Lesson days not known': 'Дни уроков неизвестны',
+  'Not counted': 'Не считается',
+  'Not counted: it isn’t known who taught one of the lessons': 'Не считается: неизвестно, кто вёл один из уроков',
+  'This week isn’t counted': 'Эта неделя не считается',
+  'This week was not counted': 'Эта неделя не считалась',
+  'Reason: {reason}': 'Причина: {reason}',
+  'Week off': 'Выходная неделя',
+  'Mark this week as off': 'Отметить неделю как выходную',
+  'A holiday? Mark the week as off for a branch or the whole school until {when}: then nothing is due and nobody is fined.':
+    'Каникулы? Отметьте неделю как выходную для филиала или всей школы. Это можно сделать до: {when}. Тогда оценивать не нужно и штрафов нет.',
+  'The whole school': 'Вся школа',
+  'Take this back': 'Отменить',
+  'Take it back? The week has closed, so nothing becomes due in it again.': 'Отменить? Неделя уже закрыта, поэтому оценивать её снова не потребуется.',
+  'For whom': 'Для кого',
+  'Why (New Year, a holiday…)': 'Почему (Новый год, каникулы…)',
+  'Mark as off': 'Отметить',
+
   // Missed ratings (RatingMissed.tsx).
   '{amount} soʻm': '{amount} сум',
   'To pay': 'К оплате',
@@ -491,8 +530,8 @@ export const ru: Dict = {
   'The board lists this many students, by a first name and an initial.': 'В таблице столько учеников, по имени и первой букве фамилии.',
   'Extra days to rate':
     'Дополнительные дни на оценивание',
-  '0: a lesson is rated on its own day and a week until its Sunday, until midnight. More: that many days longer.':
-    '0: урок оценивают в тот же день, а неделю до воскресенья, до полуночи. Больше: на столько дней дольше.',
+  '0: a lesson is rated on its own day and a week until its Sunday, until midnight. More: that many days longer. Fewer days count for weeks from the next one on: a week begun keeps the days it was given.':
+    '0: урок оценивают в тот же день, а неделю до воскресенья, до полуночи. Больше: на столько дней дольше. Если дней стало меньше, для недель это действует со следующей: начатая неделя сохраняет свои дни.',
   days: 'дней',
   'Lessons a week that must be rated': 'Уроков в неделю на оценивание',
   'For a group that is switched on: its first lessons of each Monday-to-Sunday week.':
@@ -1047,6 +1086,38 @@ export const uz: Dict = {
   'All rated': 'Hammasi baholangan',
   'Nothing due': 'Shart emas',
 
+  'Switch on {n} group? Their first lessons of each week will have to be rated, and missed ratings are fined.':
+    '{n} ta guruh yoqilsinmi? Har haftaning birinchi darslari baholanishi kerak boʻladi, baholanmaganlari uchun jarima solinadi.',
+  '{n} group is switched on. Each student missed in a week will be a fine of {amount} soʻm.':
+    '{n} ta guruh yoqilgan. Haftada baholanmagan har bir oʻquvchi uchun {amount} soʻm jarima solinadi.',
+  'A holiday week: mark it as off under Weekly ratings, for a branch or the whole school, by the Monday after it, 12:00. When the platform can’t be sure what happened (HolliHop’s lesson days weren’t read, or it was down on Sunday evening), the week isn’t counted and nobody is fined.':
+    'Bayram haftasi: uni «Haftalik baholar» boʻlimida filial yoki butun maktab uchun, keyingi dushanba soat 12:00 gacha dam olish haftasi deb belgilang. Platforma haftada nima boʻlganini aniq bilmasa (HolliHopdagi dars kunlari oʻqilmagan yoki yakshanba kechqurun u ishlamagan boʻlsa), hafta hisoblanmaydi va hech kimga jarima solinmaydi.',
+  'This week was not counted.': 'Bu hafta hisoblanmagan.',
+  'The office marked this week as off. Nothing is due in it, and nobody is fined.':
+    'Ofis bu haftani dam olish haftasi deb belgilagan. Uni baholash shart emas, jarima yoʻq.',
+  'HolliHop’s lesson days of this week weren’t read, so it isn’t known which lessons were held. Nothing is due in it, and nobody is fined.':
+    'Bu haftaning HolliHopdagi dars kunlari oʻqilmagan, shuning uchun qaysi darslar boʻlgani nomaʼlum. Uni baholash shart emas, jarima yoʻq.',
+  'The platform was down in the last hours of this week, so it isn’t counted and nobody is fined.':
+    'Bu haftaning oxirgi soatlarida platforma ishlamagan, shuning uchun hafta hisoblanmaydi va jarima yoʻq.',
+  'A week off': 'Dam olish haftasi',
+  'Lesson days not known': 'Dars kunlari nomaʼlum',
+  'Not counted': 'Hisoblanmaydi',
+  'Not counted: it isn’t known who taught one of the lessons': 'Hisoblanmaydi: darslardan birini kim oʻtgani nomaʼlum',
+  'This week isn’t counted': 'Bu hafta hisoblanmaydi',
+  'This week was not counted': 'Bu hafta hisoblanmagan',
+  'Reason: {reason}': 'Sabab: {reason}',
+  'Week off': 'Dam olish haftasi',
+  'Mark this week as off': 'Haftani dam olish deb belgilash',
+  'A holiday? Mark the week as off for a branch or the whole school until {when}: then nothing is due and nobody is fined.':
+    'Bayrammi? Haftani filial yoki butun maktab uchun dam olish deb belgilang. Buni shu vaqtgacha qilish mumkin: {when}. Shunda baholash shart emas va jarima yoʻq.',
+  'The whole school': 'Butun maktab',
+  'Take this back': 'Bekor qilish',
+  'Take it back? The week has closed, so nothing becomes due in it again.':
+    'Bekor qilinsinmi? Hafta yopilgan, shuning uchun uni baholash yana majburiy boʻlmaydi.',
+  'For whom': 'Kim uchun',
+  'Why (New Year, a holiday…)': 'Sababi (Yangi yil, bayram…)',
+  'Mark as off': 'Belgilash',
+
   // Missed ratings (RatingMissed.tsx).
   '{amount} soʻm': '{amount} soʻm',
   'To pay': 'Toʻlanishi kerak',
@@ -1100,8 +1171,8 @@ export const uz: Dict = {
   'The board lists this many students, by a first name and an initial.': 'Jadvalda shuncha oʻquvchi koʻrsatiladi, ismi va familiyasining bosh harfi bilan.',
   'Extra days to rate':
     'Baholash uchun qoʻshimcha kunlar',
-  '0: a lesson is rated on its own day and a week until its Sunday, until midnight. More: that many days longer.':
-    '0: dars oʻsha kuni, hafta esa yakshanbagacha, yarim tungacha baholanadi. Koʻproq: shuncha kun uzoqroq.',
+  '0: a lesson is rated on its own day and a week until its Sunday, until midnight. More: that many days longer. Fewer days count for weeks from the next one on: a week begun keeps the days it was given.':
+    '0: dars oʻsha kuni, hafta esa yakshanbagacha, yarim tungacha baholanadi. Koʻproq: shuncha kun uzoqroq. Kunlar kamaytirilsa, haftalar uchun bu keyingisidan amal qiladi: boshlangan hafta oʻz kunlarini saqlaydi.',
   days: 'kun',
   'Lessons a week that must be rated': 'Haftada baholanishi shart darslar',
   'For a group that is switched on: its first lessons of each Monday-to-Sunday week.':
@@ -1217,7 +1288,7 @@ export const uz: Dict = {
   // Students without a parent's number (Issues, spec 12.5).
   'No parent’s number': 'Ota-ona raqami yoʻq',
   'Parents’ numbers to fix': 'Tuzatish kerak boʻlgan ota-ona raqamlari',
-  'HolliHop’s “the system may use this mobile”: yes for {yes} parents’ numbers, no for {no}, not said for {unsaid}. For now messages go to all of them.': 'HolliHopʼdagi “tizim shu raqamga yozishi mumkin” belgisi: {yes} ta ota-ona raqamida ha, {no} tasida yoʻq, {unsaid} tasida koʻrsatilmagan. Hozircha xabarlar hammasiga yuboriladi.',
+  'HolliHop’s “the system may use this mobile”: yes for {yes} parents’ numbers, no for {no}, not said for {unsaid}. For now messages go to all of them.': 'HolliHopdagi “tizim shu raqamga yozishi mumkin” belgisi: {yes} ta ota-ona raqamida ha, {no} tasida yoʻq, {unsaid} tasida koʻrsatilmagan. Hozircha xabarlar hammasiga yuboriladi.',
   'Parents without a number get no SMS or Telegram message when the support teacher marks homework not done, and neither does a number on more than 5 students. Put each parent’s own mobile number in the student’s contact persons in HolliHop.': 'Qoʻshimcha yordam oʻqituvchisi uy vazifasini bajarilmagan deb belgilaganda, raqami yoʻq ota-onalarga SMS ham, Telegram xabari ham bormaydi; 5 tadan ortiq oʻquvchida turgan raqamga ham bormaydi. HolliHopʼda oʻquvchining kontakt shaxslariga har bir ota-onaning oʻz mobil raqamini yozing.',
   'One parent’s number on many students': 'Koʻp oʻquvchida bitta ota-ona raqami',
   'Every student has a parent’s number.': 'Barcha oʻquvchilarning ota-ona raqami bor.',

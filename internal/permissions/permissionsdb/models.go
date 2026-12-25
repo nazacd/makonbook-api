@@ -931,6 +931,11 @@ type LessonDay struct {
 	ScheduleItemIds []int32
 }
 
+type LessonDaysRead struct {
+	Day    pgtype.Date
+	ReadAt pgtype.Timestamptz
+}
+
 type LessonRating struct {
 	ID              int64
 	GroupID         int32
@@ -1454,6 +1459,16 @@ type RatingValue struct {
 	Behavior        float64
 }
 
+type RatingWeek struct {
+	Week       pgtype.Date
+	EditDays   pgtype.Int2
+	LastRun    pgtype.Timestamptz
+	DecidedAt  pgtype.Timestamptz
+	NotCounted pgtype.Text
+	Note       string
+	SettledAt  pgtype.Timestamptz
+}
+
 type RatingWeekReport struct {
 	Week      pgtype.Date
 	Expected  int32
@@ -1462,9 +1477,13 @@ type RatingWeekReport struct {
 	SentAt    pgtype.Timestamptz
 }
 
-type RatingWeekRun struct {
-	Week    pgtype.Date
-	LastRun pgtype.Timestamptz
+type RatingWeeksOff struct {
+	ID        int64
+	Week      pgtype.Date
+	OfficeID  pgtype.Int4
+	Reason    string
+	CreatedBy string
+	CreatedAt pgtype.Timestamptz
 }
 
 type Region struct {
@@ -2145,6 +2164,13 @@ type VocabWord struct {
 	UpdatedAt    pgtype.Timestamptz
 }
 
+type WeekLessonTeacher struct {
+	GroupID    int32
+	Day        pgtype.Date
+	TeacherIds []int32
+	SeenAt     pgtype.Timestamptz
+}
+
 type WeekObligation struct {
 	ID              int64
 	GroupID         int32
@@ -2153,6 +2179,7 @@ type WeekObligation struct {
 	LastLesson      pgtype.Date
 	TeacherIds      []int32
 	Outcome         pgtype.Text
+	NotCounted      pgtype.Text
 	SettledAt       pgtype.Timestamptz
 	CreatedAt       pgtype.Timestamptz
 }
@@ -2172,6 +2199,17 @@ type WeekRating struct {
 	GivenAt         pgtype.Timestamptz
 	CreatedAt       pgtype.Timestamptz
 	UpdatedAt       pgtype.Timestamptz
+}
+
+type WeekRatingSafe struct {
+	ID              int64
+	GroupID         int32
+	StudentClientID int32
+	Week            pgtype.Date
+	TeacherID       int32
+	SavedAt         pgtype.Timestamptz
+	Content         string
+	GivenAt         pgtype.Timestamptz
 }
 
 type XpEvent struct {

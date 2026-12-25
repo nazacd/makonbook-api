@@ -43,6 +43,8 @@ CREATE TABLE week_obligations (
     last_lesson       date NOT NULL,                    -- the group's last lesson of the week
     teacher_ids       integer[] NOT NULL,               -- who share a fine
     outcome           text CHECK (outcome IN ('rated', 'missed', 'excused')),
+    -- Why the whole group wasn't counted, when it wasn't.
+    not_counted       text CHECK (not_counted IN ('week_off', 'days_unknown', 'worker_down', 'teachers_unknown')),
     settled_at        timestamptz,
     created_at        timestamptz NOT NULL DEFAULT now(),
     UNIQUE (group_id, student_client_id, week),
@@ -55,12 +57,65 @@ ALTER TABLE rating_penalties ALTER COLUMN obligation_id DROP NOT NULL;
 ALTER TABLE rating_penalties ADD COLUMN week_obligation_id bigint UNIQUE REFERENCES week_obligations ON DELETE CASCADE;
 ALTER TABLE rating_penalties ADD CONSTRAINT rating_penalties_of_one CHECK (num_nonnulls(obligation_id, week_obligation_id) = 1);
 
--- When the worker last looked at an open week. One it didn't look at in its
--- last hours (an outage, an older version put back) is not billed.
-CREATE TABLE rating_week_runs (
-    week     date PRIMARY KEY,
-    last_run timestamptz NOT NULL
+-- The days HolliHop's lesson days (00006) were read for by the sync, and when
+-- last: a day without a lesson and a day nobody has read look the same in
+-- lesson_days. A week not read to its end is not billed.
+CREATE TABLE lesson_days_read (
+    day     date PRIMARY KEY,
+    read_at timestamptz NOT NULL
 );
+
+-- Who taught a group's lesson of a day, as the schedule had it that day (it
+-- changes afterwards): a fine is theirs. Written until the lesson has ended.
+CREATE TABLE week_lesson_teachers (
+    group_id    integer NOT NULL REFERENCES groups ON DELETE CASCADE,
+    day         date NOT NULL,
+    teacher_ids integer[] NOT NULL,
+    seen_at     timestamptz NOT NULL,
+    PRIMARY KEY (group_id, day)
+);
+CREATE INDEX week_lesson_teachers_day_idx ON week_lesson_teachers (day);
+
+-- A week as it goes. edit_days: the extra days it was given, when the setting
+-- was lowered since. last_run: when the worker last looked at it while it was
+-- open. decided_at: its settling began, with not_counted (null: counted) and
+-- note; settled_at: done.
+CREATE TABLE rating_weeks (
+    week        date PRIMARY KEY CHECK (extract(isodow FROM week) = 1),
+    edit_days   smallint CHECK (edit_days BETWEEN 0 AND 14),
+    last_run    timestamptz,
+    decided_at  timestamptz,
+    not_counted text CHECK (not_counted IN ('week_off', 'days_unknown', 'worker_down')),
+    note        text NOT NULL DEFAULT '',
+    settled_at  timestamptz
+);
+
+-- Weeks the office marked as off, for a branch or (office_id null) the whole
+-- school: nothing is due in them.
+CREATE TABLE rating_weeks_off (
+    id         bigserial PRIMARY KEY,
+    week       date NOT NULL CHECK (extract(isodow FROM week) = 1),
+    office_id  integer REFERENCES offices ON DELETE CASCADE,
+    reason     text NOT NULL DEFAULT '' CHECK (char_length(reason) <= 220),
+    created_by text NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE UNIQUE INDEX rating_weeks_off_one_idx ON rating_weeks_off (week, coalesce(office_id, 0));
+
+-- What came for a student's week, so that the same request sent again is
+-- known for what it is: when each rating was made, and that one was taken
+-- back. saved_at: by the phone's clock (null: not said); content: what was sent.
+CREATE TABLE week_rating_saves (
+    id                bigserial PRIMARY KEY,
+    group_id          integer NOT NULL REFERENCES groups ON DELETE CASCADE,
+    student_client_id integer NOT NULL REFERENCES students ON DELETE CASCADE ON UPDATE CASCADE,
+    week              date NOT NULL,
+    teacher_id        integer NOT NULL REFERENCES teachers ON DELETE CASCADE,
+    saved_at          timestamptz,
+    content           text NOT NULL,                    -- '' : taken back
+    given_at          timestamptz NOT NULL
+);
+CREATE INDEX week_rating_saves_idx ON week_rating_saves (group_id, student_client_id, week);
 
 -- One summary to the admins per closed week.
 CREATE TABLE rating_week_reports (
@@ -115,7 +170,11 @@ DROP VIEW rating_values;
 DROP TRIGGER rating_no_lesson_due_in_weeks ON rating_obligations;
 DROP FUNCTION rating_no_lesson_due_in_weeks();
 DROP TABLE rating_week_reports;
-DROP TABLE rating_week_runs;
+DROP TABLE week_rating_saves;
+DROP TABLE rating_weeks_off;
+DROP TABLE rating_weeks;
+DROP TABLE week_lesson_teachers;
+DROP TABLE lesson_days_read;
 DELETE FROM rating_penalties WHERE week_obligation_id IS NOT NULL;
 ALTER TABLE rating_penalties DROP CONSTRAINT rating_penalties_of_one;
 ALTER TABLE rating_penalties DROP COLUMN week_obligation_id;

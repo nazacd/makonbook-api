@@ -165,7 +165,7 @@ func (s *Service) SetException(ctx context.Context, sc scope.Offices, by string,
 	if action != "cancelled" && action != "added" {
 		return &InputError{"the change is cancelled or added"}
 	}
-	reason = strings.TrimSpace(reason)
+	reason = cleanText(reason)
 	if utf8.RuneCountInString(reason) > 220 {
 		return &InputError{"a reason is at most 220 characters"}
 	}
@@ -224,11 +224,13 @@ type ReportDay struct {
 
 // ReportWeek is a settled week (29.12), in the month of its Sunday.
 type ReportWeek struct {
-	Week      string `json:"week"`
-	Until     string `json:"until"`
-	Expected  int    `json:"expected"`
-	Completed int    `json:"completed"`
-	Missed    int    `json:"missed"`
+	Week  string `json:"week"`
+	Until string `json:"until"`
+	// NotCounted: why the week wasn't counted (the figures are 0 then); null: it was.
+	NotCounted *NotCounted `json:"not_counted"`
+	Expected   int         `json:"expected"`
+	Completed  int         `json:"completed"`
+	Missed     int         `json:"missed"`
 }
 
 // TeacherTotal: a teacher's fines of the month. A fine of a lesson (or a
@@ -283,7 +285,7 @@ func (s *Service) AdminReport(ctx context.Context, sc scope.Offices, month time.
 	}
 	for _, w := range weeks {
 		out.Weeks = append(out.Weeks, ReportWeek{Week: w.Week.Time.Format(dayLayout), Until: w.Week.Time.AddDate(0, 0, 6).Format(dayLayout),
-			Expected: int(w.Expected), Completed: int(w.Completed), Missed: int(w.Missed)})
+			NotCounted: notCounted(w.NotCounted, w.Note), Expected: int(w.Expected), Completed: int(w.Completed), Missed: int(w.Missed)})
 		out.Totals.Expected += int(w.Expected)
 		out.Totals.Completed += int(w.Completed)
 		out.Totals.Missed += int(w.Missed)
@@ -358,7 +360,7 @@ func (s *Service) ReviewPenalty(ctx context.Context, sc scope.Offices, by string
 	if status != "open" && status != "waived" {
 		return &InputError{"the status is open or waived"}
 	}
-	note = strings.TrimSpace(note)
+	note = cleanText(note)
 	if utf8.RuneCountInString(note) > 500 {
 		return &InputError{"a note is at most 500 characters"}
 	}
@@ -430,7 +432,21 @@ func (s *Service) SaveSettings(ctx context.Context, by string, in Settings) (Set
 	case in.ReminderHour < 0 || in.ReminderHour > 23:
 		return Settings{}, &InputError{"the reminder's hour is 0 to 23"}
 	}
-	err := ratingdb.New(s.pool).SaveSettings(ctx, ratingdb.SaveSettingsParams{Alpha: in.Alpha, MinRatings: int16(in.MinRatings), MinGroups: int16(in.MinGroups), Top: int16(in.Top),
+	// The weeks begun already keep the extra days they were given: fewer
+	// count from the next week on (29.12).
+	old, err := s.freshSettings(ctx)
+	if err != nil {
+		return Settings{}, err
+	}
+	q := ratingdb.New(s.pool)
+	if in.EditDays < old.EditDays {
+		for _, sp := range s.openWeeks(old, s.now()) {
+			if err := q.KeepWeekDays(ctx, ratingdb.KeepWeekDaysParams{Week: date(sp.week), EditDays: pgtype.Int2{Int16: int16(old.EditDays), Valid: true}}); err != nil { //nolint:gosec // 0 to 14
+				return Settings{}, err
+			}
+		}
+	}
+	err = q.SaveSettings(ctx, ratingdb.SaveSettingsParams{Alpha: in.Alpha, MinRatings: int16(in.MinRatings), MinGroups: int16(in.MinGroups), Top: int16(in.Top),
 		EditDays: int16(in.EditDays), RequiredPerWeek: int16(in.RequiredPerWeek), FineUzs: int32(in.FineUZS), ReminderHour: int16(in.ReminderHour), UpdatedBy: by})
 	if err != nil {
 		return Settings{}, err
@@ -454,7 +470,7 @@ type HiddenStudent struct {
 func (s *Service) Hidden(ctx context.Context, sc scope.Offices, find string) ([]HiddenStudent, error) {
 	q := ratingdb.New(s.pool)
 	out := []HiddenStudent{}
-	if find = strings.TrimSpace(find); utf8.RuneCountInString(find) >= 2 {
+	if find = cleanText(find); utf8.RuneCountInString(find) >= 2 {
 		rows, err := q.FindStudents(ctx, ratingdb.FindStudentsParams{AllOffices: sc.All, OfficeIds: sc.List(), Q: find})
 		if err != nil {
 			return nil, err
@@ -507,6 +523,8 @@ func (h *Handler) RegisterAdmin(mux *http.ServeMux, rating, grades func(http.Han
 	mux.HandleFunc("PUT /v1/admin/rating/settings", rating(h.adminSaveSettings))
 	mux.HandleFunc("PUT /v1/admin/rating/weekly", rating(h.adminSaveWeekly))
 	mux.HandleFunc("GET /v1/admin/rating/weeks", rating(h.adminWeeks))
+	mux.HandleFunc("PUT /v1/admin/rating/weeks/{week}/off", rating(h.adminWeekOff))
+	mux.HandleFunc("DELETE /v1/admin/rating/weeks/{week}/off", rating(h.adminWeekOn))
 	mux.HandleFunc("GET /v1/admin/rating/groups", rating(h.adminGroups))
 	mux.HandleFunc("PUT /v1/admin/rating/groups/{id}", rating(h.adminSetRequired))
 	mux.HandleFunc("PUT /v1/admin/rating/groups/{id}/exceptions/{date}", rating(h.adminSetException))

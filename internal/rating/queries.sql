@@ -308,16 +308,20 @@ WHERE o.day >= @since::date AND o.day < @until::date
   AND (@all_offices::bool OR g.office_id = ANY (@office_ids::int[]))
 ORDER BY o.day DESC, g.name, st.last_name, st.first_name, p.id;
 
--- A month's weeks that are settled (by their Sunday): due, given, missed.
+-- A month's weeks that are settled (by their Sunday): due, given, missed, or
+-- why the week wasn't counted.
 -- name: AdminWeeks :many
-SELECT o.week,
-       (count(*) FILTER (WHERE o.outcome <> 'excused'))::int AS expected,
-       (count(*) FILTER (WHERE o.outcome = 'rated'))::int AS completed,
-       (count(*) FILTER (WHERE o.outcome = 'missed'))::int AS missed
-FROM week_obligations o JOIN groups g ON g.id = o.group_id
-WHERE o.settled_at IS NOT NULL AND o.week + 6 >= @since::date AND o.week + 6 < @until::date
-  AND (@all_offices::bool OR g.office_id = ANY (@office_ids::int[]))
-GROUP BY o.week ORDER BY o.week DESC;
+SELECT w.week, w.not_counted, w.note, coalesce(x.expected, 0)::int AS expected, coalesce(x.completed, 0)::int AS completed, coalesce(x.missed, 0)::int AS missed
+FROM rating_weeks w
+LEFT JOIN (SELECT o.week,
+                  count(*) FILTER (WHERE o.outcome <> 'excused') AS expected,
+                  count(*) FILTER (WHERE o.outcome = 'rated') AS completed,
+                  count(*) FILTER (WHERE o.outcome = 'missed') AS missed
+           FROM week_obligations o JOIN groups g ON g.id = o.group_id
+           WHERE o.settled_at IS NOT NULL AND (@all_offices::bool OR g.office_id = ANY (@office_ids::int[]))
+           GROUP BY o.week) x ON x.week = w.week
+WHERE w.settled_at IS NOT NULL AND w.week + 6 >= @since::date AND w.week + 6 < @until::date AND (x.expected > 0 OR w.not_counted IS NOT NULL)
+ORDER BY w.week DESC;
 
 -- Waives a fine, or opens it again; only one of the admin's branches.
 -- name: ReviewPenalty :execrows
@@ -361,12 +365,21 @@ DELETE FROM rating_hidden WHERE student_client_id = @student_client_id;
 -- name: LockWeek :exec
 SELECT pg_advisory_xact_lock(hashtextextended('rating_week:' || @group_id::int || ':' || @week::date, 0));
 
--- The groups a teacher rates in a week: on their schedule in it or later.
+-- The groups a teacher rates in a week: on their schedule in it or later, or
+-- the teacher of one of its lessons (the schedule may have changed since).
 -- name: TeacherWeekGroups :many
 SELECT g.id FROM groups g
-WHERE g.removed_at IS NULL AND EXISTS (SELECT 1 FROM schedule_items s WHERE s.group_id = g.id AND @teacher_id::int = ANY (s.teacher_ids)
-                                       AND (s.end_date IS NULL OR s.end_date >= @week::date))
+WHERE g.removed_at IS NULL AND (
+    EXISTS (SELECT 1 FROM schedule_items s WHERE s.group_id = g.id AND @teacher_id::int = ANY (s.teacher_ids)
+            AND (s.end_date IS NULL OR s.end_date >= @week::date))
+    OR EXISTS (SELECT 1 FROM week_lesson_teachers t WHERE t.group_id = g.id AND @teacher_id::int = ANY (t.teacher_ids)
+               AND t.day BETWEEN @week::date AND (@week::date) + 6))
 ORDER BY g.id;
+
+-- Whether a teacher taught one of a group's lessons of a week.
+-- name: TaughtInWeek :one
+SELECT EXISTS (SELECT 1 FROM week_lesson_teachers t WHERE t.group_id = @group_id AND @teacher_id::int = ANY (t.teacher_ids)
+               AND t.day BETWEEN @week::date AND (@week::date) + 6)::bool;
 
 -- The groups of the admin's branches with a schedule in a week.
 -- name: AdminWeekGroups :many
@@ -380,28 +393,58 @@ ORDER BY g.id;
 -- name: UnsettledGroups :many
 SELECT DISTINCT group_id FROM week_obligations WHERE week = @week AND settled_at IS NULL ORDER BY group_id;
 
--- The weeks with something due that isn't settled.
--- name: UnsettledWeeks :many
-SELECT DISTINCT week FROM week_obligations WHERE settled_at IS NULL ORDER BY week;
+-- The weeks as they are kept, from one on.
+-- name: Weeks :many
+SELECT * FROM rating_weeks WHERE week >= @since::date ORDER BY week;
+
+-- A week keeps the extra days it was given (never fewer than before).
+-- name: KeepWeekDays :exec
+INSERT INTO rating_weeks (week, edit_days) VALUES (@week, @edit_days)
+ON CONFLICT (week) DO UPDATE SET edit_days = greatest(rating_weeks.edit_days, EXCLUDED.edit_days) WHERE rating_weeks.decided_at IS NULL;
+
+-- The start of a week's settling: whether and why it isn't counted, once.
+-- name: DecideWeek :exec
+INSERT INTO rating_weeks (week, decided_at, not_counted, note) VALUES (@week, now(), sqlc.narg('not_counted'), @note)
+ON CONFLICT (week) DO UPDATE SET decided_at = now(), not_counted = EXCLUDED.not_counted, note = EXCLUDED.note WHERE rating_weeks.decided_at IS NULL;
+
+-- name: GetWeek :one
+SELECT * FROM rating_weeks WHERE week = @week;
+
+-- name: WeekSettled :exec
+UPDATE rating_weeks SET settled_at = now() WHERE week = @week AND settled_at IS NULL;
+
+-- The marks of a week as off: the whole school's first, then by branch.
+-- name: WeeksOff :many
+SELECT f.office_id, coalesce(o.name, '')::text AS office, f.reason, f.created_by, f.created_at
+FROM rating_weeks_off f LEFT JOIN offices o ON o.id = f.office_id
+WHERE f.week = @week ORDER BY o.name NULLS FIRST, f.id;
+
+-- name: MarkWeekOff :exec
+INSERT INTO rating_weeks_off (week, office_id, reason, created_by) VALUES (@week, sqlc.narg('office_id'), @reason, @created_by)
+ON CONFLICT (week, coalesce(office_id, 0)) DO UPDATE SET reason = EXCLUDED.reason, created_by = EXCLUDED.created_by, created_at = now();
+
+-- name: UnmarkWeekOff :execrows
+DELETE FROM rating_weeks_off WHERE week = @week AND coalesce(office_id, 0) = coalesce(sqlc.narg('office_id')::int, 0);
+
+-- name: OfficeExists :one
+SELECT EXISTS (SELECT 1 FROM offices WHERE id = @id)::bool;
 
 -- name: MarkWeekRun :exec
-INSERT INTO rating_week_runs (week, last_run) VALUES (@week, @last_run) ON CONFLICT (week) DO UPDATE SET last_run = EXCLUDED.last_run;
-
--- Whether the worker looked at an open week at or after a moment.
--- name: WeekRunSince :one
-SELECT EXISTS (SELECT 1 FROM rating_week_runs WHERE week = @week AND last_run >= @since)::bool;
+INSERT INTO rating_weeks (week, last_run) VALUES (@week, @last_run)
+ON CONFLICT (week) DO UPDATE SET last_run = greatest(rating_weeks.last_run, EXCLUDED.last_run);
 
 -- required_at: since when it is switched on (or off).
 -- name: WeekGroups :many
-SELECT g.id, g.name, g.discipline, g.level, coalesce(o.name, '')::text AS office, coalesce(rg.required, false)::bool AS required, rg.updated_at AS required_at,
-       EXISTS (SELECT 1 FROM week_obligations w WHERE w.group_id = g.id AND w.week = @week::date AND w.settled_at IS NOT NULL)::bool AS settled
+SELECT g.id, g.name, g.discipline, g.level, g.office_id, coalesce(o.name, '')::text AS office, coalesce(rg.required, false)::bool AS required, rg.updated_at AS required_at,
+       (EXISTS (SELECT 1 FROM week_obligations w WHERE w.group_id = g.id AND w.week = @week::date AND w.settled_at IS NOT NULL)
+        OR EXISTS (SELECT 1 FROM rating_weeks w WHERE w.week = @week::date AND w.settled_at IS NOT NULL))::bool AS settled
 FROM groups g LEFT JOIN offices o ON o.id = g.office_id LEFT JOIN rating_groups rg ON rg.group_id = g.id
 WHERE g.id = ANY (@group_ids::int[]) AND g.removed_at IS NULL
 ORDER BY g.name, g.id;
 
 -- The groups' schedule slots that run in some of the week.
 -- name: WeekSlots :many
-SELECT group_id, begin_date, end_date, weekdays, teacher_ids FROM schedule_items
+SELECT id, group_id, begin_date, end_date, end_time, weekdays, teacher_ids FROM schedule_items
 WHERE group_id = ANY (@group_ids::int[]) AND (begin_date IS NULL OR begin_date <= (@week::date) + 6) AND (end_date IS NULL OR end_date >= @week::date);
 
 -- The admins' changes of lesson days in the week.
@@ -412,21 +455,41 @@ WHERE group_id = ANY (@group_ids::int[]) AND date BETWEEN @week::date AND (@week
 -- The groups' lesson days of the week as HolliHop has them (holidays and
 -- called-off lessons gone).
 -- name: WeekLessonDays :many
-SELECT group_id, date FROM lesson_days WHERE group_id = ANY (@group_ids::int[]) AND date BETWEEN @week::date AND (@week::date) + 6;
+SELECT group_id, date, schedule_item_ids FROM lesson_days WHERE group_id = ANY (@group_ids::int[]) AND date BETWEEN @week::date AND (@week::date) + 6;
 
--- Whether the sync has read HolliHop's lesson days of the week at all.
--- name: WeekDaysKnown :one
-SELECT EXISTS (SELECT 1 FROM lesson_days WHERE date BETWEEN @week::date AND (@week::date) + 6)::bool;
+-- When the sync last read HolliHop's lesson days of each day of the week.
+-- name: WeekDaysRead :many
+SELECT day, read_at FROM lesson_days_read WHERE day BETWEEN @week::date AND (@week::date) + 6;
+
+-- Who taught the week's lessons, as it was written on their days.
+-- name: WeekLessonTeachers :many
+SELECT group_id, day, teacher_ids FROM week_lesson_teachers WHERE group_id = ANY (@group_ids::int[]) AND day BETWEEN @week::date AND (@week::date) + 6;
+
+-- name: SetLessonTeachers :exec
+INSERT INTO week_lesson_teachers (group_id, day, teacher_ids, seen_at) VALUES (@group_id, @day, @teacher_ids::int[], @seen_at)
+ON CONFLICT (group_id, day) DO UPDATE SET teacher_ids = EXCLUDED.teacher_ids, seen_at = EXCLUDED.seen_at;
+
+-- Every group that may have a lesson on a day: by its schedule, HolliHop's
+-- lesson days or the admins' changes.
+-- name: GroupsOnDay :many
+SELECT g.id FROM groups g
+WHERE g.removed_at IS NULL AND (
+    EXISTS (SELECT 1 FROM lesson_days d WHERE d.group_id = g.id AND d.date = @day::date)
+    OR EXISTS (SELECT 1 FROM rating_exceptions e WHERE e.group_id = g.id AND e.date = @day::date AND e.action = 'added')
+    OR EXISTS (SELECT 1 FROM schedule_items s WHERE s.group_id = g.id AND s.weekdays & (1 << (extract(isodow FROM @day::date)::int - 1)) <> 0
+               AND (s.begin_date IS NULL OR s.begin_date <= @day::date) AND (s.end_date IS NULL OR s.end_date >= @day::date)))
+ORDER BY g.id;
 
 -- The enrollments of active students that run in some of the week. joined:
--- the day the stay began (a renewal is no new student); null: not known.
+-- the day the stay began (a renewal is no new student, and the sync keeps
+-- only its row); null: not known.
 -- name: WeekEnrollments :many
 SELECT e.group_id, st.client_id, st.first_name, st.last_name, cr.photo_id, e.begin_date, e.end_date, e.weekdays,
        coalesce(e.joined, e.begin_date)::date AS joined
 FROM enrollments e
 JOIN students st ON st.client_id = e.student_client_id AND st.deactivated_at IS NULL
 LEFT JOIN credentials cr ON cr.person_kind = 'student' AND cr.person_id = st.client_id
-WHERE e.group_id = ANY (@group_ids::int[]) AND (e.begin_date IS NULL OR e.begin_date <= (@week::date) + 6) AND (e.end_date IS NULL OR e.end_date >= @week::date)
+WHERE e.group_id = ANY (@group_ids::int[]) AND (e.begin_date IS NULL OR least(e.joined, e.begin_date) <= (@week::date) + 6) AND (e.end_date IS NULL OR e.end_date >= @week::date)
 ORDER BY st.last_name, st.first_name, st.client_id;
 
 -- What the app's attendance says of the week's lessons, with what is needed
@@ -474,7 +537,7 @@ DELETE FROM week_obligations WHERE group_id = @group_id AND week = @week AND set
 SELECT id, student_client_id, teacher_ids FROM week_obligations WHERE group_id = @group_id AND week = @week AND settled_at IS NULL ORDER BY id;
 
 -- name: SettleWeekObligations :execrows
-UPDATE week_obligations SET outcome = @outcome, settled_at = now() WHERE id = ANY (@ids::bigint[]) AND settled_at IS NULL;
+UPDATE week_obligations SET outcome = @outcome, not_counted = sqlc.narg('not_counted'), teacher_ids = coalesce(sqlc.narg('teacher_ids')::int[], teacher_ids), settled_at = now() WHERE id = ANY (@ids::bigint[]) AND settled_at IS NULL;
 
 -- name: InsertWeekPenalties :execrows
 INSERT INTO rating_penalties (week_obligation_id, amount_uzs)
@@ -482,17 +545,23 @@ SELECT o.id, @amount_uzs::int FROM week_obligations o WHERE o.id = ANY (@ids::bi
 ON CONFLICT DO NOTHING;
 
 -- The settled weeks the admins haven't had their summary of. open_uzs: the
--- week's fines not waived.
+-- week's fines not waived; no_teachers: the groups not counted because nobody
+-- knows who taught them; asked: some group must be rated, or was.
 -- name: UnreportedWeeks :many
-SELECT o.week,
-       (count(*) FILTER (WHERE o.outcome <> 'excused'))::int AS expected,
-       (count(*) FILTER (WHERE o.outcome = 'rated'))::int AS completed,
-       (count(*) FILTER (WHERE o.outcome = 'missed'))::int AS missed,
-       coalesce(sum(p.amount_uzs) FILTER (WHERE p.status = 'open'), 0)::bigint AS open_uzs
-FROM week_obligations o LEFT JOIN rating_penalties p ON p.week_obligation_id = o.id
-WHERE o.week >= @since::date AND NOT EXISTS (SELECT 1 FROM rating_week_reports d WHERE d.week = o.week)
-GROUP BY o.week HAVING bool_and(o.settled_at IS NOT NULL) AND count(*) FILTER (WHERE o.outcome <> 'excused') > 0
-ORDER BY o.week;
+SELECT w.week, w.not_counted, w.note,
+       coalesce(x.expected, 0)::int AS expected, coalesce(x.completed, 0)::int AS completed, coalesce(x.missed, 0)::int AS missed,
+       coalesce(x.open_uzs, 0)::bigint AS open_uzs, coalesce(x.no_teachers, 0)::int AS no_teachers,
+       (x.week IS NOT NULL OR EXISTS (SELECT 1 FROM rating_groups g JOIN groups gr ON gr.id = g.group_id AND gr.removed_at IS NULL WHERE g.required))::bool AS asked
+FROM rating_weeks w
+LEFT JOIN (SELECT o.week,
+                  count(*) FILTER (WHERE o.outcome <> 'excused') AS expected,
+                  count(*) FILTER (WHERE o.outcome = 'rated') AS completed,
+                  count(*) FILTER (WHERE o.outcome = 'missed') AS missed,
+                  sum(p.amount_uzs) FILTER (WHERE p.status = 'open') AS open_uzs,
+                  count(DISTINCT o.group_id) FILTER (WHERE o.not_counted = 'teachers_unknown') AS no_teachers
+           FROM week_obligations o LEFT JOIN rating_penalties p ON p.week_obligation_id = o.id GROUP BY o.week) x ON x.week = w.week
+WHERE w.settled_at IS NOT NULL AND w.week >= @since::date AND NOT EXISTS (SELECT 1 FROM rating_week_reports d WHERE d.week = w.week)
+ORDER BY w.week;
 
 -- name: InsertWeekReport :execrows
 INSERT INTO rating_week_reports (week, expected, completed, missed) VALUES (@week, @expected, @completed, @missed)
@@ -506,7 +575,7 @@ SELECT t.id AS teacher_id, count(*)::int AS students, count(DISTINCT (o.group_id
        min(o.week)::date AS first_week, max(o.week)::date AS last_week
 FROM week_obligations o
 JOIN teachers t ON t.id = ANY (o.teacher_ids) AND t.deactivated_at IS NULL
-WHERE o.settled_at IS NULL AND o.week = ANY (@weeks::date[]) AND (o.last_lesson = @today::date OR o.week = @closing::date)
+WHERE o.settled_at IS NULL AND o.week = ANY (@weeks::date[]) AND (o.last_lesson = @today::date OR o.week = ANY (@closing::date[]))
   AND NOT EXISTS (SELECT 1 FROM week_ratings r WHERE r.group_id = o.group_id AND r.student_client_id = o.student_client_id AND r.week = o.week)
   AND NOT EXISTS (SELECT 1 FROM lesson_ratings r WHERE r.group_id = o.group_id AND r.student_client_id = o.student_client_id
                   AND r.lesson_date BETWEEN o.week AND o.week + 6)
@@ -526,6 +595,23 @@ ON CONFLICT (group_id, student_client_id, week) DO UPDATE
         attendance = EXCLUDED.attendance, behavior = EXCLUDED.behavior, comment = coalesce(sqlc.narg('comment')::text, week_ratings.comment),
         given_at = EXCLUDED.given_at, updated_at = now()
 RETURNING (xmax = 0)::bool AS created;
+
+-- When the same rating of a teacher's came first (within resent, when the phone
+-- doesn't say when it was saved): it counts from then.
+-- name: SameSave :many
+SELECT s.given_at FROM week_rating_saves s
+WHERE s.group_id = @group_id AND s.student_client_id = @student_client_id AND s.week = @week AND s.teacher_id = @teacher_id AND s.content = @content
+  AND s.saved_at IS NOT DISTINCT FROM sqlc.narg('saved_at')::timestamptz AND (s.saved_at IS NOT NULL OR s.given_at >= @resent::timestamptz)
+ORDER BY s.given_at LIMIT 1;
+
+-- name: LogSave :exec
+INSERT INTO week_rating_saves (group_id, student_client_id, week, teacher_id, saved_at, content, given_at)
+VALUES (@group_id, @student_client_id, @week, @teacher_id, sqlc.narg('saved_at'), @content, @given_at);
+
+-- When the student's rating of the week was last taken back.
+-- name: TakenBack :one
+SELECT coalesce(max(given_at), '-infinity')::timestamptz AS at FROM week_rating_saves
+WHERE group_id = @group_id AND student_client_id = @student_client_id AND week = @week AND content = '';
 
 -- name: DeleteWeekRating :execrows
 DELETE FROM week_ratings WHERE group_id = @group_id AND student_client_id = @student_client_id AND week = @week;
@@ -607,7 +693,7 @@ GROUP BY x.student_client_id;
 
 -- A settled week's outcomes, for the panel.
 -- name: WeekOutcomes :many
-SELECT o.group_id, o.student_client_id, st.first_name, st.last_name, o.outcome, o.teacher_ids, p.id AS penalty_id, p.amount_uzs, p.status
+SELECT o.group_id, o.student_client_id, st.first_name, st.last_name, o.outcome, o.not_counted, o.teacher_ids, p.id AS penalty_id, p.amount_uzs, p.status
 FROM week_obligations o JOIN students st ON st.client_id = o.student_client_id LEFT JOIN rating_penalties p ON p.week_obligation_id = o.id
 WHERE o.week = @week::date AND o.group_id = ANY (@group_ids::int[]) AND o.settled_at IS NOT NULL;
 

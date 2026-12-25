@@ -362,37 +362,43 @@ func (q *Queries) AdminWeekGroups(ctx context.Context, arg AdminWeekGroupsParams
 }
 
 const adminWeeks = `-- name: AdminWeeks :many
-SELECT o.week,
-       (count(*) FILTER (WHERE o.outcome <> 'excused'))::int AS expected,
-       (count(*) FILTER (WHERE o.outcome = 'rated'))::int AS completed,
-       (count(*) FILTER (WHERE o.outcome = 'missed'))::int AS missed
-FROM week_obligations o JOIN groups g ON g.id = o.group_id
-WHERE o.settled_at IS NOT NULL AND o.week + 6 >= $1::date AND o.week + 6 < $2::date
-  AND ($3::bool OR g.office_id = ANY ($4::int[]))
-GROUP BY o.week ORDER BY o.week DESC
+SELECT w.week, w.not_counted, w.note, coalesce(x.expected, 0)::int AS expected, coalesce(x.completed, 0)::int AS completed, coalesce(x.missed, 0)::int AS missed
+FROM rating_weeks w
+LEFT JOIN (SELECT o.week,
+                  count(*) FILTER (WHERE o.outcome <> 'excused') AS expected,
+                  count(*) FILTER (WHERE o.outcome = 'rated') AS completed,
+                  count(*) FILTER (WHERE o.outcome = 'missed') AS missed
+           FROM week_obligations o JOIN groups g ON g.id = o.group_id
+           WHERE o.settled_at IS NOT NULL AND ($1::bool OR g.office_id = ANY ($2::int[]))
+           GROUP BY o.week) x ON x.week = w.week
+WHERE w.settled_at IS NOT NULL AND w.week + 6 >= $3::date AND w.week + 6 < $4::date AND (x.expected > 0 OR w.not_counted IS NOT NULL)
+ORDER BY w.week DESC
 `
 
 type AdminWeeksParams struct {
-	Since      pgtype.Date
-	Until      pgtype.Date
 	AllOffices bool
 	OfficeIds  []int32
+	Since      pgtype.Date
+	Until      pgtype.Date
 }
 
 type AdminWeeksRow struct {
-	Week      pgtype.Date
-	Expected  int32
-	Completed int32
-	Missed    int32
+	Week       pgtype.Date
+	NotCounted pgtype.Text
+	Note       string
+	Expected   int32
+	Completed  int32
+	Missed     int32
 }
 
-// A month's weeks that are settled (by their Sunday): due, given, missed.
+// A month's weeks that are settled (by their Sunday): due, given, missed, or
+// why the week wasn't counted.
 func (q *Queries) AdminWeeks(ctx context.Context, arg AdminWeeksParams) ([]AdminWeeksRow, error) {
 	rows, err := q.db.Query(ctx, adminWeeks,
-		arg.Since,
-		arg.Until,
 		arg.AllOffices,
 		arg.OfficeIds,
+		arg.Since,
+		arg.Until,
 	)
 	if err != nil {
 		return nil, err
@@ -403,6 +409,8 @@ func (q *Queries) AdminWeeks(ctx context.Context, arg AdminWeeksParams) ([]Admin
 		var i AdminWeeksRow
 		if err := rows.Scan(
 			&i.Week,
+			&i.NotCounted,
+			&i.Note,
 			&i.Expected,
 			&i.Completed,
 			&i.Missed,
@@ -539,6 +547,23 @@ func (q *Queries) DayRatings(ctx context.Context, arg DayRatingsParams) ([]DayRa
 		return nil, err
 	}
 	return items, nil
+}
+
+const decideWeek = `-- name: DecideWeek :exec
+INSERT INTO rating_weeks (week, decided_at, not_counted, note) VALUES ($1, now(), $2, $3)
+ON CONFLICT (week) DO UPDATE SET decided_at = now(), not_counted = EXCLUDED.not_counted, note = EXCLUDED.note WHERE rating_weeks.decided_at IS NULL
+`
+
+type DecideWeekParams struct {
+	Week       pgtype.Date
+	NotCounted pgtype.Text
+	Note       string
+}
+
+// The start of a week's settling: whether and why it isn't counted, once.
+func (q *Queries) DecideWeek(ctx context.Context, arg DecideWeekParams) error {
+	_, err := q.db.Exec(ctx, decideWeek, arg.Week, arg.NotCounted, arg.Note)
+	return err
 }
 
 const deleteException = `-- name: DeleteException :execrows
@@ -844,6 +869,25 @@ func (q *Queries) GetGroup(ctx context.Context, id int32) (GetGroupRow, error) {
 	return i, err
 }
 
+const getWeek = `-- name: GetWeek :one
+SELECT week, edit_days, last_run, decided_at, not_counted, note, settled_at FROM rating_weeks WHERE week = $1
+`
+
+func (q *Queries) GetWeek(ctx context.Context, week pgtype.Date) (RatingWeek, error) {
+	row := q.db.QueryRow(ctx, getWeek, week)
+	var i RatingWeek
+	err := row.Scan(
+		&i.Week,
+		&i.EditDays,
+		&i.LastRun,
+		&i.DecidedAt,
+		&i.NotCounted,
+		&i.Note,
+		&i.SettledAt,
+	)
+	return i, err
+}
+
 const getWeekRating = `-- name: GetWeekRating :one
 SELECT id, group_id, student_client_id, week, teacher_id, homework, progress, activity, attendance, behavior, comment, given_at, created_at, updated_at FROM week_ratings WHERE group_id = $1 AND student_client_id = $2 AND week = $3
 `
@@ -954,6 +998,38 @@ func (q *Queries) GroupTermGrades(ctx context.Context, arg GroupTermGradesParams
 			return nil, err
 		}
 		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const groupsOnDay = `-- name: GroupsOnDay :many
+SELECT g.id FROM groups g
+WHERE g.removed_at IS NULL AND (
+    EXISTS (SELECT 1 FROM lesson_days d WHERE d.group_id = g.id AND d.date = $1::date)
+    OR EXISTS (SELECT 1 FROM rating_exceptions e WHERE e.group_id = g.id AND e.date = $1::date AND e.action = 'added')
+    OR EXISTS (SELECT 1 FROM schedule_items s WHERE s.group_id = g.id AND s.weekdays & (1 << (extract(isodow FROM $1::date)::int - 1)) <> 0
+               AND (s.begin_date IS NULL OR s.begin_date <= $1::date) AND (s.end_date IS NULL OR s.end_date >= $1::date)))
+ORDER BY g.id
+`
+
+// Every group that may have a lesson on a day: by its schedule, HolliHop's
+// lesson days or the admins' changes.
+func (q *Queries) GroupsOnDay(ctx context.Context, day pgtype.Date) ([]int32, error) {
+	rows, err := q.db.Query(ctx, groupsOnDay, day)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []int32
+	for rows.Next() {
+		var id int32
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -1189,6 +1265,22 @@ func (q *Queries) IsRequired(ctx context.Context, groupID int32) (bool, error) {
 	return column_1, err
 }
 
+const keepWeekDays = `-- name: KeepWeekDays :exec
+INSERT INTO rating_weeks (week, edit_days) VALUES ($1, $2)
+ON CONFLICT (week) DO UPDATE SET edit_days = greatest(rating_weeks.edit_days, EXCLUDED.edit_days) WHERE rating_weeks.decided_at IS NULL
+`
+
+type KeepWeekDaysParams struct {
+	Week     pgtype.Date
+	EditDays pgtype.Int2
+}
+
+// A week keeps the extra days it was given (never fewer than before).
+func (q *Queries) KeepWeekDays(ctx context.Context, arg KeepWeekDaysParams) error {
+	_, err := q.db.Exec(ctx, keepWeekDays, arg.Week, arg.EditDays)
+	return err
+}
+
 const lessonBefore = `-- name: LessonBefore :one
 SELECT max(date)::date FROM lesson_days WHERE group_id = $1 AND date < $2::date AND date >= ($2::date) - 14
 `
@@ -1236,8 +1328,59 @@ func (q *Queries) LockWeeklyFrom(ctx context.Context) (pgtype.Date, error) {
 	return weekly_from, err
 }
 
+const logSave = `-- name: LogSave :exec
+INSERT INTO week_rating_saves (group_id, student_client_id, week, teacher_id, saved_at, content, given_at)
+VALUES ($1, $2, $3, $4, $5, $6, $7)
+`
+
+type LogSaveParams struct {
+	GroupID         int32
+	StudentClientID int32
+	Week            pgtype.Date
+	TeacherID       int32
+	SavedAt         pgtype.Timestamptz
+	Content         string
+	GivenAt         pgtype.Timestamptz
+}
+
+func (q *Queries) LogSave(ctx context.Context, arg LogSaveParams) error {
+	_, err := q.db.Exec(ctx, logSave,
+		arg.GroupID,
+		arg.StudentClientID,
+		arg.Week,
+		arg.TeacherID,
+		arg.SavedAt,
+		arg.Content,
+		arg.GivenAt,
+	)
+	return err
+}
+
+const markWeekOff = `-- name: MarkWeekOff :exec
+INSERT INTO rating_weeks_off (week, office_id, reason, created_by) VALUES ($1, $2, $3, $4)
+ON CONFLICT (week, coalesce(office_id, 0)) DO UPDATE SET reason = EXCLUDED.reason, created_by = EXCLUDED.created_by, created_at = now()
+`
+
+type MarkWeekOffParams struct {
+	Week      pgtype.Date
+	OfficeID  pgtype.Int4
+	Reason    string
+	CreatedBy string
+}
+
+func (q *Queries) MarkWeekOff(ctx context.Context, arg MarkWeekOffParams) error {
+	_, err := q.db.Exec(ctx, markWeekOff,
+		arg.Week,
+		arg.OfficeID,
+		arg.Reason,
+		arg.CreatedBy,
+	)
+	return err
+}
+
 const markWeekRun = `-- name: MarkWeekRun :exec
-INSERT INTO rating_week_runs (week, last_run) VALUES ($1, $2) ON CONFLICT (week) DO UPDATE SET last_run = EXCLUDED.last_run
+INSERT INTO rating_weeks (week, last_run) VALUES ($1, $2)
+ON CONFLICT (week) DO UPDATE SET last_run = greatest(rating_weeks.last_run, EXCLUDED.last_run)
 `
 
 type MarkWeekRunParams struct {
@@ -1264,6 +1407,17 @@ type NotifyTeacherParams struct {
 func (q *Queries) NotifyTeacher(ctx context.Context, arg NotifyTeacherParams) error {
 	_, err := q.db.Exec(ctx, notifyTeacher, arg.PersonID, arg.Title, arg.Body)
 	return err
+}
+
+const officeExists = `-- name: OfficeExists :one
+SELECT EXISTS (SELECT 1 FROM offices WHERE id = $1)::bool
+`
+
+func (q *Queries) OfficeExists(ctx context.Context, id int32) (bool, error) {
+	row := q.db.QueryRow(ctx, officeExists, id)
+	var column_1 bool
+	err := row.Scan(&column_1)
+	return column_1, err
 }
 
 const openWeekObligations = `-- name: OpenWeekObligations :many
@@ -1343,7 +1497,7 @@ SELECT t.id AS teacher_id, count(*)::int AS students, count(DISTINCT (o.group_id
        min(o.week)::date AS first_week, max(o.week)::date AS last_week
 FROM week_obligations o
 JOIN teachers t ON t.id = ANY (o.teacher_ids) AND t.deactivated_at IS NULL
-WHERE o.settled_at IS NULL AND o.week = ANY ($1::date[]) AND (o.last_lesson = $2::date OR o.week = $3::date)
+WHERE o.settled_at IS NULL AND o.week = ANY ($1::date[]) AND (o.last_lesson = $2::date OR o.week = ANY ($3::date[]))
   AND NOT EXISTS (SELECT 1 FROM week_ratings r WHERE r.group_id = o.group_id AND r.student_client_id = o.student_client_id AND r.week = o.week)
   AND NOT EXISTS (SELECT 1 FROM lesson_ratings r WHERE r.group_id = o.group_id AND r.student_client_id = o.student_client_id
                   AND r.lesson_date BETWEEN o.week AND o.week + 6)
@@ -1354,7 +1508,7 @@ GROUP BY t.id ORDER BY t.id
 type PendingWeekParams struct {
 	Weeks   []pgtype.Date
 	Today   pgtype.Date
-	Closing pgtype.Date
+	Closing []pgtype.Date
 }
 
 type PendingWeekRow struct {
@@ -1532,6 +1686,53 @@ func (q *Queries) Roster(ctx context.Context, arg RosterParams) ([]RosterRow, er
 	return items, nil
 }
 
+const sameSave = `-- name: SameSave :many
+SELECT s.given_at FROM week_rating_saves s
+WHERE s.group_id = $1 AND s.student_client_id = $2 AND s.week = $3 AND s.teacher_id = $4 AND s.content = $5
+  AND s.saved_at IS NOT DISTINCT FROM $6::timestamptz AND (s.saved_at IS NOT NULL OR s.given_at >= $7::timestamptz)
+ORDER BY s.given_at LIMIT 1
+`
+
+type SameSaveParams struct {
+	GroupID         int32
+	StudentClientID int32
+	Week            pgtype.Date
+	TeacherID       int32
+	Content         string
+	SavedAt         pgtype.Timestamptz
+	Resent          pgtype.Timestamptz
+}
+
+// When the same rating of a teacher's came first (within resent, when the phone
+// doesn't say when it was saved): it counts from then.
+func (q *Queries) SameSave(ctx context.Context, arg SameSaveParams) ([]pgtype.Timestamptz, error) {
+	rows, err := q.db.Query(ctx, sameSave,
+		arg.GroupID,
+		arg.StudentClientID,
+		arg.Week,
+		arg.TeacherID,
+		arg.Content,
+		arg.SavedAt,
+		arg.Resent,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []pgtype.Timestamptz
+	for rows.Next() {
+		var given_at pgtype.Timestamptz
+		if err := rows.Scan(&given_at); err != nil {
+			return nil, err
+		}
+		items = append(items, given_at)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const saveSettings = `-- name: SaveSettings :exec
 UPDATE rating_settings SET alpha = $1, min_ratings = $2, min_groups = $3, top = $4, edit_days = $5,
     required_per_week = $6, fine_uzs = $7, reminder_hour = $8, updated_by = $9, updated_at = now()
@@ -1598,6 +1799,28 @@ func (q *Queries) SetException(ctx context.Context, arg SetExceptionParams) erro
 		arg.Action,
 		arg.Reason,
 		arg.CreatedBy,
+	)
+	return err
+}
+
+const setLessonTeachers = `-- name: SetLessonTeachers :exec
+INSERT INTO week_lesson_teachers (group_id, day, teacher_ids, seen_at) VALUES ($1, $2, $3::int[], $4)
+ON CONFLICT (group_id, day) DO UPDATE SET teacher_ids = EXCLUDED.teacher_ids, seen_at = EXCLUDED.seen_at
+`
+
+type SetLessonTeachersParams struct {
+	GroupID    int32
+	Day        pgtype.Date
+	TeacherIds []int32
+	SeenAt     pgtype.Timestamptz
+}
+
+func (q *Queries) SetLessonTeachers(ctx context.Context, arg SetLessonTeachersParams) error {
+	_, err := q.db.Exec(ctx, setLessonTeachers,
+		arg.GroupID,
+		arg.Day,
+		arg.TeacherIds,
+		arg.SeenAt,
 	)
 	return err
 }
@@ -1687,16 +1910,23 @@ func (q *Queries) SettleMissed(ctx context.Context, arg SettleMissedParams) (int
 }
 
 const settleWeekObligations = `-- name: SettleWeekObligations :execrows
-UPDATE week_obligations SET outcome = $1, settled_at = now() WHERE id = ANY ($2::bigint[]) AND settled_at IS NULL
+UPDATE week_obligations SET outcome = $1, not_counted = $2, teacher_ids = coalesce($3::int[], teacher_ids), settled_at = now() WHERE id = ANY ($4::bigint[]) AND settled_at IS NULL
 `
 
 type SettleWeekObligationsParams struct {
-	Outcome pgtype.Text
-	Ids     []int64
+	Outcome    pgtype.Text
+	NotCounted pgtype.Text
+	TeacherIds []int32
+	Ids        []int64
 }
 
 func (q *Queries) SettleWeekObligations(ctx context.Context, arg SettleWeekObligationsParams) (int64, error) {
-	result, err := q.db.Exec(ctx, settleWeekObligations, arg.Outcome, arg.Ids)
+	result, err := q.db.Exec(ctx, settleWeekObligations,
+		arg.Outcome,
+		arg.NotCounted,
+		arg.TeacherIds,
+		arg.Ids,
+	)
 	if err != nil {
 		return 0, err
 	}
@@ -2055,6 +2285,44 @@ func (q *Queries) StudentWeeks(ctx context.Context, arg StudentWeeksParams) ([]S
 	return items, nil
 }
 
+const takenBack = `-- name: TakenBack :one
+SELECT coalesce(max(given_at), '-infinity')::timestamptz AS at FROM week_rating_saves
+WHERE group_id = $1 AND student_client_id = $2 AND week = $3 AND content = ''
+`
+
+type TakenBackParams struct {
+	GroupID         int32
+	StudentClientID int32
+	Week            pgtype.Date
+}
+
+// When the student's rating of the week was last taken back.
+func (q *Queries) TakenBack(ctx context.Context, arg TakenBackParams) (pgtype.Timestamptz, error) {
+	row := q.db.QueryRow(ctx, takenBack, arg.GroupID, arg.StudentClientID, arg.Week)
+	var at pgtype.Timestamptz
+	err := row.Scan(&at)
+	return at, err
+}
+
+const taughtInWeek = `-- name: TaughtInWeek :one
+SELECT EXISTS (SELECT 1 FROM week_lesson_teachers t WHERE t.group_id = $1 AND $2::int = ANY (t.teacher_ids)
+               AND t.day BETWEEN $3::date AND ($3::date) + 6)::bool
+`
+
+type TaughtInWeekParams struct {
+	GroupID   int32
+	TeacherID int32
+	Week      pgtype.Date
+}
+
+// Whether a teacher taught one of a group's lessons of a week.
+func (q *Queries) TaughtInWeek(ctx context.Context, arg TaughtInWeekParams) (bool, error) {
+	row := q.db.QueryRow(ctx, taughtInWeek, arg.GroupID, arg.TeacherID, arg.Week)
+	var column_1 bool
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const teacherNames = `-- name: TeacherNames :many
 SELECT id, first_name, last_name FROM teachers WHERE id = ANY ($1::int[])
 `
@@ -2153,8 +2421,11 @@ func (q *Queries) TeacherPenalties(ctx context.Context, arg TeacherPenaltiesPara
 
 const teacherWeekGroups = `-- name: TeacherWeekGroups :many
 SELECT g.id FROM groups g
-WHERE g.removed_at IS NULL AND EXISTS (SELECT 1 FROM schedule_items s WHERE s.group_id = g.id AND $1::int = ANY (s.teacher_ids)
-                                       AND (s.end_date IS NULL OR s.end_date >= $2::date))
+WHERE g.removed_at IS NULL AND (
+    EXISTS (SELECT 1 FROM schedule_items s WHERE s.group_id = g.id AND $1::int = ANY (s.teacher_ids)
+            AND (s.end_date IS NULL OR s.end_date >= $2::date))
+    OR EXISTS (SELECT 1 FROM week_lesson_teachers t WHERE t.group_id = g.id AND $1::int = ANY (t.teacher_ids)
+               AND t.day BETWEEN $2::date AND ($2::date) + 6))
 ORDER BY g.id
 `
 
@@ -2163,7 +2434,8 @@ type TeacherWeekGroupsParams struct {
 	Week      pgtype.Date
 }
 
-// The groups a teacher rates in a week: on their schedule in it or later.
+// The groups a teacher rates in a week: on their schedule in it or later, or
+// the teacher of one of its lessons (the schedule may have changed since).
 func (q *Queries) TeacherWeekGroups(ctx context.Context, arg TeacherWeekGroupsParams) ([]int32, error) {
 	rows, err := q.db.Query(ctx, teacherWeekGroups, arg.TeacherID, arg.Week)
 	if err != nil {
@@ -2214,6 +2486,23 @@ DELETE FROM rating_hidden WHERE student_client_id = $1
 func (q *Queries) Unhide(ctx context.Context, studentClientID int32) error {
 	_, err := q.db.Exec(ctx, unhide, studentClientID)
 	return err
+}
+
+const unmarkWeekOff = `-- name: UnmarkWeekOff :execrows
+DELETE FROM rating_weeks_off WHERE week = $1 AND coalesce(office_id, 0) = coalesce($2::int, 0)
+`
+
+type UnmarkWeekOffParams struct {
+	Week     pgtype.Date
+	OfficeID pgtype.Int4
+}
+
+func (q *Queries) UnmarkWeekOff(ctx context.Context, arg UnmarkWeekOffParams) (int64, error) {
+	result, err := q.db.Exec(ctx, unmarkWeekOff, arg.Week, arg.OfficeID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const unreportedDays = `-- name: UnreportedDays :many
@@ -2267,27 +2556,37 @@ func (q *Queries) UnreportedDays(ctx context.Context, arg UnreportedDaysParams) 
 }
 
 const unreportedWeeks = `-- name: UnreportedWeeks :many
-SELECT o.week,
-       (count(*) FILTER (WHERE o.outcome <> 'excused'))::int AS expected,
-       (count(*) FILTER (WHERE o.outcome = 'rated'))::int AS completed,
-       (count(*) FILTER (WHERE o.outcome = 'missed'))::int AS missed,
-       coalesce(sum(p.amount_uzs) FILTER (WHERE p.status = 'open'), 0)::bigint AS open_uzs
-FROM week_obligations o LEFT JOIN rating_penalties p ON p.week_obligation_id = o.id
-WHERE o.week >= $1::date AND NOT EXISTS (SELECT 1 FROM rating_week_reports d WHERE d.week = o.week)
-GROUP BY o.week HAVING bool_and(o.settled_at IS NOT NULL) AND count(*) FILTER (WHERE o.outcome <> 'excused') > 0
-ORDER BY o.week
+SELECT w.week, w.not_counted, w.note,
+       coalesce(x.expected, 0)::int AS expected, coalesce(x.completed, 0)::int AS completed, coalesce(x.missed, 0)::int AS missed,
+       coalesce(x.open_uzs, 0)::bigint AS open_uzs, coalesce(x.no_teachers, 0)::int AS no_teachers,
+       (x.week IS NOT NULL OR EXISTS (SELECT 1 FROM rating_groups g JOIN groups gr ON gr.id = g.group_id AND gr.removed_at IS NULL WHERE g.required))::bool AS asked
+FROM rating_weeks w
+LEFT JOIN (SELECT o.week,
+                  count(*) FILTER (WHERE o.outcome <> 'excused') AS expected,
+                  count(*) FILTER (WHERE o.outcome = 'rated') AS completed,
+                  count(*) FILTER (WHERE o.outcome = 'missed') AS missed,
+                  sum(p.amount_uzs) FILTER (WHERE p.status = 'open') AS open_uzs,
+                  count(DISTINCT o.group_id) FILTER (WHERE o.not_counted = 'teachers_unknown') AS no_teachers
+           FROM week_obligations o LEFT JOIN rating_penalties p ON p.week_obligation_id = o.id GROUP BY o.week) x ON x.week = w.week
+WHERE w.settled_at IS NOT NULL AND w.week >= $1::date AND NOT EXISTS (SELECT 1 FROM rating_week_reports d WHERE d.week = w.week)
+ORDER BY w.week
 `
 
 type UnreportedWeeksRow struct {
-	Week      pgtype.Date
-	Expected  int32
-	Completed int32
-	Missed    int32
-	OpenUzs   int64
+	Week       pgtype.Date
+	NotCounted pgtype.Text
+	Note       string
+	Expected   int32
+	Completed  int32
+	Missed     int32
+	OpenUzs    int64
+	NoTeachers int32
+	Asked      bool
 }
 
 // The settled weeks the admins haven't had their summary of. open_uzs: the
-// week's fines not waived.
+// week's fines not waived; no_teachers: the groups not counted because nobody
+// knows who taught them; asked: some group must be rated, or was.
 func (q *Queries) UnreportedWeeks(ctx context.Context, since pgtype.Date) ([]UnreportedWeeksRow, error) {
 	rows, err := q.db.Query(ctx, unreportedWeeks, since)
 	if err != nil {
@@ -2299,10 +2598,14 @@ func (q *Queries) UnreportedWeeks(ctx context.Context, since pgtype.Date) ([]Unr
 		var i UnreportedWeeksRow
 		if err := rows.Scan(
 			&i.Week,
+			&i.NotCounted,
+			&i.Note,
 			&i.Expected,
 			&i.Completed,
 			&i.Missed,
 			&i.OpenUzs,
+			&i.NoTeachers,
+			&i.Asked,
 		); err != nil {
 			return nil, err
 		}
@@ -2332,31 +2635,6 @@ func (q *Queries) UnsettledGroups(ctx context.Context, week pgtype.Date) ([]int3
 			return nil, err
 		}
 		items = append(items, group_id)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const unsettledWeeks = `-- name: UnsettledWeeks :many
-SELECT DISTINCT week FROM week_obligations WHERE settled_at IS NULL ORDER BY week
-`
-
-// The weeks with something due that isn't settled.
-func (q *Queries) UnsettledWeeks(ctx context.Context) ([]pgtype.Date, error) {
-	rows, err := q.db.Query(ctx, unsettledWeeks)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []pgtype.Date
-	for rows.Next() {
-		var week pgtype.Date
-		if err := rows.Scan(&week); err != nil {
-			return nil, err
-		}
-		items = append(items, week)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -2554,16 +2832,29 @@ func (q *Queries) WeekAssigned(ctx context.Context, arg WeekAssignedParams) ([]W
 	return items, nil
 }
 
-const weekDaysKnown = `-- name: WeekDaysKnown :one
-SELECT EXISTS (SELECT 1 FROM lesson_days WHERE date BETWEEN $1::date AND ($1::date) + 6)::bool
+const weekDaysRead = `-- name: WeekDaysRead :many
+SELECT day, read_at FROM lesson_days_read WHERE day BETWEEN $1::date AND ($1::date) + 6
 `
 
-// Whether the sync has read HolliHop's lesson days of the week at all.
-func (q *Queries) WeekDaysKnown(ctx context.Context, week pgtype.Date) (bool, error) {
-	row := q.db.QueryRow(ctx, weekDaysKnown, week)
-	var column_1 bool
-	err := row.Scan(&column_1)
-	return column_1, err
+// When the sync last read HolliHop's lesson days of each day of the week.
+func (q *Queries) WeekDaysRead(ctx context.Context, week pgtype.Date) ([]LessonDaysRead, error) {
+	rows, err := q.db.Query(ctx, weekDaysRead, week)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []LessonDaysRead
+	for rows.Next() {
+		var i LessonDaysRead
+		if err := rows.Scan(&i.Day, &i.ReadAt); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const weekEnrollments = `-- name: WeekEnrollments :many
@@ -2572,7 +2863,7 @@ SELECT e.group_id, st.client_id, st.first_name, st.last_name, cr.photo_id, e.beg
 FROM enrollments e
 JOIN students st ON st.client_id = e.student_client_id AND st.deactivated_at IS NULL
 LEFT JOIN credentials cr ON cr.person_kind = 'student' AND cr.person_id = st.client_id
-WHERE e.group_id = ANY ($1::int[]) AND (e.begin_date IS NULL OR e.begin_date <= ($2::date) + 6) AND (e.end_date IS NULL OR e.end_date >= $2::date)
+WHERE e.group_id = ANY ($1::int[]) AND (e.begin_date IS NULL OR least(e.joined, e.begin_date) <= ($2::date) + 6) AND (e.end_date IS NULL OR e.end_date >= $2::date)
 ORDER BY st.last_name, st.first_name, st.client_id
 `
 
@@ -2594,7 +2885,8 @@ type WeekEnrollmentsRow struct {
 }
 
 // The enrollments of active students that run in some of the week. joined:
-// the day the stay began (a renewal is no new student); null: not known.
+// the day the stay began (a renewal is no new student, and the sync keeps
+// only its row); null: not known.
 func (q *Queries) WeekEnrollments(ctx context.Context, arg WeekEnrollmentsParams) ([]WeekEnrollmentsRow, error) {
 	rows, err := q.db.Query(ctx, weekEnrollments, arg.GroupIds, arg.Week)
 	if err != nil {
@@ -2663,8 +2955,9 @@ func (q *Queries) WeekExceptions(ctx context.Context, arg WeekExceptionsParams) 
 }
 
 const weekGroups = `-- name: WeekGroups :many
-SELECT g.id, g.name, g.discipline, g.level, coalesce(o.name, '')::text AS office, coalesce(rg.required, false)::bool AS required, rg.updated_at AS required_at,
-       EXISTS (SELECT 1 FROM week_obligations w WHERE w.group_id = g.id AND w.week = $1::date AND w.settled_at IS NOT NULL)::bool AS settled
+SELECT g.id, g.name, g.discipline, g.level, g.office_id, coalesce(o.name, '')::text AS office, coalesce(rg.required, false)::bool AS required, rg.updated_at AS required_at,
+       (EXISTS (SELECT 1 FROM week_obligations w WHERE w.group_id = g.id AND w.week = $1::date AND w.settled_at IS NOT NULL)
+        OR EXISTS (SELECT 1 FROM rating_weeks w WHERE w.week = $1::date AND w.settled_at IS NOT NULL))::bool AS settled
 FROM groups g LEFT JOIN offices o ON o.id = g.office_id LEFT JOIN rating_groups rg ON rg.group_id = g.id
 WHERE g.id = ANY ($2::int[]) AND g.removed_at IS NULL
 ORDER BY g.name, g.id
@@ -2680,6 +2973,7 @@ type WeekGroupsRow struct {
 	Name       string
 	Discipline string
 	Level      string
+	OfficeID   pgtype.Int4
 	Office     string
 	Required   bool
 	RequiredAt pgtype.Timestamptz
@@ -2701,6 +2995,7 @@ func (q *Queries) WeekGroups(ctx context.Context, arg WeekGroupsParams) ([]WeekG
 			&i.Name,
 			&i.Discipline,
 			&i.Level,
+			&i.OfficeID,
 			&i.Office,
 			&i.Required,
 			&i.RequiredAt,
@@ -2817,7 +3112,7 @@ func (q *Queries) WeekHomeworkMarks(ctx context.Context, arg WeekHomeworkMarksPa
 }
 
 const weekLessonDays = `-- name: WeekLessonDays :many
-SELECT group_id, date FROM lesson_days WHERE group_id = ANY ($1::int[]) AND date BETWEEN $2::date AND ($2::date) + 6
+SELECT group_id, date, schedule_item_ids FROM lesson_days WHERE group_id = ANY ($1::int[]) AND date BETWEEN $2::date AND ($2::date) + 6
 `
 
 type WeekLessonDaysParams struct {
@@ -2826,8 +3121,9 @@ type WeekLessonDaysParams struct {
 }
 
 type WeekLessonDaysRow struct {
-	GroupID int32
-	Date    pgtype.Date
+	GroupID         int32
+	Date            pgtype.Date
+	ScheduleItemIds []int32
 }
 
 // The groups' lesson days of the week as HolliHop has them (holidays and
@@ -2841,7 +3137,7 @@ func (q *Queries) WeekLessonDays(ctx context.Context, arg WeekLessonDaysParams) 
 	var items []WeekLessonDaysRow
 	for rows.Next() {
 		var i WeekLessonDaysRow
-		if err := rows.Scan(&i.GroupID, &i.Date); err != nil {
+		if err := rows.Scan(&i.GroupID, &i.Date, &i.ScheduleItemIds); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -2912,6 +3208,42 @@ func (q *Queries) WeekLessonRatings(ctx context.Context, arg WeekLessonRatingsPa
 	return items, nil
 }
 
+const weekLessonTeachers = `-- name: WeekLessonTeachers :many
+SELECT group_id, day, teacher_ids FROM week_lesson_teachers WHERE group_id = ANY ($1::int[]) AND day BETWEEN $2::date AND ($2::date) + 6
+`
+
+type WeekLessonTeachersParams struct {
+	GroupIds []int32
+	Week     pgtype.Date
+}
+
+type WeekLessonTeachersRow struct {
+	GroupID    int32
+	Day        pgtype.Date
+	TeacherIds []int32
+}
+
+// Who taught the week's lessons, as it was written on their days.
+func (q *Queries) WeekLessonTeachers(ctx context.Context, arg WeekLessonTeachersParams) ([]WeekLessonTeachersRow, error) {
+	rows, err := q.db.Query(ctx, weekLessonTeachers, arg.GroupIds, arg.Week)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []WeekLessonTeachersRow
+	for rows.Next() {
+		var i WeekLessonTeachersRow
+		if err := rows.Scan(&i.GroupID, &i.Day, &i.TeacherIds); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const weekMarks = `-- name: WeekMarks :many
 SELECT s.group_id, s.date, m.student_client_id, m.state, coalesce(m.source IN ('teacher', 'admin'), false)::bool AS by_hand,
        (s.finished_at IS NOT NULL)::bool AS finished, coalesce(s.finished_by = 'auto', false)::bool AS by_itself,
@@ -2971,7 +3303,7 @@ func (q *Queries) WeekMarks(ctx context.Context, arg WeekMarksParams) ([]WeekMar
 }
 
 const weekOutcomes = `-- name: WeekOutcomes :many
-SELECT o.group_id, o.student_client_id, st.first_name, st.last_name, o.outcome, o.teacher_ids, p.id AS penalty_id, p.amount_uzs, p.status
+SELECT o.group_id, o.student_client_id, st.first_name, st.last_name, o.outcome, o.not_counted, o.teacher_ids, p.id AS penalty_id, p.amount_uzs, p.status
 FROM week_obligations o JOIN students st ON st.client_id = o.student_client_id LEFT JOIN rating_penalties p ON p.week_obligation_id = o.id
 WHERE o.week = $1::date AND o.group_id = ANY ($2::int[]) AND o.settled_at IS NOT NULL
 `
@@ -2987,6 +3319,7 @@ type WeekOutcomesRow struct {
 	FirstName       string
 	LastName        string
 	Outcome         pgtype.Text
+	NotCounted      pgtype.Text
 	TeacherIds      []int32
 	PenaltyID       pgtype.Int8
 	AmountUzs       pgtype.Int4
@@ -3009,6 +3342,7 @@ func (q *Queries) WeekOutcomes(ctx context.Context, arg WeekOutcomesParams) ([]W
 			&i.FirstName,
 			&i.LastName,
 			&i.Outcome,
+			&i.NotCounted,
 			&i.TeacherIds,
 			&i.PenaltyID,
 			&i.AmountUzs,
@@ -3135,25 +3469,17 @@ func (q *Queries) WeekRecords(ctx context.Context, arg WeekRecordsParams) ([]Wee
 	return items, nil
 }
 
-const weekRunSince = `-- name: WeekRunSince :one
-SELECT EXISTS (SELECT 1 FROM rating_week_runs WHERE week = $1 AND last_run >= $2)::bool
+const weekSettled = `-- name: WeekSettled :exec
+UPDATE rating_weeks SET settled_at = now() WHERE week = $1 AND settled_at IS NULL
 `
 
-type WeekRunSinceParams struct {
-	Week  pgtype.Date
-	Since pgtype.Timestamptz
-}
-
-// Whether the worker looked at an open week at or after a moment.
-func (q *Queries) WeekRunSince(ctx context.Context, arg WeekRunSinceParams) (bool, error) {
-	row := q.db.QueryRow(ctx, weekRunSince, arg.Week, arg.Since)
-	var column_1 bool
-	err := row.Scan(&column_1)
-	return column_1, err
+func (q *Queries) WeekSettled(ctx context.Context, week pgtype.Date) error {
+	_, err := q.db.Exec(ctx, weekSettled, week)
+	return err
 }
 
 const weekSlots = `-- name: WeekSlots :many
-SELECT group_id, begin_date, end_date, weekdays, teacher_ids FROM schedule_items
+SELECT id, group_id, begin_date, end_date, end_time, weekdays, teacher_ids FROM schedule_items
 WHERE group_id = ANY ($1::int[]) AND (begin_date IS NULL OR begin_date <= ($2::date) + 6) AND (end_date IS NULL OR end_date >= $2::date)
 `
 
@@ -3163,9 +3489,11 @@ type WeekSlotsParams struct {
 }
 
 type WeekSlotsRow struct {
+	ID         int32
 	GroupID    int32
 	BeginDate  pgtype.Date
 	EndDate    pgtype.Date
+	EndTime    pgtype.Time
 	Weekdays   int16
 	TeacherIds []int32
 }
@@ -3181,9 +3509,11 @@ func (q *Queries) WeekSlots(ctx context.Context, arg WeekSlotsParams) ([]WeekSlo
 	for rows.Next() {
 		var i WeekSlotsRow
 		if err := rows.Scan(
+			&i.ID,
 			&i.GroupID,
 			&i.BeginDate,
 			&i.EndDate,
+			&i.EndTime,
 			&i.Weekdays,
 			&i.TeacherIds,
 		); err != nil {
@@ -3248,6 +3578,80 @@ func (q *Queries) WeekTests(ctx context.Context, arg WeekTestsParams) ([]WeekTes
 	for rows.Next() {
 		var i WeekTestsRow
 		if err := rows.Scan(&i.StudentClientID, &i.Tests, &i.Percent); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const weeks = `-- name: Weeks :many
+SELECT week, edit_days, last_run, decided_at, not_counted, note, settled_at FROM rating_weeks WHERE week >= $1::date ORDER BY week
+`
+
+// The weeks as they are kept, from one on.
+func (q *Queries) Weeks(ctx context.Context, since pgtype.Date) ([]RatingWeek, error) {
+	rows, err := q.db.Query(ctx, weeks, since)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []RatingWeek
+	for rows.Next() {
+		var i RatingWeek
+		if err := rows.Scan(
+			&i.Week,
+			&i.EditDays,
+			&i.LastRun,
+			&i.DecidedAt,
+			&i.NotCounted,
+			&i.Note,
+			&i.SettledAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const weeksOff = `-- name: WeeksOff :many
+SELECT f.office_id, coalesce(o.name, '')::text AS office, f.reason, f.created_by, f.created_at
+FROM rating_weeks_off f LEFT JOIN offices o ON o.id = f.office_id
+WHERE f.week = $1 ORDER BY o.name NULLS FIRST, f.id
+`
+
+type WeeksOffRow struct {
+	OfficeID  pgtype.Int4
+	Office    string
+	Reason    string
+	CreatedBy string
+	CreatedAt pgtype.Timestamptz
+}
+
+// The marks of a week as off: the whole school's first, then by branch.
+func (q *Queries) WeeksOff(ctx context.Context, week pgtype.Date) ([]WeeksOffRow, error) {
+	rows, err := q.db.Query(ctx, weeksOff, week)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []WeeksOffRow
+	for rows.Next() {
+		var i WeeksOffRow
+		if err := rows.Scan(
+			&i.OfficeID,
+			&i.Office,
+			&i.Reason,
+			&i.CreatedBy,
+			&i.CreatedAt,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

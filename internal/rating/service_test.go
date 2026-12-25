@@ -2,6 +2,7 @@ package rating
 
 import (
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -155,7 +156,7 @@ func TestRating(t *testing.T) {
 		"too high":   {{ClientID: 11, Scores: Scores{10.5, 8, 8, 8, 8}}},
 		"not a half": {{ClientID: 11, Scores: Scores{8, 8.3, 8, 8, 8}}},
 		"twice":      {all(11, 8), all(11, 9)},
-		"long":       {{ClientID: 11, Scores: Scores{8, 8, 8, 8, 8}, Comment: string(make([]rune, 501))}},
+		"long":       {{ClientID: 11, Scores: Scores{8, 8, 8, 8, 8}, Comment: strings.Repeat("a", 501)}},
 	} {
 		group, on := int32(7), today
 		if name == "dana in 8" {

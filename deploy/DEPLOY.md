@@ -1310,11 +1310,16 @@ worker work on beside the new schema.
 
 **Switch it on.**
 
-1. The teachers' web and the phone app with weekly ratings are out, and the teachers have updated. (An older app
-   goes on rating single lessons; any of them counts for its week, so nobody is fined for the version they have as long as
-   they rate each student once.)
+1. The teachers' **web** and the **phone app** with weekly ratings are out, and the teachers have updated. An older app and web
+   go on rating single lessons (any of them counts for its week) but **show nothing as due**, so a teacher who hasn't updated
+   learns of the duty only from the evening reminders. The iPhone app isn't in the store yet: those teachers need the web.
 2. The panel, Rating → Rules → *Weekly ratings*: choose the Monday. It can be moved or taken back until that day.
-3. Rating → Lesson calendars: the groups that must be rated are the ones switched on there, as before.
+3. On that Monday look at Rating → Weekly ratings: it must not say that HolliHop's lesson days weren't read. Without a working sync
+   no week is counted, and nobody is fined.
+4. Rating → Lesson calendars: the groups that must be rated are the ones switched on there, as before.
+
+**Holidays.** Where HolliHop has no lesson days in a week nothing is due. To be sure, or for a branch: Rating → Weekly ratings → the
+week → *Mark this week as off*, ahead or until the Monday after it, 12:00.
 
 The week before that Monday closes by the old rules. The first weekly fines come a week later, on Monday at 12:00 (a
 rating made in time on a phone without a connection may come until then), and with them the summary in the admins' chat.
@@ -1329,8 +1334,9 @@ database keeps them out of the old rules) nor the weeks. A week the new worker d
 `migrate down` deletes the weekly ratings and their fines: only before the switch.
 
 **When something is wrong.** `docker compose logs worker | grep rating:` shows what became due, the fines and the
-reminders. "a week isn't fined: the worker didn't run in its last hours" means it was down on Sunday evening: nobody is
-fined for that week, and the admins get no summary of it.
+reminders. "a week isn't counted" has the reason: `days_unknown` (the sync didn't read HolliHop's lesson days after the week was
+over: look at the sync's log), `worker_down` (it was down on Sunday evening) or `week_off` (the office's mark). Nobody is fined for
+that week, and the summary in the admins' chat and the panel say so. Fewer *extra days to rate* count from the next week on.
 
 ## Push notifications (migration 00073; spec 39)
 

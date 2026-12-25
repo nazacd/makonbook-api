@@ -99,6 +99,8 @@ var teacherRefs = []teacherRef{
 	{Table: "rating_obligations", Column: "teacher_ids", Array: true},
 	{Table: "week_ratings", Column: "teacher_id"},
 	{Table: "week_obligations", Column: "teacher_ids", Array: true},
+	{Table: "week_lesson_teachers", Column: "teacher_ids", Array: true},
+	{Table: "week_rating_saves", Column: "teacher_id"},
 	{Table: "rating_reminders", Column: "teacher_id", Unique: []string{"date"}},
 	{Table: "schedule_items", Column: "teacher_ids", Array: true},
 	{Table: "vocab_user_decks", Column: "hidden_by"},

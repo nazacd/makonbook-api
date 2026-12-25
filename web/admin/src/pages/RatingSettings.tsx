@@ -2,9 +2,9 @@ import { CalendarDays, EyeOff, SlidersHorizontal } from 'lucide-react';
 import { useState } from 'react';
 
 import { describe } from '../api/client';
-import { useMe, useRatingHidden, useRatingSettings, useSaveRatingSettings, useSaveWeeklyFrom, useSetRatingHidden, type RatingSettings } from '../api/hooks';
+import { useMe, useRatingGroups, useRatingHidden, useRatingSettings, useSaveRatingSettings, useSaveWeeklyFrom, useSetRatingHidden, type RatingSettings } from '../api/hooks';
 import { Empty, ErrorNotice, Loading, Notice, PageIcon } from '../components/ui';
-import { msg, num, t } from '../i18n';
+import { msg, num, t, tn } from '../i18n';
 import { addDays, dateTime, plainDate } from '../lib/dates';
 
 // The rating's rules (spec 29.6) and the students kept off the board
@@ -32,7 +32,7 @@ const BOARD: Field[] = [
   { key: 'top', label: msg('Places the board shows'), help: msg('The board lists this many students, by a first name and an initial.'), min: 3, max: 200 },
 ];
 const DUTY: Field[] = [
-  { key: 'edit_days', label: msg('Extra days to rate'), help: msg('0: a lesson is rated on its own day and a week until its Sunday, until midnight. More: that many days longer.'), min: 0, max: 14, unit: msg('days') },
+  { key: 'edit_days', label: msg('Extra days to rate'), help: msg('0: a lesson is rated on its own day and a week until its Sunday, until midnight. More: that many days longer. Fewer days count for weeks from the next one on: a week begun keeps the days it was given.'), min: 0, max: 14, unit: msg('days') },
   {
     key: 'required_per_week',
     label: msg('Lessons a week that must be rated'),
@@ -95,6 +95,7 @@ function Weekly({ saved }: { saved: RatingSettings }) {
   const save = useSaveWeeklyFrom();
   const first = saved.next_monday ?? '';
   const [chosen, setChosen] = useState<string | null>(null);
+  const on = useRatingGroups(undefined).data?.groups.filter((g) => g.required).length;
   const canEdit = !!me?.rights.includes('rating');
   const from = saved.weekly_from ?? null;
   const day = chosen ?? from ?? first;
@@ -115,6 +116,7 @@ function Weekly({ saved }: { saved: RatingSettings }) {
       <ul className="small muted" style={{ margin: 0, paddingLeft: 18, display: 'grid', gap: 4 }}>
         <li>{t('Only groups that are switched on under Lesson calendars must be rated. Each student missed is one fine of {amount} soʻm a week.', { amount: num(saved.fine_uzs) })}</li>
         <li>{t('Nobody is fined for a week without lessons, for a student who was absent from every lesson or who joined on the day of the last one.')}</li>
+        <li>{t('A holiday week: mark it as off under Weekly ratings, for a branch or the whole school, by the Monday after it, 12:00. When the platform can’t be sure what happened (HolliHop’s lesson days weren’t read, or it was down on Sunday evening), the week isn’t counted and nobody is fined.')}</li>
         <li>{t('A week is counted on Monday at 12:00, so ratings from a phone that had no connection can still come. Extra days move that too.')}</li>
         <li>{t('The weeks before the Monday you choose stay as they are, with the rules of today.')}</li>
       </ul>
@@ -129,7 +131,9 @@ function Weekly({ saved }: { saved: RatingSettings }) {
             style={{ gap: 8, flexWrap: 'wrap' }}
             onSubmit={(e) => {
               e.preventDefault();
-              if (window.confirm(t('Begin weekly ratings on Monday, {date}? You can change it until then, not after.', { date: plainDate(day) }))) save.mutate(day, { onSuccess: () => setChosen(null) });
+              const ask = t('Begin weekly ratings on Monday, {date}? You can change it until then, not after.', { date: plainDate(day) });
+              const who = on === undefined ? '' : '\n\n' + tn(on, '{n} group is switched on. Each student missed in a week will be a fine of {amount} soʻm.', '{n} groups are switched on. Each student missed in a week will be a fine of {amount} soʻm.', { amount: num(saved.fine_uzs) });
+              if (window.confirm(ask + who)) save.mutate(day, { onSuccess: () => setChosen(null) });
             }}>
             <label className="toolbar" style={{ gap: 8 }}>
               <span>{t('Begin on Monday')}</span>

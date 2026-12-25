@@ -86,6 +86,9 @@ func ApplyDays(ctx context.Context, db lessondb.DBTX, from, to time.Time, days [
 	if err != nil {
 		return fmt.Errorf("insert lesson days: %w", err)
 	}
+	if err := q.MarkDaysRead(ctx, lessondb.MarkDaysReadParams{DateFrom: date(from), DateTo: date(to)}); err != nil {
+		return fmt.Errorf("mark lesson days read: %w", err)
+	}
 	return nil
 }
 

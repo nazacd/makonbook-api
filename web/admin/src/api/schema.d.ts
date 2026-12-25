@@ -3827,7 +3827,11 @@ export interface paths {
          *     rating counts from when the teacher made it: now, less the time from
          *     `saved_at` to `sent_at` by the phone's clock (now without them). One
          *     made before the week closed is taken until `accepts_until`; an older
-         *     one never takes the place of a newer one (`older`). Whole requests
+         *     one never takes the place of a newer one (`older`). The same request
+         *     again (the same `saved_at`) changes nothing, whatever came between;
+         *     without `saved_at` the same rating of a teacher within 10 minutes is
+         *     taken for that. Times that can't be are taken as made now. Whole
+         *     requests
          *     fail with 409 `weekly_off`, 422 `invalid_date`, 422 `invalid_rating`
          *     (no ratings, or more than 100), 503 `unavailable` (try again).
          */
@@ -5228,7 +5232,8 @@ export interface paths {
          * Change the rating's rules (the rating right)
          * @description Spec 29.6. They apply from now: to the months as they are computed,
          *     and to what closes and is fined afterwards. 422 `invalid_rating` for
-         *     a value out of range. `weekly_from` is changed by itself
+         *     a value out of range. Fewer extra days
+         *     count for weeks from the next one on. `weekly_from` is changed by itself
          *     (`/v1/admin/rating/weekly`); here it is ignored.
          */
         put: operations["adminSaveRatingSettings"];
@@ -5278,6 +5283,33 @@ export interface paths {
         put?: never;
         post?: never;
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/rating/weeks/{week}/off": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Mark a week as off, for a branch or the whole school
+         * @description Spec 29.12. Nothing is due in it and nobody is fined. A week to come,
+         *     this one, or the one just past until it is settled (Monday, 12:00);
+         *     409 `rating_closed` after. The whole school only by an admin of every
+         *     branch (404 otherwise). Again: the reason is changed.
+         */
+        put: operations["adminMarkRatingWeekOff"];
+        post?: never;
+        /**
+         * Take back the mark of a week as off
+         * @description Until the week is settled (409 `rating_closed` after). What was due comes back only while the week is open. 404 if there was none.
+         */
+        delete: operations["adminUnmarkRatingWeekOff"];
         options?: never;
         head?: never;
         patch?: never;
@@ -13282,6 +13314,15 @@ export interface components {
          * @enum {string}
          */
         WeekState: "open" | "not_open" | "closed" | "no_lessons";
+        /**
+         * @description Why nothing is due in the week and nobody is fined; null: it is
+         *     counted. week_off: the office marked it (a holiday); days_unknown:
+         *     HolliHop's lesson days weren't read; worker_down: the platform was
+         *     down in the week's last hours; teachers_unknown: nobody knows who
+         *     taught one of the group's lessons.
+         * @enum {string|null}
+         */
+        WeekNotCounted: "week_off" | "days_unknown" | "worker_down" | "teachers_unknown" | null;
         TeacherRatingWeek: components["schemas"]["WeekLimits"] & components["schemas"]["WeekCounts"] & {
             /** @description This week is rated as a whole; false: by lesson, and nothing is listed */
             on: boolean;
@@ -13310,6 +13351,7 @@ export interface components {
                 /** @description The office switched the group on: missing ratings are fined */
                 required: boolean;
                 state: components["schemas"]["WeekState"];
+                not_counted: components["schemas"]["WeekNotCounted"];
                 lessons: string[];
                 /**
                  * Format: date
@@ -13359,9 +13401,10 @@ export interface components {
                 name: string;
             };
             required: boolean;
-            /** @description Who share a missed rating's fine */
+            /** @description Who share a missed rating's fine: the teachers of the week's lessons */
             teachers: string[];
             state: components["schemas"]["WeekState"];
+            not_counted: components["schemas"]["WeekNotCounted"];
             /** Format: date */
             opens_on: string | null;
             /** Format: date-time */
@@ -13380,10 +13423,10 @@ export interface components {
                 /** @description The rating must be given */
                 due: boolean;
                 /**
-                 * @description Why it needn't be: the group isn't switched on; no lesson of theirs this week; joined on the day of the last lesson or later; absent from every lesson. They can be rated all the same
+                 * @description Why it needn't be: the group isn't switched on; the week isn't counted (the group's `not_counted`); no lesson of theirs this week; joined on the day of the last lesson or later; absent from every lesson. They can be rated all the same
                  * @enum {string|null}
                  */
-                not_due: "not_required" | "no_lessons" | "joined_late" | "absent" | null;
+                not_due: "not_required" | "not_counted" | "no_lessons" | "joined_late" | "absent" | null;
                 rated: boolean;
                 /** @description The week's grade, 0 to 5: the weekly rating's, else the lessons' */
                 grade: number | null;
@@ -13439,9 +13482,16 @@ export interface components {
                  */
                 code: "rating_closed" | "not_open" | "no_lessons" | "not_in_group" | "invalid_rating" | null;
                 message: string | null;
-                /** @description As it is saved now; null when refused */
+                /** @description As it is saved now; null when refused, or when it was taken back since (`older`) */
                 rating: null | components["schemas"]["WeekRating"];
             }[];
+        };
+        /** @description Why a week isn't counted for the whole school (its figures are 0 then); null when it is */
+        WeekSkip: null | {
+            /** @enum {string} */
+            reason: "week_off" | "days_unknown" | "worker_down";
+            /** @description The office's reason for a week off */
+            note: string;
         };
         AdminRatingWeek: components["schemas"]["WeekLimits"] & components["schemas"]["WeekCounts"] & {
             /** @description False: the week is rated by lesson, and nothing is listed */
@@ -13456,6 +13506,17 @@ export interface components {
              * @description When missing ratings become fines
              */
             settles_at: string;
+            not_counted: components["schemas"]["WeekSkip"];
+            /** @description The office's marks of this week as off */
+            off: {
+                /** @description Null: the whole school */
+                office_id: number | null;
+                office: string;
+                reason: string;
+                by: string;
+            }[];
+            /** @description The week isn't settled yet */
+            can_mark_off: boolean;
             fines: number;
             /** @description The fines not waived */
             open_uzs: number;
@@ -13466,6 +13527,7 @@ export interface components {
                 required: boolean;
                 state: components["schemas"]["WeekState"];
                 settled: boolean;
+                not_counted: components["schemas"]["WeekNotCounted"];
                 lessons: string[];
                 /** @description Who share a fine */
                 teachers: string[];
@@ -13872,6 +13934,7 @@ export interface components {
         AdminRatingReport: {
             /** @description The settled weeks (29.12) that end in the month, newest first */
             weeks: {
+                not_counted: components["schemas"]["WeekSkip"];
                 /** Format: date */
                 week: string;
                 /** Format: date */
@@ -27055,6 +27118,74 @@ export interface operations {
             };
             401: components["responses"]["Error"];
             422: components["responses"]["Error"];
+        };
+    };
+    adminMarkRatingWeekOff: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Any value. Proves the request comes from the admin panel's own page. */
+                "X-MakonBook-Admin": components["parameters"]["AdminCSRF"];
+            };
+            path: {
+                /** @description Any day of the week */
+                week: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @description Null: the whole school */
+                    office_id: number | null;
+                    /** @default  */
+                    reason?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Marked */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+            422: components["responses"]["Error"];
+        };
+    };
+    adminUnmarkRatingWeekOff: {
+        parameters: {
+            query?: {
+                /** @description The branch; without it the whole school's mark */
+                office_id?: number;
+            };
+            header: {
+                /** @description Any value. Proves the request comes from the admin panel's own page. */
+                "X-MakonBook-Admin": components["parameters"]["AdminCSRF"];
+            };
+            path: {
+                week: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Taken back */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
         };
     };
     adminRatingGroups: {

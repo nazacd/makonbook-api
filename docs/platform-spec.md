@@ -1830,9 +1830,20 @@ Built in `internal/rating` (`weeks.go`: what a week is and the teachers' side, `
 - **A weekly rating** (`week_ratings`): one per group, student and week (Monday to Sunday, school time): the five things
   and a comment. The teacher gives whole numbers **0 to 5**; they are kept as before (halves of 0 to 10: a point is two of
   ten), so the board, the month and old ratings compare. Whoever of the group's teachers saves last is its teacher.
-- **When:** from the day of the group's first lesson of the week until Sunday's midnight, or `edit_days` later.
-- **The week's lessons** are HolliHop's lesson days (`lesson_days`: holidays and called-off lessons are gone), or the
-  schedule's days where the sync hasn't read that week, with the admins' changes over them (29.7).
+- **When:** from the day of the group's first lesson of the week until Sunday's midnight, or `edit_days` later. Fewer extra
+  days count **from the next week on**: a week begun keeps those it was given (`rating_weeks.edit_days`); more count at once.
+- **The week's lessons** are HolliHop's lesson days (`lesson_days`: holidays and called-off lessons are gone), with the
+  admins' changes over them (29.7). The sync writes down which days it has read, those without a lesson too
+  (`lesson_days_read`; an empty answer over three weeks reads nothing). In a week it hasn't read, the schedule's days can be rated on,
+  but nothing is due.
+- **A week counts only when it is certain what happened in it. In doubt nobody is fined**, and the summary, the panel and the
+  teachers' lists say why (`not_counted`):
+  - `week_off`: the office marked the week as off (`rating_weeks_off`), for a branch or (an admin of every branch) the whole school:
+    a week to come, this one, or the one just past until it is settled;
+  - `days_unknown`: one of the seven days wasn't read by the sync after it was over;
+  - `worker_down`: the worker didn't look at the week in its last 3 hours (an outage, an older version put back);
+  - `teachers_unknown`, for one group with a rating missing: nobody wrote down who taught one of its lessons.
+  The first three are decided once, as the settling begins (`rating_weeks`), and a week not counted has no figures anywhere.
 - **Any rating in the week counts**: the weekly one, or one of any lesson. **The week's grade**, 0 to 5 with one decimal: the
   mean of the weekly rating's five, else of the week's lessons' ratings.
 - **Due** (`week_obligations`): in a group that is switched on, each student of the group who **joined before the week's
@@ -1841,21 +1852,28 @@ Built in `internal/rating` (`weeks.go`: what a week is and the teachers' side, `
   - a student **absent from every lesson** of theirs. The attendance is the app's, by the rule of the parents' alerts (43.4:
     absent by somebody's hand, or in an attendance that looks taken), or an absence in HolliHop (8.7); a lesson nothing is
     known of is not an absence;
-  - a student who has left the group, or the school, before the Sunday is over;
+  - a student who has left the group, or the school, before the Sunday is over (a renewal goes on from the enrollment before it,
+    by `joined`, whichever day it begins);
   - a group switched on **after** its last lesson of the week: it begins with the next week.
 - **What is due is kept up to date** by the worker while the week is open (every ten minutes) and never written afterwards.
-  Nothing new becomes due in the week's last **3 hours** (`LastNotice`), and a week the worker didn't look at in those hours
-  (`rating_week_runs`: an outage, an older version put back) isn't fined at all.
+  Nothing new becomes due in the week's last **3 hours** (`LastNotice`).
 - **Settled** once, **12 hours** after the week closed (`LateArrivals`: Monday, 12:00), a group at a time and under the same lock as
   a save: each due rating is looked at once more with what is known then, and ends as `rated`, `missed` (a fine, 29.8, of the
   week, `rating_penalties.week_obligation_id`) or `excused`; it can only become less. A settled week stays as it is, also
   when the office gives extra days later; a fine is waived as any other.
-- **Several teachers** share a fine equally: those of the week's lessons who are still on the group's schedule at its last
-  lesson. Everybody on the schedule in the week can rate it, also when the group ends before the Sunday.
+- **Whose fine:** those who **taught the week's lessons**, as the schedule had them **on the lessons' own days**: the worker writes
+  them down for every group (`week_lesson_teachers`), follows a change until the lesson has ended, and then leaves it. They
+  share a fine equally. A teacher who came onto the schedule later owes nothing; the share of one who has left the school
+  goes with them, and nobody else's grows (the fine is smaller). They can all rate the week, whatever the schedule says since.
 - **Ratings on their way:** a phone without a connection sends later. A rating counts from when the teacher made it: now,
   less the time between `saved_at` and `sent_at` by the phone's own clock, so a wrong clock does no harm
-  (`week_ratings.given_at`; `created_at` is when it came). One made before the week closed is taken until it is settled; an
-  older one never takes the place of a newer one.
+  (`week_ratings.given_at`; `created_at` is when it came). Times that can't be (sent more than a minute before it was saved, or
+  made before the group's first lesson) mean that the clock was set in between: it counts from when it came, and, once the week
+  has closed, as made just before. One made before the week closed is taken until it is settled; an older one never takes the
+  place of a newer one. **The same request again** (`week_rating_saves`: the same teacher, scores and `saved_at`) changes nothing,
+  whatever came between, also after the week is settled; without `saved_at`, the same rating within 10 minutes is taken for
+  that when somebody else has rated since.
+- Control characters (but new lines and tabs) and broken UTF-8 are left out of comments, reasons and notes.
 - **Suggestions** for each score, with the reason (in English, and as a code with its numbers); never saved by the API, and none
   where nothing is known:
   - attendance: the week's lessons whose attendance is known (late counts 0.7);
@@ -1873,7 +1891,8 @@ Built in `internal/rating` (`weeks.go`: what a week is and the teachers' side, `
   teacher may still change it). The **teachers**, at `reminder_hour` and only when something due is missing: in the evening of a
   group's last lesson of the week, and in the week's last evening (Sunday; the last of the extra days) of all their groups; one
   message a teacher and evening, with how many students and groups. The **admins**, once the week is settled on Monday: due,
-  given, missed, the fines (`rating_week_reports`).
+  given, missed, the fines, and the branches and groups not counted; or, for a week that isn't, only that and why
+  (`rating_week_reports`).
 - **API, teachers:** `GET /v1/teacher/rating/week?week=` (`on`, `weekly_from`, when it closes, the weeks open now, each group
   with its students, rated, due and missing), `GET /v1/teacher/groups/{id}/week-ratings?week=` (each student: due or why
   not, the rating, the attendance, the lessons' ratings, last week's, the suggestions), `PUT …/week-ratings/{week}` with
@@ -1884,7 +1903,8 @@ Built in `internal/rating` (`weeks.go`: what a week is and the teachers' side, `
 - **Students and parents:** `weeks` in `GET /v1/me/rating` and `GET /v1/parent/rating` (the grades of the weeks that end in the
   month, also from before the switch), and the weekly ratings in `history` (0 to 10, with `week`).
 - **API, admins:** `GET /v1/admin/rating/weeks?week=&office_id=` (Rating → Weekly ratings): by teacher and by group, with the
-  students missing and their fines; the month's report and its CSV have the weeks beside the lesson days.
+  students missing and their fines; `PUT|DELETE /v1/admin/rating/weeks/{week}/off` marks a week as off or takes it back
+  (`409 rating_closed` once it is settled); the month's report and its CSV have the weeks beside the lesson days.
 
 Not built: an XP or other reward for ratings, a public board, and letting a teacher ask for a closed lesson to
 be opened again (an admin waives the fine).

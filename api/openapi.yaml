@@ -5471,7 +5471,11 @@ paths:
         rating counts from when the teacher made it: now, less the time from
         `saved_at` to `sent_at` by the phone's clock (now without them). One
         made before the week closed is taken until `accepts_until`; an older
-        one never takes the place of a newer one (`older`). Whole requests
+        one never takes the place of a newer one (`older`). The same request
+        again (the same `saved_at`) changes nothing, whatever came between;
+        without `saved_at` the same rating of a teacher within 10 minutes is
+        taken for that. Times that can't be are taken as made now. Whole
+        requests
         fail with 409 `weekly_off`, 422 `invalid_date`, 422 `invalid_rating`
         (no ratings, or more than 100), 503 `unavailable` (try again).
       operationId: saveWeekRatings
@@ -7251,7 +7255,8 @@ paths:
       description: |
         Spec 29.6. They apply from now: to the months as they are computed,
         and to what closes and is fined afterwards. 422 `invalid_rating` for
-        a value out of range. `weekly_from` is changed by itself
+        a value out of range. Fewer extra days
+        count for weeks from the next one on. `weekly_from` is changed by itself
         (`/v1/admin/rating/weekly`); here it is ignored.
       operationId: adminSaveRatingSettings
       tags: [admin]
@@ -7316,6 +7321,53 @@ paths:
           content: { application/json: { schema: { $ref: "#/components/schemas/AdminRatingWeek" } } }
         "401": { $ref: "#/components/responses/Error" }
         "422": { $ref: "#/components/responses/Error" }
+  /v1/admin/rating/weeks/{week}/off:
+    put:
+      summary: Mark a week as off, for a branch or the whole school
+      description: |
+        Spec 29.12. Nothing is due in it and nobody is fined. A week to come,
+        this one, or the one just past until it is settled (Monday, 12:00);
+        409 `rating_closed` after. The whole school only by an admin of every
+        branch (404 otherwise). Again: the reason is changed.
+      operationId: adminMarkRatingWeekOff
+      tags: [admin]
+      security: [{ adminCookie: [] }]
+      parameters:
+        - { name: week, in: path, required: true, schema: { type: string, format: date }, description: "Any day of the week" }
+        - $ref: "#/components/parameters/AdminCSRF"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [office_id]
+              properties:
+                office_id: { type: [integer, "null"], description: "Null: the whole school" }
+                reason: { type: string, maxLength: 220, default: "" }
+      responses:
+        "204": { description: Marked }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+    delete:
+      summary: Take back the mark of a week as off
+      description: Until the week is settled (409 `rating_closed` after). What was due comes back only while the week is open. 404 if there was none.
+      operationId: adminUnmarkRatingWeekOff
+      tags: [admin]
+      security: [{ adminCookie: [] }]
+      parameters:
+        - { name: week, in: path, required: true, schema: { type: string, format: date } }
+        - { name: office_id, in: query, required: false, schema: { type: integer }, description: "The branch; without it the whole school's mark" }
+        - $ref: "#/components/parameters/AdminCSRF"
+      responses:
+        "204": { description: Taken back }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
   /v1/admin/rating/groups:
     get:
       summary: The groups with lessons, whether they must be rated, and their lesson days
@@ -16358,6 +16410,15 @@ components:
       type: string
       enum: [open, not_open, closed, no_lessons]
       description: "not_open: the week, or the group's first lesson of it, is still to come; no_lessons: the group has none that week"
+    WeekNotCounted:
+      type: [string, "null"]
+      enum: [week_off, days_unknown, worker_down, teachers_unknown, null]
+      description: |
+        Why nothing is due in the week and nobody is fined; null: it is
+        counted. week_off: the office marked it (a holiday); days_unknown:
+        HolliHop's lesson days weren't read; worker_down: the platform was
+        down in the week's last hours; teachers_unknown: nobody knows who
+        taught one of the group's lessons.
     TeacherRatingWeek:
       allOf:
         - $ref: "#/components/schemas/WeekLimits"
@@ -16387,13 +16448,14 @@ components:
                 allOf:
                   - $ref: "#/components/schemas/WeekCounts"
                   - type: object
-                    required: [id, name, office, required, state, lessons, opens_on]
+                    required: [id, name, office, required, state, not_counted, lessons, opens_on]
                     properties:
                       id: { type: integer }
                       name: { type: string }
                       office: { type: string }
                       required: { type: boolean, description: "The office switched the group on: missing ratings are fined" }
                       state: { $ref: "#/components/schemas/WeekState" }
+                      not_counted: { $ref: "#/components/schemas/WeekNotCounted" }
                       lessons: { type: array, items: { type: string, format: date } }
                       opens_on: { type: [string, "null"], format: date, description: "The first lesson; null with none" }
             rules: { $ref: "#/components/schemas/RatingRules" }
@@ -16431,7 +16493,7 @@ components:
       allOf:
         - $ref: "#/components/schemas/WeekLimits"
         - type: object
-          required: [group, required, teachers, state, opens_on, accepts_until, lessons, rated, due, missing, rules, students]
+          required: [group, required, teachers, state, not_counted, opens_on, accepts_until, lessons, rated, due, missing, rules, students]
           properties:
             group:
               type: object
@@ -16440,8 +16502,9 @@ components:
                 id: { type: integer }
                 name: { type: string }
             required: { type: boolean }
-            teachers: { type: array, items: { type: string }, description: "Who share a missed rating's fine" }
+            teachers: { type: array, items: { type: string }, description: "Who share a missed rating's fine: the teachers of the week's lessons" }
             state: { $ref: "#/components/schemas/WeekState" }
+            not_counted: { $ref: "#/components/schemas/WeekNotCounted" }
             opens_on: { type: [string, "null"], format: date }
             accepts_until: { type: string, format: date-time }
             lessons: { type: array, items: { type: string, format: date } }
@@ -16463,8 +16526,8 @@ components:
                   due: { type: boolean, description: "The rating must be given" }
                   not_due:
                     type: [string, "null"]
-                    enum: [not_required, no_lessons, joined_late, absent, null]
-                    description: "Why it needn't be: the group isn't switched on; no lesson of theirs this week; joined on the day of the last lesson or later; absent from every lesson. They can be rated all the same"
+                    enum: [not_required, not_counted, no_lessons, joined_late, absent, null]
+                    description: "Why it needn't be: the group isn't switched on; the week isn't counted (the group's `not_counted`); no lesson of theirs this week; joined on the day of the last lesson or later; absent from every lesson. They can be rated all the same"
                   rated: { type: boolean }
                   grade: { type: [number, "null"], description: "The week's grade, 0 to 5: the weekly rating's, else the lessons'" }
                   rating:
@@ -16530,22 +16593,44 @@ components:
                   code: { type: [string, "null"], enum: [rating_closed, not_open, no_lessons, not_in_group, invalid_rating, null], description: "Why it was refused; sending it again won't help" }
                   message: { type: [string, "null"] }
                   rating:
-                    description: As it is saved now; null when refused
+                    description: As it is saved now; null when refused, or when it was taken back since (`older`)
                     oneOf:
                       - type: "null"
                       - $ref: "#/components/schemas/WeekRating"
+    WeekSkip:
+      description: Why a week isn't counted for the whole school (its figures are 0 then); null when it is
+      oneOf:
+        - type: "null"
+        - type: object
+          required: [reason, note]
+          properties:
+            reason: { type: string, enum: [week_off, days_unknown, worker_down] }
+            note: { type: string, description: "The office's reason for a week off" }
     AdminRatingWeek:
       allOf:
         - $ref: "#/components/schemas/WeekLimits"
         - $ref: "#/components/schemas/WeekCounts"
         - type: object
-          required: [on, weekly_from, this_week, state, settles_at, fines, open_uzs, groups, teachers]
+          required: [on, weekly_from, this_week, state, settles_at, not_counted, off, can_mark_off, fines, open_uzs, groups, teachers]
           properties:
             on: { type: boolean, description: "False: the week is rated by lesson, and nothing is listed" }
             weekly_from: { type: [string, "null"], format: date }
             this_week: { type: string, format: date }
             state: { $ref: "#/components/schemas/WeekState" }
             settles_at: { type: string, format: date-time, description: "When missing ratings become fines" }
+            not_counted: { $ref: "#/components/schemas/WeekSkip" }
+            off:
+              type: array
+              description: The office's marks of this week as off
+              items:
+                type: object
+                required: [office_id, office, reason, by]
+                properties:
+                  office_id: { type: [integer, "null"], description: "Null: the whole school" }
+                  office: { type: string }
+                  reason: { type: string }
+                  by: { type: string }
+            can_mark_off: { type: boolean, description: "The week isn't settled yet" }
             fines: { type: integer }
             open_uzs: { type: integer, description: "The fines not waived" }
             groups:
@@ -16554,7 +16639,7 @@ components:
                 allOf:
                   - $ref: "#/components/schemas/WeekCounts"
                   - type: object
-                    required: [id, name, office, required, state, settled, lessons, teachers, missing_students]
+                    required: [id, name, office, required, state, settled, not_counted, lessons, teachers, missing_students]
                     properties:
                       id: { type: integer }
                       name: { type: string }
@@ -16562,6 +16647,7 @@ components:
                       required: { type: boolean }
                       state: { $ref: "#/components/schemas/WeekState" }
                       settled: { type: boolean }
+                      not_counted: { $ref: "#/components/schemas/WeekNotCounted" }
                       lessons: { type: array, items: { type: string, format: date } }
                       teachers: { type: array, items: { type: string }, description: "Who share a fine" }
                       missing_students:
@@ -16959,8 +17045,9 @@ components:
           description: The settled weeks (29.12) that end in the month, newest first
           items:
             type: object
-            required: [week, until, expected, completed, missed]
+            required: [week, until, not_counted, expected, completed, missed]
             properties:
+              not_counted: { $ref: "#/components/schemas/WeekSkip" }
               week: { type: string, format: date }
               until: { type: string, format: date }
               expected: { type: integer }

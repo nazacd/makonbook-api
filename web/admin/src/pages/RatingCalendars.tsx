@@ -19,7 +19,8 @@ export function RatingCalendarsPage() {
   const [officeId, setOfficeId] = useOfficeParam();
   const groups = useRatingGroups(officeId);
   const setRequired = useSetRatingRequired();
-  const weeklyFrom = useRatingSettings().data?.weekly_from;
+  const rules = useRatingSettings().data;
+  const weeklyFrom = rules?.weekly_from;
   const [show, setShow] = useState<Show>('all');
   const [find, setFind] = useState('');
   const [open, setOpen] = useState<number | null>(null);
@@ -62,11 +63,17 @@ export function RatingCalendarsPage() {
             disabled={setRequired.isPending}
             onClick={() =>
               window.confirm(
-                tn(
-                  off.length,
-                  'Switch on {n} group? Their students will have to be rated every week, and missed ratings are fined.',
-                  'Switch on {n} groups? Their students will have to be rated every week, and missed ratings are fined.',
-                ),
+                rules?.weekly_started
+                  ? tn(
+                      off.length,
+                      'Switch on {n} group? Their students will have to be rated every week, and missed ratings are fined.',
+                      'Switch on {n} groups? Their students will have to be rated every week, and missed ratings are fined.',
+                    )
+                  : tn(
+                      off.length,
+                      'Switch on {n} group? Their first lessons of each week will have to be rated, and missed ratings are fined.',
+                      'Switch on {n} groups? Their first lessons of each week will have to be rated, and missed ratings are fined.',
+                    ),
               ) && setRequired.mutate({ ids: off.map((g) => g.id), required: true })
             }>
             {setRequired.isPending ? t('Saving…') : tn(off.length, 'Switch on the {n} group shown', 'Switch on the {n} groups shown')}

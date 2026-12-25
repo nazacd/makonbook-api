@@ -374,13 +374,31 @@ func TestRunMirrorsLessonDays(t *testing.T) {
 		t.Errorf("after cancellation: lesson days = %q", d)
 	}
 
-	// An empty answer keeps what we have instead of wiping it.
+	// The days asked for are marked read, those without a lesson too.
+	reads := func(sql string) (n int) {
+		t.Helper()
+		if err := pool.QueryRow(ctx, `SELECT count(*) FROM lesson_days_read WHERE `+sql).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	if n := reads(`day BETWEEN '2026-10-03' AND '2026-10-24' AND read_at > now() - interval '1 minute'`); n != 22 || reads(`true`) != 22 {
+		t.Errorf("days read: %d", n)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE lesson_days_read SET read_at = '2026-10-10'`); err != nil {
+		t.Fatal(err)
+	}
+
+	// An empty answer keeps what we have instead of wiping it, and reads nothing.
 	src.lessonDays = nil
 	if _, err := r.Run(ctx, ModeIncremental, Options{}); err != nil {
 		t.Fatal(err)
 	}
 	if d := lessonDates(t, pool); d != "10-09,10-13" {
 		t.Errorf("after empty answer: lesson days = %q", d)
+	}
+	if n := reads(`read_at > '2026-10-10'`); n != 0 {
+		t.Errorf("an empty answer counts as read: %d days", n)
 	}
 }
 

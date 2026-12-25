@@ -51,7 +51,7 @@ func (h *Handler) Register(mux *http.ServeMux) {
 }
 
 // SetClock sets the handler's clock (tests).
-func (h *Handler) SetClock(now func() time.Time) { h.now = now }
+func (h *Handler) SetClock(now func() time.Time) { h.now, h.svc.now = now, now }
 
 // today is the school's date, as midnight UTC.
 func (h *Handler) today() time.Time {
