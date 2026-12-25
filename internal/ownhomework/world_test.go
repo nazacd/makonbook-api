@@ -14,6 +14,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -116,18 +117,19 @@ func (t *tools) Render(_ context.Context, _ []byte, pages []int, _ int) (map[int
 
 // reader is the AI's stand-in: a homework of six questions on two pages.
 //
-//	1 mcq, both solutions B
-//	2 mcq with a picture, both C
+//	1 mcq, both times B
+//	2 mcq with a picture, both times C
 //	3 typed number, 1/2 and .5
-//	4 typed expression, x^2 - 9 twice
-//	5 mcq, the solutions differ (A and D)
+//	4 typed expression, x^2 - 9 and (x+3)(x-3)
+//	5 mcq, the two answers differ (A and D)
 //	6 couldn't be read
 type reader struct {
 	mu      sync.Mutex
 	outline *examtests.Outline
 	fail    string // a step that fails once
 	reads   int
-	solved  map[string]int
+	solved  []string // each request: which time, and the questions'
+	key     []examtests.KeyAnswer
 	asked   []examtests.FigureAsk
 	onSolve func()
 }
@@ -149,9 +151,9 @@ func (f *reader) Outline(context.Context, []byte, int, string) (examtests.Outlin
 		return examtests.Outline{}, examtests.Usage{}, err
 	}
 	if f.outline != nil {
-		return *f.outline, examtests.Usage{In: 900, Out: 40}, nil
+		return *f.outline, examtests.Usage{In: 900, Out: 40, Cost: 1000}, nil
 	}
-	return examtests.Outline{Modules: []examtests.OutlineModule{{Title: "Exercises", First: 1, Last: 2, Questions: 6}}}, examtests.Usage{In: 1000, Out: 100}, nil
+	return examtests.Outline{Modules: []examtests.OutlineModule{{Title: "Exercises", First: 1, Last: 2, Questions: 6}}}, examtests.Usage{In: 1000, Out: 100, Cost: 3000}, nil
 }
 
 func (f *reader) Read(_ context.Context, _ []byte, in examtests.ReadInput) ([]examtests.ReadQuestion, examtests.Usage, error) {
@@ -179,11 +181,11 @@ func (f *reader) Read(_ context.Context, _ []byte, in examtests.ReadInput) ([]ex
 			out = append(out, q)
 		}
 	}
-	return out, examtests.Usage{In: 2000, Out: 300}, nil
+	return out, examtests.Usage{In: 2000, Out: 300, Cost: 30_000}, nil
 }
 
 func (f *reader) ReadKey(context.Context, []byte, []examtests.OutlineModule) ([]examtests.KeyAnswer, examtests.Usage, error) {
-	return nil, examtests.Usage{}, nil
+	return f.key, examtests.Usage{In: 1000, Out: 50, Cost: 9000}, nil
 }
 
 func (f *reader) Locate(_ context.Context, _ []byte, w, h int, asks []examtests.FigureAsk) ([]examtests.FigureBox, examtests.Usage, error) {
@@ -194,7 +196,7 @@ func (f *reader) Locate(_ context.Context, _ []byte, w, h int, asks []examtests.
 	for i, a := range asks {
 		out = append(out, examtests.FigureBox{Name: a.Name, Found: a.Name != "q3", X0: w / 10, Y0: h / 10 * (i + 1), X1: w / 2, Y1: h/10*(i+1) + h/5})
 	}
-	return out, examtests.Usage{In: 1500, Out: 80}, nil
+	return out, examtests.Usage{In: 1500, Out: 80, Cost: 12_000}, nil
 }
 
 func (f *reader) Redraw(context.Context, []byte, string) (string, examtests.Usage, error) {
@@ -205,35 +207,51 @@ func (f *reader) Compare(context.Context, []byte, []byte) (bool, string, examtes
 	return false, "", examtests.Usage{}, errors.New("a homework's figures aren't redrawn")
 }
 
-func (f *reader) Solve(_ context.Context, in examtests.SolveInput) (examtests.SolveOutput, examtests.Usage, error) {
+func (f *reader) Solve(context.Context, examtests.SolveInput) (examtests.SolveOutput, examtests.Usage, error) {
+	return examtests.SolveOutput{}, examtests.Usage{}, errors.New("a homework's questions are solved together")
+}
+
+func (f *reader) SolveMany(_ context.Context, in examtests.SolveManyInput) (map[int]examtests.SolveOutput, examtests.Usage, error) {
 	if err := f.failing("solve"); err != nil {
-		return examtests.SolveOutput{}, examtests.Usage{}, err
+		return nil, examtests.Usage{}, err
 	}
 	f.mu.Lock()
-	n := f.solved[in.Stem]
+	defer f.mu.Unlock()
 	if f.onSolve != nil {
 		f.onSolve()
 		f.onSolve = nil
 	}
-	f.solved[in.Stem]++
-	f.mu.Unlock()
-	out := examtests.SolveOutput{Solution: "Because.", Domain: "Algebra", Skill: "Linear functions", Difficulty: "easy"}
-	switch {
-	case strings.Contains(in.Stem, "2 + 2"):
-		out.Answer = "B"
-	case strings.Contains(in.Stem, "slope"):
-		if out.Answer = "C"; len(in.Figures) != 1 {
-			out.Answer = "no picture"
-		}
-	case strings.Contains(in.Stem, "half"):
-		out.Answer = []string{"1/2", ".5"}[n%2]
-	case strings.Contains(in.Stem, "brackets"):
-		out.Answer = []string{"x^2 - 9", "x^2-9"}[n%2]
-	default:
-		out.Answer = []string{"A", "D"}[n%2]
-		out.Solution = "Because of " + out.Answer + "."
+	n, got, numbers := 0, map[int]examtests.SolveOutput{}, []int{}
+	if in.Again {
+		n = 1
 	}
-	return out, examtests.Usage{In: 800, Out: 400}, nil
+	for _, q := range in.Questions {
+		numbers = append(numbers, q.Number)
+		out := examtests.SolveOutput{Solution: "Because.", Domain: "Algebra", Skill: "Linear functions", Difficulty: "easy"}
+		switch {
+		case strings.Contains(q.Stem, "2 + 2"):
+			out.Answer = "B"
+		case strings.Contains(q.Stem, "slope"):
+			if out.Answer = "C"; len(q.Figures) != 1 {
+				out.Answer = "no picture"
+			}
+		case strings.Contains(q.Stem, "half"):
+			out.Answer = []string{"1/2", ".5"}[n]
+		case strings.Contains(q.Stem, "brackets"):
+			out.Answer = []string{"x^2 - 9", "(x+3)(x-3)"}[n]
+		default:
+			out.Answer = []string{"A", "D"}[n]
+			out.Solution = "Because of " + out.Answer + "."
+		}
+		if in.Again {
+			out.Domain, out.Skill, out.Difficulty = "", "", ""
+		}
+		got[q.Number] = out
+	}
+	slices.Sort(numbers)
+	f.solved = append(f.solved, fmt.Sprint(n+1, numbers))
+	count := int64(len(in.Questions))
+	return got, examtests.Usage{In: 200 * count, Out: 400 * count, Cost: 8000 * count}, nil
 }
 
 // fakeMarker knows x^2 - 9 in two forms; down makes it stop answering.
@@ -288,7 +306,7 @@ var tashkent = time.FixedZone("Asia/Tashkent", 5*60*60)
 // 1 and 2 are in 100, 3 in 101 and 102. Now is Monday 11 January 2027, 16:45.
 func newWorld(t *testing.T) *world {
 	t.Helper()
-	w := &world{t: t, pool: testdb.New(t), store: &bucket{objs: map[string][]byte{}}, reader: &reader{solved: map[string]int{}}, tools: &tools{pages: 2},
+	w := &world{t: t, pool: testdb.New(t), store: &bucket{objs: map[string][]byte{}}, reader: &reader{}, tools: &tools{pages: 2},
 		now: time.Date(2027, 1, 11, 16, 45, 0, 0, tashkent)}
 	today := time.Date(2027, 1, 11, 0, 0, 0, 0, time.UTC)
 	item := func(id int32, teachers ...int32) []people.ScheduleItem {
@@ -316,6 +334,7 @@ func newWorld(t *testing.T) *world {
 	}
 	w.exec(`INSERT INTO lesson_days (group_id, date, minutes, schedule_item_ids)
 		SELECT g, d::date, 90, ARRAY[g - 99] FROM generate_series(100, 103) g, generate_series('2026-12-20'::date, '2027-02-10', '1 day') d WHERE extract(isodow FROM d) IN (1, 3)`)
+	w.exec(`UPDATE homework_settings SET import_on = true`) // off until the office switches it on
 	w.exec(`INSERT INTO teachers (id, first_name, last_name, phone_raw, fired) VALUES (12, 'Support', 'Teacher', '', false)`)
 
 	log := slog.New(slog.DiscardHandler)

@@ -1425,19 +1425,35 @@ that week, and the summary in the admins' chat and the panel say so. Fewer *extr
 Teachers upload a PDF, its questions are read into a saved set, and they give it to their groups. And teachers are reminded
 when a group has no homework after a lesson.
 
-1. Copy the new `docker-compose.yml` (the worker's memory goes from 768 MB to 1 GB: where the typesetter doesn't answer, the worker
-   reads the PDFs itself), then the usual pull, `migrate up`, `up -d`. No change to nginx: uploads come in parts of 512 KB.
-2. Reading is on where the exam library's import is: `ANTHROPIC_API_KEY` and the uploads bucket (the typesetter isn't needed).
-   `HOMEWORK_IMPORT_MODEL` changes the model for homework alone.
-3. In the panel, **Homework → Imports** (the CEO and the IT moderator): the switch, the size, the pages, the imports a teacher a day and the
-   school's a month (100 at first), and the tokens used by month and teacher.
-4. **Homework → Groups without homework**: the reminder's switch. It is off at first; switch it on once the phone app and the web
-   with the homework screens are out. Older apps show the message, and its link opens their homework page.
+1. **The worker's memory**, in the server's own `/opt/makonbook-api/docker-compose.yml`. Under `worker:` (not `api:`, `bot:` or another service)
+   change this one line (the only one in the file with `768m`):
 
-**What it costs** (an estimate, not measured): the exam import's figure is about 30 cents a question. A homework isn't redrawn and
-thinks less over each question, so a sheet of 20 questions should come to 3 to 6 dollars, most of it for solving each question twice.
-100 imports a month: 300 to 600 dollars at most. Look at the tokens after the first ten, and set the monthly ceiling by them. A PDF that turns
-out to be no homework costs a few cents.
+   ```
+       mem_limit: 768m
+   ```
+
+   to
+
+   ```
+       mem_limit: 1g
+   ```
+
+   Nothing else in the file changes. Look at it: `docker compose config worker | grep mem_limit` must say `mem_limit: "1073741824"`. (Where the
+   typesetter doesn't answer, the worker reads the PDFs itself, and needs the room.)
+2. Then the usual pull, `migrate up`, `up -d`. No change to nginx: uploads come in parts of 512 KB. Everything new is **off**: it can go live before the apps.
+3. Reading needs what the exam library's import needs: `ANTHROPIC_API_KEY` and the uploads bucket (the typesetter isn't needed).
+   `HOMEWORK_AI_MODEL` in `.env` changes the model that reads and solves homework, and nothing else; leave it empty for the default. The
+   exams' `EXAM_IMPORT_MODEL` doesn't touch homework.
+4. Once the phone app and the web with the homework screens are out, in the panel, **Homework → Imports** (the CEO and the IT moderator): switch
+   *Teachers can import* on. The limits are there too: the size, the pages, the imports a teacher a day, and the money a month (50 dollars at first), with what is used
+   and left.
+5. **Homework → Groups without homework**: switch the reminder on, also once they are out. Older apps show the message, and its link opens their homework page.
+
+**What it costs** (an estimate by the prices of 25 December 2026; spec 46.3 has the sums, step by step): about **45 cents** for 4 pages with 20 questions, **34 cents** when
+the PDF has its own answers, 70 cents if the model thinks twice as long as assumed. 50 dollars are about 100 such sheets. A PDF that turns out to be no homework costs less than
+a cent, a book of 40 pages about 10 cents. The page shows what it really was; the worker's log has it for each PDF, step by step
+(`docker compose logs worker | grep "what a reading cost"`). With `HOMEWORK_AI_MODEL=claude-haiku-5-5` a sheet costs about 3 cents, but more is misread and more is left for the teacher to check;
+`claude-opus-5-6` costs about 90 cents. When the provider changes its prices, `internal/examtests/prices.go` has to follow.
 
 To stop: switch the import and the reminder off in the panel. An image from before 00100 works on the new schema, but doesn't know the sets'
 questions: a homework given from a set can't be started there, and one begun shows no questions, until the new image is back. `migrate down` (with the newer image) removes the sets, the

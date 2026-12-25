@@ -11,6 +11,36 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const addCost = `-- name: AddCost :exec
+INSERT INTO homework_costs AS c (import_id, month, step, requests, tokens_in, tokens_out, cost_micro)
+VALUES ($1, $2, $3, 1, $4, $5, $6)
+ON CONFLICT (import_id, month, step) DO UPDATE
+SET requests = c.requests + 1, tokens_in = c.tokens_in + EXCLUDED.tokens_in, tokens_out = c.tokens_out + EXCLUDED.tokens_out,
+    cost_micro = c.cost_micro + EXCLUDED.cost_micro
+`
+
+type AddCostParams struct {
+	ImportID  int64
+	Month     pgtype.Date
+	Step      string
+	TokensIn  int64
+	TokensOut int64
+	CostMicro int64
+}
+
+// A request answered, with what it used.
+func (q *Queries) AddCost(ctx context.Context, arg AddCostParams) error {
+	_, err := q.db.Exec(ctx, addCost,
+		arg.ImportID,
+		arg.Month,
+		arg.Step,
+		arg.TokensIn,
+		arg.TokensOut,
+		arg.CostMicro,
+	)
+	return err
+}
+
 const addOldFiles = `-- name: AddOldFiles :exec
 UPDATE homework_sets SET old_files = old_files || $1::text[] WHERE id = $2
 `
@@ -55,7 +85,7 @@ WHERE id = (SELECT id FROM homework_imports
             WHERE finished_at IS NULL AND set_id IS NOT NULL
               AND (heartbeat_at IS NULL OR heartbeat_at < now() - interval '3 minutes')
             ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED)
-RETURNING id, set_id, teacher_id, pages, questions, step, done, total, data, error, model, tokens_in, tokens_out, attempts, created_at, heartbeat_at, finished_at
+RETURNING id, set_id, teacher_id, pages, questions, step, done, total, data, error, model, attempts, created_at, heartbeat_at, finished_at
 `
 
 // The next to run: queued, or one whose worker stopped beating.
@@ -74,8 +104,6 @@ func (q *Queries) ClaimImport(ctx context.Context) (HomeworkImport, error) {
 		&i.Data,
 		&i.Error,
 		&i.Model,
-		&i.TokensIn,
-		&i.TokensOut,
 		&i.Attempts,
 		&i.CreatedAt,
 		&i.HeartbeatAt,
@@ -626,6 +654,36 @@ func (q *Queries) HadSet(ctx context.Context, arg HadSetParams) ([]HadSetRow, er
 	for rows.Next() {
 		var i HadSetRow
 		if err := rows.Scan(&i.GroupID, &i.At); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const importCost = `-- name: ImportCost :many
+SELECT step, sum(cost_micro)::bigint AS cost_micro FROM homework_costs WHERE import_id = $1 GROUP BY step ORDER BY step
+`
+
+type ImportCostRow struct {
+	Step      string
+	CostMicro int64
+}
+
+// What a reading cost, for the log.
+func (q *Queries) ImportCost(ctx context.Context, importID int64) ([]ImportCostRow, error) {
+	rows, err := q.db.Query(ctx, importCost, importID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ImportCostRow
+	for rows.Next() {
+		var i ImportCostRow
+		if err := rows.Scan(&i.Step, &i.CostMicro); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -1557,19 +1615,15 @@ func (q *Queries) ReopenImport(ctx context.Context, id int64) error {
 }
 
 const saveImport = `-- name: SaveImport :exec
-UPDATE homework_imports SET step = $1, done = $2, total = $3, data = $4, heartbeat_at = now(),
-                            tokens_in = tokens_in + $5::bigint, tokens_out = tokens_out + $6::bigint
-WHERE id = $7
+UPDATE homework_imports SET step = $1, done = $2, total = $3, data = $4, heartbeat_at = now() WHERE id = $5
 `
 
 type SaveImportParams struct {
-	Step      string
-	Done      int32
-	Total     int32
-	Data      []byte
-	TokensIn  int64
-	TokensOut int64
-	ID        int64
+	Step  string
+	Done  int32
+	Total int32
+	Data  []byte
+	ID    int64
 }
 
 func (q *Queries) SaveImport(ctx context.Context, arg SaveImportParams) error {
@@ -1578,8 +1632,6 @@ func (q *Queries) SaveImport(ctx context.Context, arg SaveImportParams) error {
 		arg.Done,
 		arg.Total,
 		arg.Data,
-		arg.TokensIn,
-		arg.TokensOut,
 		arg.ID,
 	)
 	return err
@@ -1646,20 +1698,20 @@ func (q *Queries) SaveSet(ctx context.Context, arg SaveSetParams) error {
 
 const saveSettings = `-- name: SaveSettings :exec
 UPDATE homework_settings
-SET import_on = $1, max_mb = $2, max_pages = $3, per_day = $4, per_month = $5,
+SET import_on = $1, max_mb = $2, max_pages = $3, per_day = $4, month_dollars = $5,
     reminders_since = CASE WHEN $6::bool AND NOT reminders_on THEN $7::timestamptz ELSE reminders_since END,
     reminders_on = $6, updated_by = $8, updated_at = $7::timestamptz
 `
 
 type SaveSettingsParams struct {
-	ImportOn    bool
-	MaxMb       int16
-	MaxPages    int16
-	PerDay      int16
-	PerMonth    int32
-	RemindersOn bool
-	Now         pgtype.Timestamptz
-	UpdatedBy   pgtype.Text
+	ImportOn     bool
+	MaxMb        int16
+	MaxPages     int16
+	PerDay       int16
+	MonthDollars int32
+	RemindersOn  bool
+	Now          pgtype.Timestamptz
+	UpdatedBy    pgtype.Text
 }
 
 // reminders_since moves only when the reminders are switched on.
@@ -1669,7 +1721,7 @@ func (q *Queries) SaveSettings(ctx context.Context, arg SaveSettingsParams) erro
 		arg.MaxMb,
 		arg.MaxPages,
 		arg.PerDay,
-		arg.PerMonth,
+		arg.MonthDollars,
 		arg.RemindersOn,
 		arg.Now,
 		arg.UpdatedBy,
@@ -1933,7 +1985,7 @@ func (q *Queries) SetState(ctx context.Context, arg SetStateParams) error {
 const settings = `-- name: Settings :one
 
 
-SELECT one, import_on, max_mb, max_pages, per_day, per_month, reminders_on, reminders_since, updated_by, updated_at FROM homework_settings
+SELECT one, import_on, max_mb, max_pages, per_day, month_dollars, reminders_on, reminders_since, updated_by, updated_at FROM homework_settings
 `
 
 // Teachers' own homework, their saved sets and the homework reminder (spec 46).
@@ -1947,7 +1999,7 @@ func (q *Queries) Settings(ctx context.Context) (HomeworkSetting, error) {
 		&i.MaxMb,
 		&i.MaxPages,
 		&i.PerDay,
-		&i.PerMonth,
+		&i.MonthDollars,
 		&i.RemindersOn,
 		&i.RemindersSince,
 		&i.UpdatedBy,
@@ -1968,6 +2020,17 @@ type ShiftQuestionsParams struct {
 func (q *Queries) ShiftQuestions(ctx context.Context, arg ShiftQuestionsParams) error {
 	_, err := q.db.Exec(ctx, shiftQuestions, arg.SetID, arg.After)
 	return err
+}
+
+const spentInMonth = `-- name: SpentInMonth :one
+SELECT coalesce(sum(cost_micro), 0)::bigint FROM homework_costs WHERE month = $1
+`
+
+func (q *Queries) SpentInMonth(ctx context.Context, month pgtype.Date) (int64, error) {
+	row := q.db.QueryRow(ctx, spentInMonth, month)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
 }
 
 const startUpload = `-- name: StartUpload :exec
@@ -2154,67 +2217,6 @@ func (q *Queries) TellOnce(ctx context.Context, arg TellOnceParams) (int64, erro
 	return result.RowsAffected(), nil
 }
 
-const tokensByMonth = `-- name: TokensByMonth :many
-SELECT date_trunc('month', i.created_at AT TIME ZONE $1::text)::date AS month, i.teacher_id,
-       coalesce(t.first_name_custom, t.first_name)::text AS first_name, coalesce(t.last_name_custom, t.last_name)::text AS last_name,
-       count(*)::int AS imports, (count(*) FILTER (WHERE i.error IS NOT NULL))::int AS failed,
-       sum(i.pages)::int AS pages, sum(i.questions)::int AS questions,
-       sum(i.tokens_in)::bigint AS tokens_in, sum(i.tokens_out)::bigint AS tokens_out
-FROM homework_imports i JOIN teachers t ON t.id = i.teacher_id
-WHERE i.created_at >= $2
-GROUP BY 1, 2, 3, 4 ORDER BY 1 DESC, sum(i.tokens_in) + sum(i.tokens_out) DESC, 2
-`
-
-type TokensByMonthParams struct {
-	Zone  string
-	Since pgtype.Timestamptz
-}
-
-type TokensByMonthRow struct {
-	Month     pgtype.Date
-	TeacherID int32
-	FirstName string
-	LastName  string
-	Imports   int32
-	Failed    int32
-	Pages     int32
-	Questions int32
-	TokensIn  int64
-	TokensOut int64
-}
-
-// What reading PDFs used, by month and teacher.
-func (q *Queries) TokensByMonth(ctx context.Context, arg TokensByMonthParams) ([]TokensByMonthRow, error) {
-	rows, err := q.db.Query(ctx, tokensByMonth, arg.Zone, arg.Since)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []TokensByMonthRow
-	for rows.Next() {
-		var i TokensByMonthRow
-		if err := rows.Scan(
-			&i.Month,
-			&i.TeacherID,
-			&i.FirstName,
-			&i.LastName,
-			&i.Imports,
-			&i.Failed,
-			&i.Pages,
-			&i.Questions,
-			&i.TokensIn,
-			&i.TokensOut,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const touchSet = `-- name: TouchSet :exec
 UPDATE homework_sets SET updated_at = now() WHERE id = $1
 `
@@ -2335,4 +2337,96 @@ func (q *Queries) UploadParts(ctx context.Context, uploadID int64) ([]int16, err
 		return nil, err
 	}
 	return items, nil
+}
+
+const usageByMonth = `-- name: UsageByMonth :many
+WITH i AS (
+    SELECT date_trunc('month', m.created_at AT TIME ZONE $1::text)::date AS month, m.teacher_id, count(*)::int AS imports,
+           (count(*) FILTER (WHERE m.error IS NOT NULL))::int AS failed, sum(m.pages)::int AS pages, sum(m.questions)::int AS questions
+    FROM homework_imports m WHERE m.created_at >= $2 GROUP BY 1, 2
+), c AS (
+    SELECT x.month, h.teacher_id, sum(x.tokens_in)::bigint AS tokens_in, sum(x.tokens_out)::bigint AS tokens_out, sum(x.cost_micro)::bigint AS cost_micro
+    FROM homework_costs x JOIN homework_imports h ON h.id = x.import_id
+    WHERE x.month >= $3::date GROUP BY 1, 2
+)
+SELECT coalesce(i.month, c.month)::date AS month, t.id AS teacher_id,
+       coalesce(t.first_name_custom, t.first_name)::text AS first_name, coalesce(t.last_name_custom, t.last_name)::text AS last_name,
+       coalesce(i.imports, 0)::int AS imports, coalesce(i.failed, 0)::int AS failed, coalesce(i.pages, 0)::int AS pages, coalesce(i.questions, 0)::int AS questions,
+       coalesce(c.tokens_in, 0)::bigint AS tokens_in, coalesce(c.tokens_out, 0)::bigint AS tokens_out, coalesce(c.cost_micro, 0)::bigint AS cost_micro
+FROM i FULL JOIN c ON c.month = i.month AND c.teacher_id = i.teacher_id
+JOIN teachers t ON t.id = coalesce(i.teacher_id, c.teacher_id)
+ORDER BY 1 DESC, 11 DESC, 2
+`
+
+type UsageByMonthParams struct {
+	Zone       string
+	Since      pgtype.Timestamptz
+	SinceMonth pgtype.Date
+}
+
+type UsageByMonthRow struct {
+	Month     pgtype.Date
+	TeacherID int32
+	FirstName string
+	LastName  string
+	Imports   int32
+	Failed    int32
+	Pages     int32
+	Questions int32
+	TokensIn  int64
+	TokensOut int64
+	CostMicro int64
+}
+
+// What reading PDFs used, by month and teacher: the imports of the month,
+// and the money spent in it.
+func (q *Queries) UsageByMonth(ctx context.Context, arg UsageByMonthParams) ([]UsageByMonthRow, error) {
+	rows, err := q.db.Query(ctx, usageByMonth, arg.Zone, arg.Since, arg.SinceMonth)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []UsageByMonthRow
+	for rows.Next() {
+		var i UsageByMonthRow
+		if err := rows.Scan(
+			&i.Month,
+			&i.TeacherID,
+			&i.FirstName,
+			&i.LastName,
+			&i.Imports,
+			&i.Failed,
+			&i.Pages,
+			&i.Questions,
+			&i.TokensIn,
+			&i.TokensOut,
+			&i.CostMicro,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const waitingCost = `-- name: WaitingCost :one
+SELECT coalesce(sum(greatest(0, greatest($1::bigint, i.pages * $2::bigint)
+         - (SELECT coalesce(sum(c.cost_micro), 0) FROM homework_costs c WHERE c.import_id = i.id))), 0)::bigint
+FROM homework_imports i WHERE i.finished_at IS NULL AND i.set_id IS NOT NULL
+`
+
+type WaitingCostParams struct {
+	Least int64
+	Page  int64
+}
+
+// About what the imports let in and not finished still need.
+func (q *Queries) WaitingCost(ctx context.Context, arg WaitingCostParams) (int64, error) {
+	row := q.db.QueryRow(ctx, waitingCost, arg.Least, arg.Page)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
 }

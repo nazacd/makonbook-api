@@ -110,6 +110,8 @@ var problems = map[string]Problem{
 	"unreadable": {Message: "The PDF couldn't be opened: it may be damaged or behind a password.",
 		WhatToDo: "Open it on your computer or phone, save it as a new PDF, and upload that one."},
 	"unclear": {Message: "Too many of the questions couldn't be read.", WhatToDo: "Try again, or upload a sharper scan of the pages.", CanRetry: true},
+	problemMonth: {Message: "The school has used what it set aside for reading PDFs this month, so the reading stopped. What was read is kept.",
+		WhatToDo: "Try again next month, or ask the office. Your saved sets can still be given.", CanRetry: true},
 	permissions.CodeAINotAllowed: {Message: "You chose not to let the AI read what you write, so the reading stopped.",
 		WhatToDo: "You can allow it in your settings, then try again.", CanRetry: true},
 	"stopped": {Message: "Reading stopped before the end. Nothing is wrong with your file.", WhatToDo: "Try again: it goes on from where it stopped.", CanRetry: true},
@@ -128,7 +130,7 @@ var steps = []struct {
 	{"key", "key", "Reading the answers", 48},
 	{"figures", "pictures", "Cutting out the questions and pictures", 60},
 	{"redraw", "pictures", "Cutting out the questions and pictures", 60},
-	{"solve", "solving", "Solving each question twice", 99},
+	{"solve", "solving", "Solving the questions", 99},
 	{"check", "solving", "Comparing the answers", 100},
 }
 

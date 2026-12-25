@@ -19,17 +19,20 @@ import (
 
 // Settings are the switches and limits.
 type Settings struct {
-	RemindersOn bool      `json:"reminders_on"`
-	ImportOn    bool      `json:"import_on"`
-	MaxMB       int       `json:"max_mb"`
-	MaxPages    int       `json:"max_pages"`
-	PerDay      int       `json:"per_day"`
-	PerMonth    int       `json:"per_month"`
-	UpdatedBy   *string   `json:"updated_by"`
-	UpdatedAt   time.Time `json:"updated_at"`
+	RemindersOn  bool      `json:"reminders_on"`
+	ImportOn     bool      `json:"import_on"`
+	MaxMB        int       `json:"max_mb"`
+	MaxPages     int       `json:"max_pages"`
+	PerDay       int       `json:"per_day"`
+	MonthDollars int       `json:"month_dollars"`
+	UpdatedBy    *string   `json:"updated_by"`
+	UpdatedAt    time.Time `json:"updated_at"`
 	// ImportReady: the server has what reading needs (a key and the bucket).
 	ImportReady bool `json:"import_ready"`
 	UsedMonth   int  `json:"used_month"` // imports this month, everyone's
+	// What they cost this month, and what is left of month_dollars.
+	UsedDollars float64 `json:"used_dollars"`
+	LeftDollars float64 `json:"left_dollars"`
 }
 
 func (s *Service) Settings(ctx context.Context) (Settings, error) {
@@ -39,25 +42,29 @@ func (s *Service) Settings(ctx context.Context) (Settings, error) {
 		return Settings{}, err
 	}
 	used, err := q.ImportsSince(ctx, stamp(s.monthStart(s.now())))
+	if err != nil {
+		return Settings{}, err
+	}
+	spent, err := q.SpentInMonth(ctx, date(s.month()))
 	return Settings{RemindersOn: r.RemindersOn, ImportOn: r.ImportOn, MaxMB: int(r.MaxMb), MaxPages: int(r.MaxPages), PerDay: int(r.PerDay),
-		PerMonth: int(r.PerMonth), UpdatedBy: textPtr(r.UpdatedBy), UpdatedAt: r.UpdatedAt.Time.UTC(), ImportReady: s.canAI && s.store != nil,
-		UsedMonth: int(used)}, err
+		MonthDollars: int(r.MonthDollars), UpdatedBy: textPtr(r.UpdatedBy), UpdatedAt: r.UpdatedAt.Time.UTC(), ImportReady: s.canAI && s.store != nil,
+		UsedMonth: int(used), UsedDollars: dollars(spent), LeftDollars: dollars(max(0, dollarsMicro(r.MonthDollars)-spent))}, err
 }
 
 // SettingsChange is what is changed: the reminders (the homework right), and
 // the import's switch and limits (homework_costs).
 type SettingsChange struct {
-	RemindersOn *bool `json:"reminders_on"`
-	ImportOn    *bool `json:"import_on"`
-	MaxMB       *int  `json:"max_mb"`
-	MaxPages    *int  `json:"max_pages"`
-	PerDay      *int  `json:"per_day"`
-	PerMonth    *int  `json:"per_month"`
+	RemindersOn  *bool `json:"reminders_on"`
+	ImportOn     *bool `json:"import_on"`
+	MaxMB        *int  `json:"max_mb"`
+	MaxPages     *int  `json:"max_pages"`
+	PerDay       *int  `json:"per_day"`
+	MonthDollars *int  `json:"month_dollars"`
 }
 
 // Costs says whether the change touches what importing costs.
 func (c SettingsChange) Costs() bool {
-	return c.ImportOn != nil || c.MaxMB != nil || c.MaxPages != nil || c.PerDay != nil || c.PerMonth != nil
+	return c.ImportOn != nil || c.MaxMB != nil || c.MaxPages != nil || c.PerDay != nil || c.MonthDollars != nil
 }
 
 func (s *Service) SaveSettings(ctx context.Context, by string, in SettingsChange) (Settings, error) {
@@ -70,7 +77,7 @@ func (s *Service) SaveSettings(ctx context.Context, by string, in SettingsChange
 		if err != nil {
 			return err
 		}
-		p := ownhomeworkdb.SaveSettingsParams{ImportOn: r.ImportOn, MaxMb: r.MaxMb, MaxPages: r.MaxPages, PerDay: r.PerDay, PerMonth: r.PerMonth,
+		p := ownhomeworkdb.SaveSettingsParams{ImportOn: r.ImportOn, MaxMb: r.MaxMb, MaxPages: r.MaxPages, PerDay: r.PerDay, MonthDollars: r.MonthDollars,
 			RemindersOn: r.RemindersOn, UpdatedBy: text(by), Now: stamp(s.now())}
 		if in.RemindersOn != nil {
 			p.RemindersOn = *in.RemindersOn
@@ -84,10 +91,10 @@ func (s *Service) SaveSettings(ctx context.Context, by string, in SettingsChange
 			what      string
 			to        func(int)
 		}{
-			{in.MaxMB, 1, 40, "The size is 1 to 40 MB.", func(n int) { p.MaxMb = int16(n) }},                                       //nolint:gosec // checked below
-			{in.MaxPages, 1, 100, "The pages are 1 to 100.", func(n int) { p.MaxPages = int16(n) }},                                //nolint:gosec // checked below
-			{in.PerDay, 0, 100, "Imports a teacher a day: 0 to 100.", func(n int) { p.PerDay = int16(n) }},                         //nolint:gosec // checked below
-			{in.PerMonth, 0, 100000, "Imports a month, everyone's together: 0 to 100 000.", func(n int) { p.PerMonth = int32(n) }}, //nolint:gosec // checked below
+			{in.MaxMB, 1, 40, "The size is 1 to 40 MB.", func(n int) { p.MaxMb = int16(n) }},                                           //nolint:gosec // checked below
+			{in.MaxPages, 1, 100, "The pages are 1 to 100.", func(n int) { p.MaxPages = int16(n) }},                                    //nolint:gosec // checked below
+			{in.PerDay, 0, 100, "Imports a teacher a day: 0 to 100.", func(n int) { p.PerDay = int16(n) }},                             //nolint:gosec // checked below
+			{in.MonthDollars, 0, 1000, "What reading may cost a month: 0 to 1000 dollars.", func(n int) { p.MonthDollars = int32(n) }}, //nolint:gosec // checked below
 		} {
 			switch {
 			case x.v == nil:
@@ -218,28 +225,31 @@ func (s *Service) SetReminders(ctx context.Context, sc scope.Offices, by string,
 
 // Usage is what a teacher's imports used in a month.
 type Usage struct {
-	Month     string `json:"month"` // 2027-01
-	TeacherID int32  `json:"teacher_id"`
-	Teacher   string `json:"teacher"`
-	Imports   int    `json:"imports"`
-	Failed    int    `json:"failed"`
-	Pages     int    `json:"pages"`
-	Questions int    `json:"questions"`
-	TokensIn  int64  `json:"tokens_in"`
-	TokensOut int64  `json:"tokens_out"`
+	Month     string  `json:"month"` // 2027-01
+	TeacherID int32   `json:"teacher_id"`
+	Teacher   string  `json:"teacher"`
+	Imports   int     `json:"imports"`
+	Failed    int     `json:"failed"`
+	Pages     int     `json:"pages"`
+	Questions int     `json:"questions"`
+	TokensIn  int64   `json:"tokens_in"`
+	TokensOut int64   `json:"tokens_out"`
+	Dollars   float64 `json:"dollars"`
 }
 
-// Usage lists them for the last twelve months, latest first, the largest
+// Usage lists them for the last twelve months, latest first, the dearest
 // first in each.
 func (s *Service) Usage(ctx context.Context) ([]Usage, error) {
-	rows, err := s.q().TokensByMonth(ctx, ownhomeworkdb.TokensByMonthParams{Zone: s.loc.String(), Since: stamp(s.monthStart(s.now()).AddDate(0, -11, 0))})
+	rows, err := s.q().UsageByMonth(ctx, ownhomeworkdb.UsageByMonthParams{Zone: s.loc.String(), Since: stamp(s.monthStart(s.now()).AddDate(0, -11, 0)),
+		SinceMonth: date(s.month().AddDate(0, -11, 0))})
 	if err != nil {
 		return nil, err
 	}
 	out := make([]Usage, 0, len(rows))
 	for _, r := range rows {
 		out = append(out, Usage{Month: r.Month.Time.Format("2006-01"), TeacherID: r.TeacherID, Teacher: strings.TrimSpace(r.FirstName + " " + r.LastName),
-			Imports: int(r.Imports), Failed: int(r.Failed), Pages: int(r.Pages), Questions: int(r.Questions), TokensIn: r.TokensIn, TokensOut: r.TokensOut})
+			Imports: int(r.Imports), Failed: int(r.Failed), Pages: int(r.Pages), Questions: int(r.Questions), TokensIn: r.TokensIn, TokensOut: r.TokensOut,
+			Dollars: dollars(r.CostMicro)})
 	}
 	return out, nil
 }

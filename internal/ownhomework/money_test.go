@@ -1,0 +1,128 @@
+package ownhomework
+
+import (
+	"fmt"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/nazacd/makonbook-api/internal/examtests"
+)
+
+// Importing is off until the office switches it on, like the reminders.
+func TestOffAtFirst(t *testing.T) {
+	w := newWorld(t)
+	w.exec(`DELETE FROM homework_settings`)
+	w.exec(`INSERT INTO homework_settings DEFAULT VALUES`)
+	home := w.do(200, "GET", base, w.teacher, nil)
+	if l := obj(home["import"]); l["on"] != false || l["why_off"] != "off" {
+		t.Errorf("limits: %v", l)
+	}
+	w.refused(409, CodeImportOff, "POST", base+"/uploads", w.teacher, body{"key": key(1), "size": 10, "subject": "math"})
+	if set, err := w.svc.Settings(t.Context()); err != nil || set.ImportOn || set.RemindersOn || set.MonthDollars != 50 {
+		t.Errorf("settings: %+v %v", set, err)
+	}
+}
+
+// An answer the PDF's own answers confirm isn't solved again and needs no
+// look; the others are asked for once more, together, and what still differs
+// goes to the teacher.
+func TestKeyConfirms(t *testing.T) {
+	w := newWorld(t)
+	w.reader.outline = &examtests.Outline{Modules: []examtests.OutlineModule{{Title: "Exercises", First: 1, Last: 2, Questions: 6}}, KeyFirst: 2, KeyLast: 2}
+	w.reader.key = []examtests.KeyAnswer{{Module: 1, Number: 1, Answer: "b"}, {Module: 1, Number: 2, Answer: "D"}, {Module: 1, Number: 3, Answer: "x = 0.5"}, {Module: 1, Number: 5, Answer: "D"}}
+	set := w.imported()
+	if !slices.Equal(w.reader.solved, []string{"1 [1 2 3 4 5]", "2 [2 4 5]"}) { // 4 has no answer in the PDF
+		t.Errorf("solved: %q", w.reader.solved)
+	}
+	var got []string
+	for _, q := range w.questions(set) {
+		s := fmt.Sprintf("%v %v %v:", q["number"], q["state"], obj(q)["answer"])
+		for _, y := range list(q["why"]) {
+			s += " " + obj(y)["code"].(string)
+		}
+		got = append(got, s)
+	}
+	want := []string{"1 ok B:", "2 to_check C: picture key_differs", "3 ok 1/2:", "4 ok x^2 - 9:", "5 to_check D: answers_differ", "6 to_check <nil>: unreadable"}
+	if !slices.Equal(got, want) {
+		t.Errorf("questions: %q", got)
+	}
+	// The answer the second gave comes with its own explanation.
+	if q := w.questions(set)[4]; q["explanation"] != "Because of D." || q["skill"] != "Linear functions" {
+		t.Errorf("explained: %v", q["explanation"])
+	}
+}
+
+// The month's money: a file that would go over it isn't let in, and one that
+// comes to the end of it stops, to go on later.
+func TestMonthsMoney(t *testing.T) {
+	w := newWorld(t)
+	month := func(d int) {
+		t.Helper()
+		if _, err := w.svc.SaveSettings(t.Context(), "CEO", SettingsChange{MonthDollars: &d}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	spent := func(m int64) {
+		w.exec(`INSERT INTO homework_imports (id, teacher_id, created_at, finished_at) VALUES (900, 11, now(), now()) ON CONFLICT DO NOTHING`)
+		w.exec(`INSERT INTO homework_costs (import_id, month, step, cost_micro) VALUES (900, '2027-01-01', 'read', $1) ON CONFLICT (import_id, month, step) DO UPDATE SET cost_micro = $1`, m)
+	}
+	month(1)
+	spent(750_000)
+	l := obj(w.do(200, "GET", base, w.teacher, nil)["import"])
+	if l["on"] != false || l["why_off"] != "month_limit" {
+		t.Errorf("25 cents left: %v", l)
+	}
+	w.refused(429, CodeMonthLimit, "POST", base+"/uploads", w.teacher, body{"key": key(1), "size": 10, "subject": "math"})
+
+	// 60 cents: one file of two pages waits with its 30; a second fits, a third doesn't.
+	spent(390_000)
+	_, one := w.upload(w.teacher, 1, madeUp(900, 1))
+	if status, out := w.upload(w.other, 2, madeUp(901, 2)); status != 201 {
+		t.Fatalf("a second: %d %v", status, out)
+	}
+	w.refused(429, CodeMonthLimit, "POST", base+"/uploads", w.other, body{"key": key(3), "size": 10, "subject": "math"})
+
+	// The money is gone before the second is read: it stops before the next
+	// request, whatever is running, and says so kindly.
+	spent(900_000)
+	w.work()
+	x := w.do(200, "GET", base+"/sets/"+one["id"].(string), w.teacher, nil)
+	p := obj(x["problem"])
+	if p["code"] != "month_limit" || p["can_retry"] != true || !strings.Contains(p["what_to_do"].(string), "next month") {
+		t.Fatalf("stopped: %v", x)
+	}
+	if n := value[int64](w, `SELECT sum(cost_micro)::bigint FROM homework_costs`); n > 1_000_000 {
+		t.Errorf("spent %d", n)
+	}
+	w.refused(429, CodeMonthLimit, "POST", base+"/sets/"+one["id"].(string)+"/retry", w.teacher, nil)
+
+	// Next month it goes on from where it was, as that month's cost.
+	reads := w.reader.reads
+	w.now = w.now.AddDate(0, 1, 0)
+	w.do(200, "POST", base+"/sets/"+one["id"].(string)+"/retry", w.teacher, nil)
+	w.work()
+	if x := w.do(200, "GET", base+"/sets/"+one["id"].(string), w.teacher, nil); x["state"] != "check" || x["questions"] != 6.0 {
+		t.Fatalf("went on: %v", x)
+	}
+	if n := value[int](w, `SELECT count(DISTINCT month) FROM homework_costs WHERE import_id <> 900`); n != 2 || w.reader.reads-reads > 2 {
+		t.Errorf("%d months, %d reads", n, w.reader.reads-reads)
+	}
+}
+
+// What the requests running now may cost is held back from the others.
+func TestHold(t *testing.T) {
+	w := newWorld(t)
+	w.exec(`UPDATE homework_settings SET month_dollars = 1`)
+	ctx := t.Context()
+	if err := w.svc.hold(ctx, 600_000); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.svc.hold(ctx, 600_000); problemOf(err) != "month_limit" {
+		t.Errorf("both at once: %v", err)
+	}
+	w.svc.release(600_000)
+	if err := w.svc.hold(ctx, 600_000); err != nil {
+		t.Errorf("afterwards: %v", err)
+	}
+}

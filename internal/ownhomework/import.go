@@ -33,7 +33,7 @@ const (
 // Options of a homework's import: figures as they were cut (a redraw costs
 // three more requests and adds nothing on a phone), each question cut out of
 // its page, answers as long as an expression.
-var importOptions = examtests.Options{CutsOnly: true, QuestionCuts: true, MaxQuestions: maxQuestions, ReadWhole: readWhole, MaxAnswer: maxTyped}
+var importOptions = examtests.Options{CutsOnly: true, QuestionCuts: true, MaxQuestions: maxQuestions, ReadWhole: readWhole, MaxAnswer: maxTyped, ReadOnce: true}
 
 // ImportLoop reads what is uploaded until ctx ends.
 func (s *Service) ImportLoop(ctx context.Context) {
@@ -90,6 +90,7 @@ func (s *Service) RunNext(ctx context.Context) (bool, error) {
 		}
 	}()
 	err = s.readSet(jctx, q, job, r)
+	s.noteCost(ctx, job.ID, r.ID)
 	if ctx.Err() != nil {
 		return true, nil // shutting down: taken again after the restart
 	}
@@ -97,6 +98,21 @@ func (s *Service) RunNext(ctx context.Context) (bool, error) {
 		return true, s.failed(ctx, job.ID, r, err)
 	}
 	return true, s.finished(ctx, job.ID, r)
+}
+
+// noteCost logs what a reading cost, step by step.
+func (s *Service) noteCost(ctx context.Context, job int64, set pgtype.UUID) {
+	rows, err := s.q().ImportCost(ctx, job)
+	if err != nil || len(rows) == 0 {
+		return
+	}
+	args := []any{"set", uuidText(set)}
+	var all int64
+	for _, r := range rows {
+		args = append(args, r.Step, dollars(r.CostMicro))
+		all += r.CostMicro
+	}
+	s.log.Info("teachers' homework: what a reading cost, in dollars", append(args, "together", dollars(all))...)
 }
 
 // readSet runs the import's steps.
@@ -132,7 +148,12 @@ func (s *Service) readSet(ctx context.Context, q *ownhomeworkdb.Queries, job own
 		}
 		b.r.Pages = n
 	}
-	imp := &examtests.Importer{Store: s.store, Tools: s.tools, Reader: &allowed{Reader: s.reader, check: func(ctx context.Context) (bool, error) { return refusedAI(ctx, s.pool, r.TeacherID) }}, Log: s.log, Options: importOptions}
+	reader := &allowed{Reader: s.reader, many: s.many, s: s, teacher: r.TeacherID, job: job.ID}
+	imp := &examtests.Importer{Store: s.store, Tools: s.tools, Reader: reader, Many: reader, Log: s.log, Options: importOptions,
+		Same: func(a, b string) bool {
+			same, err := s.same(ctx, a, b)
+			return err == nil && same
+		}}
 	return imp.Run(ctx, b, job.Data)
 }
 
@@ -277,9 +298,10 @@ func (b *setBook) Put(ctx context.Context, name string, body []byte, contentType
 	return key, b.s.store.Put(ctx, key, body, contentType)
 }
 
+// save is an import's progress; what its requests used is kept with each of
+// them (allowed).
 func (b *setBook) save(p examtests.Progress) ownhomeworkdb.SaveImportParams {
-	return ownhomeworkdb.SaveImportParams{ID: b.job, Step: p.Step, Done: int32(p.Done), Total: int32(p.Total), Data: p.Data, //nolint:gosec // small
-		TokensIn: p.Usage.In, TokensOut: p.Usage.Out}
+	return ownhomeworkdb.SaveImportParams{ID: b.job, Step: p.Step, Done: int32(p.Done), Total: int32(p.Total), Data: p.Data} //nolint:gosec // small
 }
 
 func (b *setBook) Save(ctx context.Context, p examtests.Progress) error {

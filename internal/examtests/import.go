@@ -75,6 +75,10 @@ type Options struct {
 	ReadWhole int
 	// MaxAnswer is a written answer's longest form (0: 12).
 	MaxAnswer int
+	// ReadOnce: a part whose questions carry no numbers isn't read a second
+	// time when fewer came than the outline counted, and numbers that are
+	// missing are asked for once, not twice.
+	ReadOnce bool
 }
 
 // Importer runs an import's steps, but the last: laying out PDFs is the
@@ -84,6 +88,13 @@ type Importer struct {
 	Tools  Tools
 	Reader Reader
 	Log    *slog.Logger
+	// Many solves several questions in one request, and a second time only
+	// those the PDF's own answers don't confirm (solveMany); nil: each
+	// question alone, twice.
+	Many ManySolver
+	// Same says whether two typed answers are the same, where they aren't
+	// written the same; nil: only equal numbers are.
+	Same func(a, b string) bool
 	Options
 }
 
@@ -145,10 +156,10 @@ type Reader interface {
 	Solve(ctx context.Context, in SolveInput) (SolveOutput, Usage, error)
 }
 
-// Usage is what a request cost, in tokens.
-type Usage struct{ In, Out int64 }
+// Usage is what a request cost, in tokens and in millionths of a dollar.
+type Usage struct{ In, Out, Cost int64 }
 
-func (u *Usage) add(v Usage) { u.In, u.Out = u.In+v.In, u.Out+v.Out }
+func (u *Usage) add(v Usage) { u.In, u.Out, u.Cost = u.In+v.In, u.Out+v.Out, u.Cost+v.Cost }
 
 // Outline is the PDF's shape.
 type Outline struct {
@@ -494,11 +505,17 @@ func (s *Importer) Run(ctx context.Context, b Book, data []byte) error {
 	}
 
 	// 6. Every question solved twice.
-	if qs, err = b.Questions(ctx); err != nil {
-		return err
-	}
-	if err := s.solveAll(ctx, b, qs, save); err != nil {
-		return err
+	if s.Many != nil {
+		if err := s.solveMany(ctx, b, save); err != nil {
+			return err
+		}
+	} else {
+		if qs, err = b.Questions(ctx); err != nil {
+			return err
+		}
+		if err := s.solveAll(ctx, b, qs, save); err != nil {
+			return err
+		}
 	}
 
 	// 7. The answers, and what the examiner has to look at.
@@ -507,7 +524,7 @@ func (s *Importer) Run(ctx context.Context, b Book, data []byte) error {
 			return err
 		}
 		for _, x := range qs {
-			if err := b.SetOutcome(ctx, x.Number, decide(x)); err != nil {
+			if err := b.SetOutcome(ctx, x.Number, s.decide(x)); err != nil {
 				return err
 			}
 		}
@@ -616,6 +633,12 @@ func (s *Importer) readModule(ctx context.Context, part []byte, subject string, 
 		if err != nil {
 			return nil, total, err
 		}
+		if s.ReadOnce {
+			if short := s.short(got, m.Questions); short != "" {
+				return nil, total, &ImportError{Code: ImportUnread, Message: where + ": " + short}
+			}
+			return got, total, nil
+		}
 		if s.short(got, m.Questions) != "" {
 			again, err := read()
 			if err != nil {
@@ -652,7 +675,11 @@ func (s *Importer) readModule(ctx context.Context, part []byte, subject string, 
 			return nil, total, err
 		}
 	}
-	for range askAgain {
+	rounds := askAgain
+	if s.ReadOnce {
+		rounds = 1
+	}
+	for range rounds {
 		missing := unread(byNumber, m)
 		if len(missing) == 0 {
 			break
@@ -1319,6 +1346,18 @@ func unreadQuestion(x Question) bool {
 // solveOne is one solution; a failed one is kept with its error (the
 // question is flagged), only the context's end and ErrStop stop the import.
 func (s *Importer) solveOne(ctx context.Context, subject string, x Question) (Solve, Usage, error) {
+	out, u, err := s.Reader.Solve(ctx, s.solveInput(ctx, subject, x))
+	if err != nil {
+		if ctx.Err() != nil || errors.Is(err, ErrStop) {
+			return Solve{Model: s.Reader.Model()}, u, err
+		}
+		return Solve{Model: s.Reader.Model(), Error: clip(err.Error(), 300)}, u, nil
+	}
+	return s.solved(x, out), u, nil
+}
+
+// solveInput is a question as it is sent to be solved.
+func (s *Importer) solveInput(ctx context.Context, subject string, x Question) SolveInput {
 	in := SolveInput{Subject: subject, Type: x.Type, Stem: x.Stem, Choices: x.Choices, Domains: practice.Taxonomy[subject]}
 	if x.Passage != nil {
 		in.Passage = *x.Passage
@@ -1331,15 +1370,12 @@ func (s *Importer) solveOne(ctx context.Context, subject string, x Question) (So
 			in.Figures = append(in.Figures, body)
 		}
 	}
-	out, u, err := s.Reader.Solve(ctx, in)
+	return in
+}
+
+// solved is an answer as it is kept.
+func (s *Importer) solved(x Question, out SolveOutput) Solve {
 	sv := Solve{Model: s.Reader.Model()}
-	if err != nil {
-		if ctx.Err() != nil || errors.Is(err, ErrStop) {
-			return sv, u, err
-		}
-		sv.Error = clip(err.Error(), 300)
-		return sv, u, nil
-	}
 	sv.Answer, sv.Solution = clip(strings.TrimSpace(out.Answer), s.maxAnswer()), strings.TrimSpace(out.Solution)
 	sv.Domain, sv.Skill, sv.Difficulty = out.Domain, out.Skill, out.Difficulty
 	if x.Type == "mcq" {
@@ -1350,7 +1386,7 @@ func (s *Importer) solveOne(ctx context.Context, subject string, x Question) (So
 	} else if sv.Answer == "" {
 		sv.Error = "gave no answer"
 	}
-	return sv, u, nil
+	return sv
 }
 
 // fileBytes is a picture the import stored.
@@ -1359,31 +1395,45 @@ func (s *Importer) fileBytes(ctx context.Context, key string) ([]byte, error) {
 	return obj.Body, err
 }
 
-// decide decides a question's answer from its two solutions and the
-// source's key, and flags what an examiner has to look at.
-func decide(x Question) Outcome {
-	flags := slices.DeleteFunc(slices.Clone(x.Flags), func(f string) bool {
-		return f == FlagSolversDisagree || f == FlagKeyDiffers || f == FlagNotSolved
-	})
+// usable are the solutions that gave an answer.
+func usable(solves []Solve) []Solve {
 	var ok []Solve
-	for _, sv := range x.Solves {
+	for _, sv := range solves {
 		if sv.Error == "" && sv.Answer != "" {
 			ok = append(ok, sv)
 		}
 	}
-	same := func(a, b string) bool { return sameAnswer(x.Type, a, b) }
-	key := ""
-	if x.SourceKey != nil {
-		key = strings.TrimSpace(*x.SourceKey)
-		if x.Type == "mcq" {
-			key = strings.ToUpper(key)
-			if _, in := x.Choices[key]; !in {
-				key = ""
-			}
+	return ok
+}
+
+// sourceKey is the PDF's own answer to a question, or "".
+func sourceKey(x Question) string {
+	if x.SourceKey == nil {
+		return ""
+	}
+	key := strings.TrimSpace(*x.SourceKey)
+	if x.Type == "mcq" {
+		key = strings.ToUpper(key)
+		if _, in := x.Choices[key]; !in {
+			return ""
 		}
 	}
+	return key
+}
+
+// decide decides a question's answer from its two solutions and the
+// source's key, and flags what an examiner has to look at.
+func (s *Importer) decide(x Question) Outcome {
+	flags := slices.DeleteFunc(slices.Clone(x.Flags), func(f string) bool {
+		return f == FlagSolversDisagree || f == FlagKeyDiffers || f == FlagNotSolved
+	})
+	ok := usable(x.Solves)
+	same := func(a, b string) bool { return s.same(x.Type, a, b) }
+	key := sourceKey(x)
 	chosen := ""
 	switch {
+	case s.confirmed(x):
+		chosen = ok[0].Answer
 	case len(ok) < 2:
 		flags = addFlag(flags, FlagNotSolved)
 		switch {
@@ -1432,6 +1482,15 @@ func decide(x Question) Outcome {
 				p.Difficulty = &d
 			}
 			break
+		}
+	}
+	if s.Many != nil && p.Domain == "" {
+		// A second solution doesn't say what the question practises.
+		for _, sv := range ok {
+			if d := sv.Difficulty; sv.Domain != "" {
+				p.Domain, p.Skill, p.Difficulty = clip(sv.Domain, 120), clip(sv.Skill, 120), &d
+				break
+			}
 		}
 	}
 	if x.Difficulty != nil && p.Difficulty == nil {

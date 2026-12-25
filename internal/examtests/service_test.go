@@ -446,16 +446,16 @@ func TestOutcome(t *testing.T) {
 	key := "C"
 	q := Question{Type: "mcq", Choices: map[string]string{"A": "1", "B": "2", "C": "3", "D": "4"}, SourceKey: &key,
 		Solves: []Solve{{Answer: "B", Solution: "b"}, {Answer: "B", Solution: "b2"}}}
-	p := outcomeRow(decide(q))
+	p := outcomeRow((&Importer{}).decide(q))
 	if p.Correct.String != "B" || !slices.Equal(p.Flags, []string{FlagKeyDiffers}) || p.Explanation != "b" {
 		t.Fatalf("agree, key differs: %+v", p)
 	}
 	q.Solves = []Solve{{Error: "declined"}, {Answer: "C", Solution: "c"}}
-	if p = outcomeRow(decide(q)); p.Correct.String != "C" || !slices.Equal(p.Flags, []string{FlagNotSolved}) || p.Explanation != "c" {
+	if p = outcomeRow((&Importer{}).decide(q)); p.Correct.String != "C" || !slices.Equal(p.Flags, []string{FlagNotSolved}) || p.Explanation != "c" {
 		t.Fatalf("one solved: %+v", p)
 	}
 	q.SourceKey, q.Solves = nil, []Solve{{Error: "x"}, {Error: "y"}}
-	if p = outcomeRow(decide(q)); p.Correct.Valid || !slices.Equal(p.Flags, []string{FlagNotSolved}) {
+	if p = outcomeRow((&Importer{}).decide(q)); p.Correct.Valid || !slices.Equal(p.Flags, []string{FlagNotSolved}) {
 		t.Fatalf("none solved: %+v", p)
 	}
 	if !sameAnswer("grid_in", "3/4", ".75") || sameAnswer("grid_in", "3/4", "0.7") || !sameAnswer("mcq", "b", "B") {

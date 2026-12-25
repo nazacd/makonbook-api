@@ -17,6 +17,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgtype"
@@ -82,6 +83,12 @@ type Tools interface {
 	Pages(ctx context.Context, pdf []byte) (int, error)
 }
 
+// Reader reads PDFs and solves what is in them (examtests.Claude).
+type Reader interface {
+	examtests.Reader
+	examtests.ManySolver
+}
+
 // Service is teachers' own homework.
 type Service struct {
 	pool   *pgxpool.Pool
@@ -93,7 +100,11 @@ type Service struct {
 	reader examtests.Reader     // the worker's
 	canAI  bool                 // the server has a key for reading
 	marker *marker.Client       // marks typed maths; nil or without an address: only what Go can compare
+	many   examtests.ManySolver // the reader, solving several questions at once
 	give   *assignments.Service // gives a set to a group
+
+	heldMu sync.Mutex
+	held   int64 // what the requests running now may cost (hold)
 }
 
 // NewService: store may be nil (nothing can be imported).
@@ -111,8 +122,8 @@ func (s *Service) WithImports(on bool) *Service {
 }
 
 // WithReader lets this process read PDFs (the worker).
-func (s *Service) WithReader(r examtests.Reader, tools Tools) *Service {
-	s.reader, s.tools, s.canAI = r, tools, true
+func (s *Service) WithReader(r Reader, tools Tools) *Service {
+	s.reader, s.many, s.tools, s.canAI = r, r, tools, true
 	return s
 }
 
@@ -167,6 +178,8 @@ type Limits struct {
 	MaxPages  int     `json:"max_pages"`
 	PerDay    int     `json:"per_day"`
 	LeftToday int     `json:"left_today"`
+
+	money int64 // left this month, in millionths of a dollar
 }
 
 // limits reads them through db: the caller's transaction, when it is in one
@@ -182,12 +195,12 @@ func (s *Service) limits(ctx context.Context, db ownhomeworkdb.DBTX, teacher int
 	if err != nil {
 		return Limits{}, err
 	}
-	month, err := q.ImportsSince(ctx, stamp(s.monthStart(s.now())))
+	money, err := s.moneyLeft(ctx, q, set)
 	if err != nil {
 		return Limits{}, err
 	}
 	out := Limits{On: true, MaxBytes: int(set.MaxMb) << 20, MaxPages: int(set.MaxPages), PerDay: int(set.PerDay),
-		LeftToday: max(0, int(set.PerDay)-int(used))}
+		LeftToday: max(0, int(set.PerDay)-int(used)), money: money}
 	refused, err := refusedAI(ctx, db, teacher)
 	if err != nil {
 		return Limits{}, err
@@ -198,8 +211,8 @@ func (s *Service) limits(ctx context.Context, db ownhomeworkdb.DBTX, teacher int
 		off("off")
 	case refused:
 		off(permissions.CodeAINotAllowed)
-	case month >= set.PerMonth:
-		off("month_limit")
+	case money < importLeast:
+		off(problemMonth)
 	case out.LeftToday == 0:
 		off("day_limit")
 	}
@@ -227,10 +240,23 @@ func (l Limits) refusal() error {
 		return permissions.ErrAIRefused
 	case "day_limit":
 		return &StateError{Status: 429, Code: CodeDayLimit, Message: fmt.Sprintf("You can import %d files a day. Try again tomorrow, or use a saved set.", l.PerDay)}
-	case "month_limit":
-		return &StateError{Status: 429, Code: CodeMonthLimit, Message: "The school has used this month's imports. Saved sets can still be given."}
+	case problemMonth:
+		return &StateError{Status: 429, Code: CodeMonthLimit, Message: "The school has used what it set aside for reading PDFs this month. Saved sets can still be given."}
 	}
 	return &StateError{Status: 409, Code: CodeImportOff, Message: "Importing a PDF is switched off at the moment. Saved sets can still be given."}
+}
+
+// room is refusal, and whether a file of so many pages (0: not known) still
+// fits into the month's money.
+func (l Limits) room(pages int) error {
+	if err := l.refusal(); err != nil {
+		return err
+	}
+	if l.money < aboutImport(pages) {
+		return &StateError{Status: 429, Code: CodeMonthLimit, Message: "Little is left of what the school set aside for reading PDFs this month, and this file would go over it. " +
+			"Fewer pages may still fit, and saved sets can be given."}
+	}
+	return nil
 }
 
 // Helpers -------------------------------------------------------------------------------
