@@ -2,9 +2,11 @@ package assignments
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/nazacd/makonbook-api/internal/assignments/assignmentsdb"
+	"github.com/nazacd/makonbook-api/internal/people"
 )
 
 // In-app notifications (spec 23.5, D39).
@@ -56,6 +58,15 @@ func (s *Service) MarkRead(ctx context.Context, kind string, id int32, ids []int
 	}
 	if err != nil {
 		return 0, err
+	}
+	if kind == people.KindTeacher {
+		// A support teacher's account joined to their HolliHop card while this
+		// waited: their notifications are the card's now (spec 36.6).
+		if now, err := people.CurrentTeacher(ctx, s.pool, id); err == nil && now != id {
+			return s.MarkRead(ctx, kind, now, ids, all)
+		} else if err != nil && !errors.Is(err, people.ErrNotFound) {
+			return 0, err
+		}
 	}
 	unread, err := q.UnreadCount(ctx, assignmentsdb.UnreadCountParams{PersonKind: kind, PersonID: id})
 	return int(unread), err

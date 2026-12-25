@@ -23,6 +23,7 @@ import (
 	"github.com/nazacd/makonbook-api/internal/moderation"
 	"github.com/nazacd/makonbook-api/internal/people"
 	"github.com/nazacd/makonbook-api/internal/platform/mail"
+	"github.com/nazacd/makonbook-api/internal/platform/postgres"
 	"github.com/nazacd/makonbook-api/internal/platform/ratelimit"
 	"github.com/nazacd/makonbook-api/internal/platform/sms"
 )
@@ -409,18 +410,13 @@ func (s *Service) ChangePassword(ctx context.Context, pr Principal, current, nex
 // support teacher's account that is being joined to their HolliHop card (spec
 // 36.6) is held, or already the card's (people.HoldTeacher).
 func (s *Service) write(ctx context.Context, kind string, id int32, fn func(q *authdb.Queries, id int32) error) error {
-	tx, err := s.db.Begin(ctx)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
-	if id, err = holdPerson(ctx, tx, kind, id); err != nil {
-		return err
-	}
-	if err := fn(authdb.New(tx), id); err != nil {
-		return err
-	}
-	return tx.Commit(ctx)
+	return postgres.InTx(ctx, s.db, func(tx pgx.Tx) error {
+		held, err := holdPerson(ctx, tx, kind, id)
+		if err != nil {
+			return err
+		}
+		return fn(authdb.New(tx), held)
+	})
 }
 
 func holdPerson(ctx context.Context, tx pgx.Tx, kind string, id int32) (int32, error) {

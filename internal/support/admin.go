@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/nazacd/makonbook-api/internal/people"
+	"github.com/nazacd/makonbook-api/internal/platform/postgres"
 	"github.com/nazacd/makonbook-api/internal/platform/scope"
 	"github.com/nazacd/makonbook-api/internal/support/supportdb"
 )
@@ -42,7 +43,7 @@ type AdminTeacher struct {
 // Teachers lists the support teachers of the admin's branches.
 func (s *Service) Teachers(ctx context.Context, sc scope.Offices) ([]AdminTeacher, error) {
 	q := supportdb.New(s.pool)
-	if err := s.closeOld(ctx, q); err != nil {
+	if err := s.closeOldNow(ctx); err != nil {
 		return nil, err
 	}
 	rows, err := q.AdminTeachers(ctx, supportdb.AdminTeachersParams{AllOffices: sc.All, OfficeIds: sc.List()})
@@ -184,6 +185,12 @@ type AdminTeacherDetail struct {
 	OffBy *string    `json:"off_by"`
 	// CanSwitchOn: POST …/on works.
 	CanSwitchOn bool `json:"can_switch_on"`
+	// Joined: they came from an account made here, so they stay a support
+	// teacher whatever their lessons in HolliHop, until switched off or fired.
+	Joined bool `json:"joined"`
+	// Deleted: HolliHop doesn't list them any more. They can't come back
+	// under this card: a new account is the way.
+	Deleted bool `json:"deleted"`
 	// Overlaps are planned sessions at one hour: two accounts of theirs were
 	// joined, and both had one.
 	Overlaps []Overlap  `json:"overlaps"`
@@ -231,10 +238,29 @@ func (s *Service) adminTeacher(ctx context.Context, q *supportdb.Queries, sc sco
 	return t, err
 }
 
+// lockTeacher locks a support teacher of the admin's branches to change
+// them, and reads them as they are then. The teacher's row comes first, as
+// in a join (people.HoldTeacher): the log's foreign key takes it anyway, and
+// after the support record it could wait for a join that waits for this. An
+// account joined to its card meanwhile isn't there any more (ErrNotFound).
+func (s *Service) lockTeacher(ctx context.Context, tx pgx.Tx, q *supportdb.Queries, sc scope.Offices, teacher int32) (supportdb.GetSupportTeacherRow, error) {
+	if held, err := people.HoldTeacher(ctx, tx, teacher); errors.Is(err, people.ErrNotFound) || (err == nil && held != teacher) {
+		return supportdb.GetSupportTeacherRow{}, ErrNotFound
+	} else if err != nil {
+		return supportdb.GetSupportTeacherRow{}, err
+	}
+	if _, err := q.LockSupportTeacher(ctx, teacher); errors.Is(err, pgx.ErrNoRows) {
+		return supportdb.GetSupportTeacherRow{}, ErrNotFound
+	} else if err != nil {
+		return supportdb.GetSupportTeacherRow{}, err
+	}
+	return s.adminTeacher(ctx, q, sc, teacher)
+}
+
 // Teacher is a support teacher's page in the panel.
 func (s *Service) Teacher(ctx context.Context, sc scope.Offices, teacher int32) (AdminTeacherDetail, error) {
 	q := supportdb.New(s.pool)
-	if err := s.closeOld(ctx, q); err != nil {
+	if err := s.closeOldNow(ctx); err != nil {
 		return AdminTeacherDetail{}, err
 	}
 	t, err := s.adminTeacher(ctx, q, sc, teacher)
@@ -264,7 +290,7 @@ func (s *Service) Teacher(ctx context.Context, sc scope.Offices, teacher int32) 
 	// was joined to: without the role it would be a teacher of nothing, and
 	// its page has the log.
 	out.Removable = !used && !t.MadeHere && !t.Joined
-	out.CanSwitchOn = canSwitchOn(t)
+	out.CanSwitchOn, out.Joined, out.Deleted = canSwitchOn(t), t.Joined, t.Deleted
 	out.Overlaps = overlapsOf(p.Sessions, s.now())
 	if t.MadeHere {
 		out.Account = &Account{FirstName: t.AccountFirst, LastName: t.AccountLast, Phone: t.PhoneRaw}
@@ -293,8 +319,11 @@ func (s *Service) AddTeacher(ctx context.Context, sc scope.Offices, by string, i
 	if err := in.check(sc); err != nil {
 		return AdminTeacherDetail{}, err
 	}
-	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+	err := postgres.InTx(ctx, s.pool, func(tx pgx.Tx) error {
 		q := supportdb.New(tx)
+		if _, err := people.HoldTeacher(ctx, tx, in.TeacherID); err != nil && !errors.Is(err, people.ErrNotFound) {
+			return err
+		}
 		employed, err := q.TeacherState(ctx, in.TeacherID)
 		if errors.Is(err, pgx.ErrNoRows) || (err == nil && !employed) {
 			return &InputError{"choose a teacher who works at SAT MAKON now"}
@@ -349,15 +378,9 @@ func (s *Service) ChangeTeacher(ctx context.Context, sc scope.Offices, by string
 	if err := in.check(sc); err != nil {
 		return AdminTeacherDetail{}, err
 	}
-	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+	err := postgres.InTx(ctx, s.pool, func(tx pgx.Tx) error {
 		q := supportdb.New(tx)
-		if _, err := s.adminTeacher(ctx, q, sc, teacher); err != nil {
-			return err
-		}
-		if _, err := q.LockSupportTeacher(ctx, teacher); err != nil {
-			return err
-		}
-		was, err := s.adminTeacher(ctx, q, sc, teacher) // as it is under the lock
+		was, err := s.lockTeacher(ctx, tx, q, sc, teacher)
 		if err != nil {
 			return err
 		}
@@ -415,12 +438,9 @@ func (s *Service) SetHours(ctx context.Context, sc scope.Offices, by string, tea
 	if err != nil {
 		return AdminTeacherDetail{}, err
 	}
-	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+	err = postgres.InTx(ctx, s.pool, func(tx pgx.Tx) error {
 		q := supportdb.New(tx)
-		if _, err := s.adminTeacher(ctx, q, sc, teacher); err != nil {
-			return err
-		}
-		if _, err := q.LockSupportTeacher(ctx, teacher); err != nil {
+		if _, err := s.lockTeacher(ctx, tx, q, sc, teacher); err != nil {
 			return err
 		}
 		if err := s.logChange(ctx, q, teacher, by, "hours", nil); err != nil {
@@ -438,17 +458,14 @@ func (s *Service) SetHours(ctx context.Context, sc scope.Offices, by string, tea
 // request or a session; one who had is switched off instead, and so is an
 // account made here.
 func (s *Service) RemoveTeacher(ctx context.Context, sc scope.Offices, by string, teacher int32) error {
-	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+	err := postgres.InTx(ctx, s.pool, func(tx pgx.Tx) error {
 		q := supportdb.New(tx)
-		t, err := s.adminTeacher(ctx, q, sc, teacher)
+		t, err := s.lockTeacher(ctx, tx, q, sc, teacher)
 		if err != nil {
 			return err
 		}
 		if t.MadeHere || t.Joined {
 			return &StateError{CodeUsed, "Their account was made here: switch them off instead."}
-		}
-		if _, err := q.LockSupportTeacher(ctx, teacher); err != nil {
-			return err
 		}
 		used, err := q.SupportTeacherUsed(ctx, teacher)
 		if err != nil {
@@ -585,7 +602,7 @@ type Lessons struct {
 // waiting, in the admin's branches (one support teacher's, when teacher > 0).
 func (s *Service) Lessons(ctx context.Context, sc scope.Offices, since, until time.Time, teacher int32) (Lessons, error) {
 	q := supportdb.New(s.pool)
-	if err := s.closeOld(ctx, q); err != nil {
+	if err := s.closeOldNow(ctx); err != nil {
 		return Lessons{}, err
 	}
 	topics, err := allTopics(ctx, q)
@@ -636,14 +653,34 @@ func (s *Service) Lessons(ctx context.Context, sc scope.Offices, since, until ti
 	return out, nil
 }
 
+// holdSessionTeacher holds a session's teacher before the session is locked
+// (the order of lockTeacher).
+func holdSessionTeacher(ctx context.Context, tx pgx.Tx, q *supportdb.Queries, id string) error {
+	uid, ok := parseUUID(id)
+	if !ok {
+		return ErrNotFound
+	}
+	teacher, err := q.SessionTeacher(ctx, uid)
+	if err != nil {
+		return err // no rows: not found
+	}
+	if _, err := people.HoldTeacher(ctx, tx, teacher); !errors.Is(err, people.ErrNotFound) {
+		return err
+	}
+	return nil
+}
+
 // AdminCancelSession is the office cancelling a session of its branches.
 func (s *Service) AdminCancelSession(ctx context.Context, sc scope.Offices, id, reason string) error {
 	reason, err := trimmed(reason, reasonMax, "the reason")
 	if err != nil {
 		return err
 	}
-	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+	return postgres.InTx(ctx, s.pool, func(tx pgx.Tx) error {
 		q := supportdb.New(tx)
+		if err := holdSessionTeacher(ctx, tx, q, id); err != nil {
+			return err
+		}
 		row, err := s.sessionFor(ctx, q, 0, id, sc.Has)
 		if err != nil {
 			return err

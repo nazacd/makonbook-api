@@ -372,27 +372,47 @@ func TestSyncJoinsOnlyInVouchedBranches(t *testing.T) {
 		elsewhere(src, "2026-09-01")
 		waits(t, pool, r, svc, token)
 		// Whoever made it speaks for another branch, not for this one.
-		exec(t, pool, `UPDATE support_teachers SET vouched_offices = '{3,5}'`)
+		exec(t, pool, `INSERT INTO admin_access (member_type, member_id, name, role, office_ids) VALUES ('Employee', 1, 'A', 'admin', '{3,5}');
+			UPDATE support_teachers SET vouched_type = 'Employee', vouched_id = 1, vouched_offices = '{3,5}'`)
 		waits(t, pool, r, svc, token)
 		// They get a lesson in NOVZA, from a day soon.
 		src.units[0].ScheduleItems = append(src.units[0].ScheduleItems, hollihop.ScheduleItem{ID: 3, BeginDate: "2026-10-20",
 			BeginTime: "16:00", EndTime: "17:00", Weekdays: 2, TeacherIDs: []int32{77}})
 		joins(t, r)
 	})
-	t.Run("made by someone of both branches", func(t *testing.T) {
-		pool, src, r, svc := office(t)
-		officeAccount(t, pool, svc, "Test")
-		exec(t, pool, `UPDATE support_teachers SET vouched_offices = '{3,4}'`)
-		elsewhere(src, "2026-10-20") // within 14 days
-		joins(t, r)
-	})
-	t.Run("made by someone of every branch", func(t *testing.T) {
-		pool, src, r, svc := office(t)
-		officeAccount(t, pool, svc, "Test")
-		exec(t, pool, `UPDATE support_teachers SET vouched_all = true`)
-		elsewhere(src, "2026-09-01")
-		joins(t, r)
-	})
+	// Who made it, with their branches then, and what they have now: their
+	// word is good where both hold.
+	for _, c := range []struct {
+		what, vouched, access string
+		joined                bool
+	}{
+		{"made by someone of both branches", "false, '{3,4}'", "'admin', '{3,4}'", true},
+		{"made by someone of every branch", "true, '{}'", "'manager', '{}'", true},
+		{"of every branch then, of both now", "true, '{}'", "'admin', '{3,4}'", true},
+		{"of every branch then, of the account's now", "true, '{}'", "'admin', '{3}'", false},
+		{"of both then, of the account's now", "false, '{3,4}'", "'admin', '{3}'", false},
+		{"of the account's then, of both now", "false, '{3}'", "'admin', '{3,4}'", false},
+		{"without the support right now", "true, '{}'", "'examiner', '{}'", false},
+		{"off the panel now", "true, '{}'", "", false},
+	} {
+		t.Run(c.what, func(t *testing.T) {
+			pool, src, r, svc := office(t)
+			_, token := officeAccount(t, pool, svc, "Test")
+			exec(t, pool, `UPDATE support_teachers SET vouched_type = 'Employee', vouched_id = 1, (vouched_all, vouched_offices) = (`+c.vouched+`::int[])`)
+			if c.access != "" {
+				exec(t, pool, `INSERT INTO admin_access (member_type, member_id, name, role, office_ids) VALUES ('Employee', 1, 'A', `+c.access+`)`)
+			}
+			elsewhere(src, "2026-10-20") // within 14 days
+			if c.joined {
+				joins(t, r)
+			} else {
+				waits(t, pool, r, svc, token)
+				// The account's own branch needs nobody's word.
+				src.units[1].OfficeOrCompanyID, src.units[1].OfficeOrCompanyName = 3, "NOVZA"
+				joins(t, r)
+			}
+		})
+	}
 	t.Run("another branch's support teacher", func(t *testing.T) {
 		pool, src, r, svc := office(t)
 		_, token := officeAccount(t, pool, svc, "Test")
@@ -402,7 +422,45 @@ func TestSyncJoinsOnlyInVouchedBranches(t *testing.T) {
 			INSERT INTO support_teachers (teacher_id, office_id, added_by) VALUES (77, 4, 'x')`)
 		src.teachers[1].LastName = "Test"
 		waits(t, pool, r, svc, token)
-		exec(t, pool, `UPDATE support_teachers SET vouched_offices = '{4}' WHERE teacher_id < 0`)
+		exec(t, pool, `INSERT INTO admin_access (member_type, member_id, name, role, office_ids) VALUES ('Employee', 1, 'A', 'admin', '{4}');
+			UPDATE support_teachers SET vouched_type = 'Employee', vouched_id = 1, vouched_offices = '{4}' WHERE teacher_id < 0`)
 		joins(t, r)
 	})
+}
+
+// A card deleted in HolliHop isn't one without lessons: the sync marks it,
+// and a new account with the number is possible.
+func TestDeletedCardIsMarked(t *testing.T) {
+	pool, src, r, svc := office(t)
+	officeAccount(t, pool, svc, "Test")
+	card(src, 77, "Aziza", "Test", "+998935550010")
+	run(t, r)
+	marked := func() int { return count(t, pool, `SELECT count(*) FROM teachers WHERE missing_at IS NOT NULL`) }
+	src.units[0].ScheduleItems[0].TeacherIDs = []int32{10} // no lessons, listed still
+	run(t, r)
+	if marked() != 0 || count(t, pool, `SELECT count(*) FROM teachers WHERE id = 77 AND deactivated_at IS NULL`) != 1 {
+		t.Error("without lessons is taken for deleted")
+	}
+	gone := src.teachers[1]
+	src.teachers = src.teachers[:1]
+	for range 2 {
+		run(t, r)
+		if marked() != 1 || count(t, pool, `SELECT count(*) FROM teachers WHERE id = 77 AND missing_at IS NOT NULL AND deactivated_at IS NOT NULL`) != 1 {
+			t.Error("the deleted card isn't marked and let go")
+		}
+	}
+	// Someone new with their number and name: the deleted card is out of it.
+	id, token := officeAccount(t, pool, svc, "Test")
+	if res := run(t, r); len(res.JoinedTeachers) != 0 || text(t, pool, reason) != "none" {
+		t.Errorf("the new account: %+v", res)
+	}
+	if p, err := svc.Authenticate(t.Context(), token); err != nil || p.ID != id {
+		t.Errorf("the new account's session: %+v %v", p, err)
+	}
+	// Listed again: theirs again.
+	src.teachers = append(src.teachers, gone)
+	run(t, r)
+	if marked() != 0 {
+		t.Error("listed again, and still marked")
+	}
 }

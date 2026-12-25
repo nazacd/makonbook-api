@@ -1756,6 +1756,8 @@ type SupportTeacher struct {
 	UpdatedAt      pgtype.Timestamptz
 	EndedAt        pgtype.Timestamptz
 	EndedBy        pgtype.Text
+	VouchedType    string
+	VouchedID      int32
 	VouchedAll     bool
 	VouchedOffices []int32
 }
@@ -1802,6 +1804,7 @@ type Teacher struct {
 	FirstNameCustom pgtype.Text
 	LastNameCustom  pgtype.Text
 	Source          string
+	MissingAt       pgtype.Timestamptz
 }
 
 type TeacherPortrait struct {

@@ -13,12 +13,17 @@ import (
 
 	"github.com/nazacd/makonbook-api/internal/people/peopledb"
 	"github.com/nazacd/makonbook-api/internal/platform/names"
+	"github.com/nazacd/makonbook-api/internal/platform/postgres"
+	"github.com/nazacd/makonbook-api/internal/platform/scope"
 )
 
 // Support teachers' accounts the office makes in the panel for people
 // HolliHop has no card for (spec 36.6): rows of teachers with source
 // 'office' and ids of their own. The support feature decides who may; here
 // are the rows, who has a number, and the sync's join (joinOfficeAccounts).
+
+// DB is the database, or a transaction, for the reads above and below.
+type DB = peopledb.DBTX
 
 // phonesLock is the advisory lock of whoever gives out numbers.
 const phonesLock int64 = 0x4d616b50686f6e65 // "MakPhone"
@@ -30,6 +35,45 @@ func LockPhones(ctx context.Context, tx pgx.Tx) error {
 	return peopledb.New(tx).LockPhones(ctx, phonesLock)
 }
 
+// How long GiveNumbers waits for a sync's transaction (a few seconds in a full
+// run), and how often it looks.
+const (
+	numbersWait  = 5 * time.Second
+	numbersEvery = 100 * time.Millisecond
+)
+
+var errNumbersHeld = errors.New("the numbers are being given out")
+
+// GiveNumbers runs fn in a transaction that is the only one to give numbers
+// out (LockPhones), for a request: it never waits for the lock with a
+// connection in its hand, because a few such requests would hold every
+// connection the API has while a sync runs, and everyone else would wait. It
+// tries, gives the connection back and tries again; after numbersWait it is
+// postgres.ErrBusy. fn may run more than once (postgres.InTx).
+func GiveNumbers(ctx context.Context, db postgres.Beginner, fn func(tx pgx.Tx) error) error {
+	for until := time.Now().Add(numbersWait); ; {
+		err := postgres.InTx(ctx, db, func(tx pgx.Tx) error {
+			if ok, err := peopledb.New(tx).TryLockPhones(ctx, phonesLock); err != nil {
+				return err
+			} else if !ok {
+				return errNumbersHeld
+			}
+			return fn(tx)
+		})
+		if !errors.Is(err, errNumbersHeld) {
+			return err
+		}
+		if time.Now().After(until) {
+			return postgres.ErrBusy
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(numbersEvery):
+		}
+	}
+}
+
 // lastOfficeID: the office's accounts have this id and those below.
 const lastOfficeID = -1000001
 
@@ -38,14 +82,15 @@ const lastOfficeID = -1000001
 // written first, and moved by the join, or it waits for a join in progress
 // and is written for the HolliHop teacher they are now. It answers the id to
 // write to, and comes before any other lock the transaction takes on their
-// rows. Only the office's accounts are ever joined away (spec 36.6).
+// rows: the teacher's row first, then the support record, then what hangs on
+// it, is the order JoinTeacher takes them in too, so neither can lock the
+// other. Of two teachers the smaller id comes first. Only the office's
+// accounts are ever joined away (spec 36.6), but the card's row is held as
+// well: the join changes both.
 func HoldTeacher(ctx context.Context, tx pgx.Tx, id int32) (int32, error) {
-	if id > lastOfficeID {
-		return id, nil
-	}
 	q := peopledb.New(tx)
 	held, err := q.HoldTeacher(ctx, id)
-	if errors.Is(err, pgx.ErrNoRows) {
+	if errors.Is(err, pgx.ErrNoRows) && id <= lastOfficeID {
 		held, err = q.JoinedInto(ctx, strconv.Itoa(int(id)))
 	}
 	if err != nil {
@@ -216,7 +261,7 @@ const (
 //
 // One pair that can't be joined never stops the run: its savepoint is rolled
 // back and the pair is shown.
-func joinOfficeAccounts(ctx context.Context, tx pgx.Tx, q *peopledb.Queries, plan *loginPlan, today time.Time, res *Result) error {
+func joinOfficeAccounts(ctx context.Context, tx pgx.Tx, q *peopledb.Queries, plan *loginPlan, s Snapshot, res *Result) error {
 	accounts, err := q.OfficeTeachers(ctx)
 	if err != nil {
 		return fmt.Errorf("the office's accounts: %w", err)
@@ -251,7 +296,7 @@ func joinOfficeAccounts(ctx context.Context, tx pgx.Tx, q *peopledb.Queries, pla
 		case one.Kind == KindStudent:
 			reason = JoinStudent
 		case names.Same(names.Name{First: a.FirstName, Last: a.LastName}, names.Name{First: one.FirstName, Last: one.LastName}) && !apart[[2]int32{a.ID, one.ID}]:
-			may, err := mayJoin(ctx, q, a, one.ID, today)
+			may, err := mayJoin(ctx, q, a, one.ID, s)
 			if err != nil {
 				return err
 			}
@@ -301,15 +346,23 @@ func joinOfficeAccounts(ctx context.Context, tx pgx.Tx, q *peopledb.Queries, pla
 // made it could speak for that teacher, since nobody is asked: the card
 // teaches in the account's own branch (now or within TeacherLeadDays), or
 // the one who last wrote the account's name and number has the support right
-// in every branch the card teaches in. A card that is a support teacher
+// in every branch the card teaches in, then and still. A card that is a support teacher
 // already must be so in one of those branches too. Otherwise someone with
 // the right for both decides, so an account made with another branch's
 // teacher's name and number is never theirs by itself.
-func mayJoin(ctx context.Context, q *peopledb.Queries, a peopledb.OfficeTeachersRow, card int32, today time.Time) (bool, error) {
-	if a.VouchedAll {
-		return true, nil
+func mayJoin(ctx context.Context, q *peopledb.Queries, a peopledb.OfficeTeachersRow, card int32, s Snapshot) (bool, error) {
+	// The maker's word is good where it was then and is now: someone who left
+	// the panel, or lost a branch, no longer speaks for it.
+	var now scope.Offices
+	if s.SupportRights != nil && a.VouchedType != "" {
+		var err error
+		if now, err = s.SupportRights(ctx, a.VouchedType, a.VouchedID); err != nil {
+			return false, fmt.Errorf("the rights of who made account %d: %w", a.ID, err)
+		}
 	}
-	vouched := func(office int32) bool { return slices.Contains(a.VouchedOffices, office) }
+	vouched := func(office int32) bool {
+		return now.Has(office) && (a.VouchedAll || slices.Contains(a.VouchedOffices, office))
+	}
 	support, err := q.SupportOfficeOf(ctx, card)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return false, fmt.Errorf("the card's support branch: %w", err)
@@ -317,14 +370,30 @@ func mayJoin(ctx context.Context, q *peopledb.Queries, a peopledb.OfficeTeachers
 	if err == nil && support != a.OfficeID && !vouched(support) {
 		return false, nil
 	}
-	teaches, err := q.CardOffices(ctx, peopledb.CardOfficesParams{TeacherID: card, Today: date(today), Soon: date(today.AddDate(0, 0, TeacherLeadDays))})
+	teaches, err := teachingOffices(ctx, q, card, s.Today)
 	if err != nil {
-		return false, fmt.Errorf("the card's branches: %w", err)
+		return false, err
 	}
-	if slices.Contains(teaches, a.OfficeID) {
+	if slices.Contains(teaches, a.OfficeID) || (a.VouchedAll && now.All) {
 		return true, nil
 	}
 	return len(teaches) > 0 && !slices.ContainsFunc(teaches, func(o int32) bool { return !vouched(o) }), nil
+}
+
+// TeachingOffices are the branches a teacher has lessons in: now, or from a
+// day within TeacherLeadDays. None for a teacher between lessons: HolliHop's
+// schedule, which each sync stores anew, doesn't say for certain where they
+// belonged before.
+func TeachingOffices(ctx context.Context, db peopledb.DBTX, teacher int32, today time.Time) ([]int32, error) {
+	return teachingOffices(ctx, peopledb.New(db), teacher, today)
+}
+
+func teachingOffices(ctx context.Context, q *peopledb.Queries, teacher int32, today time.Time) ([]int32, error) {
+	out, err := q.CardOffices(ctx, peopledb.CardOfficesParams{TeacherID: teacher, Today: date(today), Soon: date(today.AddDate(0, 0, TeacherLeadDays))})
+	if err != nil {
+		return nil, fmt.Errorf("the branches of teacher %d: %w", teacher, err)
+	}
+	return out, nil
 }
 
 // tryJoin joins in a savepoint, so a failure leaves the run as it was.

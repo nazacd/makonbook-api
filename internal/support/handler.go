@@ -13,6 +13,7 @@ import (
 	"github.com/nazacd/makonbook-api/internal/auth"
 	"github.com/nazacd/makonbook-api/internal/people"
 	"github.com/nazacd/makonbook-api/internal/platform/httpx"
+	"github.com/nazacd/makonbook-api/internal/platform/postgres"
 )
 
 const (
@@ -80,6 +81,8 @@ func (h *Handler) fail(w http.ResponseWriter, r *http.Request, what string, err 
 	var phone *PhoneError
 	var off *OffError
 	switch {
+	case errors.Is(err, postgres.ErrBusy):
+		httpx.WriteBusy(w, r)
 	case errors.As(err, &phone):
 		httpx.WriteJSON(w, r, http.StatusConflict, map[string]any{"error": map[string]any{
 			"code": phone.Code, "message": phone.Message, "teacher": phone.Teacher, "request_id": httpx.RequestID(r.Context())}})
@@ -388,13 +391,15 @@ func (h *Handler) adminRemove(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+func makerOf(p admin.Principal) Maker { return Maker{Name: p.Name, Type: p.MemberType, ID: p.MemberID} }
+
 func (h *Handler) adminCreateAccount(w http.ResponseWriter, r *http.Request) {
 	var in NewAccountInput
 	if !httpx.DecodeJSON(w, r, &in) {
 		return
 	}
 	p, _ := admin.PrincipalFrom(r.Context())
-	out, err := h.svc.CreateAccount(r.Context(), p.Scope(), p.Name, in)
+	out, err := h.svc.CreateAccount(r.Context(), p.Scope(), makerOf(p), in)
 	h.adminDetail(w, r, "make a support teacher's account", http.StatusCreated, out, err)
 }
 
@@ -408,7 +413,7 @@ func (h *Handler) adminChangeAccount(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p, _ := admin.PrincipalFrom(r.Context())
-	out, err := h.svc.ChangeAccount(r.Context(), p.Scope(), p.Name, id, in)
+	out, err := h.svc.ChangeAccount(r.Context(), p.Scope(), makerOf(p), id, in)
 	h.adminDetail(w, r, "change a support teacher's account", http.StatusOK, out, err)
 }
 

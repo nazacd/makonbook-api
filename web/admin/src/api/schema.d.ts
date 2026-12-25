@@ -6017,7 +6017,9 @@ export interface paths {
          * @description Spec 36.6. What was cancelled stays cancelled, and their teachers are attached again by hand. An account made
          *     here starts like a new one: the last 4 digits of the phone, once (409 as when making one, if the number is
          *     someone's by now), and so does a teacher joined from one whose card has no lessons any more. 409 `support_on`
-         *     when they are on, `support_off` when they are fired in HolliHop, or were chosen from it and have no lessons there.
+         *     when they are on, `support_off` when they are fired in HolliHop, deleted there (make a new account), or were chosen
+         *     from it and have no lessons there. 503 `unavailable` with `Retry-After` when a sync is giving the numbers out
+         *     for longer than a few seconds, as for every change of an account.
          */
         post: operations["adminSwitchSupportOn"];
         delete?: never;
@@ -6061,8 +6063,9 @@ export interface paths {
          * They are one person; join them
          * @description Spec 36.6. Everything of the account (password, sessions, linked accounts, attached teachers, checks, support
          *     lessons, ratings) becomes the HolliHop teacher's, and the account goes. It can't be undone. It needs the
-         *     support right for both people: the teacher one the admin may choose from HolliHop, and of their branches if a
-         *     support teacher already (403 `support_ask_manager`). 409 `support_not_joinable`: a student's number, several
+         *     support right for both people: the teacher has a lesson in one of the admin's branches (now, or within 14 days),
+         *     and is of their branches if a support teacher already; a teacher with no lesson now is for someone who sees
+         *     every branch (403 `support_ask_manager`). 409 `support_not_joinable`: a student's number, several
          *     HolliHop people have it, or the teacher no longer works.
          */
         post: operations["adminJoinSupportAccount"];
@@ -10092,6 +10095,10 @@ export interface components {
             off_by: string | null;
             /** @description POST …/on works: they are off (and not gone from HolliHop), or a joined support teacher let go while their card had no lessons */
             can_switch_on: boolean;
+            /** @description They came from an account made here: they stay a support teacher whatever their lessons in HolliHop, until switched off here or fired there */
+            joined: boolean;
+            /** @description HolliHop doesn't list their card any more; if they work here again, a new account is the way */
+            deleted: boolean;
             /** @description Planned sessions at one hour, both kept when two accounts of theirs were joined */
             overlaps: {
                 /** Format: date-time */
@@ -10176,7 +10183,7 @@ export interface components {
             /** @description The admin has the support right for both people; otherwise a manager decides */
             can_decide: boolean;
             /**
-             * @description name: not exactly the same first name and surname; branch: the same, but the teacher teaches (or gives support lessons) in a branch that neither is the account's nor belongs to who made it; student: a student's number; shared: several HolliHop people have it; failed: the sync tried to join them and couldn't
+             * @description name: not exactly the same first name and surname; branch: the same, but the teacher teaches (or gives support lessons) in a branch that neither is the account's nor belongs to who made it (as their rights are now); student: a student's number; shared: several HolliHop people have it; failed: the sync tried to join them and couldn't
              * @enum {string}
              */
             reason: "name" | "branch" | "student" | "shared" | "failed";

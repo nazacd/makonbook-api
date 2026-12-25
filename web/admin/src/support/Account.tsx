@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from 'react';
+import { Link } from 'react-router';
 
 import { ApiError } from '../api/client';
 import { useAttached, useChangeSupportAccount, useSwitchSupport, type SupportTeacherDetail } from '../api/hooks';
@@ -66,6 +67,18 @@ export function AccountPanel({ data, account }: { data: SupportTeacherDetail; ac
   );
 }
 
+/** HolliHop deleted their card: the way back is a new account. */
+export function DeletedNotice() {
+  return (
+    <Notice tone="warning" title={t('Gone from HolliHop')}>
+      <p style={{ margin: '0 0 6px' }}>
+        {t('HolliHop no longer has their card, so they can’t be switched on. If they work here again, add them as a new support teacher with the same phone. What they did before stays on this page.')}
+      </p>
+      <Link to="/support/teachers?add=new">{t('Add a new support teacher')}</Link>
+    </Notice>
+  );
+}
+
 /** Switches off (saying what goes with it), or says who did and switches on. */
 export function SwitchPanel({ data }: { data: SupportTeacherDetail }) {
   const p = data.profile;
@@ -128,6 +141,11 @@ export function SwitchPanel({ data }: { data: SupportTeacherDetail }) {
               ? t('When they leave: they are signed out everywhere and can’t sign in, and students no longer find them. The history stays, and the account can be switched on again.')
               : t('They stay a teacher, only without support lessons and homework checks. The history stays, and the role can be switched on again.')}
           </div>
+          {data.joined && (
+            <div className="small" style={{ marginTop: 6 }}>
+              {t('When they leave SATMAKON, use “Switch off” here: ending their lessons in HolliHop doesn’t end their access by itself.')}
+            </div>
+          )}
         </span>
         {!asking && (
           <button className="btn danger" onClick={() => setAsking(true)}>

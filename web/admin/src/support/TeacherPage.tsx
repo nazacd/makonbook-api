@@ -17,7 +17,7 @@ import { dateTime } from '../lib/dates';
 import { useNow } from '../lib/now';
 import { quoted } from '../school/charts';
 import { AttachedTeachers } from './Attached';
-import { AccountPanel, SupportLog, SwitchPanel } from './Account';
+import { AccountPanel, DeletedNotice, SupportLog, SwitchPanel } from './Account';
 import { AboutFields, BranchAndSubjects, HoursEditor, recordInput, SessionChip, sessionWhen, Stars, STUDENT_STATUS, SUBJECT, type SupportRecord } from './common';
 
 // A support teacher (spec 36.2): the record the office keeps, the weekly
@@ -102,6 +102,7 @@ function Teacher({ data }: { data: SupportTeacherDetail }) {
           </div>
         )}
       </div>
+      {data.deleted && <DeletedNotice />}
       {(data.off_at || data.can_switch_on) && <SwitchPanel data={data} />}
       {data.overlaps.length > 0 && (
         <Notice tone="warning" title={t('Planned lessons at one hour')}>
@@ -113,7 +114,7 @@ function Teacher({ data }: { data: SupportTeacherDetail }) {
           </ul>
         </Notice>
       )}
-      {!data.employed && !data.account && !data.off_at && !data.can_switch_on && (
+      {!data.employed && !data.account && !data.off_at && !data.can_switch_on && !data.deleted && (
         <Notice tone="warning" title={t('Gone from HolliHop')}>
           {t('HolliHop says they were fired or no longer lists them, so students don’t see them and they can’t sign in. Their sessions and history stay here.')}
         </Notice>

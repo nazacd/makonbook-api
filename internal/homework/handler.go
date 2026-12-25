@@ -12,6 +12,7 @@ import (
 	"github.com/nazacd/makonbook-api/internal/auth"
 	"github.com/nazacd/makonbook-api/internal/people"
 	"github.com/nazacd/makonbook-api/internal/platform/httpx"
+	"github.com/nazacd/makonbook-api/internal/platform/postgres"
 )
 
 // CodeInvalid is a request that can't be right.
@@ -66,6 +67,8 @@ func (h *Handler) fail(w http.ResponseWriter, r *http.Request, what string, err 
 	var clash *ClashError
 	var unmarked *UnmarkedError
 	switch {
+	case errors.Is(err, postgres.ErrBusy):
+		httpx.WriteBusy(w, r)
 	case errors.As(err, &unmarked):
 		httpx.WriteJSON(w, r, http.StatusConflict, map[string]any{"error": map[string]any{
 			"code": CodeUnmarked, "message": unmarked.Error(), "unmarked": unmarked.Unmarked, "request_id": httpx.RequestID(r.Context())}})

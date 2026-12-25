@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -100,6 +101,14 @@ func (in *AccountInput) check() error {
 type NewAccountInput struct {
 	AccountInput
 	TeacherInput
+}
+
+// Maker is the admin who writes an account's name and number: as in
+// admin_access, so their rights can be looked at again.
+type Maker struct {
+	Name string
+	Type string
+	ID   int32
 }
 
 // Account is what the office keeps of someone made here.
@@ -252,7 +261,7 @@ func (s *Service) phoneFree(ctx context.Context, tx pgx.Tx, q *supportdb.Queries
 
 // CreateAccount makes a support teacher HolliHop has no card for. They sign
 // in with the phone, the first time with its last 4 digits (spec 7).
-func (s *Service) CreateAccount(ctx context.Context, sc scope.Offices, by string, in NewAccountInput) (AdminTeacherDetail, error) {
+func (s *Service) CreateAccount(ctx context.Context, sc scope.Offices, by Maker, in NewAccountInput) (AdminTeacherDetail, error) {
 	if err := in.AccountInput.check(); err != nil {
 		return AdminTeacherDetail{}, err
 	}
@@ -260,11 +269,8 @@ func (s *Service) CreateAccount(ctx context.Context, sc scope.Offices, by string
 		return AdminTeacherDetail{}, err
 	}
 	var id int32
-	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+	err := people.GiveNumbers(ctx, s.pool, func(tx pgx.Tx) error {
 		q := supportdb.New(tx)
-		if err := people.LockPhones(ctx, tx); err != nil {
-			return err
-		}
 		err := s.phoneFree(ctx, tx, q, sc, in.Phone, 0)
 		if err != nil {
 			return err
@@ -272,13 +278,13 @@ func (s *Service) CreateAccount(ctx context.Context, sc scope.Offices, by string
 		if id, err = people.CreateOfficeTeacher(ctx, tx, in.FirstName, in.LastName, in.Phone); err != nil {
 			return err
 		}
-		if err := s.insertTeacher(ctx, q, id, by, in.TeacherInput); err != nil {
+		if err := s.insertTeacher(ctx, q, id, by.Name, in.TeacherInput); err != nil {
 			return err
 		}
-		if err := vouch(ctx, q, sc, id); err != nil {
+		if err := vouch(ctx, q, sc, by, id); err != nil {
 			return err
 		}
-		return s.logChange(ctx, q, id, by, "added", map[string]any{"made_here": true})
+		return s.logChange(ctx, q, id, by.Name, "added", map[string]any{"made_here": true})
 	})
 	if err != nil {
 		return AdminTeacherDetail{}, err
@@ -289,16 +295,13 @@ func (s *Service) CreateAccount(ctx context.Context, sc scope.Offices, by string
 // ChangeAccount corrects the names and the phone of an account made here
 // (HolliHop's are corrected in HolliHop). A new number signs them out
 // everywhere; their password and linked accounts stay.
-func (s *Service) ChangeAccount(ctx context.Context, sc scope.Offices, by string, teacher int32, in AccountInput) (AdminTeacherDetail, error) {
+func (s *Service) ChangeAccount(ctx context.Context, sc scope.Offices, by Maker, teacher int32, in AccountInput) (AdminTeacherDetail, error) {
 	if err := in.check(); err != nil {
 		return AdminTeacherDetail{}, err
 	}
-	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+	err := people.GiveNumbers(ctx, s.pool, func(tx pgx.Tx) error {
 		q := supportdb.New(tx)
 		if _, err := s.adminTeacher(ctx, q, sc, teacher); err != nil {
-			return err
-		}
-		if err := people.LockPhones(ctx, tx); err != nil {
 			return err
 		}
 		was, err := people.LockOfficeTeacher(ctx, tx, teacher)
@@ -331,11 +334,11 @@ func (s *Service) ChangeAccount(ctx context.Context, sc scope.Offices, by string
 		if err := people.ChangeOfficeTeacher(ctx, tx, people.OfficeTeacher{ID: teacher, FirstName: in.FirstName, LastName: in.LastName, Phone: in.Phone}); err != nil {
 			return err
 		}
-		if err := vouch(ctx, q, sc, teacher); err != nil {
+		if err := vouch(ctx, q, sc, by, teacher); err != nil {
 			return err
 		}
 		detail["fields"] = fields
-		return s.logChange(ctx, q, teacher, by, "changed", detail)
+		return s.logChange(ctx, q, teacher, by.Name, "changed", detail)
 	})
 	if err != nil {
 		return AdminTeacherDetail{}, err
@@ -343,11 +346,11 @@ func (s *Service) ChangeAccount(ctx context.Context, sc scope.Offices, by string
 	return s.Teacher(ctx, sc, teacher)
 }
 
-// vouch keeps whose word an account's name and number are: the branches of
-// the admin who wrote them last. The sync joins the account by itself to a
-// card of another branch only within them (people.mayJoin).
-func vouch(ctx context.Context, q *supportdb.Queries, sc scope.Offices, teacher int32) error {
-	return q.Vouch(ctx, supportdb.VouchParams{TeacherID: teacher, Every: sc.All, OfficeIds: sc.List()})
+// vouch keeps whose word an account's name and number are: the admin who
+// wrote them last, and their branches. The sync joins the account by itself to
+// a card of another branch only within those they still have (people.mayJoin).
+func vouch(ctx context.Context, q *supportdb.Queries, sc scope.Offices, by Maker, teacher int32) error {
+	return q.Vouch(ctx, supportdb.VouchParams{TeacherID: teacher, MemberType: by.Type, MemberID: by.ID, Every: sc.All, OfficeIds: sc.List()})
 }
 
 // SwitchOff ends someone's support role: an account made here is signed out
@@ -361,24 +364,10 @@ func (s *Service) SwitchOff(ctx context.Context, sc scope.Offices, by string, te
 	if err != nil {
 		return AdminTeacherDetail{}, err
 	}
-	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+	err = people.GiveNumbers(ctx, s.pool, func(tx pgx.Tx) error {
 		q := supportdb.New(tx)
-		t, err := s.adminTeacher(ctx, q, sc, teacher)
+		t, err := s.lockTeacher(ctx, tx, q, sc, teacher)
 		if err != nil {
-			return err
-		}
-		if t.MadeHere {
-			if err := people.LockPhones(ctx, tx); err != nil {
-				return err
-			}
-			if _, err := people.LockOfficeTeacher(ctx, tx, teacher); err != nil {
-				return err
-			}
-		}
-		if _, err := q.LockSupportTeacher(ctx, teacher); err != nil {
-			return err
-		}
-		if t, err = s.adminTeacher(ctx, q, sc, teacher); err != nil { // as they are under the lock
 			return err
 		}
 		if t.Ended {
@@ -480,7 +469,7 @@ func (s *Service) SwitchOff(ctx context.Context, sc scope.Offices, by string, te
 // teacher the sync of an earlier image took for gone (a joined one stays
 // while HolliHop doesn't say they are fired: spec 36.6).
 func canSwitchOn(t supportdb.GetSupportTeacherRow) bool {
-	return (t.Ended && (t.MadeHere || t.Employed)) || (t.Joined && !t.Fired && !t.Employed)
+	return (t.Ended && (t.MadeHere || t.Employed)) || (t.Joined && !t.Fired && !t.Deleted && !t.Employed)
 }
 
 // SwitchOn gives the support role back. An account made here signs in again
@@ -488,18 +477,9 @@ func canSwitchOn(t supportdb.GetSupportTeacherRow) bool {
 // a teacher joined from one whom the sync has let go meanwhile, because their
 // card has no lessons.
 func (s *Service) SwitchOn(ctx context.Context, sc scope.Offices, by string, teacher int32) (AdminTeacherDetail, error) {
-	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+	err := people.GiveNumbers(ctx, s.pool, func(tx pgx.Tx) error {
 		q := supportdb.New(tx)
-		if _, err := s.adminTeacher(ctx, q, sc, teacher); err != nil {
-			return err
-		}
-		if err := people.LockPhones(ctx, tx); err != nil {
-			return err
-		}
-		if _, err := q.LockSupportTeacher(ctx, teacher); err != nil {
-			return err
-		}
-		t, err := s.adminTeacher(ctx, q, sc, teacher) // as they are under the locks
+		t, err := s.lockTeacher(ctx, tx, q, sc, teacher)
 		if err != nil {
 			return err
 		}
@@ -507,6 +487,9 @@ func (s *Service) SwitchOn(ctx context.Context, sc scope.Offices, by string, tea
 		case canSwitchOn(t):
 		case t.Employed:
 			return &StateError{CodeOn, "They're on already."}
+		case t.Deleted:
+			return &StateError{CodeOff, "HolliHop no longer has their card, so it can't be switched on. If they work here again, add them as a new " +
+				"support teacher, with the same phone; what they did before stays on this page."}
 		case t.Fired:
 			return &StateError{CodeOff, "They're fired in HolliHop. If they are back, correct it there first."}
 		default:
@@ -577,7 +560,7 @@ func (s *Service) SamePhones(ctx context.Context, sc scope.Offices) ([]SamePhone
 			at := r.LeftAt.Time.UTC()
 			p.LeftAt = &at
 		}
-		if p.CanDecide, err = s.mayDecide(ctx, q, sc, r.PersonKind, r.PersonID); err != nil {
+		if p.CanDecide, err = s.mayDecide(ctx, s.pool, q, sc, r.PersonKind, r.PersonID); err != nil {
 			return nil, err
 		}
 		if p.CanDecide {
@@ -591,9 +574,13 @@ func (s *Service) SamePhones(ctx context.Context, sc scope.Offices) ([]SamePhone
 }
 
 // mayDecide: the admin has the support right for the HolliHop person too. A
-// teacher is one they could choose from HolliHop (mayChoose) and, as a support
-// teacher already, of their branches; a student is of their branches.
-func (s *Service) mayDecide(ctx context.Context, q *supportdb.Queries, sc scope.Offices, kind string, id int32) (bool, error) {
+// teacher teaches in one of their branches (now, or within two weeks) and, as
+// a support teacher already, is of their branches; a student is of their
+// branches. A teacher with no lesson now is anyone's to choose from HolliHop
+// (mayChoose), but not to join or to call someone else: which branch they
+// belong to isn't certain between two terms, and joining can't be undone, so
+// only someone who sees every branch decides.
+func (s *Service) mayDecide(ctx context.Context, db people.DB, q *supportdb.Queries, sc scope.Offices, kind string, id int32) (bool, error) {
 	if sc.All {
 		return true, nil
 	}
@@ -607,13 +594,14 @@ func (s *Service) mayDecide(ctx context.Context, q *supportdb.Queries, sc scope.
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return false, err
 	}
-	return s.mayChoose(ctx, q, sc, id)
+	teaches, err := people.TeachingOffices(ctx, db, id, s.today().Time)
+	return slices.ContainsFunc(teaches, sc.Has), err
 }
 
 // samePhonePair reads a pair to decide about, inside the transaction that
 // does: the account is of the admin's branches (ErrNotFound otherwise), and so
 // is the other (ErrAskManager).
-func (s *Service) samePhonePair(ctx context.Context, q *supportdb.Queries, sc scope.Offices, id int64) (supportdb.SamePhonePairRow, error) {
+func (s *Service) samePhonePair(ctx context.Context, tx pgx.Tx, q *supportdb.Queries, sc scope.Offices, id int64) (supportdb.SamePhonePairRow, error) {
 	r, err := q.SamePhonePair(ctx, id)
 	if errors.Is(err, pgx.ErrNoRows) || (err == nil && !sc.Has(r.OfficeID)) {
 		return r, ErrNotFound
@@ -621,7 +609,7 @@ func (s *Service) samePhonePair(ctx context.Context, q *supportdb.Queries, sc sc
 	if err != nil {
 		return r, err
 	}
-	ok, err := s.mayDecide(ctx, q, sc, r.PersonKind, r.PersonID)
+	ok, err := s.mayDecide(ctx, tx, q, sc, r.PersonKind, r.PersonID)
 	if err == nil && !ok {
 		err = ErrAskManager
 	}
@@ -633,12 +621,9 @@ func (s *Service) samePhonePair(ctx context.Context, q *supportdb.Queries, sc sc
 // account's page is theirs from then on.
 func (s *Service) Join(ctx context.Context, sc scope.Offices, by string, id int64) (int32, error) {
 	var teacher int32
-	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+	err := people.GiveNumbers(ctx, s.pool, func(tx pgx.Tx) error {
 		q := supportdb.New(tx)
-		if err := people.LockPhones(ctx, tx); err != nil {
-			return err
-		}
-		r, err := s.samePhonePair(ctx, q, sc, id)
+		r, err := s.samePhonePair(ctx, tx, q, sc, id)
 		if err != nil {
 			return err
 		}
@@ -663,12 +648,9 @@ func (s *Service) Join(ctx context.Context, sc scope.Offices, by string, id int6
 // LeaveApart records that the two are different people: they are never
 // joined by the sync, and the number is corrected on one side.
 func (s *Service) LeaveApart(ctx context.Context, sc scope.Offices, by string, id int64) ([]SamePhone, error) {
-	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+	err := people.GiveNumbers(ctx, s.pool, func(tx pgx.Tx) error {
 		q := supportdb.New(tx)
-		if err := people.LockPhones(ctx, tx); err != nil {
-			return err
-		}
-		r, err := s.samePhonePair(ctx, q, sc, id)
+		r, err := s.samePhonePair(ctx, tx, q, sc, id)
 		if err != nil {
 			return err
 		}

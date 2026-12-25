@@ -2,9 +2,13 @@ package auth
 
 import (
 	"net/http"
+	"strconv"
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/nazacd/makonbook-api/internal/auth/authdb"
 	"github.com/nazacd/makonbook-api/internal/people"
 )
 
@@ -51,6 +55,69 @@ func TestNumbersAreGivenOutOneAtATime(t *testing.T) {
 		}
 		if p, err := people.NewDirectory(a.pool).ByLoginPhone(t.Context(), c.phone); err != nil || p.ID != id {
 			t.Errorf("%s: the number is %+v's: %v", c.what, p, err)
+		}
+	}
+}
+
+// Sign-ins that wait for a number to be given out (a sync has the numbers for
+// seconds) don't keep the API's database connections meanwhile: a pool of 4,
+// as on the server, still serves everyone else.
+func TestWaitingForNumbersLeavesConnections(t *testing.T) {
+	a := setupTelegram(t)
+	const waiters = 4
+	tickets := make([]string, waiters)
+	for i := range tickets {
+		tickets[i] = a.tgRoundTrip(TelegramSignIn, "", a.tgClaims(int64(7200+i), "99890300008"+strconv.Itoa(i))).Get("ticket")
+	}
+	holder := a.pool
+	cfg := a.pool.Config().Copy()
+	cfg.MaxConns = 4
+	small, err := pgxpool.NewWithConfig(t.Context(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(small.Close)
+	a.svc.db, a.svc.q, a.svc.people = small, authdb.New(small), people.NewDirectory(small)
+
+	login := func() time.Duration {
+		began := time.Now()
+		if _, err := a.svc.Login(t.Context(), "+998901000010", "0010", "web"); err != nil {
+			t.Errorf("sign in: %v", err)
+		}
+		return time.Since(began)
+	}
+	login() // the pool's first connection
+	alone := login()
+
+	tx, err := holder.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := people.LockPhones(t.Context(), tx); err != nil {
+		t.Fatal(err)
+	}
+	signedIn := make(chan error, waiters)
+	for _, ticket := range tickets {
+		go func() {
+			_, err := a.svc.TelegramTicket(t.Context(), ticket, "phone")
+			signedIn <- err
+		}()
+	}
+	time.Sleep(300 * time.Millisecond)
+	const held = 2 * time.Second
+	release := time.AfterFunc(held, func() { _ = tx.Commit(t.Context()) })
+	defer release.Stop()
+	var slowest time.Duration
+	for range 5 {
+		slowest = max(slowest, login())
+	}
+	t.Logf("a password sign-in: %v alone, %v at most while %d others wait", alone.Round(time.Millisecond), slowest.Round(time.Millisecond), waiters)
+	if slowest > held/2 {
+		t.Errorf("a password sign-in took %v while %d others waited for a number", slowest, waiters)
+	}
+	for range waiters {
+		if err := <-signedIn; err != nil {
+			t.Errorf("a waiting sign-in: %v", err)
 		}
 	}
 }

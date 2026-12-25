@@ -21,7 +21,7 @@ SELECT st.teacher_id, coalesce(t.first_name_custom, t.first_name)::text AS first
        (t.deactivated_at IS NULL AND NOT t.fired)::bool AS employed,
        (t.source = 'office')::bool AS made_here, t.first_name AS account_first, t.last_name AS account_last, t.phone_raw,
        ((st.ended_at IS NOT NULL AND NOT st.active) OR (t.source = 'office' AND t.deactivated_at IS NOT NULL))::bool AS ended,
-       coalesce(st.ended_at, t.deactivated_at)::timestamptz AS ended_at, coalesce(st.ended_by, '')::text AS ended_by, t.fired,
+       coalesce(st.ended_at, t.deactivated_at)::timestamptz AS ended_at, coalesce(st.ended_by, '')::text AS ended_by, t.fired, (t.missing_at IS NOT NULL)::bool AS deleted,
        EXISTS (SELECT 1 FROM support_log l WHERE l.teacher_id = st.teacher_id AND l.action = 'joined')::bool AS joined
 FROM support_teachers st
 JOIN teachers t ON t.id = st.teacher_id
@@ -242,6 +242,9 @@ JOIN support_teachers st ON st.teacher_id = s.teacher_id
 WHERE s.id = @id
 FOR UPDATE OF s;
 
+-- name: SessionTeacher :one
+SELECT teacher_id FROM support_sessions WHERE id = @id;
+
 -- name: SessionTaken :one
 SELECT count(*)::int FROM support_requests WHERE session_id = @session_id AND status <> 'cancelled';
 
@@ -333,7 +336,8 @@ VALUES (@teacher_id, @office_id, @headline, @bio, @subjects, @languages, @room, 
 
 -- Who wrote an account's name and number may speak for these branches.
 -- name: Vouch :exec
-UPDATE support_teachers SET vouched_all = @every, vouched_offices = @office_ids::int[] WHERE teacher_id = @teacher_id;
+UPDATE support_teachers SET vouched_type = @member_type, vouched_id = @member_id, vouched_all = @every, vouched_offices = @office_ids::int[]
+WHERE teacher_id = @teacher_id;
 
 -- name: UpdateSupportTeacher :exec
 UPDATE support_teachers SET office_id = @office_id, headline = @headline, bio = @bio, subjects = @subjects,

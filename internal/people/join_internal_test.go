@@ -115,7 +115,8 @@ INSERT INTO students (client_id, hh_student_id, first_name, last_name, phone_raw
 INSERT INTO groups (id, name, discipline, level, learning_type, office_id) VALUES (7, 'Math A', 'MATH', '', 'GROUP', 1);
 INSERT INTO teachers (id, first_name, last_name, phone_raw, fired) SELECT x, 'T', 'T', '', false FROM generate_series(60, 71) x;
 INSERT INTO teachers (id, first_name, last_name, phone_raw, fired, source) VALUES (-2000000, 'T', 'T', '', false, 'office');
-INSERT INTO support_teachers (teacher_id, office_id, added_by) SELECT x, 1, 'x' FROM generate_series(62, 64) x;
+INSERT INTO support_teachers (teacher_id, office_id, added_by, vouched_type, vouched_id) SELECT x, 1, 'x', 'Teacher', -1000001 FROM generate_series(62, 62) x;
+INSERT INTO support_teachers (teacher_id, office_id, added_by) SELECT x, 1, 'x' FROM generate_series(63, 64) x;
 INSERT INTO auth_sessions (id, token_hash, person_kind, person_id, device_id, expires_at) VALUES
   (901, 'a', 'teacher', -1000001, 'phone', now() + interval '1 day'), (902, 'b', 'teacher', 50, 'web', now() + interval '1 day'),
   (903, 'c', 'student', -1000001, 'web', now() + interval '1 day');

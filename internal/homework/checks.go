@@ -13,6 +13,7 @@ import (
 	"github.com/nazacd/makonbook-api/internal/homework/homeworkdb"
 	"github.com/nazacd/makonbook-api/internal/lessons"
 	"github.com/nazacd/makonbook-api/internal/people"
+	"github.com/nazacd/makonbook-api/internal/platform/postgres"
 	"github.com/nazacd/makonbook-api/internal/platform/scope"
 	"github.com/nazacd/makonbook-api/internal/satresults"
 )
@@ -46,7 +47,7 @@ const (
 // group that no longer has a support teacher goes. Checks of past days left
 // open are closed first.
 func (s *Service) Plan(ctx context.Context) error {
-	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error { return s.plan(ctx, homeworkdb.New(tx)) })
+	return postgres.InTx(ctx, s.pool, func(tx pgx.Tx) error { return s.plan(ctx, homeworkdb.New(tx)) })
 }
 
 func (s *Service) plan(ctx context.Context, q *homeworkdb.Queries) error {
@@ -488,7 +489,7 @@ func (s *Service) changeMarks(ctx context.Context, support int32, id string, stu
 	if !ok {
 		return nil, ErrNotFound
 	}
-	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+	err := postgres.InTx(ctx, s.pool, func(tx pgx.Tx) error {
 		q := homeworkdb.New(tx)
 		support, err := hold(ctx, tx, support)
 		if err != nil {
@@ -566,7 +567,7 @@ func (s *Service) Finish(ctx context.Context, support int32, id string, confirm 
 	if !ok {
 		return nil, ErrNotFound
 	}
-	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+	err := postgres.InTx(ctx, s.pool, func(tx pgx.Tx) error {
 		q := homeworkdb.New(tx)
 		var err error
 		if support, err = hold(ctx, tx, support); err != nil {

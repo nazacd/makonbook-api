@@ -66,6 +66,19 @@ func TestSamePhoneNeedsBothBranches(t *testing.T) {
 	if s, b := p.do("GET", "/v1/me", "", token, nil); s != 200 || b["id"] != -1000001.0 {
 		t.Errorf("the account: %d %v", s, b)
 	}
+	// Between two terms the Buxoro teacher has no lesson: which branch they
+	// belong to isn't certain, so it stays a manager's to say.
+	p.exec(`UPDATE schedule_items SET begin_date = current_date - 90, end_date = current_date - 2 WHERE 4 = ANY (teacher_ids)`)
+	for _, what := range []string{"join", "leave"} {
+		if s, b := p.do("POST", path+"/5/"+what, "novza", "", nil); s != 403 || at(b, "error.code") != "support_ask_manager" {
+			t.Errorf("no lessons now, novza %ss: %d %v", what, s, b)
+		}
+	}
+	// Nor is a lesson in Novza that is weeks away.
+	p.exec(`UPDATE schedule_items SET begin_date = current_date + 30, end_date = NULL, group_id = 7 WHERE 4 = ANY (teacher_ids)`)
+	if s, _ := p.do("POST", path+"/5/join", "novza", "", nil); s != 403 {
+		t.Errorf("a lesson in a month: %d", s)
+	}
 	// A manager sees both, and decides.
 	_, b = p.do("GET", path, "manager", "", nil)
 	if raw, _ := json.Marshal(b); !strings.Contains(string(raw), "Dilnoza Aliyeva") || !strings.Contains(string(raw), "+998901112233") {
@@ -127,6 +140,16 @@ func TestJoinedTeacherSwitchesOnAgain(t *testing.T) {
 	if s, _ := p.do("DELETE", page, "novza", "", nil); s != 409 {
 		t.Errorf("removing a joined teacher: %d", s)
 	}
+	// Deleted there: a new account is the way, and it can be made.
+	p.exec(`UPDATE teachers SET deactivated_at = now(), login_phone = NULL, missing_at = now() WHERE id = 3`)
+	if s, b := p.do("POST", page+"/on", "novza", "", nil); s != 409 || !strings.Contains(at(b, "error.message").(string), "add them as a new support teacher") {
+		t.Errorf("deleted: %d %v", s, b)
+	}
+	if _, b := p.do("GET", page, "novza", "", nil); b["deleted"] != true || b["can_switch_on"] != false || b["joined"] != true {
+		t.Errorf("deleted: %v %v %v", b["deleted"], b["can_switch_on"], b["joined"])
+	}
+	p.add()
+	p.exec(`UPDATE teachers SET missing_at = NULL WHERE id = 3`)
 	// Fired in HolliHop is fired.
 	p.exec(`UPDATE teachers SET deactivated_at = now(), login_phone = NULL, fired = true WHERE id = 3`)
 	if s, b := p.do("POST", page+"/on", "novza", "", nil); s != 409 || !strings.Contains(at(b, "error.message").(string), "fired") {
@@ -197,6 +220,123 @@ func TestRequestsDuringAJoinAreKept(t *testing.T) {
 	}
 	if n := p.value(`SELECT (SELECT count(*) FROM credentials WHERE person_id = -1000001) + (SELECT count(*) FROM auth_sessions WHERE person_kind = 'teacher' AND person_id = -1000001)`); n != 0 {
 		t.Errorf("%d rows are left under the account's id", n)
+	}
+}
+
+// Everything else a support teacher saves while the join runs is the card's.
+func TestSavesDuringAJoinAreKept(t *testing.T) {
+	p := newPanel(t)
+	_, token := p.add()
+	p.exec(`UPDATE teachers SET phone_raw = '901112233', login_phone = NULL WHERE id = 4;
+		INSERT INTO library_books (id, title, author, subject, description, pages, pdf_key, pdf_sha256, pdf_bytes, listed) VALUES ('b1', 'B', 'A', 'math', '', 90, 'k', 'x', 1, true);
+		INSERT INTO notifications (person_kind, person_id, kind, title, body) VALUES ('teacher', -1000001, 'support', 'x', 'y')`)
+	tx, err := p.pool.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(t.Context()) }()
+	if _, err := people.JoinTeacher(t.Context(), tx, -1000001, 4, "Manager"); err != nil {
+		t.Fatal(err)
+	}
+	saves := []struct {
+		method, path string
+		body         any
+		saved        string // counts what is the card's afterwards
+	}{
+		{"PUT", "/v1/library/b1/progress", map[string]any{"page": 41}, `SELECT count(*) FROM library_progress WHERE person_kind = 'teacher' AND person_id = 4 AND page = 41`},
+		{"PUT", "/v1/me/notification-settings", map[string]any{"quiet_hours": false}, `SELECT count(*) FROM push_prefs WHERE person_kind = 'teacher' AND person_id = 4 AND NOT quiet`},
+		{"PUT", "/v1/me/profile", map[string]any{"first_name": "Azi", "last_name": "T"}, `SELECT count(*) FROM teachers WHERE id = 4 AND first_name_custom = 'Azi'`},
+		{"PUT", "/v1/teacher/support/hours", map[string]any{"hours": []any{map[string]any{"weekday": 1, "starts": "10:00", "ends": "12:00"}}}, `SELECT count(*) FROM support_hours WHERE teacher_id = 4`},
+		{"PUT", "/v1/teacher/support/profile", map[string]any{"headline": "Mine"}, `SELECT count(*) FROM support_teachers WHERE teacher_id = 4 AND headline = 'Mine'`},
+		{"PUT", "/v1/me/notifications/read", map[string]any{"all": true}, `SELECT count(*) FROM notifications WHERE person_kind = 'teacher' AND person_id = 4 AND read_at IS NOT NULL`},
+	}
+	type answer struct {
+		path   string
+		status int
+		body   map[string]any
+	}
+	answers := make(chan answer, len(saves))
+	for _, c := range saves {
+		go func() {
+			s, b := p.do(c.method, c.path, "", token, c.body)
+			answers <- answer{c.path, s, b}
+		}()
+	}
+	select {
+	case a := <-answers:
+		t.Fatalf("%s didn't wait: %d %v", a.path, a.status, a.body)
+	case <-time.After(700 * time.Millisecond):
+	}
+	if err := tx.Commit(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	for range saves {
+		if a := <-answers; a.status != 200 && a.status != 204 {
+			t.Errorf("%s: %d %v", a.path, a.status, a.body)
+		}
+	}
+	for _, c := range saves {
+		if n := p.value(c.saved); n != 1 {
+			t.Errorf("%s was answered and isn't saved", c.path)
+		}
+	}
+}
+
+// The panel, the planner and the join take their locks in one order: joins
+// under constant saving neither fail nor fail a save.
+func TestJoinsAndSavesDontLockEachOther(t *testing.T) {
+	p := newPanel(t)
+	const rounds = 12
+	for i := range rounds {
+		_, token := p.add()
+		p.exec(`UPDATE teachers SET phone_raw = '901112233', login_phone = NULL WHERE id = 4`)
+		account := p.value(`SELECT id FROM teachers WHERE source = 'office'`)
+		page := fmt.Sprintf("/v1/admin/support/teachers/%d", account)
+		hours := map[string]any{"hours": []any{map[string]any{"weekday": 1 + i%7, "starts": "10:00", "ends": "12:00"}}}
+		stop, done := make(chan struct{}), make(chan string, 4)
+		for _, save := range []func() (int, map[string]any){
+			func() (int, map[string]any) { return p.do("PUT", page+"/hours", "manager", "", hours) },
+			func() (int, map[string]any) { return p.do("PUT", "/v1/teacher/support/hours", "", token, hours) },
+			func() (int, map[string]any) {
+				return p.do("PUT", page, "manager", "", map[string]any{"office_id": 1, "active": true, "headline": time.Now().String()})
+			},
+			func() (int, map[string]any) {
+				return p.do("PUT", "/v1/teacher/support/profile", "", token, map[string]any{"headline": time.Now().String()})
+			},
+		} {
+			go func() {
+				for {
+					if s, b := save(); s >= 500 {
+						done <- fmt.Sprintf("%d %v", s, b)
+						return
+					}
+					select {
+					case <-stop:
+						done <- ""
+						return
+					default:
+					}
+				}
+			}()
+		}
+		time.Sleep(30 * time.Millisecond)
+		err := pgx.BeginFunc(t.Context(), p.pool, func(tx pgx.Tx) error {
+			_, err := people.JoinTeacher(t.Context(), tx, int32(account), 4, "Manager") //nolint:gosec // an id
+			return err
+		})
+		if err != nil {
+			t.Errorf("join %d: %v", i, err)
+		}
+		close(stop)
+		for range 4 {
+			if bad := <-done; bad != "" {
+				t.Errorf("a save in round %d: %s", i, bad)
+			}
+		}
+		p.exec(`DELETE FROM support_teachers WHERE teacher_id = 4; UPDATE teachers SET phone_raw = '', login_phone = NULL WHERE id = 4; DELETE FROM teachers WHERE source = 'office'`)
+		if t.Failed() {
+			return
+		}
 	}
 }
 
@@ -329,6 +469,9 @@ func TestWhoVouchesForAnAccount(t *testing.T) {
 		t.Fatalf("%d %v", s, b)
 	}
 	vouched("made by a manager", "true {}")
+	if n := p.value(`SELECT count(*) FROM support_teachers WHERE vouched_type = 'Employee' AND vouched_id = 1`); n != 1 {
+		t.Error("who made it isn't kept")
+	}
 	change := func(who, last string) {
 		t.Helper()
 		if s, b := p.do("PUT", "/v1/admin/support/teachers/-1000001/account", who, "", map[string]any{"first_name": "Aziza", "last_name": last, "phone": "901112233"}); s != 200 {

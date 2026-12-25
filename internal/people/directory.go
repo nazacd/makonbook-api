@@ -276,6 +276,12 @@ func (d *Directory) SetNames(ctx context.Context, kind string, id int32, firstNa
 		n, err = d.q.SetStudentNames(ctx, peopledb.SetStudentNamesParams{FirstName: first, LastName: last, ClientID: id})
 	case KindTeacher:
 		n, err = d.q.SetTeacherNames(ctx, peopledb.SetTeacherNamesParams{FirstName: first, LastName: last, ID: id})
+		if err == nil && n == 0 && id <= lastOfficeID { // joined to their card while this waited
+			if id, err = d.q.JoinedInto(ctx, strconv.Itoa(int(id))); err != nil {
+				return notFound(err)
+			}
+			n, err = d.q.SetTeacherNames(ctx, peopledb.SetTeacherNamesParams{FirstName: first, LastName: last, ID: id})
+		}
 	default:
 		return ErrNotFound
 	}

@@ -2310,8 +2310,9 @@ numbers, the join); migrations 00093 to 00095. The `support` right, within the a
   in its place (`internal/platform/names`: only the case, the spaces, the apostrophes and Latin or Cyrillic letters may
   differ). A near spelling, the two swapped, a patronymic only one has or another one wait for a person. Nobody is asked, so
   the sync also needs someone's word for that teacher: the card **teaches in the account's own branch** (now or within 14
-  days), or **who last wrote the account's name and number** has the support right in every branch the card teaches in
-  (`support_teachers.vouched_all`, `vouched_offices`). A card that is a support teacher already must be so in such a branch
+  days), or **who last wrote the account's name and number** has the support right in every branch the card teaches in, then
+  and still (`support_teachers.vouched_*`: who, and their branches then, cut to what `admin_access` gives them now; off the
+  panel, nobody's). A card that is a support teacher already must be so in such a branch
   too. Otherwise the pair waits (`branch`) for someone with the right for both. Everything that names the account's id is moved to the
   card's, listed column by column in `join.go`, and the account's row goes; a test reads the database's catalog and
   fails when a column that can hold a teacher's id isn't in that list. HolliHop's names count from then on; the names
@@ -2322,9 +2323,16 @@ numbers, the join); migrations 00093 to 00095. The `support` right, within the a
     stay. A student with a waiting request for one topic with both keeps one.
   - **Two planned lessons at one hour** both stay: the support teacher gets a notification, and the person's page
     (`overlaps`) and the log say which, until one is cancelled.
-  - **At the same moment:** the join locks the account's row. A password, a username, a photo, a sign-in or a homework
-    mark finishes before it and is moved, or waits for it and is written for the HolliHop teacher
-    (`people.HoldTeacher`; for signing in the triggers of 00095); nothing is answered as saved and then lost.
+  - **At the same moment:** the join locks the account's row, then the support records, then their sessions; every save of
+    the panel, the planner and the homework check takes them in the same order. What a support teacher saves (password,
+    username, names, photo, support profile, hours and sessions, homework marks, a book's page, push settings, read
+    notifications) finishes before the join and is moved, or waits for it and is written for the HolliHop teacher
+    (`people.HoldTeacher`; for signing in, books and push settings the triggers of 00095); nothing is answered as saved
+    and then lost. A save that still loses to another is run once more, then answered `503 unavailable` with
+    `Retry-After`, which the apps try again (`postgres.InTx`).
+  - **Numbers are given out one at a time** (`people.GiveNumbers`), and a request never waits for that with a database
+    connection in its hand: it tries, lets go and tries again, for 5 seconds at most, then `503 unavailable`. A Telegram
+    sign-in waits only when it gives someone a number.
   - A **switched-off** account is joined too, so the history comes back with the person; its password and sessions don't,
     and the support role stays off.
   - A pair that can't be joined never stops the run: it waits in the panel as `failed`.
@@ -2332,9 +2340,10 @@ numbers, the join); migrations 00093 to 00095. The `support` right, within the a
   student's number (`student`), several people's in HolliHop (`shared`), a failed join (`failed`). The admin **joins**
   them (`POST …/{id}/join`; a teacher's, and the only one with the number: else `409 support_not_joinable`) or says they
   are **two people** (`…/leave`): the sync then never joins them, and the pair stays until the number is corrected on one side.
-  Either needs the support right for **both** people, checked in the transaction: the account's branch, and a teacher the
-  admin could choose from HolliHop (36.1) and, a support teacher already, of their branches (a student: of their
-  branches). Otherwise `403 support_ask_manager`, and the list says a manager decides, without the person's name, id or
+  Either needs the support right for **both** people, checked in the transaction: the account's branch, and a teacher with a
+  lesson in one of the admin's branches (now, or within 14 days) and, a support teacher already, of their branches (a
+  student: of their branches). A teacher between lessons is only for someone who sees every branch: the schedule is stored
+  anew by each sync, so where they belonged before isn't certain, and a join can't be undone. Otherwise `403 support_ask_manager`, and the list says a manager decides, without the person's name, id or
   phone. The issue on HolliHop's side names nobody either: the account's branch, and to ask a manager.
 - **Switching off** (`POST …/teachers/{id}/off {confirm, reason}`): first `409 support_confirm` with how many planned
   sessions, waiting requests and attached teachers go. Then the sessions still to come and the requests are cancelled and
@@ -2343,15 +2352,18 @@ numbers, the join); migrations 00093 to 00095. The `support` right, within the a
   HolliHop teacher stays a teacher (`me.support` false). **On again** (`…/on`, while `can_switch_on`): an account made
   here starts a new active period (6.2), so with the last 4 digits; the teachers are attached again by hand. A teacher
   joined from an account comes back the same way when the sync let them go, their card having no lessons, unless fired.
-  A joined teacher is switched off, never removed (36.1).
+  A joined teacher is switched off, never removed (36.1), and their page says to do so when they leave: ending their
+  lessons in HolliHop doesn't end their access. A card **deleted** in HolliHop (`teachers.missing_at`: not in its list of
+  teachers, which every sync reads whole) can't be switched on: the page says to add them as a new support teacher, which
+  the number is free for; the old page keeps the history.
 - **The log** (`support_log`): added, changed (which fields; numbers by their last two digits), hours, off, on,
   removed, attached, detached, joined, left apart; who and when; on the person's page.
 - **Kept safe in the database:** a trigger skips any `DELETE` of an account made here but the join's own (the demo's
   command of the images before 00093 deletes every teacher below zero), and another never lets a card take its number.
 
 ```
-teachers          + source ('hollihop' | 'office'), office ⇔ id ≤ −1000001;  sequence office_teacher_ids
-support_teachers  + ended_at, ended_by (switched off while active is false), vouched_all, vouched_offices
+teachers          + source ('hollihop' | 'office'), office ⇔ id ≤ −1000001, missing_at;  sequence office_teacher_ids
+support_teachers  + ended_at, ended_by (switched off while active is false), vouched_type, vouched_id, vouched_all, vouched_offices
 support_log       (id, teacher_id → teachers, at, by_name, action, detail jsonb)
 support_joins     (id, account_id → teachers, person_kind, person_id, reason, found_at, left_by, left_at, resolved_at)
                    UNIQUE (account_id, person_kind, person_id)

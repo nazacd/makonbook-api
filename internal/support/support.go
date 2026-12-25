@@ -24,6 +24,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/nazacd/makonbook-api/internal/people"
+	"github.com/nazacd/makonbook-api/internal/platform/postgres"
 	"github.com/nazacd/makonbook-api/internal/support/supportdb"
 )
 
@@ -140,6 +141,16 @@ func (s *Service) today() pgtype.Date {
 // closeOld closes the sessions their teachers forgot to close.
 func (s *Service) closeOld(ctx context.Context, q *supportdb.Queries) error {
 	return q.CloseOldSessions(ctx, ts(s.now().Add(-closeAfter)))
+}
+
+// closeOldNow is closeOld before a page is read; when someone is changing
+// the same sessions, the next page does it.
+func (s *Service) closeOldNow(ctx context.Context) error {
+	err := s.closeOld(ctx, supportdb.New(s.pool))
+	if postgres.Transient(err) {
+		return nil
+	}
+	return err
 }
 
 // IsSupportTeacher says whether a teacher has the support lessons' planner

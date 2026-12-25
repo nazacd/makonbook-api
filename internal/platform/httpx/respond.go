@@ -81,3 +81,10 @@ func WriteFieldErrors(w http.ResponseWriter, r *http.Request, status int, code, 
 		RequestID: RequestID(r.Context()),
 	}})
 }
+
+// WriteBusy answers a request that lost to another at the same moment
+// (postgres.ErrBusy): nothing was done, and it works in a moment.
+func WriteBusy(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Retry-After", "2")
+	WriteError(w, r, http.StatusServiceUnavailable, CodeUnavailable, "this is being changed at the moment: try again in a few seconds")
+}

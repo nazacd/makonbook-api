@@ -730,7 +730,7 @@ SELECT st.teacher_id, coalesce(t.first_name_custom, t.first_name)::text AS first
        (t.deactivated_at IS NULL AND NOT t.fired)::bool AS employed,
        (t.source = 'office')::bool AS made_here, t.first_name AS account_first, t.last_name AS account_last, t.phone_raw,
        ((st.ended_at IS NOT NULL AND NOT st.active) OR (t.source = 'office' AND t.deactivated_at IS NOT NULL))::bool AS ended,
-       coalesce(st.ended_at, t.deactivated_at)::timestamptz AS ended_at, coalesce(st.ended_by, '')::text AS ended_by, t.fired,
+       coalesce(st.ended_at, t.deactivated_at)::timestamptz AS ended_at, coalesce(st.ended_by, '')::text AS ended_by, t.fired, (t.missing_at IS NOT NULL)::bool AS deleted,
        EXISTS (SELECT 1 FROM support_log l WHERE l.teacher_id = st.teacher_id AND l.action = 'joined')::bool AS joined
 FROM support_teachers st
 JOIN teachers t ON t.id = st.teacher_id
@@ -765,6 +765,7 @@ type GetSupportTeacherRow struct {
 	EndedAt      pgtype.Timestamptz
 	EndedBy      string
 	Fired        bool
+	Deleted      bool
 	Joined       bool
 }
 
@@ -797,6 +798,7 @@ func (q *Queries) GetSupportTeacher(ctx context.Context, teacherID int32) (GetSu
 		&i.EndedAt,
 		&i.EndedBy,
 		&i.Fired,
+		&i.Deleted,
 		&i.Joined,
 	)
 	return i, err
@@ -1642,6 +1644,17 @@ func (q *Queries) SessionTaken(ctx context.Context, sessionID pgtype.UUID) (int3
 	return column_1, err
 }
 
+const sessionTeacher = `-- name: SessionTeacher :one
+SELECT teacher_id FROM support_sessions WHERE id = $1
+`
+
+func (q *Queries) SessionTeacher(ctx context.Context, id pgtype.UUID) (int32, error) {
+	row := q.db.QueryRow(ctx, sessionTeacher, id)
+	var teacher_id int32
+	err := row.Scan(&teacher_id)
+	return teacher_id, err
+}
+
 const sessionsOf = `-- name: SessionsOf :many
 SELECT s.id, s.teacher_id, s.topic_id, s.starts_at, s.ends_at, s.capacity, s.room, s.meeting_link, s.note,
        s.open, s.status, s.cancel_reason
@@ -2174,18 +2187,27 @@ func (q *Queries) UpdateTopic(ctx context.Context, arg UpdateTopicParams) (int64
 }
 
 const vouch = `-- name: Vouch :exec
-UPDATE support_teachers SET vouched_all = $1, vouched_offices = $2::int[] WHERE teacher_id = $3
+UPDATE support_teachers SET vouched_type = $1, vouched_id = $2, vouched_all = $3, vouched_offices = $4::int[]
+WHERE teacher_id = $5
 `
 
 type VouchParams struct {
-	Every     bool
-	OfficeIds []int32
-	TeacherID int32
+	MemberType string
+	MemberID   int32
+	Every      bool
+	OfficeIds  []int32
+	TeacherID  int32
 }
 
 // Who wrote an account's name and number may speak for these branches.
 func (q *Queries) Vouch(ctx context.Context, arg VouchParams) error {
-	_, err := q.db.Exec(ctx, vouch, arg.Every, arg.OfficeIds, arg.TeacherID)
+	_, err := q.db.Exec(ctx, vouch,
+		arg.MemberType,
+		arg.MemberID,
+		arg.Every,
+		arg.OfficeIds,
+		arg.TeacherID,
+	)
 	return err
 }
 

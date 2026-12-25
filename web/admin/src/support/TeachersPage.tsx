@@ -1,6 +1,6 @@
 import { LifeBuoy } from 'lucide-react';
 import { useEffect, useState, type FormEvent } from 'react';
-import { Link, useNavigate } from 'react-router';
+import { Link, useNavigate, useSearchParams } from 'react-router';
 
 import { useAddSupportAccount, useAddSupportTeacher, useSamePhone, useSettleSamePhone, useSupportCandidates, useSupportTeachers, type SupportSamePhone } from '../api/hooks';
 import { Empty, ErrorNotice, Loading, Notice, PageIcon } from '../components/ui';
@@ -16,7 +16,8 @@ import { PhoneNotice } from './PhoneNotice';
 export function SupportTeachersPage() {
   const list = useSupportTeachers();
   const navigate = useNavigate();
-  const [adding, setAdding] = useState(false);
+  const [params] = useSearchParams();
+  const [adding, setAdding] = useState(params.get('add') === 'new');
   // Those switched off come last.
   const rows = [...(list.data?.teachers ?? [])].sort((a, b) => Number(a.off) - Number(b.off));
   return (
@@ -39,7 +40,7 @@ export function SupportTeachersPage() {
           </button>
         )}
       </div>
-      {adding && <Add onClose={() => setAdding(false)} />}
+      {adding && <Add start={params.get('add') === 'new' ? 'new' : 'hollihop'} onClose={() => setAdding(false)} />}
       <SamePhone />
       {list.isPending ? (
         <Loading />
@@ -111,8 +112,8 @@ export function SupportTeachersPage() {
 }
 
 /** The two ways to add: HolliHop's teacher, or an account made here. */
-function Add({ onClose }: { onClose: () => void }) {
-  const [way, setWay] = useState<'hollihop' | 'new'>('hollihop');
+function Add({ start, onClose }: { start: 'hollihop' | 'new'; onClose: () => void }) {
+  const [way, setWay] = useState(start);
   return (
     <div className="panel">
       <div className="toolbar" style={{ justifyContent: 'space-between' }}>

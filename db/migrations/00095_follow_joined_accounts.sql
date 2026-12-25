@@ -1,5 +1,5 @@
 -- +goose Up
--- Signing in while an office account is being joined to its HolliHop card
+-- Signing in, a page of a library book or a push setting while an office account is being joined to its HolliHop card
 -- (00093, people.JoinTeacher): the join locks the account's row, so a write
 -- under the account's id finishes first and is moved, or waits here and goes
 -- to the card. These tables have no foreign key that would do it; what else
@@ -35,8 +35,14 @@ CREATE TRIGGER follow_joined_teacher BEFORE INSERT ON telegram_links
     FOR EACH ROW WHEN (NEW.person_kind = 'teacher' AND NEW.person_id <= -1000001) EXECUTE FUNCTION follow_joined_teacher();
 CREATE TRIGGER follow_joined_teacher BEFORE INSERT ON auth_sessions
     FOR EACH ROW WHEN (NEW.person_kind = 'teacher' AND NEW.person_id <= -1000001) EXECUTE FUNCTION follow_joined_teacher();
+CREATE TRIGGER follow_joined_teacher BEFORE INSERT ON library_progress
+    FOR EACH ROW WHEN (NEW.person_kind = 'teacher' AND NEW.person_id <= -1000001) EXECUTE FUNCTION follow_joined_teacher();
+CREATE TRIGGER follow_joined_teacher BEFORE INSERT ON push_prefs
+    FOR EACH ROW WHEN (NEW.person_kind = 'teacher' AND NEW.person_id <= -1000001) EXECUTE FUNCTION follow_joined_teacher();
 
 -- +goose Down
+DROP TRIGGER follow_joined_teacher ON push_prefs;
+DROP TRIGGER follow_joined_teacher ON library_progress;
 DROP TRIGGER follow_joined_teacher ON auth_sessions;
 DROP TRIGGER follow_joined_teacher ON telegram_links;
 DROP TRIGGER follow_joined_teacher ON apple_links;

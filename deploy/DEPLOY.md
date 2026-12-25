@@ -1252,6 +1252,13 @@ HolliHop are then let go like other teachers, and whose word each account is: th
 of their own branch. Between the two, don't run `demo remove`: without the guard it stops with an error at the first account
 (it deletes nothing). Never run `DELETE FROM teachers` by hand.
 
+**Someone leaves.** Support → Teachers → their page → *Switch off*, also when they have a HolliHop card: a support teacher
+who came from an account made here keeps their access when their lessons in HolliHop end. Marking them fired there ends it
+too, with the next sync. A card *deleted* in HolliHop can't be switched on again: add the person as a new support teacher.
+
+**"Try again in a few seconds"** (503) in the panel or at a sign-in: a sync was giving out phone numbers for longer than 5
+seconds. Nothing was saved; the same thing works a moment later.
+
 **When something is wrong.** `docker compose logs worker | grep "support teacher's account"` says who was joined, and who
 couldn't be and why (ids only; numbers are never in the log). A joined pair can't be taken apart by itself: Support → the
 teacher's page → *What the office did* says when it was and by whom, and `support_log.detail` keeps what gave way.

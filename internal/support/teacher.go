@@ -10,6 +10,8 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/nazacd/makonbook-api/internal/people"
+	"github.com/nazacd/makonbook-api/internal/platform/postgres"
 	"github.com/nazacd/makonbook-api/internal/support/supportdb"
 )
 
@@ -178,10 +180,17 @@ func reviewsOf(rows []supportdb.ReviewsOfRow) Reviews {
 // Planner is a support teacher's page.
 func (s *Service) Planner(ctx context.Context, teacher int32) (Planner, error) {
 	q := supportdb.New(s.pool)
-	if err := s.closeOld(ctx, q); err != nil {
+	if err := s.closeOldNow(ctx); err != nil {
 		return Planner{}, err
 	}
-	t, err := s.supportTeacher(ctx, q, teacher)
+	teacher, err := people.CurrentTeacher(ctx, s.pool, teacher) // the card's, if joined to it since
+	if errors.Is(err, people.ErrNotFound) {
+		return Planner{}, ErrForbidden
+	}
+	if err != nil {
+		return Planner{}, err
+	}
+	t, err := givesSupport(ctx, q, teacher)
 	if err != nil {
 		return Planner{}, err
 	}
@@ -279,7 +288,25 @@ func (p *OwnProfile) check() error {
 	return err
 }
 
-func (s *Service) supportTeacher(ctx context.Context, q *supportdb.Queries, teacher int32) (supportdb.GetSupportTeacherRow, error) {
+// supportTeacher begins every change a support teacher makes: it holds
+// them first (people.HoldTeacher), so an account being joined to its HolliHop
+// card is either changed before, or teacher becomes the card's id here and the
+// change is made there. ErrForbidden when they don't give support lessons (any
+// more).
+func (s *Service) supportTeacher(ctx context.Context, tx pgx.Tx, q *supportdb.Queries, teacher *int32) (supportdb.GetSupportTeacherRow, error) {
+	held, err := people.HoldTeacher(ctx, tx, *teacher)
+	if errors.Is(err, people.ErrNotFound) {
+		return supportdb.GetSupportTeacherRow{}, ErrForbidden
+	}
+	if err != nil {
+		return supportdb.GetSupportTeacherRow{}, err
+	}
+	*teacher = held
+	return givesSupport(ctx, q, held)
+}
+
+// givesSupport reads a support teacher who works and is on.
+func givesSupport(ctx context.Context, q *supportdb.Queries, teacher int32) (supportdb.GetSupportTeacherRow, error) {
 	t, err := q.GetSupportTeacher(ctx, teacher)
 	if errors.Is(err, pgx.ErrNoRows) || (err == nil && (!t.Employed || t.Ended)) {
 		return t, ErrForbidden
@@ -292,12 +319,15 @@ func (s *Service) SaveOwnProfile(ctx context.Context, teacher int32, in OwnProfi
 	if err := in.check(); err != nil {
 		return Planner{}, err
 	}
-	q := supportdb.New(s.pool)
-	if _, err := s.supportTeacher(ctx, q, teacher); err != nil {
-		return Planner{}, err
-	}
-	if err := q.UpdateOwnProfile(ctx, supportdb.UpdateOwnProfileParams{TeacherID: teacher, Headline: in.Headline, Bio: in.Bio,
-		Languages: in.Languages, Room: in.Room, MeetingLink: in.MeetingLink}); err != nil {
+	err := postgres.InTx(ctx, s.pool, func(tx pgx.Tx) error {
+		q := supportdb.New(tx)
+		if _, err := s.supportTeacher(ctx, tx, q, &teacher); err != nil {
+			return err
+		}
+		return q.UpdateOwnProfile(ctx, supportdb.UpdateOwnProfileParams{TeacherID: teacher, Headline: in.Headline, Bio: in.Bio,
+			Languages: in.Languages, Room: in.Room, MeetingLink: in.MeetingLink})
+	})
+	if err != nil {
 		return Planner{}, err
 	}
 	return s.Planner(ctx, teacher)
@@ -310,9 +340,9 @@ func (s *Service) SaveOwnHours(ctx context.Context, teacher int32, in []Window) 
 	if err != nil {
 		return Planner{}, err
 	}
-	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+	err = postgres.InTx(ctx, s.pool, func(tx pgx.Tx) error {
 		q := supportdb.New(tx)
-		if _, err := s.supportTeacher(ctx, q, teacher); err != nil {
+		if _, err := s.supportTeacher(ctx, tx, q, &teacher); err != nil {
 			return err
 		}
 		if _, err := q.LockSupportTeacher(ctx, teacher); err != nil {
@@ -352,9 +382,10 @@ type PlanResult struct {
 // as long as seats are left; each student is told.
 func (s *Service) Plan(ctx context.Context, teacher int32, in PlanInput) (PlanResult, error) {
 	var out PlanResult
-	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+	err := postgres.InTx(ctx, s.pool, func(tx pgx.Tx) error {
 		q := supportdb.New(tx)
-		t, err := s.supportTeacher(ctx, q, teacher)
+		out = PlanResult{}
+		t, err := s.supportTeacher(ctx, tx, q, &teacher)
 		if err != nil {
 			return err
 		}
@@ -528,9 +559,9 @@ func (s *Service) ChangeSession(ctx context.Context, teacher int32, id string, i
 	if in.Capacity < 1 || in.Capacity > 50 {
 		return Planner{}, &InputError{"a session has 1 to 50 seats"}
 	}
-	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+	err = postgres.InTx(ctx, s.pool, func(tx pgx.Tx) error {
 		q := supportdb.New(tx)
-		if _, err := s.supportTeacher(ctx, q, teacher); err != nil {
+		if _, err := s.supportTeacher(ctx, tx, q, &teacher); err != nil {
 			return err
 		}
 		row, err := s.sessionFor(ctx, q, teacher, id, nil)
@@ -575,9 +606,9 @@ func (s *Service) ChangeSession(ctx context.Context, teacher int32, id string, i
 // CompleteSession closes a session that has started: its booked students
 // had it (the ones marked missed stay missed).
 func (s *Service) CompleteSession(ctx context.Context, teacher int32, id string) (Planner, error) {
-	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+	err := postgres.InTx(ctx, s.pool, func(tx pgx.Tx) error {
 		q := supportdb.New(tx)
-		if _, err := s.supportTeacher(ctx, q, teacher); err != nil {
+		if _, err := s.supportTeacher(ctx, tx, q, &teacher); err != nil {
 			return err
 		}
 		row, err := s.sessionFor(ctx, q, teacher, id, nil)
@@ -643,9 +674,9 @@ func (s *Service) CancelSession(ctx context.Context, teacher int32, id, reason s
 	if err != nil {
 		return Planner{}, err
 	}
-	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+	err = postgres.InTx(ctx, s.pool, func(tx pgx.Tx) error {
 		q := supportdb.New(tx)
-		if _, err := s.supportTeacher(ctx, q, teacher); err != nil {
+		if _, err := s.supportTeacher(ctx, tx, q, &teacher); err != nil {
 			return err
 		}
 		row, err := s.sessionFor(ctx, q, teacher, id, nil)
@@ -680,9 +711,9 @@ func (s *Service) CancelRequest(ctx context.Context, teacher int32, id, reason s
 	if err != nil {
 		return Planner{}, err
 	}
-	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+	err = postgres.InTx(ctx, s.pool, func(tx pgx.Tx) error {
 		q := supportdb.New(tx)
-		t, err := s.supportTeacher(ctx, q, teacher)
+		t, err := s.supportTeacher(ctx, tx, q, &teacher)
 		if err != nil {
 			return err
 		}
@@ -711,9 +742,9 @@ func (s *Service) CancelRequest(ctx context.Context, teacher int32, id, reason s
 // SetMissed marks a booked student as not having come (missed) or takes it
 // back, from the session's start until a week after its end.
 func (s *Service) SetMissed(ctx context.Context, teacher int32, id string, missed bool) (Planner, error) {
-	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+	err := postgres.InTx(ctx, s.pool, func(tx pgx.Tx) error {
 		q := supportdb.New(tx)
-		if _, err := s.supportTeacher(ctx, q, teacher); err != nil {
+		if _, err := s.supportTeacher(ctx, tx, q, &teacher); err != nil {
 			return err
 		}
 		r, err := teacherRequest(ctx, q, teacher, id)

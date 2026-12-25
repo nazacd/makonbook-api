@@ -62,6 +62,12 @@ SET first_name = EXCLUDED.first_name,
 WHERE (teachers.first_name, teachers.last_name, teachers.phone_raw, teachers.fired)
     IS DISTINCT FROM (EXCLUDED.first_name, EXCLUDED.last_name, EXCLUDED.phone_raw, EXCLUDED.fired);
 
+-- HolliHop's list of teachers is always the whole one: a stored teacher who
+-- isn't in it was deleted there.
+-- name: MarkTeachersMissing :exec
+UPDATE teachers SET missing_at = CASE WHEN id = ANY (@present_ids::int[]) THEN NULL ELSE now() END
+WHERE id > 0 AND (missing_at IS NOT NULL) = (id = ANY (@present_ids::int[]));
+
 -- name: DeactivateTeachersExcept :many
 UPDATE teachers
 SET deactivated_at = now(), login_phone = NULL, updated_at = now()
@@ -581,6 +587,9 @@ FROM n;
 -- name: LockPhones :exec
 SELECT pg_advisory_xact_lock(@key::bigint);
 
+-- name: TryLockPhones :one
+SELECT pg_try_advisory_xact_lock(@key::bigint);
+
 -- Active people's numbers, web accounts and the office's too, and the
 -- numbers of the office's accounts that are switched off.
 -- name: ListPhoneHolders :many
@@ -620,7 +629,8 @@ WHERE id = @id AND source = 'office' AND deactivated_at IS NOT NULL;
 -- The office's accounts, those switched on first.
 -- name: OfficeTeachers :many
 SELECT t.id, t.first_name, t.last_name, t.phone_raw, (t.deactivated_at IS NULL)::bool AS active, coalesce(o.name, '')::text AS office,
-       coalesce(st.office_id, 0)::int AS office_id, coalesce(st.vouched_all, false)::bool AS vouched_all,
+       coalesce(st.office_id, 0)::int AS office_id, coalesce(st.vouched_type, '')::text AS vouched_type,
+       coalesce(st.vouched_id, 0)::int AS vouched_id, coalesce(st.vouched_all, false)::bool AS vouched_all,
        coalesce(st.vouched_offices, '{}')::int[] AS vouched_offices
 FROM teachers t LEFT JOIN support_teachers st ON st.teacher_id = t.id LEFT JOIN offices o ON o.id = st.office_id
 WHERE t.source = 'office'
@@ -656,7 +666,7 @@ WHERE t.source = 'hollihop'
 -- active period, as when the sync brings someone back.
 -- name: ReactivateTeacher :exec
 UPDATE teachers SET deactivated_at = NULL, activated_at = now(), login_phone = sqlc.narg('phone')::text, updated_at = now()
-WHERE id = @id AND source = 'hollihop' AND deactivated_at IS NOT NULL AND NOT fired;
+WHERE id = @id AND source = 'hollihop' AND deactivated_at IS NOT NULL AND NOT fired AND missing_at IS NULL;
 
 -- Keeps a teacher's row while something is written for them: a join waits, or
 -- was first (then there is no row).

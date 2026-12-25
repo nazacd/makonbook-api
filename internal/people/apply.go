@@ -129,7 +129,7 @@ func Apply(ctx context.Context, tx pgx.Tx, s Snapshot) (Result, error) {
 	if err := linkSelfAccounts(ctx, q, plan, fresh, &res); err != nil {
 		return res, err
 	}
-	if err := joinOfficeAccounts(ctx, tx, q, &plan, s.Today, &res); err != nil {
+	if err := joinOfficeAccounts(ctx, tx, q, &plan, s, &res); err != nil {
 		return res, err
 	}
 	if err := applyParents(ctx, q, s, &res); err != nil {
@@ -244,6 +244,14 @@ func applyTeachers(ctx context.Context, q *peopledb.Queries, s Snapshot, res *Re
 	}
 	if err := execBatch(len(rows), func() batchResults { return q.UpsertTeachers(ctx, rows) }); err != nil {
 		return fmt.Errorf("upsert teachers: %w", err)
+	}
+
+	present := make([]int32, 0, len(s.Teachers))
+	for _, t := range s.Teachers {
+		present = append(present, t.ID)
+	}
+	if err := q.MarkTeachersMissing(ctx, present); err != nil {
+		return fmt.Errorf("mark deleted teachers: %w", err)
 	}
 
 	activeIDs := keys(active)

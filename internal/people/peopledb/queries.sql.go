@@ -993,6 +993,18 @@ func (q *Queries) MarkStudentsMissing(ctx context.Context, presentIds []int32) (
 	return result.RowsAffected(), nil
 }
 
+const markTeachersMissing = `-- name: MarkTeachersMissing :exec
+UPDATE teachers SET missing_at = CASE WHEN id = ANY ($1::int[]) THEN NULL ELSE now() END
+WHERE id > 0 AND (missing_at IS NOT NULL) = (id = ANY ($1::int[]))
+`
+
+// HolliHop's list of teachers is always the whole one: a stored teacher who
+// isn't in it was deleted there.
+func (q *Queries) MarkTeachersMissing(ctx context.Context, presentIds []int32) error {
+	_, err := q.db.Exec(ctx, markTeachersMissing, presentIds)
+	return err
+}
+
 const moveStudentAchievements = `-- name: MoveStudentAchievements :exec
 INSERT INTO student_achievements (student_client_id, code, unlocked_at)
 SELECT $1::int, code, unlocked_at FROM student_achievements WHERE student_client_id = $2::int
@@ -1379,7 +1391,8 @@ func (q *Queries) MoveStudentXP(ctx context.Context, arg MoveStudentXPParams) er
 
 const officeTeachers = `-- name: OfficeTeachers :many
 SELECT t.id, t.first_name, t.last_name, t.phone_raw, (t.deactivated_at IS NULL)::bool AS active, coalesce(o.name, '')::text AS office,
-       coalesce(st.office_id, 0)::int AS office_id, coalesce(st.vouched_all, false)::bool AS vouched_all,
+       coalesce(st.office_id, 0)::int AS office_id, coalesce(st.vouched_type, '')::text AS vouched_type,
+       coalesce(st.vouched_id, 0)::int AS vouched_id, coalesce(st.vouched_all, false)::bool AS vouched_all,
        coalesce(st.vouched_offices, '{}')::int[] AS vouched_offices
 FROM teachers t LEFT JOIN support_teachers st ON st.teacher_id = t.id LEFT JOIN offices o ON o.id = st.office_id
 WHERE t.source = 'office'
@@ -1394,6 +1407,8 @@ type OfficeTeachersRow struct {
 	Active         bool
 	Office         string
 	OfficeID       int32
+	VouchedType    string
+	VouchedID      int32
 	VouchedAll     bool
 	VouchedOffices []int32
 }
@@ -1416,6 +1431,8 @@ func (q *Queries) OfficeTeachers(ctx context.Context) ([]OfficeTeachersRow, erro
 			&i.Active,
 			&i.Office,
 			&i.OfficeID,
+			&i.VouchedType,
+			&i.VouchedID,
 			&i.VouchedAll,
 			&i.VouchedOffices,
 		); err != nil {
@@ -1570,7 +1587,7 @@ func (q *Queries) ReactivateStudents(ctx context.Context, studyingStatus int32) 
 
 const reactivateTeacher = `-- name: ReactivateTeacher :exec
 UPDATE teachers SET deactivated_at = NULL, activated_at = now(), login_phone = $1::text, updated_at = now()
-WHERE id = $2 AND source = 'hollihop' AND deactivated_at IS NOT NULL AND NOT fired
+WHERE id = $2 AND source = 'hollihop' AND deactivated_at IS NOT NULL AND NOT fired AND missing_at IS NULL
 `
 
 type ReactivateTeacherParams struct {
@@ -2140,6 +2157,17 @@ func (q *Queries) TeacherNames(ctx context.Context, ids []int32) ([]TeacherNames
 		return nil, err
 	}
 	return items, nil
+}
+
+const tryLockPhones = `-- name: TryLockPhones :one
+SELECT pg_try_advisory_xact_lock($1::bigint)
+`
+
+func (q *Queries) TryLockPhones(ctx context.Context, key int64) (bool, error) {
+	row := q.db.QueryRow(ctx, tryLockPhones, key)
+	var pg_try_advisory_xact_lock bool
+	err := row.Scan(&pg_try_advisory_xact_lock)
+	return pg_try_advisory_xact_lock, err
 }
 
 const upsertSupportJoin = `-- name: UpsertSupportJoin :exec

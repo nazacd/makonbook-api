@@ -79,6 +79,7 @@ var teacherRefs = []teacherRef{
 	// Support (the role itself, its requests, clashes and attachments by hand).
 	{Table: "support_sessions", Column: "teacher_id"},
 	{Table: "support_log", Column: "teacher_id"},
+	{Table: "support_teachers", Column: "vouched_id", Where: "x.vouched_type = 'Teacher'"},
 	{Table: "homework_checks", Column: "support_teacher_id"},
 	{Table: "homework_checks", Column: "teacher_ids", Array: true},
 	{Table: "homework_marks", Column: "marked_by"},
@@ -197,9 +198,10 @@ func (j *joiner) scan(what, sql string, dest ...any) {
 // sessions, Google and Apple accounts and everything done with either stay.
 //
 // The account's row is locked first. What is written for a teacher holds that
-// row (HoldTeacher; signing in: the triggers of 00095; the rest: its foreign
-// key), so it is written before and moved here, or it waits and is written for
-// the card, or it is refused; it isn't answered as saved and then lost.
+// row (HoldTeacher; signing in, books and push settings: the triggers of
+// 00095; the rest: its foreign key), so it is written before and moved here,
+// or it waits and is written for the card, or it is refused; it isn't answered
+// as saved and then lost.
 func JoinTeacher(ctx context.Context, tx pgx.Tx, from, to int32, by string) (Join, error) {
 	j := &joiner{ctx: ctx, tx: tx}
 	rows, err := tx.Query(ctx, `SELECT id, source, deactivated_at IS NULL AND NOT fired, activated_at FROM teachers
@@ -225,7 +227,10 @@ func JoinTeacher(ctx context.Context, tx pgx.Tx, from, to int32, by string) (Joi
 	if j.from.source != SourceOffice || j.to.source != SourceHolliHop || !j.to.active {
 		return Join{}, ErrNotJoinable
 	}
+	// Then the support records and their sessions, in the order every save in
+	// the panel and the planner takes them.
 	j.exec("lock the support teachers", `SELECT 1 FROM support_teachers WHERE teacher_id IN (@account, @card) ORDER BY teacher_id FOR UPDATE`)
+	j.exec("lock the support sessions", `SELECT 1 FROM support_sessions WHERE teacher_id IN (@account, @card) ORDER BY id FOR UPDATE`)
 
 	j.joinSignIn()
 	j.joinSupport()

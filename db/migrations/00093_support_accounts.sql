@@ -16,7 +16,11 @@ SET LOCAL lock_timeout = '5s';
 CREATE SEQUENCE office_teacher_ids AS integer
     INCREMENT BY -1 MINVALUE -2147483648 MAXVALUE -1000001 START WITH -1000001;
 
-ALTER TABLE teachers ADD COLUMN source text NOT NULL DEFAULT 'hollihop';
+ALTER TABLE teachers
+    ADD COLUMN source text NOT NULL DEFAULT 'hollihop',
+    -- Since when HolliHop doesn't list a teacher of its own any more (the card
+    -- was deleted there; not the same as fired, or as having no lessons).
+    ADD COLUMN missing_at timestamptz;
 -- Accounts left by an earlier Down (it keeps the people): theirs again.
 UPDATE teachers SET source = 'office' WHERE id <= -1000001;
 SELECT setval('office_teacher_ids', min(id)) FROM teachers WHERE id <= -1000001 HAVING count(*) > 0;
@@ -63,9 +67,11 @@ CREATE TRIGGER keep_office_login_phone BEFORE UPDATE OF login_phone ON teachers
 ALTER TABLE support_teachers
     ADD COLUMN ended_at timestamptz,
     ADD COLUMN ended_by text,
-    -- An account's: the branches of whoever last wrote its name and number
-    -- (all: every branch). The sync joins it by itself to a card that teaches
-    -- elsewhere only within them.
+    -- An account's: who last wrote its name and number (as in admin_access),
+    -- and their branches then (all: every branch). The sync joins it by itself
+    -- to a card that teaches elsewhere only in those they still have.
+    ADD COLUMN vouched_type text NOT NULL DEFAULT '',
+    ADD COLUMN vouched_id integer NOT NULL DEFAULT 0,
     ADD COLUMN vouched_all boolean NOT NULL DEFAULT false,
     ADD COLUMN vouched_offices integer[] NOT NULL DEFAULT '{}';
 -- Accounts an earlier Down left switched off: off still, so they can be
@@ -123,10 +129,11 @@ ALTER TABLE data_quality_issues ADD CONSTRAINT data_quality_issues_kind_check
                     'parent_phone_missing', 'parent_phone_shared'));
 DROP TABLE support_joins;
 DROP TABLE support_log;
-ALTER TABLE support_teachers DROP COLUMN vouched_offices, DROP COLUMN vouched_all, DROP COLUMN ended_by, DROP COLUMN ended_at;
+ALTER TABLE support_teachers DROP COLUMN vouched_offices, DROP COLUMN vouched_all, DROP COLUMN vouched_id, DROP COLUMN vouched_type,
+    DROP COLUMN ended_by, DROP COLUMN ended_at;
 DROP TRIGGER keep_office_login_phone ON teachers;
 DROP FUNCTION keep_office_login_phone();
 DROP TRIGGER keep_office_teacher ON teachers;
 DROP FUNCTION keep_office_teacher();
-ALTER TABLE teachers DROP COLUMN source;
+ALTER TABLE teachers DROP COLUMN missing_at, DROP COLUMN source;
 DROP SEQUENCE office_teacher_ids;
