@@ -3815,9 +3815,10 @@ way to report what an AI made, chat rules with a contact, and an account deletio
   - Names, cup names and decks: 45.2.
   - A question report of theirs (9.6) goes to the teachers' group as ever; the AI fixer doesn't get it, and without
     any other report the question goes to the editors.
-  - SAT results (37.3): when anybody who said no is alike to a certificate's name (a student asked about or not, a web
-    account, a teacher, by any name they have here or that waits), or it can't be told, no name is sent and a person
-    compares them.
+  - SAT results (37.3): when one of the students alike to a certificate's name said no, or it is the name of anybody else
+    who did (at least 0.9 alike: a student who isn't among them, a web account, a teacher, by any name they have here or
+    that waits), or it can't be told, no name is sent. The certificate waits for a person among those to check, with the
+    reason.
 - A no is looked up again right before each request to Mako's models, and before his answer is kept.
 - An answer follows the account when it is merged, enrols or is joined to its card, and goes with a deleted one. **A no
   stays a no**, whichever of the two accounts said it and when; only the person's own yes ends it. The same answer

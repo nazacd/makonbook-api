@@ -1237,18 +1237,21 @@ from 10:00, the alerts chat (`TELEGRAM_ALERT_CHAT_ID`) hears how many wait. Only
 students reported.
 
 **Roll back.** The old image doesn't know anybody's no and would send their texts from its first minute, so the AI's key goes
-out **in the same step**. Leave the migrations in place. Put the previous commit in the first line and run it as one block:
+out **in the same step**. Leave the migrations in place. Put the previous commit in the first line and run it as one block. If
+something fails, run it again as it is: it changes nothing before it has the old image, and never overwrites the copy of `.env`:
 
 ```bash
 cd /opt/makonbook-api && OLD=sha-<the previous commit> &&
-cp -p .env .env.before-rollback &&
+docker pull "nazacd/makonbook-api:$OLD" &&
+{ [ -e .env.before-rollback ] || { date -u +%FT%TZ > .rollback-began && cp -p .env .env.before-rollback; }; } &&
 sed -i -e "s|^API_IMAGE=.*|API_IMAGE=nazacd/makonbook-api:$OLD|" -e 's|^ANTHROPIC_API_KEY=.*|ANTHROPIC_API_KEY=|' .env &&
-grep -E '^(API_IMAGE|ANTHROPIC_API_KEY)=' .env && date -u &&
-docker compose pull && docker compose up -d
+grep -E '^(API_IMAGE|ANTHROPIC_API_KEY)=' .env && cat .rollback-began &&
+docker compose up -d
 ```
 
-It must print the old `sha-…`, a key with nothing after the `=`, and the time, which you need below (no `API_IMAGE` line? add
-one, or the newest image starts). The API's log then says `what students write isn't checked`.
+It must print the old `sha-…`, a key with nothing after the `=`, and the time it began (no `API_IMAGE` line? add
+one to `.env`, or the newest image starts). A `.env.before-rollback` left from an earlier rollback must be gone before you begin:
+the way back below removes it. The API's log then says `what students write isn't checked`.
 
 *Meanwhile, for everybody*: chat messages, names, cup names, shared decks and reports are checked by nobody, so someone should
 read the Arena's chat and its open reports; Mako is off, and homework goes on without him; SAT names are matched by likeness
@@ -1258,19 +1261,19 @@ write shows at once, like everybody's. An account deleted now isn't revoked at A
 *Nothing to repair*: the no of people whose accounts are merged, joined or enrolled meanwhile, and what waited of a deleted
 account. The database takes care of both, whatever image runs (00098).
 
-*Going back to the new image*, with the time from above in place of `<time>`:
+*Going back to the new image*:
 
 ```bash
-cd /opt/makonbook-api
+cd /opt/makonbook-api && BEGAN=$(cat .rollback-began)
 # Homework finished without Mako stays finished when he is back.
 docker exec db psql -U postgres -d makonbook_api -c \
   "UPDATE foundation_revisions SET asked_at = now() WHERE solution_opened_at IS NOT NULL AND explained_at IS NULL AND asked_at IS NULL;"
-cp -p .env.before-rollback .env && docker compose pull && docker compose up -d && rm .env.before-rollback
+[ -e .env.before-rollback ] && cp -p .env.before-rollback .env && docker compose pull && docker compose up -d && rm .env.before-rollback
 # What nobody checked: read it once.
 docker exec db psql -U postgres -d makonbook_api -c \
-  "SELECT id, channel, created_at, body FROM arena_messages WHERE created_at >= '<time>' AND review = 'none' AND player_id IS NOT NULL ORDER BY id;"
+  "SELECT id, channel, created_at, body FROM arena_messages WHERE created_at >= '$BEGAN' AND review = 'none' AND player_id IS NOT NULL ORDER BY id;"
 docker exec db psql -U postgres -d makonbook_api -c \
-  "SELECT code, name FROM arena_cups WHERE created_at >= '<time>'; SELECT title, description FROM vocab_user_decks WHERE published_at >= '<time>';"
+  "SELECT code, name FROM arena_cups WHERE created_at >= '$BEGAN'; SELECT title, description FROM vocab_user_decks WHERE published_at >= '$BEGAN';"
 ```
 
 A message that must go: report it in the app, and take it down under Arena moderation. A text that waited since before the

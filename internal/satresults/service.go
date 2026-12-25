@@ -805,9 +805,11 @@ func (s *Service) checkNames(ctx context.Context, q *db.Queries, b *book, name s
 const withheldName = "Not checked: somebody with a similar name doesn't let the AI read their data. Please compare the names yourself."
 
 // mayBeRefused says whether a certificate's name must not go to the AI: when
-// one of the students alike said no (spec 45.1), or anybody else who did is as
-// alike to it as Find looks for, or when that can't be told. A person then
-// compares the names, and nothing is kept of it.
+// one of the students alike said no (spec 45.1), or it is surely (sure) the name
+// of anybody else who did, or when that can't be told. A person then compares
+// the names, and nothing is kept of it. Everybody else is held to more than the
+// students alike: at floor, nearly every name would wait once some hundred
+// people have said no.
 func (s *Service) mayBeRefused(ctx context.Context, q *db.Queries, b *book, name string, cands []Candidate) bool {
 	rows, err := q.NoAINames(ctx)
 	if err != nil {
@@ -826,7 +828,7 @@ func (s *Service) mayBeRefused(ctx context.Context, q *db.Queries, b *book, name
 			names = append(names, Person{ID: r.PersonID, Name: studentName(st)})
 		}
 	}
-	return len(NewDirectory(names).Find(name, 1, floor)) > 0
+	return len(NewDirectory(names).Find(name, 1, sure)) > 0
 }
 
 // statusOf is whether a result counts: a valid file (College Board's own

@@ -177,11 +177,37 @@ func TestCheckNamesWithheld(t *testing.T) {
 		if _, err := pool.Exec(ctx, sql); err != nil {
 			t.Fatalf("%s: %v", what, err)
 		}
-		v, err := s.checkNames(ctx, q, b, "Testbek Sinovv", []Candidate{later, two}, test)
+		cert := "Testbek Sinovv"
+		if strings.HasPrefix(what, "HolliHop") {
+			cert = "Testbek Sinovov" // student 1's name there
+		}
+		v, err := s.checkNames(ctx, q, b, cert, []Candidate{later, two}, test)
 		if err != nil || len(f.asked) != 0 || !v[2].Withheld {
 			t.Errorf("%s: %v, asked %v, %v", what, v, f.asked, err)
 		}
 	}
+	// Somebody else only a little alike doesn't hold it back; a student alike
+	// who said no does, however little.
+	for _, c := range []struct {
+		id   int32
+		asks int
+	}{{5, 1}, {2, 0}} {
+		f.asked = nil
+		if _, err := pool.Exec(ctx, `DELETE FROM person_permissions; DELETE FROM sat_name_checks;
+			INSERT INTO students (client_id, hh_student_id, first_name, last_name, phone_raw, office_ids) VALUES (5, 5, 'Testbek', 'Sinorov', '', '{}'), (2, 2, 'Somebody', 'Else', '', '{}') ON CONFLICT DO NOTHING`); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := pool.Exec(ctx, `INSERT INTO person_permissions (person_kind, person_id, what, allowed) VALUES ('student', $1, 'ai', false)`, c.id); err != nil {
+			t.Fatal(err)
+		}
+		if l := NewDirectory([]Person{{ID: 5, Name: "Testbek Sinorov"}}).Find("Testbek Sinovv", 1, floor); len(l) != 1 || l[0].Score >= sure {
+			t.Fatalf("the names are to be between floor and sure: %v", l)
+		}
+		if v, err := s.checkNames(ctx, q, b, "Testbek Sinovv", []Candidate{two}, test); err != nil || len(f.asked) != c.asks || v[2].Withheld != (c.asks == 0) {
+			t.Errorf("%d said no: %v, asked %v, %v", c.id, v, f.asked, err)
+		}
+	}
+	f.asked = nil
 	// Nor when it can't be told who said no.
 	if _, err := pool.Exec(ctx, `DELETE FROM person_permissions; ALTER TABLE person_permissions RENAME TO away`); err != nil {
 		t.Fatal(err)
