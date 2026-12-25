@@ -1,12 +1,12 @@
 import { Download, ReceiptText } from 'lucide-react';
 import { useState } from 'react';
-import { useSearchParams } from 'react-router';
+import { Link, useSearchParams } from 'react-router';
 
 import { describe } from '../api/client';
 import { useRatingReport, useReviewPenalty, useSettleRatings, type RatingPenalty } from '../api/hooks';
 import { Empty, ErrorNotice, Loading, Notice, OfficeSelect, PageIcon, Stat, useOfficeParam } from '../components/ui';
 import { msg, num, t, tn } from '../i18n';
-import { dateTime, schoolToday, shortDate } from '../lib/dates';
+import { dateTime, schoolToday, shortDate, weekRange } from '../lib/dates';
 import { useNow } from '../lib/now';
 
 // Missed ratings (spec 29.8): a month of what was due, given and missed, the
@@ -48,7 +48,7 @@ export function RatingMissedPage() {
             <PageIcon icon={ReceiptText} />
             {t('Missed ratings')}
           </h1>
-          <p className="muted">{t('Ratings that were due and weren’t given by the time their lesson closed, and the fines for them.')}</p>
+          <p className="muted">{t('Ratings that were due and weren’t given by the time their lesson or week closed, and the fines for them.')}</p>
         </div>
         <div className="toolbar">
           <OfficeSelect value={officeId} onChange={setOfficeId} />
@@ -81,7 +81,7 @@ export function RatingMissedPage() {
 
           <div className="toolbar" style={{ justifyContent: 'space-between' }}>
             <p className="small muted" style={{ margin: 0 }}>
-              {t('A fine is {amount} now. Lessons are settled by themselves every ten minutes once they close.', { amount: uzs(d.fine_uzs) })}
+              {t('A fine is {amount} now. Lessons are settled by themselves once they close, and weeks on Monday at 12:00.', { amount: uzs(d.fine_uzs) })}
             </p>
             <button className="btn secondary small" disabled={settle.isPending} onClick={() => settle.mutate()}>
               {settle.isPending ? t('Settling…') : t('Settle now')}
@@ -127,22 +127,32 @@ export function RatingMissedPage() {
                 </table>
               </div>
               <p className="small faint" style={{ margin: 0 }}>
-                {t('A lesson with several teachers on the schedule is their shared duty: its fine is split between them.')}
+                {t('A lesson or a week with several teachers on the schedule is their shared duty: its fine is split between them.')}
               </p>
             </section>
             <section className="stack" style={{ gap: 10 }}>
-              <h2 style={{ margin: 0 }}>{t('By day')}</h2>
+              <h2 style={{ margin: 0 }}>{d.weeks.length > 0 ? t('By week and day') : t('By day')}</h2>
               <div className="table-wrap">
                 <table>
                   <thead>
                     <tr>
-                      <th>{t('Lesson day')}</th>
+                      <th>{d.weeks.length > 0 ? t('Week or day') : t('Lesson day')}</th>
                       <th className="num">{t('Due')}</th>
                       <th className="num">{t('Given')}</th>
                       <th className="num">{t('Missed')}</th>
                     </tr>
                   </thead>
                   <tbody>
+                    {d.weeks.map((w) => (
+                      <tr key={w.week}>
+                        <td className="nowrap">
+                          <Link to={`/rating/weeks?week=${w.week}${officeId !== undefined ? `&office=${officeId}` : ''}`}>{weekRange(w.week)}</Link>
+                        </td>
+                        <td className="num">{w.expected}</td>
+                        <td className="num">{w.completed}</td>
+                        <td className="num">{w.missed > 0 ? <span className="chip warning plain">{w.missed}</span> : 0}</td>
+                      </tr>
+                    ))}
                     {d.days.map((day) => (
                       <tr key={day.date}>
                         <td className="nowrap">{shortDate(day.date)}</td>
@@ -151,7 +161,7 @@ export function RatingMissedPage() {
                         <td className="num">{day.missed > 0 ? <span className="chip warning plain">{day.missed}</span> : day.expected - day.completed > 0 ? <span className="faint">{t('open|not settled')}</span> : 0}</td>
                       </tr>
                     ))}
-                    {d.days.length === 0 && (
+                    {d.days.length === 0 && d.weeks.length === 0 && (
                       <tr>
                         <td colSpan={4}>
                           <Empty>{t('Nothing was due this month. Switch groups on under Lesson calendars.')}</Empty>
@@ -187,7 +197,7 @@ export function RatingMissedPage() {
               <table>
                 <thead>
                   <tr>
-                    <th>{t('Lesson')}</th>
+                    <th>{t('Lesson or week')}</th>
                     <th>{t('Group')}</th>
                     <th>{t('Student not rated')}</th>
                     <th>{t('Teachers')}</th>
@@ -222,7 +232,7 @@ function Fine({ fine: p }: { fine: RatingPenalty }) {
   const [note, setNote] = useState('');
   return (
     <tr>
-      <td className="nowrap">{shortDate(p.date)}</td>
+      <td className="nowrap">{p.week ? weekRange(p.week) : shortDate(p.date)}</td>
       <td>
         {p.group_name}
         <div className="small faint">{p.office}</div>

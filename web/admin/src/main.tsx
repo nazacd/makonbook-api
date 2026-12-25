@@ -24,6 +24,7 @@ import { ParentsPage } from "./pages/Parents";
 import { RatingCalendarsPage } from "./pages/RatingCalendars";
 import { RatingMissedPage } from "./pages/RatingMissed";
 import { RatingSettingsPage } from "./pages/RatingSettings";
+import { RatingWeeksPage } from "./pages/RatingWeeks";
 import { SessionPage } from "./pages/Session";
 import { SetupPage } from "./pages/Setup";
 import { TermGradesPage } from "./pages/TermGrades";
@@ -80,6 +81,7 @@ const router = createBrowserRouter([
       { path: "rating", element: <Navigate to="/rating/missed" replace /> },
       { path: "rating/calendars", element: <RatingCalendarsPage /> },
       { path: "rating/missed", element: <RatingMissedPage /> },
+      { path: "rating/weeks", element: <RatingWeeksPage /> },
       { path: "rating/settings", element: <RatingSettingsPage /> },
       { path: "term-grades", element: <TermGradesPage /> },
       {

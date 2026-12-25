@@ -335,11 +335,11 @@ export const ru: Dict = {
     'Уроки каких групп нужно оценивать. Дни уроков берутся из расписания HolliHop; здесь можно отменить день или добавить урок.',
   'Group or teacher': 'Группа или преподаватель',
   'Which groups': 'Какие группы',
-  'Switch on {n} group? Their first lessons of each week will have to be rated, and missed ratings are fined.': {
-    one: 'Включить {n} группу? Первые уроки каждой недели придётся оценивать, а за неоценённые будут штрафы.',
-    few: 'Включить {n} группы? Первые уроки каждой недели придётся оценивать, а за неоценённые будут штрафы.',
-    many: 'Включить {n} групп? Первые уроки каждой недели придётся оценивать, а за неоценённые будут штрафы.',
-    other: 'Включить {n} группы? Первые уроки каждой недели придётся оценивать, а за неоценённые будут штрафы.',
+  'Switch on {n} group? Their students will have to be rated every week, and missed ratings are fined.': {
+    one: 'Включить {n} группу? Её учеников нужно будет оценивать каждую неделю, за пропущенные оценки будут штрафы.',
+    few: 'Включить {n} группы? Их учеников нужно будет оценивать каждую неделю, за пропущенные оценки будут штрафы.',
+    many: 'Включить {n} групп? Их учеников нужно будет оценивать каждую неделю, за пропущенные оценки будут штрафы.',
+    other: 'Включить {n} группы? Их учеников нужно будет оценивать каждую неделю, за пропущенные оценки будут штрафы.',
   },
   'Switch on the {n} group shown': { one: 'Включить {n} показанную группу', few: 'Включить {n} показанные группы', many: 'Включить {n} показанных групп', other: 'Включить {n} показанной группы' },
   'Lesson days': 'Дни уроков',
@@ -368,20 +368,74 @@ export const ru: Dict = {
   'Today and later days only. A past lesson that shouldn’t have counted: waive its fines under Missed ratings.':
     'Только сегодня и позже. Если прошедший урок не должен был считаться, спишите его штрафы в разделе «Неоценённые уроки».',
 
+  // Weekly ratings (RatingWeeks.tsx, RatingSettings.tsx).
+  'From {date} each student of a group that is switched on is rated once a week; single lessons needn’t be. A week with every lesson cancelled needs nothing.':
+    'С {date} во включённой группе каждого ученика нужно оценить один раз в неделю, а не за каждый урок. Если все уроки недели отменены, оценивать не нужно.',
+  'By week and day': 'По неделям и дням',
+  'Week or day': 'Неделя или день',
+  'Lesson or week': 'Урок или неделя',
+  'On since {date}': 'Действует с {date}',
+  'Begins on {date}': 'Начнётся {date}',
+  'A teacher rates each student of a group once a week, 0 to 5, by Sunday 23:59, instead of lesson by lesson. A rating of a single lesson counts for its week too.':
+    'Преподаватель оценивает каждого ученика группы раз в неделю, от 0 до 5, до воскресенья 23:59, а не после каждого урока. Оценка за отдельный урок тоже засчитывается за неделю.',
+  'Only groups that are switched on under Lesson calendars must be rated. Each student missed is one fine of {amount} soʻm a week.':
+    'Оценивать обязательно только группы, включённые в разделе «Календари уроков». За каждого неоценённого ученика один штраф {amount} сум в неделю.',
+  'Nobody is fined for a week without lessons, for a student who was absent from every lesson or who joined on the day of the last one.':
+    'Штрафа нет за неделю без уроков, за ученика, который пропустил все уроки недели или пришёл в группу только в день последнего.',
+  'A week is counted on Monday at 12:00, so ratings from a phone that had no connection can still come. Extra days move that too.':
+    'Неделя подсчитывается в понедельник в 12:00, чтобы успели прийти оценки с телефона, у которого не было связи. Дополнительные дни сдвигают и это время.',
+  'The weeks before the Monday you choose stay as they are, with the rules of today.':
+    'Недели до выбранного понедельника остаются как есть, по сегодняшним правилам.',
+  'It has begun, so the day can’t be changed any more. To stop asking a group for ratings, switch it off under Lesson calendars.':
+    'Еженедельные оценки уже начались, поэтому день изменить нельзя. Чтобы группу больше не нужно было оценивать, выключите её в разделе «Календари уроков».',
+  'Begin weekly ratings on Monday, {date}? You can change it until then, not after.':
+    'Начать еженедельные оценки в понедельник, {date}? Изменить это можно до этого дня, но не после.',
+  'Begin on Monday': 'Начать с понедельника',
+  'Change the day': 'Изменить день',
+  'Set the day': 'Назначить день',
+  'Don’t begin': 'Не начинать',
+  'First make sure that the teachers have the new version of the app: only it can rate a week.':
+    'Сначала убедитесь, что у преподавателей новая версия приложения: только в ней можно оценить неделю.',
+  Missing: 'Не хватает',
+  '{week}, this week': '{week}, эта неделя',
+  'The week before': 'Предыдущая неделя',
+  'The week after': 'Следующая неделя',
+  'Couldn’t load the week': 'Не удалось загрузить неделю',
+  'This week is rated by lesson': 'Эта неделя оценивается по урокам',
+  'Weekly ratings begin on Monday, {date}.': 'Еженедельные оценки начнутся в понедельник, {date}.',
+  'No Monday is set yet for weekly ratings to begin.': 'День начала еженедельных оценок ещё не назначен.',
+  'Open the rules': 'Открыть правила',
+  'This week has closed. Ratings on their way are taken until {when}; what is missing then becomes a fine.':
+    'Эта неделя закрыта. Оценки, которые ещё в пути, принимаются до {when}; за то, чего не хватит, будут штрафы.',
+  'This week is closed.': 'Эта неделя закрыта.',
+  'Teachers can rate this week until {date}, 23:59. What is missing becomes a fine on {when}.':
+    'Преподаватели могут оценить эту неделю до {date}, 23:59. За то, чего не хватит, будут штрафы: {when}.',
+  'Nothing is due this week. Switch groups on under Lesson calendars.': 'На этой неделе оценивать нечего. Включите группы в разделе «Календари уроков».',
+  'A student of a group with several teachers counts for each of them; the fine is split between them.':
+    'Ученик группы с несколькими преподавателями считается у каждого из них; штраф делится между ними.',
+  '{name}’s groups': 'Группы: {name}',
+  Rated: 'Оценено',
+  'Students not rated': 'Неоценённые ученики',
+  'Nobody is missing.': 'Все оценены.',
+  'Waive a fine under Missed ratings': 'Списать штраф в разделе «Неоценённые уроки»',
+  '{rated} of {students}': '{rated} из {students}',
+  'All rated': 'Все оценены',
+  'Nothing due': 'Не требуется',
+
   // Missed ratings (RatingMissed.tsx).
   '{amount} soʻm': '{amount} сум',
   'To pay': 'К оплате',
   Waived: 'Списано',
-  'Ratings that were due and weren’t given by the time their lesson closed, and the fines for them.':
-    'Обязательные оценки, которые не выставили до закрытия урока, и штрафы за них.',
+  'Ratings that were due and weren’t given by the time their lesson or week closed, and the fines for them.':
+    'Обязательные оценки, которые не выставили до закрытия урока или недели, и штрафы за них.',
   Export: 'Экспорт',
   Due: 'Нужно',
   Given: 'Выставлено',
   Missed: 'Пропущено',
   'soʻm to pay': 'сум к оплате',
   'soʻm waived': 'сум списано',
-  'A fine is {amount} now. Lessons are settled by themselves every ten minutes once they close.':
-    'Сейчас штраф {amount}. Закрытые уроки подсчитываются сами каждые десять минут.',
+  'A fine is {amount} now. Lessons are settled by themselves once they close, and weeks on Monday at 12:00.':
+    'Сейчас штраф {amount}. Закрытые уроки подсчитываются сами, а недели в понедельник в 12:00.',
   'Settling…': 'Подсчитываем…',
   'Settle now': 'Подсчитать сейчас',
   'Nothing new to fine.': 'Новых штрафов нет.',
@@ -396,8 +450,8 @@ export const ru: Dict = {
   Fines: 'Штрафы',
   'Not waived': 'Не списано',
   'No fines this month.': 'В этом месяце штрафов нет.',
-  'A lesson with several teachers on the schedule is their shared duty: its fine is split between them.':
-    'За урок с несколькими преподавателями в расписании отвечают все они: штраф делится между ними.',
+  'A lesson or a week with several teachers on the schedule is their shared duty: its fine is split between them.':
+    'За урок или неделю с несколькими преподавателями в расписании отвечают все они: штраф делится между ними.',
   'By day': 'По дням',
   'Lesson day': 'День урока',
   'open|not settled': 'открыт',
@@ -415,8 +469,8 @@ export const ru: Dict = {
 
   // The rating’s rules (RatingSettings.tsx).
   'Weight of the newest rating': 'Вес последней оценки',
-  'In a group’s month figure, the newest lesson counts this much and everything before it the rest. 0.4 means 40 %.':
-    'В месячном показателе группы последний урок весит столько, а все предыдущие остальное. 0,4 означает 40 %.',
+  'In a group’s month figure, the newest rating (of a lesson, or of a week) counts this much and everything before it the rest. 0.4 means 40 %.':
+    'В месячном показателе группы последняя оценка (за урок или за неделю) весит столько, а все предыдущие остальное. 0,4 означает 40 %.',
   'Ratings for a group to count': 'Оценок, чтобы группа учитывалась',
   'A group counts in a student’s month once it has this many ratings in it.': 'Группа учитывается в месячном рейтинге ученика, когда у него в ней столько оценок.',
   'Groups for a place on the board': 'Групп для места в таблице',
@@ -424,21 +478,22 @@ export const ru: Dict = {
     'Ученик получает место, когда учитывается столько его групп. При 2 ученик из одной группы места не получит.',
   'Places the board shows': 'Мест в таблице рейтинга',
   'The board lists this many students, by a first name and an initial.': 'В таблице столько учеников, по имени и первой букве фамилии.',
-  'Days a lesson stays open': 'Сколько дней урок открыт',
-  '0: a lesson is rated on its own day, until midnight. More: that many days after it.':
-    '0: урок оценивают в тот же день, до полуночи. Больше: столько дней после него.',
+  'Extra days to rate':
+    'Дополнительные дни на оценивание',
+  '0: a lesson is rated on its own day and a week until its Sunday, until midnight. More: that many days longer.':
+    '0: урок оценивают в тот же день, а неделю до воскресенья, до полуночи. Больше: на столько дней дольше.',
   days: 'дней',
   'Lessons a week that must be rated': 'Уроков в неделю на оценивание',
   'For a group that is switched on: its first lessons of each Monday-to-Sunday week.':
     'Для включённой группы: её первые уроки каждой недели с понедельника по воскресенье.',
   lessons: 'уроков',
   'Fine for a missed rating': 'Штраф за пропущенную оценку',
-  'For each student of a lesson that had to be rated and wasn’t. A fine keeps the amount it was made with.':
-    'За каждого ученика урока, который нужно было оценить и не оценили. Сумма штрафа остаётся той, с которой он выписан.',
+  'For each student who had to be rated, for a lesson or for a week, and wasn’t. A fine keeps the amount it was made with.':
+    'За каждого ученика, которого нужно было оценить за урок или за неделю и не оценили. Сумма штрафа остаётся той, с которой он выписан.',
   'soʻm': 'сум',
   'Hour of the evening reminder': 'Час вечернего напоминания',
-  'Teachers with ratings still missing that day are told once, at this hour, Tashkent time.':
-    'Преподавателям, у которых в этот день остались неоценённые уроки, придёт одно напоминание в этот час по Ташкенту.',
+  'Teachers with ratings still missing are told once that evening, at this hour, Tashkent time.':
+    'Преподавателям, которые ещё не всё оценили, вечером придёт одно напоминание в этот час по Ташкенту.',
   'o’clock': ':00',
   'Rating rules': 'Правила рейтинга',
   'How a month’s rating is worked out, and what teachers must do. A change applies from the moment it is saved.':
@@ -871,8 +926,8 @@ export const uz: Dict = {
     'Qaysi guruhlarning darslari baholanishi kerak. Dars kunlari HolliHop jadvalidan olinadi; bu yerda kunni bekor qilish yoki dars qoʻshish mumkin.',
   'Group or teacher': 'Guruh yoki oʻqituvchi',
   'Which groups': 'Qaysi guruhlar',
-  'Switch on {n} group? Their first lessons of each week will have to be rated, and missed ratings are fined.':
-    '{n} ta guruh yoqilsinmi? Har haftaning birinchi darslari baholanishi kerak boʻladi, baholanmaganlari uchun jarima solinadi.',
+  'Switch on {n} group? Their students will have to be rated every week, and missed ratings are fined.':
+    '{n} ta guruh yoqilsinmi? Ularning oʻquvchilari har hafta baholanishi kerak boʻladi, qoʻyilmagan baholar uchun jarima solinadi.',
   'Switch on the {n} group shown': 'Koʻrsatilgan {n} ta guruhni yoqish',
   'Lesson days': 'Dars kunlari',
   'This week’s lessons after the changes. The ones in bold must be rated when the group is switched on.':
@@ -900,20 +955,75 @@ export const uz: Dict = {
   'Today and later days only. A past lesson that shouldn’t have counted: waive its fines under Missed ratings.':
     'Faqat bugun va keyingi kunlar. Hisoblanmasligi kerak boʻlgan oʻtgan dars jarimalarini «Baholanmagan darslar» boʻlimida kechiring.',
 
+  // Weekly ratings (RatingWeeks.tsx, RatingSettings.tsx).
+  'From {date} each student of a group that is switched on is rated once a week; single lessons needn’t be. A week with every lesson cancelled needs nothing.':
+    '{date} sanasidan boshlab yoqilgan guruhda har bir oʻquvchi haftada bir marta baholanadi, har bir dars uchun emas. Haftaning hamma darsi bekor qilingan boʻlsa, baholash kerak emas.',
+  'By week and day': 'Hafta va kunlar boʻyicha',
+  'Week or day': 'Hafta yoki kun',
+  'Lesson or week': 'Dars yoki hafta',
+  'On since {date}': 'Boshlangan: {date}',
+  'Begins on {date}': 'Boshlanadi: {date}',
+  'A teacher rates each student of a group once a week, 0 to 5, by Sunday 23:59, instead of lesson by lesson. A rating of a single lesson counts for its week too.':
+    'Oʻqituvchi guruhdagi har bir oʻquvchini har dars emas, haftada bir marta, 0 dan 5 gacha, yakshanba 23:59 gacha baholaydi. Bitta dars uchun qoʻyilgan baho ham oʻsha hafta uchun hisoblanadi.',
+  'Only groups that are switched on under Lesson calendars must be rated. Each student missed is one fine of {amount} soʻm a week.':
+    'Faqat «Dars taqvimlari» boʻlimida yoqilgan guruhlarni baholash shart. Baholanmagan har bir oʻquvchi uchun haftasiga bitta jarima, {amount} soʻm.',
+  'Nobody is fined for a week without lessons, for a student who was absent from every lesson or who joined on the day of the last one.':
+    'Darssiz hafta uchun, haftaning hamma darsiga kelmagan yoki guruhga oxirgi dars kuni qoʻshilgan oʻquvchi uchun jarima yoʻq.',
+  'A week is counted on Monday at 12:00, so ratings from a phone that had no connection can still come. Extra days move that too.':
+    'Hafta dushanba kuni soat 12:00 da hisoblanadi, shunda aloqasi boʻlmagan telefondagi baholar ham yetib keladi. Qoʻshimcha kunlar bu vaqtni ham suradi.',
+  'The weeks before the Monday you choose stay as they are, with the rules of today.':
+    'Siz tanlagan dushanbagacha boʻlgan haftalar oʻz holicha, bugungi qoidalar boʻyicha qoladi.',
+  'It has begun, so the day can’t be changed any more. To stop asking a group for ratings, switch it off under Lesson calendars.':
+    'Haftalik baholash boshlangan, shuning uchun kunni endi oʻzgartirib boʻlmaydi. Guruhni baholash shart boʻlmasligi uchun uni «Dars taqvimlari» boʻlimida oʻchiring.',
+  'Begin weekly ratings on Monday, {date}? You can change it until then, not after.':
+    'Haftalik baholash dushanba, {date} kuni boshlansinmi? Buni shu kungacha oʻzgartirish mumkin, keyin emas.',
+  'Begin on Monday': 'Dushanbadan boshlash',
+  'Change the day': 'Kunni almashtirish',
+  'Set the day': 'Kunni belgilash',
+  'Don’t begin': 'Boshlamaslik',
+  'First make sure that the teachers have the new version of the app: only it can rate a week.':
+    'Avval oʻqituvchilarda ilovaning yangi versiyasi borligiga ishonch hosil qiling: haftani faqat oʻsha versiyada baholash mumkin.',
+  Missing: 'Yetishmaydi',
+  '{week}, this week': '{week}, shu hafta',
+  'The week before': 'Oldingi hafta',
+  'The week after': 'Keyingi hafta',
+  'Couldn’t load the week': 'Haftani yuklab boʻlmadi',
+  'This week is rated by lesson': 'Bu hafta darslar boʻyicha baholanadi',
+  'Weekly ratings begin on Monday, {date}.': 'Haftalik baholash dushanba, {date} kuni boshlanadi.',
+  'No Monday is set yet for weekly ratings to begin.': 'Haftalik baholash qaysi dushanbadan boshlanishi hali belgilanmagan.',
+  'Open the rules': 'Qoidalarni ochish',
+  'This week has closed. Ratings on their way are taken until {when}; what is missing then becomes a fine.':
+    'Bu hafta yopilgan. Yoʻldagi baholar {when} gacha qabul qilinadi; shunda ham yetishmaganlari jarimaga aylanadi.',
+  'This week is closed.': 'Bu hafta yopilgan.',
+  'Teachers can rate this week until {date}, 23:59. What is missing becomes a fine on {when}.':
+    'Oʻqituvchilar bu haftani {date}, 23:59 gacha baholashi mumkin. Yetishmaganlari jarimaga aylanadi: {when}.',
+  'Nothing is due this week. Switch groups on under Lesson calendars.':
+    'Bu hafta baholash shart boʻlgan guruh yoʻq. Guruhlarni «Dars taqvimlari» boʻlimida yoqing.',
+  'A student of a group with several teachers counts for each of them; the fine is split between them.':
+    'Bir nechta oʻqituvchisi bor guruhning oʻquvchisi ularning har birida hisoblanadi; jarima ular orasida boʻlinadi.',
+  '{name}’s groups': '{name}: guruhlar',
+  Rated: 'Baholangan',
+  'Students not rated': 'Baholanmagan oʻquvchilar',
+  'Nobody is missing.': 'Hamma baholangan.',
+  'Waive a fine under Missed ratings': 'Jarimani «Baholanmagan darslar» boʻlimida kechirish',
+  '{rated} of {students}': '{students} tadan {rated} tasi',
+  'All rated': 'Hammasi baholangan',
+  'Nothing due': 'Shart emas',
+
   // Missed ratings (RatingMissed.tsx).
   '{amount} soʻm': '{amount} soʻm',
   'To pay': 'Toʻlanishi kerak',
   Waived: 'Kechirilgan',
-  'Ratings that were due and weren’t given by the time their lesson closed, and the fines for them.':
-    'Dars yopilguncha qoʻyilishi kerak boʻlgan, lekin qoʻyilmagan baholar va ular uchun jarimalar.',
+  'Ratings that were due and weren’t given by the time their lesson or week closed, and the fines for them.':
+    'Dars yoki hafta yopilguncha qoʻyilishi kerak boʻlgan, lekin qoʻyilmagan baholar va ular uchun jarimalar.',
   Export: 'Eksport',
   Due: 'Kerak',
   Given: 'Qoʻyilgan',
   Missed: 'Qoʻyilmagan',
   'soʻm to pay': 'soʻm toʻlanishi kerak',
   'soʻm waived': 'soʻm kechirilgan',
-  'A fine is {amount} now. Lessons are settled by themselves every ten minutes once they close.':
-    'Hozir jarima {amount}. Yopilgan darslar har oʻn daqiqada oʻzi hisoblanadi.',
+  'A fine is {amount} now. Lessons are settled by themselves once they close, and weeks on Monday at 12:00.':
+    'Hozir jarima {amount}. Yopilgan darslar oʻzi hisoblanadi, haftalar esa dushanba kuni soat 12:00 da.',
   'Settling…': 'Hisoblanmoqda…',
   'Settle now': 'Hozir hisoblash',
   'Nothing new to fine.': 'Yangi jarima yoʻq.',
@@ -923,8 +1033,8 @@ export const uz: Dict = {
   Fines: 'Jarimalar',
   'Not waived': 'Kechirilmagan',
   'No fines this month.': 'Bu oyda jarima yoʻq.',
-  'A lesson with several teachers on the schedule is their shared duty: its fine is split between them.':
-    'Jadvalda bir nechta oʻqituvchi boʻlgan dars ularning umumiy majburiyati: jarima ular orasida boʻlinadi.',
+  'A lesson or a week with several teachers on the schedule is their shared duty: its fine is split between them.':
+    'Jadvalda bir nechta oʻqituvchi boʻlgan dars yoki hafta ularning umumiy majburiyati: jarima ular orasida boʻlinadi.',
   'By day': 'Kunlar boʻyicha',
   'Lesson day': 'Dars kuni',
   'open|not settled': 'ochiq',
@@ -942,8 +1052,8 @@ export const uz: Dict = {
 
   // The rating’s rules (RatingSettings.tsx).
   'Weight of the newest rating': 'Oxirgi bahoning vazni',
-  'In a group’s month figure, the newest lesson counts this much and everything before it the rest. 0.4 means 40 %.':
-    'Guruhning oylik koʻrsatkichida oxirgi dars shuncha, undan oldingilarning hammasi qolganini tashkil qiladi. 0,4 bu 40 % degani.',
+  'In a group’s month figure, the newest rating (of a lesson, or of a week) counts this much and everything before it the rest. 0.4 means 40 %.':
+    'Guruhning oylik koʻrsatkichida oxirgi baho (dars yoki hafta uchun) shuncha, undan oldingilarning hammasi qolganini tashkil qiladi. 0,4 bu 40 % degani.',
   'Ratings for a group to count': 'Guruh hisobga olinishi uchun baholar',
   'A group counts in a student’s month once it has this many ratings in it.': 'Oʻquvchining guruhda shuncha bahosi boʻlganda, guruh uning oylik reytingida hisobga olinadi.',
   'Groups for a place on the board': 'Reyting jadvalida oʻrin uchun guruhlar',
@@ -951,21 +1061,22 @@ export const uz: Dict = {
     'Oʻquvchining shuncha guruhi hisobga olinganda u oʻrin oladi. 2 boʻlsa, bitta guruhdagi oʻquvchi hech qachon oʻrin olmaydi.',
   'Places the board shows': 'Reyting jadvalidagi oʻrinlar',
   'The board lists this many students, by a first name and an initial.': 'Jadvalda shuncha oʻquvchi koʻrsatiladi, ismi va familiyasining bosh harfi bilan.',
-  'Days a lesson stays open': 'Dars necha kun ochiq turadi',
-  '0: a lesson is rated on its own day, until midnight. More: that many days after it.':
-    '0: dars oʻsha kuni, yarim tungacha baholanadi. Koʻproq: undan keyin shuncha kun.',
+  'Extra days to rate':
+    'Baholash uchun qoʻshimcha kunlar',
+  '0: a lesson is rated on its own day and a week until its Sunday, until midnight. More: that many days longer.':
+    '0: dars oʻsha kuni, hafta esa yakshanbagacha, yarim tungacha baholanadi. Koʻproq: shuncha kun uzoqroq.',
   days: 'kun',
   'Lessons a week that must be rated': 'Haftada baholanishi shart darslar',
   'For a group that is switched on: its first lessons of each Monday-to-Sunday week.':
     'Yoqilgan guruh uchun: dushanbadan yakshanbagacha boʻlgan har haftaning birinchi darslari.',
   lessons: 'dars',
   'Fine for a missed rating': 'Qoʻyilmagan baho uchun jarima',
-  'For each student of a lesson that had to be rated and wasn’t. A fine keeps the amount it was made with.':
-    'Baholanishi kerak boʻlgan, lekin baholanmagan darsning har bir oʻquvchisi uchun. Jarima yozilgan paytdagi miqdorida qoladi.',
+  'For each student who had to be rated, for a lesson or for a week, and wasn’t. A fine keeps the amount it was made with.':
+    'Dars yoki hafta uchun baholanishi kerak boʻlgan, lekin baholanmagan har bir oʻquvchi uchun. Jarima yozilgan paytdagi miqdorida qoladi.',
   'soʻm': 'soʻm',
   'Hour of the evening reminder': 'Kechki eslatma soati',
-  'Teachers with ratings still missing that day are told once, at this hour, Tashkent time.':
-    'Oʻsha kuni baholari hali qoʻyilmagan oʻqituvchilarga shu soatda, Toshkent vaqti bilan bir marta xabar beriladi.',
+  'Teachers with ratings still missing are told once that evening, at this hour, Tashkent time.':
+    'Hali hammasini baholamagan oʻqituvchilarga kechqurun shu soatda, Toshkent vaqti bilan bir marta xabar beriladi.',
   'o’clock': ':00',
   'Rating rules': 'Reyting qoidalari',
   'How a month’s rating is worked out, and what teachers must do. A change applies from the moment it is saved.':
