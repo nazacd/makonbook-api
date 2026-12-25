@@ -169,7 +169,10 @@ type Limits struct {
 	LeftToday int     `json:"left_today"`
 }
 
-func (s *Service) limits(ctx context.Context, q *ownhomeworkdb.Queries, teacher int32) (Limits, error) {
+// limits reads them through db: the caller's transaction, when it is in one
+// (a second connection could wait for ever on others doing the same).
+func (s *Service) limits(ctx context.Context, db ownhomeworkdb.DBTX, teacher int32) (Limits, error) {
+	q := ownhomeworkdb.New(db)
 	set, err := q.Settings(ctx)
 	if err != nil {
 		return Limits{}, err
@@ -185,7 +188,7 @@ func (s *Service) limits(ctx context.Context, q *ownhomeworkdb.Queries, teacher 
 	}
 	out := Limits{On: true, MaxBytes: int(set.MaxMb) << 20, MaxPages: int(set.MaxPages), PerDay: int(set.PerDay),
 		LeftToday: max(0, int(set.PerDay)-int(used))}
-	refused, err := s.refused(ctx, teacher)
+	refused, err := refusedAI(ctx, db, teacher)
 	if err != nil {
 		return Limits{}, err
 	}
@@ -203,10 +206,10 @@ func (s *Service) limits(ctx context.Context, q *ownhomeworkdb.Queries, teacher 
 	return out, nil
 }
 
-// refused: the teacher doesn't want what they write to go to the AI (spec
+// refusedAI: the teacher doesn't want what they write to go to the AI (spec
 // 45.1), and their PDF is that. Nothing of theirs is sent then.
-func (s *Service) refused(ctx context.Context, teacher int32) (bool, error) {
-	return permissions.AIRefused(ctx, s.pool, people.KindTeacher, teacher)
+func refusedAI(ctx context.Context, db ownhomeworkdb.DBTX, teacher int32) (bool, error) {
+	return permissions.AIRefused(ctx, db, people.KindTeacher, teacher)
 }
 
 func (s *Service) monthStart(t time.Time) time.Time {

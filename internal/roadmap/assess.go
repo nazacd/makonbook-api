@@ -431,14 +431,34 @@ func (s *Service) SaveAnswers(ctx context.Context, who Who, id string, in Answer
 	})
 }
 
+// errQuestionsChanged: a teacher corrected one of the assessment's own
+// questions while it was being marked.
+var errQuestionsChanged = errors.New("the questions changed meanwhile")
+
 // Submit stores the last answers and grades the assessment, as practice
 // tests are graded. ErrFinished if it was submitted before.
 func (s *Service) Submit(ctx context.Context, who Who, id string, in Answers) (Assessment, error) {
+	for try := 0; ; try++ {
+		a, err := s.submit(ctx, who, id, in)
+		if !errors.Is(err, errQuestionsChanged) || try == 3 {
+			return a, err
+		}
+	}
+}
+
+// submit is one try. The questions are read before the assessment is locked:
+// a whole class hands in at once, and none may wait for a second connection
+// while it holds one.
+func (s *Service) submit(ctx context.Context, who Who, id string, in Answers) (Assessment, error) {
 	before, err := s.own(ctx, who, id)
 	if err != nil {
 		return Assessment{}, err
 	}
-	grade, err := s.grader(ctx, before, in)
+	questions, err := s.bank.QuestionsByID(ctx, idStrings(before.QuestionIds))
+	if err != nil {
+		return Assessment{}, err
+	}
+	grade, err := s.grader(ctx, before, in, questions)
 	if errors.Is(err, practice.ErrMarkerUnavailable) {
 		// Typed maths can't be marked now: what was answered is kept, and
 		// the student hands it in again in a moment.
@@ -478,8 +498,7 @@ func (s *Service) Submit(ctx context.Context, who Who, id string, in Answers) (A
 		if err != nil {
 			return err
 		}
-		questions, err := s.bank.QuestionsByID(ctx, idStrings(row.QuestionIds))
-		if err != nil {
+		if err := sameQuestions(ctx, q, questions); err != nil {
 			return err
 		}
 		correct, total := 0, 0
@@ -541,17 +560,14 @@ func (s *Service) Submit(ctx context.Context, who Who, id string, in Answers) (A
 // grader marks answers. An answer to a teacher's own question may need the
 // marker: those are marked here, before the assessment is locked, and
 // remembered.
-func (s *Service) grader(ctx context.Context, row roadmapdb.RoadmapAssessment, in Answers) (func(context.Context, practice.PackageQuestion, string) (bool, error), error) {
-	type key struct {
-		id, answer string
-		version    int32 // corrected in between: marked by the new answer
-	}
+func (s *Service) grader(ctx context.Context, row roadmapdb.RoadmapAssessment, in Answers, questions map[string]practice.PackageQuestion) (func(context.Context, practice.PackageQuestion, string) (bool, error), error) {
+	type key struct{ id, answer string }
 	known := map[key]bool{}
 	grade := func(ctx context.Context, q practice.PackageQuestion, answer string) (bool, error) {
 		if !q.Own {
 			return q.Correct(answer), nil
 		}
-		k := key{q.ID, answer, q.Version}
+		k := key{q.ID, answer}
 		if right, ok := known[k]; ok {
 			return right, nil
 		}
@@ -563,10 +579,6 @@ func (s *Service) grader(ctx context.Context, row roadmapdb.RoadmapAssessment, i
 	}
 	if row.FinishedAt.Valid || !row.AssignmentID.Valid {
 		return grade, nil
-	}
-	questions, err := s.bank.QuestionsByID(ctx, idStrings(row.QuestionIds))
-	if err != nil {
-		return nil, err
 	}
 	answers, err := mergeAnswers(row, in.Answers)
 	if err != nil {
@@ -580,6 +592,31 @@ func (s *Service) grader(ctx context.Context, row roadmapdb.RoadmapAssessment, i
 		}
 	}
 	return grade, nil
+}
+
+// sameQuestions: a teacher's own questions are still as they were read. (A
+// correction after this finds the work finished, and marks it again: spec
+// 46.7.)
+func sameQuestions(ctx context.Context, q *roadmapdb.Queries, questions map[string]practice.PackageQuestion) error {
+	var own []pgtype.UUID
+	for id, x := range questions {
+		if x.Own {
+			own = append(own, mustUUID(id))
+		}
+	}
+	if len(own) == 0 {
+		return nil
+	}
+	now, err := q.OwnVersions(ctx, own)
+	if err != nil {
+		return err
+	}
+	for _, r := range now {
+		if questions[uuidString(r.ID)].Version != r.Version {
+			return errQuestionsChanged
+		}
+	}
+	return nil
 }
 
 // marksJSON keeps whether each answer to a teacher's own question was right;

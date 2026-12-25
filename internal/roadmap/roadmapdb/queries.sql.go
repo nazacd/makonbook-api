@@ -1402,6 +1402,36 @@ func (q *Queries) OpenPractice(ctx context.Context, student int32) (RoadmapAsses
 	return i, err
 }
 
+const ownVersions = `-- name: OwnVersions :many
+SELECT id, version FROM homework_set_questions WHERE id = ANY ($1::uuid[])
+`
+
+type OwnVersionsRow struct {
+	ID      pgtype.UUID
+	Version int32
+}
+
+// The versions of a teacher's own questions as they are now (spec 46).
+func (q *Queries) OwnVersions(ctx context.Context, ids []pgtype.UUID) ([]OwnVersionsRow, error) {
+	rows, err := q.db.Query(ctx, ownVersions, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []OwnVersionsRow
+	for rows.Next() {
+		var i OwnVersionsRow
+		if err := rows.Scan(&i.ID, &i.Version); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const practiceSets = `-- name: PracticeSets :many
 SELECT id, practice, cardinality(question_ids)::int AS questions, created_at, finished_at, correct, total, percent
 FROM roadmap_assessments WHERE student_client_id = $1 AND kind = 'practice'

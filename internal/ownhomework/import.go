@@ -132,7 +132,7 @@ func (s *Service) readSet(ctx context.Context, q *ownhomeworkdb.Queries, job own
 		}
 		b.r.Pages = n
 	}
-	imp := &examtests.Importer{Store: s.store, Tools: s.tools, Reader: &allowed{Reader: s.reader, check: func(ctx context.Context) (bool, error) { return s.refused(ctx, r.TeacherID) }}, Log: s.log, Options: importOptions}
+	imp := &examtests.Importer{Store: s.store, Tools: s.tools, Reader: &allowed{Reader: s.reader, check: func(ctx context.Context) (bool, error) { return refusedAI(ctx, s.pool, r.TeacherID) }}, Log: s.log, Options: importOptions}
 	return imp.Run(ctx, b, job.Data)
 }
 

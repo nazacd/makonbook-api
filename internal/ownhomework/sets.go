@@ -267,6 +267,10 @@ func (s *Service) Sets(ctx context.Context, teacher int32, search string, archiv
 
 // change runs fn on a set of the teacher's, locked.
 func (s *Service) change(ctx context.Context, teacher int32, id string, fn func(q *ownhomeworkdb.Queries, r ownhomeworkdb.HomeworkSet) error) error {
+	return s.changeTx(ctx, teacher, id, func(tx pgx.Tx, r ownhomeworkdb.HomeworkSet) error { return fn(ownhomeworkdb.New(tx), r) })
+}
+
+func (s *Service) changeTx(ctx context.Context, teacher int32, id string, fn func(tx pgx.Tx, r ownhomeworkdb.HomeworkSet) error) error {
 	u, ok := parseUUID(id)
 	if !ok {
 		return ErrNotFound
@@ -280,7 +284,7 @@ func (s *Service) change(ctx context.Context, teacher int32, id string, fn func(
 		if err != nil {
 			return err
 		}
-		return fn(q, r)
+		return fn(tx, r)
 	})
 }
 
@@ -374,11 +378,12 @@ func figureFiles(figs []examtests.Figure) []string {
 
 // Retry goes on with a reading that stopped, from where it was.
 func (s *Service) Retry(ctx context.Context, teacher int32, id string) (Set, error) {
-	err := s.change(ctx, teacher, id, func(q *ownhomeworkdb.Queries, r ownhomeworkdb.HomeworkSet) error {
+	err := s.changeTx(ctx, teacher, id, func(tx pgx.Tx, r ownhomeworkdb.HomeworkSet) error {
+		q := ownhomeworkdb.New(tx)
 		if r.State != dbFailed || !problems[r.Problem.String].CanRetry {
 			return &StateError{Status: 409, Code: CodeSetState, Message: "Only a reading that stopped can be tried again."}
 		}
-		l, err := s.limits(ctx, q, teacher)
+		l, err := s.limits(ctx, tx, teacher)
 		if err != nil {
 			return err
 		}

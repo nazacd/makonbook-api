@@ -69,7 +69,7 @@ func (s *Service) StartUpload(ctx context.Context, teacher int32, in UploadInput
 	if !errors.Is(err, pgx.ErrNoRows) {
 		return Upload{}, err
 	}
-	l, err := s.limits(ctx, q, teacher)
+	l, err := s.limits(ctx, s.pool, teacher)
 	if err != nil {
 		return Upload{}, err
 	}
@@ -144,7 +144,7 @@ func (s *Service) PutPart(ctx context.Context, teacher int32, key string, n int,
 	if up.SetID.Valid {
 		return s.upload(ctx, teacher, up) // finished: nothing to add
 	}
-	if no, err := s.refused(ctx, teacher); err != nil {
+	if no, err := refusedAI(ctx, s.pool, teacher); err != nil {
 		return Upload{}, err
 	} else if no {
 		return Upload{}, permissions.ErrAIRefused
@@ -176,6 +176,7 @@ func (s *Service) FinishUpload(ctx context.Context, teacher int32, key string, a
 	}
 	var id pgtype.UUID
 	var file string
+	var same ownhomeworkdb.HomeworkSet
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := ownhomeworkdb.New(tx)
 		up, err := q.LockUpload(ctx, ownhomeworkdb.LockUploadParams{TeacherID: teacher, Key: k})
@@ -197,17 +198,14 @@ func (s *Service) FinishUpload(ctx context.Context, teacher int32, key string, a
 		if !again {
 			old, err := q.SetOfFile(ctx, ownhomeworkdb.SetOfFileParams{TeacherID: teacher, FileSha: sum[:]})
 			if err == nil {
-				view, err := s.Set(ctx, teacher, uuidText(old.ID))
-				if err != nil {
-					return err
-				}
-				return &StateError{Status: 409, Code: CodeSameFile, Message: "You imported this file before: " + old.Title + ".", More: map[string]any{"set": view}}
+				same = old
+				return errSameFile
 			}
 			if !errors.Is(err, pgx.ErrNoRows) {
 				return err
 			}
 		}
-		l, err := s.limits(ctx, q, teacher)
+		l, err := s.limits(ctx, tx, teacher)
 		if err != nil {
 			return err
 		}
@@ -231,7 +229,7 @@ func (s *Service) FinishUpload(ctx context.Context, teacher int32, key string, a
 		if err := q.LockLimits(ctx, lockLimits); err != nil {
 			return err
 		}
-		if l, err = s.limits(ctx, q, teacher); err != nil {
+		if l, err = s.limits(ctx, tx, teacher); err != nil {
 			return err
 		}
 		if err := l.refusal(); err != nil {
@@ -250,6 +248,13 @@ func (s *Service) FinishUpload(ctx context.Context, teacher int32, key string, a
 		made = true
 		return q.DropParts(ctx, up.ID)
 	})
+	if errors.Is(err, errSameFile) {
+		view, err := s.Set(ctx, teacher, uuidText(same.ID))
+		if err != nil {
+			return Set{}, false, err
+		}
+		return Set{}, false, &StateError{Status: 409, Code: CodeSameFile, Message: "You imported this file before: " + same.Title + ".", More: map[string]any{"set": view}}
+	}
 	if err != nil {
 		if file != "" {
 			_ = s.store.Delete(context.WithoutCancel(ctx), file)
@@ -259,6 +264,8 @@ func (s *Service) FinishUpload(ctx context.Context, teacher int32, key string, a
 	set, err = s.Set(ctx, teacher, uuidText(id))
 	return set, made, err
 }
+
+var errSameFile = errors.New("imported before")
 
 // lockLimits is the advisory lock the imports are counted under.
 const lockLimits = 4400

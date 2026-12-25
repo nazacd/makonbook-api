@@ -102,6 +102,10 @@ UPDATE roadmap_assessments
 SET answers = @answers, times = @times, finished_at = now(), correct = @correct, total = @total, percent = @percent, marks = sqlc.narg(marks)
 WHERE id = @id;
 
+-- The versions of a teacher's own questions as they are now (spec 46).
+-- name: OwnVersions :many
+SELECT id, version FROM homework_set_questions WHERE id = ANY (@ids::uuid[]);
+
 -- The assignment an assessment was started from (spec 23).
 -- name: AssessmentAssignment :one
 SELECT id, kind, title, subject, due_at FROM assignments WHERE id = @id;

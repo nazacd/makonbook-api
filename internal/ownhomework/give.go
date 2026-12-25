@@ -75,7 +75,7 @@ func (s *Service) Home(ctx context.Context, teacher, group int32, set string) (H
 	var out Home
 	q := s.q()
 	var err error
-	if out.Import, err = s.limits(ctx, q, teacher); err != nil {
+	if out.Import, err = s.limits(ctx, s.pool, teacher); err != nil {
 		return out, err
 	}
 	var setID pgtype.UUID
