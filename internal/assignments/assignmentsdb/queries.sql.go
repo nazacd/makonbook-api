@@ -111,7 +111,7 @@ func (q *Queries) ExamAttempts(ctx context.Context, arg ExamAttemptsParams) ([]E
 }
 
 const getAssignment = `-- name: GetAssignment :one
-SELECT id, group_id, teacher_id, kind, title, instructions, subject, course, lesson_id, homework_index, test_code, sections, question_ids, skills, mix, opens_at, due_at, closed_at, created_at, updated_at FROM assignments WHERE id = $1
+SELECT id, group_id, teacher_id, kind, title, instructions, subject, course, lesson_id, homework_index, test_code, sections, question_ids, skills, mix, opens_at, due_at, closed_at, created_at, updated_at, set_id FROM assignments WHERE id = $1
 `
 
 func (q *Queries) GetAssignment(ctx context.Context, id pgtype.UUID) (Assignment, error) {
@@ -138,6 +138,7 @@ func (q *Queries) GetAssignment(ctx context.Context, id pgtype.UUID) (Assignment
 		&i.ClosedAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.SetID,
 	)
 	return i, err
 }
@@ -166,7 +167,7 @@ func (q *Queries) GetGroup(ctx context.Context, id int32) (GetGroupRow, error) {
 }
 
 const groupAssignments = `-- name: GroupAssignments :many
-SELECT id, group_id, teacher_id, kind, title, instructions, subject, course, lesson_id, homework_index, test_code, sections, question_ids, skills, mix, opens_at, due_at, closed_at, created_at, updated_at FROM assignments WHERE group_id = ANY ($1::int[]) ORDER BY created_at DESC, id
+SELECT id, group_id, teacher_id, kind, title, instructions, subject, course, lesson_id, homework_index, test_code, sections, question_ids, skills, mix, opens_at, due_at, closed_at, created_at, updated_at, set_id FROM assignments WHERE group_id = ANY ($1::int[]) ORDER BY created_at DESC, id
 `
 
 func (q *Queries) GroupAssignments(ctx context.Context, groupIds []int32) ([]Assignment, error) {
@@ -199,6 +200,7 @@ func (q *Queries) GroupAssignments(ctx context.Context, groupIds []int32) ([]Ass
 			&i.ClosedAt,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.SetID,
 		); err != nil {
 			return nil, err
 		}
@@ -278,10 +280,10 @@ func (q *Queries) HasAssessments(ctx context.Context, id pgtype.UUID) (bool, err
 const insertAssignment = `-- name: InsertAssignment :one
 
 INSERT INTO assignments (group_id, teacher_id, kind, title, instructions, subject, course, lesson_id, homework_index,
-                         test_code, sections, question_ids, skills, mix, opens_at, due_at)
+                         test_code, sections, question_ids, skills, mix, opens_at, due_at, set_id)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9,
-        $10, $11::text[], $12::uuid[], $13::text[], $14, $15, $16)
-RETURNING id, group_id, teacher_id, kind, title, instructions, subject, course, lesson_id, homework_index, test_code, sections, question_ids, skills, mix, opens_at, due_at, closed_at, created_at, updated_at
+        $10, $11::text[], $12::uuid[], $13::text[], $14, $15, $16, $17)
+RETURNING id, group_id, teacher_id, kind, title, instructions, subject, course, lesson_id, homework_index, test_code, sections, question_ids, skills, mix, opens_at, due_at, closed_at, created_at, updated_at, set_id
 `
 
 type InsertAssignmentParams struct {
@@ -301,6 +303,7 @@ type InsertAssignmentParams struct {
 	Mix           []byte
 	OpensAt       pgtype.Timestamptz
 	DueAt         pgtype.Timestamptz
+	SetID         pgtype.UUID
 }
 
 // Assignments ------------------------------------------------------------------
@@ -322,6 +325,7 @@ func (q *Queries) InsertAssignment(ctx context.Context, arg InsertAssignmentPara
 		arg.Mix,
 		arg.OpensAt,
 		arg.DueAt,
+		arg.SetID,
 	)
 	var i Assignment
 	err := row.Scan(
@@ -345,6 +349,7 @@ func (q *Queries) InsertAssignment(ctx context.Context, arg InsertAssignmentPara
 		&i.ClosedAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.SetID,
 	)
 	return i, err
 }
@@ -535,7 +540,7 @@ func (q *Queries) SeenByStudents(ctx context.Context, students []int32) ([]pgtyp
 }
 
 const studentAssignments = `-- name: StudentAssignments :many
-SELECT id, group_id, teacher_id, kind, title, instructions, subject, course, lesson_id, homework_index, test_code, sections, question_ids, skills, mix, opens_at, due_at, closed_at, created_at, updated_at FROM assignments WHERE group_id = ANY ($1::int[]) ORDER BY due_at, id
+SELECT id, group_id, teacher_id, kind, title, instructions, subject, course, lesson_id, homework_index, test_code, sections, question_ids, skills, mix, opens_at, due_at, closed_at, created_at, updated_at, set_id FROM assignments WHERE group_id = ANY ($1::int[]) ORDER BY due_at, id
 `
 
 // Those students see, soonest deadline first (scheduled ones too, locked until they open).
@@ -569,6 +574,7 @@ func (q *Queries) StudentAssignments(ctx context.Context, groupIds []int32) ([]A
 			&i.ClosedAt,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.SetID,
 		); err != nil {
 			return nil, err
 		}
@@ -736,7 +742,7 @@ UPDATE assignments
 SET title = $1, instructions = $2, opens_at = $3, due_at = $4,
     closed_at = CASE WHEN $5::bool THEN coalesce(closed_at, now()) END, updated_at = now()
 WHERE id = $6
-RETURNING id, group_id, teacher_id, kind, title, instructions, subject, course, lesson_id, homework_index, test_code, sections, question_ids, skills, mix, opens_at, due_at, closed_at, created_at, updated_at
+RETURNING id, group_id, teacher_id, kind, title, instructions, subject, course, lesson_id, homework_index, test_code, sections, question_ids, skills, mix, opens_at, due_at, closed_at, created_at, updated_at, set_id
 `
 
 type UpdateAssignmentParams struct {
@@ -779,12 +785,13 @@ func (q *Queries) UpdateAssignment(ctx context.Context, arg UpdateAssignmentPara
 		&i.ClosedAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.SetID,
 	)
 	return i, err
 }
 
 const work = `-- name: Work :many
-SELECT id, assignment_id, student_client_id, created_at, finished_at, correct, total, percent, answers, times
+SELECT id, assignment_id, student_client_id, created_at, finished_at, correct, total, percent, answers, times, marks
 FROM roadmap_assessments
 WHERE assignment_id = ANY ($1::uuid[]) AND student_client_id = ANY ($2::int[])
 ORDER BY created_at, id
@@ -806,6 +813,7 @@ type WorkRow struct {
 	Percent         pgtype.Int2
 	Answers         []byte
 	Times           []byte
+	Marks           []byte
 }
 
 // Work on assignments: the roadmap assessments started from them, oldest first.
@@ -829,6 +837,7 @@ func (q *Queries) Work(ctx context.Context, arg WorkParams) ([]WorkRow, error) {
 			&i.Percent,
 			&i.Answers,
 			&i.Times,
+			&i.Marks,
 		); err != nil {
 			return nil, err
 		}

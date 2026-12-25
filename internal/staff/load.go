@@ -40,6 +40,10 @@ type Load struct {
 	// Portraits is a folder of pictures named by the list's number:
 	// 12.jpg or 12-any-name.jpg; "" for none.
 	Portraits string
+	// ReplacePhotos puts the folder's pictures in place of photos already
+	// there, a teacher's portrait too: the studio portraits that follow
+	// temporary photos. Without it, a photo that is there stays.
+	ReplacePhotos bool
 	// Support makes the academic support staff support teachers.
 	Support *support.Service
 }
@@ -249,7 +253,7 @@ func (s *Service) Load(ctx context.Context, in Load) (Report, error) {
 		for _, d := range done {
 			byRow[d.row.No] = d.id
 		}
-		if err := s.loadPortraits(ctx, in.Portraits, byRow, &rep); err != nil {
+		if err := s.loadPortraits(ctx, in.Portraits, in.ReplacePhotos, byRow, &rep); err != nil {
 			return rep, err
 		}
 	}
@@ -333,8 +337,9 @@ func join(a, b string) string {
 var portraitFile = regexp.MustCompile(`(?i)^([0-9]+)(?:[-_ .][^/]*)?\.(?:jpe?g|png|webp)$`)
 
 // loadPortraits sets the folder's pictures as photos, of those who have
-// none: a photo set in the panel, and a teacher's portrait, stay.
-func (s *Service) loadPortraits(ctx context.Context, dir string, byRow map[int32]int32, rep *Report) error {
+// none: a photo set in the panel, and a teacher's portrait, stay, unless
+// replace says the pictures take their place.
+func (s *Service) loadPortraits(ctx context.Context, dir string, replace bool, byRow map[int32]int32, rep *Report) error {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return fmt.Errorf("the portraits' folder: %w", err)
@@ -356,7 +361,7 @@ func (s *Service) loadPortraits(ctx context.Context, dir string, byRow map[int32
 			return err
 		}
 		who := fmt.Sprintf("%d %s", no, cur.Name)
-		if cur.PhotoURL != nil {
+		if cur.PhotoURL != nil && !replace {
 			what := "has a photo"
 			if cur.Portrait {
 				what = "keeps their teacher portrait"
@@ -375,6 +380,9 @@ func (s *Service) loadPortraits(ctx context.Context, dir string, byRow map[int32
 		line := who
 		if cur.Teacher != nil {
 			line += " (their teacher portrait too)"
+		}
+		if cur.PhotoURL != nil {
+			line += ", in place of the one there"
 		}
 		rep.Photos = append(rep.Photos, line)
 	}

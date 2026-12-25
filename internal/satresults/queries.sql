@@ -482,12 +482,14 @@ ORDER BY 3, 2, 1;
 
 -- name: PortraitOwner :one
 -- Whose portrait a teacher's is: one merged into another (spec 37.8) has it
--- on that one. A teacher MakonBook keeps, or one credited with results.
+-- on that one. A teacher MakonBook keeps, one credited with results, or an
+-- office account (spec 36.6, whose ids are below zero); not the demo's.
 SELECT x.id::integer AS id
 FROM (SELECT coalesce((SELECT m.into_id FROM sat_teacher_merges m WHERE m.teacher_id = @id), @id)::integer AS id) x
 WHERE x.id > 0 AND (EXISTS (SELECT 1 FROM teachers t WHERE t.id = x.id)
                     OR EXISTS (SELECT 1 FROM sat_credits c WHERE c.teacher_id = x.id)
-                    OR EXISTS (SELECT 1 FROM sat_credit_shares s WHERE s.teacher_id = x.id));
+                    OR EXISTS (SELECT 1 FROM sat_credit_shares s WHERE s.teacher_id = x.id))
+   OR EXISTS (SELECT 1 FROM teachers t WHERE t.id = x.id AND t.source = 'office');
 
 -- name: DropPortrait :exec
 -- The teacher's portrait goes, its photo with it.

@@ -152,7 +152,7 @@ func (s *Service) Results(ctx context.Context, teacher int32, id string, day tim
 	if r.Kind == KindExam {
 		tally = examTally(r, f.packages[r.TestCode.String], standings)
 	} else {
-		bank, err := s.practice.BankQuestions(ctx, idStrings(r.QuestionIds))
+		bank, err := s.practice.QuestionsByID(ctx, idStrings(r.QuestionIds))
 		if err != nil {
 			return Results{}, err
 		}
@@ -211,8 +211,12 @@ func newTally(pq practice.PackageQuestion, position int, subject string, module 
 
 // add counts one student's answer (nil: blank) and seconds (nil: no time).
 func (t *tallied) add(given *string, seconds *int) {
+	t.addMarked(given, seconds, given != nil && t.pq.Correct(*given))
+}
+
+// addMarked is add with the answer already marked.
+func (t *tallied) addMarked(given *string, seconds *int, right bool) {
 	t.stats.Answered++
-	right := given != nil && t.pq.Correct(*given)
 	if right {
 		t.stats.Correct++
 	}
@@ -251,7 +255,11 @@ func setTally(r assignmentsdb.Assignment, bank map[string]practice.PackageQuesti
 			if sec, ok := w.times[id]; ok {
 				seconds = &sec
 			}
-			t.add(w.answers[id], seconds)
+			if right, marked := w.marks[id]; marked {
+				t.addMarked(w.answers[id], seconds, right)
+			} else {
+				t.add(w.answers[id], seconds)
+			}
 		}
 		out = append(out, t)
 	}

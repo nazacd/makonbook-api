@@ -50,6 +50,7 @@ import (
 	"github.com/nazacd/makonbook-api/internal/homework"
 	"github.com/nazacd/makonbook-api/internal/lessons"
 	"github.com/nazacd/makonbook-api/internal/moderation"
+	"github.com/nazacd/makonbook-api/internal/ownhomework"
 	"github.com/nazacd/makonbook-api/internal/parents"
 	"github.com/nazacd/makonbook-api/internal/people"
 	"github.com/nazacd/makonbook-api/internal/platform/alert"
@@ -59,6 +60,7 @@ import (
 	"github.com/nazacd/makonbook-api/internal/platform/mail"
 	"github.com/nazacd/makonbook-api/internal/platform/marker"
 	"github.com/nazacd/makonbook-api/internal/platform/migrate"
+	"github.com/nazacd/makonbook-api/internal/platform/pdfpages"
 	"github.com/nazacd/makonbook-api/internal/platform/postgres"
 	"github.com/nazacd/makonbook-api/internal/platform/r2"
 	"github.com/nazacd/makonbook-api/internal/platform/render"
@@ -345,6 +347,7 @@ func serve(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 	}
 	// The examiners' test library (spec 40.5): its PDFs and imports.
 	deps.ExamTests = examTests(cfg, pool, log)
+	deps.HomeworkImports = cfg.AnthropicAPIKey != ""
 	// Accounts (spec 21): sign-up and reset by SMS code, Google sign-in.
 	deps.SMS = smsSender(cfg, log)
 	deps.SMSText = cfg.SMSText
@@ -534,8 +537,16 @@ func worker(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 	go exams.NewService(pool, cfg.Location, log).Loop(ctx, 5*time.Minute, log)
 	// The test library's imports and PDFs (spec 40.5).
 	go examTests(cfg, pool, log).Loop(ctx)
-	// The rating's day (spec 29.7 on): what is due today, the fines for lessons
-	// that closed, the admins' summary and the teachers' evening reminder.
+	// The PDFs teachers upload as homework, and the reminder to give homework
+	// (spec 46).
+	{
+		own := ownHomework(cfg, pool, log)
+		go own.ImportLoop(ctx) // two at a time, so one long PDF doesn't hold up the rest
+		go own.ImportLoop(ctx)
+		go own.RemindLoop(ctx, time.Minute)
+	}
+	// The rating's day (spec 29.7 on) and week (29.12): what is due, the fines
+	// for what closed, the admins' summary and the teachers' evening reminder.
 	{
 		var notifier alert.Notifier = alert.Log{Logger: log}
 		if cfg.TelegramBotToken != "" {
@@ -545,7 +556,7 @@ func worker(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 		if cfg.AdminHost != "" {
 			adminURL = "https://" + cfg.AdminHost
 		}
-		go rating.NewService(pool).OpsLoop(ctx, 10*time.Minute, cfg.Location, notifier, adminURL, log)
+		go rating.NewService(pool).WithLocation(cfg.Location).OpsLoop(ctx, 10*time.Minute, cfg.Location, notifier, adminURL, log)
 	}
 	// What the notifications table holds goes to people's phones (spec 37).
 	if p, err := newPusher(cfg, pool, log); err != nil {
@@ -660,6 +671,26 @@ func examTests(cfg config.Config, pool *pgxpool.Pool, log *slog.Logger) *examtes
 		svc.WithReader(examtests.NewClaude(cfg.AnthropicAPIKey, cfg.ExamImportModel))
 	}
 	return svc
+}
+
+// ownHomework is teachers' own homework as the worker needs it: it reads
+// their PDFs when there is a key and the uploads bucket, with the typesetter
+// where it answers and in this process where it doesn't.
+func ownHomework(cfg config.Config, pool *pgxpool.Pool, log *slog.Logger) *ownhomework.Service {
+	var store ownhomework.Store
+	if cfg.R2UploadsBucket != "" {
+		store = &r2.Client{Endpoint: cfg.R2UploadsEndpoint, Bucket: cfg.R2UploadsBucket, Region: cfg.R2Region,
+			AccessKey: cfg.R2UploadsAccessKeyID, SecretKey: cfg.R2UploadsSecretAccessKey, HTTP: &http.Client{Timeout: 3 * time.Minute}}
+	}
+	svc := ownhomework.NewService(pool, store, cfg.Location, log)
+	if cfg.AnthropicAPIKey == "" {
+		return svc
+	}
+	tools := &pdfpages.Tools{Builtin: &pdfpages.Builtin{}}
+	if cfg.TypesetterURL != "" {
+		tools.Typesetter = &typeset.Client{URL: cfg.TypesetterURL}
+	}
+	return svc.WithReader(examtests.NewClaude(cfg.AnthropicAPIKey, cfg.HomeworkImportModel).ForHomework(), tools)
 }
 
 func syncOnce(ctx context.Context, cfg config.Config, log *slog.Logger, mode hhsync.Mode, allowMassChange bool, stdout io.Writer) error {

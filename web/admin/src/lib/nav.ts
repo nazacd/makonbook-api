@@ -8,6 +8,7 @@ import {
   Hourglass,
   IdCard,
   LifeBuoy,
+  NotebookPen,
   ReceiptText,
   RefreshCw,
   School,
@@ -46,6 +47,7 @@ export type AreaId =
   | 'reports'
   | 'arena'
   | 'courses'
+  | 'homework'
   | 'access';
 
 export type Area = { id: AreaId; label: string; icon: LucideIcon; tabs: Tab[] };
@@ -97,6 +99,7 @@ export const AREAS: Area[] = [
     icon: ReceiptText,
     tabs: [
       { to: '/rating/missed', label: msg('Missed ratings'), right: 'rating', also: ['/rating'] },
+      { to: '/rating/weeks', label: msg('Weekly ratings'), right: 'rating' },
       { to: '/rating/calendars', label: msg('Lesson calendars'), right: 'rating' },
       { to: '/rating/settings', label: msg('Rules'), right: 'rating' },
     ],
@@ -152,6 +155,15 @@ export const AREAS: Area[] = [
       { to: '/courses/reviews', label: msg('Reviews'), right: 'course_reviews' },
     ],
   },
+  {
+    id: 'homework',
+    label: msg('Homework'),
+    icon: NotebookPen,
+    tabs: [
+      { to: '/homework', label: msg('Groups without homework'), right: 'homework' },
+      { to: '/homework/imports', label: msg('Imports'), right: 'homework_costs' },
+    ],
+  },
   { id: 'access', label: msg('Admins'), icon: ShieldCheck, tabs: [{ to: '/access', label: msg('Admins'), right: 'access' }] },
 ];
 
@@ -162,15 +174,15 @@ export const LAYOUT: Record<Role, { title: string; main: AreaId[]; more: AreaId[
   ceo: {
     title: msg('CEO panel'),
     main: ['school', 'employees', 'results', 'activity', 'access'],
-    more: ['courses', 'attendance', 'hollihop', 'rating', 'exams', 'support', 'parents', 'practice', 'competitions', 'reports', 'arena'],
+    more: ['courses', 'homework', 'attendance', 'hollihop', 'rating', 'exams', 'support', 'parents', 'practice', 'competitions', 'reports', 'arena'],
   },
   it: { title: msg('IT panel'), main: ALL, more: [] },
   manager: {
     title: msg('Manager panel'),
-    main: ['school', 'employees', 'results', 'activity', 'attendance', 'hollihop', 'rating', 'support', 'courses', 'access'],
+    main: ['school', 'employees', 'results', 'activity', 'attendance', 'hollihop', 'rating', 'support', 'courses', 'homework', 'access'],
     more: ['parents', 'practice', 'competitions', 'reports'],
   },
-  admin: { title: msg('Admin panel'), main: ['attendance', 'hollihop', 'support', 'parents', 'courses'], more: [] },
+  admin: { title: msg('Admin panel'), main: ['attendance', 'hollihop', 'support', 'parents', 'courses', 'homework'], more: [] },
   methodist: { title: msg('Methodist panel'), main: ['practice', 'competitions', 'reports', 'support', 'courses'], more: [] },
   examiner: { title: msg('Exams'), main: ['exams'], more: [] },
 };
@@ -189,8 +201,8 @@ export const ROLE_NAME: Record<Role, string> = {
 export const ROLE_ABOUT: Record<Role, string> = {
   ceo: msg('Everything. Opens on the school overview; the rest waits under More.'),
   it: msg('Everything, all of it open in the sidebar, and the Arena’s moderation.'),
-  manager: msg('Runs the school: the figures, the employees, attendance, HolliHop, the rating, support, the courses’ delays and their review, and the admins. No exams, no Arena.'),
-  admin: msg('Attendance, HolliHop, support, parents and the courses’ delays of their branches only.'),
+  manager: msg('Runs the school: the figures, the employees, attendance, HolliHop, the rating, support, the courses’ delays and their review, homework, and the admins. No exams, no Arena.'),
+  admin: msg('Attendance, HolliHop, support, parents, the courses’ delays and homework of their branches only.'),
   methodist: msg('Practice tests, competitions, issue reports, support teachers and topics, and the review of large lesson changes.'),
   examiner: msg('Monthly, mid-term and final exams: sets them, types and checks the papers, publishes, answers re-checks, keeps the grade rules. Nothing else.'),
 };

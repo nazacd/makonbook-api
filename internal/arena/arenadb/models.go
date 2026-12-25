@@ -294,6 +294,7 @@ type Assignment struct {
 	ClosedAt      pgtype.Timestamptz
 	CreatedAt     pgtype.Timestamptz
 	UpdatedAt     pgtype.Timestamptz
+	SetID         pgtype.UUID
 }
 
 type AttendanceAudit struct {
@@ -911,6 +912,43 @@ type HomeworkCheck struct {
 	CreatedAt        pgtype.Timestamptz
 }
 
+type HomeworkGife struct {
+	TeacherID    int32
+	Key          pgtype.UUID
+	GroupID      int32
+	AssignmentID pgtype.UUID
+	HadBeforeAt  pgtype.Timestamptz
+	CreatedAt    pgtype.Timestamptz
+}
+
+type HomeworkImport struct {
+	ID          int64
+	SetID       pgtype.UUID
+	TeacherID   int32
+	Pages       int32
+	Questions   int32
+	Step        string
+	Done        int32
+	Total       int32
+	Data        []byte
+	Error       pgtype.Text
+	Model       string
+	TokensIn    int64
+	TokensOut   int64
+	Attempts    int32
+	CreatedAt   pgtype.Timestamptz
+	HeartbeatAt pgtype.Timestamptz
+	FinishedAt  pgtype.Timestamptz
+}
+
+type HomeworkLessonAnswer struct {
+	GroupID   int32
+	Day       pgtype.Date
+	Answer    string
+	TeacherID int32
+	CreatedAt pgtype.Timestamptz
+}
+
 type HomeworkMark struct {
 	CheckID         pgtype.UUID
 	StudentClientID int32
@@ -918,6 +956,98 @@ type HomeworkMark struct {
 	MarkedBy        int32
 	MarkedAt        pgtype.Timestamptz
 	Seq             int64
+}
+
+type HomeworkRemindersOff struct {
+	GroupID   int32
+	By        string
+	CreatedAt pgtype.Timestamptz
+}
+
+type HomeworkSet struct {
+	ID         pgtype.UUID
+	TeacherID  int32
+	Title      string
+	Subject    string
+	State      string
+	Problem    pgtype.Text
+	Note       string
+	File       pgtype.Text
+	FileName   string
+	FileSha    []byte
+	Pages      pgtype.Int4
+	PageFiles  []byte
+	OldFiles   []string
+	ArchivedAt pgtype.Timestamptz
+	CreatedAt  pgtype.Timestamptz
+	UpdatedAt  pgtype.Timestamptz
+}
+
+type HomeworkSetQuestion struct {
+	ID          pgtype.UUID
+	SetID       pgtype.UUID
+	Number      int16
+	Module      int16
+	Type        string
+	Passage     pgtype.Text
+	Stem        string
+	Choices     []byte
+	Figures     []byte
+	Correct     pgtype.Text
+	Accepted    []string
+	Explanation string
+	Domain      string
+	Skill       string
+	Difficulty  pgtype.Text
+	SourceKey   pgtype.Text
+	Solves      []byte
+	Flags       []string
+	Unclear     string
+	Page        pgtype.Int4
+	Cut         pgtype.Text
+	LeftOut     bool
+	CheckedAt   pgtype.Timestamptz
+	EditedAt    pgtype.Timestamptz
+	Version     int32
+}
+
+type HomeworkSetting struct {
+	One            bool
+	ImportOn       bool
+	MaxMb          int16
+	MaxPages       int16
+	PerDay         int16
+	PerMonth       int32
+	RemindersOn    bool
+	RemindersSince pgtype.Timestamptz
+	UpdatedBy      pgtype.Text
+	UpdatedAt      pgtype.Timestamptz
+}
+
+type HomeworkTold struct {
+	TeacherID int32
+	GroupID   int32
+	Day       pgtype.Date
+	Again     bool
+	CreatedAt pgtype.Timestamptz
+}
+
+type HomeworkUpload struct {
+	ID        int64
+	TeacherID int32
+	Key       pgtype.UUID
+	Size      int32
+	Name      string
+	Subject   string
+	Title     string
+	SetID     pgtype.UUID
+	CreatedAt pgtype.Timestamptz
+}
+
+type HomeworkUploadPart struct {
+	UploadID int64
+	N        int16
+	Body     []byte
 }
 
 type HomeworkWait struct {
@@ -930,6 +1060,11 @@ type LessonDay struct {
 	Date            pgtype.Date
 	Minutes         int32
 	ScheduleItemIds []int32
+}
+
+type LessonDaysRead struct {
+	Day    pgtype.Date
+	ReadAt pgtype.Timestamptz
 }
 
 type LessonRating struct {
@@ -1412,14 +1547,15 @@ type RatingObligation struct {
 }
 
 type RatingPenalty struct {
-	ID           int64
-	ObligationID int64
-	AmountUzs    int32
-	Status       string
-	CreatedAt    pgtype.Timestamptz
-	ReviewedBy   pgtype.Text
-	ReviewedAt   pgtype.Timestamptz
-	ReviewNote   string
+	ID               int64
+	ObligationID     pgtype.Int8
+	AmountUzs        int32
+	Status           string
+	CreatedAt        pgtype.Timestamptz
+	ReviewedBy       pgtype.Text
+	ReviewedAt       pgtype.Timestamptz
+	ReviewNote       string
+	WeekObligationID pgtype.Int8
 }
 
 type RatingReminder struct {
@@ -1441,6 +1577,60 @@ type RatingSetting struct {
 	ReminderHour    int16
 	UpdatedBy       string
 	UpdatedAt       pgtype.Timestamptz
+	WeeklyFrom      pgtype.Date
+}
+
+type RatingValue struct {
+	ID              int64
+	StudentClientID int32
+	GroupID         int32
+	Day             pgtype.Date
+	CountsOn        pgtype.Date
+	Weekly          bool
+	Homework        float64
+	Progress        float64
+	Activity        float64
+	Attendance      float64
+	Behavior        float64
+}
+
+type RatingWeek struct {
+	Week       pgtype.Date
+	EditDays   pgtype.Int2
+	LastRun    pgtype.Timestamptz
+	KnownRun   pgtype.Timestamptz
+	DecidedAt  pgtype.Timestamptz
+	NotCounted pgtype.Text
+	Note       string
+	SettledAt  pgtype.Timestamptz
+	Recounted  bool
+}
+
+type RatingWeekReport struct {
+	Week      pgtype.Date
+	Expected  int32
+	Completed int32
+	Missed    int32
+	SentAt    pgtype.Timestamptz
+}
+
+type RatingWeeksOff struct {
+	ID        int64
+	Week      pgtype.Date
+	OfficeID  pgtype.Int4
+	Reason    string
+	CreatedBy string
+	CreatedAt pgtype.Timestamptz
+}
+
+type RatingWeeksOffLog struct {
+	ID       int64
+	Week     pgtype.Date
+	OfficeID pgtype.Int4
+	Off      bool
+	Reason   string
+	ByName   string
+	At       pgtype.Timestamptz
 }
 
 type Region struct {
@@ -1484,6 +1674,7 @@ type RoadmapAssessment struct {
 	Times           []byte
 	Practice        []byte
 	CompetitionID   pgtype.UUID
+	Marks           []byte
 }
 
 type RoadmapChoice struct {
@@ -2160,6 +2351,54 @@ type VocabWord struct {
 	RemovedAt    pgtype.Timestamptz
 	CreatedAt    pgtype.Timestamptz
 	UpdatedAt    pgtype.Timestamptz
+}
+
+type WeekLessonTeacher struct {
+	GroupID    int32
+	Day        pgtype.Date
+	TeacherIds []int32
+	SeenAt     pgtype.Timestamptz
+}
+
+type WeekObligation struct {
+	ID              int64
+	GroupID         int32
+	StudentClientID int32
+	Week            pgtype.Date
+	LastLesson      pgtype.Date
+	TeacherIds      []int32
+	Outcome         pgtype.Text
+	NotCounted      pgtype.Text
+	SettledAt       pgtype.Timestamptz
+	CreatedAt       pgtype.Timestamptz
+}
+
+type WeekRating struct {
+	ID              int64
+	GroupID         int32
+	StudentClientID int32
+	Week            pgtype.Date
+	TeacherID       int32
+	Homework        int16
+	Progress        int16
+	Activity        int16
+	Attendance      int16
+	Behavior        int16
+	Comment         string
+	GivenAt         pgtype.Timestamptz
+	CreatedAt       pgtype.Timestamptz
+	UpdatedAt       pgtype.Timestamptz
+}
+
+type WeekRatingSafe struct {
+	ID              int64
+	GroupID         int32
+	StudentClientID int32
+	Week            pgtype.Date
+	TeacherID       int32
+	SavedAt         pgtype.Timestamptz
+	Content         string
+	GivenAt         pgtype.Timestamptz
 }
 
 type XpEvent struct {

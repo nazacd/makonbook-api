@@ -8,16 +8,13 @@ import (
 	"fmt"
 	"image"
 	"image/png"
+	"log/slog"
 	"math"
 	"slices"
 	"sort"
 	"strings"
 	"sync"
 
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgtype"
-
-	"github.com/nazacd/makonbook-api/internal/examtests/examtestsdb"
 	"github.com/nazacd/makonbook-api/internal/practice"
 )
 
@@ -40,10 +37,101 @@ import (
 //  6. solve: every question solved twice, on its own each time;
 //  7. check: the answer both solutions agree on (else the key's, else the
 //     first's), flagged where they disagree with each other or the key;
-//  8. build: the booklet and the key as PDFs.
+//  8. build: the booklet and the key as PDFs (the exam library's own).
 //
 // Each step's work is kept as it is done (the questions in their rows, the
 // rest in the job's data), so a job a restart cut off goes on from there.
+//
+// The steps are the Importer's; where what they find is kept is the Book's.
+// The exam library's book is its tables (book.go); teachers' own homework
+// (spec 46, internal/ownhomework) reads its PDFs with the same Importer into
+// tables of its own, with other Options: no redraw, no PDFs, a picture of
+// each question cut out of its page.
+
+// Tools reads PDFs: the typesetter (platform/typeset), or anything that does
+// the same.
+type Tools interface {
+	Render(ctx context.Context, pdf []byte, pages []int, dpi int) (map[int][]byte, error)
+	Extract(ctx context.Context, pdf []byte, first, last int) ([]byte, error)
+	SVG(ctx context.Context, svg []byte, width int) ([]byte, error)
+}
+
+// ErrStop, in a Reader's error, ends the import there: nothing more may be
+// asked (where a failed request otherwise only flags its question).
+var ErrStop = errors.New("the import was stopped")
+
+// Options is how an import differs from the exam library's (the zero value).
+type Options struct {
+	// CutsOnly: a figure is shown as it was cut out of its page, never
+	// redrawn; every question with one is flagged for a look.
+	CutsOnly bool
+	// QuestionCuts: each question is cut out of its page as a picture too
+	// (Question.Cut), and every page kept as a light picture (Book.SetPage).
+	QuestionCuts bool
+	// MaxQuestions an outline may count; more is no import (0: any number).
+	MaxQuestions int
+	// ReadWhole: the percent of a part's questions that must be read whole
+	// (0: 90). Fewer than all are told to the Book (Short).
+	ReadWhole int
+	// MaxAnswer is a written answer's longest form (0: 12).
+	MaxAnswer int
+}
+
+// Importer runs an import's steps, but the last: laying out PDFs is the
+// exam library's own.
+type Importer struct {
+	Store  Store
+	Tools  Tools
+	Reader Reader
+	Log    *slog.Logger
+	Options
+}
+
+// Progress is where an import is: its step, how far, what its steps found
+// that isn't in the questions (Data, given back to Run after a restart), and
+// what the last requests used.
+type Progress struct {
+	Step        string
+	Done, Total int
+	Data        []byte
+	Usage       Usage
+}
+
+// Book is what an import reads and where it keeps what it finds.
+type Book interface {
+	Subject() string
+	Pages() int
+	Original(ctx context.Context) ([]byte, error)
+	// Put stores a file of the book under a name, and gives its key.
+	Put(ctx context.Context, name string, body []byte, contentType string) (string, error)
+	Save(ctx context.Context, p Progress) error
+	SetModules(ctx context.Context, modules []Module) error
+	// AddModule stores the questions of the module after the first before
+	// ones, numbered on from theirs (make is told the first number), and the
+	// progress with them; anything of the later modules goes first.
+	AddModule(ctx context.Context, before int, numbered func(first int) []Question, p Progress) error
+	Questions(ctx context.Context) ([]Question, error)
+	Question(ctx context.Context, number int) (Question, error)
+	SetSourceKey(ctx context.Context, number int, answer string) error
+	SetFigures(ctx context.Context, q Question) error // its figures, flags and cut
+	SetPage(ctx context.Context, page int, key string) error
+	AddSolve(ctx context.Context, number int, s Solve) error
+	SetOutcome(ctx context.Context, number int, o Outcome) error
+	// Short: fewer questions were read than the PDF seems to have.
+	Short(ctx context.Context, read, seen int) error
+}
+
+// Outcome is a question's answer as its solutions and the source's key
+// decided it, and what a person has to look at.
+type Outcome struct {
+	Correct     *string
+	Accepted    []string
+	Explanation string
+	Domain      string
+	Skill       string
+	Difficulty  *string
+	Flags       []string
+}
 
 // Reader is Claude as the import uses it: each method is one request.
 type Reader interface {
@@ -130,6 +218,8 @@ type FigureAsk struct {
 	Name string `json:"name"`
 	Alt  string `json:"alt"`
 	Near string `json:"near"` // the question's opening words
+	// Whole: find the whole question, not a figure (Options.QuestionCuts).
+	Whole bool `json:"whole_question,omitempty"`
 }
 
 type FigureBox struct {
@@ -169,6 +259,8 @@ type importState struct {
 	Partial     []ReadQuestion `json:"partial,omitempty"`    // what is read so far of the module being read
 	PagesLocked []int          `json:"pages_done,omitempty"` // pages whose figures were looked for
 	Checked     bool           `json:"checked"`
+	Pictures    bool           `json:"pictures,omitempty"` // every page is kept as a light picture
+	Seen        int            `json:"seen,omitempty"`     // questions the outline counted in the parts read
 }
 
 const (
@@ -179,39 +271,25 @@ const (
 	askAtOnce = 4   // numbers in one such ask
 )
 
-func (s *Service) runImport(ctx context.Context, job examtestsdb.ExamTestJob) error {
-	q := examtestsdb.New(s.pool)
-	t, err := q.GetTest(ctx, job.TestID)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil // deleted while it was read
-	}
-	if err != nil {
-		return err
-	}
+// Run reads the book's PDF into its questions, from where data (the last
+// Progress saved) says an earlier run stopped.
+func (s *Importer) Run(ctx context.Context, b Book, data []byte) error {
 	var st importState
-	_ = json.Unmarshal(job.Data, &st)
+	_ = json.Unmarshal(data, &st)
 	save := func(step string, done, total int, u Usage) error {
 		data, _ := json.Marshal(st)
-		job.Step, job.Done, job.Total = step, int32(done), int32(total) //nolint:gosec // small
-		return q.SaveJob(ctx, examtestsdb.SaveJobParams{ID: job.ID, Step: step, Done: job.Done, Total: job.Total, Data: data,
-			TokensIn: u.In, TokensOut: u.Out})
+		return b.Save(ctx, Progress{Step: step, Done: done, Total: total, Data: data, Usage: u})
 	}
 	var original []byte
 	pdf := func() ([]byte, error) {
 		if original != nil {
 			return original, nil
 		}
-		if !t.OriginalFile.Valid {
-			return nil, &ImportError{"the original PDF is missing"}
-		}
-		obj, err := s.store.GetUpTo(ctx, t.OriginalFile.String, MaxOriginalBytes)
-		if err != nil {
-			return nil, err
-		}
-		original = obj.Body
-		return original, nil
+		body, err := b.Original(ctx)
+		original = body
+		return body, err
 	}
-	pages := int(t.OriginalPages.Int32)
+	pages := b.Pages()
 
 	// 1. The outline.
 	if st.Outline == nil {
@@ -222,12 +300,17 @@ func (s *Service) runImport(ctx context.Context, job examtestsdb.ExamTestJob) er
 		if err != nil {
 			return err
 		}
-		o, u, err := s.reader.Outline(ctx, body, pages, t.Subject)
+		o, u, err := s.Reader.Outline(ctx, body, pages, b.Subject())
 		if err != nil {
 			return err
 		}
 		if err := checkOutline(&o, pages); err != nil {
+			_ = save("outline", 0, 1, u) // what was spent stays counted
 			return err
+		}
+		if n := counted(o); s.MaxQuestions > 0 && n > s.MaxQuestions {
+			_ = save("outline", 0, 1, u)
+			return &ImportError{Code: ImportTooMany, Message: fmt.Sprintf("the PDF has %d questions: at most %d can be read", n, s.MaxQuestions)}
 		}
 		st.Outline = &o
 		modules := make([]Module, 0, len(o.Modules))
@@ -238,8 +321,7 @@ func (s *Service) runImport(ctx context.Context, job examtestsdb.ExamTestJob) er
 			}
 			modules = append(modules, Module{Title: clip(title, 80), Minutes: min(max(m.Minutes, 0), 300), Directions: clip(strings.TrimSpace(m.Directions), 4000)})
 		}
-		raw, _ := json.Marshal(modules)
-		if err := q.SetModules(ctx, examtestsdb.SetModulesParams{ID: t.ID, Modules: raw}); err != nil {
+		if err := b.SetModules(ctx, modules); err != nil {
 			return err
 		}
 		if err := save("outline", 1, 1, u); err != nil {
@@ -265,11 +347,11 @@ func (s *Service) runImport(ctx context.Context, job examtestsdb.ExamTestJob) er
 		if err != nil {
 			return err
 		}
-		part, err := s.typeset.Extract(ctx, body, m.First, m.Last)
+		part, err := s.Tools.Extract(ctx, body, m.First, m.Last)
 		if err != nil {
 			return err
 		}
-		read, u, err := s.readModule(ctx, part, t.Subject, st.Read, m, st.Partial, func(pages int, sofar []ReadQuestion) error {
+		read, u, err := s.readModule(ctx, part, b.Subject(), st.Read, m, st.Partial, func(pages int, sofar []ReadQuestion) error {
 			st.Partial = sofar
 			return save("read", pagesBefore+pages, allPages, Usage{})
 		})
@@ -277,34 +359,19 @@ func (s *Service) runImport(ctx context.Context, job examtestsdb.ExamTestJob) er
 			_ = save("read", pagesBefore, allPages, u) // what was spent stays counted
 			return err
 		}
-		err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-			tq := examtestsdb.New(tx)
-			existing, err := tq.Questions(ctx, t.ID)
-			if err != nil {
-				return err
+		before := st.Read
+		st.Read++
+		st.Partial = nil
+		st.Seen += max(m.Questions, len(read))
+		pagesBefore += m.Last - m.First + 1
+		data, _ := json.Marshal(st)
+		if err := b.AddModule(ctx, before, func(first int) []Question {
+			qs := make([]Question, 0, len(read))
+			for i, r := range read {
+				qs = append(qs, readQuestion(first+i, before+1, m.First-1, r))
 			}
-			next := 1
-			for _, x := range existing {
-				if int(x.Module) <= st.Read {
-					next = int(x.Number) + 1
-				} else if err := tq.DeleteQuestion(ctx, examtestsdb.DeleteQuestionParams{TestID: t.ID, Number: x.Number}); err != nil {
-					return err // a half-read module from before a restart
-				}
-			}
-			for _, r := range read {
-				if err := tq.InsertQuestion(ctx, insertRead(t.ID, next, st.Read+1, m.First-1, r)); err != nil {
-					return err
-				}
-				next++
-			}
-			st.Read++
-			st.Partial = nil
-			pagesBefore += m.Last - m.First + 1
-			data, _ := json.Marshal(st)
-			return tq.SaveJob(ctx, examtestsdb.SaveJobParams{ID: job.ID, Step: "read", Done: int32(pagesBefore), Total: int32(allPages), //nolint:gosec // small
-				Data: data, TokensIn: u.In, TokensOut: u.Out})
-		})
-		if err != nil {
+			return qs
+		}, Progress{Step: "read", Done: pagesBefore, Total: allPages, Data: data, Usage: u}); err != nil {
 			return err
 		}
 	}
@@ -319,15 +386,15 @@ func (s *Service) runImport(ctx context.Context, job examtestsdb.ExamTestJob) er
 			if err != nil {
 				return err
 			}
-			part, err := s.typeset.Extract(ctx, body, o.KeyFirst, o.KeyLast)
+			part, err := s.Tools.Extract(ctx, body, o.KeyFirst, o.KeyLast)
 			if err != nil {
 				return err
 			}
-			answers, u, err := s.reader.ReadKey(ctx, part, o.Modules)
+			answers, u, err := s.Reader.ReadKey(ctx, part, o.Modules)
 			if err != nil {
 				return err
 			}
-			if err := s.applyKey(ctx, q, t.ID, o, answers); err != nil {
+			if err := s.applyKey(ctx, b, o, answers); err != nil {
 				return err
 			}
 			st.KeyRead = true
@@ -339,12 +406,15 @@ func (s *Service) runImport(ctx context.Context, job examtestsdb.ExamTestJob) er
 	}
 
 	// 4. Where each figure is, cut out of its page.
-	qs, err := s.questions(ctx, q, t.ID)
+	qs, err := b.Questions(ctx)
 	if err != nil {
 		return err
 	}
 	byPage := map[int][]int{} // page → question numbers with a figure on it still to cut
 	for _, x := range qs {
+		if s.QuestionCuts && x.Cut == "" && x.Page != nil && !slices.Contains(st.PagesLocked, *x.Page) {
+			byPage[*x.Page] = append(byPage[*x.Page], x.Number)
+		}
 		for _, f := range x.Figures {
 			if f.Cut == "" && f.Page > 0 && !slices.Contains(st.PagesLocked, f.Page) && !slices.Contains(byPage[f.Page], x.Number) {
 				byPage[f.Page] = append(byPage[f.Page], x.Number)
@@ -365,7 +435,7 @@ func (s *Service) runImport(ctx context.Context, job examtestsdb.ExamTestJob) er
 		if err != nil {
 			return err
 		}
-		u, err := s.cutPage(ctx, q, t.ID, body, page, byPage[page])
+		u, err := s.cutPage(ctx, b, body, page, byPage[page])
 		if err != nil {
 			return err
 		}
@@ -375,8 +445,19 @@ func (s *Service) runImport(ctx context.Context, job examtestsdb.ExamTestJob) er
 		}
 	}
 
+	if s.QuestionCuts && !st.Pictures {
+		body, err := pdf()
+		if err != nil {
+			return err
+		}
+		if err := s.lightPages(ctx, b, body, pages, st.PagesLocked); err != nil {
+			return err
+		}
+		st.Pictures = true
+	}
+
 	// 5. Each figure redrawn, and the redraw compared with its cut.
-	if qs, err = s.questions(ctx, q, t.ID); err != nil {
+	if qs, err = b.Questions(ctx); err != nil {
 		return err
 	}
 	type figRef struct{ q, i int }
@@ -385,7 +466,7 @@ func (s *Service) runImport(ctx context.Context, job examtestsdb.ExamTestJob) er
 	for qi, x := range qs {
 		for fi, f := range x.Figures {
 			switch {
-			case f.Cut != "" && f.Match == nil:
+			case f.Cut != "" && f.Match == nil && !s.CutsOnly:
 				redo = append(redo, figRef{qi, fi})
 			case f.Cut != "":
 				done++
@@ -398,12 +479,11 @@ func (s *Service) runImport(ctx context.Context, job examtestsdb.ExamTestJob) er
 			return err
 		}
 		x := qs[r.q]
-		u, err := s.redraw(ctx, t.ID, &x, r.i)
+		u, err := s.redraw(ctx, b, &x, r.i)
 		if err != nil {
 			return err
 		}
-		raw, _ := json.Marshal(x.Figures)
-		if err := q.SetFiguresAndFlags(ctx, examtestsdb.SetFiguresAndFlagsParams{TestID: t.ID, Number: int16(x.Number), Figures: raw, Flags: x.Flags}); err != nil { //nolint:gosec // small
+		if err := b.SetFigures(ctx, x); err != nil {
 			return err
 		}
 		qs[r.q] = x
@@ -414,22 +494,25 @@ func (s *Service) runImport(ctx context.Context, job examtestsdb.ExamTestJob) er
 	}
 
 	// 6. Every question solved twice.
-	if qs, err = s.questions(ctx, q, t.ID); err != nil {
+	if qs, err = b.Questions(ctx); err != nil {
 		return err
 	}
-	if err := s.solveAll(ctx, q, t, qs, save); err != nil {
+	if err := s.solveAll(ctx, b, qs, save); err != nil {
 		return err
 	}
 
 	// 7. The answers, and what the examiner has to look at.
 	if !st.Checked {
-		if qs, err = s.questions(ctx, q, t.ID); err != nil {
+		if qs, err = b.Questions(ctx); err != nil {
 			return err
 		}
 		for _, x := range qs {
-			p := outcome(x)
-			p.TestID, p.Number = t.ID, int16(x.Number) //nolint:gosec // small
-			if err := q.SetOutcome(ctx, p); err != nil {
+			if err := b.SetOutcome(ctx, x.Number, decide(x)); err != nil {
+				return err
+			}
+		}
+		if len(qs) < st.Seen {
+			if err := b.Short(ctx, len(qs), st.Seen); err != nil {
 				return err
 			}
 		}
@@ -438,35 +521,30 @@ func (s *Service) runImport(ctx context.Context, job examtestsdb.ExamTestJob) er
 			return err
 		}
 	}
+	return nil
+}
 
-	// 8. The PDFs; then an examiner reviews it.
-	if err := save("build", 0, 1, Usage{}); err != nil {
-		return err
+// counted is how many questions an outline has.
+func counted(o Outline) int {
+	n := 0
+	for _, m := range o.Modules {
+		n += m.Questions
 	}
-	if err := q.Touch(ctx, t.ID); err != nil {
-		return err
-	}
-	if err := s.build(ctx, job); err != nil {
-		return err
-	}
-	if err := save("done", 1, 1, Usage{}); err != nil {
-		return err
-	}
-	return q.SetState(ctx, examtestsdb.SetStateParams{ID: t.ID, State: StateReview})
+	return n
 }
 
 // checkOutline keeps an outline that makes sense of the PDF.
 func checkOutline(o *Outline, pages int) error {
 	if len(o.Modules) == 0 {
-		return &ImportError{"Claude found no test in this PDF"}
+		return &ImportError{Code: ImportNoTest, Message: "Claude found no test in this PDF"}
 	}
 	if len(o.Modules) > 9 {
-		return &ImportError{"Claude found more than 9 modules: is this one test?"}
+		return &ImportError{Code: ImportTooMany, Message: "Claude found more than 9 modules: is this one test?"}
 	}
 	for i := range o.Modules {
 		m := &o.Modules[i]
 		if m.First < 1 || m.Last < m.First || m.Last > pages {
-			return &ImportError{fmt.Sprintf("Claude couldn't tell where module %d is", i+1)}
+			return &ImportError{Code: ImportUnread, Message: fmt.Sprintf("Claude couldn't tell where module %d is", i+1)}
 		}
 		// The printed numbers are what the read is checked against.
 		if m.FirstNumber < 1 || m.LastNumber < m.FirstNumber || m.LastNumber-m.FirstNumber >= 200 {
@@ -493,7 +571,7 @@ func checkOutline(o *Outline, pages int) error {
 // kept is what an earlier run read of the module, and keep is told the
 // pages read and every answer so far, for the job to save: a Retry asks
 // only for what is still missing.
-func (s *Service) readModule(ctx context.Context, part []byte, subject string, index int, m OutlineModule, kept []ReadQuestion, keep func(pages int, read []ReadQuestion) error) ([]ReadQuestion, Usage, error) {
+func (s *Importer) readModule(ctx context.Context, part []byte, subject string, index int, m OutlineModule, kept []ReadQuestion, keep func(pages int, read []ReadQuestion) error) ([]ReadQuestion, Usage, error) {
 	pages := m.Last - m.First + 1
 	base := ReadInput{Subject: subject, Module: index + 1, Title: strings.TrimSpace(m.Title), Pages: pages, First: m.FirstNumber, Last: m.LastNumber, Questions: m.Questions}
 	var total Usage
@@ -538,7 +616,7 @@ func (s *Service) readModule(ctx context.Context, part []byte, subject string, i
 		if err != nil {
 			return nil, total, err
 		}
-		if readShort(got, m.Questions) != "" {
+		if s.short(got, m.Questions) != "" {
 			again, err := read()
 			if err != nil {
 				return nil, total, err
@@ -546,8 +624,8 @@ func (s *Service) readModule(ctx context.Context, part []byte, subject string, i
 			if wholeCount(again) > wholeCount(got) {
 				got = again
 			}
-			if short := readShort(got, m.Questions); short != "" {
-				return nil, total, &ImportError{where + ": " + short}
+			if short := s.short(got, m.Questions); short != "" {
+				return nil, total, &ImportError{Code: ImportUnread, Message: where + ": " + short}
 			}
 		}
 		return got, total, nil
@@ -594,12 +672,12 @@ func (s *Service) readModule(ctx context.Context, part []byte, subject string, i
 		}
 	}
 	missing := unread(byNumber, m)
-	if len(missing)*10 > m.Questions {
+	if len(missing)*100 > m.Questions*(100-s.readWhole()) {
 		msg := fmt.Sprintf("%s: Claude couldn't read %s whole (%s).", where, numberList(missing), whyUnread(byNumber, missing))
 		if notes := readNotes(byNumber); notes != "" {
 			msg += " Its note: " + notes
 		}
-		return nil, total, &ImportError{msg}
+		return nil, total, &ImportError{Code: ImportUnread, Message: msg}
 	}
 	out := make([]ReadQuestion, 0, m.Questions)
 	page := 0
@@ -617,7 +695,7 @@ func (s *Service) readModule(ctx context.Context, part []byte, subject string, i
 // ask sends reads, solvers at a time, and hands each answer to got, one at
 // a time; the first error stops the reads not yet sent. Each read is logged
 // by its numbers, so a module that won't read leaves a trail.
-func (s *Service) ask(ctx context.Context, part []byte, asks []ReadInput, total *Usage, got func(ReadInput, []ReadQuestion) error) error {
+func (s *Importer) ask(ctx context.Context, part []byte, asks []ReadInput, total *Usage, got func(ReadInput, []ReadQuestion) error) error {
 	var (
 		mu    sync.Mutex
 		first error
@@ -627,7 +705,7 @@ func (s *Service) ask(ctx context.Context, part []byte, asks []ReadInput, total 
 	for range min(solvers, len(asks)) {
 		wg.Go(func() {
 			for in := range ch {
-				read, u, err := s.reader.Read(ctx, part, in)
+				read, u, err := s.Reader.Read(ctx, part, in)
 				mu.Lock()
 				total.add(u)
 				s.noteRead(in, read, u, err)
@@ -657,7 +735,7 @@ func (s *Service) ask(ctx context.Context, part []byte, asks []ReadInput, total 
 
 // noteRead logs what a read gave back: the numbers read whole and those
 // read in part (no text of the test).
-func (s *Service) noteRead(in ReadInput, read []ReadQuestion, u Usage, err error) {
+func (s *Importer) noteRead(in ReadInput, read []ReadQuestion, u Usage, err error) {
 	var full, inPart []int
 	for _, r := range read {
 		if whole(r) {
@@ -675,7 +753,7 @@ func (s *Service) noteRead(in ReadInput, read []ReadQuestion, u Usage, err error
 	if err != nil {
 		args = append(args, "err", err)
 	}
-	s.log.Info("exam tests: read", args...)
+	s.Log.Info("exam tests: read", args...)
 }
 
 // whole: a question read with its stem, and its choices if it has any.
@@ -814,10 +892,17 @@ func numberList(ns []int) string {
 	return "questions " + strings.Join(parts[:len(parts)-1], ", ") + " and " + parts[len(parts)-1]
 }
 
-// readShort says what is wrong with a module's read, or "": too few
+func (s *Importer) readWhole() int {
+	if s.ReadWhole > 0 {
+		return s.ReadWhole
+	}
+	return 90
+}
+
+// short says what is wrong with a module's read, or "": too few
 // questions Claude could read whole (a stem, and choices for a multiple
 // choice one) for the count the outline gave, with Claude's own notes.
-func readShort(read []ReadQuestion, expected int) string {
+func (s *Importer) short(read []ReadQuestion, expected int) string {
 	var notes []string
 	for _, r := range read {
 		if note := strings.TrimSpace(r.Unclear); note != "" && !slices.Contains(notes, clip(note, 300)) && len(notes) < 3 {
@@ -826,7 +911,7 @@ func readShort(read []ReadQuestion, expected int) string {
 	}
 	n := wholeCount(read)
 	// The outline's count can be off by one or so: a tenth is let through.
-	if n > 0 && n*10 >= expected*9 {
+	if n > 0 && n*100 >= expected*s.readWhole() {
 		return ""
 	}
 	msg := fmt.Sprintf("Claude read %d whole questions where the outline counted %d.", n, expected)
@@ -836,9 +921,10 @@ func readShort(read []ReadQuestion, expected int) string {
 	return msg
 }
 
-// insertRead is a read question as a row, its figures' pages the PDF's.
-func insertRead(id pgtype.UUID, number, module, offset int, r ReadQuestion) examtestsdb.InsertQuestionParams {
-	in := QuestionInput{Module: module, Type: r.Type, Stem: strings.TrimSpace(r.Stem)}
+// readQuestion is a question as it was read, numbered in the book, its
+// figures' pages the PDF's.
+func readQuestion(number, module, offset int, r ReadQuestion) Question {
+	in := Question{Number: number, Module: module, Type: r.Type, Stem: strings.TrimSpace(r.Stem)}
 	if strings.TrimSpace(r.Passage) != "" {
 		p := strings.TrimSpace(r.Passage)
 		in.Passage = &p
@@ -878,27 +964,32 @@ func insertRead(id pgtype.UUID, number, module, offset int, r ReadQuestion) exam
 		}
 		figs = append(figs, Figure{Name: name, Alt: clip(strings.TrimSpace(f.Alt), 500), Page: page + offset})
 	}
-	p := questionParams(id, number, in, figs)
-	p.Flags = flags
-	if p.Flags == nil {
-		p.Flags = []string{}
+	in.Figures, in.Flags = figs, flags
+	if in.Flags == nil {
+		in.Flags = []string{}
+	}
+	if in.Type == "grid_in" {
+		in.Accepted = []string{} // not answered yet
 	}
 	if r.Page > 0 {
-		p.Page = pgtype.Int4{Int32: int32(r.Page + offset), Valid: true} //nolint:gosec // small
+		p := r.Page + offset
+		in.Page = &p
 	}
 	if note := strings.TrimSpace(r.Unclear); note != "" {
-		s := clip(note, 1000)
-		p.Explanation = "Unclear when read: " + s
+		in.Explanation = UnclearNote + clip(note, 1000)
 	}
-	return p
+	return in
 }
+
+// UnclearNote goes before the reader's note on what it couldn't read.
+const UnclearNote = "Unclear when read: "
 
 // applyKey keeps the key's answers on the questions. The key gives a
 // module and a number as printed: the module's own number where its
 // questions are numbered on from the module before (16 to 30), else the
 // place in the module (1 to 15).
-func (s *Service) applyKey(ctx context.Context, q *examtestsdb.Queries, id pgtype.UUID, o *Outline, answers []KeyAnswer) error {
-	qs, err := s.questions(ctx, q, id)
+func (s *Importer) applyKey(ctx context.Context, b Book, o *Outline, answers []KeyAnswer) error {
+	qs, err := b.Questions(ctx)
 	if err != nil {
 		return err
 	}
@@ -912,7 +1003,7 @@ func (s *Service) applyKey(ctx context.Context, q *examtestsdb.Queries, id pgtyp
 	}
 	for _, a := range answers {
 		ans := strings.TrimSpace(a.Answer)
-		if ans == "" || a.Module < 1 || a.Module > len(o.Modules) || len(ans) > 12 {
+		if ans == "" || a.Module < 1 || a.Module > len(o.Modules) || len(ans) > s.maxAnswer() {
 			continue
 		}
 		at := a.Number - 1
@@ -923,17 +1014,24 @@ func (s *Service) applyKey(ctx context.Context, q *examtestsdb.Queries, id pgtyp
 			continue
 		}
 		n := first[a.Module] + at
-		if err := q.SetSourceKey(ctx, examtestsdb.SetSourceKeyParams{TestID: id, Number: int16(n), SourceKey: textArg(&ans)}); err != nil { //nolint:gosec // small
+		if err := b.SetSourceKey(ctx, n, ans); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
+func (s *Importer) maxAnswer() int {
+	if s.MaxAnswer > 0 {
+		return s.MaxAnswer
+	}
+	return 12
+}
+
 // cutPage finds the figures of these questions on a page and cuts them out.
-func (s *Service) cutPage(ctx context.Context, q *examtestsdb.Queries, id pgtype.UUID, pdf []byte, page int, numbers []int) (Usage, error) {
+func (s *Importer) cutPage(ctx context.Context, b Book, pdf []byte, page int, numbers []int) (Usage, error) {
 	var u Usage
-	small, err := s.typeset.Render(ctx, pdf, []int{page}, locateDPI)
+	small, err := s.Tools.Render(ctx, pdf, []int{page}, locateDPI)
 	if err != nil {
 		return u, err
 	}
@@ -944,7 +1042,7 @@ func (s *Service) cutPage(ctx context.Context, q *examtestsdb.Queries, id pgtype
 	}
 	// A page larger than A4 or Letter is drawn smaller, inside the limits.
 	if dpi := fitDPI(cfg.Width, cfg.Height, locateDPI); dpi < locateDPI {
-		if small, err = s.typeset.Render(ctx, pdf, []int{page}, dpi); err != nil {
+		if small, err = s.Tools.Render(ctx, pdf, []int{page}, dpi); err != nil {
 			return u, err
 		}
 		look = small[page]
@@ -955,24 +1053,29 @@ func (s *Service) cutPage(ctx context.Context, q *examtestsdb.Queries, id pgtype
 	rows := map[int]Question{}
 	var asks []FigureAsk
 	for _, n := range numbers {
-		row, err := q.Question(ctx, examtestsdb.QuestionParams{TestID: id, Number: int16(n)}) //nolint:gosec // small
+		x, err := b.Question(ctx, n)
 		if err != nil {
 			return u, err
 		}
-		x := questionOf(row)
 		rows[n] = x
+		if s.QuestionCuts && x.Page != nil && *x.Page == page && x.Cut == "" {
+			asks = append(asks, FigureAsk{Name: fmt.Sprintf("q%d", n), Alt: "a whole question", Near: clip(x.Stem, 120), Whole: true})
+		}
 		for _, f := range x.Figures {
 			if f.Page == page && f.Cut == "" {
 				asks = append(asks, FigureAsk{Name: fmt.Sprintf("q%d-%s", n, f.Name), Alt: f.Alt, Near: clip(x.Stem, 120)})
 			}
 		}
 	}
-	boxes, used, err := s.reader.Locate(ctx, look, cfg.Width, cfg.Height, asks)
+	if len(asks) == 0 {
+		return u, nil
+	}
+	boxes, used, err := s.Reader.Locate(ctx, look, cfg.Width, cfg.Height, asks)
 	u.add(used)
 	if err != nil {
 		return u, err
 	}
-	big, err := s.typeset.Render(ctx, pdf, []int{page}, cutDPI)
+	big, err := s.Tools.Render(ctx, pdf, []int{page}, cutDPI)
 	if err != nil {
 		return u, err
 	}
@@ -981,8 +1084,25 @@ func (s *Service) cutPage(ctx context.Context, q *examtestsdb.Queries, id pgtype
 		return u, err
 	}
 	scale := float64(img.Bounds().Dx()) / float64(cfg.Width)
+	if s.QuestionCuts {
+		if err := s.lightPage(ctx, b, page, img); err != nil {
+			return u, err
+		}
+	}
 	for _, n := range numbers {
 		x := rows[n]
+		if s.QuestionCuts && x.Page != nil && *x.Page == page && x.Cut == "" {
+			// Not found: the page itself is shown.
+			if i := slices.IndexFunc(boxes, func(b FigureBox) bool { return b.Name == fmt.Sprintf("q%d", n) && b.Found }); i >= 0 {
+				if cut, ok := cropped(img, boxes[i], scale); ok {
+					key, err := b.Put(ctx, fmt.Sprintf("cut/q%d.jpg", n), light(cut, 1000, 80), "image/jpeg")
+					if err != nil {
+						return u, err
+					}
+					x.Cut = key
+				}
+			}
+		}
 		for i, f := range x.Figures {
 			if f.Page != page || f.Cut != "" {
 				continue
@@ -1000,14 +1120,23 @@ func (s *Service) cutPage(ctx context.Context, q *examtestsdb.Queries, id pgtype
 				x.Flags = addFlag(x.Flags, FlagFigureCut)
 				continue
 			}
-			key := fileKey(id, fmt.Sprintf("fig/q%d-%s-cut.png", n, f.Name))
-			if err := s.store.Put(ctx, key, cut, "image/png"); err != nil {
+			key, err := b.Put(ctx, fmt.Sprintf("fig/q%d-%s-cut.png", n, f.Name), cut, "image/png")
+			if err != nil {
 				return u, err
 			}
 			x.Figures[i].Cut, x.Figures[i].Key, x.Figures[i].Kind = key, key, "png"
+			if s.CutsOnly {
+				// The sharp cut is for solving; what is shown is a light one.
+				x.Flags = addFlag(x.Flags, FlagFigureCut)
+				if shown, ok := cropped(img, boxes[i0], scale); ok {
+					if key, err = b.Put(ctx, fmt.Sprintf("fig/q%d-%s.jpg", n, f.Name), light(shown, 1000, 85), "image/jpeg"); err != nil {
+						return u, err
+					}
+					x.Figures[i].Key, x.Figures[i].Kind = key, "jpg"
+				}
+			}
 		}
-		raw, _ := json.Marshal(x.Figures)
-		if err := q.SetFiguresAndFlags(ctx, examtestsdb.SetFiguresAndFlagsParams{TestID: id, Number: int16(n), Figures: raw, Flags: x.Flags}); err != nil { //nolint:gosec // small
+		if err := b.SetFigures(ctx, x); err != nil {
 			return u, err
 		}
 	}
@@ -1028,6 +1157,18 @@ func fitDPI(w, h, dpi int) int {
 // crop cuts a box (in the small picture's pixels) out of the sharp page,
 // with a margin.
 func crop(img image.Image, b FigureBox, scale float64) ([]byte, bool) {
+	cut, ok := cropped(img, b, scale)
+	if !ok {
+		return nil, false
+	}
+	var out bytes.Buffer
+	if err := png.Encode(&out, cut); err != nil {
+		return nil, false
+	}
+	return out.Bytes(), true
+}
+
+func cropped(img image.Image, b FigureBox, scale float64) (image.Image, bool) {
 	r := image.Rect(int(float64(b.X0)*scale), int(float64(b.Y0)*scale), int(float64(b.X1)*scale), int(float64(b.Y1)*scale)).Canon()
 	pad := img.Bounds().Dx() / 60
 	r = image.Rect(r.Min.X-pad, r.Min.Y-pad, r.Max.X+pad, r.Max.Y+pad).Intersect(img.Bounds())
@@ -1040,20 +1181,16 @@ func crop(img image.Image, b FigureBox, scale float64) ([]byte, bool) {
 	if !ok {
 		return nil, false
 	}
-	var out bytes.Buffer
-	if err := png.Encode(&out, sub.SubImage(r)); err != nil {
-		return nil, false
-	}
-	return out.Bytes(), true
+	return sub.SubImage(r), true
 }
 
 // redraw draws a figure again and compares it with its cut; the redraw is
 // used only when it shows the same.
-func (s *Service) redraw(ctx context.Context, id pgtype.UUID, x *Question, i int) (Usage, error) {
+func (s *Importer) redraw(ctx context.Context, b Book, x *Question, i int) (Usage, error) {
 	var u Usage
 	f := &x.Figures[i]
 	no := false
-	cut, _, err := s.figureBytes(ctx, false, f.Cut)
+	cut, err := s.fileBytes(ctx, f.Cut)
 	if err != nil {
 		return u, err
 	}
@@ -1062,7 +1199,7 @@ func (s *Service) redraw(ctx context.Context, id pgtype.UUID, x *Question, i int
 		x.Flags = addFlag(x.Flags, FlagFigureCut)
 		return u, nil
 	}
-	svg, used, err := s.reader.Redraw(ctx, cut, f.Alt)
+	svg, used, err := s.Reader.Redraw(ctx, cut, f.Alt)
 	u.add(used)
 	if err != nil {
 		if ctx.Err() != nil {
@@ -1078,19 +1215,19 @@ func (s *Service) redraw(ctx context.Context, id pgtype.UUID, x *Question, i int
 	if err != nil {
 		return u, err
 	}
-	drawn, err := s.typeset.SVG(ctx, clean, min(max(cfg.Width, 200), 1600))
+	drawn, err := s.Tools.SVG(ctx, clean, min(max(cfg.Width, 200), 1600))
 	if err != nil {
 		if ctx.Err() != nil {
 			return u, err
 		}
 		return keepCut("The redraw couldn't be drawn: the cut from the original is used.")
 	}
-	key := fileKey(id, fmt.Sprintf("fig/q%d-%s-redrawn.svg", x.Number, f.Name))
-	if err := s.store.Put(ctx, key, clean, "image/svg+xml"); err != nil {
+	key, err := b.Put(ctx, fmt.Sprintf("fig/q%d-%s-redrawn.svg", x.Number, f.Name), clean, "image/svg+xml")
+	if err != nil {
 		return u, err
 	}
 	f.Redrawn = key
-	match, note, used, err := s.reader.Compare(ctx, cut, drawn)
+	match, note, used, err := s.Reader.Compare(ctx, cut, drawn)
 	u.add(used)
 	if err != nil {
 		if ctx.Err() != nil {
@@ -1107,7 +1244,7 @@ func (s *Service) redraw(ctx context.Context, id pgtype.UUID, x *Question, i int
 }
 
 // solveAll gives every question its two solutions, a few at once.
-func (s *Service) solveAll(ctx context.Context, q *examtestsdb.Queries, t examtestsdb.GetTestRow, qs []Question, save func(string, int, int, Usage) error) error {
+func (s *Importer) solveAll(ctx context.Context, b Book, qs []Question, save func(string, int, int, Usage) error) error {
 	type work struct {
 		x Question
 	}
@@ -1140,17 +1277,16 @@ func (s *Service) solveAll(ctx context.Context, q *examtestsdb.Queries, t examte
 		go func() {
 			defer wg.Done()
 			for w := range ch {
-				out, u, err := s.solveOne(ctx, t.Subject, w.x)
+				out, u, err := s.solveOne(ctx, b.Subject(), w.x)
 				mu.Lock()
-				if err != nil && ctx.Err() != nil {
+				if err != nil {
 					if firstErr == nil {
 						firstErr = err
 					}
 					mu.Unlock()
 					continue
 				}
-				raw, _ := json.Marshal(out)
-				if e := q.AddSolve(ctx, examtestsdb.AddSolveParams{TestID: t.ID, Number: int16(w.x.Number), Solve: raw}); e != nil && firstErr == nil { //nolint:gosec // small
+				if e := b.AddSolve(ctx, w.x.Number, out); e != nil && firstErr == nil {
 					firstErr = e
 				}
 				done++
@@ -1181,8 +1317,8 @@ func unreadQuestion(x Question) bool {
 }
 
 // solveOne is one solution; a failed one is kept with its error (the
-// question is flagged), only the context's end stops the import.
-func (s *Service) solveOne(ctx context.Context, subject string, x Question) (Solve, Usage, error) {
+// question is flagged), only the context's end and ErrStop stop the import.
+func (s *Importer) solveOne(ctx context.Context, subject string, x Question) (Solve, Usage, error) {
 	in := SolveInput{Subject: subject, Type: x.Type, Stem: x.Stem, Choices: x.Choices, Domains: practice.Taxonomy[subject]}
 	if x.Passage != nil {
 		in.Passage = *x.Passage
@@ -1191,20 +1327,20 @@ func (s *Service) solveOne(ctx context.Context, subject string, x Question) (Sol
 		if f.Cut == "" {
 			continue
 		}
-		if body, _, err := s.figureBytes(ctx, false, f.Cut); err == nil {
+		if body, err := s.fileBytes(ctx, f.Cut); err == nil {
 			in.Figures = append(in.Figures, body)
 		}
 	}
-	out, u, err := s.reader.Solve(ctx, in)
-	sv := Solve{Model: s.reader.Model()}
+	out, u, err := s.Reader.Solve(ctx, in)
+	sv := Solve{Model: s.Reader.Model()}
 	if err != nil {
-		if ctx.Err() != nil {
+		if ctx.Err() != nil || errors.Is(err, ErrStop) {
 			return sv, u, err
 		}
 		sv.Error = clip(err.Error(), 300)
 		return sv, u, nil
 	}
-	sv.Answer, sv.Solution = clip(strings.TrimSpace(out.Answer), 12), strings.TrimSpace(out.Solution)
+	sv.Answer, sv.Solution = clip(strings.TrimSpace(out.Answer), s.maxAnswer()), strings.TrimSpace(out.Solution)
 	sv.Domain, sv.Skill, sv.Difficulty = out.Domain, out.Skill, out.Difficulty
 	if x.Type == "mcq" {
 		sv.Answer = strings.ToUpper(sv.Answer)
@@ -1217,9 +1353,15 @@ func (s *Service) solveOne(ctx context.Context, subject string, x Question) (Sol
 	return sv, u, nil
 }
 
-// outcome decides a question's answer from its two solutions and the
+// fileBytes is a picture the import stored.
+func (s *Importer) fileBytes(ctx context.Context, key string) ([]byte, error) {
+	obj, err := s.Store.GetUpTo(ctx, key, MaxFigureBytes*2)
+	return obj.Body, err
+}
+
+// decide decides a question's answer from its two solutions and the
 // source's key, and flags what an examiner has to look at.
-func outcome(x Question) examtestsdb.SetOutcomeParams {
+func decide(x Question) Outcome {
 	flags := slices.DeleteFunc(slices.Clone(x.Flags), func(f string) bool {
 		return f == FlagSolversDisagree || f == FlagKeyDiffers || f == FlagNotSolved
 	})
@@ -1268,10 +1410,10 @@ func outcome(x Question) examtestsdb.SetOutcomeParams {
 			chosen = key
 		}
 	}
-	p := examtestsdb.SetOutcomeParams{Flags: flags, Explanation: x.Explanation, Domain: x.Domain, Skill: x.Skill}
+	p := Outcome{Flags: flags, Explanation: x.Explanation, Domain: x.Domain, Skill: x.Skill}
 	switch {
 	case x.Type == "mcq" && chosen != "":
-		p.Correct = textArg(&chosen)
+		p.Correct = &chosen
 	case x.Type == "grid_in" && chosen != "":
 		p.Accepted = []string{chosen}
 	case x.Type == "grid_in":
@@ -1287,13 +1429,13 @@ func outcome(x Question) examtestsdb.SetOutcomeParams {
 			}
 			if slices.Contains([]string{"easy", "medium", "hard"}, sv.Difficulty) {
 				d := sv.Difficulty
-				p.Difficulty = textArg(&d)
+				p.Difficulty = &d
 			}
 			break
 		}
 	}
-	if x.Difficulty != nil && !p.Difficulty.Valid {
-		p.Difficulty = textArg(x.Difficulty)
+	if x.Difficulty != nil && p.Difficulty == nil {
+		p.Difficulty = x.Difficulty
 	}
 	return p
 }

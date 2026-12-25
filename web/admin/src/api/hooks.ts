@@ -755,6 +755,7 @@ export function useReservable(f: {
 
 export type RatingSettings = Schemas["RatingSettings"];
 export type RatingGroup = Schemas["AdminRatingGroup"];
+export type RatingWeek = Schemas["AdminRatingWeek"];
 export type RatingReport = Schemas["AdminRatingReport"];
 export type RatingPenalty = RatingReport["penalties"][number];
 export type TermGradeSheet = Schemas["TermGradeSheet"];
@@ -780,6 +781,48 @@ export function useSaveRatingSettings() {
       qc.setQueryData(["rating", "settings"], saved);
       void qc.invalidateQueries({ queryKey: ["rating"] });
     },
+  });
+}
+
+export function useSaveWeeklyFrom() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (from: string | null) =>
+      call(
+        api.PUT("/v1/admin/rating/weekly", {
+          params: { header: CSRF },
+          body: { from },
+        }),
+      ),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["rating"] }),
+  });
+}
+
+export function useRatingWeek(week: string, officeId: number | undefined) {
+  return useQuery({
+    queryKey: ["rating", "week", week, officeId],
+    queryFn: () =>
+      call(
+        api.GET("/v1/admin/rating/weeks", {
+          params: { query: { week, office_id: officeId } },
+        }),
+      ),
+    placeholderData: keepPreviousData,
+  });
+}
+
+/** Marks a week as off, for a branch or (null) the whole school, or takes the mark back. */
+export function useWeekOff() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ week, officeId, off, reason }: { week: string; officeId: number | null; off: boolean; reason: string }) =>
+      call(
+        api.PUT("/v1/admin/rating/weeks/{week}/off", {
+          params: { header: CSRF, path: { week } },
+          body: { office_id: officeId, off, reason },
+        }),
+      ),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["rating"] }),
   });
 }
 
@@ -882,7 +925,7 @@ export function useReviewPenalty() {
           body: { status, note },
         }),
       ),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["rating", "report"] }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["rating"] }),
   });
 }
 
@@ -891,7 +934,7 @@ export function useSettleRatings() {
   return useMutation({
     mutationFn: () =>
       call(api.POST("/v1/admin/rating/settle", { params: { header: CSRF } })),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["rating", "report"] }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["rating"] }),
   });
 }
 
@@ -2225,6 +2268,54 @@ export function useHomeworkAlerts(day: string, officeId: number | undefined) {
     queryKey: ["support", "alerts", day, officeId],
     queryFn: () => call(api.GET("/v1/admin/homework/alerts", { params: { query: { day, office_id: officeId } } })),
     placeholderData: keepPreviousData,
+  });
+}
+
+export type HomeworkSettings = Schemas["HomeworkSettings"];
+export type HomeworkOfficeGroup = Schemas["HomeworkOfficeGroup"];
+export type HomeworkUsage = Schemas["HomeworkUsage"];
+
+/** The homework reminders' switch, the import's switch and limits. */
+export function useHomeworkSettings() {
+  return useQuery({
+    queryKey: ["homework", "settings"],
+    queryFn: () => call(api.GET("/v1/admin/homework/settings")),
+  });
+}
+
+export function useSaveHomeworkSettings() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: Partial<Omit<HomeworkSettings, "updated_by" | "updated_at" | "import_ready" | "used_month">>) =>
+      call(api.PUT("/v1/admin/homework/settings", { params: { header: CSRF }, body })),
+    onSuccess: (saved) => qc.setQueryData(["homework", "settings"], saved),
+  });
+}
+
+/** Groups and their homework over the last two weeks (all: also those that always had some). */
+export function useHomeworkGroups(office: number | undefined, all: boolean) {
+  return useQuery({
+    queryKey: ["homework", "groups", office, all],
+    queryFn: () => call(api.GET("/v1/admin/homework/groups", { params: { query: { office_id: office, all } } })),
+    placeholderData: keepPreviousData,
+  });
+}
+
+/** Switch the reminder off or on for one group. */
+export function useHomeworkReminders() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ group, on }: { group: number; on: boolean }) =>
+      call(api.PUT("/v1/admin/homework/groups/{groupId}/reminders", { params: { header: CSRF, path: { groupId: group } }, body: { on } })),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["homework", "groups"] }),
+  });
+}
+
+/** What reading teachers' PDFs used, by month and teacher. */
+export function useHomeworkUsage() {
+  return useQuery({
+    queryKey: ["homework", "usage"],
+    queryFn: () => call(api.GET("/v1/admin/homework/usage")),
   });
 }
 

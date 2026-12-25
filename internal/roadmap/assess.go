@@ -27,8 +27,13 @@ const (
 	kindCompetition = "competition"
 )
 
-// maxAnswer bounds one answer's length (a letter or a grid-in entry).
-const maxAnswer = 32
+// maxAnswer bounds one answer's length (a letter or a grid-in entry);
+// maxTyped an answer's in an assessment, where a teacher's own question may
+// ask for an expression or a few words (spec 46).
+const (
+	maxAnswer = 32
+	maxTyped  = 100
+)
 
 // maxSeconds bounds the time a student says they spent on one question.
 const maxSeconds = 6 * 60 * 60
@@ -104,6 +109,10 @@ type AssessmentQuestion struct {
 	Domain     string            `json:"domain"`
 	Skill      string            `json:"skill"`
 	Difficulty *string           `json:"difficulty"`
+	// AnswerKind is how it is answered: choice or number, or for a teacher's
+	// own question (Own, spec 46) also expression, list, equation or text.
+	AnswerKind string `json:"answer_kind"`
+	Own        bool   `json:"own"`
 	// Only once submitted: the letter (mcq), the accepted forms (grid-in)
 	// and the explanation.
 	Correct     *string  `json:"correct,omitempty"`
@@ -422,15 +431,47 @@ func (s *Service) SaveAnswers(ctx context.Context, who Who, id string, in Answer
 	})
 }
 
+// errQuestionsChanged: a teacher corrected one of the assessment's own
+// questions while it was being marked.
+var errQuestionsChanged = errors.New("the questions changed meanwhile")
+
 // Submit stores the last answers and grades the assessment, as practice
 // tests are graded. ErrFinished if it was submitted before.
 func (s *Service) Submit(ctx context.Context, who Who, id string, in Answers) (Assessment, error) {
-	if _, err := s.own(ctx, who, id); err != nil {
+	for try := 0; ; try++ {
+		a, err := s.submit(ctx, who, id, in)
+		if !errors.Is(err, errQuestionsChanged) || try == 3 {
+			return a, err
+		}
+	}
+}
+
+// submit is one try. The questions are read before the assessment is locked:
+// a whole class hands in at once, and none may wait for a second connection
+// while it holds one.
+func (s *Service) submit(ctx context.Context, who Who, id string, in Answers) (Assessment, error) {
+	before, err := s.own(ctx, who, id)
+	if err != nil {
+		return Assessment{}, err
+	}
+	questions, err := s.bank.QuestionsByID(ctx, idStrings(before.QuestionIds))
+	if err != nil {
+		return Assessment{}, err
+	}
+	grade, err := s.grader(ctx, before, in, questions)
+	if errors.Is(err, practice.ErrMarkerUnavailable) {
+		// Typed maths can't be marked now: what was answered is kept, and
+		// the student hands it in again in a moment.
+		if err := s.SaveAnswers(ctx, who, id, in); err != nil {
+			return Assessment{}, err
+		}
+	}
+	if err != nil {
 		return Assessment{}, err
 	}
 	var finished roadmapdb.RoadmapAssessment
 	run := 0
-	err := s.inTx(ctx, func(q *roadmapdb.Queries) error {
+	err = s.inTx(ctx, func(q *roadmapdb.Queries) error {
 		row, err := q.LockAssessment(ctx, mustUUID(id))
 		if err != nil {
 			return err
@@ -457,11 +498,11 @@ func (s *Service) Submit(ctx context.Context, who Who, id string, in Answers) (A
 		if err != nil {
 			return err
 		}
-		questions, err := s.bank.BankQuestions(ctx, idStrings(row.QuestionIds))
-		if err != nil {
+		if err := sameQuestions(ctx, q, questions); err != nil {
 			return err
 		}
 		correct, total := 0, 0
+		marks := map[string]bool{}
 		var rights []bool
 		for _, qid := range idStrings(row.QuestionIds) {
 			pq, ok := questions[qid]
@@ -470,7 +511,14 @@ func (s *Service) Submit(ctx context.Context, who Who, id string, in Answers) (A
 			}
 			total++
 			a := merged[qid]
-			ok = a != nil && pq.Correct(*a)
+			if ok = a != nil; ok {
+				if ok, err = grade(ctx, pq, *a); err != nil {
+					return err
+				}
+			}
+			if pq.Own {
+				marks[qid] = ok
+			}
 			rights = append(rights, ok)
 			if ok {
 				correct++
@@ -487,6 +535,7 @@ func (s *Service) Submit(ctx context.Context, who Who, id string, in Answers) (A
 		}
 		err = q.FinishAssessment(ctx, roadmapdb.FinishAssessmentParams{
 			ID: row.ID, Answers: body, Times: times, Correct: int2(correct), Total: int2(total), Percent: int2(percent),
+			Marks: marksJSON(marks),
 		})
 		if err != nil {
 			return err
@@ -506,6 +555,78 @@ func (s *Service) Submit(ctx context.Context, who Who, id string, in Answers) (A
 		return Assessment{}, err
 	}
 	return s.viewRow(ctx, finished, p)
+}
+
+// grader marks answers. An answer to a teacher's own question may need the
+// marker: those are marked here, before the assessment is locked, and
+// remembered.
+func (s *Service) grader(ctx context.Context, row roadmapdb.RoadmapAssessment, in Answers, questions map[string]practice.PackageQuestion) (func(context.Context, practice.PackageQuestion, string) (bool, error), error) {
+	type key struct{ id, answer string }
+	known := map[key]bool{}
+	grade := func(ctx context.Context, q practice.PackageQuestion, answer string) (bool, error) {
+		if !q.Own {
+			return q.Correct(answer), nil
+		}
+		k := key{q.ID, answer}
+		if right, ok := known[k]; ok {
+			return right, nil
+		}
+		right, err := s.bank.Grade(ctx, q, answer)
+		if err == nil {
+			known[k] = right
+		}
+		return right, err
+	}
+	if row.FinishedAt.Valid || !row.AssignmentID.Valid {
+		return grade, nil
+	}
+	answers, err := mergeAnswers(row, in.Answers)
+	if err != nil {
+		return nil, err
+	}
+	for id, q := range questions {
+		if a := answers[id]; q.Own && a != nil {
+			if _, err := grade(ctx, q, *a); err != nil {
+				return nil, err
+			}
+		}
+	}
+	return grade, nil
+}
+
+// sameQuestions: a teacher's own questions are still as they were read. (A
+// correction after this finds the work finished, and marks it again: spec
+// 46.7.)
+func sameQuestions(ctx context.Context, q *roadmapdb.Queries, questions map[string]practice.PackageQuestion) error {
+	var own []pgtype.UUID
+	for id, x := range questions {
+		if x.Own {
+			own = append(own, mustUUID(id))
+		}
+	}
+	if len(own) == 0 {
+		return nil
+	}
+	now, err := q.OwnVersions(ctx, own)
+	if err != nil {
+		return err
+	}
+	for _, r := range now {
+		if questions[uuidString(r.ID)].Version != r.Version {
+			return errQuestionsChanged
+		}
+	}
+	return nil
+}
+
+// marksJSON keeps whether each answer to a teacher's own question was right;
+// nil when the work has none.
+func marksJSON(marks map[string]bool) []byte {
+	if len(marks) == 0 {
+		return nil
+	}
+	body, _ := json.Marshal(marks)
+	return body
 }
 
 // awardSubmit gives the XP for a finished assessment (spec 27), after its
@@ -579,7 +700,7 @@ func mergeAnswers(row roadmapdb.RoadmapAssessment, answers map[string]*string) (
 		if !slices.Contains(ids, qid) {
 			return nil, &AnswersError{fmt.Sprintf("%s is not a question of this assessment", qid)}
 		}
-		if a != nil && utf8.RuneCountInString(*a) > maxAnswer {
+		if a != nil && utf8.RuneCountInString(*a) > maxTyped {
 			return nil, &AnswersError{fmt.Sprintf("the answer to %s is too long", qid)}
 		}
 		if a == nil || *a == "" {
@@ -615,9 +736,15 @@ func mergeTimes(row roadmapdb.RoadmapAssessment, times map[string]float64) ([]by
 // custom homework), brief its assignment (nil for the roadmap's own).
 func (s *Service) view(ctx context.Context, row roadmapdb.RoadmapAssessment, c *Course, brief *AssignmentBrief, p progress) (Assessment, error) {
 	ids := idStrings(row.QuestionIds)
-	questions, err := s.bank.BankQuestions(ctx, ids)
+	questions, err := s.bank.QuestionsByID(ctx, ids)
 	if err != nil {
 		return Assessment{}, err
+	}
+	marks := map[string]bool{}
+	if len(row.Marks) > 0 {
+		if err := json.Unmarshal(row.Marks, &marks); err != nil {
+			return Assessment{}, fmt.Errorf("stored marks: %w", err)
+		}
 	}
 	saved := map[string]*string{}
 	if err := json.Unmarshal(row.Answers, &saved); err != nil {
@@ -719,6 +846,7 @@ func (s *Service) view(ctx context.Context, row roadmapdb.RoadmapAssessment, c *
 		aq := AssessmentQuestion{
 			ID: qid, Position: len(out.Questions) + 1, Type: pq.Type, Passage: pq.Passage, Stem: pq.Stem, Choices: pq.Choices,
 			Figures: pq.Figures, Domain: pq.Domain, Skill: pq.Skill, Difficulty: pq.Difficulty,
+			AnswerKind: pq.HowAnswered(), Own: pq.Own,
 		}
 		for _, f := range pq.Figures {
 			keys = append(keys, f.Key)
@@ -730,7 +858,11 @@ func (s *Service) view(ctx context.Context, row roadmapdb.RoadmapAssessment, c *
 		if reveal {
 			aq.Correct, aq.Accepted, aq.Explanation = pq.Key, pq.Accepted, &pq.Explanation
 			item := ResultItem{QuestionID: qid, Given: saved[qid], Explanation: pq.Explanation}
-			item.Correct = saved[qid] != nil && pq.Correct(*saved[qid])
+			if right, marked := marks[qid]; marked {
+				item.Correct = right
+			} else {
+				item.Correct = saved[qid] != nil && pq.Correct(*saved[qid])
+			}
 			switch {
 			case pq.Key != nil:
 				item.CorrectAnswer = *pq.Key

@@ -3492,7 +3492,9 @@ export interface paths {
         };
         /**
          * A teacher's fines for ratings that were due and not given
-         * @description Spec 29.8. Each is one student of one lesson. A fine of a lesson with
+         * @description Spec 29.8. Each is one student of one lesson, or of one week (29.12).
+         *     A week's fine is only the main teacher's: the one with the most of the
+         *     group's lessons that week (those with equally many share it). A fine of a lesson with
          *     several teachers is split between them (`share_uzs`).
          */
         get: operations["missedRatings"];
@@ -3842,6 +3844,7 @@ export interface paths {
          *     from) and the student's month in this group. A lesson can be rated on
          *     its own day and for `rules.edit_days` after (by default none: until
          *     midnight, school time), and only on a day the group has a lesson;
+         *     in a week rated as a whole (29.12) too, but none is due then;
          *     anything else reads with `editable` false. Opening today's sheet of a
          *     lesson that must be rated writes what is due for it. 403 for a group
          *     the teacher doesn't teach.
@@ -3896,6 +3899,105 @@ export interface paths {
          * @description While the lesson can still be changed (409 `rating_closed` after, `not_lesson_day` for a day without a lesson). 404 if there was none.
          */
         delete: operations["removeRating"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/teacher/rating/week": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * A week of all the teacher's groups, to rate each student once
+         * @description Spec 29.12. From the Monday the office sets (`weekly_from`) a teacher
+         *     rates each student of a group once a week, 0 to 5. `on` says whether
+         *     this week is rated so; while it is false the lessons are rated one by
+         *     one (`/v1/teacher/groups/{id}/ratings`), and there are no groups here.
+         *     `missing` counts the students whose rating is due and not given yet,
+         *     by the week or by a lesson of it.
+         */
+        get: operations["teacherRatingWeek"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/teacher/groups/{id}/week-ratings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * A group's week to rate
+         * @description Spec 29.12. The group's students now, each with the weekly rating if
+         *     there is one, the ratings of single lessons, the attendance, last
+         *     week's rating and suggestions for the five scores (never saved by the
+         *     API; null where nothing is known). 409 `weekly_off` for a week before
+         *     `weekly_from`; 403 for a group the teacher doesn't teach.
+         */
+        get: operations["weekRatingSheet"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/teacher/groups/{id}/week-ratings/{week}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Save weekly ratings, of one student or of many
+         * @description Spec 29.12. Each student on their own: what can't be saved is
+         *     `refused` with a code and the rest is saved. Safe to send again. A
+         *     rating counts from when the teacher made it: now, less the time from
+         *     `saved_at` to `sent_at` by the phone's clock (now without them). One
+         *     made before the week closed is taken until `accepts_until`; an older
+         *     one never takes the place of a newer one (`older`). The same request
+         *     again (the same `saved_at`) changes nothing, whatever came between;
+         *     without `saved_at` a request is a new rating, made when it came. Times that can't be are taken as made now. Whole
+         *     requests
+         *     fail with 409 `weekly_off`, 422 `invalid_date`, 422 `invalid_rating`
+         *     (no ratings, or more than 100), 503 `unavailable` (try again).
+         */
+        put: operations["saveWeekRatings"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/teacher/groups/{id}/week-ratings/{week}/{client_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Take back a student's weekly rating
+         * @description While the week is open (409 `rating_closed` after, 409 `weekly_off` before `weekly_from`). 404 if there was none.
+         */
+        delete: operations["removeWeekRating"];
         options?: never;
         head?: never;
         patch?: never;
@@ -4276,7 +4378,9 @@ export interface paths {
          * @description Saves the answers sent (as PUT …/answers does) and grades the
          *     assessment exactly as practice tests are graded: the letter for
          *     multiple choice, any accepted form or the same number for grid-in.
-         *     The percent is rounded down; a level check passes at 70 %.
+         *     The percent is rounded down; a level check passes at 70 %. Typed
+         *     maths of a teacher's own question (spec 46) is marked by the courses'
+         *     marker: when it doesn't answer, the answers are saved and it is 503.
          */
         post: operations["submitAssessment"];
         delete?: never;
@@ -5270,9 +5374,84 @@ export interface paths {
          * Change the rating's rules (the rating right)
          * @description Spec 29.6. They apply from now: to the months as they are computed,
          *     and to what closes and is fined afterwards. 422 `invalid_rating` for
-         *     a value out of range.
+         *     a value out of range. Fewer extra days
+         *     count for weeks from the next one on. `weekly_from` is changed by itself
+         *     (`/v1/admin/rating/weekly`); here it is ignored.
          */
         put: operations["adminSaveRatingSettings"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/rating/weekly": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * From which Monday a week is rated, not a lesson (the rating right)
+         * @description Spec 29.12. A Monday still to come, or null to take it back. Once it
+         *     has come it stays: 409 `weekly_started`. 422 `invalid_rating` for a
+         *     day that isn't a Monday to come.
+         */
+        put: operations["adminSetWeeklyRatings"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/rating/weeks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * A week's ratings by group and teacher, with who is missing
+         * @description Spec 29.12. The groups of the admin's branches with a lesson that
+         *     week, by name. A settled group's figures are as it was settled;
+         *     the others' as they stand now.
+         */
+        get: operations["adminRatingWeek"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/rating/weeks/{week}/off": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Mark a week as off, for a branch or the whole school, or take the mark back
+         * @description Spec 29.12. While a week is marked nobody is asked for it or fined. A
+         *     week to come, this one, or the one just past until it is settled.
+         *     Taken back, the week is counted, at its usual time, or within ten
+         *     minutes when that has passed; possible until a week after the usual
+         *     time. While it is still open its teachers get a notice. Nobody is
+         *     fined for a week they were told is off: when the mark stood as it
+         *     closed, or was taken back less than 24 hours before. 409 `rating_closed` after either.
+         *     The whole school only by an admin of every branch (404 otherwise);
+         *     404 too when there is no mark to take back. Every change is kept with
+         *     who, when and why.
+         */
+        put: operations["adminRatingWeekOff"];
         post?: never;
         delete?: never;
         options?: never;
@@ -5292,7 +5471,7 @@ export interface paths {
          * @description Spec 29.7. A group's lesson days are its schedule's (from HolliHop),
          *     with the changes made here: a day cancelled or a lesson added. A
          *     group that is `required` has ratings due for its first lessons of
-         *     each week.
+         *     each week, or one a week (29.12).
          */
         get: operations["adminRatingGroups"];
         put?: never;
@@ -8832,6 +9011,350 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/teacher/homework": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * "Give homework": the groups, what they have, the deadline to propose, the saved sets, the import's limits
+         * @description Spec 46. One call for the whole screen, for a phone first. Only for a teacher who teaches a group
+         *     (`403 forbidden` otherwise), as everything under `/v1/teacher/homework`.
+         */
+        get: operations["teacherHomework"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/teacher/homework/uploads": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Begin an upload, or say how far one is
+         * @description The app makes `key` (a UUID) when the teacher picks the file. The limits are checked first. With a key
+         *     that was used, `have` lists the parts already here and `set` is the set once it is finished.
+         */
+        post: operations["startHomeworkUpload"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/teacher/homework/uploads/{key}/parts/{n}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Send one part of the file
+         * @description `part_size` bytes, the last part the rest. In any order; sent again, it takes the place of the one before.
+         */
+        put: operations["putHomeworkUploadPart"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/teacher/homework/uploads/{key}/finish": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Make a set of the whole file; the server then reads it
+         * @description One key makes one set: sent again, it answers the same set (200). The teacher is told by a notification
+         *     when the set can be checked, or why it couldn't be read.
+         */
+        post: operations["finishHomeworkUpload"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/teacher/homework/sets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The teacher's saved sets, last used (given or made) first */
+        get: operations["homeworkSets"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/teacher/homework/sets/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One set */
+        get: operations["homeworkSet"];
+        put?: never;
+        post?: never;
+        /** Delete a set never given, with its files */
+        delete: operations["deleteHomeworkSet"];
+        options?: never;
+        head?: never;
+        /** Rename a set, or put it into the archive or out of it */
+        patch: operations["changeHomeworkSet"];
+        trace?: never;
+    };
+    "/v1/teacher/homework/sets/{id}/retry": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Go on with a reading that stopped
+         * @description Uses up no other import.
+         */
+        post: operations["retryHomeworkSet"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/teacher/homework/sets/{id}/file": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** A link to the PDF the set was read from */
+        get: operations["homeworkSetFile"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/teacher/homework/sets/{id}/pages/{n}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One page of the PDF as a light picture */
+        get: operations["homeworkSetPage"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/teacher/homework/sets/{id}/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The set as students would get it, without answers */
+        get: operations["homeworkSetPreview"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/teacher/homework/sets/{id}/check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The next question to check */
+        get: operations["nextHomeworkCheck"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/teacher/homework/sets/{id}/questions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Every question of a set, whole, those left out too */
+        get: operations["homeworkSetQuestions"];
+        put?: never;
+        /** Add a question */
+        post: operations["addHomeworkQuestion"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/teacher/homework/sets/{id}/questions/{questionId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Change a question: only the fields sent
+         * @description Saves at once, and marks the question checked unless it still can't be given (no answer, unread). A new
+         *     answer marks the work already handed in again (`marked_again`).
+         */
+        patch: operations["changeHomeworkQuestion"];
+        trace?: never;
+    };
+    "/v1/teacher/homework/sets/{id}/questions/{questionId}/check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Answer a question to check with one tap; gives the next one */
+        post: operations["checkHomeworkQuestion"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/teacher/homework/sets/{id}/questions/{questionId}/figures": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Put a picture in place of one, or add one
+         * @description 900 KB at most: the apps make a photo smaller first.
+         */
+        put: operations["putHomeworkFigure"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/teacher/homework/sets/{id}/questions/{questionId}/figures/crop": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Cut a picture out of the PDF's page
+         * @description x and y are fractions of the page's width and height, 0 to 1.
+         */
+        post: operations["cropHomeworkFigure"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/teacher/homework/give": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Give a set, or a homework given before, to one or more groups
+         * @description Each group has its own answer; one refused stops no other. The same `key` again gives nothing twice. What
+         *     is given is an ordinary assignment (`/v1/teacher/assignments*`).
+         */
+        post: operations["giveHomework"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/teacher/homework/lessons/{groupId}/{day}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * "Given on paper", or "No homework this time"
+         * @description Stops the reminder for that lesson, for every teacher of the group.
+         */
+        put: operations["answerHomeworkLesson"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/teacher/homework-checks": {
         parameters: {
             query?: never;
@@ -9075,6 +9598,87 @@ export interface paths {
          *     the admins' chat, and again when two teachers' clash gets another group or weekday. Open ones first, then those resolved in the last 30 days.
          */
         get: operations["adminSupportClashes"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/homework/settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The homework reminders' switch, the import's switch and limits
+         * @description Spec 46.10. The `homework` right.
+         */
+        get: operations["adminHomeworkSettings"];
+        /**
+         * Change some of them
+         * @description The reminders: the `homework` right, for every branch. The import: also `homework_costs`.
+         */
+        put: operations["saveAdminHomeworkSettings"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/homework/groups": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Groups and their homework over the last two weeks
+         * @description Spec 46.10. By branch and name; the `homework` right, a branch admin's own branches.
+         */
+        get: operations["adminHomeworkGroups"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/homework/groups/{groupId}/reminders": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Switch the homework reminder off or on for a group */
+        put: operations["setHomeworkGroupReminders"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/homework/usage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * What reading teachers' PDFs used, by month and teacher
+         * @description The last twelve months. The `homework_costs` right (the CEO and the IT moderator).
+         */
+        get: operations["adminHomeworkUsage"];
         put?: never;
         post?: never;
         delete?: never;
@@ -9724,7 +10328,7 @@ export interface components {
          * @description What the panel lets someone see or do; every admin route needs one (else 403 `forbidden`).
          * @enum {string}
          */
-        AdminRight: "school" | "staff" | "results" | "results_settings" | "activity" | "attendance" | "hollihop" | "merge_accounts" | "rating" | "exams" | "support" | "support_lessons" | "support_topics" | "parents" | "practice" | "reports" | "arena" | "courses" | "course_reviews" | "access";
+        AdminRight: "school" | "staff" | "results" | "results_settings" | "activity" | "attendance" | "hollihop" | "merge_accounts" | "rating" | "exams" | "support" | "support_lessons" | "support_topics" | "parents" | "practice" | "reports" | "arena" | "courses" | "course_reviews" | "homework" | "homework_costs" | "access";
         PracticeTestSummary: {
             /** @description The bank's test id, e.g. DAY12 */
             code: string;
@@ -12807,6 +13411,9 @@ export interface components {
                 position: number;
                 /** @enum {string} */
                 type: "mcq" | "grid_in";
+                answer_kind: components["schemas"]["AnswerKind"];
+                /** @description A teacher's own question (spec 46): it can't be saved or reported */
+                own: boolean;
                 passage: string | null;
                 stem: string;
                 choices: {
@@ -12909,6 +13516,340 @@ export interface components {
                 height: number;
             };
         };
+        /** @description A light picture by a link that works for some hours; null when there is none */
+        HomeworkPicture: null | {
+            url: string;
+            width: number;
+            height: number;
+        };
+        /**
+         * @description How a question is answered. The bank's: choice, number. A teacher's own (spec 46) also: expression (`x^2 - 9`), list
+         *     (`2; -3`, any order), equation (`y = 2x + 3`), text (a word or a few). Maths is typed as in the courses.
+         * @enum {string}
+         */
+        AnswerKind: "choice" | "number" | "expression" | "list" | "equation" | "text";
+        HomeworkHome: {
+            import: components["schemas"]["HomeworkLimits"];
+            /** @description The one asked for, then those that need homework, then by name */
+            groups: components["schemas"]["HomeworkGiveGroup"][];
+            /** @description The five used or made last, those that can be given first */
+            sets: components["schemas"]["HomeworkSet"][];
+        };
+        /** @description What the teacher can import now */
+        HomeworkLimits: {
+            on: boolean;
+            /**
+             * @description ai_not_allowed: the teacher said no to the AI (spec 45.1), and the PDF is read by one
+             * @enum {string|null}
+             */
+            why_off: "off" | "ai_not_allowed" | "day_limit" | "month_limit" | null;
+            max_bytes: number;
+            max_pages: number;
+            per_day: number;
+            left_today: number;
+        };
+        HomeworkGiveGroup: {
+            id: number;
+            name: string;
+            /** @enum {string|null} */
+            subject: "math" | "english" | null;
+            /** @description The last lesson is over and has no homework */
+            needs: boolean;
+            /** @description The last lesson that has begun */
+            lesson: null | {
+                /** Format: date */
+                day: string;
+                /** Format: date-time */
+                starts_at: string;
+                /** Format: date-time */
+                ends_at: string;
+                /**
+                 * @description course: the course's own homework; not_asked: a group that is never reminded
+                 * @enum {string}
+                 */
+                homework: "given" | "course" | "paper" | "skipped" | "none" | "not_asked";
+            };
+            /** Format: date-time */
+            next_lesson_at: string | null;
+            /** @description The deadline to propose */
+            give: {
+                /** Format: date-time */
+                due_at: string;
+                /** @enum {string} */
+                why: "next_lesson" | "no_lesson";
+            };
+            /** @description The group's latest homework given as an assignment */
+            last_given: null | {
+                /** Format: uuid */
+                assignment_id: string;
+                /** Format: uuid */
+                set_id: string | null;
+                title: string;
+                questions: number;
+                /** Format: date-time */
+                given_at: string;
+                /** Format: date-time */
+                due_at: string;
+            };
+            /**
+             * Format: date-time
+             * @description With set_id: when the group last had that set
+             */
+            had_set_at: string | null;
+        };
+        HomeworkUploadInput: {
+            /** Format: uuid */
+            key: string;
+            /** @description Bytes */
+            size: number;
+            name: string;
+            /** @enum {string} */
+            subject: "math" | "english";
+            /** @description Missing: the file's name */
+            title?: string;
+        };
+        HomeworkUpload: {
+            /** Format: uuid */
+            key: string;
+            part_size: number;
+            parts: number;
+            /** @description The parts that are here */
+            have: number[];
+            set: null | components["schemas"]["HomeworkSet"];
+        };
+        /** @description A teacher's own set of questions, read from a PDF of theirs. Private to them. */
+        HomeworkSet: {
+            /** Format: uuid */
+            id: string;
+            title: string;
+            /** @enum {string} */
+            subject: "math" | "english";
+            /**
+             * @description ready by itself once nothing is left to check
+             * @enum {string}
+             */
+            state: "reading" | "failed" | "check" | "ready";
+            /** @description Without those left out */
+            questions: number;
+            to_check: number;
+            left_out: number;
+            pictures: number;
+            /** @description What the teacher should know, e.g. fewer questions were read than the PDF seems to have */
+            note: string | null;
+            /** @description While it is read */
+            progress: null | {
+                /** @enum {string} */
+                step: "queued" | "parts" | "questions" | "key" | "pictures" | "solving";
+                percent: number;
+                text: string;
+            };
+            /** @description Why it couldn't be read */
+            problem: null | {
+                /** @enum {string} */
+                code: "no_questions" | "too_many_questions" | "too_many_pages" | "unreadable" | "unclear" | "stopped" | "ai_not_allowed";
+                message: string;
+                what_to_do: string;
+                can_retry: boolean;
+            };
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+            archived: boolean;
+            given: {
+                times: number;
+                /** Format: date-time */
+                last_at: string | null;
+                groups: {
+                    id: number;
+                    name: string;
+                    times: number;
+                    /** Format: date-time */
+                    last_at: string;
+                }[];
+            };
+            file: {
+                name: string;
+                pages: number | null;
+            };
+        };
+        /** @description A question of a set, as its teacher sees it */
+        HomeworkQuestion: {
+            /** Format: uuid */
+            id: string;
+            number: number;
+            /** @enum {string} */
+            state: "to_check" | "ok" | "left_out";
+            /** @enum {string} */
+            type: "mcq" | "grid_in";
+            answer_kind: components["schemas"]["AnswerKind"];
+            passage: string | null;
+            stem: string;
+            choices: {
+                [key: string]: string;
+            } | null;
+            figures: components["schemas"]["PracticeFigure"][];
+            correct: string | null;
+            accepted: string[] | null;
+            /** @description To show: the letter, or the first accepted answer */
+            answer: string | null;
+            explanation: string;
+            domain: string;
+            skill: string;
+            /** @enum {string|null} */
+            difficulty: "easy" | "medium" | "hard" | null;
+            /** @description Why it should be looked at (while to_check) */
+            why: {
+                /** @enum {string} */
+                code: "answers_differ" | "key_differs" | "not_solved" | "no_answer" | "picture" | "unreadable";
+                text: string;
+            }[];
+            /** @description Answers somebody gave, to choose with one tap */
+            suggestions: {
+                answer: string;
+                from: ("key" | "solution")[];
+            }[];
+            /** @description Of the PDF */
+            page: number | null;
+            cut: components["schemas"]["HomeworkPicture"];
+            edited: boolean;
+        };
+        HomeworkCheckStep: {
+            left: number;
+            /** @description Of those that needed a look */
+            done: number;
+            /** @enum {string} */
+            state: "reading" | "failed" | "check" | "ready";
+            question: null | components["schemas"]["HomeworkQuestion"];
+            images: components["schemas"]["ImageLinks"];
+            checked?: components["schemas"]["HomeworkQuestion"];
+            /** @description Finished works the new answer changed */
+            marked_again: number;
+        };
+        HomeworkQuestionChange: {
+            /** @enum {string} */
+            type?: "mcq" | "grid_in";
+            /** @description "" takes it away */
+            passage?: string;
+            stem?: string;
+            /** @description All of them, A to D */
+            choices?: {
+                [key: string]: string;
+            };
+            correct?: string;
+            /** @description All of them: every form a student may type */
+            accepted?: string[];
+            explanation?: string;
+            /** @enum {string} */
+            difficulty?: "easy" | "medium" | "hard";
+            left_out?: boolean;
+            /** @description Those kept; one left out goes, with its place in the text */
+            figures?: {
+                key: string;
+                alt?: string;
+            }[];
+        };
+        HomeworkQuestionChanged: {
+            question: components["schemas"]["HomeworkQuestion"];
+            images: components["schemas"]["ImageLinks"];
+            set: components["schemas"]["HomeworkSet"];
+            marked_again: number;
+        };
+        /** @description `set_id` or `assignment_id`, and `group_ids` or `groups`. Everything else has a default: every question, the set's title, open now, each group's next lesson as the deadline. */
+        HomeworkGive: {
+            /**
+             * Format: uuid
+             * @description The app makes one for each tap on Give
+             */
+            key: string;
+            /** Format: uuid */
+            set_id?: string;
+            /**
+             * Format: uuid
+             * @description A homework given before to one of the teacher's groups
+             */
+            assignment_id?: string;
+            group_ids?: number[];
+            groups?: {
+                id: number;
+                /** Format: date-time */
+                opens_at?: string | null;
+                /** Format: date-time */
+                due_at?: string | null;
+            }[];
+            question_ids?: string[];
+            title?: string;
+            instructions?: string;
+            /** Format: date-time */
+            opens_at?: string | null;
+            /** Format: date-time */
+            due_at?: string | null;
+        };
+        HomeworkGiveResult: {
+            group_id: number;
+            group_name: string;
+            /** @enum {string} */
+            status: "given" | "refused";
+            /** Format: uuid */
+            assignment_id: string | null;
+            /** Format: date-time */
+            due_at: string | null;
+            /**
+             * Format: date-time
+             * @description The group had this set before
+             */
+            had_before_at: string | null;
+            /** @enum {string|null} */
+            code: "forbidden" | "invalid_assignment" | null;
+            message: string | null;
+        };
+        HomeworkSettings: {
+            reminders_on: boolean;
+            import_on: boolean;
+            max_mb: number;
+            max_pages: number;
+            /** @description Imports a teacher */
+            per_day: number;
+            /** @description Imports, everyone's together */
+            per_month: number;
+            updated_by: string | null;
+            /** Format: date-time */
+            updated_at: string;
+            /** @description The server has what reading needs */
+            import_ready: boolean;
+            used_month: number;
+        };
+        HomeworkOfficeGroup: {
+            id: number;
+            name: string;
+            office_id: number;
+            office_name: string;
+            teachers: string[];
+            lessons: {
+                /** Format: date */
+                day: string;
+                /**
+                 * @description waiting: the lesson was today
+                 * @enum {string}
+                 */
+                homework: "given" | "course" | "paper" | "skipped" | "none" | "waiting";
+            }[];
+            /** @description Lessons with none */
+            without: number;
+            reminders: boolean;
+        };
+        HomeworkUsage: {
+            /** @description 2027-01 */
+            month: string;
+            teacher_id: number;
+            teacher: string;
+            imports: number;
+            failed: number;
+            pages: number;
+            questions: number;
+            tokens_in: number;
+            tokens_out: number;
+        };
         /** @description A question as the teacher sees it, whole */
         AssignmentQuestion: {
             /** Format: uuid */
@@ -12917,6 +13858,9 @@ export interface components {
             position: number;
             /** @enum {string} */
             type: "mcq" | "grid_in";
+            answer_kind: components["schemas"]["AnswerKind"];
+            /** @description A teacher's own question (spec 46) */
+            own: boolean;
             passage: string | null;
             stem: string;
             choices: {
@@ -12966,6 +13910,11 @@ export interface components {
             group_name: string;
             /** @description Who gave it */
             teacher_id: number;
+            /**
+             * Format: uuid
+             * @description The teacher's own set it was made from (spec 46)
+             */
+            set_id: string | null;
             kind: components["schemas"]["AssignmentKind"];
             status: components["schemas"]["AssignmentStatus"];
             title: string;
@@ -13523,6 +14472,348 @@ export interface components {
             attendance: number;
             behavior: number;
         };
+        /** @description The five things a week is rated on, each 0 to 5 (a point is two of 0 to 10), with one decimal where it is a mean */
+        WeekScores: {
+            homework: number;
+            progress: number;
+            activity: number;
+            attendance: number;
+            behavior: number;
+        };
+        /** @description A student's week in a group, 0 to 5 */
+        WeekGrade: components["schemas"]["WeekScores"] & {
+            /**
+             * Format: date
+             * @description Its Monday
+             */
+            week: string;
+            /**
+             * Format: date
+             * @description Its Sunday
+             */
+            until: string;
+            group_id: number;
+            group_name: string;
+            /** @description The mean of the five, one decimal */
+            grade: number;
+            /**
+             * @description week: the teacher's weekly rating; lessons: worked out from the week's lesson ratings (also before weekly ratings began)
+             * @enum {string}
+             */
+            from: "week" | "lessons";
+            /** @description Null with `lessons` */
+            comment: string | null;
+            /** @description Null with `lessons` */
+            teacher_name: string | null;
+        };
+        /** @description A week (Monday to Sunday, school time) and until when it can be rated */
+        WeekLimits: {
+            /**
+             * Format: date
+             * @description Its Monday
+             */
+            week: string;
+            /**
+             * Format: date
+             * @description Its Sunday
+             */
+            until: string;
+            /**
+             * Format: date
+             * @description The last day to rate it, until 23:59: the Sunday, or later with the office's extra days
+             */
+            closes_on: string;
+            /**
+             * Format: date-time
+             * @description The midnight after `closes_on`
+             */
+            closes_at: string;
+        };
+        WeekCounts: {
+            students: number;
+            /** @description With a rating of the week or of a lesson in it, due or not */
+            rated: number;
+            /** @description Whose rating must be given */
+            due: number;
+            /** @description Due and not given yet */
+            missing: number;
+        };
+        /**
+         * @description not_open: the week, or the group's first lesson of it, is still to come; no_lessons: the group has none that week
+         * @enum {string}
+         */
+        WeekState: "open" | "not_open" | "closed" | "no_lessons";
+        /**
+         * @description Why nothing is due in the week and nobody is fined; null: it is
+         *     counted. week_off: the office marked it (a holiday); days_unknown:
+         *     HolliHop's lesson days weren't read; worker_down: the platform was
+         *     down in the week's last hours; teachers_unknown: nobody knows who
+         *     taught one of the group's lessons, or none of them has a teacher.
+         * @enum {string|null}
+         */
+        WeekNotCounted: "week_off" | "days_unknown" | "worker_down" | "teachers_unknown" | null;
+        TeacherRatingWeek: components["schemas"]["WeekLimits"] & components["schemas"]["WeekCounts"] & {
+            /** @description This week is rated as a whole; false: by lesson, and nothing is listed */
+            on: boolean;
+            /** Format: date */
+            weekly_from: string | null;
+            /**
+             * Format: date
+             * @description The current week's Monday
+             */
+            this_week: string;
+            state: components["schemas"]["WeekState"];
+            /**
+             * Format: date-time
+             * @description A rating made before `closes_at` and sent later is taken until then
+             */
+            accepts_until: string;
+            /** @description The weeks that can be rated now, newest first */
+            open_weeks: (components["schemas"]["WeekLimits"] & {
+                missing: number;
+            })[];
+            /** @description The teacher's groups, by name */
+            groups: (components["schemas"]["WeekCounts"] & {
+                id: number;
+                name: string;
+                office: string;
+                /** @description The office switched the group on: missing ratings are fined */
+                required: boolean;
+                state: components["schemas"]["WeekState"];
+                not_counted: components["schemas"]["WeekNotCounted"];
+                /** @description A missed rating's fine would be this teacher's, or a share of it: they have the most of the group's lessons this week. False for a stand-in, who can rate all the same */
+                pays: boolean;
+                lessons: string[];
+                /**
+                 * Format: date
+                 * @description The first lesson; null with none
+                 */
+                opens_on: string | null;
+            })[];
+            rules: components["schemas"]["RatingRules"];
+        };
+        /** @description A weekly rating as it is saved */
+        WeekRating: components["schemas"]["WeekScores"] & {
+            grade: number;
+            comment: string;
+            /** @description Who saved it last */
+            teacher_name: string;
+            /**
+             * Format: date-time
+             * @description When the teacher made it
+             */
+            given_at: string;
+            /**
+             * Format: date-time
+             * @description When it came
+             */
+            updated_at: string;
+        };
+        /** @description A score the platform would give, with the reason; null where nothing is known */
+        RatingSuggestion: null | {
+            score: number;
+            /** @enum {string} */
+            code: "attendance" | "homework_checks" | "homework_app" | "level_check" | "homework_answers" | "last_rating";
+            /** @description A few words, in English */
+            reason: string;
+            /**
+             * @description The numbers behind it, by code. attendance: lessons, came, late;
+             *     homework_checks: checks, done; homework_app: homeworks, done,
+             *     exercises, exercises_done; level_check: checks, percent;
+             *     homework_answers: answers, right; last_rating: none.
+             */
+            facts: {
+                [key: string]: number;
+            };
+        };
+        WeekRatingSheet: components["schemas"]["WeekLimits"] & {
+            group: {
+                id: number;
+                name: string;
+            };
+            required: boolean;
+            /** @description Whose a missed rating's fine is: the teacher with the most of the group's lessons this week, or those with equally many, who share it */
+            teachers: string[];
+            state: components["schemas"]["WeekState"];
+            not_counted: components["schemas"]["WeekNotCounted"];
+            /** Format: date */
+            opens_on: string | null;
+            /** Format: date-time */
+            accepts_until: string;
+            lessons: string[];
+            rated: number;
+            due: number;
+            missing: number;
+            rules: components["schemas"]["RatingRules"];
+            /** @description The group's students now, by surname */
+            students: {
+                client_id: number;
+                first_name: string;
+                last_name: string;
+                photo_url: string | null;
+                /** @description The rating must be given */
+                due: boolean;
+                /**
+                 * @description Why it needn't be: the group isn't switched on; the week isn't counted (the group's `not_counted`); no lesson of theirs this week; joined on the day of the last lesson or later; absent from every lesson. They can be rated all the same
+                 * @enum {string|null}
+                 */
+                not_due: "not_required" | "not_counted" | "no_lessons" | "joined_late" | "absent" | null;
+                rated: boolean;
+                /** @description The week's grade, 0 to 5: the weekly rating's, else the lessons' */
+                grade: number | null;
+                rating: null | components["schemas"]["WeekRating"];
+                /** @description Their lessons of the week */
+                attendance: {
+                    /** Format: date */
+                    date: string;
+                    /**
+                     * @description Null: not known
+                     * @enum {string|null}
+                     */
+                    state: "present" | "late" | "absent" | null;
+                }[];
+                lesson_ratings: {
+                    /** Format: date */
+                    date: string;
+                    grade: number;
+                    teacher_name: string;
+                }[];
+                /** @description The rating of the week before, or null */
+                last_week: null | (components["schemas"]["WeekScores"] & {
+                    /** Format: date */
+                    week: string;
+                    grade: number;
+                    /** @description This teacher gave it */
+                    mine: boolean;
+                });
+                suggestions: {
+                    homework: components["schemas"]["RatingSuggestion"];
+                    progress: components["schemas"]["RatingSuggestion"];
+                    activity: components["schemas"]["RatingSuggestion"];
+                    attendance: components["schemas"]["RatingSuggestion"];
+                    behavior: components["schemas"]["RatingSuggestion"];
+                };
+            }[];
+        };
+        WeekRatingsSaved: components["schemas"]["WeekCounts"] & {
+            /** Format: date */
+            week: string;
+            state: components["schemas"]["WeekState"];
+            /** @description One for each rating sent, in that order */
+            results: {
+                client_id: number;
+                /**
+                 * @description older: a newer rating is there and stays
+                 * @enum {string}
+                 */
+                status: "saved" | "older" | "refused";
+                /**
+                 * @description Why it was refused; sending it again won't help
+                 * @enum {string|null}
+                 */
+                code: "rating_closed" | "not_open" | "no_lessons" | "not_in_group" | "invalid_rating" | null;
+                message: string | null;
+                /** @description As it is saved now; null when refused, or when it was taken back since (`older`) */
+                rating: null | components["schemas"]["WeekRating"];
+            }[];
+        };
+        /** @description Why a week isn't counted for the whole school (its figures are 0 then); null when it is */
+        WeekSkip: null | {
+            /** @enum {string} */
+            reason: "week_off" | "days_unknown" | "worker_down";
+            /** @description The office's reason for a week off */
+            note: string;
+        };
+        AdminRatingWeek: components["schemas"]["WeekLimits"] & components["schemas"]["WeekCounts"] & {
+            /** @description False: the week is rated by lesson, and nothing is listed */
+            on: boolean;
+            /** Format: date */
+            weekly_from: string | null;
+            /** Format: date */
+            this_week: string;
+            state: components["schemas"]["WeekState"];
+            /**
+             * Format: date-time
+             * @description When missing ratings become fines
+             */
+            settles_at: string;
+            not_counted: components["schemas"]["WeekSkip"];
+            /** @description The office's marks of this week as off */
+            off: {
+                /** @description Null: the whole school */
+                office_id: number | null;
+                office: string;
+                reason: string;
+                by: string;
+                /** @description The ratings due and not given that count again when it is taken back (0 while another mark covers them) */
+                missing: number;
+                /** @description Taking it back now would fine nobody, because the teachers were told that the week is off */
+                no_fines: boolean;
+                /** @description How many of `missing` would become fines */
+                fined: number;
+                /** @description Why the week isn't counted all the same when it is taken back; null: it is */
+                otherwise: components["schemas"]["WeekNotCounted"];
+                can_take_back: boolean;
+            }[];
+            /** @description Every mark and taking back of this week, newest first */
+            off_log: {
+                office_id: number | null;
+                office: string;
+                /** @description Marked; false: taken back */
+                off: boolean;
+                reason: string;
+                by: string;
+                /** Format: date-time */
+                at: string;
+            }[];
+            /**
+             * Format: date-time
+             * @description The usual time has passed, and the week waits until then at most for HolliHop's lesson days to be read
+             */
+            waiting_until: string | null;
+            /** @description The week isn't settled yet */
+            can_mark_off: boolean;
+            fines: number;
+            /** @description The fines not waived */
+            open_uzs: number;
+            groups: (components["schemas"]["WeekCounts"] & {
+                id: number;
+                name: string;
+                office: string;
+                required: boolean;
+                state: components["schemas"]["WeekState"];
+                settled: boolean;
+                /** @description The teachers had been told that the week was off, so nobody is fined, also when it is counted */
+                no_fines: boolean;
+                not_counted: components["schemas"]["WeekNotCounted"];
+                lessons: string[];
+                /** @description Whose a fine is (the most of the week's lessons) */
+                teachers: string[];
+                missing_students: {
+                    client_id: number;
+                    name: string;
+                    /** @description Once the week is settled */
+                    fine: null | {
+                        id: number;
+                        amount_uzs: number;
+                        /** @enum {string} */
+                        status: "open" | "waived";
+                    };
+                }[];
+            })[];
+            /** @description The most missing first. A student two teachers share counts for each */
+            teachers: {
+                id: number;
+                name: string;
+                groups: number;
+                /** @description Of those due */
+                rated: number;
+                due: number;
+                missing: number;
+                /** @description Their share of the fines not waived */
+                open_uzs: number;
+            }[];
+        };
         /** @description The rating's rules as they are now (the rating right changes them, spec 29.6) */
         RatingRules: {
             /** @description The weight of the newest rating in a group's month figure */
@@ -13539,6 +14830,11 @@ export interface components {
             required_per_week: number;
             /** @description The fine for a rating that was due and not given */
             fine_uzs: number;
+            /**
+             * Format: date
+             * @description The Monday from which each student is rated once a week, 0 to 5, and not by lesson (29.12); null: not set
+             */
+            weekly_from: string | null;
         };
         RatingBoardRow: {
             rank: number;
@@ -13559,6 +14855,8 @@ export interface components {
             qualifies: boolean;
         };
         MyRating: {
+            /** @description The weeks that end in the month, newest first, a line a group: the week's grade, 0 to 5 (29.12) */
+            weeks: components["schemas"]["WeekGrade"][];
             /** @description Every official term result (spec 30), newest first */
             term_grades: components["schemas"]["TermGrade"][];
             /** @description YYYY-MM */
@@ -13584,8 +14882,21 @@ export interface components {
             /** @description The month's ratings, newest first */
             history: (components["schemas"]["RatingScores"] & {
                 id: number;
-                /** Format: date */
+                /**
+                 * Format: date
+                 * @description The lesson's; a weekly rating's: the day it was given
+                 */
                 date: string;
+                /**
+                 * Format: date
+                 * @description A weekly rating (29.12): the week's Monday. Null: a lesson's
+                 */
+                week: string | null;
+                /**
+                 * Format: date
+                 * @description The week's Sunday, else null
+                 */
+                until: string | null;
                 group_id: number;
                 group_name: string;
                 teacher_name: string;
@@ -13838,6 +15149,18 @@ export interface components {
             updated_by: string;
             /** Format: date-time */
             updated_at: string;
+            /**
+             * Format: date
+             * @description The Monday from which a week is rated, not a lesson (29.12); null: not set
+             */
+            readonly weekly_from?: string | null;
+            /** @description That Monday has come: it can't be changed any more */
+            readonly weekly_started?: boolean;
+            /**
+             * Format: date
+             * @description The first Monday that can be set
+             */
+            readonly next_monday?: string;
         };
         AdminRatingGroup: {
             id: number;
@@ -13867,6 +15190,17 @@ export interface components {
             }[];
         };
         AdminRatingReport: {
+            /** @description The settled weeks (29.12) that end in the month, newest first */
+            weeks: {
+                not_counted: components["schemas"]["WeekSkip"];
+                /** Format: date */
+                week: string;
+                /** Format: date */
+                until: string;
+                expected: number;
+                completed: number;
+                missed: number;
+            }[];
             month: string;
             /** @description The fine as it is set now */
             fine_uzs: number;
@@ -13889,8 +15223,18 @@ export interface components {
             }[];
             penalties: {
                 id: number;
-                /** Format: date */
+                /**
+                 * Format: date
+                 * @description The lesson's; a week's fine is of its Sunday
+                 */
                 date: string;
+                /**
+                 * Format: date
+                 * @description A weekly rating's: the week's Monday. Null: a lesson's
+                 */
+                week: string | null;
+                /** Format: date */
+                until: string | null;
                 group_id: number;
                 group_name: string;
                 office: string;
@@ -14147,7 +15491,7 @@ export interface components {
             /**
              * @description homework (a parent's): the support teacher marked the child's homework not done (spec 43.4);
              *     assignment: work from a teacher, or its deadline (spec 23); rating:
-             *     a teacher rated a lesson (spec 29); exam: a mid-term or final exam,
+             *     a teacher rated a lesson or a week (spec 29); exam: a mid-term or final exam,
              *     its time, results or a re-check (spec 35); support: a support
              *     lesson or request (spec 36); arena: a friend request or a cup
              *     (spec 32); practice: a new mock test; competition: a contest
@@ -14170,7 +15514,7 @@ export interface components {
         ParentNotification: {
             id: number;
             /**
-             * @description attendance: the child was absent (told 10 minutes after the lesson's end or after its attendance was finished or its marks last changed, whichever is latest) or late; homework: the support teacher marked the child's homework not done (link /parent/homework); rating: a teacher rated a lesson; exam: a term exam's results; office: the office answered this phone's report. More may come.
+             * @description attendance: the child was absent (told 10 minutes after the lesson's end or after its attendance was finished or its marks last changed, whichever is latest) or late; homework: the support teacher marked the child's homework not done (link /parent/homework); rating: a teacher rated a lesson or a week; exam: a term exam's results; office: the office answered this phone's report. More may come.
              * @enum {string}
              */
             kind: "attendance" | "homework" | "rating" | "exam" | "office";
@@ -14213,7 +15557,8 @@ export interface components {
             /**
              * @description The person's categories, in the order to list them. A student's:
              *     homework, exams, support, rating, classes, reminders, news, arena,
-             *     arena_chat; a teacher's: teaching, arena, arena_chat; a parent's:
+             *     arena_chat; a teacher's: teaching, homework (reminders to give
+             *     homework), arena, arena_chat; a parent's:
              *     attendance, homework, rating, exams, office.
              */
             categories: {
@@ -14805,7 +16150,7 @@ export interface components {
                  * @description Stable machine-readable code.
                  * @enum {string}
                  */
-                code: "not_found" | "internal" | "unavailable" | "bad_request" | "unauthorized" | "forbidden" | "rate_limited" | "invalid_credentials" | "account_locked" | "password_change_required" | "wrong_password" | "weak_password" | "invalid_username" | "username_taken" | "attendance_disabled" | "too_early" | "lesson_over" | "session_closed" | "invalid_code" | "code_expired" | "not_in_roster" | "device_already_used" | "marked_absent" | "edit_window_closed" | "not_admin" | "set_by_admin" | "role_protected" | "own_access" | "fired" | "version_conflict" | "invalid_question" | "invalid_attempt" | "attempt_id_taken" | "invalid_reviews" | "invalid_parent_code" | "invalid_report" | "test_not_found" | "invalid_parked" | "report_id_taken" | "invalid_goals" | "sms_unavailable" | "invalid_phone" | "too_many_tries" | "invalid_ticket" | "invalid_profile" | "no_account" | "google_taken" | "invalid_email" | "email_taken" | "email_unavailable" | "telegram_unavailable" | "telegram_no_phone" | "phone_already_set" | "phone_required" | "photo_too_large" | "invalid_photo" | "google_unavailable" | "apple_unavailable" | "school_account" | "enrolled_only" | "invalid_onboarding" | "not_needed" | "lesson_locked" | "no_questions" | "finished" | "invalid_answers" | "invalid_assessment" | "invalid_assignment" | "assignment_closed" | "not_open" | "not_an_assessment" | "has_work" | "invalid_page" | "invalid_games" | "invalid_deck" | "too_many_decks" | "deck_too_small" | "own_deck" | "invalid_practice" | "practice_open" | "already_checked" | "not_mergeable" | "competition_locked" | "invalid_competition" | "time_up" | "already_attempted" | "not_live" | "not_checkable" | "in_match" | "invalid_arena" | "not_your_match" | "match_over" | "question_closed" | "already_answered" | "invalid_choice" | "match_not_over" | "blocked" | "not_friends" | "not_accepting" | "no_room" | "slow_down" | "yourself" | "no_cup" | "cup_full" | "cup_started" | "wrong_password" | "not_cup_creator" | "too_few_players" | "too_many_cups" | "muted" | "name_not_allowed" | "tutor_off" | "tutor_limit" | "tutor_busy" | "tutor_unavailable" | "not_remixable" | "similar_done" | "similar_open" | "support_attached" | "support_not_available" | "phone_hollihop_teacher" | "phone_support_teacher" | "phone_switched_off" | "phone_taken" | "support_confirm" | "support_off" | "support_on" | "support_not_joinable" | "support_ask_manager" | "lesson_clash" | "check_not_open" | "check_closed" | "mark_changed" | "nothing_to_take_back" | "students_unmarked" | "invalid_homework_check" | "not_support_teacher" | "remix_failed" | "remix_limit" | "invalid_tutor" | "ai_not_allowed" | "not_possible" | "invalid_push_token" | "invalid_push" | "no_course" | "marker_unavailable" | "not_markable" | "no_items" | "no_extra_practice" | "attempt_finished" | "not_own_pace" | "not_a_test" | "item_final" | "self_item" | "not_self_item" | "invalid_answer" | "students_only" | "not_foundation_group" | "not_course_group" | "place_not_ready" | "place_not_learning" | "extra_stop_not_here" | "nothing_to_undo" | "flow_changed" | "position_retired" | "reason_required";
+                code: "not_found" | "internal" | "unavailable" | "bad_request" | "unauthorized" | "forbidden" | "rate_limited" | "invalid_credentials" | "account_locked" | "password_change_required" | "wrong_password" | "weak_password" | "invalid_username" | "username_taken" | "attendance_disabled" | "too_early" | "lesson_over" | "session_closed" | "invalid_code" | "code_expired" | "not_in_roster" | "device_already_used" | "marked_absent" | "edit_window_closed" | "not_admin" | "set_by_admin" | "role_protected" | "own_access" | "fired" | "version_conflict" | "invalid_question" | "invalid_attempt" | "attempt_id_taken" | "invalid_reviews" | "invalid_parent_code" | "invalid_report" | "test_not_found" | "invalid_parked" | "report_id_taken" | "invalid_goals" | "sms_unavailable" | "invalid_phone" | "too_many_tries" | "invalid_ticket" | "invalid_profile" | "no_account" | "google_taken" | "invalid_email" | "email_taken" | "email_unavailable" | "telegram_unavailable" | "telegram_no_phone" | "phone_already_set" | "phone_required" | "photo_too_large" | "invalid_photo" | "google_unavailable" | "apple_unavailable" | "school_account" | "enrolled_only" | "invalid_onboarding" | "not_needed" | "lesson_locked" | "no_questions" | "finished" | "invalid_answers" | "invalid_assessment" | "invalid_assignment" | "assignment_closed" | "not_open" | "not_an_assessment" | "has_work" | "invalid_page" | "invalid_games" | "invalid_deck" | "too_many_decks" | "deck_too_small" | "own_deck" | "invalid_practice" | "practice_open" | "already_checked" | "not_mergeable" | "competition_locked" | "invalid_competition" | "time_up" | "already_attempted" | "not_live" | "not_checkable" | "in_match" | "invalid_arena" | "not_your_match" | "match_over" | "question_closed" | "already_answered" | "invalid_choice" | "match_not_over" | "blocked" | "not_friends" | "not_accepting" | "no_room" | "slow_down" | "yourself" | "no_cup" | "cup_full" | "cup_started" | "wrong_password" | "not_cup_creator" | "too_few_players" | "too_many_cups" | "muted" | "name_not_allowed" | "tutor_off" | "tutor_limit" | "tutor_busy" | "tutor_unavailable" | "not_remixable" | "similar_done" | "similar_open" | "support_attached" | "support_not_available" | "phone_hollihop_teacher" | "phone_support_teacher" | "phone_switched_off" | "phone_taken" | "support_confirm" | "support_off" | "support_on" | "support_not_joinable" | "support_ask_manager" | "lesson_clash" | "check_not_open" | "check_closed" | "mark_changed" | "nothing_to_take_back" | "invalid_homework" | "import_off" | "import_day_limit" | "import_month_limit" | "parts_missing" | "same_file" | "set_state" | "set_used" | "set_not_ready" | "no_lesson" | "students_unmarked" | "invalid_homework_check" | "not_support_teacher" | "remix_failed" | "remix_limit" | "invalid_tutor" | "ai_not_allowed" | "not_possible" | "invalid_push_token" | "invalid_push" | "no_course" | "marker_unavailable" | "not_markable" | "no_items" | "no_extra_practice" | "attempt_finished" | "not_own_pace" | "not_a_test" | "item_final" | "self_item" | "not_self_item" | "invalid_answer" | "students_only" | "not_foundation_group" | "not_course_group" | "place_not_ready" | "place_not_learning" | "extra_stop_not_here" | "nothing_to_undo" | "flow_changed" | "position_retired" | "reason_required";
                 /** @description Human-readable explanation; may change. */
                 message: string;
                 /** @description For a rejected form (`invalid_question`): what is wrong, per field (e.g. `stem`, `choices.B`). For `lesson_locked` and `enrolled_only` (the courses, spec 42.3): `lock`, why it is locked: `enrolled_only`, `not_started` (the group's teacher has not started it nor done the place before) or `previous_lesson`. */
@@ -14819,6 +16164,11 @@ export interface components {
                 next_at?: string;
                 /** @description `students_unmarked`: how many */
                 unmarked?: number;
+                /** @description `parts_missing`: which */
+                missing?: number[];
+                set?: components["schemas"]["HomeworkSet"];
+                /** @description `set_not_ready`: how many questions */
+                to_check?: number;
                 /**
                  * Format: uuid
                  * @description `similar_open`: the open practice to finish first
@@ -23955,8 +25305,21 @@ export interface operations {
                         open_uzs: number;
                         items: {
                             id: number;
-                            /** Format: date */
+                            /**
+                             * Format: date
+                             * @description The lesson's; a week's fine is of its Sunday
+                             */
                             date: string;
+                            /**
+                             * Format: date
+                             * @description A weekly rating's fine (29.12): the week's Monday. Null: a lesson's
+                             */
+                            week: string | null;
+                            /**
+                             * Format: date
+                             * @description The week's Sunday, else null
+                             */
+                            until: string | null;
                             group_id: number;
                             group_name: string;
                             student_name: string;
@@ -24678,6 +26041,144 @@ export interface operations {
             409: components["responses"]["Error"];
         };
     };
+    teacherRatingWeek: {
+        parameters: {
+            query?: {
+                /** @description Any day of the week; this week without it */
+                week?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The week */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TeacherRatingWeek"];
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            422: components["responses"]["Error"];
+        };
+    };
+    weekRatingSheet: {
+        parameters: {
+            query?: {
+                /** @description Any day of the week; this week without it */
+                week?: string;
+            };
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The group's week */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WeekRatingSheet"];
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+            422: components["responses"]["Error"];
+        };
+    };
+    saveWeekRatings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+                /** @description Any day of the week */
+                week: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /**
+                     * Format: date-time
+                     * @description When this request leaves, by the phone's clock
+                     */
+                    sent_at?: string;
+                    ratings: {
+                        client_id: number;
+                        homework: number;
+                        progress: number;
+                        activity: number;
+                        attendance: number;
+                        behavior: number;
+                        /** @description Left out or null: the saved one stays; empty: it goes */
+                        comment?: string | null;
+                        /**
+                         * Format: date-time
+                         * @description When the teacher made it, by the phone's clock
+                         */
+                        saved_at?: string;
+                    }[];
+                };
+            };
+        };
+        responses: {
+            /** @description How each went, in the order sent, and the group's figures now */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WeekRatingsSaved"];
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+            422: components["responses"]["Error"];
+            503: components["responses"]["Error"];
+        };
+    };
+    removeWeekRating: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+                week: string;
+                client_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Removed */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+        };
+    };
     room: {
         parameters: {
             query?: never;
@@ -25356,6 +26857,15 @@ export interface operations {
             };
             /** @description `invalid_answers` */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description `marker_unavailable`: the answers are saved; submit again in a moment */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -27249,6 +28759,106 @@ export interface operations {
             };
             401: components["responses"]["Error"];
             403: components["responses"]["Error"];
+            422: components["responses"]["Error"];
+        };
+    };
+    adminSetWeeklyRatings: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Any value. Proves the request comes from the admin panel's own page. */
+                "X-MakonBook-Admin": components["parameters"]["AdminCSRF"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** Format: date */
+                    from: string | null;
+                };
+            };
+        };
+        responses: {
+            /** @description The rules as saved */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RatingSettings"];
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+            422: components["responses"]["Error"];
+        };
+    };
+    adminRatingWeek: {
+        parameters: {
+            query?: {
+                /** @description Any day of the week; this week without it */
+                week?: string;
+                /** @description One of the admin's branches */
+                office_id?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The week */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminRatingWeek"];
+                };
+            };
+            401: components["responses"]["Error"];
+            422: components["responses"]["Error"];
+        };
+    };
+    adminRatingWeekOff: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Any value. Proves the request comes from the admin panel's own page. */
+                "X-MakonBook-Admin": components["parameters"]["AdminCSRF"];
+            };
+            path: {
+                /** @description Any day of the week */
+                week: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @description Null: the whole school */
+                    office_id: number | null;
+                    /** @description Mark it; false: take the mark back */
+                    off: boolean;
+                    reason: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Saved */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
             422: components["responses"]["Error"];
         };
     };
@@ -33609,6 +35219,945 @@ export interface operations {
             };
         };
     };
+    teacherHomework: {
+        parameters: {
+            query?: {
+                /** @description This group first (a notification's link) */
+                group_id?: number;
+                /** @description Say which groups had this set */
+                set_id?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The screen */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HomeworkHome"];
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    startHomeworkUpload: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HomeworkUploadInput"];
+            };
+        };
+        responses: {
+            /** @description How far it is */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HomeworkUpload"];
+                };
+            };
+            401: components["responses"]["Error"];
+            /** @description `forbidden`, or `ai_not_allowed`: the teacher said no to the AI */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description `import_off` */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description `invalid_homework`: too large, no subject */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description `import_day_limit`, `import_month_limit` */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    putHomeworkUploadPart: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The key the app made for the file */
+                key: string;
+                /** @description From 0 */
+                n: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/octet-stream": string;
+            };
+        };
+        responses: {
+            /** @description How far it is */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HomeworkUpload"];
+                };
+            };
+            401: components["responses"]["Error"];
+            /** @description `forbidden`, or `ai_not_allowed`: the teacher said no to the AI */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description No such upload (any longer): begin again */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            413: components["responses"]["Error"];
+            /** @description `invalid_homework`: not that many bytes, or no such part */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    finishHomeworkUpload: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The key the app made for the file */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @description Read the file again though this teacher imported it before */
+                    again?: boolean;
+                };
+            };
+        };
+        responses: {
+            /** @description The set this key made before */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HomeworkSet"];
+                };
+            };
+            /** @description The set, being read */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HomeworkSet"];
+                };
+            };
+            401: components["responses"]["Error"];
+            /** @description `forbidden`, or `ai_not_allowed`: the teacher said no to the AI */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            404: components["responses"]["Error"];
+            /** @description `parts_missing` (`error.missing`), `same_file` (`error.set`: the one made before), `import_off` */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description `invalid_homework`: not a PDF, a password, too many pages */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description `import_day_limit`, `import_month_limit` */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    homeworkSets: {
+        parameters: {
+            query?: {
+                /** @description In the title */
+                q?: string;
+                archived?: boolean;
+                offset?: number;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of them */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        sets: components["schemas"]["HomeworkSet"][];
+                        total: number;
+                    };
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+        };
+    };
+    homeworkSet: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The set */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The set */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HomeworkSet"];
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    deleteHomeworkSet: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The set */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            /** @description `set_used`: it was given; archive it */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    changeHomeworkSet: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The set */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    title?: string;
+                    archived?: boolean;
+                };
+            };
+        };
+        responses: {
+            /** @description The set */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HomeworkSet"];
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            422: components["responses"]["Error"];
+        };
+    };
+    retryHomeworkSet: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The set */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The set, being read */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HomeworkSet"];
+                };
+            };
+            401: components["responses"]["Error"];
+            /** @description `forbidden`, or `ai_not_allowed`: the teacher said no to the AI */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            404: components["responses"]["Error"];
+            /** @description `set_state`, `import_off` */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description `import_month_limit` */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    homeworkSetFile: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The set */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The link, for 15 minutes */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        url: string;
+                        name: string;
+                        pages: number | null;
+                        /** Format: date-time */
+                        expires_at: string;
+                    };
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    homeworkSetPage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The set */
+                id: string;
+                /** @description From 1 */
+                n: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The page */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        page: number;
+                        pages: number;
+                        image: components["schemas"]["HomeworkPicture"];
+                    };
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    homeworkSetPreview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The set */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Title, subject and questions */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        title: string;
+                        /** @enum {string} */
+                        subject: "math" | "english";
+                        questions: components["schemas"]["Assessment"]["questions"];
+                        images: components["schemas"]["ImageLinks"];
+                    };
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    nextHomeworkCheck: {
+        parameters: {
+            query?: {
+                /** @description After this question's number, then from the start */
+                after?: number;
+            };
+            header?: never;
+            path: {
+                /** @description The set */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The question, or null when nothing is left */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HomeworkCheckStep"];
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    homeworkSetQuestions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The set */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description In order */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        set: components["schemas"]["HomeworkSet"];
+                        questions: components["schemas"]["HomeworkQuestion"][];
+                        images: components["schemas"]["ImageLinks"];
+                    };
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    addHomeworkQuestion: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The set */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HomeworkQuestionChange"] & {
+                    /** @description Put it after this number; missing: last */
+                    after?: number | null;
+                };
+            };
+        };
+        responses: {
+            /** @description The question */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HomeworkQuestionChanged"];
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            /** @description `set_state`: still being read */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description `invalid_homework` */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    changeHomeworkQuestion: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The set */
+                id: string;
+                questionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HomeworkQuestionChange"];
+            };
+        };
+        responses: {
+            /** @description The question */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HomeworkQuestionChanged"];
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            /** @description `set_state` */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description `invalid_homework` */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description `marker_unavailable`: work already handed in can't be marked again now */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    checkHomeworkQuestion: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The set */
+                id: string;
+                questionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @enum {string} */
+                    do: "ok" | "answer" | "leave_out" | "undo";
+                    /** @description do: answer: the letter, or what a student would type */
+                    answer?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description The question just answered (`checked`) and the next */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HomeworkCheckStep"];
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            /** @description `set_state` */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description `invalid_homework`: no answer yet, or part of it is unread */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description `marker_unavailable` */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    putHomeworkFigure: {
+        parameters: {
+            query?: {
+                /** @description The figure it takes the place of; missing: a new one at the end of the text */
+                key?: string;
+            };
+            header?: never;
+            path: {
+                /** @description The set */
+                id: string;
+                questionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "image/png": string;
+                "image/jpeg": string;
+            };
+        };
+        responses: {
+            /** @description The question */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HomeworkQuestionChanged"];
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            /** @description `set_state` */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            413: components["responses"]["Error"];
+            /** @description `invalid_homework` */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    cropHomeworkFigure: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The set */
+                id: string;
+                questionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    key?: string | null;
+                    page: number;
+                    x0: number;
+                    y0: number;
+                    x1: number;
+                    y1: number;
+                };
+            };
+        };
+        responses: {
+            /** @description The question */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HomeworkQuestionChanged"];
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            /** @description `set_state` */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description `invalid_homework` */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    giveHomework: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HomeworkGive"];
+            };
+        };
+        responses: {
+            /** @description One result for each group */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        results: components["schemas"]["HomeworkGiveResult"][];
+                    };
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            /** @description `set_not_ready`: `error.to_check` questions to look at first */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description `invalid_homework`: no groups, no questions, more than 60 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    answerHomeworkLesson: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                groupId: number;
+                /** @description The lesson's day */
+                day: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /**
+                     * @description null takes it back
+                     * @enum {string|null}
+                     */
+                    answer: "paper" | "skipped" | null;
+                };
+            };
+        };
+        responses: {
+            /** @description The group */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HomeworkGiveGroup"];
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            /** @description `no_lesson`: no lesson that day */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            422: components["responses"]["Error"];
+        };
+    };
     supportHomeworkChecks: {
         parameters: {
             query?: {
@@ -33959,6 +36508,160 @@ export interface operations {
                 content: {
                     "application/json": {
                         clashes: components["schemas"]["SupportClash"][];
+                    };
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+        };
+    };
+    adminHomeworkSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The settings */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HomeworkSettings"];
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+        };
+    };
+    saveAdminHomeworkSettings: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Any value. Proves the request comes from the admin panel's own page. */
+                "X-MakonBook-Admin": components["parameters"]["AdminCSRF"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    reminders_on?: boolean;
+                    import_on?: boolean;
+                    max_mb?: number;
+                    max_pages?: number;
+                    per_day?: number;
+                    per_month?: number;
+                };
+            };
+        };
+        responses: {
+            /** @description The settings */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HomeworkSettings"];
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            /** @description `invalid_homework` */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    adminHomeworkGroups: {
+        parameters: {
+            query?: {
+                office_id?: number;
+                /** @description Every group, not only those with a lesson that had none */
+                all?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The groups */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        groups: components["schemas"]["HomeworkOfficeGroup"][];
+                    };
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+        };
+    };
+    setHomeworkGroupReminders: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Any value. Proves the request comes from the admin panel's own page. */
+                "X-MakonBook-Admin": components["parameters"]["AdminCSRF"];
+            };
+            path: {
+                groupId: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    on: boolean;
+                };
+            };
+        };
+        responses: {
+            /** @description Done */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    adminHomeworkUsage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Latest month first */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        usage: components["schemas"]["HomeworkUsage"][];
                     };
                 };
             };

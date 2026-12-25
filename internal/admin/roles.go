@@ -62,6 +62,8 @@ const (
 	RightArena           Right = "arena"            // Arena moderation
 	RightCourses         Right = "courses"          // the courses' flows and delays (spec 42.6)
 	RightCourseReviews   Right = "course_reviews"   // reviewing and undoing large lesson changes (spec 42.6)
+	RightHomework        Right = "homework"         // groups without homework, the reminders to teachers (spec 46.10)
+	RightHomeworkCosts   Right = "homework_costs"   // what reading teachers' PDFs uses, and its limits (spec 46.10)
 	RightAccess          Right = "access"           // who may use the panel
 )
 
@@ -69,7 +71,7 @@ const (
 var AllRights = []Right{
 	RightSchool, RightStaff, RightResults, RightResultsSettings, RightActivity, RightAttendance, RightHolliHop, RightMergeAccounts,
 	RightRating, RightExams, RightSupport, RightSupportLessons, RightSupportTopics, RightParents, RightPractice,
-	RightReports, RightArena, RightCourses, RightCourseReviews, RightAccess,
+	RightReports, RightArena, RightCourses, RightCourseReviews, RightHomework, RightHomeworkCosts, RightAccess,
 }
 
 var roleRights = map[Role][]Right{
@@ -80,9 +82,9 @@ var roleRights = map[Role][]Right{
 	RoleManager: {
 		RightSchool, RightStaff, RightResults, RightResultsSettings, RightActivity, RightAttendance, RightHolliHop, RightMergeAccounts,
 		RightRating, RightSupport, RightSupportLessons, RightSupportTopics, RightParents, RightPractice, RightReports,
-		RightCourses, RightCourseReviews, RightAccess,
+		RightCourses, RightCourseReviews, RightHomework, RightAccess,
 	},
-	RoleAdmin:     {RightAttendance, RightHolliHop, RightSupport, RightSupportLessons, RightParents, RightCourses},
+	RoleAdmin:     {RightAttendance, RightHolliHop, RightSupport, RightSupportLessons, RightParents, RightCourses, RightHomework},
 	RoleMethodist: {RightPractice, RightReports, RightSupport, RightSupportTopics, RightCourseReviews},
 	RoleExaminer:  {RightExams},
 }

@@ -17,14 +17,16 @@ import (
 )
 
 const staffUsage = `
-  staff load <list.xlsx> [<folder>] [--support]
+  staff load <list.xlsx> [<folder>] [--support] [--replace-photos]
                             load the office's staff list into the Employees page (spec 44.3): the
                             first sheet's №, Ism Familiya, Filial, Lavozim, Telefon raqami and Izoh
                             (cleaners are left out). Each is joined to the HolliHop teacher or
                             employee they are (HOLLIHOP_* for its employees). The folder's pictures,
                             named by the list's number (12.jpg or 12-any-name.jpg), become the photos
-                            of those who have none. --support makes the academic support staff
-                            support teachers of their branches (spec 36); those without a phone are
+                            of those who have none; with --replace-photos they replace the photos
+                            (and teacher portraits) already there, as studio portraits replace
+                            temporary photos. --support makes the academic support staff support
+                            teachers of their branches (spec 36); those without a phone are
                             skipped. Loading again updates the same people by their number
 `
 
@@ -32,26 +34,31 @@ func validStaffArgs(args []string) bool {
 	if len(args) < 3 || args[1] != "load" {
 		return false
 	}
-	files := 0
+	files, replace := 0, false
 	for _, a := range args[2:] {
 		switch {
 		case a == "--support":
+		case a == "--replace-photos":
+			replace = true
 		case strings.HasPrefix(a, "-"):
 			return false
 		default:
 			files++
 		}
 	}
-	return files == 1 || files == 2
+	return files == 2 || files == 1 && !replace // replacing needs the folder
 }
 
 func runStaff(ctx context.Context, cfg config.Config, args []string, stdout io.Writer) error {
 	var files []string
-	withSupport := false
+	withSupport, replacePhotos := false, false
 	for _, a := range args[2:] {
-		if a == "--support" {
+		switch a {
+		case "--support":
 			withSupport = true
-		} else {
+		case "--replace-photos":
+			replacePhotos = true
+		default:
 			files = append(files, a)
 		}
 	}
@@ -71,6 +78,7 @@ func runStaff(ctx context.Context, cfg config.Config, args []string, stdout io.W
 	in := staff.Load{Rows: rows}
 	if len(files) == 2 {
 		in.Portraits = files[1]
+		in.ReplacePhotos = replacePhotos
 	}
 	pool, err := openDB(ctx, cfg)
 	if err != nil {

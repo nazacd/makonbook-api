@@ -151,6 +151,12 @@ INSERT INTO support_joins (account_id, person_kind, person_id, reason) VALUES (-
 INSERT INTO homework_checks (id, group_id, day, support_teacher_id, teacher_ids, starts_at, ends_at) VALUES
   ('00000000-0000-0000-0000-0000000000b1', 7, '2026-12-01', -1000001, '{60,-1000001}', now(), now()), ('00000000-0000-0000-0000-0000000000b2', 7, '2026-12-02', 60, '{50,-1000001}', now(), now());
 INSERT INTO homework_marks (check_id, student_client_id, done, marked_by) VALUES ('00000000-0000-0000-0000-0000000000b1', 11, true, -1000001);
+INSERT INTO homework_sets (id, teacher_id, title, subject, state, file_sha) VALUES ('00000000-0000-0000-0000-0000000000d1', -1000001, 'x', 'math', 'read', '');
+INSERT INTO homework_imports (teacher_id) VALUES (-1000001);
+INSERT INTO homework_uploads (teacher_id, key, size, name, subject, title) VALUES (-1000001, '00000000-0000-0000-0000-0000000000d2', 1, 'x', 'math', 'x');
+INSERT INTO homework_gives (teacher_id, key, group_id, assignment_id) VALUES (-1000001, '00000000-0000-0000-0000-0000000000d3', 7, gen_random_uuid());
+INSERT INTO homework_lesson_answers (group_id, day, answer, teacher_id) VALUES (7, '2026-12-01', 'paper', -1000001);
+INSERT INTO homework_told (teacher_id, group_id, day, again) VALUES (-1000001, 7, '2026-12-01', false);
 INSERT INTO assignments (group_id, teacher_id, kind, title, subject, opens_at, due_at, question_ids) VALUES
   (7, -1000001, 'homework', 'x', 'math', now(), now() + interval '1 day', ARRAY[gen_random_uuid()]);
 INSERT INTO attendance_sessions (id, group_id, date, teacher_id, secret, starts_at, ends_at) VALUES ('00000000-0000-0000-0000-0000000000c1', 7, '2026-12-01', -1000001, 's', now(), now() + interval '1 hour');
@@ -164,6 +170,10 @@ INSERT INTO foundation_flow_actions (group_id, course, action, place, teacher_id
 INSERT INTO foundation_group_position (group_id, course, lesson, since, set_by_teacher) VALUES (7, 'c', 1, '2026-12-01', -1000001);
 INSERT INTO lesson_ratings (group_id, student_client_id, lesson_date, teacher_id, homework, progress, activity, attendance, behavior) VALUES (7, 11, '2026-12-01', -1000001, 1, 1, 1, 1, 1);
 INSERT INTO rating_obligations (group_id, student_client_id, lesson_date, teacher_ids) VALUES (7, 11, '2026-12-01', '{-1000001,60}');
+INSERT INTO week_ratings (group_id, student_client_id, week, teacher_id, homework, progress, activity, attendance, behavior, given_at) VALUES (7, 11, '2026-12-07', -1000001, 1, 1, 1, 1, 1, now());
+INSERT INTO week_lesson_teachers (group_id, day, teacher_ids, seen_at) VALUES (7, '2026-12-07', '{-1000001,60}', now());
+INSERT INTO week_rating_saves (group_id, student_client_id, week, teacher_id, content, given_at) VALUES (7, 11, '2026-12-07', -1000001, 'x', now());
+INSERT INTO week_obligations (group_id, student_client_id, week, last_lesson, teacher_ids) VALUES (7, 11, '2026-12-07', '2026-12-07', '{-1000001,60}');
 INSERT INTO rating_reminders (teacher_id, date, pending) VALUES (-1000001, '2026-12-01', 1), (50, '2026-12-01', 1), (-1000001, '2026-12-02', 1);
 INSERT INTO schedule_items (id, group_id, begin_time, end_time, weekdays, classroom, teacher_ids) VALUES (1, 7, '10:00', '11:00', 1, '', '{-1000001}');
 INSERT INTO vocab_user_decks (owner_client_id, title, hidden_by) VALUES (11, 'x', -1000001);

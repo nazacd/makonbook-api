@@ -85,6 +85,14 @@ var teacherRefs = []teacherRef{
 	{Table: "homework_checks", Column: "teacher_ids", Array: true},
 	{Table: "homework_marks", Column: "marked_by"},
 
+	// Their own homework and its reminders (spec 46).
+	{Table: "homework_sets", Column: "teacher_id"},
+	{Table: "homework_imports", Column: "teacher_id"},
+	{Table: "homework_uploads", Column: "teacher_id", Unique: []string{"key"}},
+	{Table: "homework_gives", Column: "teacher_id", Unique: []string{"key", "group_id"}},
+	{Table: "homework_lesson_answers", Column: "teacher_id"},
+	{Table: "homework_told", Column: "teacher_id", Unique: []string{"group_id", "day", "again"}},
+
 	// Teaching.
 	{Table: "assignments", Column: "teacher_id"},
 	{Table: "attendance_sessions", Column: "teacher_id"},
@@ -96,6 +104,10 @@ var teacherRefs = []teacherRef{
 	{Table: "foundation_group_position", Column: "set_by_teacher"},
 	{Table: "lesson_ratings", Column: "teacher_id"},
 	{Table: "rating_obligations", Column: "teacher_ids", Array: true},
+	{Table: "week_ratings", Column: "teacher_id"},
+	{Table: "week_obligations", Column: "teacher_ids", Array: true},
+	{Table: "week_lesson_teachers", Column: "teacher_ids", Array: true},
+	{Table: "week_rating_saves", Column: "teacher_id"},
 	{Table: "rating_reminders", Column: "teacher_id", Unique: []string{"date"}},
 	{Table: "schedule_items", Column: "teacher_ids", Array: true},
 	{Table: "vocab_user_decks", Column: "hidden_by"},

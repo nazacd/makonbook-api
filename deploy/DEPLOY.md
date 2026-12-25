@@ -796,7 +796,7 @@ can't make sittings on the new schema, so to roll back past it, run
 tools in a container that only the API and the worker reach, on an internal
 network with no internet. Its image is large (TeX Live, over a gigabyte), and
 it is allowed 1 GB of memory while it lays out a booklet. Compose sets `TYPESETTER_URL` for both
-and gives the worker 768 MB, since an import holds a PDF and its page images.
+and gives the worker 1 GB, since an import holds a PDF and its page images.
 Copy the new `docker-compose.yml` to `/opt/makonbook-api`, then:
 
 ```bash
@@ -1385,6 +1385,14 @@ rm -r /tmp/staff.xlsx /tmp/staff-portraits
   teachers still are). Cleaners are left out.
 - The portraits are named by the list's №: `12.jpg` or `12-any-name.jpg`. They become the photos of those who have none;
   a teacher's portrait made before stays.
+- Until the studio portraits are made, the original photos (cropped alike) can be loaded the same way. Then load the
+  portraits with `--replace-photos` added: each takes the place of that person's photo, their teacher portrait too. Only
+  the people in the folder change; a photo set by hand in the panel for one of them is replaced as well.
+
+  ```bash
+  docker compose run --rm -v /tmp/staff.xlsx:/staff.xlsx:ro -v /tmp/staff-portraits:/portraits:ro \
+    api staff load /staff.xlsx /portraits --replace-photos
+  ```
 - `--support` makes the list's ACADEMIC SUPPORT rows (interns too) support teachers of their branches (spec 36.6). Rows
   without a mobile number are skipped: add them on Support → Teachers once they have one. Leave the flag out to load the
   list and photos only.
@@ -1394,6 +1402,73 @@ rm -r /tmp/staff.xlsx /tmp/staff-portraits
 - Running it again updates the same people by their № and keeps what was set in the panel; support teachers already made
   are skipped. People are found by their №: a row whose name doesn't agree with the person under that № on the page is
   left alone and named in the report (a list renumbered), so add newcomers at the end of the list.
+
+## Weekly ratings (migration 00099; spec 29.12)
+
+**What it does.** From a Monday the office chooses, a teacher rates each student of a group once a week (0 to 5, by
+Sunday 23:59) instead of lesson by lesson; each student missed in a group that is switched on is one fine. **Nothing
+changes until that Monday is set**: the API and the panel can go live before the phone app and the web.
+
+**Deploy.** Nothing new in `.env`. `docker compose pull && docker compose run --rm api migrate up && docker compose up -d`.
+00099 makes new tables and changes only the rating's small ones; it waits at most 5 seconds for a lock and then gives up
+with "canceling statement due to lock timeout" (nothing of it is applied: run it again a minute later). The old API and
+worker work on beside the new schema.
+
+**Switch it on.**
+
+1. The teachers' **web** and the **phone app** with weekly ratings are out, and the teachers have updated. An older app and web
+   go on rating single lessons (any of them counts for its week) but **show nothing as due**, so a teacher who hasn't updated
+   learns of the duty only from the evening reminders. The iPhone app isn't in the store yet: those teachers need the web.
+2. The panel, Rating → Rules → *Weekly ratings*: choose the Monday. It can be moved or taken back until that day.
+3. On that Monday look at Rating → Weekly ratings: it must not say that HolliHop's lesson days weren't read. Without a working sync
+   no week is counted, and nobody is fined.
+4. Rating → Lesson calendars: the groups that must be rated are the ones switched on there, as before.
+
+**Holidays.** Where HolliHop has no lesson days in a week nothing is due. To be sure, or for a branch: Rating → Weekly ratings → the
+week → *Mark this week as off*, ahead or until it is counted. Taken back more than a day before the week closes, everything is
+due again and its teachers get a notice; later than that nobody is fined for the week, whatever happens to the mark, because they were
+told it was off. A mark made only after the week closed (on Monday) leaves the fines as they were when it is taken back. The page says
+beforehand which of these it is, and keeps who did it, when and why.
+
+The week before that Monday closes by the old rules. The first weekly fines come a week later, on Monday at 12:00 (a
+rating made in time on a phone without a connection may come until then), and with them the summary in the admins' chat.
+Rating → Weekly ratings shows a week's state by teacher and group at any time.
+
+**After it has begun** the Monday can't be changed any more in the panel. To stop: switch the groups off (Lesson
+calendars); what isn't settled yet is then not fined. A fine that shouldn't be there is waived (Missed ratings).
+
+**Roll back.** Set the previous `sha-…` in `.env` and `docker compose up -d`; **leave the migration in place**. Before the
+switch nothing changes. After it, the old image shows no weekly ratings and fines nothing: neither the lessons (the
+database keeps them out of the old rules) nor the weeks. A week the new worker didn't see the end of isn't fined later either.
+`migrate down` deletes the weekly ratings and their fines: only before the switch.
+
+**When something is wrong.** `docker compose logs worker | grep rating:` shows what became due, the fines and the
+reminders. "a week isn't counted" has the reason: `days_unknown` (the sync didn't read HolliHop's lesson days after the week was
+over, and the week waited for it until Tuesday 12:00: look at the sync's log on Monday; a run blocked by the mass-change guard counts as not read), `worker_down` (it was down on Sunday evening) or `week_off` (the office's mark). Nobody is fined for
+that week, and the summary in the admins' chat and the panel say so. Fewer *extra days to rate* count from the next week on.
+
+## Teachers' own homework (migrations 00100 and 00101; spec 46)
+
+Teachers upload a PDF, its questions are read into a saved set, and they give it to their groups. And teachers are reminded
+when a group has no homework after a lesson.
+
+1. Copy the new `docker-compose.yml` (the worker's memory goes from 768 MB to 1 GB: where the typesetter doesn't answer, the worker
+   reads the PDFs itself), then the usual pull, `migrate up`, `up -d`. No change to nginx: uploads come in parts of 512 KB.
+2. Reading is on where the exam library's import is: `ANTHROPIC_API_KEY` and the uploads bucket (the typesetter isn't needed).
+   `HOMEWORK_IMPORT_MODEL` changes the model for homework alone.
+3. In the panel, **Homework → Imports** (the CEO and the IT moderator): the switch, the size, the pages, the imports a teacher a day and the
+   school's a month (100 at first), and the tokens used by month and teacher.
+4. **Homework → Groups without homework**: the reminder's switch. It is off at first; switch it on once the phone app and the web
+   with the homework screens are out. Older apps show the message, and its link opens their homework page.
+
+**What it costs** (an estimate, not measured): the exam import's figure is about 30 cents a question. A homework isn't redrawn and
+thinks less over each question, so a sheet of 20 questions should come to 3 to 6 dollars, most of it for solving each question twice.
+100 imports a month: 300 to 600 dollars at most. Look at the tokens after the first ten, and set the monthly ceiling by them. A PDF that turns
+out to be no homework costs a few cents.
+
+To stop: switch the import and the reminder off in the panel. An image from before 00100 works on the new schema, but doesn't know the sets'
+questions: a homework given from a set can't be started there, and one begun shows no questions, until the new image is back. `migrate down` (with the newer image) removes the sets, the
+assignments made from them and the students' work in those.
 
 ## Push notifications (migration 00073; spec 39)
 

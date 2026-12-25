@@ -89,7 +89,7 @@ func (q *Queries) AssessmentAssignment(ctx context.Context, id pgtype.UUID) (Ass
 }
 
 const attemptsIn = `-- name: AttemptsIn :many
-SELECT id, student_client_id, roadmap_id, lesson_id, kind, homework_index, question_ids, answers, created_at, finished_at, correct, total, percent, assignment_id, times, practice, competition_id FROM roadmap_assessments WHERE student_client_id = $1 AND competition_id = ANY ($2::uuid[])
+SELECT id, student_client_id, roadmap_id, lesson_id, kind, homework_index, question_ids, answers, created_at, finished_at, correct, total, percent, assignment_id, times, practice, competition_id, marks FROM roadmap_assessments WHERE student_client_id = $1 AND competition_id = ANY ($2::uuid[])
 `
 
 type AttemptsInParams struct {
@@ -125,6 +125,7 @@ func (q *Queries) AttemptsIn(ctx context.Context, arg AttemptsInParams) ([]Roadm
 			&i.Times,
 			&i.Practice,
 			&i.CompetitionID,
+			&i.Marks,
 		); err != nil {
 			return nil, err
 		}
@@ -191,7 +192,7 @@ func (q *Queries) Choices(ctx context.Context, student int32) ([]string, error) 
 }
 
 const competitionAttempt = `-- name: CompetitionAttempt :one
-SELECT id, student_client_id, roadmap_id, lesson_id, kind, homework_index, question_ids, answers, created_at, finished_at, correct, total, percent, assignment_id, times, practice, competition_id FROM roadmap_assessments WHERE student_client_id = $1 AND competition_id = $2
+SELECT id, student_client_id, roadmap_id, lesson_id, kind, homework_index, question_ids, answers, created_at, finished_at, correct, total, percent, assignment_id, times, practice, competition_id, marks FROM roadmap_assessments WHERE student_client_id = $1 AND competition_id = $2
 `
 
 type CompetitionAttemptParams struct {
@@ -220,6 +221,7 @@ func (q *Queries) CompetitionAttempt(ctx context.Context, arg CompetitionAttempt
 		&i.Times,
 		&i.Practice,
 		&i.CompetitionID,
+		&i.Marks,
 	)
 	return i, err
 }
@@ -492,8 +494,8 @@ func (q *Queries) ExpiredAttempts(ctx context.Context, competitionID pgtype.UUID
 
 const finishAssessment = `-- name: FinishAssessment :exec
 UPDATE roadmap_assessments
-SET answers = $1, times = $2, finished_at = now(), correct = $3, total = $4, percent = $5
-WHERE id = $6
+SET answers = $1, times = $2, finished_at = now(), correct = $3, total = $4, percent = $5, marks = $6
+WHERE id = $7
 `
 
 type FinishAssessmentParams struct {
@@ -502,6 +504,7 @@ type FinishAssessmentParams struct {
 	Correct pgtype.Int2
 	Total   pgtype.Int2
 	Percent pgtype.Int2
+	Marks   []byte
 	ID      pgtype.UUID
 }
 
@@ -512,6 +515,7 @@ func (q *Queries) FinishAssessment(ctx context.Context, arg FinishAssessmentPara
 		arg.Correct,
 		arg.Total,
 		arg.Percent,
+		arg.Marks,
 		arg.ID,
 	)
 	return err
@@ -628,7 +632,7 @@ func (q *Queries) FinishedQuestions(ctx context.Context, student int32) ([]pgtyp
 }
 
 const getAssessment = `-- name: GetAssessment :one
-SELECT id, student_client_id, roadmap_id, lesson_id, kind, homework_index, question_ids, answers, created_at, finished_at, correct, total, percent, assignment_id, times, practice, competition_id FROM roadmap_assessments WHERE id = $1
+SELECT id, student_client_id, roadmap_id, lesson_id, kind, homework_index, question_ids, answers, created_at, finished_at, correct, total, percent, assignment_id, times, practice, competition_id, marks FROM roadmap_assessments WHERE id = $1
 `
 
 func (q *Queries) GetAssessment(ctx context.Context, id pgtype.UUID) (RoadmapAssessment, error) {
@@ -652,6 +656,7 @@ func (q *Queries) GetAssessment(ctx context.Context, id pgtype.UUID) (RoadmapAss
 		&i.Times,
 		&i.Practice,
 		&i.CompetitionID,
+		&i.Marks,
 	)
 	return i, err
 }
@@ -767,7 +772,7 @@ INSERT INTO roadmap_assessments (student_client_id, roadmap_id, lesson_id, kind,
 VALUES ($1, $2, $3, $4, $5, $6::uuid[], $7)
 ON CONFLICT (student_client_id, coalesce(lesson_id, ''), kind, coalesce(homework_index, -1),
              coalesce(assignment_id, '00000000-0000-0000-0000-000000000000'::uuid)) WHERE finished_at IS NULL AND kind <> 'competition' DO NOTHING
-RETURNING id, student_client_id, roadmap_id, lesson_id, kind, homework_index, question_ids, answers, created_at, finished_at, correct, total, percent, assignment_id, times, practice, competition_id
+RETURNING id, student_client_id, roadmap_id, lesson_id, kind, homework_index, question_ids, answers, created_at, finished_at, correct, total, percent, assignment_id, times, practice, competition_id, marks
 `
 
 type InsertAssessmentParams struct {
@@ -809,6 +814,7 @@ func (q *Queries) InsertAssessment(ctx context.Context, arg InsertAssessmentPara
 		&i.Times,
 		&i.Practice,
 		&i.CompetitionID,
+		&i.Marks,
 	)
 	return i, err
 }
@@ -888,7 +894,7 @@ const insertCompetitionAttempt = `-- name: InsertCompetitionAttempt :one
 INSERT INTO roadmap_assessments (student_client_id, kind, question_ids, competition_id)
 VALUES ($1, 'competition', $2::uuid[], $3)
 ON CONFLICT (student_client_id, competition_id) WHERE competition_id IS NOT NULL DO NOTHING
-RETURNING id, student_client_id, roadmap_id, lesson_id, kind, homework_index, question_ids, answers, created_at, finished_at, correct, total, percent, assignment_id, times, practice, competition_id
+RETURNING id, student_client_id, roadmap_id, lesson_id, kind, homework_index, question_ids, answers, created_at, finished_at, correct, total, percent, assignment_id, times, practice, competition_id, marks
 `
 
 type InsertCompetitionAttemptParams struct {
@@ -918,6 +924,7 @@ func (q *Queries) InsertCompetitionAttempt(ctx context.Context, arg InsertCompet
 		&i.Times,
 		&i.Practice,
 		&i.CompetitionID,
+		&i.Marks,
 	)
 	return i, err
 }
@@ -952,7 +959,7 @@ INSERT INTO roadmap_assessments (student_client_id, kind, question_ids, practice
 VALUES ($1, 'practice', $2::uuid[], $3)
 ON CONFLICT (student_client_id, coalesce(lesson_id, ''), kind, coalesce(homework_index, -1),
              coalesce(assignment_id, '00000000-0000-0000-0000-000000000000'::uuid)) WHERE finished_at IS NULL AND kind <> 'competition' DO NOTHING
-RETURNING id, student_client_id, roadmap_id, lesson_id, kind, homework_index, question_ids, answers, created_at, finished_at, correct, total, percent, assignment_id, times, practice, competition_id
+RETURNING id, student_client_id, roadmap_id, lesson_id, kind, homework_index, question_ids, answers, created_at, finished_at, correct, total, percent, assignment_id, times, practice, competition_id, marks
 `
 
 type InsertPracticeParams struct {
@@ -983,6 +990,7 @@ func (q *Queries) InsertPractice(ctx context.Context, arg InsertPracticeParams) 
 		&i.Times,
 		&i.Practice,
 		&i.CompetitionID,
+		&i.Marks,
 	)
 	return i, err
 }
@@ -1060,7 +1068,7 @@ func (q *Queries) LatestVersions(ctx context.Context) ([]LatestVersionsRow, erro
 }
 
 const lessonAssessments = `-- name: LessonAssessments :many
-SELECT id, student_client_id, roadmap_id, lesson_id, kind, homework_index, question_ids, answers, created_at, finished_at, correct, total, percent, assignment_id, times, practice, competition_id FROM roadmap_assessments
+SELECT id, student_client_id, roadmap_id, lesson_id, kind, homework_index, question_ids, answers, created_at, finished_at, correct, total, percent, assignment_id, times, practice, competition_id, marks FROM roadmap_assessments
 WHERE student_client_id = $1 AND lesson_id = $2
 ORDER BY created_at, id
 `
@@ -1097,6 +1105,7 @@ func (q *Queries) LessonAssessments(ctx context.Context, arg LessonAssessmentsPa
 			&i.Times,
 			&i.Practice,
 			&i.CompetitionID,
+			&i.Marks,
 		); err != nil {
 			return nil, err
 		}
@@ -1175,7 +1184,7 @@ func (q *Queries) ListCompetitions(ctx context.Context, withDrafts bool) ([]List
 }
 
 const lockAssessment = `-- name: LockAssessment :one
-SELECT id, student_client_id, roadmap_id, lesson_id, kind, homework_index, question_ids, answers, created_at, finished_at, correct, total, percent, assignment_id, times, practice, competition_id FROM roadmap_assessments WHERE id = $1 FOR UPDATE
+SELECT id, student_client_id, roadmap_id, lesson_id, kind, homework_index, question_ids, answers, created_at, finished_at, correct, total, percent, assignment_id, times, practice, competition_id, marks FROM roadmap_assessments WHERE id = $1 FOR UPDATE
 `
 
 func (q *Queries) LockAssessment(ctx context.Context, id pgtype.UUID) (RoadmapAssessment, error) {
@@ -1199,6 +1208,7 @@ func (q *Queries) LockAssessment(ctx context.Context, id pgtype.UUID) (RoadmapAs
 		&i.Times,
 		&i.Practice,
 		&i.CompetitionID,
+		&i.Marks,
 	)
 	return i, err
 }
@@ -1233,7 +1243,7 @@ func (q *Queries) LogoHashes(ctx context.Context) ([]LogoHashesRow, error) {
 }
 
 const openAssessment = `-- name: OpenAssessment :one
-SELECT id, student_client_id, roadmap_id, lesson_id, kind, homework_index, question_ids, answers, created_at, finished_at, correct, total, percent, assignment_id, times, practice, competition_id FROM roadmap_assessments
+SELECT id, student_client_id, roadmap_id, lesson_id, kind, homework_index, question_ids, answers, created_at, finished_at, correct, total, percent, assignment_id, times, practice, competition_id, marks FROM roadmap_assessments
 WHERE student_client_id = $1 AND lesson_id = $2::text AND kind = $3
   AND coalesce(homework_index, -1) = $4::int AND finished_at IS NULL
 ORDER BY assignment_id IS NULL, created_at
@@ -1275,12 +1285,13 @@ func (q *Queries) OpenAssessment(ctx context.Context, arg OpenAssessmentParams) 
 		&i.Times,
 		&i.Practice,
 		&i.CompetitionID,
+		&i.Marks,
 	)
 	return i, err
 }
 
 const openAssigned = `-- name: OpenAssigned :one
-SELECT id, student_client_id, roadmap_id, lesson_id, kind, homework_index, question_ids, answers, created_at, finished_at, correct, total, percent, assignment_id, times, practice, competition_id FROM roadmap_assessments
+SELECT id, student_client_id, roadmap_id, lesson_id, kind, homework_index, question_ids, answers, created_at, finished_at, correct, total, percent, assignment_id, times, practice, competition_id, marks FROM roadmap_assessments
 WHERE student_client_id = $1 AND assignment_id = $2 AND finished_at IS NULL
 `
 
@@ -1310,12 +1321,13 @@ func (q *Queries) OpenAssigned(ctx context.Context, arg OpenAssignedParams) (Roa
 		&i.Times,
 		&i.Practice,
 		&i.CompetitionID,
+		&i.Marks,
 	)
 	return i, err
 }
 
 const openOwnAssessment = `-- name: OpenOwnAssessment :one
-SELECT id, student_client_id, roadmap_id, lesson_id, kind, homework_index, question_ids, answers, created_at, finished_at, correct, total, percent, assignment_id, times, practice, competition_id FROM roadmap_assessments
+SELECT id, student_client_id, roadmap_id, lesson_id, kind, homework_index, question_ids, answers, created_at, finished_at, correct, total, percent, assignment_id, times, practice, competition_id, marks FROM roadmap_assessments
 WHERE student_client_id = $1 AND lesson_id = $2::text AND kind = $3
   AND coalesce(homework_index, -1) = $4::int AND finished_at IS NULL AND assignment_id IS NULL
 `
@@ -1355,12 +1367,13 @@ func (q *Queries) OpenOwnAssessment(ctx context.Context, arg OpenOwnAssessmentPa
 		&i.Times,
 		&i.Practice,
 		&i.CompetitionID,
+		&i.Marks,
 	)
 	return i, err
 }
 
 const openPractice = `-- name: OpenPractice :one
-SELECT id, student_client_id, roadmap_id, lesson_id, kind, homework_index, question_ids, answers, created_at, finished_at, correct, total, percent, assignment_id, times, practice, competition_id FROM roadmap_assessments WHERE student_client_id = $1 AND kind = 'practice' AND finished_at IS NULL
+SELECT id, student_client_id, roadmap_id, lesson_id, kind, homework_index, question_ids, answers, created_at, finished_at, correct, total, percent, assignment_id, times, practice, competition_id, marks FROM roadmap_assessments WHERE student_client_id = $1 AND kind = 'practice' AND finished_at IS NULL
 `
 
 func (q *Queries) OpenPractice(ctx context.Context, student int32) (RoadmapAssessment, error) {
@@ -1384,8 +1397,39 @@ func (q *Queries) OpenPractice(ctx context.Context, student int32) (RoadmapAsses
 		&i.Times,
 		&i.Practice,
 		&i.CompetitionID,
+		&i.Marks,
 	)
 	return i, err
+}
+
+const ownVersions = `-- name: OwnVersions :many
+SELECT id, version FROM homework_set_questions WHERE id = ANY ($1::uuid[])
+`
+
+type OwnVersionsRow struct {
+	ID      pgtype.UUID
+	Version int32
+}
+
+// The versions of a teacher's own questions as they are now (spec 46).
+func (q *Queries) OwnVersions(ctx context.Context, ids []pgtype.UUID) ([]OwnVersionsRow, error) {
+	rows, err := q.db.Query(ctx, ownVersions, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []OwnVersionsRow
+	for rows.Next() {
+		var i OwnVersionsRow
+		if err := rows.Scan(&i.ID, &i.Version); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const practiceSets = `-- name: PracticeSets :many

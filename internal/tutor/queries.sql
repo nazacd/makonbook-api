@@ -42,6 +42,12 @@ SELECT (
              WHERE t.student_client_id = @student AND q.question_id = @question_id)
 )::boolean;
 
+-- Whether the student has finished a homework with a teacher's own question.
+-- name: AnsweredOwn :one
+SELECT EXISTS (SELECT 1 FROM roadmap_assessments r
+               WHERE r.student_client_id = @student AND r.finished_at IS NOT NULL AND r.assignment_id IS NOT NULL
+                 AND @question_id::uuid = ANY (r.question_ids))::boolean;
+
 -- Conversations -----------------------------------------------------------------
 
 -- name: InsertThread :one

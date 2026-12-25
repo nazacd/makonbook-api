@@ -1,0 +1,406 @@
+-- Teachers' own homework, their saved sets and the homework reminder (spec 46).
+
+-- Settings and limits -----------------------------------------------------------
+
+-- name: Settings :one
+SELECT * FROM homework_settings;
+
+-- reminders_since moves only when the reminders are switched on.
+-- name: SaveSettings :exec
+UPDATE homework_settings
+SET import_on = @import_on, max_mb = @max_mb, max_pages = @max_pages, per_day = @per_day, per_month = @per_month,
+    reminders_since = CASE WHEN @reminders_on::bool AND NOT reminders_on THEN @now::timestamptz ELSE reminders_since END,
+    reminders_on = @reminders_on, updated_by = @updated_by, updated_at = @now::timestamptz;
+
+-- One import at a time is counted and let in.
+-- name: LockLimits :exec
+SELECT pg_advisory_xact_lock(@key::bigint);
+
+-- name: ImportsBy :one
+SELECT count(*)::int FROM homework_imports WHERE teacher_id = @teacher_id AND created_at >= @since;
+
+-- name: ImportsSince :one
+SELECT count(*)::int FROM homework_imports WHERE created_at >= @since;
+
+-- Uploads -------------------------------------------------------------------------
+
+-- The same key again changes nothing.
+-- name: StartUpload :exec
+INSERT INTO homework_uploads (teacher_id, key, size, name, subject, title)
+VALUES (@teacher_id, @key, @size, @name, @subject, @title)
+ON CONFLICT (teacher_id, key) DO NOTHING;
+
+-- A teacher's unfinished uploads but the latest few: their parts take room.
+-- name: DropSpareUploads :exec
+DELETE FROM homework_uploads u
+WHERE u.teacher_id = @teacher_id AND u.set_id IS NULL
+  AND u.id NOT IN (SELECT x.id FROM homework_uploads x WHERE x.teacher_id = @teacher_id AND x.set_id IS NULL ORDER BY x.id DESC LIMIT @keep);
+
+-- name: GetUpload :one
+SELECT * FROM homework_uploads WHERE teacher_id = @teacher_id AND key = @key;
+
+-- name: LockUpload :one
+SELECT * FROM homework_uploads WHERE teacher_id = @teacher_id AND key = @key FOR UPDATE;
+
+-- name: UploadParts :many
+SELECT n FROM homework_upload_parts WHERE upload_id = @upload_id ORDER BY n;
+
+-- name: PutPart :exec
+INSERT INTO homework_upload_parts (upload_id, n, body) VALUES (@upload_id, @n, @body)
+ON CONFLICT (upload_id, n) DO UPDATE SET body = EXCLUDED.body;
+
+-- name: PartBodies :many
+SELECT body FROM homework_upload_parts WHERE upload_id = @upload_id ORDER BY n;
+
+-- name: UploadDone :exec
+UPDATE homework_uploads SET set_id = @set_id WHERE id = @id;
+
+-- name: DropParts :exec
+DELETE FROM homework_upload_parts WHERE upload_id = @upload_id;
+
+-- Uploads never finished, and the keys of those that were, after a while.
+-- name: DropOldUploads :execrows
+DELETE FROM homework_uploads
+WHERE (set_id IS NULL AND created_at < @unfinished) OR created_at < @finished;
+
+-- Sets ------------------------------------------------------------------------------
+
+-- name: InsertSet :one
+INSERT INTO homework_sets (id, teacher_id, title, subject, state, file, file_name, file_sha, pages)
+VALUES (@id, @teacher_id, @title, @subject, 'reading', @file, @file_name, @file_sha, sqlc.narg(pages))
+RETURNING *;
+
+-- The teacher's latest set made from the same file.
+-- name: SetOfFile :one
+SELECT * FROM homework_sets WHERE teacher_id = @teacher_id AND file_sha = @file_sha AND state <> 'failed'
+ORDER BY created_at DESC LIMIT 1;
+
+-- name: GetSet :one
+SELECT * FROM homework_sets WHERE id = @id;
+
+-- name: LockSet :one
+SELECT * FROM homework_sets WHERE id = @id AND teacher_id = @teacher_id FOR UPDATE;
+
+-- name: LockSetByID :one
+SELECT * FROM homework_sets WHERE id = @id FOR UPDATE;
+
+-- Last used first: given, or made.
+-- name: ListSets :many
+SELECT s.* FROM homework_sets s
+WHERE s.teacher_id = @teacher_id AND (s.archived_at IS NOT NULL) = @archived::bool
+  AND (@q::text = '' OR s.title ILIKE '%' || @q::text || '%')
+ORDER BY greatest(s.created_at, (SELECT max(a.created_at) FROM assignments a WHERE a.set_id = s.id)) DESC, s.id
+LIMIT @lim OFFSET @off;
+
+-- name: CountSets :one
+SELECT count(*)::int FROM homework_sets
+WHERE teacher_id = @teacher_id AND (archived_at IS NOT NULL) = @archived::bool
+  AND (@q::text = '' OR title ILIKE '%' || @q::text || '%');
+
+-- The sets used or made last (the "give" screen), those with nothing left to
+-- check first.
+-- name: RecentSets :many
+SELECT s.* FROM homework_sets s
+WHERE s.teacher_id = @teacher_id AND s.archived_at IS NULL AND s.state <> 'failed'
+ORDER BY (s.state = 'read' AND NOT EXISTS (SELECT 1 FROM homework_set_questions q
+             WHERE q.set_id = s.id AND NOT q.left_out AND q.checked_at IS NULL AND cardinality(q.flags) > 0)) DESC,
+         greatest(s.created_at, (SELECT max(a.created_at) FROM assignments a WHERE a.set_id = s.id)) DESC
+LIMIT @lim;
+
+-- What a set's questions come to.
+-- name: SetCounts :many
+SELECT set_id,
+       (count(*) FILTER (WHERE NOT left_out))::int AS questions,
+       (count(*) FILTER (WHERE NOT left_out AND checked_at IS NULL AND cardinality(flags) > 0))::int AS to_check,
+       (count(*) FILTER (WHERE left_out))::int AS left_out,
+       coalesce(sum(jsonb_array_length(figures)) FILTER (WHERE NOT left_out), 0)::int AS pictures
+FROM homework_set_questions WHERE set_id = ANY (@ids::uuid[]) GROUP BY set_id;
+
+-- To whom sets were given, latest first.
+-- name: SetGiven :many
+SELECT a.set_id, a.group_id, g.name AS group_name, count(*)::int AS times, max(a.created_at)::timestamptz AS last_at
+FROM assignments a JOIN groups g ON g.id = a.group_id
+WHERE a.set_id = ANY (@ids::uuid[])
+GROUP BY a.set_id, a.group_id, g.name ORDER BY max(a.created_at) DESC, a.group_id;
+
+-- name: SaveSet :exec
+UPDATE homework_sets SET title = @title, archived_at = CASE WHEN @archived::bool THEN coalesce(archived_at, now()) END, updated_at = now()
+WHERE id = @id;
+
+-- name: TouchSet :exec
+UPDATE homework_sets SET updated_at = now() WHERE id = @id;
+
+-- name: AddOldFiles :exec
+UPDATE homework_sets SET old_files = old_files || @files::text[] WHERE id = @id;
+
+-- name: DeleteSet :exec
+DELETE FROM homework_sets WHERE id = @id;
+
+-- name: SetState :exec
+UPDATE homework_sets SET state = @state, problem = sqlc.narg(problem), updated_at = now() WHERE id = @id;
+
+-- name: SetPages :exec
+UPDATE homework_sets SET pages = @pages WHERE id = @id;
+
+-- name: SetNote :exec
+UPDATE homework_sets SET note = @note WHERE id = @id;
+
+-- name: SetPageFile :exec
+UPDATE homework_sets SET page_files = page_files || jsonb_build_object(@page::text, @file::text) WHERE id = @id;
+
+-- Questions ---------------------------------------------------------------------------
+
+-- name: Questions :many
+SELECT * FROM homework_set_questions WHERE set_id = @set_id ORDER BY number;
+
+-- name: QuestionByNumber :one
+SELECT * FROM homework_set_questions WHERE set_id = @set_id AND number = @number;
+
+-- name: QuestionByID :one
+SELECT * FROM homework_set_questions WHERE set_id = @set_id AND id = @id;
+
+-- name: InsertQuestion :one
+INSERT INTO homework_set_questions (set_id, number, module, type, passage, stem, choices, figures, correct, accepted, explanation,
+                                    domain, skill, difficulty, flags, unclear, page, checked_at, edited_at)
+VALUES (@set_id, @number, @module, @type, sqlc.narg(passage), @stem, sqlc.narg(choices), @figures, sqlc.narg(correct),
+        sqlc.narg(accepted), @explanation, @domain, @skill, sqlc.narg(difficulty), @flags, @unclear, sqlc.narg(page),
+        sqlc.narg(checked_at), sqlc.narg(edited_at))
+RETURNING *;
+
+-- A teacher's change. content: what students or Mako read changed (a new version).
+-- name: UpdateQuestion :one
+UPDATE homework_set_questions
+SET type = @type, passage = sqlc.narg(passage), stem = @stem, choices = sqlc.narg(choices), figures = @figures,
+    correct = sqlc.narg(correct), accepted = sqlc.narg(accepted), explanation = @explanation, difficulty = sqlc.narg(difficulty),
+    left_out = @left_out, checked_at = sqlc.narg(checked_at),
+    edited_at = CASE WHEN @content::bool THEN now() ELSE edited_at END,
+    version = version + CASE WHEN @content::bool THEN 1 ELSE 0 END
+WHERE id = @id
+RETURNING *;
+
+-- name: ShiftQuestions :exec
+UPDATE homework_set_questions SET number = number + 1 WHERE set_id = @set_id AND number > @after;
+
+-- name: DropModulesAfter :exec
+DELETE FROM homework_set_questions WHERE set_id = @set_id AND module > @before;
+
+-- name: LastNumber :one
+SELECT coalesce(max(number), 0)::int FROM homework_set_questions WHERE set_id = @set_id;
+
+-- What an assignment's ids name (practice.Own).
+-- name: OwnQuestions :many
+SELECT q.*, s.subject, ai_refused('teacher', s.teacher_id)::bool AS no_ai FROM homework_set_questions q JOIN homework_sets s ON s.id = q.set_id WHERE q.id = ANY (@ids::uuid[]);
+
+-- The import's steps --------------------------------------------------------------------
+
+-- name: SetSourceKey :exec
+UPDATE homework_set_questions SET source_key = @source_key WHERE set_id = @set_id AND number = @number;
+
+-- name: SetFigures :exec
+UPDATE homework_set_questions SET figures = @figures, flags = @flags, cut = sqlc.narg(cut) WHERE set_id = @set_id AND number = @number;
+
+-- name: AddSolve :exec
+UPDATE homework_set_questions SET solves = solves || jsonb_build_array(@solve::jsonb) WHERE set_id = @set_id AND number = @number;
+
+-- name: SetOutcome :exec
+UPDATE homework_set_questions
+SET correct = sqlc.narg(correct), accepted = sqlc.narg(accepted), explanation = @explanation, domain = @domain,
+    skill = @skill, difficulty = sqlc.narg(difficulty), flags = @flags
+WHERE set_id = @set_id AND number = @number;
+
+-- name: InsertImport :one
+INSERT INTO homework_imports (set_id, teacher_id, pages, model) VALUES (@set_id, @teacher_id, @pages, @model) RETURNING id;
+
+-- The next to run: queued, or one whose worker stopped beating.
+-- name: ClaimImport :one
+UPDATE homework_imports SET heartbeat_at = now(), attempts = attempts + 1
+WHERE id = (SELECT id FROM homework_imports
+            WHERE finished_at IS NULL AND set_id IS NOT NULL
+              AND (heartbeat_at IS NULL OR heartbeat_at < now() - interval '3 minutes')
+            ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED)
+RETURNING *;
+
+-- name: BeatImport :exec
+UPDATE homework_imports SET heartbeat_at = now() WHERE id = @id;
+
+-- name: SaveImport :exec
+UPDATE homework_imports SET step = @step, done = @done, total = @total, data = @data, heartbeat_at = now(),
+                            tokens_in = tokens_in + @tokens_in::bigint, tokens_out = tokens_out + @tokens_out::bigint
+WHERE id = @id;
+
+-- name: ImportPages :exec
+UPDATE homework_imports SET pages = @pages WHERE id = @id;
+
+-- name: FinishImport :exec
+UPDATE homework_imports SET finished_at = now(), heartbeat_at = now(), error = sqlc.narg(error),
+       questions = (SELECT count(*) FROM homework_set_questions q WHERE q.set_id = homework_imports.set_id)
+WHERE homework_imports.id = @id;
+
+-- name: ReopenImport :exec
+UPDATE homework_imports SET finished_at = NULL, error = NULL, heartbeat_at = NULL, attempts = 0 WHERE id = @id;
+
+-- Each set's latest reading.
+-- name: LastImports :many
+SELECT DISTINCT ON (set_id) id, set_id, step, done, total, error, finished_at, attempts
+FROM homework_imports WHERE set_id = ANY (@ids::uuid[]) ORDER BY set_id, id DESC;
+
+-- Marking again ------------------------------------------------------------------------------
+
+-- Finished work with a question of a set, given from it.
+-- name: FinishedWith :many
+SELECT r.id, r.question_ids, r.answers, r.marks
+FROM roadmap_assessments r JOIN assignments a ON a.id = r.assignment_id
+WHERE a.set_id = @set_id AND r.finished_at IS NOT NULL AND @question_id::uuid = ANY (r.question_ids)
+ORDER BY r.id FOR UPDATE OF r;
+
+-- name: SaveMarks :exec
+UPDATE roadmap_assessments SET marks = @marks, correct = @correct, percent = @percent WHERE id = @id;
+
+-- Giving -----------------------------------------------------------------------------------------
+
+-- name: GivenWith :many
+SELECT h.group_id, h.assignment_id, h.had_before_at, a.due_at
+FROM homework_gives h JOIN assignments a ON a.id = h.assignment_id
+WHERE h.teacher_id = @teacher_id AND h.key = @key;
+
+-- name: InsertGive :exec
+INSERT INTO homework_gives (teacher_id, key, group_id, assignment_id, had_before_at)
+VALUES (@teacher_id, @key, @group_id, @assignment_id, sqlc.narg(had_before_at));
+
+-- Groups and their lessons ---------------------------------------------------------------------------
+
+-- The groups a teacher teaches now or later (as assignments' TeacherGroupIDs).
+-- name: TeacherGroups :many
+SELECT g.id, g.name, g.discipline, g.level, g.learning_type FROM groups g
+WHERE g.removed_at IS NULL AND EXISTS (
+    SELECT 1 FROM schedule_items s
+    WHERE s.group_id = g.id AND @teacher_id::int = ANY (s.teacher_ids)
+      AND (s.end_date IS NULL OR s.end_date >= @today::date))
+ORDER BY g.name, g.id;
+
+-- name: TeachesAny :one
+SELECT EXISTS (
+    SELECT 1 FROM schedule_items s JOIN groups g ON g.id = s.group_id
+    WHERE g.removed_at IS NULL AND @teacher_id::int = ANY (s.teacher_ids) AND (s.end_date IS NULL OR s.end_date >= @today::date));
+
+-- Groups' lessons between two days, as they will be held: HolliHop's lesson
+-- days without those the office cancelled and without a week it marked as off
+-- (a holiday, spec 29.12); with the day's teachers.
+-- name: Lessons :many
+SELECT d.group_id, d.date AS day, min(s.begin_time)::time AS begin_time, max(s.end_time)::time AS end_time,
+       (SELECT coalesce(array_agg(DISTINCT x ORDER BY x), '{}')
+          FROM schedule_items s2, unnest(s2.teacher_ids) x
+         WHERE s2.group_id = d.group_id AND s2.id = ANY (d.schedule_item_ids))::int[] AS teacher_ids
+FROM lesson_days d
+JOIN schedule_items s ON s.group_id = d.group_id AND s.id = ANY (d.schedule_item_ids)
+WHERE d.group_id = ANY (@groups::int[]) AND d.date BETWEEN @from_day::date AND @to_day::date
+  AND NOT EXISTS (SELECT 1 FROM rating_exceptions x WHERE x.group_id = d.group_id AND x.date = d.date AND x.action = 'cancelled')
+  AND NOT EXISTS (SELECT 1 FROM rating_weeks_off w JOIN groups g ON g.id = d.group_id
+                  WHERE w.week = date_trunc('week', d.date)::date AND (w.office_id IS NULL OR w.office_id = g.office_id))
+GROUP BY d.group_id, d.date, d.schedule_item_ids
+ORDER BY d.group_id, d.date;
+
+-- Groups with a lesson between two days, for the reminder and the office.
+-- name: GroupsWithLessons :many
+SELECT DISTINCT g.id, g.name, g.discipline, g.level, g.learning_type, coalesce(g.office_id, 0)::int AS office_id, coalesce(o.name, '')::text AS office_name,
+       (f.group_id IS NOT NULL)::bool AS reminders_off
+FROM lesson_days d JOIN groups g ON g.id = d.group_id AND g.removed_at IS NULL
+LEFT JOIN offices o ON o.id = g.office_id
+LEFT JOIN homework_reminders_off f ON f.group_id = g.id
+WHERE d.date BETWEEN @from_day::date AND @to_day::date
+  AND (@all_offices::bool OR g.office_id = ANY (@office_ids::int[]))
+ORDER BY office_name, g.name, g.id;
+
+-- Groups with a student enrolled now.
+-- name: GroupsWithStudents :many
+SELECT DISTINCT e.group_id FROM enrollments e JOIN students st ON st.client_id = e.student_client_id
+WHERE e.group_id = ANY (@groups::int[]) AND st.deactivated_at IS NULL
+  AND (e.begin_date IS NULL OR e.begin_date <= @today::date) AND (e.end_date IS NULL OR e.end_date >= @today::date);
+
+-- Homework given to groups, or still to hand in, from a day on.
+-- name: Given :many
+SELECT id, group_id, set_id, title, cardinality(question_ids)::int AS questions, created_at, due_at, closed_at
+FROM assignments
+WHERE group_id = ANY (@groups::int[]) AND kind = 'homework' AND (created_at >= @since::timestamptz OR due_at >= @since::timestamptz)
+ORDER BY created_at;
+
+-- Each group's latest homework.
+-- name: LastGiven :many
+SELECT DISTINCT ON (group_id) id, group_id, set_id, title, cardinality(question_ids)::int AS questions, created_at, due_at
+FROM assignments WHERE group_id = ANY (@groups::int[]) AND kind = 'homework'
+ORDER BY group_id, created_at DESC;
+
+-- When groups were last given a set.
+-- name: HadSet :many
+SELECT group_id, max(created_at)::timestamptz AS at FROM assignments
+WHERE set_id = @set_id AND group_id = ANY (@groups::int[]) GROUP BY group_id;
+
+-- Course lessons started (or set) for groups by a teacher, when the lesson
+-- has homework of its own.
+-- name: CourseStarts :many
+SELECT a.group_id, a.created_at
+FROM foundation_flow_actions a
+WHERE a.group_id = ANY (@groups::int[]) AND a.action IN ('start', 'set') AND NOT a.by_migration AND a.created_at >= @since::timestamptz
+  AND NOT EXISTS (SELECT 1 FROM foundation_flow_actions u WHERE u.undoes = a.id)
+  AND EXISTS (SELECT 1 FROM foundation_lessons l
+              WHERE l.version = (SELECT max(v.version) FROM foundation_versions v WHERE v.course_id = a.course)
+                AND l.lesson_id = a.place
+                AND CASE WHEN jsonb_typeof(l.meta -> 'practice' -> 'homework_core') = 'array'
+                         THEN jsonb_array_length(l.meta -> 'practice' -> 'homework_core') > 0 ELSE false END)
+ORDER BY a.created_at;
+
+-- Due dates teachers set for the courses' own homework.
+-- name: CourseDues :many
+SELECT group_id, created_at, due_at FROM foundation_due_dates
+WHERE group_id = ANY (@groups::int[]) AND kind = 'homework_core' AND due_at >= @since::timestamptz;
+
+-- name: LessonAnswers :many
+SELECT group_id, day, answer FROM homework_lesson_answers WHERE group_id = ANY (@groups::int[]) AND day >= @since::date;
+
+-- name: SaveLessonAnswer :exec
+INSERT INTO homework_lesson_answers (group_id, day, answer, teacher_id) VALUES (@group_id, @day, @answer, @teacher_id)
+ON CONFLICT (group_id, day) DO UPDATE SET answer = EXCLUDED.answer, teacher_id = EXCLUDED.teacher_id, created_at = now();
+
+-- name: DropLessonAnswer :exec
+DELETE FROM homework_lesson_answers WHERE group_id = @group_id AND day = @day;
+
+-- The reminder ------------------------------------------------------------------------------------
+
+-- Teachers who can be told: working here now.
+-- name: TeachersToTell :many
+SELECT id FROM teachers WHERE id = ANY (@ids::int[]) AND deactivated_at IS NULL AND NOT fired;
+
+-- 0 rows: this teacher was told of this lesson already.
+-- name: TellOnce :execrows
+INSERT INTO homework_told (teacher_id, group_id, day, again) VALUES (@teacher_id, @group_id, @day, @again) ON CONFLICT DO NOTHING;
+
+-- A newer reminder takes the place of an unread one in the teacher's list.
+-- name: DropOldReminders :exec
+DELETE FROM notifications WHERE person_kind = 'teacher' AND person_id = @teacher_id AND kind = 'homework' AND collapse_key = 'give-homework'
+  AND read_at IS NULL;
+
+-- name: ReminderOff :exec
+INSERT INTO homework_reminders_off (group_id, by) VALUES (@group_id, @by) ON CONFLICT (group_id) DO NOTHING;
+
+-- name: ReminderOn :exec
+DELETE FROM homework_reminders_off WHERE group_id = @group_id;
+
+-- name: GroupOffice :one
+SELECT coalesce(office_id, 0)::int FROM groups WHERE id = @id AND removed_at IS NULL;
+
+-- The office ----------------------------------------------------------------------------------------
+
+-- name: TeacherNames :many
+SELECT id, coalesce(first_name_custom, first_name)::text AS first_name, coalesce(last_name_custom, last_name)::text AS last_name
+FROM teachers WHERE id = ANY (@ids::int[]);
+
+-- What reading PDFs used, by month and teacher.
+-- name: TokensByMonth :many
+SELECT date_trunc('month', i.created_at AT TIME ZONE @zone::text)::date AS month, i.teacher_id,
+       coalesce(t.first_name_custom, t.first_name)::text AS first_name, coalesce(t.last_name_custom, t.last_name)::text AS last_name,
+       count(*)::int AS imports, (count(*) FILTER (WHERE i.error IS NOT NULL))::int AS failed,
+       sum(i.pages)::int AS pages, sum(i.questions)::int AS questions,
+       sum(i.tokens_in)::bigint AS tokens_in, sum(i.tokens_out)::bigint AS tokens_out
+FROM homework_imports i JOIN teachers t ON t.id = i.teacher_id
+WHERE i.created_at >= @since
+GROUP BY 1, 2, 3, 4 ORDER BY 1 DESC, sum(i.tokens_in) + sum(i.tokens_out) DESC, 2;
