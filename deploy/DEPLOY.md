@@ -1358,6 +1358,14 @@ rm -r /tmp/staff.xlsx /tmp/staff-portraits
   teachers still are). Cleaners are left out.
 - The portraits are named by the list's №: `12.jpg` or `12-any-name.jpg`. They become the photos of those who have none;
   a teacher's portrait made before stays.
+- Until the studio portraits are made, the original photos (cropped alike) can be loaded the same way. Then load the
+  portraits with `--replace-photos` added: each takes the place of that person's photo, their teacher portrait too. Only
+  the people in the folder change; a photo set by hand in the panel for one of them is replaced as well.
+
+  ```bash
+  docker compose run --rm -v /tmp/staff.xlsx:/staff.xlsx:ro -v /tmp/staff-portraits:/portraits:ro \
+    api staff load /staff.xlsx /portraits --replace-photos
+  ```
 - `--support` makes the list's ACADEMIC SUPPORT rows (interns too) support teachers of their branches (spec 36.6). Rows
   without a mobile number are skipped: add them on Support → Teachers once they have one. Leave the flag out to load the
   list and photos only.

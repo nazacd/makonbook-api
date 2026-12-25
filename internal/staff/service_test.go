@@ -223,6 +223,36 @@ func TestLoad(t *testing.T) {
 		t.Errorf("again, 7: %+v", e.Teacher)
 	}
 
+	// The studio portraits after temporary photos: with ReplacePhotos the
+	// folder's pictures take the place of those there (7's account's
+	// portrait); someone with none just gets theirs; nobody else changes.
+	studio := t.TempDir()
+	for _, name := range []string{"7-studio.jpg", "4-studio.jpg"} {
+		if err := os.WriteFile(filepath.Join(studio, name), pic, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rep, err = s.Load(ctx, Load{Rows: rows, Employees: []hollihop.Employee{cashier}, Portraits: studio, ReplacePhotos: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rep.Photos) != 2 || len(rep.PhotosKept) != 0 || !lines(rep.Photos, "7 Davron Ismoilov (their teacher portrait too), in place of the one there") {
+		t.Errorf("replaced: %q, kept %q, issues %q", rep.Photos, rep.PhotosKept, rep.PhotoIssue)
+	}
+	if e := byRow(t, s, 7); e.PhotoURL == nil || *e.PhotoURL == *acc.PhotoURL || !e.Portrait {
+		t.Errorf("7's new portrait: %+v, was %v", e.PhotoURL, *acc.PhotoURL)
+	}
+	if e := byRow(t, s, 4); e.PhotoURL == nil || e.Portrait {
+		t.Errorf("4's photo: %+v", e)
+	}
+	if e := byRow(t, s, 2); e.PhotoURL == nil || *e.PhotoURL != "/v1/admin/photos/old-portrait" {
+		t.Errorf("2 not in the folder, kept: %+v", e.PhotoURL)
+	}
+	// The panel takes an office account's portrait away as it does anyone's.
+	if e, err := s.RemovePhoto(ctx, "boss", byRow(t, s, 7).ID); err != nil || e.PhotoURL != nil {
+		t.Errorf("7's portrait removed: %v, %+v", err, e.PhotoURL)
+	}
+
 	// A list renumbered: someone else under № 2 is left alone.
 	rep, err = s.Load(ctx, Load{Rows: []ListRow{{No: 2, Name: "BOTIR UMAROV", Position: "DRIVER"}, {No: 1, Name: "Kamron Yusupova", Position: "TEACHER"}}})
 	if err != nil {
