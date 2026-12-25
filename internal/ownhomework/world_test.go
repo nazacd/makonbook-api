@@ -127,6 +127,7 @@ type reader struct {
 	reads   int
 	solved  map[string]int
 	asked   []examtests.FigureAsk
+	onSolve func()
 }
 
 func (f *reader) Model() string { return "stand-in" }
@@ -208,6 +209,10 @@ func (f *reader) Solve(_ context.Context, in examtests.SolveInput) (examtests.So
 	}
 	f.mu.Lock()
 	n := f.solved[in.Stem]
+	if f.onSolve != nil {
+		f.onSolve()
+		f.onSolve = nil
+	}
 	f.solved[in.Stem]++
 	f.mu.Unlock()
 	out := examtests.SolveOutput{Solution: "Because.", Domain: "Algebra", Skill: "Linear functions", Difficulty: "easy"}

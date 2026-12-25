@@ -38,13 +38,19 @@ type AppleConfig struct {
 	// ClientIDs are the audiences an identity token may be for: the phone
 	// app's bundle id (uz.makonbook.app).
 	ClientIDs []string
-	KeysURL   string       // Apple's (AppleKeysURL) unless set; tests use their own
+	KeysURL   string // Apple's (AppleKeysURL) unless set; tests use their own
+	// Key revokes a deleted account's sign-in at Apple (apple_revoke.go);
+	// nil: accounts are deleted without that. TokensURL is AppleURL unless
+	// set; tests use their own.
+	Key       *AppleKey
+	TokensURL string
 	Client    *http.Client // a client with a 15 s timeout when nil
 }
 
 type appleSignIn struct {
 	AppleConfig
-	keys *jwks
+	keys   *jwks
+	tokens *appleTokens // nil: no key
 }
 
 // WithApple turns on Sign in with Apple.
@@ -56,6 +62,9 @@ func (s *Service) WithApple(c AppleConfig) *Service {
 		c.Client = &http.Client{Timeout: 15 * time.Second}
 	}
 	s.apple = &appleSignIn{AppleConfig: c, keys: &jwks{url: c.KeysURL, client: c.Client}}
+	if c.Key != nil {
+		s.apple.tokens = newAppleTokens(*c.Key, c.TokensURL, c.Client)
+	}
 	return s
 }
 
@@ -64,7 +73,8 @@ func (s *Service) AppleEnabled() bool { return s.apple != nil }
 
 // AppleAccount is an Apple account as its identity token describes it.
 type AppleAccount struct {
-	Sub string // Apple's id for the account, for this developer team; never reused
+	Sub      string // Apple's id for the account, for this developer team; never reused
+	ClientID string // the app that signed in, one of AppleConfig.ClientIDs
 	// Email is the address Apple shared, verified: the person's own or a
 	// private relay address; "" when the token carries none.
 	Email string
@@ -88,11 +98,13 @@ func (s *Service) appleClaims(payload []byte) (AppleAccount, error) {
 	if c.Iss != appleIssuer {
 		return AppleAccount{}, fmt.Errorf("identity token: issuer %q", c.Iss)
 	}
-	ours := false
+	client := ""
 	for _, id := range s.apple.ClientIDs {
-		ours = ours || audience(c.Aud, id)
+		if client == "" && audience(c.Aud, id) {
+			client = id
+		}
 	}
-	if !ours {
+	if client == "" {
 		return AppleAccount{}, errors.New("identity token: not for this app")
 	}
 	if exp, err := c.Exp.Int64(); err != nil || s.now().Unix() >= exp {
@@ -101,7 +113,7 @@ func (s *Service) appleClaims(payload []byte) (AppleAccount, error) {
 	if c.Sub == "" {
 		return AppleAccount{}, errors.New("identity token: no account")
 	}
-	acc := AppleAccount{Sub: c.Sub}
+	acc := AppleAccount{Sub: c.Sub, ClientID: client}
 	if fmt.Sprint(c.EmailVerified) == "true" {
 		acc.Email = strings.ToLower(strings.TrimSpace(c.Email))
 	}
@@ -116,7 +128,9 @@ func (s *Service) appleClaims(payload []byte) (AppleAccount, error) {
 //     the token), the email if Apple shared one, Apple linked.
 //
 // A token that doesn't check out is ErrInvalidTicket; why goes to the log.
-func (s *Service) AppleSignIn(ctx context.Context, identityToken, firstName, lastName, deviceID string) (LoginResult, error) {
+// authorizationCode, which newer apps send too, lets a deletion revoke the
+// sign-in at Apple (keepAppleToken).
+func (s *Service) AppleSignIn(ctx context.Context, identityToken, authorizationCode, firstName, lastName, deviceID string) (LoginResult, error) {
 	a := s.apple
 	if a == nil {
 		return LoginResult{}, ErrAppleOff
@@ -139,6 +153,12 @@ func (s *Service) AppleSignIn(ctx context.Context, identityToken, firstName, las
 	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
 	q := authdb.New(tx)
 	dir := people.NewDirectory(tx)
+
+	// Someone who deleted their account and comes back: Apple's permission is
+	// one per person and app, so revoking the old one would end this one too.
+	if err := q.ForgetAppleRevocations(ctx, appleAccount(acc.Sub)); err != nil {
+		return LoginResult{}, fmt.Errorf("apple revocations: %w", err)
+	}
 
 	var p people.Person
 	found := false
@@ -191,5 +211,9 @@ func (s *Service) AppleSignIn(ctx context.Context, identityToken, firstName, las
 	if err != nil {
 		return LoginResult{}, err
 	}
-	return res, tx.Commit(ctx)
+	if err := tx.Commit(ctx); err != nil {
+		return LoginResult{}, err
+	}
+	s.keepAppleToken(ctx, acc.Sub, acc.ClientID, authorizationCode)
+	return res, nil
 }

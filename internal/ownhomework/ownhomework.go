@@ -25,6 +25,8 @@ import (
 	"github.com/nazacd/makonbook-api/internal/assignments"
 	"github.com/nazacd/makonbook-api/internal/examtests"
 	"github.com/nazacd/makonbook-api/internal/ownhomework/ownhomeworkdb"
+	"github.com/nazacd/makonbook-api/internal/people"
+	"github.com/nazacd/makonbook-api/internal/permissions"
 	"github.com/nazacd/makonbook-api/internal/platform/marker"
 	"github.com/nazacd/makonbook-api/internal/platform/r2"
 )
@@ -160,7 +162,7 @@ func (s *Service) Teacher(ctx context.Context, teacher int32) error {
 // Limits is what a teacher can import now.
 type Limits struct {
 	On        bool    `json:"on"`
-	WhyOff    *string `json:"why_off"` // off | day_limit | month_limit
+	WhyOff    *string `json:"why_off"` // off | ai_not_allowed | day_limit | month_limit
 	MaxBytes  int     `json:"max_bytes"`
 	MaxPages  int     `json:"max_pages"`
 	PerDay    int     `json:"per_day"`
@@ -183,16 +185,28 @@ func (s *Service) limits(ctx context.Context, q *ownhomeworkdb.Queries, teacher 
 	}
 	out := Limits{On: true, MaxBytes: int(set.MaxMb) << 20, MaxPages: int(set.MaxPages), PerDay: int(set.PerDay),
 		LeftToday: max(0, int(set.PerDay)-int(used))}
+	refused, err := s.refused(ctx, teacher)
+	if err != nil {
+		return Limits{}, err
+	}
 	off := func(why string) { out.On, out.WhyOff = false, &why }
 	switch {
 	case !set.ImportOn, !s.canAI, s.store == nil:
 		off("off")
+	case refused:
+		off(permissions.CodeAINotAllowed)
 	case month >= set.PerMonth:
 		off("month_limit")
 	case out.LeftToday == 0:
 		off("day_limit")
 	}
 	return out, nil
+}
+
+// refused: the teacher doesn't want what they write to go to the AI (spec
+// 45.1), and their PDF is that. Nothing of theirs is sent then.
+func (s *Service) refused(ctx context.Context, teacher int32) (bool, error) {
+	return permissions.AIRefused(ctx, s.pool, people.KindTeacher, teacher)
 }
 
 func (s *Service) monthStart(t time.Time) time.Time {
@@ -206,6 +220,8 @@ func (l Limits) refusal() error {
 		return nil
 	}
 	switch *l.WhyOff {
+	case permissions.CodeAINotAllowed:
+		return permissions.ErrAIRefused
 	case "day_limit":
 		return &StateError{Status: 429, Code: CodeDayLimit, Message: fmt.Sprintf("You can import %d files a day. Try again tomorrow, or use a saved set.", l.PerDay)}
 	case "month_limit":

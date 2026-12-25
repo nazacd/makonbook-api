@@ -16,6 +16,7 @@ import (
 
 	"github.com/nazacd/makonbook-api/internal/arena/arenadb"
 	"github.com/nazacd/makonbook-api/internal/gamification"
+	"github.com/nazacd/makonbook-api/internal/moderation"
 	"github.com/nazacd/makonbook-api/internal/people"
 )
 
@@ -224,7 +225,8 @@ func (e *Engine) MakeCup(ctx context.Context, p arenadb.ArenaPlayer, in CupInput
 	if err := in.check(e.now()); err != nil {
 		return Cup{}, err
 	}
-	if err := e.checkCupName(ctx, p, in.Name); err != nil {
+	waits, err := e.checkCupName(ctx, p, in.Name)
+	if err != nil {
 		return Cup{}, err
 	}
 	var hash pgtype.Text
@@ -236,7 +238,7 @@ func (e *Engine) MakeCup(ctx context.Context, p arenadb.ArenaPlayer, in CupInput
 		hash = pgtype.Text{String: h, Valid: true}
 	}
 	var c arenadb.ArenaCup
-	err := pgx.BeginFunc(ctx, e.pool, func(tx pgx.Tx) error {
+	err = pgx.BeginFunc(ctx, e.pool, func(tx pgx.Tx) error {
 		q := arenadb.New(tx)
 		n, err := q.OpenCupsBy(ctx, pgtype.Int8{Int64: p.ID, Valid: true})
 		if err != nil {
@@ -246,8 +248,12 @@ func (e *Engine) MakeCup(ctx context.Context, p arenadb.ArenaPlayer, in CupInput
 			return ErrTooManyCups
 		}
 		for try := 0; ; try++ {
+			code, name := newCode(), in.Name
+			if waits {
+				name = "Cup " + code
+			}
 			c, err = q.InsertCup(ctx, arenadb.InsertCupParams{
-				Code: newCode(), Name: in.Name, Official: p.PersonKind == people.KindTeacher, Public: in.Public,
+				Code: code, Name: name, Official: p.PersonKind == people.KindTeacher, Public: in.Public,
 				Subject: in.Subject, Format: in.Format, BestOf: int16(in.BestOf), Size: int16(in.Size), //nolint:gosec // checked
 				PasswordHash: hash, Creator: pgtype.Int8{Int64: p.ID, Valid: true}, StartsAt: ts(in.StartsAt),
 			})
@@ -259,6 +265,12 @@ func (e *Engine) MakeCup(ctx context.Context, p arenadb.ArenaPlayer, in CupInput
 				return err
 			}
 			break
+		}
+		if waits {
+			if err := moderation.Wait(ctx, tx, moderation.Waiting{Kind: moderation.WaitCupName, Subject: uuidString(c.ID),
+				PersonKind: p.PersonKind, PersonID: p.PersonID, Text: in.Name}); err != nil {
+				return err
+			}
 		}
 		if in.Join {
 			_, err = q.JoinCup(ctx, arenadb.JoinCupParams{CupID: c.ID, PlayerID: p.ID})

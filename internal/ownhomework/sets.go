@@ -17,6 +17,7 @@ import (
 
 	"github.com/nazacd/makonbook-api/internal/examtests"
 	"github.com/nazacd/makonbook-api/internal/ownhomework/ownhomeworkdb"
+	"github.com/nazacd/makonbook-api/internal/permissions"
 	"github.com/nazacd/makonbook-api/internal/practice"
 )
 
@@ -109,6 +110,8 @@ var problems = map[string]Problem{
 	"unreadable": {Message: "The PDF couldn't be opened: it may be damaged or behind a password.",
 		WhatToDo: "Open it on your computer or phone, save it as a new PDF, and upload that one."},
 	"unclear": {Message: "Too many of the questions couldn't be read.", WhatToDo: "Try again, or upload a sharper scan of the pages.", CanRetry: true},
+	permissions.CodeAINotAllowed: {Message: "You chose not to let the AI read what you write, so the reading stopped.",
+		WhatToDo: "You can allow it in your settings, then try again.", CanRetry: true},
 	"stopped": {Message: "Reading stopped before the end. Nothing is wrong with your file.", WhatToDo: "Try again: it goes on from where it stopped.", CanRetry: true},
 }
 

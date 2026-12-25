@@ -15,6 +15,7 @@ import (
 
 	"github.com/nazacd/makonbook-api/internal/examtests"
 	"github.com/nazacd/makonbook-api/internal/ownhomework/ownhomeworkdb"
+	"github.com/nazacd/makonbook-api/internal/permissions"
 	"github.com/nazacd/makonbook-api/internal/platform/pdfpages"
 	"github.com/nazacd/makonbook-api/internal/push"
 )
@@ -131,7 +132,7 @@ func (s *Service) readSet(ctx context.Context, q *ownhomeworkdb.Queries, job own
 		}
 		b.r.Pages = n
 	}
-	imp := &examtests.Importer{Store: s.store, Tools: s.tools, Reader: s.reader, Log: s.log, Options: importOptions}
+	imp := &examtests.Importer{Store: s.store, Tools: s.tools, Reader: &allowed{Reader: s.reader, check: func(ctx context.Context) (bool, error) { return s.refused(ctx, r.TeacherID) }}, Log: s.log, Options: importOptions}
 	return imp.Run(ctx, b, job.Data)
 }
 
@@ -147,6 +148,8 @@ func problemOf(err error) string {
 	switch {
 	case errors.As(err, &known):
 		return known.code
+	case errors.Is(err, permissions.ErrAIRefused):
+		return permissions.CodeAINotAllowed
 	case errors.Is(err, pdfpages.ErrBadPDF):
 		return "unreadable"
 	case errors.As(err, &imp):

@@ -84,11 +84,24 @@ type AppSetting struct {
 }
 
 type AppleLink struct {
-	Sub        string
-	PersonKind string
-	PersonID   int32
-	Email      pgtype.Text
-	CreatedAt  pgtype.Timestamptz
+	Sub          string
+	PersonKind   string
+	PersonID     int32
+	Email        pgtype.Text
+	CreatedAt    pgtype.Timestamptz
+	RefreshToken pgtype.Text
+	ClientID     pgtype.Text
+}
+
+type AppleRevocation struct {
+	ID           int64
+	Account      []byte
+	ClientID     string
+	RefreshToken pgtype.Text
+	AuthCode     pgtype.Text
+	Tries        int32
+	NextAt       pgtype.Timestamptz
+	CreatedAt    pgtype.Timestamptz
 }
 
 type ArenaAnswer struct {
@@ -1109,6 +1122,20 @@ type ModerationCheck struct {
 	CreatedAt  pgtype.Timestamptz
 }
 
+type ModerationWaiting struct {
+	ID         int64
+	Kind       string
+	Subject    string
+	PersonKind string
+	PersonID   int32
+	Body       string
+	CreatedAt  pgtype.Timestamptz
+}
+
+type ModerationWaitingTold struct {
+	Day pgtype.Date
+}
+
 type Notification struct {
 	ID           int64
 	PersonKind   string
@@ -1258,6 +1285,15 @@ type ParkedQuestion struct {
 	Status          string
 	CreatedAt       pgtype.Timestamptz
 	UpdatedAt       pgtype.Timestamptz
+}
+
+type PersonPermission struct {
+	PersonKind string
+	PersonID   int32
+	What       string
+	Allowed    bool
+	Version    int32
+	AnsweredAt pgtype.Timestamptz
 }
 
 type PhoneCode struct {
@@ -2054,6 +2090,26 @@ type TutorRemixTry struct {
 	QuestionID      pgtype.UUID
 	Ok              bool
 	CreatedAt       pgtype.Timestamptz
+}
+
+type TutorReport struct {
+	ID              int64
+	StudentClientID int32
+	Target          string
+	Kind            string
+	QuestionID      pgtype.UUID
+	Course          pgtype.Text
+	CourseItem      pgtype.Text
+	Question        string
+	Asked           string
+	Answer          string
+	Model           string
+	Reason          string
+	Note            string
+	Status          string
+	CreatedAt       pgtype.Timestamptz
+	ResolvedAt      pgtype.Timestamptz
+	ResolvedBy      pgtype.Text
 }
 
 type TutorThread struct {

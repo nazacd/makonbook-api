@@ -17,6 +17,7 @@ import (
 	"github.com/ledongthuc/pdf"
 
 	"github.com/nazacd/makonbook-api/internal/ownhomework/ownhomeworkdb"
+	"github.com/nazacd/makonbook-api/internal/permissions"
 )
 
 // Uploads come in small parts, for a phone on a weak connection: every call
@@ -142,6 +143,11 @@ func (s *Service) PutPart(ctx context.Context, teacher int32, key string, n int,
 	}
 	if up.SetID.Valid {
 		return s.upload(ctx, teacher, up) // finished: nothing to add
+	}
+	if no, err := s.refused(ctx, teacher); err != nil {
+		return Upload{}, err
+	} else if no {
+		return Upload{}, permissions.ErrAIRefused
 	}
 	total := parts(int(up.Size))
 	if n < 0 || n >= total {

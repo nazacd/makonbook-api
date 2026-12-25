@@ -310,6 +310,9 @@ func (s *Service) CheckRemix(ctx context.Context, who Who, id, answer string) (R
 
 // remixContext is Mako's context for a remix: full once it is answered.
 func (s *Service) remixContext(ctx context.Context, who Who, id string) (Context, error) {
+	if err := s.allowed(ctx, who); err != nil {
+		return Context{}, err
+	}
 	row, from, seen, err := s.loadRemix(ctx, who, id)
 	if err != nil {
 		return Context{}, err

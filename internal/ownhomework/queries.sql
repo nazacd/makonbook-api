@@ -187,7 +187,7 @@ SELECT coalesce(max(number), 0)::int FROM homework_set_questions WHERE set_id = 
 
 -- What an assignment's ids name (practice.Own).
 -- name: OwnQuestions :many
-SELECT q.*, s.subject FROM homework_set_questions q JOIN homework_sets s ON s.id = q.set_id WHERE q.id = ANY (@ids::uuid[]);
+SELECT q.*, s.subject, ai_refused('teacher', s.teacher_id)::bool AS no_ai FROM homework_set_questions q JOIN homework_sets s ON s.id = q.set_id WHERE q.id = ANY (@ids::uuid[]);
 
 -- The import's steps --------------------------------------------------------------------
 

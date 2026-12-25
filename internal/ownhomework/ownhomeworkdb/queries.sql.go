@@ -1208,7 +1208,7 @@ func (q *Queries) LockUpload(ctx context.Context, arg LockUploadParams) (Homewor
 }
 
 const ownQuestions = `-- name: OwnQuestions :many
-SELECT q.id, q.set_id, q.number, q.module, q.type, q.passage, q.stem, q.choices, q.figures, q.correct, q.accepted, q.explanation, q.domain, q.skill, q.difficulty, q.source_key, q.solves, q.flags, q.unclear, q.page, q.cut, q.left_out, q.checked_at, q.edited_at, q.version, s.subject FROM homework_set_questions q JOIN homework_sets s ON s.id = q.set_id WHERE q.id = ANY ($1::uuid[])
+SELECT q.id, q.set_id, q.number, q.module, q.type, q.passage, q.stem, q.choices, q.figures, q.correct, q.accepted, q.explanation, q.domain, q.skill, q.difficulty, q.source_key, q.solves, q.flags, q.unclear, q.page, q.cut, q.left_out, q.checked_at, q.edited_at, q.version, s.subject, ai_refused('teacher', s.teacher_id)::bool AS no_ai FROM homework_set_questions q JOIN homework_sets s ON s.id = q.set_id WHERE q.id = ANY ($1::uuid[])
 `
 
 type OwnQuestionsRow struct {
@@ -1238,6 +1238,7 @@ type OwnQuestionsRow struct {
 	EditedAt    pgtype.Timestamptz
 	Version     int32
 	Subject     string
+	NoAi        bool
 }
 
 // What an assignment's ids name (practice.Own).
@@ -1277,6 +1278,7 @@ func (q *Queries) OwnQuestions(ctx context.Context, ids []pgtype.UUID) ([]OwnQue
 			&i.EditedAt,
 			&i.Version,
 			&i.Subject,
+			&i.NoAi,
 		); err != nil {
 			return nil, err
 		}

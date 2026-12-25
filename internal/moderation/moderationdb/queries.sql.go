@@ -11,6 +11,102 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const changeWaiting = `-- name: ChangeWaiting :exec
+UPDATE moderation_waiting SET body = $1 WHERE kind = $2 AND subject = $3
+`
+
+type ChangeWaitingParams struct {
+	Body    string
+	Kind    string
+	Subject string
+}
+
+// The text of something that waits was changed.
+func (q *Queries) ChangeWaiting(ctx context.Context, arg ChangeWaitingParams) error {
+	_, err := q.db.Exec(ctx, changeWaiting, arg.Body, arg.Kind, arg.Subject)
+	return err
+}
+
+const countWaiting = `-- name: CountWaiting :one
+SELECT count(*)::int FROM moderation_waiting
+`
+
+func (q *Queries) CountWaiting(ctx context.Context) (int32, error) {
+	row := q.db.QueryRow(ctx, countWaiting)
+	var column_1 int32
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
+const dropPersonWaiting = `-- name: DropPersonWaiting :exec
+DELETE FROM moderation_waiting WHERE person_kind = $1 AND person_id = $2
+`
+
+type DropPersonWaitingParams struct {
+	PersonKind string
+	PersonID   int32
+}
+
+func (q *Queries) DropPersonWaiting(ctx context.Context, arg DropPersonWaitingParams) error {
+	_, err := q.db.Exec(ctx, dropPersonWaiting, arg.PersonKind, arg.PersonID)
+	return err
+}
+
+const dropWaiting = `-- name: DropWaiting :exec
+DELETE FROM moderation_waiting
+WHERE person_kind = $1 AND person_id = $2 AND kind = $3 AND subject = $4
+`
+
+type DropWaitingParams struct {
+	PersonKind string
+	PersonID   int32
+	Kind       string
+	Subject    string
+}
+
+func (q *Queries) DropWaiting(ctx context.Context, arg DropWaitingParams) error {
+	_, err := q.db.Exec(ctx, dropWaiting,
+		arg.PersonKind,
+		arg.PersonID,
+		arg.Kind,
+		arg.Subject,
+	)
+	return err
+}
+
+const dropWaitingSubject = `-- name: DropWaitingSubject :exec
+DELETE FROM moderation_waiting WHERE kind = $1 AND subject = $2
+`
+
+type DropWaitingSubjectParams struct {
+	Kind    string
+	Subject string
+}
+
+func (q *Queries) DropWaitingSubject(ctx context.Context, arg DropWaitingSubjectParams) error {
+	_, err := q.db.Exec(ctx, dropWaitingSubject, arg.Kind, arg.Subject)
+	return err
+}
+
+const getWaiting = `-- name: GetWaiting :one
+SELECT id, kind, subject, person_kind, person_id, body, created_at FROM moderation_waiting WHERE id = $1
+`
+
+func (q *Queries) GetWaiting(ctx context.Context, id int64) (ModerationWaiting, error) {
+	row := q.db.QueryRow(ctx, getWaiting, id)
+	var i ModerationWaiting
+	err := row.Scan(
+		&i.ID,
+		&i.Kind,
+		&i.Subject,
+		&i.PersonKind,
+		&i.PersonID,
+		&i.Body,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
 const insertCheck = `-- name: InsertCheck :exec
 INSERT INTO moderation_checks (kind, subject, person_kind, person_id, outcome, category, severity, reason, body, model, ms)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
@@ -47,6 +143,58 @@ func (q *Queries) InsertCheck(ctx context.Context, arg InsertCheckParams) error 
 	return err
 }
 
+const listWaiting = `-- name: ListWaiting :many
+SELECT w.id, w.kind, w.subject, w.person_kind, w.person_id, w.body, w.created_at,
+       coalesce(s.first_name, t.first_name, '')::text AS first_name, coalesce(s.last_name, t.last_name, '')::text AS last_name
+FROM moderation_waiting w
+LEFT JOIN students s ON w.person_kind = 'student' AND s.client_id = w.person_id
+LEFT JOIN teachers t ON w.person_kind = 'teacher' AND t.id = w.person_id
+ORDER BY w.created_at, w.id
+LIMIT 200
+`
+
+type ListWaitingRow struct {
+	ID         int64
+	Kind       string
+	Subject    string
+	PersonKind string
+	PersonID   int32
+	Body       string
+	CreatedAt  pgtype.Timestamptz
+	FirstName  string
+	LastName   string
+}
+
+func (q *Queries) ListWaiting(ctx context.Context) ([]ListWaitingRow, error) {
+	rows, err := q.db.Query(ctx, listWaiting)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListWaitingRow
+	for rows.Next() {
+		var i ListWaitingRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Kind,
+			&i.Subject,
+			&i.PersonKind,
+			&i.PersonID,
+			&i.Body,
+			&i.CreatedAt,
+			&i.FirstName,
+			&i.LastName,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const pruneChecks = `-- name: PruneChecks :execrows
 DELETE FROM moderation_checks
 WHERE (outcome = 'allowed' AND created_at < now() - interval '30 days')
@@ -56,6 +204,130 @@ WHERE (outcome = 'allowed' AND created_at < now() - interval '30 days')
 // Old checks go: allowed ones after 30 days, the rest after a year.
 func (q *Queries) PruneChecks(ctx context.Context) (int64, error) {
 	result, err := q.db.Exec(ctx, pruneChecks)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const takeWaiting = `-- name: TakeWaiting :execrows
+DELETE FROM moderation_waiting WHERE id = $1 AND body = $2
+`
+
+type TakeWaitingParams struct {
+	ID   int64
+	Body string
+}
+
+// Decided: taken away, if the text is still the one that was read.
+func (q *Queries) TakeWaiting(ctx context.Context, arg TakeWaitingParams) (int64, error) {
+	result, err := q.db.Exec(ctx, takeWaiting, arg.ID, arg.Body)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const tellWriter = `-- name: TellWriter :exec
+INSERT INTO notifications (person_kind, person_id, kind, title, body)
+VALUES ($1, $2, 'office', $3, $4)
+`
+
+type TellWriterParams struct {
+	PersonKind string
+	PersonID   int32
+	Title      string
+	Body       string
+}
+
+func (q *Queries) TellWriter(ctx context.Context, arg TellWriterParams) error {
+	_, err := q.db.Exec(ctx, tellWriter,
+		arg.PersonKind,
+		arg.PersonID,
+		arg.Title,
+		arg.Body,
+	)
+	return err
+}
+
+const wait = `-- name: Wait :exec
+
+INSERT INTO moderation_waiting (kind, subject, person_kind, person_id, body)
+VALUES ($1, $2, $3, $4, $5)
+ON CONFLICT (person_kind, person_id, kind, subject) DO UPDATE SET body = excluded.body, created_at = now()
+`
+
+type WaitParams struct {
+	Kind       string
+	Subject    string
+	PersonKind string
+	PersonID   int32
+	Body       string
+}
+
+// Texts waiting for a person (spec 45.2): their writer doesn't let the AI read them.
+func (q *Queries) Wait(ctx context.Context, arg WaitParams) error {
+	_, err := q.db.Exec(ctx, wait,
+		arg.Kind,
+		arg.Subject,
+		arg.PersonKind,
+		arg.PersonID,
+		arg.Body,
+	)
+	return err
+}
+
+const waitingNames = `-- name: WaitingNames :many
+SELECT kind, body FROM moderation_waiting
+WHERE person_kind = $1 AND person_id = $2 AND kind IN ('username', 'first_name', 'last_name')
+`
+
+type WaitingNamesParams struct {
+	PersonKind string
+	PersonID   int32
+}
+
+type WaitingNamesRow struct {
+	Kind string
+	Body string
+}
+
+func (q *Queries) WaitingNames(ctx context.Context, arg WaitingNamesParams) ([]WaitingNamesRow, error) {
+	rows, err := q.db.Query(ctx, waitingNames, arg.PersonKind, arg.PersonID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []WaitingNamesRow
+	for rows.Next() {
+		var i WaitingNamesRow
+		if err := rows.Scan(&i.Kind, &i.Body); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const waitingNotTold = `-- name: WaitingNotTold :exec
+DELETE FROM moderation_waiting_told WHERE day = $1
+`
+
+func (q *Queries) WaitingNotTold(ctx context.Context, day pgtype.Date) error {
+	_, err := q.db.Exec(ctx, waitingNotTold, day)
+	return err
+}
+
+const waitingToldToday = `-- name: WaitingToldToday :execrows
+INSERT INTO moderation_waiting_told (day) VALUES ($1) ON CONFLICT DO NOTHING
+`
+
+// Once a day (0 rows: told already).
+func (q *Queries) WaitingToldToday(ctx context.Context, day pgtype.Date) (int64, error) {
+	result, err := q.db.Exec(ctx, waitingToldToday, day)
 	if err != nil {
 		return 0, err
 	}

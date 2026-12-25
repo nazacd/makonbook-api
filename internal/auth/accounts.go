@@ -18,6 +18,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/nazacd/makonbook-api/internal/auth/authdb"
+	"github.com/nazacd/makonbook-api/internal/moderation"
 	"github.com/nazacd/makonbook-api/internal/people"
 	"github.com/nazacd/makonbook-api/internal/platform/sms"
 )
@@ -244,12 +245,11 @@ type sentCode struct {
 	tries           int16
 	expires, usedAt pgtype.Timestamptz
 	countTry        func(ctx context.Context, id int64) (int16, error)
-	use             func(ctx context.Context, id int64) (int64, error)
 	waitForAnother  func() (time.Duration, error)
 }
 
-// check compares code with a sent code, counting the try, and uses the code
-// when it is right.
+// check compares code with a sent code, counting the try. A right code isn't
+// spent yet: whoever checks it does that.
 func (c sentCode) check(ctx context.Context, code string, now time.Time) error {
 	if c.usedAt.Valid || !c.expires.Time.After(now) {
 		return ErrCodeExpired
@@ -278,9 +278,16 @@ func (c sentCode) check(ctx context.Context, code string, now time.Time) error {
 		}
 		return spent()
 	}
-	if n, err := c.use(ctx, c.id); err != nil {
+	return nil
+}
+
+// usedCode reads what using a code answered: n is 0 when it was used
+// meanwhile.
+func usedCode(n int64, err error) error {
+	if err != nil {
 		return fmt.Errorf("use code: %w", err)
-	} else if n == 0 {
+	}
+	if n == 0 {
 		return ErrCodeExpired
 	}
 	return nil
@@ -299,32 +306,42 @@ func (s *Service) VerifyPhone(ctx context.Context, raw, code string) (string, er
 // checkPhoneCode checks the latest code sent to the phone for purpose and
 // uses it; it answers the phone, normalised.
 func (s *Service) checkPhoneCode(ctx context.Context, raw, code, purpose string) (string, error) {
+	phone, use, err := s.rightPhoneCode(ctx, raw, code, purpose)
+	if err != nil {
+		return "", err
+	}
+	return phone, use(ctx, s.q)
+}
+
+// rightPhoneCode checks the latest code sent to the phone for purpose,
+// counting the try. use spends it (once: ErrCodeExpired after that), in the
+// transaction of what it is for.
+func (s *Service) rightPhoneCode(ctx context.Context, raw, code, purpose string) (phone string, use func(context.Context, *authdb.Queries) error, err error) {
 	if s.sms == nil {
-		return "", ErrSMSOff
+		return "", nil, ErrSMSOff
 	}
 	phone, ok := uzbekPhone(raw)
 	if !ok {
-		return "", ErrInvalidPhone
+		return "", nil, ErrInvalidPhone
 	}
 	now := s.now()
 	row, err := s.q.LatestPhoneCode(ctx, authdb.LatestPhoneCodeParams{Phone: phone, Purpose: purpose})
 	if errors.Is(err, pgx.ErrNoRows) {
-		return "", ErrCodeExpired
+		return "", nil, ErrCodeExpired
 	}
 	if err != nil {
-		return "", fmt.Errorf("latest code: %w", err)
+		return "", nil, fmt.Errorf("latest code: %w", err)
 	}
 	c := sentCode{id: row.ID, salt: row.Salt, hash: row.CodeHash, tries: row.Tries, expires: row.ExpiresAt, usedAt: row.UsedAt,
-		countTry: s.q.CountPhoneCodeTry,
-		use: func(ctx context.Context, id int64) (int64, error) {
-			return s.q.UsePhoneCode(ctx, authdb.UsePhoneCodeParams{ID: id, Now: timestamp(now)})
-		},
+		countTry:       s.q.CountPhoneCodeTry,
 		waitForAnother: func() (time.Duration, error) { return s.codeWait(ctx, s.q, phone, "", now) },
 	}
 	if err := c.check(ctx, code, now); err != nil {
-		return "", err
+		return "", nil, err
 	}
-	return phone, nil
+	return phone, func(ctx context.Context, q *authdb.Queries) error {
+		return usedCode(q.UsePhoneCode(ctx, authdb.UsePhoneCodeParams{ID: row.ID, Now: timestamp(now)}))
+	}, nil
 }
 
 // Reset sets a new password for whoever signs in with the phone a reset
@@ -401,17 +418,45 @@ func (s *Service) SetNames(ctx context.Context, pr Principal, first, last *strin
 		}
 		*n = v
 	}
-	for _, n := range []struct {
-		label string
-		v     *string
-	}{{"first name", first}, {"last name", last}} {
+	wait := false
+	both := []struct {
+		label, kind string
+		v           *string
+		now         string // as the person sees it
+	}{{"first name", moderation.WaitFirstName, first, p.FirstName}, {"last name", moderation.WaitLastName, last, p.LastName}}
+	for _, n := range both {
 		if n.v != nil {
-			if err := s.checkName(ctx, p.Kind, p.ID, n.label, *n.v); err != nil {
+			waits, err := s.checkName(ctx, p.Kind, p.ID, n.label, *n.v)
+			if err != nil {
+				return err
+			}
+			wait = wait || waits
+		}
+	}
+	if !wait {
+		if err := s.people.SetNames(ctx, p.Kind, p.ID, first, last); err != nil {
+			return err
+		}
+	}
+	// A new name waits for a person (spec 45.2); one as it is, or cleared,
+	// needs nobody.
+	for _, n := range both {
+		if wait && n.v != nil && *n.v != n.now {
+			if err := s.waitName(ctx, p.Kind, p.ID, n.kind, *n.v); err != nil {
+				return err
+			}
+			continue
+		}
+		if wait && n.v == nil {
+			if err := s.people.SetName(ctx, p.Kind, p.ID, n.kind == moderation.WaitFirstName, nil); err != nil {
 				return err
 			}
 		}
+		if err := moderation.Unwait(ctx, s.db, p.Kind, p.ID, n.kind, ""); err != nil {
+			return err
+		}
 	}
-	return s.people.SetNames(ctx, p.Kind, p.ID, first, last)
+	return nil
 }
 
 // names checks a first and a last name.

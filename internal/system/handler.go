@@ -27,6 +27,8 @@ type Handler struct {
 	db     Pinger
 	signIn SignIn
 	push   bool
+
+	contactEmail, privacyURL string
 }
 
 // SignIn is which ways in the app config offers (spec 21).
@@ -47,6 +49,13 @@ type SignIn struct {
 // asks for permission and registers only then.
 func (h *Handler) WithPush(on bool) *Handler {
 	h.push = on
+	return h
+}
+
+// WithPages says which contact address and privacy policy the app shows (spec
+// 45.4); an empty one is left out.
+func (h *Handler) WithPages(contactEmail, privacyURL string) *Handler {
+	h.contactEmail, h.privacyURL = contactEmail, privacyURL
 	return h
 }
 
@@ -108,6 +117,10 @@ type AppConfig struct {
 	// Push: the server sends push notifications; a phone registers for them
 	// (spec 39). False: it must not ask for permission.
 	Push bool `json:"push"`
+	// ContactEmail is the address in the app's rules and privacy pages;
+	// absent: none is set. PrivacyURL is the privacy policy.
+	ContactEmail string `json:"contact_email,omitempty"`
+	PrivacyURL   string `json:"privacy_url,omitempty"`
 }
 
 func (h *Handler) appConfig(w http.ResponseWriter, r *http.Request) {
@@ -119,7 +132,8 @@ func (h *Handler) appConfig(w http.ResponseWriter, r *http.Request) {
 	}
 
 	cfg := AppConfig{Signup: h.signIn.Signup, Reset: h.signIn.Reset, Email: h.signIn.Email, Google: h.signIn.Google, Telegram: h.signIn.Telegram,
-		Apple: h.signIn.Apple, WebOrigin: h.signIn.WebOrigin, Push: h.push}
+		Apple: h.signIn.Apple, WebOrigin: h.signIn.WebOrigin, Push: h.push,
+		ContactEmail: h.contactEmail, PrivacyURL: h.privacyURL}
 	if err := json.Unmarshal(raw, &cfg.MinAppVersion); err != nil {
 		httpx.Logger(r.Context()).Error("decode min_app_version", slog.Any("err", err))
 		httpx.WriteError(w, r, http.StatusInternalServerError, httpx.CodeInternal, "internal error")

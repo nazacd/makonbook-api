@@ -153,6 +153,9 @@ func (s *Service) explainCourseItem(ctx context.Context, who Who, c CourseItem) 
 	if !errors.Is(err, pgx.ErrNoRows) {
 		return "", "", err
 	}
+	if err := s.allowed(ctx, who); err != nil {
+		return "", "", err
+	}
 	// He declined before: the same answer, and no call for it.
 	if refused, err := db.CourseRefused(ctx, tutordb.CourseRefusedParams{Student: who.Student, Course: text(c.Course), CourseItem: text(c.Item)}); err != nil {
 		return "", "", err
@@ -176,8 +179,14 @@ func (s *Service) explainCourseItem(ctx context.Context, who Who, c CourseItem) 
 	if typed := strings.TrimSpace(strings.Join(c.Typed, "; ")); typed != "" {
 		r.Picked = &typed
 	}
+	if err := s.allowed(ctx, who); err != nil {
+		return "", "", err
+	}
 	reply, err := s.brain.Reply(ctx, r, nil)
 	if err != nil {
+		return "", "", err
+	}
+	if err := s.allowed(ctx, who); err != nil { // a no while he was writing: nothing is kept
 		return "", "", err
 	}
 	if reply.Refused || strings.TrimSpace(reply.Text) == "" { // not an explanation: remembered, and counted once

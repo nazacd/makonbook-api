@@ -97,6 +97,11 @@ func (g *Groups) Decide(cands []Candidate, test time.Time, sender int32, verdict
 			if len(no) > 0 {
 				why += " (" + no[0] + ")"
 			}
+			for _, v := range verdicts {
+				if v.Withheld {
+					why = v.Reason
+				}
+			}
 			return Decision{Outcome: Unclear, Why: why}
 		case 1:
 			c := rivals[0]

@@ -1214,6 +1214,79 @@ real (that flag lifts the sync's other mass-change guard too: look at what the
 run would do first). `docker compose logs worker |
 grep homework` shows the sending; numbers are never written to the log.
 
+## What the app stores ask for (migrations 00097 and 00098; spec 45)
+
+**What it does.** The phone app asks once whether the AI may read what a person writes, lets them report an answer of
+Mako, shows the Arena chat's rules, and links the privacy policy. Nothing changes for the web and for older apps, which
+don't ask.
+
+**Deploy.** `docker compose pull && docker compose run --rm api migrate up && docker compose up -d`. 00097 only makes new
+tables; 00098 adds two empty columns to `apple_links` and triggers to `students`, `support_log`, `data_quality_issues` and
+`auth_sessions`, which stops writing to them for a moment (not during a sync nor a backup). It waits 5 seconds at most and then
+gives up with "canceling statement due to lock timeout": nothing of it is applied, run it again a minute later.
+The old API and worker work on beside the new schema. In `.env`, all optional:
+
+- `CONTACT_EMAIL`: the address people see in the app's rules and privacy pages. Use the school's, and the same one as in
+  the stores. Empty: no address is shown, which Apple may refuse.
+- `PRIVACY_URL`: the privacy policy; without it the page the stores' listings name.
+- `APPLE_TEAM_ID`, `APPLE_KEY_ID`, `APPLE_PRIVATE_KEY`: see *Sign in with Apple* below.
+
+**Someone should look, daily.** Admin panel → Arena moderation → *Waiting for a person*: the new names, cup names and shared
+decks of those who said no to the AI; other people see them once they are accepted. The number is in the menu, and once a day,
+from 10:00, the alerts chat (`TELEGRAM_ALERT_CHAT_ID`) hears how many wait. Only the CEO and the IT moderator have this page. Issue reports → *Mako's answers*: what
+students reported.
+
+**Roll back.** The old image doesn't know anybody's no and would send their texts from its first minute, so the AI's key goes
+out **in the same step**. Leave the migrations in place. Put the previous commit in the first line and run it as one block. If
+something fails, run it again as it is: it changes nothing before it has the old image, and never overwrites the copy of `.env`:
+
+```bash
+cd /opt/makonbook-api && OLD=sha-<the previous commit> &&
+docker pull "nazacd/makonbook-api:$OLD" &&
+{ [ -e .env.before-rollback ] || { date -u +%FT%TZ > .rollback-began && cp -p .env .env.before-rollback; }; } &&
+sed -i -e "s|^API_IMAGE=.*|API_IMAGE=nazacd/makonbook-api:$OLD|" -e 's|^ANTHROPIC_API_KEY=.*|ANTHROPIC_API_KEY=|' .env &&
+grep -E '^(API_IMAGE|ANTHROPIC_API_KEY)=' .env && cat .rollback-began &&
+docker compose up -d
+```
+
+It must print the old `sha-…`, a key with nothing after the `=`, and the time it began (no `API_IMAGE` line? add
+one to `.env`, or the newest image starts). A `.env.before-rollback` left from an earlier rollback must be gone before you begin:
+the way back below removes it. The API's log then says `what students write isn't checked`.
+
+*Meanwhile, for everybody*: chat messages, names, cup names, shared decks and reports are checked by nobody, so someone should
+read the Arena's chat and its open reports; Mako is off, and homework goes on without him; SAT names are matched by likeness
+only; question reports go to the editors; the examiners can't import a PDF. Nothing waits in the panel: what those who said no
+write shows at once, like everybody's. An account deleted now isn't revoked at Apple.
+
+*Nothing to repair*: the no of people whose accounts are merged, joined or enrolled meanwhile, and what waited of a deleted
+account. The database takes care of both, whatever image runs (00098).
+
+*Going back to the new image*:
+
+```bash
+cd /opt/makonbook-api && BEGAN=$(cat .rollback-began)
+# Homework finished without Mako stays finished when he is back.
+docker exec db psql -U postgres -d makonbook_api -c \
+  "UPDATE foundation_revisions SET asked_at = now() WHERE solution_opened_at IS NOT NULL AND explained_at IS NULL AND asked_at IS NULL;"
+[ -e .env.before-rollback ] && cp -p .env.before-rollback .env && docker compose pull && docker compose up -d && rm .env.before-rollback
+# What nobody checked: read it once.
+docker exec db psql -U postgres -d makonbook_api -c \
+  "SELECT id, channel, created_at, body FROM arena_messages WHERE created_at >= '$BEGAN' AND review = 'none' AND player_id IS NOT NULL ORDER BY id;"
+docker exec db psql -U postgres -d makonbook_api -c \
+  "SELECT code, name FROM arena_cups WHERE created_at >= '$BEGAN'; SELECT title, description FROM vocab_user_decks WHERE published_at >= '$BEGAN';"
+```
+
+A message that must go: report it in the app, and take it down under Arena moderation. A text that waited since before the
+rollback may be older than what the person has now: refuse it if so.
+
+Undoing the migrations as well (`migrate down` twice, with the new image) forgets everybody's answers, the reports, what still
+waits and what is still to revoke at Apple.
+
+```bash
+docker exec db psql -U postgres -d makonbook_api -c \
+  "SELECT what, allowed, count(*) FROM person_permissions GROUP BY 1, 2;"
+```
+
 ## Support teachers without a HolliHop card (migrations 00093 to 00095; spec 36.6)
 
 **What it does.** Support → Teachers → *Add a support teacher* → *New support teacher* makes the account of someone
@@ -1257,7 +1330,7 @@ who came from an account made here keeps their access when their lessons in Holl
 too, with the next sync. A card *deleted* in HolliHop can't be switched on again: add the person as a new support teacher.
 
 **"Try again in a few seconds"** (503) in the panel or at a sign-in: a sync was giving out phone numbers for longer than 5
-seconds. Nothing was saved; the same thing works a moment later.
+seconds. Nothing was saved; the same thing works a moment later (an SMS code too: it is spent only with the number).
 
 **When something is wrong.** `docker compose logs worker | grep "support teacher's account"` says who was joined, and who
 couldn't be and why (ids only; numbers are never in the log). A joined pair can't be taken apart by itself: Support → the
@@ -1465,9 +1538,60 @@ are. The app finds this origin in `/v1/app/config` (`web_origin`).
 Google and Telegram). In the Apple Developer account, turn on the *Sign in
 with Apple* capability for the App ID `uz.makonbook.app` (the iOS build then
 carries the entitlement). In `.env`: `APPLE_CLIENT_ID=uz.makonbook.app`,
-`docker compose up -d`. No key or secret: the app sends Apple's signed
+`docker compose up -d`. Signing in needs no key: the app sends Apple's signed
 identity token and the API checks it against Apple's published keys. To turn
 it off, empty the setting; the app hides the button.
+
+**Apple's key, for deleted accounts** (spec 21.9; Apple asks for it in its
+review). When someone deletes their account, the server also ends their Sign
+in with Apple at Apple. That needs a key only the owner of the Apple Developer
+account (or an admin of it) can make:
+
+1. https://developer.apple.com/account → *Certificates, Identifiers &
+   Profiles* → **Keys** → **+**.
+2. Name it, for example `SATMAKON sign in`. Tick **Sign in with Apple** →
+   **Configure** → *Primary App ID*: `uz.makonbook.app` → *Save* → *Continue* →
+   *Register*.
+3. **Download** the file `AuthKey_XXXXXXXXXX.p8`. Apple gives it **once**: keep
+   a copy where the school keeps its passwords. The ten letters and digits in
+   its name are the **Key ID** (the page shows it too).
+4. The **Team ID**: https://developer.apple.com/account → *Membership
+   details*, also ten letters and digits.
+5. Copy the file to the server, and turn it into one line there:
+   `base64 -w0 AuthKey_XXXXXXXXXX.p8`. In `.env`:
+
+   ```
+   APPLE_TEAM_ID=<Team ID>
+   APPLE_KEY_ID=<Key ID>
+   APPLE_PRIVATE_KEY=<the line base64 printed>
+   ```
+
+   All three or none; the key is a secret. Delete the file from the server
+   (`shred -u`), then `docker compose up -d`.
+
+`docker compose logs api worker | grep -i apple` must not say
+`APPLE_PRIVATE_KEY can't be used`. Set the key **before** the phone app with
+Sign in with Apple is released: only sign-ins after that leave what revoking
+needs (the app can also send a new code with the deletion). Without the key
+everything works as before, and the log says `an account was deleted without
+revoking its Sign in with Apple`. What Apple refuses for the moment is tried
+again by the worker for about three weeks; what still waits:
+
+```bash
+docker exec db psql -U postgres -d makonbook_api -c \
+  "SELECT id, tries, next_at, created_at FROM apple_revocations ORDER BY id;"
+```
+
+At Apple there is one permission for each person and app, and revoking ends it as a whole. So when someone deletes their
+account and signs in with Apple again before the worker came by (a minute; longer while Apple is out of reach), the old one is no longer
+revoked: the new account's deletion does it. Only a sign-in in the same second as the worker's call can still be ended; the
+person then signs in once more.
+
+The tokens are stored as Apple gives them, so they are in the backups too. Without the key, which is only in `.env`, they are of
+no use to anybody.
+
+A key that leaked: *Revoke* it on the same page at Apple, make a new one, and
+change the three lines.
 
 **Telegram sign-in** (Telegram's OpenID Connect login; it can share the
 person's verified phone, so no SMS is needed). A bot of its own, not the

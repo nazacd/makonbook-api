@@ -11,6 +11,7 @@ import (
 	"github.com/nazacd/makonbook-api/internal/admin"
 	"github.com/nazacd/makonbook-api/internal/auth"
 	"github.com/nazacd/makonbook-api/internal/people"
+	"github.com/nazacd/makonbook-api/internal/permissions"
 	"github.com/nazacd/makonbook-api/internal/platform/httpx"
 	"github.com/nazacd/makonbook-api/internal/practice"
 )
@@ -104,6 +105,8 @@ func (h *Handler) fail(w http.ResponseWriter, r *http.Request, what string, err 
 		httpx.WriteError(w, r, http.StatusNotFound, httpx.CodeNotFound, "not found")
 	case errors.Is(err, ErrForbidden), errors.Is(err, ErrForbiddenSet):
 		httpx.WriteError(w, r, http.StatusForbidden, httpx.CodeForbidden, err.Error())
+	case errors.Is(err, permissions.ErrAIRefused):
+		httpx.WriteError(w, r, http.StatusForbidden, permissions.CodeAINotAllowed, err.Error())
 	case errors.Is(err, practice.ErrMarkerUnavailable):
 		httpx.WriteError(w, r, http.StatusServiceUnavailable, CodeMarkerUnavailable, "typed maths can't be marked at the moment: try again in a minute")
 	default:

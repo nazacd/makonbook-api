@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"image"
 	"image/png"
@@ -54,6 +55,10 @@ type Tools interface {
 	Extract(ctx context.Context, pdf []byte, first, last int) ([]byte, error)
 	SVG(ctx context.Context, svg []byte, width int) ([]byte, error)
 }
+
+// ErrStop, in a Reader's error, ends the import there: nothing more may be
+// asked (where a failed request otherwise only flags its question).
+var ErrStop = errors.New("the import was stopped")
 
 // Options is how an import differs from the exam library's (the zero value).
 type Options struct {
@@ -1274,7 +1279,7 @@ func (s *Importer) solveAll(ctx context.Context, b Book, qs []Question, save fun
 			for w := range ch {
 				out, u, err := s.solveOne(ctx, b.Subject(), w.x)
 				mu.Lock()
-				if err != nil && ctx.Err() != nil {
+				if err != nil {
 					if firstErr == nil {
 						firstErr = err
 					}
@@ -1312,7 +1317,7 @@ func unreadQuestion(x Question) bool {
 }
 
 // solveOne is one solution; a failed one is kept with its error (the
-// question is flagged), only the context's end stops the import.
+// question is flagged), only the context's end and ErrStop stop the import.
 func (s *Importer) solveOne(ctx context.Context, subject string, x Question) (Solve, Usage, error) {
 	in := SolveInput{Subject: subject, Type: x.Type, Stem: x.Stem, Choices: x.Choices, Domains: practice.Taxonomy[subject]}
 	if x.Passage != nil {
@@ -1329,7 +1334,7 @@ func (s *Importer) solveOne(ctx context.Context, subject string, x Question) (So
 	out, u, err := s.Reader.Solve(ctx, in)
 	sv := Solve{Model: s.Reader.Model()}
 	if err != nil {
-		if ctx.Err() != nil {
+		if ctx.Err() != nil || errors.Is(err, ErrStop) {
 			return sv, u, err
 		}
 		sv.Error = clip(err.Error(), 300)

@@ -73,6 +73,7 @@ type PackageQuestion struct {
 	Own        bool   `json:"-"`
 	AnswerKind string `json:"-"` // how it is answered (HowAnswered)
 	Subject    string `json:"-"` // math or english
+	NoAI       bool   `json:"-"` // its teacher doesn't want it to go to the AI (spec 45.1): Mako is off for it
 }
 
 // PackageImage is an image file the device downloads beside the package.

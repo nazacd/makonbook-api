@@ -28,6 +28,7 @@ import { RatingSettingsPage } from "./pages/RatingSettings";
 import { SessionPage } from "./pages/Session";
 import { SetupPage } from "./pages/Setup";
 import { TermGradesPage } from "./pages/TermGrades";
+import { MakoReportsPage } from "./pages/MakoReports";
 import { ReportsPage } from "./pages/Reports";
 import { WritesPage } from "./pages/Writes";
 import "@fontsource-variable/nunito/wght.css";
@@ -283,6 +284,7 @@ const router = createBrowserRouter([
         }),
       },
       { path: "reports", element: <ReportsPage /> },
+      { path: "reports/mako", element: <MakoReportsPage /> },
       { path: "arena", element: <ArenaPage /> },
       { path: "access", element: <AccessPage /> },
       // Practice pages load on first visit: the editor's math and text

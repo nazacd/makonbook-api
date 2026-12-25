@@ -658,7 +658,9 @@ func (s *Service) ownQuestions(ctx context.Context, ids []string) (map[string]pr
 		x := read(ownhomeworkdb.HomeworkSetQuestion{ID: r.ID, SetID: r.SetID, Number: r.Number, Type: r.Type, Passage: r.Passage, Stem: r.Stem,
 			Choices: r.Choices, Figures: r.Figures, Correct: r.Correct, Accepted: r.Accepted, Explanation: r.Explanation, Domain: r.Domain,
 			Skill: r.Skill, Difficulty: r.Difficulty, Version: r.Version})
-		out[uuidText(r.ID)] = x.packaged(r.Subject)
+		q := x.packaged(r.Subject)
+		q.NoAI = r.NoAi
+		out[q.ID] = q
 	}
 	return out, nil
 }

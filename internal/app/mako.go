@@ -8,6 +8,7 @@ import (
 
 	"github.com/nazacd/makonbook-api/internal/demo"
 	"github.com/nazacd/makonbook-api/internal/foundation"
+	"github.com/nazacd/makonbook-api/internal/permissions"
 	"github.com/nazacd/makonbook-api/internal/tutor"
 )
 
@@ -33,6 +34,8 @@ func (m courseMako) Explain(ctx context.Context, r foundation.ExplainRequest) (f
 		return foundation.Explanation{}, &foundation.TutorLimitError{Next: m.t.NextDay()}
 	case errors.Is(err, tutor.ErrBusy):
 		return foundation.Explanation{}, foundation.ErrTutorBusy
+	case errors.Is(err, permissions.ErrAIRefused):
+		return foundation.Explanation{}, err // an answer of theirs, not a failure: the mistake doesn't need him
 	case errors.Is(err, tutor.ErrNotEnrolled):
 		return foundation.Explanation{}, foundation.ErrEnrolledOnly
 	case ctx.Err() != nil:

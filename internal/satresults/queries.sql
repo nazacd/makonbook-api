@@ -520,6 +520,20 @@ ORDER BY office_id, result_id DESC;
 SELECT student_id, same, reason FROM sat_name_checks
 WHERE name_key = @name_key AND student_id = ANY(@student_ids::int[]) AND prompt = @prompt;
 
+-- Everyone who said no to the AI (spec 45.1), by every name they have here.
+-- name: NoAINames :many
+SELECT p.person_kind, p.person_id, coalesce(s.first_name, t.first_name, '')::text AS first_name, coalesce(s.last_name, t.last_name, '')::text AS last_name,
+       coalesce(s.first_name_custom, t.first_name_custom, s.first_name, t.first_name, '')::text AS own_first,
+       coalesce(s.last_name_custom, t.last_name_custom, s.last_name, t.last_name, '')::text AS own_last,
+       coalesce(e.name, '')::text AS staff_name, -- as the office's staff list has them (spec 44)
+       coalesce((SELECT string_agg(w.body, ' ' ORDER BY w.kind) FROM moderation_waiting w
+                 WHERE w.person_kind = p.person_kind AND w.person_id = p.person_id AND w.kind IN ('first_name', 'last_name')), '')::text AS waiting
+FROM person_permissions p
+LEFT JOIN students s ON p.person_kind = 'student' AND s.client_id = p.person_id
+LEFT JOIN teachers t ON p.person_kind = 'teacher' AND t.id = p.person_id
+LEFT JOIN staff e ON p.person_kind = 'teacher' AND e.teacher_id = p.person_id
+WHERE p.what = 'ai' AND NOT p.allowed;
+
 -- name: SaveNameCheck :exec
 INSERT INTO sat_name_checks (name_key, student_id, same, reason, model, prompt)
 VALUES (@name_key, @student_id, @same, @reason, @model, @prompt)

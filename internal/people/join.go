@@ -140,6 +140,8 @@ var teacherRefsByHand = map[string]string{
 	"admin_sessions.member_id":               "joinRest",
 	"arena_players.person_id":                "joinRest",
 	"data_quality_issues.person_id":          "joinRest",
+	"person_permissions.person_id":           "the join's line in the support log moves them (00098)",
+	"moderation_waiting.person_id":           "the join's line in the support log moves them (00098)",
 	"support_joins.account_id":               "goes with the account: the support log has the join",
 	"support_joins.person_id":                "HolliHop's person, never an office account",
 }
