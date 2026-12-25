@@ -14,6 +14,7 @@ import (
 
 	"github.com/nazacd/makonbook-api/internal/platform/alert"
 	"github.com/nazacd/makonbook-api/internal/platform/postgres"
+	"github.com/nazacd/makonbook-api/internal/platform/scope"
 	"github.com/nazacd/makonbook-api/internal/push"
 	"github.com/nazacd/makonbook-api/internal/rating/ratingdb"
 )
@@ -387,8 +388,37 @@ func (s *Service) settleWeek(ctx context.Context, group int32, sp span, fine int
 		if err := toldOff(ctx, q, sp, groups); err != nil {
 			return err
 		}
-		if why := g.notCounted(); why != nil {
-			return settle(outcomeExcused, *why, nil, all...)
+		pay := whoPays(g.taught)
+		// Whose a missing rating's fine is; nobody's when it isn't missing. The
+		// share of one who has gone (they weren't among r's teachers when the
+		// week closed) is nobody's.
+		owes := func(r ratingdb.OpenWeekObligationsRow) []int32 {
+			st := g.student(r.StudentClientID)
+			if st == nil || !st.owed || st.rated() {
+				return []int32{}
+			}
+			return slices.DeleteFunc(slices.Clone(pay), func(t int32) bool { return !slices.Contains(r.TeacherIds, t) })
+		}
+		if g.off {
+			// Who would have owed is kept, to tell the managers what the mark
+			// cost (WeekUnfined); nobody, in a week that wouldn't count anyway.
+			why, late, err := s.factSkip(ctx, q, sp)
+			if err != nil {
+				return err
+			}
+			for _, r := range rows {
+				owe := owes(r)
+				if g.unwritten || (why != "" && !late) {
+					owe = []int32{}
+				}
+				if err := settle(outcomeExcused, SkipWeekOff, owe, r.ID); err != nil {
+					return err
+				}
+			}
+			return nil
+		}
+		if g.skip != "" {
+			return settle(outcomeExcused, g.skip, nil, all...)
 		}
 		missed := func(r ratingdb.OpenWeekObligationsRow) bool {
 			st := g.student(r.StudentClientID)
@@ -397,7 +427,6 @@ func (s *Service) settleWeek(ctx context.Context, group int32, sp span, fine int
 		if (g.unwritten || len(g.taught) == 0) && slices.ContainsFunc(rows, missed) {
 			return settle(outcomeExcused, SkipTeachers, nil, all...)
 		}
-		pay := whoPays(g.taught)
 		for _, r := range rows {
 			if !missed(r) {
 				outcome := outcomeExcused
@@ -409,9 +438,7 @@ func (s *Service) settleWeek(ctx context.Context, group int32, sp span, fine int
 				}
 				continue
 			}
-			// The share of one who has gone (they weren't among r's teachers
-			// when the week closed) is nobody's.
-			owe := slices.DeleteFunc(slices.Clone(pay), func(t int32) bool { return !slices.Contains(r.TeacherIds, t) })
+			owe := owes(r)
 			if len(owe) == 0 {
 				if err := settle(outcomeExcused, "", nil, r.ID); err != nil {
 					return err
@@ -444,15 +471,18 @@ const groupsNamed = 10
 
 // skipWords are the reasons as the admins' summary says them.
 var skipWords = map[string]string{
-	SkipWeekOff: "the office marked it as a week off",
-	SkipDays:    "HolliHop's lesson days of the week couldn't be read, so it isn't known which lessons were held",
-	SkipWorker:  "the platform was down in the week's last hours",
+	SkipDays:   "HolliHop's lesson days of the week couldn't be read, so it isn't known which lessons were held",
+	SkipWorker: "the platform was down in the week's last hours",
 }
 
 // ReportWeeks sends the admins one summary for each settled week that has
 // none yet (looking back 90 days, so an outage is caught up): the figures, or
 // that the week wasn't counted and why.
 func (s *Service) ReportWeeks(ctx context.Context, today time.Time, notifier alert.Notifier, adminURL string) (int, error) {
+	cfg, err := s.settings(ctx)
+	if err != nil {
+		return 0, err
+	}
 	q := ratingdb.New(s.pool)
 	weeks, err := q.UnreportedWeeks(ctx, date(today.AddDate(0, 0, -weeksBack)))
 	if err != nil {
@@ -460,7 +490,7 @@ func (s *Service) ReportWeeks(ctx context.Context, today time.Time, notifier ale
 	}
 	sent := 0
 	for _, w := range weeks {
-		msg, err := weekSummary(ctx, q, w)
+		msg, err := weekSummary(ctx, q, w, s.spanOf(w.Week.Time, cfg))
 		if err != nil {
 			return sent, err
 		}
@@ -483,7 +513,9 @@ func (s *Service) ReportWeeks(ctx context.Context, today time.Time, notifier ale
 }
 
 // weekSummary is a settled week in words; "" when no group had to be rated.
-func weekSummary(ctx context.Context, q *ratingdb.Queries, w ratingdb.UnreportedWeeksRow) (string, error) {
+// (The reasons people typed aren't in it: they are in the panel, and may name
+// somebody.)
+func weekSummary(ctx context.Context, q *ratingdb.Queries, w ratingdb.UnreportedWeeksRow, sp span) (string, error) {
 	if !w.Asked {
 		return "", nil
 	}
@@ -491,24 +523,37 @@ func weekSummary(ctx context.Context, q *ratingdb.Queries, w ratingdb.Unreported
 	if w.Recounted {
 		head += "counted after all, the mark as a week off was taken back. "
 	}
-	if w.NotCounted.Valid {
-		msg := head + "this week was not counted, and nobody is fined: " + skipWords[w.NotCounted.String]
-		if w.Note != "" {
-			msg += " (" + w.Note + ")"
-		}
-		return msg + ".", nil
-	}
-	var more []string
-	offs, err := q.WeeksOff(ctx, w.Week)
+	log, err := q.WeekOffLog(ctx, w.Week)
 	if err != nil {
 		return "", err
 	}
-	for _, o := range offs {
-		what := "Not counted: " + o.Office + ", marked as a week off"
-		if o.Reason != "" {
-			what += " (" + o.Reason + ")"
+	marks, err := offMarks(ctx, q, log, sp, scope.Offices{All: true})
+	if err != nil {
+		return "", err
+	}
+	school := skipWords[w.NotCounted.String] + "."
+	var more []string
+	for _, m := range marks {
+		no := ""
+		switch n := len(m.students); {
+		case n == 1:
+			no = " No fine for 1 student who wasn't rated."
+		case n > 1:
+			no = fmt.Sprintf(" No fine for %d students who weren't rated.", n)
 		}
-		more = append(more, what+".")
+		switch {
+		case m.back != "" && len(m.students) > 0:
+			more = append(more, fmt.Sprintf("No fine for %s in %s: their teachers had been told that it was a week off. Marked by %s, taken back by %s.",
+				plural(len(m.students), "student"), m.whose(), m.by, m.back))
+		case m.back != "":
+		case m.office.Valid:
+			more = append(more, "Not counted: "+m.whose()+", marked as a week off by "+m.by+"."+no)
+		default:
+			school = "the whole school was marked as a week off by " + m.by + "." + no
+		}
+	}
+	if w.NotCounted.Valid {
+		return strings.Join(append([]string{head + "this week was not counted, and nobody is fined: " + school}, more...), "\n"), nil
 	}
 	groups, err := q.WeekGroupsNoTeacher(ctx, w.Week)
 	if err != nil {
@@ -534,9 +579,6 @@ func weekSummary(ctx context.Context, q *ratingdb.Queries, w ratingdb.Unreported
 	msg := head + fmt.Sprintf("%d due, %d given, %d missed", w.Expected, w.Completed, w.Missed)
 	if w.OpenUzs > 0 {
 		msg += fmt.Sprintf(" (%s UZS in fines to review)", thousands(w.OpenUzs))
-	}
-	if w.Unfined > 0 {
-		more = append([]string{fmt.Sprintf("No fine for %d of them: their teachers had been told that it was a week off.", w.Unfined)}, more...)
 	}
 	return strings.Join(append([]string{msg + "."}, more...), "\n"), nil
 }
