@@ -16813,7 +16813,7 @@ components:
               description: Every mark and taking back of this week, newest first
               items:
                 type: object
-                required: [office_id, office, off, reason, by, at]
+                required: [office_id, office, off, reason, by, at, students]
                 properties:
                   office_id: { type: [integer, "null"] }
                   office: { type: string }
@@ -16821,6 +16821,7 @@ components:
                   reason: { type: string }
                   by: { type: string }
                   at: { type: string, format: date-time }
+                  students: { type: integer, description: "Students not rated whom nobody is fined for because of this mark (in the admin's branches); 0 until the week is settled" }
             waiting_until: { type: [string, "null"], format: date-time, description: "The usual time has passed, and the week waits until then at most for HolliHop's lesson days to be read" }
             can_mark_off: { type: boolean, description: "The week isn't settled yet" }
             fines: { type: integer }

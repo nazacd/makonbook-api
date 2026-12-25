@@ -325,7 +325,7 @@ func TestMarkingAWeekOff(t *testing.T) {
 	}
 	var told notes
 	if _, err := e.svc.ReportWeeks(ctx, day("2027-01-11"), &told, ""); err != nil || len(told) != 1 ||
-		told[0] != "Weekly ratings, 4 to 10 January 2027: 2 due, 0 given, 2 missed (10,000 UZS in fines to review).\nNot counted: Novza, marked as a week off (Power cut)." {
+		told[0] != "Weekly ratings, 4 to 10 January 2027: 2 due, 0 given, 2 missed (10,000 UZS in fines to review).\nNot counted: Novza, marked as a week off by Aziz. No fine for 3 students who weren't rated." {
 		t.Fatalf("the summary: %q %v", told, err)
 	}
 	// Settled: no mark, and none taken back.
@@ -359,7 +359,7 @@ func TestMarkingAWeekOff(t *testing.T) {
 	}
 	told = nil
 	if _, err := e.svc.ReportWeeks(ctx, day("2027-01-18"), &told, "https://admin.example"); err != nil || len(told) != 1 ||
-		told[0] != "Weekly ratings, 11 to 17 January 2027: this week was not counted, and nobody is fined: the office marked it as a week off (Holiday).\nhttps://admin.example/rating/weeks?week=2027-01-11" {
+		told[0] != "Weekly ratings, 11 to 17 January 2027: this week was not counted, and nobody is fined: the whole school was marked as a week off by Aziz. No fine for 3 students who weren't rated.\nhttps://admin.example/rating/weeks?week=2027-01-11" {
 		t.Fatalf("the summary of a week off: %q %v", told, err)
 	}
 	// The panel: the week without figures, in its month's report too.

@@ -385,6 +385,7 @@ function WeekOff({ week: d, officeId }: { week: RatingWeek; officeId: number | u
               {l.off
                 ? t('{when}: {name} marked it as off ({whose}): {reason}', { when: dateTime(l.at), name: l.by, whose: whose(l), reason: l.reason })
                 : t('{when}: {name} took the mark back ({whose}): {reason}', { when: dateTime(l.at), name: l.by, whose: whose(l), reason: l.reason })}
+              {l.students > 0 && <strong> {tn(l.students, 'No fine for {n} student who wasn’t rated.', 'No fine for {n} students who weren’t rated.')}</strong>}
             </li>
           ))}
         </ul>
