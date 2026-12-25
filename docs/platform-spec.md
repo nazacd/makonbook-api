@@ -1821,7 +1821,7 @@ always empty, and the term grades (30). The phone app's parents' screens show it
 ### 29.12 Weekly ratings (built; D75)
 From the Monday the office sets a teacher rates each student **once a week**. Until then everything above holds as it is.
 Built in `internal/rating` (`weeks.go`: what a week is and the teachers' side, `weekops.go`: the worker's, `suggest.go`,
-`weekadmin.go`); migration 00098.
+`weekadmin.go`); migration 00099.
 - **The switch** (`rating_settings.weekly_from`, null at first): `PUT /v1/admin/rating/weekly {from}`, a Monday **still to
   come** (422 otherwise), or null to take it back. Once it has come it stays (`409 weekly_started`): a week is never
   counted by both rules. The lessons before it are settled by 29.7 and 29.8, however late they close; for the ones from

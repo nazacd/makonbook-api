@@ -1297,14 +1297,14 @@ docker exec db psql -U postgres -d makonbook_api -c \
   "SELECT count(*) FILTER (WHERE deactivated_at IS NULL) AS switched_on, count(*) AS made_here FROM teachers WHERE source = 'office';"
 ```
 
-## Weekly ratings (migration 00098; spec 29.12)
+## Weekly ratings (migration 00099; spec 29.12)
 
 **What it does.** From a Monday the office chooses, a teacher rates each student of a group once a week (0 to 5, by
 Sunday 23:59) instead of lesson by lesson; each student missed in a group that is switched on is one fine. **Nothing
 changes until that Monday is set**: the API and the panel can go live before the phone app and the web.
 
 **Deploy.** Nothing new in `.env`. `docker compose pull && docker compose run --rm api migrate up && docker compose up -d`.
-00098 makes new tables and changes only the rating's small ones; it waits at most 5 seconds for a lock and then gives up
+00099 makes new tables and changes only the rating's small ones; it waits at most 5 seconds for a lock and then gives up
 with "canceling statement due to lock timeout" (nothing of it is applied: run it again a minute later). The old API and
 worker work on beside the new schema.
 
