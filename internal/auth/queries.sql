@@ -51,10 +51,12 @@ VALUES (@person_kind, @person_id, @username)
 ON CONFLICT (person_kind, person_id) DO UPDATE
 SET username = EXCLUDED.username;
 
+-- The answer's person is the card's teacher for an account joined to it at
+-- this moment (00095).
 -- name: CreateSession :one
 INSERT INTO auth_sessions (token_hash, person_kind, person_id, device_id, expires_at)
 VALUES (@token_hash, @person_kind, @person_id, @device_id, @expires_at)
-RETURNING id, created_at;
+RETURNING id, person_id, created_at;
 
 -- A live session together with the person's credentials row (if any), so a
 -- request needs one auth query.

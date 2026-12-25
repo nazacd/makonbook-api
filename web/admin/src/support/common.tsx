@@ -1,7 +1,7 @@
 import { Star } from 'lucide-react';
 import { useState } from 'react';
 
-import type { SupportSession, SupportWindow } from '../api/hooks';
+import type { SupportSession, SupportTeacherInput, SupportWindow } from '../api/hooks';
 import { msg, num, t } from '../i18n';
 import { clock, formatDay, schoolDayOf } from '../lib/dates';
 import { weekday } from '../school/charts';
@@ -76,5 +76,99 @@ export function HoursEditor({ hours, saving, onSave, error }: { hours: SupportWi
       </div>
       {error}
     </div>
+  );
+}
+
+type Subject = 'english' | 'math';
+
+/** What students read about a support teacher, as the form holds it. */
+export type SupportRecord = {
+  office: number;
+  subjects: Subject[];
+  headline: string;
+  bio: string;
+  languages: string;
+  room: string;
+  link: string;
+  notice: number;
+};
+
+/** Two fields a row where they fit. */
+export const FIELDS = { gridTemplateColumns: 'repeat(auto-fit, minmax(min(200px, 100%), 1fr))', gap: 12 };
+
+export const recordInput = (r: SupportRecord, active: boolean): SupportTeacherInput => ({
+  office_id: r.office,
+  active,
+  subjects: r.subjects.length === 2 ? [] : r.subjects,
+  headline: r.headline,
+  bio: r.bio,
+  languages: r.languages,
+  room: r.room,
+  meeting_link: r.link,
+  notice_hours: r.notice,
+});
+
+export function BranchAndSubjects({ value: r, onChange, offices }: { value: SupportRecord; onChange: (r: SupportRecord) => void; offices: { id: number; name: string }[] }) {
+  const toggle = (s: Subject) => onChange({ ...r, subjects: r.subjects.includes(s) ? r.subjects.filter((x) => x !== s) : [...r.subjects, s] });
+  return (
+    <div className="grid-2" style={FIELDS}>
+      <div className="field">
+        <label htmlFor="s-office">{t('Branch')}</label>
+        <select id="s-office" className="select" value={r.office} onChange={(e) => onChange({ ...r, office: Number(e.target.value) })}>
+          {offices.map((o) => (
+            <option key={o.id} value={o.id}>
+              {o.name}
+            </option>
+          ))}
+        </select>
+      </div>
+      <div className="field">
+        <label>{t('Subjects')}</label>
+        <div className="toolbar" style={{ gap: 14, minHeight: 36 }}>
+          {(['english', 'math'] as const).map((s) => (
+            <label key={s} className="check" style={{ fontWeight: 500 }}>
+              <input type="checkbox" checked={r.subjects.includes(s)} onChange={() => toggle(s)} /> {t(SUBJECT[s])}
+            </label>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export function AboutFields({ value: r, onChange }: { value: SupportRecord; onChange: (r: SupportRecord) => void }) {
+  return (
+    <>
+      <div className="field">
+        <label htmlFor="s-headline">{t('Headline')}</label>
+        <input id="s-headline" className="input" maxLength={120} value={r.headline} onChange={(e) => onChange({ ...r, headline: e.target.value })} placeholder={t('Math support, algebra and data')} />
+      </div>
+      <div className="field">
+        <label htmlFor="s-bio">{t('About|bio')}</label>
+        <textarea id="s-bio" className="textarea" rows={4} maxLength={2000} value={r.bio} onChange={(e) => onChange({ ...r, bio: e.target.value })} />
+      </div>
+      <div className="grid-2" style={FIELDS}>
+        <div className="field">
+          <label htmlFor="s-lang">{t('Languages')}</label>
+          <input id="s-lang" className="input" maxLength={120} value={r.languages} onChange={(e) => onChange({ ...r, languages: e.target.value })} placeholder={t('Uzbek, Russian, English')} />
+        </div>
+        <div className="field">
+          <label htmlFor="s-room">{t('Room')}</label>
+          <input id="s-room" className="input" maxLength={80} value={r.room} onChange={(e) => onChange({ ...r, room: e.target.value })} placeholder={t('Room 4')} />
+        </div>
+        <div className="field">
+          <label htmlFor="s-link">{t('Online lesson link')}</label>
+          {/* i18n-ignore: an address, not words */}
+          <input id="s-link" className="input" type="url" maxLength={500} value={r.link} onChange={(e) => onChange({ ...r, link: e.target.value })} placeholder="https://meet.google.com/…" />
+        </div>
+        <div className="field">
+          <label htmlFor="s-notice">{t('Notice, in hours')}</label>
+          <input id="s-notice" className="input" type="number" min={0} max={72} value={r.notice} onChange={(e) => onChange({ ...r, notice: Math.max(0, Math.min(72, Number(e.target.value) || 0)) })} />
+        </div>
+      </div>
+      <p className="small muted" style={{ margin: 0 }}>
+        {t('Students join a session or cancel online until this long before it starts. The teacher can change the headline, about, languages, room and link themselves.')}
+      </p>
+    </>
   );
 }

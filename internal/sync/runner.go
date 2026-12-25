@@ -16,12 +16,14 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/nazacd/makonbook-api/internal/admin"
 	"github.com/nazacd/makonbook-api/internal/attendance"
 	"github.com/nazacd/makonbook-api/internal/auth"
 	"github.com/nazacd/makonbook-api/internal/hollihop"
 	"github.com/nazacd/makonbook-api/internal/lessons"
 	"github.com/nazacd/makonbook-api/internal/people"
 	"github.com/nazacd/makonbook-api/internal/platform/alert"
+	"github.com/nazacd/makonbook-api/internal/platform/scope"
 	"github.com/nazacd/makonbook-api/internal/sync/syncdb"
 )
 
@@ -340,6 +342,9 @@ func (r *Runner) run(ctx context.Context, rep *Report, since string, opts Option
 	}
 	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
 
+	snap.SupportRights = func(ctx context.Context, memberType string, memberID int32) (scope.Offices, error) {
+		return admin.SupportRights(ctx, tx, memberType, memberID)
+	}
 	if rep.People, err = people.Apply(ctx, tx, snap); err != nil {
 		return err
 	}
@@ -374,6 +379,13 @@ func (r *Runner) run(ctx context.Context, rep *Report, since string, opts Option
 	}
 	for _, l := range rep.People.Linked {
 		r.Log.Info("self-registered account enrolled", slog.Int("self_id", int(l.SelfID)), slog.Int("client_id", int(l.ClientID)))
+	}
+	for _, j := range rep.People.JoinedTeachers {
+		r.Log.Info("support teacher's account joined to their HolliHop card", slog.Int("account_id", int(j.AccountID)), slog.Int("teacher_id", int(j.TeacherID)))
+	}
+	for _, j := range rep.People.JoinsFailed {
+		r.Log.Error("support teacher's account not joined; it waits in the panel (Support, Same phone)",
+			slog.Int("account_id", int(j.AccountID)), slog.Int("teacher_id", int(j.TeacherID)), slog.String("err", j.Error))
 	}
 	return nil
 }

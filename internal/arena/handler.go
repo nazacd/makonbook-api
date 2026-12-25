@@ -105,6 +105,10 @@ func (h *Handler) Register(mux *http.ServeMux) {
 func (h *Handler) with(next func(http.ResponseWriter, *http.Request, arenadb.ArenaPlayer)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		p, _ := auth.PrincipalFrom(r.Context())
+		if p.Office { // a support teacher with no HolliHop card isn't a player (spec 36.6)
+			httpx.WriteError(w, r, http.StatusForbidden, httpx.CodeForbidden, "the Arena is for SAT MAKON's students and teachers")
+			return
+		}
 		key := p.Kind + ":" + strconv.Itoa(int(p.ID))
 		var player arenadb.ArenaPlayer
 		var err error

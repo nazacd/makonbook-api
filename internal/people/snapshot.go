@@ -5,7 +5,10 @@
 package people
 
 import (
+	"context"
 	"time"
+
+	"github.com/nazacd/makonbook-api/internal/platform/scope"
 )
 
 // StatusStudying is HolliHop's student status "Занимается" — the only status
@@ -39,6 +42,10 @@ type Snapshot struct {
 	// AllowMassChange lets the run drop many parents' numbers at once (see
 	// applyParents); an admin said the change is real.
 	AllowMassChange bool
+	// SupportRights gives the branches a member of the admin panel has the
+	// support right in now (admin.SupportRights): whose word an account made
+	// there still is (mayJoin). nil: nobody's.
+	SupportRights func(ctx context.Context, memberType string, memberID int32) (scope.Offices, error)
 }
 
 type Office struct {

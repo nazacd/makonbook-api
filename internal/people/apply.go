@@ -54,6 +54,12 @@ type Result struct {
 	// this run (spec 21). The caller moves what other features keep under
 	// the old id without a foreign key (auth.MoveStudent).
 	Linked []Link `json:"linked,omitempty"`
+
+	// JoinedTeachers are the office's support teachers' accounts that became
+	// HolliHop teachers in this run (spec 36.6); JoinsFailed those that
+	// should have and couldn't.
+	JoinedTeachers []Join        `json:"joined_teachers,omitempty"`
+	JoinsFailed    []JoinFailure `json:"joins_failed,omitempty"`
 }
 
 // SystemNumbers counts parents' numbers (each once) by HolliHop's
@@ -92,6 +98,9 @@ func Apply(ctx context.Context, tx pgx.Tx, s Snapshot) (Result, error) {
 	q := peopledb.New(tx)
 	var res Result
 
+	if err := LockPhones(ctx, tx); err != nil {
+		return res, fmt.Errorf("lock the numbers: %w", err)
+	}
 	before, err := q.CountActiveTeachers(ctx)
 	if err != nil {
 		return res, fmt.Errorf("count active teachers: %w", err)
@@ -118,6 +127,9 @@ func Apply(ctx context.Context, tx pgx.Tx, s Snapshot) (Result, error) {
 		return res, err
 	}
 	if err := linkSelfAccounts(ctx, q, plan, fresh, &res); err != nil {
+		return res, err
+	}
+	if err := joinOfficeAccounts(ctx, tx, q, &plan, s, &res); err != nil {
 		return res, err
 	}
 	if err := applyParents(ctx, q, s, &res); err != nil {
@@ -199,6 +211,20 @@ func applyGroups(ctx context.Context, q *peopledb.Queries, s Snapshot, res *Resu
 
 func applyTeachers(ctx context.Context, q *peopledb.Queries, s Snapshot, res *Result) error {
 	active := ActiveTeacherIDs(s)
+	// Someone whose account the office made stays a support teacher after
+	// HolliHop had a card for them, also when the card has no lessons any
+	// more or students don't find them: they go when they're fired there or
+	// switched off in the panel.
+	kept, err := q.JoinedSupportTeachers(ctx)
+	if err != nil {
+		return fmt.Errorf("support teachers joined: %w", err)
+	}
+	support := toSet(kept)
+	for _, t := range s.Teachers {
+		if support[t.ID] && !t.Fired {
+			active[t.ID] = true
+		}
+	}
 
 	existing, err := q.ListTeacherIDs(ctx)
 	if err != nil {
@@ -218,6 +244,14 @@ func applyTeachers(ctx context.Context, q *peopledb.Queries, s Snapshot, res *Re
 	}
 	if err := execBatch(len(rows), func() batchResults { return q.UpsertTeachers(ctx, rows) }); err != nil {
 		return fmt.Errorf("upsert teachers: %w", err)
+	}
+
+	present := make([]int32, 0, len(s.Teachers))
+	for _, t := range s.Teachers {
+		present = append(present, t.ID)
+	}
+	if err := q.MarkTeachersMissing(ctx, present); err != nil {
+		return fmt.Errorf("mark deleted teachers: %w", err)
 	}
 
 	activeIDs := keys(active)
@@ -290,8 +324,15 @@ func applyStudents(ctx context.Context, q *peopledb.Queries, s Snapshot, res *Re
 // loginPlan is who may log in with which number, and the issues of those
 // who may not (PlanLoginPhones over the active people after this run).
 type loginPlan struct {
-	login  map[PersonKey]string
-	issues []Issue
+	login   map[PersonKey]string
+	issues  []Issue
+	holders map[string][]phoneHolder // who in HolliHop has each number
+}
+
+// phoneHolder is an active HolliHop person with their names apart.
+type phoneHolder struct {
+	PersonKey
+	FirstName, LastName string
 }
 
 func planLoginPhones(ctx context.Context, q *peopledb.Queries) (loginPlan, error) {
@@ -304,7 +345,13 @@ func planLoginPhones(ctx context.Context, q *peopledb.Queries) (loginPlan, error
 		people = append(people, PersonPhone{Kind: r.PersonKind, ID: r.PersonID, PhoneRaw: r.PhoneRaw, Name: r.LastName + " " + r.FirstName})
 	}
 	login, issues := PlanLoginPhones(people)
-	return loginPlan{login: login, issues: issues}, nil
+	holders := map[string][]phoneHolder{}
+	for _, r := range rows {
+		if e164, ok := NormalizePhone(r.PhoneRaw); ok {
+			holders[e164] = append(holders[e164], phoneHolder{PersonKey{r.PersonKind, r.PersonID}, r.FirstName, r.LastName})
+		}
+	}
+	return loginPlan{login: login, issues: issues, holders: holders}, nil
 }
 
 // linkSelfAccounts handles enrolment (spec 21): a student stored for the first

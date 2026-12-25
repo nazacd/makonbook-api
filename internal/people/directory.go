@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -31,6 +32,9 @@ type Person struct {
 	// Registered: a student who signed up themselves and isn't (yet) in
 	// HolliHop (spec 21). Everyone else is enrolled.
 	Registered bool
+	// Office: a support teacher the office added in the panel, with no card
+	// in HolliHop (spec 36.6): they teach no group.
+	Office bool
 }
 
 // Directory is the read API of this feature. Other features (auth,
@@ -56,11 +60,12 @@ func (d *Directory) ByLoginPhone(ctx context.Context, phone string) (Person, err
 	}
 	r := rows[0]
 	p := person(r.Kind, r.ID, r.FirstName, r.LastName, r.LoginPhone, r.DeactivatedAt, r.ActivatedAt)
-	p.Registered = r.Source == SourceSelf
+	p.Registered, p.Office = r.Source == SourceSelf, r.Source == SourceOffice
 	return p, nil
 }
 
-// Get returns a stored person, active or not.
+// Get returns a stored person, active or not. An office account that was
+// joined to its HolliHop card (spec 36.6) is the card's teacher.
 func (d *Directory) Get(ctx context.Context, kind string, id int32) (Person, error) {
 	switch kind {
 	case KindStudent:
@@ -73,10 +78,17 @@ func (d *Directory) Get(ctx context.Context, kind string, id int32) (Person, err
 		return p, nil
 	case KindTeacher:
 		r, err := d.q.GetTeacher(ctx, id)
+		if errors.Is(err, pgx.ErrNoRows) && id <= lastOfficeID { // joined to their card a moment ago
+			if id, err = d.q.JoinedInto(ctx, strconv.Itoa(int(id))); err == nil {
+				r, err = d.q.GetTeacher(ctx, id)
+			}
+		}
 		if err != nil {
 			return Person{}, notFound(err)
 		}
-		return person(kind, r.ID, r.FirstName, r.LastName, r.LoginPhone, r.DeactivatedAt, r.ActivatedAt), nil
+		p := person(kind, r.ID, r.FirstName, r.LastName, r.LoginPhone, r.DeactivatedAt, r.ActivatedAt)
+		p.Office = r.Source == SourceOffice
+		return p, nil
 	default:
 		return Person{}, ErrNotFound
 	}
@@ -264,6 +276,12 @@ func (d *Directory) SetNames(ctx context.Context, kind string, id int32, firstNa
 		n, err = d.q.SetStudentNames(ctx, peopledb.SetStudentNamesParams{FirstName: first, LastName: last, ClientID: id})
 	case KindTeacher:
 		n, err = d.q.SetTeacherNames(ctx, peopledb.SetTeacherNamesParams{FirstName: first, LastName: last, ID: id})
+		if err == nil && n == 0 && id <= lastOfficeID { // joined to their card while this waited
+			if id, err = d.q.JoinedInto(ctx, strconv.Itoa(int(id))); err != nil {
+				return notFound(err)
+			}
+			n, err = d.q.SetTeacherNames(ctx, peopledb.SetTeacherNamesParams{FirstName: first, LastName: last, ID: id})
+		}
 	default:
 		return ErrNotFound
 	}

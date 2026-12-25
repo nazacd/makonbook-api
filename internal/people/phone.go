@@ -29,6 +29,10 @@ const (
 	// active students: a filler number, not a parent's. Nothing is sent to
 	// it and it can't be linked with the parents' bot.
 	IssueParentShared = "parent_phone_shared"
+	// IssueSupportAccount: the HolliHop person's number is a support
+	// teacher's account the office made in the panel (spec 36.6), and the
+	// two aren't surely one person (see joinOfficeAccounts).
+	IssueSupportAccount = "support_account_conflict"
 )
 
 // ParentPhoneMax is on how many active students a parent's number may be.
@@ -42,10 +46,11 @@ func MaskPhone(phone string) string {
 	return phone[:4] + " •• ••• •• " + phone[len(phone)-2:]
 }
 
-// Student sources, as stored in students.source.
+// Sources, as stored in students.source and teachers.source.
 const (
 	SourceHolliHop = "hollihop"
-	SourceSelf     = "self" // signed up themselves (spec 21)
+	SourceSelf     = "self"   // a student who signed up themselves (spec 21)
+	SourceOffice   = "office" // a support teacher the office added in the panel (spec 36.6)
 )
 
 // NormalizePhone turns a number as typed in HolliHop into E.164

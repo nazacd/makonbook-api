@@ -1,6 +1,16 @@
 package admin
 
-import "slices"
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/nazacd/makonbook-api/internal/admin/admindb"
+	"github.com/nazacd/makonbook-api/internal/platform/scope"
+)
 
 // Role is what someone is in the admin panel (spec 13.1): one a person. A
 // role is a fixed set of rights, which the API checks on every request; the
@@ -105,4 +115,20 @@ func (r Role) Grantable() []Role {
 		}
 	}
 	return out
+}
+
+// SupportRights is where a member has the support right now: nowhere when
+// they are off the access list, or their role has no support right.
+func SupportRights(ctx context.Context, db admindb.DBTX, memberType string, memberID int32) (scope.Offices, error) {
+	a, err := admindb.New(db).GetAccess(ctx, admindb.GetAccessParams{MemberType: memberType, MemberID: memberID})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return scope.Offices{}, nil
+	}
+	if err != nil {
+		return scope.Offices{}, fmt.Errorf("access of %s %d: %w", memberType, memberID, err)
+	}
+	if p := principal(a); p.Has(RightSupport) {
+		return p.Scope(), nil
+	}
+	return scope.Offices{}, nil
 }

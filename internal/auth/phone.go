@@ -83,50 +83,51 @@ func (s *Service) VerifyMyPhone(ctx context.Context, pr Principal, raw, code, de
 // It answers a new session for whoever has the phone afterwards.
 func (s *Service) applyPhone(ctx context.Context, u people.Person, phone string,
 	consume func(*authdb.Queries) (*TelegramAccount, error), deviceID string) (LoginResult, error) {
-	tx, err := s.db.Begin(ctx)
-	if err != nil {
-		return LoginResult{}, err
-	}
-	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
-	q := authdb.New(tx)
-	dir := people.NewDirectory(tx)
-	var tg *TelegramAccount
-	if consume != nil {
-		if tg, err = consume(q); err != nil {
-			return LoginResult{}, err
+	// Numbers are given out one at a time (the sync, the panel, here).
+	var res LoginResult
+	err := people.GiveNumbers(ctx, s.db, func(tx pgx.Tx) error {
+		q := authdb.New(tx)
+		dir := people.NewDirectory(tx)
+		var tg *TelegramAccount
+		var err error
+		if consume != nil {
+			if tg, err = consume(q); err != nil {
+				return err
+			}
 		}
-	}
 
-	var target people.Person
-	o, owned, err := phoneOwner(ctx, dir, phone)
-	switch {
-	case err != nil:
-		return LoginResult{}, err
-	case !owned || (o.Kind == u.Kind && o.ID == u.ID):
-		if err := people.SetSelfPhone(ctx, tx, u.ID, phone); errors.Is(err, people.ErrNotFound) {
-			return LoginResult{}, ErrPhoneSet
-		} else if err != nil {
-			return LoginResult{}, err
+		var target people.Person
+		o, owned, err := phoneOwner(ctx, dir, phone)
+		switch {
+		case err != nil:
+			return err
+		case !owned || (o.Kind == u.Kind && o.ID == u.ID):
+			if err := people.SetSelfPhone(ctx, tx, u.ID, phone); errors.Is(err, people.ErrNotFound) {
+				return ErrPhoneSet
+			} else if err != nil {
+				return err
+			}
+			if target, err = dir.Get(ctx, u.Kind, u.ID); err != nil {
+				return err
+			}
+		default:
+			if err := mergeInto(ctx, q, tx, u, o); err != nil {
+				return err
+			}
+			target = o
 		}
-		if target, err = dir.Get(ctx, u.Kind, u.ID); err != nil {
-			return LoginResult{}, err
+		if tg != nil {
+			if err := linkTelegramIfFree(ctx, q, dir, target, *tg); err != nil {
+				return err
+			}
 		}
-	default:
-		if err := mergeInto(ctx, q, tx, u, o); err != nil {
-			return LoginResult{}, err
-		}
-		target = o
-	}
-	if tg != nil {
-		if err := linkTelegramIfFree(ctx, q, dir, target, *tg); err != nil {
-			return LoginResult{}, err
-		}
-	}
-	res, err := s.signInPerson(ctx, q, target, deviceID)
+		res, err = s.signInPerson(ctx, q, target, deviceID)
+		return err
+	})
 	if err != nil {
 		return LoginResult{}, err
 	}
-	return res, tx.Commit(ctx)
+	return res, nil
 }
 
 // mergeInto folds u (a registered student) into o, inside tx.
@@ -242,29 +243,23 @@ var ErrNotMergeable = errors.New("these accounts can't be merged")
 // student everything done), then the number logs that person in and the
 // issue is resolved. The web account's sessions end.
 func (s *Service) MergeWebAccount(ctx context.Context, from int32, toKind string, toID int32, phone string) error {
-	tx, err := s.db.Begin(ctx)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
-	dir := people.NewDirectory(tx)
-	u, err := dir.Get(ctx, people.KindStudent, from)
-	if errors.Is(err, people.ErrNotFound) || (err == nil && (!u.Registered || u.LoginPhone != phone)) {
-		return ErrNotMergeable
-	} else if err != nil {
-		return err
-	}
-	o, err := dir.Get(ctx, toKind, toID)
-	if errors.Is(err, people.ErrNotFound) || (err == nil && (!o.Active || o.Registered)) {
-		return ErrNotMergeable
-	} else if err != nil {
-		return err
-	}
-	if err := mergeInto(ctx, authdb.New(tx), tx, u, o); err != nil {
-		return err
-	}
-	if err := people.SettleSelfAccountConflict(ctx, tx, o.Kind, o.ID, phone); err != nil {
-		return err
-	}
-	return tx.Commit(ctx)
+	return people.GiveNumbers(ctx, s.db, func(tx pgx.Tx) error {
+		dir := people.NewDirectory(tx)
+		u, err := dir.Get(ctx, people.KindStudent, from)
+		if errors.Is(err, people.ErrNotFound) || (err == nil && (!u.Registered || u.LoginPhone != phone)) {
+			return ErrNotMergeable
+		} else if err != nil {
+			return err
+		}
+		o, err := dir.Get(ctx, toKind, toID)
+		if errors.Is(err, people.ErrNotFound) || (err == nil && (!o.Active || o.Registered)) {
+			return ErrNotMergeable
+		} else if err != nil {
+			return err
+		}
+		if err := mergeInto(ctx, authdb.New(tx), tx, u, o); err != nil {
+			return err
+		}
+		return people.SettleSelfAccountConflict(ctx, tx, o.Kind, o.ID, phone)
+	})
 }

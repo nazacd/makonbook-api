@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/nazacd/makonbook-api/internal/attendance"
@@ -164,8 +165,29 @@ func TestSetupAndRemove(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// So is a support teacher the office added (spec 36.6).
+	if err := pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
+		id, err := people.CreateOfficeTeacher(ctx, tx, "Aziza", "Test", "+998935550010")
+		if err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO offices (id, name) VALUES (3, 'NOVZA')`); err != nil {
+			return err
+		}
+		_, err = tx.Exec(ctx, `INSERT INTO support_teachers (teacher_id, office_id, added_by) VALUES ($1, 3, 'Admin')`, id)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.Setup(ctx, password, now.AddDate(0, 0, 2)); err != nil {
+		t.Fatal(err)
+	}
+
 	if err := svc.Remove(ctx); err != nil {
 		t.Fatal(err)
+	}
+	if res, err := authSvc.Login(ctx, "+998935550010", "0010", "phone-1"); err != nil || !res.Principal.Office {
+		t.Errorf("the office's support teacher after remove: %+v %v", res.Principal, err)
 	}
 	if _, err := authSvc.Login(ctx, demo.Username, password, "phone-1"); !errors.Is(err, auth.ErrInvalidCredentials) {
 		t.Errorf("login after remove: %v", err)
@@ -183,7 +205,7 @@ func TestSetupAndRemove(t *testing.T) {
 	}
 	var left int
 	if err := pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM students WHERE client_id < 0) + (SELECT count(*) FROM groups WHERE id < 0)
-		+ (SELECT count(*) FROM teachers WHERE id < 0) + (SELECT count(*) FROM offices WHERE id < 0)
+		+ (SELECT count(*) FROM teachers WHERE id < 0 AND source <> 'office') + (SELECT count(*) FROM offices WHERE id < 0)
 		+ (SELECT count(*) FROM practice_attempts WHERE student_client_id < 0)`).Scan(&left); err != nil || left != 0 {
 		t.Errorf("left after remove: %d %v", left, err)
 	}

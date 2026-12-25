@@ -23,6 +23,7 @@ import (
 	"github.com/nazacd/makonbook-api/internal/moderation"
 	"github.com/nazacd/makonbook-api/internal/people"
 	"github.com/nazacd/makonbook-api/internal/platform/mail"
+	"github.com/nazacd/makonbook-api/internal/platform/postgres"
 	"github.com/nazacd/makonbook-api/internal/platform/ratelimit"
 	"github.com/nazacd/makonbook-api/internal/platform/sms"
 )
@@ -88,6 +89,9 @@ type Principal struct {
 	// NeedsPhone: a registered student without a phone yet; the content is
 	// locked until they add one (403 phone_required, spec 21.4).
 	NeedsPhone bool
+	// Office: a support teacher the office added, with no HolliHop card
+	// (spec 36.6).
+	Office bool
 }
 
 type Service struct {
@@ -227,8 +231,8 @@ func (s *Service) openSession(ctx context.Context, q *authdb.Queries, p people.P
 	return LoginResult{
 		Token:     token,
 		ExpiresAt: expires,
-		Principal: Principal{SessionID: row.ID, Kind: p.Kind, ID: p.ID, MustChangePassword: mustChange, Registered: p.Registered,
-			NeedsPhone: p.Registered && p.LoginPhone == ""},
+		Principal: Principal{SessionID: row.ID, Kind: p.Kind, ID: row.PersonID, MustChangePassword: mustChange, Registered: p.Registered,
+			NeedsPhone: p.Registered && p.LoginPhone == "", Office: p.Office},
 	}, nil
 }
 
@@ -354,7 +358,7 @@ func (s *Service) Authenticate(ctx context.Context, token string) (Principal, er
 
 	_, custom := ownPassword(row.PasswordHash, row.PasswordChangedAt, p)
 	return Principal{SessionID: row.ID, Kind: p.Kind, ID: p.ID, MustChangePassword: usesDefault(p, custom), Registered: p.Registered,
-		NeedsPhone: p.Registered && p.LoginPhone == ""}, nil
+		NeedsPhone: p.Registered && p.LoginPhone == "", Office: p.Office}, nil
 }
 
 // ChangePassword replaces the password (the default one included) after
@@ -391,13 +395,35 @@ func (s *Service) ChangePassword(ctx context.Context, pr Principal, current, nex
 	if err != nil {
 		return fmt.Errorf("hash password: %w", err)
 	}
-	if err := s.q.SetPassword(ctx, authdb.SetPasswordParams{PersonKind: p.Kind, PersonID: p.ID, PasswordHash: pgtype.Text{String: hash, Valid: true}}); err != nil {
-		return fmt.Errorf("set password: %w", err)
+	return s.write(ctx, p.Kind, p.ID, func(q *authdb.Queries, id int32) error {
+		if err := q.SetPassword(ctx, authdb.SetPasswordParams{PersonKind: p.Kind, PersonID: id, PasswordHash: pgtype.Text{String: hash, Valid: true}}); err != nil {
+			return fmt.Errorf("set password: %w", err)
+		}
+		if _, err := q.RevokeOtherSessions(ctx, authdb.RevokeOtherSessionsParams{PersonKind: p.Kind, PersonID: id, KeepID: pr.SessionID}); err != nil {
+			return fmt.Errorf("revoke other sessions: %w", err)
+		}
+		return nil
+	})
+}
+
+// write runs fn in a transaction with the id to write for a person under: a
+// support teacher's account that is being joined to their HolliHop card (spec
+// 36.6) is held, or already the card's (people.HoldTeacher).
+func (s *Service) write(ctx context.Context, kind string, id int32, fn func(q *authdb.Queries, id int32) error) error {
+	return postgres.InTx(ctx, s.db, func(tx pgx.Tx) error {
+		held, err := holdPerson(ctx, tx, kind, id)
+		if err != nil {
+			return err
+		}
+		return fn(authdb.New(tx), held)
+	})
+}
+
+func holdPerson(ctx context.Context, tx pgx.Tx, kind string, id int32) (int32, error) {
+	if kind != people.KindTeacher {
+		return id, nil
 	}
-	if _, err := s.q.RevokeOtherSessions(ctx, authdb.RevokeOtherSessionsParams{PersonKind: p.Kind, PersonID: p.ID, KeepID: pr.SessionID}); err != nil {
-		return fmt.Errorf("revoke other sessions: %w", err)
-	}
-	return nil
+	return people.HoldTeacher(ctx, tx, id)
 }
 
 // SetUsername sets (or changes) the person's optional login name.
@@ -409,7 +435,9 @@ func (s *Service) SetUsername(ctx context.Context, pr Principal, username string
 	if err := s.checkName(ctx, pr.Kind, pr.ID, "username", u); err != nil {
 		return "", err
 	}
-	err = s.q.SetUsername(ctx, authdb.SetUsernameParams{PersonKind: pr.Kind, PersonID: pr.ID, Username: pgtype.Text{String: u, Valid: true}})
+	err = s.write(ctx, pr.Kind, pr.ID, func(q *authdb.Queries, id int32) error {
+		return q.SetUsername(ctx, authdb.SetUsernameParams{PersonKind: pr.Kind, PersonID: id, Username: pgtype.Text{String: u, Valid: true}})
+	})
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) && pgErr.Code == "23505" { // unique_violation
 		return "", ErrUsernameTaken
@@ -468,6 +496,9 @@ type Profile struct {
 	// Support: a teacher the office made a support teacher (spec 36); always
 	// false for students.
 	Support bool `json:"support"`
+	// Arena: the Arena is open to them: not to a support teacher the office
+	// added, with no HolliHop card (spec 36.6).
+	Arena bool `json:"arena"`
 }
 
 // Profile statuses.
@@ -512,7 +543,7 @@ func (s *Service) Profile(ctx context.Context, pr Principal, today time.Time) (P
 		HasPassword:        hasPassword,
 		Groups:             groups,
 	}
-	prof.Onboarded = true
+	prof.Onboarded, prof.Arena = true, !p.Office
 	if p.Registered {
 		prof.Status = StatusRegistered
 		prof.Onboarded = false

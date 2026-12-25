@@ -13,6 +13,8 @@ import (
 
 	"github.com/nazacd/makonbook-api/internal/homework/homeworkdb"
 	"github.com/nazacd/makonbook-api/internal/lessons"
+	"github.com/nazacd/makonbook-api/internal/people"
+	"github.com/nazacd/makonbook-api/internal/platform/postgres"
 	"github.com/nazacd/makonbook-api/internal/platform/scope"
 )
 
@@ -174,6 +176,20 @@ func (s *Service) Attached(ctx context.Context, sc scope.Offices, support int32)
 	return out, nil
 }
 
+// holdBoth holds a support teacher and a teacher they serve, the smaller id
+// first, before anything else is locked (people.HoldTeacher). ErrNotFound: an
+// account joined to its HolliHop card at this moment, or someone gone.
+func holdBoth(ctx context.Context, tx pgx.Tx, support, teacher int32) error {
+	for _, id := range []int32{min(support, teacher), max(support, teacher)} {
+		if held, err := people.HoldTeacher(ctx, tx, id); errors.Is(err, people.ErrNotFound) || (err == nil && held != id) {
+			return ErrNotFound
+		} else if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // Attach attaches a teacher to a support teacher: refused when the teacher
 // has another (409 support_attached: detach them there first), or when
 // their lessons would clash with another of the support teacher's teachers
@@ -241,10 +257,21 @@ func (s *Service) Attach(ctx context.Context, sc scope.Offices, by string, suppo
 	if len(found) > 0 {
 		return nil, &ClashError{Overlaps: found}
 	}
-	if n, err := q.Attach(ctx, homeworkdb.AttachParams{TeacherID: teacher, SupportTeacherID: support, AttachedBy: by}); err != nil {
+	if err := postgres.InTx(ctx, s.pool, func(tx pgx.Tx) error {
+		q := homeworkdb.New(tx)
+		if err := holdBoth(ctx, tx, support, teacher); err != nil {
+			return err
+		}
+		n, err := q.Attach(ctx, homeworkdb.AttachParams{TeacherID: teacher, SupportTeacherID: support, AttachedBy: by})
+		if err != nil {
+			return err
+		}
+		if n == 0 { // attached elsewhere, or the support teacher switched off, at the same moment
+			return &StateError{CodeAttached, "this just changed: look again"}
+		}
+		return q.LogSupport(ctx, homeworkdb.LogSupportParams{SupportTeacherID: support, ByName: by, Action: "attached", TeacherID: teacher})
+	}); err != nil {
 		return nil, err
-	} else if n == 0 { // attached elsewhere at the same moment
-		return nil, &StateError{CodeAttached, "this teacher was just given a support teacher"}
 	}
 	if err := s.Plan(ctx); err != nil {
 		s.log.Warn("homework: plan the checks after attaching", "err", err)
@@ -255,17 +282,26 @@ func (s *Service) Attach(ctx context.Context, sc scope.Offices, by string, suppo
 // Detach detaches a teacher from a support teacher, who can no longer mark
 // or read their checks. Today's checks nothing was marked in go; one with
 // marks waits for the support teacher attached next.
-func (s *Service) Detach(ctx context.Context, sc scope.Offices, support, teacher int32) ([]AttachedTeacher, error) {
+func (s *Service) Detach(ctx context.Context, sc scope.Offices, by string, support, teacher int32) ([]AttachedTeacher, error) {
 	q := homeworkdb.New(s.pool)
 	if _, err := s.supportInScope(ctx, q, sc, support); err != nil {
 		return nil, err
 	}
-	n, err := q.Detach(ctx, homeworkdb.DetachParams{TeacherID: teacher, SupportTeacherID: support})
-	if err != nil {
+	if err := postgres.InTx(ctx, s.pool, func(tx pgx.Tx) error {
+		q := homeworkdb.New(tx)
+		if err := holdBoth(ctx, tx, support, teacher); err != nil {
+			return err
+		}
+		n, err := q.Detach(ctx, homeworkdb.DetachParams{TeacherID: teacher, SupportTeacherID: support})
+		if err != nil {
+			return err
+		}
+		if n == 0 {
+			return ErrNotFound
+		}
+		return q.LogSupport(ctx, homeworkdb.LogSupportParams{SupportTeacherID: support, ByName: by, Action: "detached", TeacherID: teacher})
+	}); err != nil {
 		return nil, err
-	}
-	if n == 0 {
-		return nil, ErrNotFound
 	}
 	if err := s.Plan(ctx); err != nil {
 		s.log.Warn("homework: plan the checks after detaching", "err", err)

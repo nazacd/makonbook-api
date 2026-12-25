@@ -202,6 +202,7 @@ export const ru: Dict = {
   'Phone number isn’t valid': 'Неверный номер телефона',
   'Phone number shared': 'Номер у нескольких людей',
   'Phone number of a web account': 'Номер веб-аккаунта',
+  'Phone number of a support teacher’s account': 'Номер аккаунта преподавателя поддержки',
   'Teacher fired': 'Преподаватель уволен',
   'Lessons are still scheduled, but the only teacher on the schedule is fired.': 'Уроки ещё в расписании, но единственный преподаватель в нём уволен.',
   'Put the new teacher on the schedule, or close the group.': 'Поставьте в расписание нового преподавателя или закройте группу.',
@@ -741,6 +742,7 @@ export const uz: Dict = {
   'Phone number isn’t valid': 'Telefon raqami notoʻgʻri',
   'Phone number shared': 'Raqam bir nechta kishida',
   'Phone number of a web account': 'Veb-akkaunt raqami',
+  'Phone number of a support teacher’s account': 'Qoʻshimcha yordam oʻqituvchisi akkauntining raqami',
   'Teacher fired': 'Oʻqituvchi ishdan boʻshatilgan',
   'Lessons are still scheduled, but the only teacher on the schedule is fired.':
     'Darslar hali jadvalda, lekin jadvaldagi yagona oʻqituvchi ishdan boʻshatilgan.',

@@ -9,8 +9,8 @@
 //     classes have fictional classmates with practice results of their own.
 //
 // It lives in the HolliHop mirror tables under negative ids (-1 … -999999;
-// further down are self-registered students, real people, which it never
-// touches), so every screen shows it like the real thing, and stays apart
+// further down are self-registered students and the support teachers the
+// office added, real people, which it never touches), so every screen shows it like the real thing, and stays apart
 // from the school's data:
 //   - the sync leaves negative ids alone (people, lesson days, attendance);
 //   - admins' lists and reports leave out negative ids (lessons, groups to

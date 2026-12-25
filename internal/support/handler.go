@@ -7,10 +7,13 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/nazacd/makonbook-api/internal/admin"
 	"github.com/nazacd/makonbook-api/internal/auth"
 	"github.com/nazacd/makonbook-api/internal/people"
 	"github.com/nazacd/makonbook-api/internal/platform/httpx"
+	"github.com/nazacd/makonbook-api/internal/platform/postgres"
 )
 
 const (
@@ -58,6 +61,13 @@ func (h *Handler) RegisterAdmin(mux *http.ServeMux, teachers, lessons, topics, a
 	mux.HandleFunc("PUT /v1/admin/support/teachers/{id}", teachers(h.adminChange))
 	mux.HandleFunc("DELETE /v1/admin/support/teachers/{id}", teachers(h.adminRemove))
 	mux.HandleFunc("PUT /v1/admin/support/teachers/{id}/hours", teachers(h.adminHours))
+	mux.HandleFunc("POST /v1/admin/support/accounts", teachers(h.adminCreateAccount))
+	mux.HandleFunc("PUT /v1/admin/support/teachers/{id}/account", teachers(h.adminChangeAccount))
+	mux.HandleFunc("POST /v1/admin/support/teachers/{id}/off", teachers(h.adminOff))
+	mux.HandleFunc("POST /v1/admin/support/teachers/{id}/on", teachers(h.adminOn))
+	mux.HandleFunc("GET /v1/admin/support/same-phone", teachers(h.adminSamePhone))
+	mux.HandleFunc("POST /v1/admin/support/same-phone/{id}/join", teachers(h.adminJoin))
+	mux.HandleFunc("POST /v1/admin/support/same-phone/{id}/leave", teachers(h.adminLeaveApart))
 	mux.HandleFunc("GET /v1/admin/support/topics", anyOf(h.adminTopics))
 	mux.HandleFunc("POST /v1/admin/support/topics", topics(h.adminAddTopic))
 	mux.HandleFunc("PUT /v1/admin/support/topics/{id}", topics(h.adminChangeTopic))
@@ -68,12 +78,25 @@ func (h *Handler) RegisterAdmin(mux *http.ServeMux, teachers, lessons, topics, a
 func (h *Handler) fail(w http.ResponseWriter, r *http.Request, what string, err error) {
 	var bad *InputError
 	var state *StateError
+	var phone *PhoneError
+	var off *OffError
 	switch {
+	case errors.Is(err, postgres.ErrBusy):
+		httpx.WriteBusy(w, r)
+	case errors.As(err, &phone):
+		httpx.WriteJSON(w, r, http.StatusConflict, map[string]any{"error": map[string]any{
+			"code": phone.Code, "message": phone.Message, "teacher": phone.Teacher, "request_id": httpx.RequestID(r.Context())}})
+	case errors.As(err, &off):
+		httpx.WriteJSON(w, r, http.StatusConflict, map[string]any{"error": map[string]any{
+			"code": CodeConfirm, "message": off.Error(), "sessions": off.Sessions, "waiting": off.Waiting, "teachers": off.Teachers,
+			"request_id": httpx.RequestID(r.Context())}})
 	case errors.As(err, &bad):
 		httpx.WriteError(w, r, http.StatusUnprocessableEntity, CodeInvalid, bad.Message)
 	case errors.As(err, &state):
 		httpx.WriteError(w, r, http.StatusConflict, state.Code, state.Message)
-	case errors.Is(err, ErrNotFound):
+	case errors.Is(err, ErrAskManager):
+		httpx.WriteError(w, r, http.StatusForbidden, CodeAskManager, err.Error())
+	case errors.Is(err, ErrNotFound), errors.Is(err, pgx.ErrNoRows): // no rows: gone at the same moment
 		httpx.NotFound(w, r)
 	case errors.Is(err, ErrForbidden):
 		httpx.WriteError(w, r, http.StatusForbidden, httpx.CodeForbidden, "not yours to change")
@@ -269,9 +292,10 @@ func (h *Handler) setMissed(w http.ResponseWriter, r *http.Request, teacher int3
 
 // Admins ---------------------------------------------------------------------------
 
+// teacherID: accounts made in the panel have ids below zero.
 func teacherID(w http.ResponseWriter, r *http.Request) (int32, bool) {
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 32)
-	if err != nil || id <= 0 {
+	if err != nil || id == 0 {
 		httpx.NotFound(w, r)
 		return 0, false
 	}
@@ -336,7 +360,7 @@ func (h *Handler) adminChange(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p, _ := admin.PrincipalFrom(r.Context())
-	out, err := h.svc.ChangeTeacher(r.Context(), p.Scope(), id, in)
+	out, err := h.svc.ChangeTeacher(r.Context(), p.Scope(), p.Name, id, in)
 	h.adminDetail(w, r, "change support teacher", http.StatusOK, out, err)
 }
 
@@ -350,7 +374,7 @@ func (h *Handler) adminHours(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p, _ := admin.PrincipalFrom(r.Context())
-	out, err := h.svc.SetHours(r.Context(), p.Scope(), id, in.Hours)
+	out, err := h.svc.SetHours(r.Context(), p.Scope(), p.Name, id, in.Hours)
 	h.adminDetail(w, r, "support teacher hours", http.StatusOK, out, err)
 }
 
@@ -360,11 +384,111 @@ func (h *Handler) adminRemove(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p, _ := admin.PrincipalFrom(r.Context())
-	if err := h.svc.RemoveTeacher(r.Context(), p.Scope(), id); err != nil {
+	if err := h.svc.RemoveTeacher(r.Context(), p.Scope(), p.Name, id); err != nil {
 		h.fail(w, r, "remove support teacher", err)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+func makerOf(p admin.Principal) Maker { return Maker{Name: p.Name, Type: p.MemberType, ID: p.MemberID} }
+
+func (h *Handler) adminCreateAccount(w http.ResponseWriter, r *http.Request) {
+	var in NewAccountInput
+	if !httpx.DecodeJSON(w, r, &in) {
+		return
+	}
+	p, _ := admin.PrincipalFrom(r.Context())
+	out, err := h.svc.CreateAccount(r.Context(), p.Scope(), makerOf(p), in)
+	h.adminDetail(w, r, "make a support teacher's account", http.StatusCreated, out, err)
+}
+
+func (h *Handler) adminChangeAccount(w http.ResponseWriter, r *http.Request) {
+	id, ok := teacherID(w, r)
+	if !ok {
+		return
+	}
+	var in AccountInput
+	if !httpx.DecodeJSON(w, r, &in) {
+		return
+	}
+	p, _ := admin.PrincipalFrom(r.Context())
+	out, err := h.svc.ChangeAccount(r.Context(), p.Scope(), makerOf(p), id, in)
+	h.adminDetail(w, r, "change a support teacher's account", http.StatusOK, out, err)
+}
+
+func (h *Handler) adminOff(w http.ResponseWriter, r *http.Request) {
+	id, ok := teacherID(w, r)
+	if !ok {
+		return
+	}
+	var in struct {
+		Confirm bool   `json:"confirm"`
+		Reason  string `json:"reason"`
+	}
+	if !httpx.DecodeJSON(w, r, &in) {
+		return
+	}
+	p, _ := admin.PrincipalFrom(r.Context())
+	out, err := h.svc.SwitchOff(r.Context(), p.Scope(), p.Name, id, in.Confirm, in.Reason)
+	h.adminDetail(w, r, "switch a support teacher off", http.StatusOK, out, err)
+}
+
+func (h *Handler) adminOn(w http.ResponseWriter, r *http.Request) {
+	id, ok := teacherID(w, r)
+	if !ok {
+		return
+	}
+	p, _ := admin.PrincipalFrom(r.Context())
+	out, err := h.svc.SwitchOn(r.Context(), p.Scope(), p.Name, id)
+	h.adminDetail(w, r, "switch a support teacher on", http.StatusOK, out, err)
+}
+
+func (h *Handler) adminSamePhone(w http.ResponseWriter, r *http.Request) {
+	p, _ := admin.PrincipalFrom(r.Context())
+	out, err := h.svc.SamePhones(r.Context(), p.Scope())
+	h.pairsOut(w, r, "accounts with a HolliHop number", out, err)
+}
+
+func (h *Handler) pairsOut(w http.ResponseWriter, r *http.Request, what string, out []SamePhone, err error) {
+	if err != nil {
+		h.fail(w, r, what, err)
+		return
+	}
+	httpx.WriteJSON(w, r, http.StatusOK, map[string]any{"pairs": out})
+}
+
+func pairID(w http.ResponseWriter, r *http.Request) (int64, bool) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id <= 0 {
+		httpx.NotFound(w, r)
+		return 0, false
+	}
+	return id, true
+}
+
+func (h *Handler) adminJoin(w http.ResponseWriter, r *http.Request) {
+	id, ok := pairID(w, r)
+	if !ok {
+		return
+	}
+	p, _ := admin.PrincipalFrom(r.Context())
+	teacher, err := h.svc.Join(r.Context(), p.Scope(), p.Name, id)
+	if err != nil {
+		h.fail(w, r, "join an account to HolliHop's teacher", err)
+		return
+	}
+	httpx.WriteJSON(w, r, http.StatusOK, map[string]any{"teacher_id": teacher})
+}
+
+func (h *Handler) adminLeaveApart(w http.ResponseWriter, r *http.Request) {
+	id, ok := pairID(w, r)
+	if !ok {
+		return
+	}
+	p, _ := admin.PrincipalFrom(r.Context())
+	out, err := h.svc.LeaveApart(r.Context(), p.Scope(), p.Name, id)
+	h.pairsOut(w, r, "leave two people apart", out, err)
 }
 
 func (h *Handler) adminTopics(w http.ResponseWriter, r *http.Request) {

@@ -149,6 +149,8 @@ SELECT st.teacher_id, coalesce(t.first_name_custom, t.first_name)::text AS first
        coalesce(t.last_name_custom, t.last_name)::text AS last_name, c.photo_id,
        st.office_id, o.name AS office_name, st.subjects, st.headline, st.active,
        (t.deactivated_at IS NULL AND NOT t.fired)::bool AS employed,
+       (t.source = 'office')::bool AS made_here,
+       ((st.ended_at IS NOT NULL AND NOT st.active) OR (t.source = 'office' AND t.deactivated_at IS NOT NULL))::bool AS ended,
        (SELECT count(*) FROM support_requests r WHERE r.teacher_id = st.teacher_id AND r.status = 'waiting')::int AS waiting,
        (SELECT count(*) FROM support_sessions s WHERE s.teacher_id = st.teacher_id AND s.status = 'scheduled')::int AS planned,
        (SELECT count(*) FROM support_sessions s WHERE s.teacher_id = st.teacher_id AND s.status = 'done')::int AS done,
@@ -178,6 +180,8 @@ type AdminTeachersRow struct {
 	Headline   string
 	Active     bool
 	Employed   bool
+	MadeHere   bool
+	Ended      bool
 	Waiting    int32
 	Planned    int32
 	Done       int32
@@ -206,6 +210,8 @@ func (q *Queries) AdminTeachers(ctx context.Context, arg AdminTeachersParams) ([
 			&i.Headline,
 			&i.Active,
 			&i.Employed,
+			&i.MadeHere,
+			&i.Ended,
 			&i.Waiting,
 			&i.Planned,
 			&i.Done,
@@ -353,6 +359,15 @@ func (q *Queries) BackToWaiting(ctx context.Context, id pgtype.UUID) error {
 	return err
 }
 
+const beginRole = `-- name: BeginRole :exec
+UPDATE support_teachers SET active = true, ended_at = NULL, ended_by = NULL, updated_at = now() WHERE teacher_id = $1
+`
+
+func (q *Queries) BeginRole(ctx context.Context, teacherID int32) error {
+	_, err := q.db.Exec(ctx, beginRole, teacherID)
+	return err
+}
+
 const bookRequest = `-- name: BookRequest :exec
 UPDATE support_requests SET status = 'booked', session_id = $1, updated_at = now() WHERE id = $2
 `
@@ -463,7 +478,7 @@ SELECT t.id, coalesce(t.first_name_custom, t.first_name)::text AS first_name,
        coalesce(array_agg(DISTINCT tg.office_id) FILTER (WHERE tg.office_id IS NOT NULL), '{}')::int[] AS office_ids
 FROM teachers t
 LEFT JOIN taught tg ON tg.teacher_id = t.id
-WHERE t.deactivated_at IS NULL AND NOT t.fired
+WHERE t.deactivated_at IS NULL AND NOT t.fired AND t.source = 'hollihop'
   AND NOT EXISTS (SELECT 1 FROM support_teachers st WHERE st.teacher_id = t.id)
   AND ($1::text = '' OR (coalesce(t.first_name_custom, t.first_name) || ' ' || coalesce(t.last_name_custom, t.last_name)) ILIKE '%' || $1::text || '%'
        OR (coalesce(t.last_name_custom, t.last_name) || ' ' || coalesce(t.first_name_custom, t.first_name)) ILIKE '%' || $1::text || '%')
@@ -489,7 +504,8 @@ type CandidatesRow struct {
 
 // HolliHop's teachers who could become support teachers: working, not one
 // already, with the branches of the groups they teach now. A branch admin
-// sees those who teach in their branches and those who teach no group.
+// sees those who teach in their branches and those who teach no group. (The
+// accounts the office made are support teachers already.)
 func (q *Queries) Candidates(ctx context.Context, arg CandidatesParams) ([]CandidatesRow, error) {
 	rows, err := q.db.Query(ctx, candidates,
 		arg.Query,
@@ -556,6 +572,46 @@ DELETE FROM support_teachers WHERE teacher_id = $1
 
 func (q *Queries) DeleteSupportTeacher(ctx context.Context, teacherID int32) error {
 	_, err := q.db.Exec(ctx, deleteSupportTeacher, teacherID)
+	return err
+}
+
+const detachAll = `-- name: DetachAll :many
+DELETE FROM support_attachments a USING teachers t
+WHERE a.support_teacher_id = $1 AND t.id = a.teacher_id
+RETURNING (t.first_name || ' ' || t.last_name)::text AS name
+`
+
+func (q *Queries) DetachAll(ctx context.Context, teacherID int32) ([]string, error) {
+	rows, err := q.db.Query(ctx, detachAll, teacherID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			return nil, err
+		}
+		items = append(items, name)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const endRole = `-- name: EndRole :exec
+UPDATE support_teachers SET active = false, ended_at = now(), ended_by = $1, updated_at = now() WHERE teacher_id = $2
+`
+
+type EndRoleParams struct {
+	EndedBy   pgtype.Text
+	TeacherID int32
+}
+
+func (q *Queries) EndRole(ctx context.Context, arg EndRoleParams) error {
+	_, err := q.db.Exec(ctx, endRole, arg.EndedBy, arg.TeacherID)
 	return err
 }
 
@@ -671,7 +727,11 @@ SELECT st.teacher_id, coalesce(t.first_name_custom, t.first_name)::text AS first
        coalesce(t.last_name_custom, t.last_name)::text AS last_name, c.photo_id,
        st.office_id, o.name AS office_name, st.headline, st.bio, st.subjects, st.languages, st.room,
        st.meeting_link, st.notice_hours, st.active, st.added_by, st.created_at,
-       (t.deactivated_at IS NULL AND NOT t.fired)::bool AS employed
+       (t.deactivated_at IS NULL AND NOT t.fired)::bool AS employed,
+       (t.source = 'office')::bool AS made_here, t.first_name AS account_first, t.last_name AS account_last, t.phone_raw,
+       ((st.ended_at IS NOT NULL AND NOT st.active) OR (t.source = 'office' AND t.deactivated_at IS NOT NULL))::bool AS ended,
+       coalesce(st.ended_at, t.deactivated_at)::timestamptz AS ended_at, coalesce(st.ended_by, '')::text AS ended_by, t.fired, (t.missing_at IS NOT NULL)::bool AS deleted,
+       EXISTS (SELECT 1 FROM support_log l WHERE l.teacher_id = st.teacher_id AND l.action = 'joined')::bool AS joined
 FROM support_teachers st
 JOIN teachers t ON t.id = st.teacher_id
 JOIN offices o ON o.id = st.office_id
@@ -680,23 +740,33 @@ WHERE st.teacher_id = $1
 `
 
 type GetSupportTeacherRow struct {
-	TeacherID   int32
-	FirstName   string
-	LastName    string
-	PhotoID     pgtype.Text
-	OfficeID    int32
-	OfficeName  string
-	Headline    string
-	Bio         string
-	Subjects    []string
-	Languages   string
-	Room        string
-	MeetingLink string
-	NoticeHours int16
-	Active      bool
-	AddedBy     string
-	CreatedAt   pgtype.Timestamptz
-	Employed    bool
+	TeacherID    int32
+	FirstName    string
+	LastName     string
+	PhotoID      pgtype.Text
+	OfficeID     int32
+	OfficeName   string
+	Headline     string
+	Bio          string
+	Subjects     []string
+	Languages    string
+	Room         string
+	MeetingLink  string
+	NoticeHours  int16
+	Active       bool
+	AddedBy      string
+	CreatedAt    pgtype.Timestamptz
+	Employed     bool
+	MadeHere     bool
+	AccountFirst string
+	AccountLast  string
+	PhoneRaw     string
+	Ended        bool
+	EndedAt      pgtype.Timestamptz
+	EndedBy      string
+	Fired        bool
+	Deleted      bool
+	Joined       bool
 }
 
 func (q *Queries) GetSupportTeacher(ctx context.Context, teacherID int32) (GetSupportTeacherRow, error) {
@@ -720,6 +790,16 @@ func (q *Queries) GetSupportTeacher(ctx context.Context, teacherID int32) (GetSu
 		&i.AddedBy,
 		&i.CreatedAt,
 		&i.Employed,
+		&i.MadeHere,
+		&i.AccountFirst,
+		&i.AccountLast,
+		&i.PhoneRaw,
+		&i.Ended,
+		&i.EndedAt,
+		&i.EndedBy,
+		&i.Fired,
+		&i.Deleted,
+		&i.Joined,
 	)
 	return i, err
 }
@@ -993,10 +1073,12 @@ func (q *Queries) InsertTopic(ctx context.Context, arg InsertTopicParams) (int64
 const isSupportTeacher = `-- name: IsSupportTeacher :one
 SELECT EXISTS (
     SELECT 1 FROM support_teachers st JOIN teachers t ON t.id = st.teacher_id
-    WHERE st.teacher_id = $1 AND t.deactivated_at IS NULL AND NOT t.fired
+    WHERE st.teacher_id = $1 AND t.deactivated_at IS NULL AND NOT t.fired AND (st.ended_at IS NULL OR st.active)
 )::bool
 `
 
+// Chosen by the office, working, and not taken back (ended_at counts while
+// the role is off).
 func (q *Queries) IsSupportTeacher(ctx context.Context, teacherID int32) (bool, error) {
 	row := q.db.QueryRow(ctx, isSupportTeacher, teacherID)
 	var column_1 bool
@@ -1055,21 +1137,104 @@ func (q *Queries) JoinableSessions(ctx context.Context, arg JoinableSessionsPara
 	return items, nil
 }
 
+const leaveApart = `-- name: LeaveApart :execrows
+UPDATE support_joins SET left_by = $1, left_at = now() WHERE id = $2 AND resolved_at IS NULL AND left_at IS NULL
+`
+
+type LeaveApartParams struct {
+	LeftBy pgtype.Text
+	ID     int64
+}
+
+func (q *Queries) LeaveApart(ctx context.Context, arg LeaveApartParams) (int64, error) {
+	result, err := q.db.Exec(ctx, leaveApart, arg.LeftBy, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const lockSupportTeacher = `-- name: LockSupportTeacher :one
-SELECT teacher_id, notice_hours, active FROM support_teachers WHERE teacher_id = $1 FOR UPDATE
+SELECT teacher_id, notice_hours, active, (ended_at IS NOT NULL AND NOT active)::bool AS ended
+FROM support_teachers WHERE teacher_id = $1 FOR UPDATE
 `
 
 type LockSupportTeacherRow struct {
 	TeacherID   int32
 	NoticeHours int16
 	Active      bool
+	Ended       bool
 }
 
 func (q *Queries) LockSupportTeacher(ctx context.Context, teacherID int32) (LockSupportTeacherRow, error) {
 	row := q.db.QueryRow(ctx, lockSupportTeacher, teacherID)
 	var i LockSupportTeacherRow
-	err := row.Scan(&i.TeacherID, &i.NoticeHours, &i.Active)
+	err := row.Scan(
+		&i.TeacherID,
+		&i.NoticeHours,
+		&i.Active,
+		&i.Ended,
+	)
 	return i, err
+}
+
+const log = `-- name: Log :exec
+
+INSERT INTO support_log (teacher_id, by_name, action, detail) VALUES ($1, $2, $3, $4)
+`
+
+type LogParams struct {
+	TeacherID int32
+	ByName    string
+	Action    string
+	Detail    []byte
+}
+
+// Accounts the office makes, switching off and on (36.6) --------------------------
+func (q *Queries) Log(ctx context.Context, arg LogParams) error {
+	_, err := q.db.Exec(ctx, log,
+		arg.TeacherID,
+		arg.ByName,
+		arg.Action,
+		arg.Detail,
+	)
+	return err
+}
+
+const logOf = `-- name: LogOf :many
+SELECT at, by_name, action, detail FROM support_log WHERE teacher_id = $1 ORDER BY at DESC, id DESC LIMIT 200
+`
+
+type LogOfRow struct {
+	At     pgtype.Timestamptz
+	ByName string
+	Action string
+	Detail []byte
+}
+
+func (q *Queries) LogOf(ctx context.Context, teacherID int32) ([]LogOfRow, error) {
+	rows, err := q.db.Query(ctx, logOf, teacherID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []LogOfRow
+	for rows.Next() {
+		var i LogOfRow
+		if err := rows.Scan(
+			&i.At,
+			&i.ByName,
+			&i.Action,
+			&i.Detail,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const notify = `-- name: Notify :exec
@@ -1202,6 +1367,31 @@ func (q *Queries) OpenSessions(ctx context.Context, arg OpenSessionsParams) ([]O
 	return items, nil
 }
 
+const openWork = `-- name: OpenWork :one
+SELECT (SELECT count(*) FROM support_sessions s WHERE s.teacher_id = $1::int AND s.status = 'scheduled' AND s.starts_at > $2::timestamptz)::int AS sessions,
+       (SELECT count(*) FROM support_requests r WHERE r.teacher_id = $1::int AND r.status = 'waiting')::int AS waiting,
+       (SELECT count(*) FROM support_attachments a WHERE a.support_teacher_id = $1::int)::int AS teachers
+`
+
+type OpenWorkParams struct {
+	TeacherID int32
+	Now       pgtype.Timestamptz
+}
+
+type OpenWorkRow struct {
+	Sessions int32
+	Waiting  int32
+	Teachers int32
+}
+
+// What switching off would take away.
+func (q *Queries) OpenWork(ctx context.Context, arg OpenWorkParams) (OpenWorkRow, error) {
+	row := q.db.QueryRow(ctx, openWork, arg.TeacherID, arg.Now)
+	var i OpenWorkRow
+	err := row.Scan(&i.Sessions, &i.Waiting, &i.Teachers)
+	return i, err
+}
+
 const rateRequest = `-- name: RateRequest :exec
 UPDATE support_requests SET rating = $1, feedback = $2, rated_at = now(), updated_at = now() WHERE id = $3
 `
@@ -1257,6 +1447,137 @@ func (q *Queries) ReviewsOf(ctx context.Context, teacherID int32) ([]ReviewsOfRo
 			return nil, err
 		}
 		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const samePhone = `-- name: SamePhone :many
+SELECT j.id, j.account_id, a.first_name AS account_first, a.last_name AS account_last, a.phone_raw,
+       (a.deactivated_at IS NOT NULL)::bool AS switched_off, st.office_id, o.name AS office_name,
+       j.person_kind, j.person_id, coalesce(t.first_name, s.first_name, '')::text AS first_name,
+       coalesce(t.last_name, s.last_name, '')::text AS last_name, j.reason, j.found_at, j.left_by, j.left_at
+FROM support_joins j
+JOIN teachers a ON a.id = j.account_id
+JOIN support_teachers st ON st.teacher_id = j.account_id
+JOIN offices o ON o.id = st.office_id
+LEFT JOIN teachers t ON j.person_kind = 'teacher' AND t.id = j.person_id
+LEFT JOIN students s ON j.person_kind = 'student' AND s.client_id = j.person_id
+WHERE j.resolved_at IS NULL AND ($1::bool OR st.office_id = ANY ($2::int[]))
+ORDER BY (j.left_at IS NOT NULL), j.found_at, j.id
+`
+
+type SamePhoneParams struct {
+	AllOffices bool
+	OfficeIds  []int32
+}
+
+type SamePhoneRow struct {
+	ID           int64
+	AccountID    int32
+	AccountFirst string
+	AccountLast  string
+	PhoneRaw     string
+	SwitchedOff  bool
+	OfficeID     int32
+	OfficeName   string
+	PersonKind   string
+	PersonID     int32
+	FirstName    string
+	LastName     string
+	Reason       string
+	FoundAt      pgtype.Timestamptz
+	LeftBy       pgtype.Text
+	LeftAt       pgtype.Timestamptz
+}
+
+// The office's accounts of the admin's branches whose number a HolliHop
+// person has too, those to decide first.
+func (q *Queries) SamePhone(ctx context.Context, arg SamePhoneParams) ([]SamePhoneRow, error) {
+	rows, err := q.db.Query(ctx, samePhone, arg.AllOffices, arg.OfficeIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []SamePhoneRow
+	for rows.Next() {
+		var i SamePhoneRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.AccountID,
+			&i.AccountFirst,
+			&i.AccountLast,
+			&i.PhoneRaw,
+			&i.SwitchedOff,
+			&i.OfficeID,
+			&i.OfficeName,
+			&i.PersonKind,
+			&i.PersonID,
+			&i.FirstName,
+			&i.LastName,
+			&i.Reason,
+			&i.FoundAt,
+			&i.LeftBy,
+			&i.LeftAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const samePhonePair = `-- name: SamePhonePair :one
+SELECT j.id, j.account_id, j.person_kind, j.person_id, j.reason, st.office_id
+FROM support_joins j JOIN support_teachers st ON st.teacher_id = j.account_id
+WHERE j.id = $1 AND j.resolved_at IS NULL
+`
+
+type SamePhonePairRow struct {
+	ID         int64
+	AccountID  int32
+	PersonKind string
+	PersonID   int32
+	Reason     string
+	OfficeID   int32
+}
+
+func (q *Queries) SamePhonePair(ctx context.Context, id int64) (SamePhonePairRow, error) {
+	row := q.db.QueryRow(ctx, samePhonePair, id)
+	var i SamePhonePairRow
+	err := row.Scan(
+		&i.ID,
+		&i.AccountID,
+		&i.PersonKind,
+		&i.PersonID,
+		&i.Reason,
+		&i.OfficeID,
+	)
+	return i, err
+}
+
+const scheduledIDs = `-- name: ScheduledIDs :many
+SELECT id FROM support_sessions WHERE teacher_id = $1 AND status = 'scheduled' ORDER BY starts_at
+`
+
+func (q *Queries) ScheduledIDs(ctx context.Context, teacherID int32) ([]pgtype.UUID, error) {
+	rows, err := q.db.Query(ctx, scheduledIDs, teacherID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []pgtype.UUID
+	for rows.Next() {
+		var id pgtype.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -1321,6 +1642,17 @@ func (q *Queries) SessionTaken(ctx context.Context, sessionID pgtype.UUID) (int3
 	var column_1 int32
 	err := row.Scan(&column_1)
 	return column_1, err
+}
+
+const sessionTeacher = `-- name: SessionTeacher :one
+SELECT teacher_id FROM support_sessions WHERE id = $1
+`
+
+func (q *Queries) SessionTeacher(ctx context.Context, id pgtype.UUID) (int32, error) {
+	row := q.db.QueryRow(ctx, sessionTeacher, id)
+	var teacher_id int32
+	err := row.Scan(&teacher_id)
+	return teacher_id, err
 }
 
 const sessionsOf = `-- name: SessionsOf :many
@@ -1415,6 +1747,16 @@ func (q *Queries) SetSessionStatus(ctx context.Context, arg SetSessionStatusPara
 	return err
 }
 
+const settlePairsOf = `-- name: SettlePairsOf :exec
+UPDATE support_joins SET resolved_at = now() WHERE account_id = $1 AND resolved_at IS NULL
+`
+
+// The account's number was corrected: nothing to decide any more.
+func (q *Queries) SettlePairsOf(ctx context.Context, accountID int32) error {
+	_, err := q.db.Exec(ctx, settlePairsOf, accountID)
+	return err
+}
+
 const studentClash = `-- name: StudentClash :one
 SELECT EXISTS (
     SELECT 1 FROM support_requests r JOIN support_sessions s ON s.id = r.session_id
@@ -1438,6 +1780,29 @@ func (q *Queries) StudentClash(ctx context.Context, arg StudentClashParams) (boo
 		arg.StartsAt,
 		arg.SessionID,
 	)
+	var column_1 bool
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
+const studentInOffices = `-- name: StudentInOffices :one
+SELECT EXISTS (
+    SELECT 1 FROM students s WHERE s.client_id = $1
+      AND (s.office_ids && $2::int[] OR EXISTS (
+          SELECT 1 FROM enrollments e JOIN groups g ON g.id = e.group_id
+          WHERE e.student_client_id = s.client_id AND g.office_id = ANY ($2::int[])))
+)::bool
+`
+
+type StudentInOfficesParams struct {
+	StudentClientID int32
+	OfficeIds       []int32
+}
+
+// A student is one the admin may see: theirs in HolliHop, or in a group of
+// their branches.
+func (q *Queries) StudentInOffices(ctx context.Context, arg StudentInOfficesParams) (bool, error) {
+	row := q.db.QueryRow(ctx, studentInOffices, arg.StudentClientID, arg.OfficeIds)
 	var column_1 bool
 	err := row.Scan(&column_1)
 	return column_1, err
@@ -1621,7 +1986,7 @@ func (q *Queries) TeacherClash(ctx context.Context, arg TeacherClashParams) (boo
 }
 
 const teacherState = `-- name: TeacherState :one
-SELECT (deactivated_at IS NULL AND NOT fired)::bool AS employed FROM teachers WHERE id = $1
+SELECT (deactivated_at IS NULL AND NOT fired)::bool AS employed FROM teachers WHERE id = $1 AND source = 'hollihop'
 `
 
 func (q *Queries) TeacherState(ctx context.Context, id int32) (bool, error) {
@@ -1821,6 +2186,31 @@ func (q *Queries) UpdateTopic(ctx context.Context, arg UpdateTopicParams) (int64
 	return result.RowsAffected(), nil
 }
 
+const vouch = `-- name: Vouch :exec
+UPDATE support_teachers SET vouched_type = $1, vouched_id = $2, vouched_all = $3, vouched_offices = $4::int[]
+WHERE teacher_id = $5
+`
+
+type VouchParams struct {
+	MemberType string
+	MemberID   int32
+	Every      bool
+	OfficeIds  []int32
+	TeacherID  int32
+}
+
+// Who wrote an account's name and number may speak for these branches.
+func (q *Queries) Vouch(ctx context.Context, arg VouchParams) error {
+	_, err := q.db.Exec(ctx, vouch,
+		arg.MemberType,
+		arg.MemberID,
+		arg.Every,
+		arg.OfficeIds,
+		arg.TeacherID,
+	)
+	return err
+}
+
 const waitingFor = `-- name: WaitingFor :many
 SELECT r.id, r.student_client_id, coalesce(st.first_name_custom, st.first_name)::text AS first_name,
        coalesce(st.last_name_custom, st.last_name)::text AS last_name, r.topic_id, r.note, r.created_at
@@ -1895,6 +2285,40 @@ func (q *Queries) WaitingForTopic(ctx context.Context, arg WaitingForTopicParams
 	for rows.Next() {
 		var i WaitingForTopicRow
 		if err := rows.Scan(&i.ID, &i.StudentClientID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const waitingRequests = `-- name: WaitingRequests :many
+SELECT r.id, r.student_client_id, tp.name AS topic_name
+FROM support_requests r JOIN support_topics tp ON tp.id = r.topic_id
+WHERE r.teacher_id = $1 AND r.status = 'waiting'
+ORDER BY r.created_at
+FOR UPDATE OF r
+`
+
+type WaitingRequestsRow struct {
+	ID              pgtype.UUID
+	StudentClientID int32
+	TopicName       string
+}
+
+func (q *Queries) WaitingRequests(ctx context.Context, teacherID int32) ([]WaitingRequestsRow, error) {
+	rows, err := q.db.Query(ctx, waitingRequests, teacherID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []WaitingRequestsRow
+	for rows.Next() {
+		var i WaitingRequestsRow
+		if err := rows.Scan(&i.ID, &i.StudentClientID, &i.TopicName); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

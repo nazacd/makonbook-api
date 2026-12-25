@@ -138,7 +138,7 @@ func (q *Queries) DeleteStudents(ctx context.Context) error {
 }
 
 const deleteTeachers = `-- name: DeleteTeachers :exec
-DELETE FROM teachers WHERE id < 0
+DELETE FROM teachers WHERE id BETWEEN -999999 AND -1
 `
 
 func (q *Queries) DeleteTeachers(ctx context.Context) error {
@@ -306,8 +306,9 @@ type UpsertOfficeParams struct {
 // The store reviewers' demo account (internal/demo). It lives in the HolliHop
 // mirror tables under negative ids, which the sync leaves alone, so the app
 // shows it like any student. Nothing else writes these rows. People's ids are
-// -1 … -999999: further down are self-registered students (spec 21),
-// which are real people and never the demo's.
+// -1 … -999999: further down are self-registered students (spec 21) and the
+// support teachers the office added (spec 36.6), which are real people and
+// never the demo's.
 func (q *Queries) UpsertOffice(ctx context.Context, arg UpsertOfficeParams) error {
 	_, err := q.db.Exec(ctx, upsertOffice, arg.ID, arg.Name)
 	return err

@@ -177,6 +177,9 @@ func (s *Service) choosePhoto(ctx context.Context, pr Principal, next func(*auth
 	}
 	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
 	q := authdb.New(tx)
+	if pr.ID, err = holdPerson(ctx, tx, pr.Kind, pr.ID); err != nil {
+		return err
+	}
 	c, err := q.GetCredential(ctx, authdb.GetCredentialParams{PersonKind: pr.Kind, PersonID: pr.ID})
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return err

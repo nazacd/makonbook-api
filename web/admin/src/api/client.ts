@@ -31,6 +31,8 @@ export class ApiError extends Error {
     readonly requestId?: string,
     /** For a rejected form: what is wrong with each field. */
     readonly fields?: Record<string, string>,
+    /** The rest of the answer's error (`teacher`, `sessions`…), as the API says for the code. */
+    readonly more?: Schemas['Error']['error'],
   ) {
     super(message);
   }
@@ -48,7 +50,7 @@ export async function call<T>(promise: Promise<Result<T>>): Promise<T> {
   }
   if (res.response.ok) return res.data as T;
   const body = (res.error ?? {}) as {
-    error?: { code?: string; message?: string; request_id?: string; fields?: Record<string, string> };
+    error?: Schemas['Error']['error'];
   };
   throw new ApiError(
     res.response.status,
@@ -56,6 +58,7 @@ export async function call<T>(promise: Promise<Result<T>>): Promise<T> {
     body.error?.message ?? `Unexpected answer (${res.response.status}).`,
     body.error?.request_id,
     body.error?.fields,
+    body.error,
   );
 }
 

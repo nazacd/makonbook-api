@@ -57,12 +57,15 @@ SELECT fired, (first_name || ' ' || last_name)::text AS name FROM teachers WHERE
 -- name: LockTop :many
 SELECT member_type, member_id FROM admin_access WHERE role IN ('ceo', 'it') FOR UPDATE;
 
--- Teachers by name, to give one access.
+-- HolliHop's teachers by name, to give one access: the panel's sign-in asks
+-- HolliHop, which doesn't know the support teachers the office added (spec
+-- 36.6); they get a SATMAKON account (13.2).
 -- name: FindTeachers :many
 SELECT id, (first_name || ' ' || last_name)::text AS name, fired
 FROM teachers
-WHERE (first_name || ' ' || last_name) ILIKE '%' || @term::text || '%'
-   OR (last_name || ' ' || first_name) ILIKE '%' || @term::text || '%'
+WHERE source = 'hollihop'
+  AND ((first_name || ' ' || last_name) ILIKE '%' || @term::text || '%'
+       OR (last_name || ' ' || first_name) ILIKE '%' || @term::text || '%')
 ORDER BY fired, last_name, first_name
 LIMIT 20;
 

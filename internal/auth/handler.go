@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/nazacd/makonbook-api/internal/platform/httpx"
+	"github.com/nazacd/makonbook-api/internal/platform/postgres"
 	"github.com/nazacd/makonbook-api/internal/platform/ratelimit"
 )
 
@@ -248,6 +249,10 @@ func (h *Handler) writeLocked(w http.ResponseWriter, r *http.Request, e *LockedE
 }
 
 func (h *Handler) internal(w http.ResponseWriter, r *http.Request, what string, err error) {
+	if errors.Is(err, postgres.ErrBusy) {
+		httpx.WriteBusy(w, r)
+		return
+	}
 	httpx.Logger(r.Context()).Error(what, slog.Any("err", err))
 	httpx.WriteError(w, r, http.StatusInternalServerError, httpx.CodeInternal, "internal error")
 }

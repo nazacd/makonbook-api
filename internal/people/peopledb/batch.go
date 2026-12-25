@@ -168,7 +168,9 @@ type UpsertOfficesParams struct {
 // Negative ids aren't in HolliHop, and the sync never removes, deactivates or
 // rewrites them: -1 … -999999 is the store reviewers' demo account
 // (internal/demo), -1000001 and below are self-registered students
-// (source 'self', spec 21), until linkSelfAccounts re-keys one.
+// (source 'self', spec 21), until linkSelfAccounts re-keys one, and among
+// teachers the support teachers the office added (source 'office', spec
+// 36.6), until JoinTeacher moves one to their HolliHop card.
 // The sync never writes the name overrides (first/last_name_custom).
 func (q *Queries) UpsertOffices(ctx context.Context, arg []UpsertOfficesParams) *UpsertOfficesBatchResults {
 	batch := &pgx.Batch{}

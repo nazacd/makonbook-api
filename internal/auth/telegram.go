@@ -19,6 +19,7 @@ import (
 
 	"github.com/nazacd/makonbook-api/internal/auth/authdb"
 	"github.com/nazacd/makonbook-api/internal/people"
+	"github.com/nazacd/makonbook-api/internal/platform/postgres"
 )
 
 // Telegram sign-in (spec 21.3): Telegram's OpenID Connect flow, run by the
@@ -315,73 +316,95 @@ func (s *Service) TelegramTicket(ctx context.Context, ticket, deviceID string) (
 	if s.telegram == nil {
 		return LoginResult{}, ErrTelegramOff
 	}
-	tx, err := s.db.Begin(ctx)
+	var res LoginResult
+	var p people.Person
+	var photo string
+	run := func(numbers bool) func(tx pgx.Tx) error {
+		return func(tx pgx.Tx) (err error) {
+			res, p, photo, err = s.telegramSignIn(ctx, tx, ticket, deviceID, numbers)
+			return err
+		}
+	}
+	// Most have a number already, or share none: only giving one waits for
+	// whoever gives them out (a sync).
+	err := postgres.InTx(ctx, s.db, run(false))
+	if errors.Is(err, errGivesNumber) {
+		err = people.GiveNumbers(ctx, s.db, run(true))
+	}
 	if err != nil {
 		return LoginResult{}, err
 	}
-	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
+	s.ensurePhoto(ctx, p, photo)
+	return res, nil
+}
+
+// errGivesNumber: the sign-in gives someone a number, which only the holder
+// of the numbers' lock may (people.GiveNumbers).
+var errGivesNumber = errors.New("gives a number")
+
+// telegramSignIn is TelegramTicket in tx. numbers: tx holds the numbers' lock.
+// It answers who signed in, and the picture Telegram has of them.
+func (s *Service) telegramSignIn(ctx context.Context, tx pgx.Tx, ticket, deviceID string, numbers bool) (res LoginResult, p people.Person, photoURL string, err error) {
 	q := authdb.New(tx)
 	t, err := s.useTicket(ctx, q, ticket, ticketTelegramSignin, s.now())
 	if err != nil {
-		return LoginResult{}, err
+		return LoginResult{}, p, "", err
 	}
 	acc := *t.telegram
 	dir := people.NewDirectory(tx)
 
-	var p people.Person
 	found := false
 	if link, err := q.TelegramLinkByID(ctx, acc.ID); err == nil {
 		if lp, err := dir.Get(ctx, link.PersonKind, link.PersonID); err == nil && lp.Active {
 			p, found = lp, true
 			if acc.Phone != "" && lp.LoginPhone == "" && lp.Registered {
 				if _, owned, err := phoneOwner(ctx, dir, acc.Phone); err != nil {
-					return LoginResult{}, err
+					return LoginResult{}, p, "", err
 				} else if !owned {
+					if !numbers {
+						return LoginResult{}, p, "", errGivesNumber
+					}
 					if err := people.SetSelfPhone(ctx, tx, lp.ID, acc.Phone); err != nil {
-						return LoginResult{}, err
+						return LoginResult{}, p, "", err
 					}
 					if p, err = dir.Get(ctx, lp.Kind, lp.ID); err != nil {
-						return LoginResult{}, err
+						return LoginResult{}, p, "", err
 					}
 				}
 			}
 		} else if err != nil && !errors.Is(err, people.ErrNotFound) {
-			return LoginResult{}, err
+			return LoginResult{}, p, "", err
 		}
 	} else if !errors.Is(err, pgx.ErrNoRows) {
-		return LoginResult{}, fmt.Errorf("telegram link: %w", err)
+		return LoginResult{}, p, "", fmt.Errorf("telegram link: %w", err)
 	}
 	if !found && acc.Phone != "" {
 		o, owned, err := phoneOwner(ctx, dir, acc.Phone)
 		if err != nil {
-			return LoginResult{}, err
+			return LoginResult{}, p, "", err
 		}
 		if owned {
 			p, found = o, true
 		}
 	}
+	if !found && acc.Phone != "" && !numbers {
+		return LoginResult{}, p, "", errGivesNumber
+	}
 	if !found {
 		first, last := personNames(acc.FirstName, acc.LastName, acc.Username)
 		id, err := people.CreateSelfStudent(ctx, tx, first, last, acc.Phone)
 		if err != nil {
-			return LoginResult{}, err
+			return LoginResult{}, p, "", err
 		}
 		if p, err = dir.Get(ctx, people.KindStudent, id); err != nil {
-			return LoginResult{}, err
+			return LoginResult{}, p, "", err
 		}
 	}
 	if err := linkTelegramIfFree(ctx, q, dir, p, acc); err != nil {
-		return LoginResult{}, err
+		return LoginResult{}, p, "", err
 	}
-	res, err := s.signInPerson(ctx, q, p, deviceID)
-	if err != nil {
-		return LoginResult{}, err
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return LoginResult{}, err
-	}
-	s.ensurePhoto(ctx, p, acc.PhotoURL)
-	return res, nil
+	res, err = s.signInPerson(ctx, q, p, deviceID)
+	return res, p, acc.PhotoURL, err
 }
 
 // MyPhoneTelegram adds the phone Telegram shared (a verify ticket of the

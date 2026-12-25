@@ -12,6 +12,8 @@ import (
 	"github.com/nazacd/makonbook-api/internal/foundation"
 	"github.com/nazacd/makonbook-api/internal/homework/homeworkdb"
 	"github.com/nazacd/makonbook-api/internal/lessons"
+	"github.com/nazacd/makonbook-api/internal/people"
+	"github.com/nazacd/makonbook-api/internal/platform/postgres"
 	"github.com/nazacd/makonbook-api/internal/platform/scope"
 	"github.com/nazacd/makonbook-api/internal/satresults"
 )
@@ -45,7 +47,7 @@ const (
 // group that no longer has a support teacher goes. Checks of past days left
 // open are closed first.
 func (s *Service) Plan(ctx context.Context) error {
-	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error { return s.plan(ctx, homeworkdb.New(tx)) })
+	return postgres.InTx(ctx, s.pool, func(tx pgx.Tx) error { return s.plan(ctx, homeworkdb.New(tx)) })
 }
 
 func (s *Service) plan(ctx context.Context, q *homeworkdb.Queries) error {
@@ -445,6 +447,17 @@ type MarkResult struct {
 	Last     *int32    `json:"last"`
 }
 
+// hold keeps a support teacher's account from being joined to their HolliHop
+// card while something is marked (people.HoldTeacher), before the check is
+// locked: the join takes the two in the same order.
+func hold(ctx context.Context, tx pgx.Tx, support int32) (int32, error) {
+	id, err := people.HoldTeacher(ctx, tx, support)
+	if errors.Is(err, people.ErrNotFound) {
+		return 0, ErrNotFound
+	}
+	return id, err
+}
+
 // lockOpen locks a check to change it and gives its students now: it is the
 // support teacher's (serves), open, of today, and has opened.
 func (s *Service) lockOpen(ctx context.Context, q *homeworkdb.Queries, support int32, id pgtype.UUID) (homeworkdb.HomeworkCheck, []homeworkdb.RosterOnRow, error) {
@@ -476,8 +489,12 @@ func (s *Service) changeMarks(ctx context.Context, support int32, id string, stu
 	if !ok {
 		return nil, ErrNotFound
 	}
-	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+	err := postgres.InTx(ctx, s.pool, func(tx pgx.Tx) error {
 		q := homeworkdb.New(tx)
+		support, err := hold(ctx, tx, support)
+		if err != nil {
+			return err
+		}
 		c, roster, err := s.lockOpen(ctx, q, support, uid)
 		if err != nil {
 			return err
@@ -516,7 +533,7 @@ func (s *Service) changeMarks(ctx context.Context, support int32, id string, stu
 // wins, and it is the last).
 func (s *Service) Mark(ctx context.Context, support int32, id string, student int32, done bool) (*MarkResult, error) {
 	return s.changeMarks(ctx, support, id, student, func(q *homeworkdb.Queries, c homeworkdb.HomeworkCheck, _ []int32) error {
-		return q.SetMark(ctx, homeworkdb.SetMarkParams{CheckID: c.ID, StudentClientID: student, Done: done, MarkedBy: support})
+		return q.SetMark(ctx, homeworkdb.SetMarkParams{CheckID: c.ID, StudentClientID: student, Done: done, MarkedBy: c.SupportTeacherID})
 	})
 }
 
@@ -550,8 +567,12 @@ func (s *Service) Finish(ctx context.Context, support int32, id string, confirm 
 	if !ok {
 		return nil, ErrNotFound
 	}
-	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+	err := postgres.InTx(ctx, s.pool, func(tx pgx.Tx) error {
 		q := homeworkdb.New(tx)
+		var err error
+		if support, err = hold(ctx, tx, support); err != nil {
+			return err
+		}
 		c, roster, err := s.lockOpen(ctx, q, support, uid)
 		if err != nil {
 			return err

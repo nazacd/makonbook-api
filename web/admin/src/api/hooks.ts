@@ -1447,7 +1447,7 @@ export function useSupportCandidates(q: string) {
 export function useSupportTeacher(id: number) {
   return useQuery({
     queryKey: ["support", "teacher", id],
-    enabled: id > 0,
+    enabled: id !== 0, // below zero: an account made here
     queryFn: () => call(api.GET("/v1/admin/support/teachers/{id}", { params: { path: { id } } })),
   });
 }
@@ -1474,6 +1474,50 @@ export function useChangeSupportTeacher(id: number) {
   return useSupportTeacherChange((body: SupportTeacherInput) =>
     call(api.PUT("/v1/admin/support/teachers/{id}", { params: { header: CSRF, path: { id } }, body })),
   );
+}
+
+export type SupportAccountInput = Schemas["SupportAccountInput"];
+export type SupportSamePhone = Schemas["SupportSamePhone"];
+
+/** The account of a support teacher HolliHop has no card for (spec 36.6). */
+export function useAddSupportAccount() {
+  return useSupportTeacherChange((body: Schemas["SupportAccountNew"]) => call(api.POST("/v1/admin/support/accounts", { params: { header: CSRF }, body })));
+}
+
+export function useChangeSupportAccount(id: number) {
+  return useSupportTeacherChange((body: SupportAccountInput) =>
+    call(api.PUT("/v1/admin/support/teachers/{id}/account", { params: { header: CSRF, path: { id } }, body })),
+  );
+}
+
+/** Switches a support teacher off or on again. */
+export function useSwitchSupport(id: number) {
+  const qc = useQueryClient();
+  const m = useSupportTeacherChange((v: { on: true } | { on: false; confirm: boolean; reason: string }) =>
+    v.on
+      ? call(api.POST("/v1/admin/support/teachers/{id}/on", { params: { header: CSRF, path: { id } } }))
+      : call(api.POST("/v1/admin/support/teachers/{id}/off", { params: { header: CSRF, path: { id } }, body: { confirm: v.confirm, reason: v.reason } })),
+  );
+  return { ...m, refresh: () => void qc.invalidateQueries({ queryKey: ["support", "attached", id] }) };
+}
+
+/** Accounts made here whose number a HolliHop person has too. */
+export function useSamePhone() {
+  return useQuery({ queryKey: ["support", "same-phone"], queryFn: () => call(api.GET("/v1/admin/support/same-phone")) });
+}
+
+/** One person: join them; two: leave them apart. */
+export function useSettleSamePhone() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ id, join }: { id: number; join: boolean }): Promise<number | null> => {
+      const params = { header: CSRF, path: { id } };
+      if (join) return (await call(api.POST("/v1/admin/support/same-phone/{id}/join", { params }))).teacher_id;
+      await call(api.POST("/v1/admin/support/same-phone/{id}/leave", { params }));
+      return null;
+    },
+    onSuccess: () => void qc.invalidateQueries({ queryKey: ["support"] }),
+  });
 }
 
 export function useSupportHours(id: number) {
@@ -1518,7 +1562,7 @@ export function useSupportLessons(from: string, to: string, teacher: number) {
   return useQuery({
     queryKey: ["support", "lessons", from, to, teacher],
     queryFn: () =>
-      call(api.GET("/v1/admin/support/lessons", { params: { query: { from, to, ...(teacher > 0 ? { teacher } : {}) } } })) as Promise<SupportLessons>,
+      call(api.GET("/v1/admin/support/lessons", { params: { query: { from, to, ...(teacher !== 0 ? { teacher } : {}) } } })) as Promise<SupportLessons>,
     placeholderData: keepPreviousData,
   });
 }
@@ -2050,12 +2094,12 @@ export type HomeworkAlert = Schemas["HomeworkAlert"];
 export function useAttached(id: number) {
   return useQuery({
     queryKey: ["support", "attached", id],
-    enabled: id > 0,
+    enabled: id !== 0,
     queryFn: () => call(api.GET("/v1/admin/support/teachers/{id}/attached", { params: { path: { id } } })),
   });
 }
 
-/** Attach a teacher (teacher > 0) or detach one (detach: true). */
+/** Attach a teacher, or detach one (detach: true). */
 export function useAttach(id: number) {
   const qc = useQueryClient();
   return useMutation({
@@ -2065,6 +2109,7 @@ export function useAttach(id: number) {
         : call(api.POST("/v1/admin/support/teachers/{id}/attached", { params: { header: CSRF, path: { id } }, body: { teacher_id: teacher } })),
     onSuccess: (d) => {
       qc.setQueryData(["support", "attached", id], d);
+      void qc.invalidateQueries({ queryKey: ["support", "teacher", id] }); // its log
       void qc.invalidateQueries({ queryKey: ["support", "attach-candidates"] });
       void qc.invalidateQueries({ queryKey: ["support", "checks"] });
     },

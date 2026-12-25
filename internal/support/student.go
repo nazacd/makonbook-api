@@ -8,6 +8,8 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/nazacd/makonbook-api/internal/people"
+	"github.com/nazacd/makonbook-api/internal/platform/postgres"
 	"github.com/nazacd/makonbook-api/internal/support/supportdb"
 )
 
@@ -114,7 +116,7 @@ func (s *Service) requestOf(r supportdb.StudentRequestsRow, now time.Time) Stude
 // StudentView is everything a student's support page shows.
 func (s *Service) StudentView(ctx context.Context, student int32) (StudentView, error) {
 	q := supportdb.New(s.pool)
-	if err := s.closeOld(ctx, q); err != nil {
+	if err := s.closeOldNow(ctx); err != nil {
 		return StudentView{}, err
 	}
 	offices, err := q.StudentOffices(ctx, supportdb.StudentOfficesParams{StudentClientID: student, Today: s.today()})
@@ -191,8 +193,18 @@ func (s *Service) Request(ctx context.Context, student int32, in RequestInput) (
 		return StudentRequest{}, err
 	}
 	var id pgtype.UUID
-	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+	err = postgres.InTx(ctx, s.pool, func(tx pgx.Tx) error {
 		q := supportdb.New(tx)
+		// An account joined to its card since the student opened the page is
+		// asked under the card's id.
+		held, err := people.HoldTeacher(ctx, tx, in.TeacherID)
+		if errors.Is(err, people.ErrNotFound) {
+			return ErrNotFound
+		}
+		if err != nil {
+			return err
+		}
+		in.TeacherID = held
 		if err := s.closeOld(ctx, q); err != nil {
 			return err
 		}
@@ -315,7 +327,7 @@ func (s *Service) Cancel(ctx context.Context, student int32, id, reason string) 
 	if err != nil {
 		return StudentRequest{}, err
 	}
-	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+	err = postgres.InTx(ctx, s.pool, func(tx pgx.Tx) error {
 		q := supportdb.New(tx)
 		r, err := q.GetRequest(ctx, rid)
 		if errors.Is(err, pgx.ErrNoRows) || (err == nil && r.StudentClientID != student) {
@@ -376,7 +388,7 @@ func (s *Service) Rate(ctx context.Context, student int32, id string, in RateInp
 	if err != nil {
 		return StudentRequest{}, err
 	}
-	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+	err = postgres.InTx(ctx, s.pool, func(tx pgx.Tx) error {
 		q := supportdb.New(tx)
 		if err := s.closeOld(ctx, q); err != nil {
 			return err

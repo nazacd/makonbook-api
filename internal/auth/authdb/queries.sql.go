@@ -86,7 +86,7 @@ func (q *Queries) CountPhoneCodeTry(ctx context.Context, id int64) (int16, error
 const createSession = `-- name: CreateSession :one
 INSERT INTO auth_sessions (token_hash, person_kind, person_id, device_id, expires_at)
 VALUES ($1, $2, $3, $4, $5)
-RETURNING id, created_at
+RETURNING id, person_id, created_at
 `
 
 type CreateSessionParams struct {
@@ -99,9 +99,12 @@ type CreateSessionParams struct {
 
 type CreateSessionRow struct {
 	ID        int64
+	PersonID  int32
 	CreatedAt pgtype.Timestamptz
 }
 
+// The answer's person is the card's teacher for an account joined to it at
+// this moment (00095).
 func (q *Queries) CreateSession(ctx context.Context, arg CreateSessionParams) (CreateSessionRow, error) {
 	row := q.db.QueryRow(ctx, createSession,
 		arg.TokenHash,
@@ -111,7 +114,7 @@ func (q *Queries) CreateSession(ctx context.Context, arg CreateSessionParams) (C
 		arg.ExpiresAt,
 	)
 	var i CreateSessionRow
-	err := row.Scan(&i.ID, &i.CreatedAt)
+	err := row.Scan(&i.ID, &i.PersonID, &i.CreatedAt)
 	return i, err
 }
 
