@@ -121,7 +121,7 @@ func (s *Service) Start(ctx context.Context, student int32, id string, day time.
 			return roadmap.Assessment{}, ErrClosed
 		}
 		ids := idStrings(r.QuestionIds)
-		bank, err := s.practice.BankQuestions(ctx, ids)
+		bank, err := s.practice.QuestionsByID(ctx, ids)
 		if err != nil {
 			return roadmap.Assessment{}, err
 		}

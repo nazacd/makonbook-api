@@ -252,3 +252,11 @@ sql:
         package: parentbotdb
         out: internal/parentbot/parentbotdb
         sql_package: pgx/v5
+  - engine: postgresql
+    schema: db/migrations
+    queries: internal/ownhomework/queries.sql
+    gen:
+      go:
+        package: ownhomeworkdb
+        out: internal/ownhomework/ownhomeworkdb
+        sql_package: pgx/v5

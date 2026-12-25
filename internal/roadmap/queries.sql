@@ -99,7 +99,7 @@ UPDATE roadmap_assessments SET answers = @answers, times = @times WHERE id = @id
 
 -- name: FinishAssessment :exec
 UPDATE roadmap_assessments
-SET answers = @answers, times = @times, finished_at = now(), correct = @correct, total = @total, percent = @percent
+SET answers = @answers, times = @times, finished_at = now(), correct = @correct, total = @total, percent = @percent, marks = sqlc.narg(marks)
 WHERE id = @id;
 
 -- The assignment an assessment was started from (spec 23).

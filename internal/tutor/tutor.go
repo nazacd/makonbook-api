@@ -79,6 +79,8 @@ const (
 // Bank is the question bank as Mako reads it (the practice service).
 type Bank interface {
 	BankQuestions(ctx context.Context, ids []string) (map[string]practice.PackageQuestion, error)
+	// QuestionsByID: the bank's, and teachers' own (spec 44).
+	QuestionsByID(ctx context.Context, ids []string) (map[string]practice.PackageQuestion, error)
 	FigureLinks(ctx context.Context, keys []string) (map[string]practice.ImageLink, error)
 }
 
@@ -246,6 +248,16 @@ func (s *Service) contextOf(ctx context.Context, who Who, questionID, assessment
 		if err != nil {
 			return Context{}, err
 		}
+		if q.Own {
+			// A teacher's own question is private to the groups that had it:
+			// outside their homework only for who has finished it.
+			if answered, err = db.AnsweredOwn(ctx, tutordb.AnsweredOwnParams{Student: who.Student, QuestionID: qid}); err != nil {
+				return Context{}, err
+			}
+			if !answered {
+				return Context{}, ErrNotFound
+			}
+		}
 		if answered {
 			out.Mode = ModeFull
 		}
@@ -322,7 +334,7 @@ func (s *Service) question(ctx context.Context, id string) (Question, error) {
 	if _, ok := parseUUID(id); !ok {
 		return Question{}, ErrNotFound
 	}
-	qs, err := s.bank.BankQuestions(ctx, []string{id})
+	qs, err := s.bank.QuestionsByID(ctx, []string{id})
 	if err != nil {
 		return Question{}, err
 	}
@@ -349,8 +361,12 @@ func (s *Service) question(ctx context.Context, id string) (Question, error) {
 	return q, nil
 }
 
-// subjectOf: the bank's math domains, else English.
+// subjectOf: a teacher's own question says it; the bank's math domains, else
+// English.
 func subjectOf(q practice.PackageQuestion) string {
+	if q.Subject != "" {
+		return q.Subject
+	}
 	switch strings.ToLower(q.Domain) {
 	case "algebra", "advanced math", "problem-solving and data analysis", "geometry and trigonometry":
 		return "math"

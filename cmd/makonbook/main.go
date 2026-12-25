@@ -49,6 +49,7 @@ import (
 	"github.com/nazacd/makonbook-api/internal/homework"
 	"github.com/nazacd/makonbook-api/internal/lessons"
 	"github.com/nazacd/makonbook-api/internal/moderation"
+	"github.com/nazacd/makonbook-api/internal/ownhomework"
 	"github.com/nazacd/makonbook-api/internal/parents"
 	"github.com/nazacd/makonbook-api/internal/people"
 	"github.com/nazacd/makonbook-api/internal/platform/alert"
@@ -58,6 +59,7 @@ import (
 	"github.com/nazacd/makonbook-api/internal/platform/mail"
 	"github.com/nazacd/makonbook-api/internal/platform/marker"
 	"github.com/nazacd/makonbook-api/internal/platform/migrate"
+	"github.com/nazacd/makonbook-api/internal/platform/pdfpages"
 	"github.com/nazacd/makonbook-api/internal/platform/postgres"
 	"github.com/nazacd/makonbook-api/internal/platform/r2"
 	"github.com/nazacd/makonbook-api/internal/platform/render"
@@ -338,6 +340,7 @@ func serve(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 	}
 	// The examiners' test library (spec 40.5): its PDFs and imports.
 	deps.ExamTests = examTests(cfg, pool, log)
+	deps.HomeworkImports = cfg.AnthropicAPIKey != ""
 	// Accounts (spec 21): sign-up and reset by SMS code, Google sign-in.
 	deps.SMS = smsSender(cfg, log)
 	deps.SMSText = cfg.SMSText
@@ -509,6 +512,13 @@ func worker(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 	go exams.NewService(pool, cfg.Location, log).Loop(ctx, 5*time.Minute, log)
 	// The test library's imports and PDFs (spec 40.5).
 	go examTests(cfg, pool, log).Loop(ctx)
+	// The PDFs teachers upload as homework, and the reminder to give homework
+	// (spec 44).
+	{
+		own := ownHomework(cfg, pool, log)
+		go own.ImportLoop(ctx)
+		go own.RemindLoop(ctx, time.Minute)
+	}
 	// The rating's day (spec 29.7 on): what is due today, the fines for lessons
 	// that closed, the admins' summary and the teachers' evening reminder.
 	{
@@ -599,6 +609,26 @@ func examTests(cfg config.Config, pool *pgxpool.Pool, log *slog.Logger) *examtes
 		svc.WithReader(examtests.NewClaude(cfg.AnthropicAPIKey, cfg.ExamImportModel))
 	}
 	return svc
+}
+
+// ownHomework is teachers' own homework as the worker needs it: it reads
+// their PDFs when there is a key and the uploads bucket, with the typesetter
+// where it answers and in this process where it doesn't.
+func ownHomework(cfg config.Config, pool *pgxpool.Pool, log *slog.Logger) *ownhomework.Service {
+	var store ownhomework.Store
+	if cfg.R2UploadsBucket != "" {
+		store = &r2.Client{Endpoint: cfg.R2UploadsEndpoint, Bucket: cfg.R2UploadsBucket, Region: cfg.R2Region,
+			AccessKey: cfg.R2UploadsAccessKeyID, SecretKey: cfg.R2UploadsSecretAccessKey, HTTP: &http.Client{Timeout: 3 * time.Minute}}
+	}
+	svc := ownhomework.NewService(pool, store, cfg.Location, log)
+	if cfg.AnthropicAPIKey == "" {
+		return svc
+	}
+	tools := &pdfpages.Tools{Builtin: &pdfpages.Builtin{}}
+	if cfg.TypesetterURL != "" {
+		tools.Typesetter = &typeset.Client{URL: cfg.TypesetterURL}
+	}
+	return svc.WithReader(examtests.NewClaude(cfg.AnthropicAPIKey, cfg.HomeworkImportModel).ForHomework(), tools)
 }
 
 func syncOnce(ctx context.Context, cfg config.Config, log *slog.Logger, mode hhsync.Mode, allowMassChange bool, stdout io.Writer) error {

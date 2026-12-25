@@ -44,6 +44,10 @@ const Timeout = 5 * time.Second
 // typed.
 var ErrUnavailable = errors.New("the marker is not available")
 
+// ErrRejected: the marker answered, but can't work with this item (a check
+// it can't read). It is an ErrUnavailable too; asking again won't help.
+var ErrRejected = errors.New("the marker can't mark this")
+
 // Request is what /mark needs: the item's id, its form, its machine check
 // (sym, as the package has it), the book's answer (always: answer_corrected
 // when there is one, else answer, LaTeX as in the package; the marker's form
@@ -126,6 +130,9 @@ func (c *Client) post(ctx context.Context, path string, in, out any) error {
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrUnavailable, err)
+	}
+	if resp.StatusCode == http.StatusBadRequest || resp.StatusCode == http.StatusInternalServerError {
+		return fmt.Errorf("%w: %w: %s answered %d", ErrUnavailable, ErrRejected, path, resp.StatusCode)
 	}
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("%w: %s answered %d", ErrUnavailable, path, resp.StatusCode)

@@ -255,7 +255,7 @@ type importState struct {
 	PagesLocked []int          `json:"pages_done,omitempty"` // pages whose figures were looked for
 	Checked     bool           `json:"checked"`
 	Pictures    bool           `json:"pictures,omitempty"` // every page is kept as a light picture
-	Seen        int            `json:"seen,omitempty"` // questions the outline counted in the parts read
+	Seen        int            `json:"seen,omitempty"`     // questions the outline counted in the parts read
 }
 
 const (
@@ -973,13 +973,13 @@ func readQuestion(number, module, offset int, r ReadQuestion) Question {
 		in.Page = &p
 	}
 	if note := strings.TrimSpace(r.Unclear); note != "" {
-		in.Explanation = unclearNote + clip(note, 1000)
+		in.Explanation = UnclearNote + clip(note, 1000)
 	}
 	return in
 }
 
-// unclearNote goes before the reader's note on what it couldn't read.
-const unclearNote = "Unclear when read: "
+// UnclearNote goes before the reader's note on what it couldn't read.
+const UnclearNote = "Unclear when read: "
 
 // applyKey keeps the key's answers on the questions. The key gives a
 // module and a number as printed: the module's own number where its
@@ -1123,7 +1123,14 @@ func (s *Importer) cutPage(ctx context.Context, b Book, pdf []byte, page int, nu
 			}
 			x.Figures[i].Cut, x.Figures[i].Key, x.Figures[i].Kind = key, key, "png"
 			if s.CutsOnly {
+				// The sharp cut is for solving; what is shown is a light one.
 				x.Flags = addFlag(x.Flags, FlagFigureCut)
+				if shown, ok := cropped(img, boxes[i0], scale); ok {
+					if key, err = b.Put(ctx, fmt.Sprintf("fig/q%d-%s.jpg", n, f.Name), light(shown, 1000, 85), "image/jpeg"); err != nil {
+						return u, err
+					}
+					x.Figures[i].Key, x.Figures[i].Kind = key, "jpg"
+				}
 			}
 		}
 		if err := b.SetFigures(ctx, x); err != nil {

@@ -69,6 +69,10 @@ type PackageQuestion struct {
 	Domain      string            `json:"domain"`
 	Skill       string            `json:"skill"`
 	Difficulty  *string           `json:"difficulty"`
+	// A teacher's own question (own.go): never in a package.
+	Own        bool   `json:"-"`
+	AnswerKind string `json:"-"` // how it is answered (HowAnswered)
+	Subject    string `json:"-"` // math or english
 }
 
 // PackageImage is an image file the device downloads beside the package.

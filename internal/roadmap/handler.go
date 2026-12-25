@@ -11,6 +11,7 @@ import (
 
 	"github.com/nazacd/makonbook-api/internal/auth"
 	"github.com/nazacd/makonbook-api/internal/platform/httpx"
+	"github.com/nazacd/makonbook-api/internal/practice"
 )
 
 // Error codes specific to roadmaps (see api/openapi.yaml).
@@ -24,6 +25,7 @@ const (
 	CodeFinished          = "finished"
 	CodeInvalidAnswers    = "invalid_answers"
 	CodeInvalidAssessment = "invalid_assessment"
+	CodeMarkerUnavailable = "marker_unavailable" // typed maths of a teacher's own question (spec 44)
 )
 
 // ProfileFunc builds the person's profile (auth's Service.Profile).
@@ -244,6 +246,8 @@ func (h *Handler) fail(w http.ResponseWriter, r *http.Request, what string, err 
 		httpx.WriteError(w, r, http.StatusConflict, CodeFinished, err.Error())
 	case errors.Is(err, ErrNotNeeded):
 		httpx.WriteError(w, r, http.StatusConflict, CodeNotNeeded, err.Error())
+	case errors.Is(err, practice.ErrMarkerUnavailable):
+		httpx.WriteError(w, r, http.StatusServiceUnavailable, CodeMarkerUnavailable, "typed maths can't be marked at the moment: your answers are saved, try again in a minute")
 	case errors.As(err, &onboarding):
 		httpx.WriteError(w, r, http.StatusUnprocessableEntity, CodeInvalidOnboarding, onboarding.Reason)
 	case errors.As(err, &answers):
