@@ -473,14 +473,12 @@ export const ru: Dict = {
     'Дни уроков из HolliHop ещё не прочитаны после конца недели. Неделя будет подсчитана, как только это произойдёт. Если этого не случится до {when}, неделя не считается и штрафов нет.',
   'The week has closed. When it is marked, its missing ratings are not fined.':
     'Неделя уже закрыта. Если её отметить, за недостающие оценки штрафов не будет.',
-  'While it is marked, teachers aren’t asked to rate this week, and nobody is fined for it. They still can rate it.':
-    'Пока неделя отмечена, преподавателей не просят её оценивать и штрафов за неё нет. Оценить её всё же можно.',
+  'While it is marked, teachers aren’t asked to rate this week, and nobody is fined for it. They still can rate it. If you take the mark back less than a day before the week closes, or later, nobody is fined for it either.':
+    'Пока неделя отмечена, преподавателей не просят её оценивать и штрафов за неё нет. Оценить её всё же можно. Если отменить отметку меньше чем за сутки до закрытия недели или позже, штрафов за неё тоже не будет.',
   'The week stays off here: the other mark covers it too.':
     'Здесь неделя останется выходной: на неё действует и другая отметка.',
   'The week isn’t counted all the same.':
     'Неделя всё равно не считается.',
-  'The week is counted as if it had never been marked: teachers can rate it until {date}, 23:59, and what is missing becomes a fine on {when}.':
-    'Неделя будет считаться так, как будто её не отмечали: преподаватели могут оценить её до {date}, 23:59, а за недостающее будут штрафы ({when}).',
   'The week is counted as if it had never been marked. No rating is missing, so there will be no fine.':
     'Неделя будет считаться так, как будто её не отмечали. Все оценки на месте, поэтому штрафов не будет.',
   'Take it back':
@@ -502,6 +500,21 @@ export const ru: Dict = {
     few: 'Неделя будет считаться так, как будто её не отмечали. Она закрыта: оценить её уже нельзя, и за {n} недостающие оценки будут штрафы через несколько минут.',
     many: 'Неделя будет считаться так, как будто её не отмечали. Она закрыта: оценить её уже нельзя, и за {n} недостающих оценок будут штрафы через несколько минут.',
     other: 'Неделя будет считаться так, как будто её не отмечали. Она закрыта: оценить её уже нельзя, и за {n} недостающей оценки будут штрафы через несколько минут.',
+  },
+
+  'The week hasn’t begun: it is then a week like any other.':
+    'Неделя ещё не началась: она станет обычной неделей.',
+  'The week is then counted, and its teachers get a message now that they can rate it until {date}, 23:59. Nobody is fined for it: they were told it was a week off, and less than a day is left.':
+    'Неделя будет считаться, и преподаватели сейчас получат сообщение, что её можно оценить до {date}, 23:59. Штрафов за неё не будет: им сказали, что неделя выходная, а осталось меньше суток.',
+  'Everything is due again from now on. The teachers get a message now that they can rate the week until {date}, 23:59; what is missing becomes a fine on {when}.':
+    'С этого момента неделю снова нужно оценить. Преподаватели сейчас получат сообщение, что это можно сделать до {date}, 23:59; за недостающее будут штрафы ({when}).',
+  'No fines: the teachers were told it was a week off':
+    'Без штрафов: преподавателям сказали, что неделя выходная',
+  'The week is then counted for the figures only: {n} rating is missing. Nobody is fined, because the teachers were told it was a week off when they could still rate it.': {
+    one: 'Неделя будет считаться только для статистики: не хватает {n} оценки. Штрафов не будет: пока неделю можно было оценить, преподавателям говорили, что она выходная.',
+    few: 'Неделя будет считаться только для статистики: не хватает {n} оценок. Штрафов не будет: пока неделю можно было оценить, преподавателям говорили, что она выходная.',
+    many: 'Неделя будет считаться только для статистики: не хватает {n} оценок. Штрафов не будет: пока неделю можно было оценить, преподавателям говорили, что она выходная.',
+    other: 'Неделя будет считаться только для статистики: не хватает {n} оценки. Штрафов не будет: пока неделю можно было оценить, преподавателям говорили, что она выходная.',
   },
 
   // Missed ratings (RatingMissed.tsx).
@@ -1151,14 +1164,12 @@ export const uz: Dict = {
     'Hafta tugaganidan beri HolliHopdagi dars kunlari oʻqilmagan. Ular oʻqilishi bilan hafta hisoblanadi. {when} gacha oʻqilmasa, hafta hisoblanmaydi va jarima boʻlmaydi.',
   'The week has closed. When it is marked, its missing ratings are not fined.':
     'Hafta yopilgan. Belgilansa, yetishmagan baholar uchun jarima boʻlmaydi.',
-  'While it is marked, teachers aren’t asked to rate this week, and nobody is fined for it. They still can rate it.':
-    'Hafta belgilangan paytda oʻqituvchilardan uni baholash soʻralmaydi va jarima boʻlmaydi. Baholash esa mumkin.',
+  'While it is marked, teachers aren’t asked to rate this week, and nobody is fined for it. They still can rate it. If you take the mark back less than a day before the week closes, or later, nobody is fined for it either.':
+    'Hafta belgilangan paytda oʻqituvchilardan uni baholash soʻralmaydi va jarima boʻlmaydi. Baholash esa mumkin. Belgi hafta yopilishiga bir kundan kam qolganda yoki undan keyin olib tashlansa, bu hafta uchun baribir jarima boʻlmaydi.',
   'The week stays off here: the other mark covers it too.':
     'Bu yerda hafta dam olish haftasi boʻlib qoladi: unga boshqa belgi ham taalluqli.',
   'The week isn’t counted all the same.':
     'Hafta baribir hisoblanmaydi.',
-  'The week is counted as if it had never been marked: teachers can rate it until {date}, 23:59, and what is missing becomes a fine on {when}.':
-    'Hafta hech belgilanmagandek hisoblanadi: oʻqituvchilar uni {date}, 23:59 gacha baholashi mumkin, yetishmaganlari jarimaga aylanadi ({when}).',
   'The week is counted as if it had never been marked. No rating is missing, so there will be no fine.':
     'Hafta hech belgilanmagandek hisoblanadi. Hamma baholar bor, shuning uchun jarima boʻlmaydi.',
   'Take it back':
@@ -1173,6 +1184,17 @@ export const uz: Dict = {
     'Hafta hech belgilanmagandek hisoblanadi. U yopilgan: endi uni baholab boʻlmaydi, {n} ta yetishmagan baho jarimaga aylanadi ({when}).',
   'The week is counted as if it had never been marked. It has closed: nobody can rate it any more, and {n} missing rating becomes a fine within minutes.':
     'Hafta hech belgilanmagandek hisoblanadi. U yopilgan: endi uni baholab boʻlmaydi, {n} ta yetishmagan baho bir necha daqiqada jarimaga aylanadi.',
+
+  'The week hasn’t begun: it is then a week like any other.':
+    'Hafta hali boshlanmagan: u oddiy hafta boʻladi.',
+  'The week is then counted, and its teachers get a message now that they can rate it until {date}, 23:59. Nobody is fined for it: they were told it was a week off, and less than a day is left.':
+    'Hafta hisoblanadi va oʻqituvchilarga hozir xabar boradi: uni {date}, 23:59 gacha baholash mumkin. Bu hafta uchun jarima boʻlmaydi: ularga dam olish haftasi deyilgan edi, endi esa bir kundan kam vaqt qoldi.',
+  'Everything is due again from now on. The teachers get a message now that they can rate the week until {date}, 23:59; what is missing becomes a fine on {when}.':
+    'Shu paytdan boshlab haftani yana baholash shart. Oʻqituvchilarga hozir xabar boradi: buni {date}, 23:59 gacha qilish mumkin; yetishmaganlari jarimaga aylanadi ({when}).',
+  'No fines: the teachers were told it was a week off':
+    'Jarimasiz: oʻqituvchilarga dam olish haftasi deyilgan edi',
+  'The week is then counted for the figures only: {n} rating is missing. Nobody is fined, because the teachers were told it was a week off when they could still rate it.':
+    'Hafta faqat koʻrsatkichlar uchun hisoblanadi: {n} ta baho yetishmaydi. Jarima boʻlmaydi: haftani baholash mumkin boʻlgan paytda oʻqituvchilarga dam olish haftasi deyilgan edi.',
 
   // Missed ratings (RatingMissed.tsx).
   '{amount} soʻm': '{amount} soʻm',

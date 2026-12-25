@@ -5302,9 +5302,11 @@ export interface paths {
          * Mark a week as off, for a branch or the whole school, or take the mark back
          * @description Spec 29.12. While a week is marked nobody is asked for it or fined. A
          *     week to come, this one, or the one just past until it is settled.
-         *     Taken back, the week is counted as if it had never been marked: at
-         *     its usual time, or within ten minutes when that has passed; possible
-         *     until a week after the usual time. 409 `rating_closed` after either.
+         *     Taken back, the week is counted, at its usual time, or within ten
+         *     minutes when that has passed; possible until a week after the usual
+         *     time. While it is still open its teachers get a notice. Nobody is
+         *     fined for a week they were told is off: when the mark stood as it
+         *     closed, or was taken back less than 24 hours before. 409 `rating_closed` after either.
          *     The whole school only by an admin of every branch (404 otherwise);
          *     404 too when there is no mark to take back. Every change is kept with
          *     who, when and why.
@@ -14405,6 +14407,10 @@ export interface components {
                 by: string;
                 /** @description The ratings due and not given that count again when it is taken back (0 while another mark covers them) */
                 missing: number;
+                /** @description Taking it back now would fine nobody, because the teachers were told that the week is off */
+                no_fines: boolean;
+                /** @description How many of `missing` would become fines */
+                fined: number;
                 /** @description Why the week isn't counted all the same when it is taken back; null: it is */
                 otherwise: components["schemas"]["WeekNotCounted"];
                 can_take_back: boolean;
@@ -14437,6 +14443,8 @@ export interface components {
                 required: boolean;
                 state: components["schemas"]["WeekState"];
                 settled: boolean;
+                /** @description The teachers had been told that the week was off, so nobody is fined, also when it is counted */
+                no_fines: boolean;
                 not_counted: components["schemas"]["WeekNotCounted"];
                 lessons: string[];
                 /** @description Whose a fine is (the most of the week's lessons) */

@@ -2663,14 +2663,15 @@ func (q *Queries) UnreportedDays(ctx context.Context, arg UnreportedDaysParams) 
 const unreportedWeeks = `-- name: UnreportedWeeks :many
 SELECT w.week, w.not_counted, w.note, w.recounted,
        coalesce(x.expected, 0)::int AS expected, coalesce(x.completed, 0)::int AS completed, coalesce(x.missed, 0)::int AS missed,
-       coalesce(x.open_uzs, 0)::bigint AS open_uzs,
+       coalesce(x.open_uzs, 0)::bigint AS open_uzs, coalesce(x.unfined, 0)::int AS unfined,
        (x.week IS NOT NULL OR EXISTS (SELECT 1 FROM rating_groups g JOIN groups gr ON gr.id = g.group_id AND gr.removed_at IS NULL WHERE g.required))::bool AS asked
 FROM rating_weeks w
 LEFT JOIN (SELECT o.week,
                   count(*) FILTER (WHERE o.outcome <> 'excused') AS expected,
                   count(*) FILTER (WHERE o.outcome = 'rated') AS completed,
                   count(*) FILTER (WHERE o.outcome = 'missed') AS missed,
-                  sum(p.amount_uzs) FILTER (WHERE p.status = 'open') AS open_uzs
+                  sum(p.amount_uzs) FILTER (WHERE p.status = 'open') AS open_uzs,
+                  count(*) FILTER (WHERE o.outcome = 'missed' AND p.id IS NULL) AS unfined
            FROM week_obligations o LEFT JOIN rating_penalties p ON p.week_obligation_id = o.id GROUP BY o.week) x ON x.week = w.week
 WHERE w.settled_at IS NOT NULL AND w.week >= $1::date AND NOT EXISTS (SELECT 1 FROM rating_week_reports d WHERE d.week = w.week)
 ORDER BY w.week
@@ -2685,11 +2686,13 @@ type UnreportedWeeksRow struct {
 	Completed  int32
 	Missed     int32
 	OpenUzs    int64
+	Unfined    int32
 	Asked      bool
 }
 
 // The settled weeks the admins haven't had their summary of. open_uzs: the
-// week's fines not waived; asked: some group must be rated, or was.
+// week's fines not waived; unfined: missed in a week the teachers were told was
+// off; asked: some group must be rated, or was.
 func (q *Queries) UnreportedWeeks(ctx context.Context, since pgtype.Date) ([]UnreportedWeeksRow, error) {
 	rows, err := q.db.Query(ctx, unreportedWeeks, since)
 	if err != nil {
@@ -2708,6 +2711,7 @@ func (q *Queries) UnreportedWeeks(ctx context.Context, since pgtype.Date) ([]Unr
 			&i.Completed,
 			&i.Missed,
 			&i.OpenUzs,
+			&i.Unfined,
 			&i.Asked,
 		); err != nil {
 			return nil, err
@@ -3646,9 +3650,12 @@ func (q *Queries) WeekRecords(ctx context.Context, arg WeekRecordsParams) ([]Wee
 }
 
 const weekSettled = `-- name: WeekSettled :exec
-UPDATE rating_weeks SET settled_at = now() WHERE week = $1 AND settled_at IS NULL
+UPDATE rating_weeks SET settled_at = now() WHERE rating_weeks.week = $1 AND settled_at IS NULL
+  AND NOT EXISTS (SELECT 1 FROM week_obligations o WHERE o.week = $1 AND o.settled_at IS NULL)
 `
 
+// Closes a week, only when nothing of it is open: another round may have
+// opened rows again since this one began (a mark as off taken back).
 func (q *Queries) WeekSettled(ctx context.Context, week pgtype.Date) error {
 	_, err := q.db.Exec(ctx, weekSettled, week)
 	return err
