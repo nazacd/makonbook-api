@@ -69,6 +69,7 @@ import (
 	"github.com/nazacd/makonbook-api/internal/rating"
 	"github.com/nazacd/makonbook-api/internal/roadmap"
 	"github.com/nazacd/makonbook-api/internal/satresults"
+	"github.com/nazacd/makonbook-api/internal/support"
 	hhsync "github.com/nazacd/makonbook-api/internal/sync"
 	"github.com/nazacd/makonbook-api/internal/tutor"
 )
@@ -616,8 +617,17 @@ func worker(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 	} else {
 		log.Warn("R2_UPLOADS_* not set: practice tests aren't published")
 	}
+	// What changed under the lessons teachers booked with support teachers
+	// (spec 36.7): looked at every few minutes, and after each sync.
+	bookings := support.NewService(pool, cfg.Location, log)
+	go bookings.Loop(ctx, bookingsEvery)
 	runner := newRunner(cfg, pool, log)
 	runner.AfterRun = func(ctx context.Context) {
+		if n, err := bookings.TellProblems(ctx); err != nil && ctx.Err() == nil {
+			log.Error("support: changes under booked lessons", "err", err)
+		} else if n > 0 {
+			log.Info("support: told of changes under booked lessons", "bookings", n)
+		}
 		if n, err := hw.ScanClashes(ctx); err != nil && ctx.Err() == nil {
 			log.Error("homework: support teachers' clashes", "err", err)
 		} else if n > 0 {

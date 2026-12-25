@@ -78,6 +78,7 @@ var teacherRefs = []teacherRef{
 
 	// Support (the role itself, its requests, clashes and attachments by hand).
 	{Table: "support_sessions", Column: "teacher_id"},
+	{Table: "support_bookings", Column: "teacher_id"},
 	{Table: "support_log", Column: "teacher_id"},
 	{Table: "support_teachers", Column: "vouched_id", Where: "x.vouched_type = 'Teacher'"},
 	{Table: "homework_checks", Column: "support_teacher_id"},

@@ -99,6 +99,7 @@ enrol).
 | D74 | **Support teachers without a HolliHop card** (36.6): HolliHop has no card for a support teacher with no students of their own, so the panel **makes their account** (name, phone, branch). They sign in with the phone as teachers do and have support lessons and homework checks, no groups, no ratings, no Arena. The sync never changes them. When HolliHop has a card with the **same phone, first name and surname**, the two **become one by themselves** and everything stays (password, sessions, linked accounts, attached teachers, checks, lessons, ratings); when the name differs at all, or the card is in another branch, someone with the support right for both people **joins them or leaves them**. Whoever leaves is **switched off** (signed out, detached, not offered; the history stays) and can be switched on again; a HolliHop teacher only loses the support role. Every change is logged on the person's page. | 2026-12-25, the product owner. |
 | D75 | **Employees** (section 44): the school's employees, from the office's staff list (an Excel file), are a page of the admin panel for the CEO and the managers (the `staff` right): each with a photo, name, position and branch, and **who they are in HolliHop** (a teacher, an employee, or both) when the names agree; a phone in common counts only with the name, never alone. A teacher's photo **is** their teacher portrait (37), so the results board shows the same; the portraits made before stay. Whoever signs in to the panel finds their own photo and details on their **profile**. Cleaners are left off. The list's academic support staff, interns too, were made **support teachers** of their branches once, from the list: only those with a phone to sign in with (36.6). The photos are redrawn as studio portraits like the teachers'; neither they nor the list are kept in the repository. | 2026-12-25, the product owner. |
 | D76 | **What the app stores ask for** (section 45): a person says **once whether what they write may go to the AI company** behind Mako and the check of chat, and may change it. Not asked is as before; a no means **nothing of theirs is sent**: Mako and writing in the Arena's chats answer `403 ai_not_allowed`, homework goes on without Mako, and names, cup names and shared decks **wait for a person in the panel**. Students **report an answer of Mako**; the edition of the chat's rules they accepted is kept; the app's configuration names a contact address and the privacy policy; deleting an account **revokes Sign in with Apple** at Apple. | 2026-12-25, the product owner, for the release of the phone app. |
+| D79 | **Teachers book support sessions** (36.7): a teacher **books** (not asks for) a session with **their attached support teacher** for one or more of their own students; it stands at once. The student and the support teacher can cancel it. In the students' app the support teacher of their own teacher comes first; the others can still be asked. **Proposed, not yet confirmed:** the time is a free one inside the support teacher's weekly hours, never over a student's own lessons, the support teacher's homework checks or other sessions; the teacher who booked can change and cancel it too. | 2026-12-24 and 25, the product owner; that waiting students may join a booked session unless the teacher says no, that a booking starts after the support teacher's notice, and what happens when something changes under it: worked out while building it. |
 | D44 | **Competitions** (section 26): editors make them in the admin panel from bank topics or reserved questions; strict (one attempt, the server's clock, answers hidden until the end); open to free accounts; prizes only as a line of text for now. | 2026-11-14. |
 | D43 | **The question bank** (section 22.8): every answer to a bank question is kept (`question_answers`) for solved counts and analytics; practice sets as a timed rush or at one's own pace with each question checked; analytics and the bank open to every student with a phone, no paid tier. | 2026-11-13. |
 | D42 | **Vocabulary, social** (section 11.4–11.6): word games (Pairs, Unscramble, Fill the gap) whose results are kept on the server and shown to teachers; a monthly **leaderboard** of everyone (names shortened) for all students, and of their own groups for enrolled students only; **students make decks**, private or shared with everyone, moderated by teachers and by students' reports. | 2026-11-11. |
@@ -2239,11 +2240,11 @@ right: `/v1/admin/exams` (list, new, options, one, change, delete, `…/{id}/ses
 /v1/admin/exam-appeals/{id}/keep`; the library, `/v1/admin/exam-tests` (40.5). Notifications of kind `exam`, to
 students only (migration 00072 cleared the teachers' old ones).
 
-## 36. Support lessons (built, for the web; D53)
+## 36. Support lessons (built, for the web; D53; teachers' bookings: 36.7, D79)
 
 The old MakonBook's support booking: extra lessons in small groups with a branch's **support teachers**, on topics students
 ask for. Students don't pick a time: they ask, and the support teacher plans a session for the topic, which the waiting
-requests join.
+requests join. A teacher can also book one for their own students (36.7).
 
 ### 36.1 Who is a support teacher
 HolliHop has no category or label for one: `GetTeachers` gives a name, the phones, a free-text status and Fired. So the
@@ -2273,10 +2274,11 @@ management, module strategy, a full test review and "Other question" under each 
 ### 36.3 Students
 Enrolled students only (`403 enrolled_only`). `/support` in the web app:
 - the support teachers of their branches (HolliHop's offices of the student and of their groups now), with their hours
-  and the planned sessions a request would join now;
+  and the planned sessions a request would join now. The one attached to a teacher of theirs (43.2) comes **first**
+  (`yours`, `yours_with`), also when they work in another branch;
 - **asking**: a teacher and a topic they give, with a note. It **joins a planned session** of the topic at once when one
   is open with a seat, starts after the notice and isn't at a time the student is booked elsewhere; otherwise it
-  **waits**. Once per teacher and topic while open (`409 support_requested`), five open at most (`409 support_too_many`).
+  **waits**. Once per teacher and topic while open (`409 support_requested`), five open at most (`409 support_too_many`; what teachers booked for them doesn't count).
   The teacher is told.
 - **their requests**: waiting, booked (when, where, the link, the teacher's note), done, missed, cancelled (by whom, why).
   Cancelling: a waiting one any time, a booked one until the notice before it starts (`409 support_too_late`: they tell
@@ -2308,7 +2310,7 @@ Students: `GET /v1/me/support`, `POST /v1/me/support/requests`, `POST …/reques
 …/requests/{id}/missed`. Admins: `/v1/admin/support/teachers` (list, add, one, change, remove, `…/{id}/hours`),
 `/v1/admin/support/candidates`, `/v1/admin/support/accounts`, `…/teachers/{id}/account`, `…/off`, `…/on`,
 `/v1/admin/support/same-phone` (36.6), `/v1/admin/support/topics` (list, add, change), `/v1/admin/support/lessons`, `POST
-/v1/admin/support/sessions/{id}/cancel`. Notifications of kind `support`.
+/v1/admin/support/sessions/{id}/cancel`. Notifications of kind `support`. Teachers' bookings: 36.7.
 
 ### 36.6 Support teachers without a HolliHop card (D74)
 Built in `internal/support/accounts.go` (the office's side), `internal/people/office.go` and `join.go` (the rows, the
@@ -2394,6 +2396,55 @@ data_quality_issues kind + support_account_conflict
 ```
 
 - **From the staff list** (D75, 44.4): `makonbook staff load … --support` made the list's academic support staff support teachers once, each in their branch: a HolliHop teacher as they are, anyone else as an account here with the list's number, vouched for in that branch only. Without a mobile number to sign in with nobody is made; what the rules above refuse (another's number, a support teacher already) is skipped and named in its report.
+
+### 36.7 A teacher books a session (D79)
+Built in `internal/support`: `calendar.go` (who is free when), `booking.go` (booking, changing, cancelling),
+`bookings.go` (what the teacher sees), `problems.go` (what changes under a booking); migrations 00103 and 00104.
+
+- **Who:** any teacher with an attached support teacher (43.2) who works and is on, for the students of their own groups
+  now (50 at most in a booking). Without one: `no_support_teacher`, "Please ask the office".
+- **When** (proposed; one place: `calendar.go`): a free time in the next **14 days**, today included, **inside the support
+  teacher's weekly hours**, but not over their other sessions, the lessons they teach themselves (online too), or the first **15
+  minutes** of a lesson whose homework they check (43.3); never over a chosen student's **own lesson** (any group's, online too) or
+  another support session of theirs; and later from now than the support teacher's **notice**, so the students can still
+  cancel. The lessons are HolliHop's lesson days as far as the sync has read them (14 days), then the weekly schedule. A lesson moved to a day its
+  group doesn't usually have counts for everybody in the group.
+- **`GET /v1/teacher/support-bookings/options?group_id=&students=&topic_id=&booking_id=`**: everything to book with, in
+  one call, for a phone (a booking from the group's list in four taps): the support teacher or why there is no booking now; the topics,
+  the three booked last and a proposed one; the group's students with what they have; the free times (every half hour, and right after
+  something that ends), **those that suit all the chosen students first**, then those with the fewest busy, each naming its busy students;
+  and the planned sessions with places left. The length is the topic's.
+- **`POST /v1/teacher/support-bookings`** `{key, student_ids, starts_at, topic_id | topic_text, note, only_mine}`: it stands
+  at once. The app's `key` makes sending again safe. Two teachers wanting one time are taken one after the other: the
+  second hears `409 support_slot_taken` with the three `nearest` free times that suit their students; a busy student is `409
+  support_students_busy` with who has what. A topic in the teacher's **own words** is a topic of its own (`support_topics.written`) that nobody
+  else chooses from and the panel doesn't list. The **note** is for the support teacher (and the office); no student and no parent ever gets it.
+- **It is an ordinary session** from then on (seats, room and link as always): shown to the students and the support teacher as others with "booked by"; the students waiting for its topic, and
+  later ones, join it while there are places, unless the teacher said `only_mine`. A student's own waiting request for the topic is
+  taken into the booking. Held, missed, rated and reminded of (39.8) as others; the teacher who booked sees who came.
+- **Joining** a planned session that is still open: `session_id` in place of a time and a topic (`409 support_full` when there are fewer places).
+  Several teachers' bookings may share a session.
+- **Cancelling.** A **student**: only for themselves, until the notice, the reason optional; the support teacher and the teacher who booked are
+  told. A session made for a booking **ends when its last student leaves**; one the support teacher planned stays. The **support teacher** (or the office) cancels the
+  session: a student who had asked waits again, one a teacher booked doesn't; the students hear that their teacher can choose another time, and the teacher
+  **books again in one step** (`PUT …/{id} {starts_at}`), for the same students. The **teacher who booked** (proposed; `TeacherBooks` in `booking.go`) cancels with a reason, until it begins.
+- **Changing** (`PUT …/{id}`, only what changes): another time, another topic, other students, the note. Alone in a session made for it, the booking takes the session
+  along; with other people's students in it, only its own move. It moves to the support teacher the teacher has **now**.
+- **When something changes under a booking** it is **never cancelled for that** (but switching a support teacher off cancels all their sessions, after the office's
+  confirmation, 36.6): their hours, their role off or gone, another support teacher attached, a lesson of a student or of the support teacher, or a homework check, over it. The booking and the planner show the `problem` as it is
+  now; the worker (every 3 minutes, and after each sync) tells the support teacher and the teacher who booked, **once** for each time and kind. Either moves it in one step: the teacher as above, the
+  support teacher with `GET /v1/teacher/support/sessions/{id}/slots` and `POST …/move`. The students are told when it moves.
+- Notifications are of kind `support`; the booking teacher's open `/support-bookings/{id}`. Parents are told nothing, for now. No fines, no ranking.
+- The panel's lists of sessions show who booked, the note, and a problem.
+- **At the same moment:** whoever books, changes or cancels holds the teachers (the smaller id first), locks the support teacher's record, then the students (an
+  advisory lock each), then the session and its requests, always in that order.
+
+```
+support_bookings   (id uuid, key, teacher_id → teachers, session_id, only_mine, note, cancelled_at, cancelled_by, cancel_reason) UNIQUE (teacher_id, key)
+support_requests   + booking_id, asked (the student did), cancel_detail ('booker' | 'session')
+support_sessions   + booked (made for a booking)
+support_topics     + written (a teacher's own words; its names are apart from the office's)
+```
 
 ## 37. Teachers' SAT results (built, for the admin panel; D55)
 

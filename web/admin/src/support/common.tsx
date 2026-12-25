@@ -2,9 +2,9 @@ import { Star } from 'lucide-react';
 import { useState } from 'react';
 
 import type { SupportSession, SupportTeacherInput, SupportWindow } from '../api/hooks';
-import { msg, num, t } from '../i18n';
+import { andList, msg, num, t } from '../i18n';
 import { clock, formatDay, schoolDayOf } from '../lib/dates';
-import { weekday } from '../school/charts';
+import { quoted, weekday } from '../school/charts';
 
 // Words and small pieces the support lessons' pages share (spec 36).
 
@@ -29,6 +29,37 @@ export function SessionChip({ s, now }: { s: SupportSession; now: number }) {
 }
 
 export const STUDENT_STATUS: Record<string, string> = { booked: msg('Booked'), done: msg('Came|student'), missed: msg('Didn’t come|student'), cancelled: msg('Cancelled') };
+
+/** What changed under a teacher's booking (36.7): the lesson stands until someone moves or cancels it. */
+const PROBLEM: Record<NonNullable<SupportSession['bookings'][number]['problem']>['code'], string> = {
+  support_off: msg('The support teacher is off'),
+  lesson: msg('A student has a lesson then'),
+  support_lesson: msg('The support teacher teaches then'),
+  homework_check: msg('The support teacher checks homework then'),
+  hours: msg('Outside the weekly hours'),
+  detached: msg('No longer the support teacher of who booked'),
+};
+
+/** The teachers who booked a session for their students, their notes, and what has changed under it since. */
+export function BookedBy({ s }: { s: SupportSession }) {
+  const names = [...new Set([...s.bookings.map((b) => b.teacher.name), ...s.students.flatMap((x) => (x.booked_by ? [x.booked_by.name] : []))])];
+  if (names.length === 0) return null;
+  return (
+    <div className="small" style={{ marginTop: 4 }}>
+      {t('Booked by {name}', { name: andList(names) })}
+      {s.bookings.map((b) => (
+        <div key={b.id} className="faint">
+          {b.problem && s.status === 'scheduled' && (
+            <span className="chip warning" title={b.problem.message}>
+              {t(PROBLEM[b.problem.code])}
+            </span>
+          )}
+          {b.note && <div>{t('For the support teacher: {note}', { note: quoted(b.note) })}</div>}
+        </div>
+      ))}
+    </div>
+  );
+}
 
 export function Stars({ value }: { value: number }) {
   const of5 = t('{value} of 5', { value: num(value, { maximumFractionDigits: 1 }) });

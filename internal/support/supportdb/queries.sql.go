@@ -302,7 +302,7 @@ func (q *Queries) AdminWaiting(ctx context.Context, arg AdminWaitingParams) ([]A
 }
 
 const allTopics = `-- name: AllTopics :many
-SELECT t.id, t.subject, t.name, t.description, t.minutes, t.capacity, t.position, t.active,
+SELECT t.id, t.subject, t.name, t.description, t.minutes, t.capacity, t.position, t.active, t.written,
        (SELECT count(*) FROM support_requests r WHERE r.topic_id = t.id)::int AS requests
 FROM support_topics t
 ORDER BY t.subject, t.position, lower(t.name)
@@ -317,6 +317,7 @@ type AllTopicsRow struct {
 	Capacity    int16
 	Position    int32
 	Active      bool
+	Written     bool
 	Requests    int32
 }
 
@@ -338,8 +339,52 @@ func (q *Queries) AllTopics(ctx context.Context) ([]AllTopicsRow, error) {
 			&i.Capacity,
 			&i.Position,
 			&i.Active,
+			&i.Written,
 			&i.Requests,
 		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const attachedTo = `-- name: AttachedTo :one
+
+SELECT support_teacher_id FROM support_attachments WHERE teacher_id = $1
+`
+
+// Teachers' bookings (36.7) ----------------------------------------------------------
+// The support teacher attached to a teacher.
+func (q *Queries) AttachedTo(ctx context.Context, teacherID int32) (int32, error) {
+	row := q.db.QueryRow(ctx, attachedTo, teacherID)
+	var support_teacher_id int32
+	err := row.Scan(&support_teacher_id)
+	return support_teacher_id, err
+}
+
+const attachmentsOf = `-- name: AttachmentsOf :many
+SELECT teacher_id, support_teacher_id FROM support_attachments WHERE teacher_id = ANY ($1::int[])
+`
+
+type AttachmentsOfRow struct {
+	TeacherID        int32
+	SupportTeacherID int32
+}
+
+func (q *Queries) AttachmentsOf(ctx context.Context, teacherIds []int32) ([]AttachmentsOfRow, error) {
+	rows, err := q.db.Query(ctx, attachmentsOf, teacherIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []AttachmentsOfRow
+	for rows.Next() {
+		var i AttachmentsOfRow
+		if err := rows.Scan(&i.TeacherID, &i.SupportTeacherID); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -354,6 +399,7 @@ const backToWaiting = `-- name: BackToWaiting :exec
 UPDATE support_requests SET status = 'waiting', session_id = NULL, updated_at = now() WHERE id = $1
 `
 
+// (A booking keeps it: its teacher may choose another time first.)
 func (q *Queries) BackToWaiting(ctx context.Context, id pgtype.UUID) error {
 	_, err := q.db.Exec(ctx, backToWaiting, id)
 	return err
@@ -369,7 +415,7 @@ func (q *Queries) BeginRole(ctx context.Context, teacherID int32) error {
 }
 
 const bookRequest = `-- name: BookRequest :exec
-UPDATE support_requests SET status = 'booked', session_id = $1, updated_at = now() WHERE id = $2
+UPDATE support_requests SET status = 'booked', session_id = $1, booking_id = NULL, cancel_detail = NULL, updated_at = now() WHERE id = $2
 `
 
 type BookRequestParams struct {
@@ -377,13 +423,60 @@ type BookRequestParams struct {
 	ID        pgtype.UUID
 }
 
+// A waiting request joins a session; a booking it was once in has no part in
+// it any more.
 func (q *Queries) BookRequest(ctx context.Context, arg BookRequestParams) error {
 	_, err := q.db.Exec(ctx, bookRequest, arg.SessionID, arg.ID)
 	return err
 }
 
+const bookedAhead = `-- name: BookedAhead :many
+SELECT DISTINCT s.id, s.teacher_id, s.starts_at, s.ends_at, tp.name AS topic_name
+FROM support_sessions s JOIN support_topics tp ON tp.id = s.topic_id
+JOIN support_bookings b ON b.session_id = s.id AND b.cancelled_at IS NULL
+WHERE s.status = 'scheduled' AND s.starts_at > $1::timestamptz
+ORDER BY s.starts_at, s.id
+LIMIT 2000
+`
+
+type BookedAheadRow struct {
+	ID        pgtype.UUID
+	TeacherID int32
+	StartsAt  pgtype.Timestamptz
+	EndsAt    pgtype.Timestamptz
+	TopicName string
+}
+
+// The planned sessions still to come that teachers booked: looked at again
+// for what has changed since (hours, lessons, the support teacher).
+func (q *Queries) BookedAhead(ctx context.Context, now pgtype.Timestamptz) ([]BookedAheadRow, error) {
+	rows, err := q.db.Query(ctx, bookedAhead, now)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []BookedAheadRow
+	for rows.Next() {
+		var i BookedAheadRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.TeacherID,
+			&i.StartsAt,
+			&i.EndsAt,
+			&i.TopicName,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const bookedIn = `-- name: BookedIn :many
-SELECT id, student_client_id, teacher_id, topic_id FROM support_requests
+SELECT id, student_client_id, teacher_id, topic_id, booking_id, asked FROM support_requests
 WHERE session_id = $1 AND status = 'booked'
 FOR UPDATE
 `
@@ -393,6 +486,8 @@ type BookedInRow struct {
 	StudentClientID int32
 	TeacherID       int32
 	TopicID         int64
+	BookingID       pgtype.UUID
+	Asked           bool
 }
 
 func (q *Queries) BookedIn(ctx context.Context, sessionID pgtype.UUID) ([]BookedInRow, error) {
@@ -409,6 +504,8 @@ func (q *Queries) BookedIn(ctx context.Context, sessionID pgtype.UUID) ([]Booked
 			&i.StudentClientID,
 			&i.TeacherID,
 			&i.TopicID,
+			&i.BookingID,
+			&i.Asked,
 		); err != nil {
 			return nil, err
 		}
@@ -420,19 +517,292 @@ func (q *Queries) BookedIn(ctx context.Context, sessionID pgtype.UUID) ([]Booked
 	return items, nil
 }
 
-const cancelRequest = `-- name: CancelRequest :exec
-UPDATE support_requests SET status = 'cancelled', cancelled_by = $1, cancel_reason = $2, updated_at = now()
-WHERE id = $3
+const bookedLeft = `-- name: BookedLeft :one
+SELECT count(*) FILTER (WHERE booking_id = $1)::int AS mine, count(*)::int AS everybody
+FROM support_requests WHERE session_id = $2 AND status = 'booked'
 `
 
-type CancelRequestParams struct {
+type BookedLeftParams struct {
+	BookingID pgtype.UUID
+	SessionID pgtype.UUID
+}
+
+type BookedLeftRow struct {
+	Mine      int32
+	Everybody int32
+}
+
+func (q *Queries) BookedLeft(ctx context.Context, arg BookedLeftParams) (BookedLeftRow, error) {
+	row := q.db.QueryRow(ctx, bookedLeft, arg.BookingID, arg.SessionID)
+	var i BookedLeftRow
+	err := row.Scan(&i.Mine, &i.Everybody)
+	return i, err
+}
+
+const bookingByKey = `-- name: BookingByKey :one
+SELECT id FROM support_bookings WHERE teacher_id = $1 AND key = $2
+`
+
+type BookingByKeyParams struct {
+	TeacherID int32
+	Key       pgtype.UUID
+}
+
+func (q *Queries) BookingByKey(ctx context.Context, arg BookingByKeyParams) (pgtype.UUID, error) {
+	row := q.db.QueryRow(ctx, bookingByKey, arg.TeacherID, arg.Key)
+	var id pgtype.UUID
+	err := row.Scan(&id)
+	return id, err
+}
+
+const bookingPlace = `-- name: BookingPlace :one
+SELECT b.teacher_id, b.session_id, s.teacher_id AS support_teacher_id
+FROM support_bookings b JOIN support_sessions s ON s.id = b.session_id WHERE b.id = $1
+`
+
+type BookingPlaceRow struct {
+	TeacherID        int32
+	SessionID        pgtype.UUID
+	SupportTeacherID int32
+}
+
+// A booking's session and support teacher, before anything is locked.
+func (q *Queries) BookingPlace(ctx context.Context, id pgtype.UUID) (BookingPlaceRow, error) {
+	row := q.db.QueryRow(ctx, bookingPlace, id)
+	var i BookingPlaceRow
+	err := row.Scan(&i.TeacherID, &i.SessionID, &i.SupportTeacherID)
+	return i, err
+}
+
+const bookingStudents = `-- name: BookingStudents :many
+SELECT r.id, r.booking_id, r.student_client_id, r.status, r.asked, r.cancelled_by, r.cancel_reason, r.cancel_detail,
+       coalesce(st.first_name_custom, st.first_name)::text AS first_name, coalesce(st.last_name_custom, st.last_name)::text AS last_name
+FROM support_requests r JOIN students st ON st.client_id = r.student_client_id
+WHERE r.booking_id = ANY ($1::uuid[])
+ORDER BY first_name, last_name, r.created_at
+`
+
+type BookingStudentsRow struct {
+	ID              pgtype.UUID
+	BookingID       pgtype.UUID
+	StudentClientID int32
+	Status          string
+	Asked           bool
+	CancelledBy     pgtype.Text
+	CancelReason    string
+	CancelDetail    pgtype.Text
+	FirstName       string
+	LastName        string
+}
+
+func (q *Queries) BookingStudents(ctx context.Context, bookingIds []pgtype.UUID) ([]BookingStudentsRow, error) {
+	rows, err := q.db.Query(ctx, bookingStudents, bookingIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []BookingStudentsRow
+	for rows.Next() {
+		var i BookingStudentsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.BookingID,
+			&i.StudentClientID,
+			&i.Status,
+			&i.Asked,
+			&i.CancelledBy,
+			&i.CancelReason,
+			&i.CancelDetail,
+			&i.FirstName,
+			&i.LastName,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const bookingsIn = `-- name: BookingsIn :many
+SELECT b.id, b.session_id, b.teacher_id, b.note, b.cancelled_at, b.cancelled_by,
+       coalesce(t.first_name_custom, t.first_name)::text AS first_name, coalesce(t.last_name_custom, t.last_name)::text AS last_name
+FROM support_bookings b JOIN teachers t ON t.id = b.teacher_id
+WHERE b.session_id = ANY ($1::uuid[])
+ORDER BY b.created_at, b.id
+`
+
+type BookingsInRow struct {
+	ID          pgtype.UUID
+	SessionID   pgtype.UUID
+	TeacherID   int32
+	Note        string
+	CancelledAt pgtype.Timestamptz
+	CancelledBy pgtype.Text
+	FirstName   string
+	LastName    string
+}
+
+// The bookings in sessions, the first made first.
+func (q *Queries) BookingsIn(ctx context.Context, sessionIds []pgtype.UUID) ([]BookingsInRow, error) {
+	rows, err := q.db.Query(ctx, bookingsIn, sessionIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []BookingsInRow
+	for rows.Next() {
+		var i BookingsInRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.SessionID,
+			&i.TeacherID,
+			&i.Note,
+			&i.CancelledAt,
+			&i.CancelledBy,
+			&i.FirstName,
+			&i.LastName,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const bookingsOf = `-- name: BookingsOf :many
+SELECT b.id, b.teacher_id, b.session_id, b.note, b.only_mine, b.cancelled_at, b.cancelled_by, b.cancel_reason, b.created_at,
+       s.teacher_id AS support_teacher_id, coalesce(t.first_name_custom, t.first_name)::text AS support_first,
+       coalesce(t.last_name_custom, t.last_name)::text AS support_last, s.topic_id, tp.subject, tp.name AS topic_name,
+       s.starts_at, s.ends_at, s.room, s.meeting_link, s.note AS session_note, s.status AS session_status, s.cancel_reason AS session_reason,
+       (SELECT count(*) FROM support_requests r WHERE r.session_id = s.id AND r.status <> 'cancelled' AND r.booking_id IS DISTINCT FROM b.id)::int AS others
+FROM support_bookings b
+JOIN support_sessions s ON s.id = b.session_id
+JOIN support_topics tp ON tp.id = s.topic_id
+JOIN teachers t ON t.id = s.teacher_id
+WHERE (b.teacher_id = $1 OR b.id = $2) AND s.ends_at >= $3
+ORDER BY s.starts_at, b.created_at
+LIMIT 300
+`
+
+type BookingsOfParams struct {
+	TeacherID int32
+	ID        pgtype.UUID
+	Since     pgtype.Timestamptz
+}
+
+type BookingsOfRow struct {
+	ID               pgtype.UUID
+	TeacherID        int32
+	SessionID        pgtype.UUID
+	Note             string
+	OnlyMine         bool
+	CancelledAt      pgtype.Timestamptz
+	CancelledBy      pgtype.Text
+	CancelReason     string
+	CreatedAt        pgtype.Timestamptz
+	SupportTeacherID int32
+	SupportFirst     string
+	SupportLast      string
+	TopicID          int64
+	Subject          string
+	TopicName        string
+	StartsAt         pgtype.Timestamptz
+	EndsAt           pgtype.Timestamptz
+	Room             string
+	MeetingLink      string
+	SessionNote      string
+	SessionStatus    string
+	SessionReason    string
+	Others           int32
+}
+
+// A teacher's bookings still to come or since a day, by their session's time.
+func (q *Queries) BookingsOf(ctx context.Context, arg BookingsOfParams) ([]BookingsOfRow, error) {
+	rows, err := q.db.Query(ctx, bookingsOf, arg.TeacherID, arg.ID, arg.Since)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []BookingsOfRow
+	for rows.Next() {
+		var i BookingsOfRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.TeacherID,
+			&i.SessionID,
+			&i.Note,
+			&i.OnlyMine,
+			&i.CancelledAt,
+			&i.CancelledBy,
+			&i.CancelReason,
+			&i.CreatedAt,
+			&i.SupportTeacherID,
+			&i.SupportFirst,
+			&i.SupportLast,
+			&i.TopicID,
+			&i.Subject,
+			&i.TopicName,
+			&i.StartsAt,
+			&i.EndsAt,
+			&i.Room,
+			&i.MeetingLink,
+			&i.SessionNote,
+			&i.SessionStatus,
+			&i.SessionReason,
+			&i.Others,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const cancelBooking = `-- name: CancelBooking :exec
+UPDATE support_bookings SET cancelled_at = now(), cancelled_by = $1, cancel_reason = $2, updated_at = now()
+WHERE id = $3 AND cancelled_at IS NULL
+`
+
+type CancelBookingParams struct {
 	CancelledBy  pgtype.Text
 	CancelReason string
 	ID           pgtype.UUID
 }
 
+func (q *Queries) CancelBooking(ctx context.Context, arg CancelBookingParams) error {
+	_, err := q.db.Exec(ctx, cancelBooking, arg.CancelledBy, arg.CancelReason, arg.ID)
+	return err
+}
+
+const cancelRequest = `-- name: CancelRequest :exec
+UPDATE support_requests SET status = 'cancelled', cancelled_by = $1, cancel_reason = $2,
+       cancel_detail = $3, updated_at = now()
+WHERE id = $4
+`
+
+type CancelRequestParams struct {
+	CancelledBy  pgtype.Text
+	CancelReason string
+	CancelDetail pgtype.Text
+	ID           pgtype.UUID
+}
+
 func (q *Queries) CancelRequest(ctx context.Context, arg CancelRequestParams) error {
-	_, err := q.db.Exec(ctx, cancelRequest, arg.CancelledBy, arg.CancelReason, arg.ID)
+	_, err := q.db.Exec(ctx, cancelRequest,
+		arg.CancelledBy,
+		arg.CancelReason,
+		arg.CancelDetail,
+		arg.ID,
+	)
 	return err
 }
 
@@ -615,6 +985,51 @@ func (q *Queries) EndRole(ctx context.Context, arg EndRoleParams) error {
 	return err
 }
 
+const enrollmentsOf = `-- name: EnrollmentsOf :many
+SELECT e.student_client_id, e.group_id, e.begin_date, e.end_date, e.weekdays
+FROM enrollments e JOIN groups g ON g.id = e.group_id AND g.removed_at IS NULL
+WHERE e.student_client_id = ANY ($1::int[]) AND (e.end_date IS NULL OR e.end_date >= $2::date)
+`
+
+type EnrollmentsOfParams struct {
+	StudentIds []int32
+	Since      pgtype.Date
+}
+
+type EnrollmentsOfRow struct {
+	StudentClientID int32
+	GroupID         int32
+	BeginDate       pgtype.Date
+	EndDate         pgtype.Date
+	Weekdays        int16
+}
+
+func (q *Queries) EnrollmentsOf(ctx context.Context, arg EnrollmentsOfParams) ([]EnrollmentsOfRow, error) {
+	rows, err := q.db.Query(ctx, enrollmentsOf, arg.StudentIds, arg.Since)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []EnrollmentsOfRow
+	for rows.Next() {
+		var i EnrollmentsOfRow
+		if err := rows.Scan(
+			&i.StudentClientID,
+			&i.GroupID,
+			&i.BeginDate,
+			&i.EndDate,
+			&i.Weekdays,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const finishBooked = `-- name: FinishBooked :exec
 UPDATE support_requests SET status = 'done', updated_at = now() WHERE session_id = $1 AND status = 'booked'
 `
@@ -624,8 +1039,18 @@ func (q *Queries) FinishBooked(ctx context.Context, sessionID pgtype.UUID) error
 	return err
 }
 
+const forgetReminders = `-- name: ForgetReminders :exec
+UPDATE notifications SET dedup_key = NULL WHERE dedup_key LIKE 'support-soon:' || $1::text || ':%'
+`
+
+// A session that moved is reminded of again.
+func (q *Queries) ForgetReminders(ctx context.Context, sessionID string) error {
+	_, err := q.db.Exec(ctx, forgetReminders, sessionID)
+	return err
+}
+
 const getRequest = `-- name: GetRequest :one
-SELECT r.id, r.student_client_id, r.teacher_id, r.topic_id, r.status, r.session_id, r.rating, r.note,
+SELECT r.id, r.student_client_id, r.teacher_id, r.topic_id, r.status, r.session_id, r.rating, r.note, r.booking_id, r.asked,
        tp.name AS topic_name, st.notice_hours, st.office_id,
        s.starts_at, s.ends_at, s.status AS session_status
 FROM support_requests r
@@ -645,6 +1070,8 @@ type GetRequestRow struct {
 	SessionID       pgtype.UUID
 	Rating          pgtype.Int2
 	Note            string
+	BookingID       pgtype.UUID
+	Asked           bool
 	TopicName       string
 	NoticeHours     int16
 	OfficeID        int32
@@ -665,6 +1092,8 @@ func (q *Queries) GetRequest(ctx context.Context, id pgtype.UUID) (GetRequestRow
 		&i.SessionID,
 		&i.Rating,
 		&i.Note,
+		&i.BookingID,
+		&i.Asked,
 		&i.TopicName,
 		&i.NoticeHours,
 		&i.OfficeID,
@@ -677,7 +1106,7 @@ func (q *Queries) GetRequest(ctx context.Context, id pgtype.UUID) (GetRequestRow
 
 const getSession = `-- name: GetSession :one
 SELECT s.id, s.teacher_id, s.topic_id, s.starts_at, s.ends_at, s.capacity, s.room, s.meeting_link, s.note,
-       s.open, s.status, tp.name AS topic_name, st.office_id
+       s.open, s.status, s.booked, tp.name AS topic_name, st.office_id
 FROM support_sessions s
 JOIN support_topics tp ON tp.id = s.topic_id
 JOIN support_teachers st ON st.teacher_id = s.teacher_id
@@ -697,6 +1126,7 @@ type GetSessionRow struct {
 	Note        string
 	Open        bool
 	Status      string
+	Booked      bool
 	TopicName   string
 	OfficeID    int32
 }
@@ -716,6 +1146,7 @@ func (q *Queries) GetSession(ctx context.Context, id pgtype.UUID) (GetSessionRow
 		&i.Note,
 		&i.Open,
 		&i.Status,
+		&i.Booked,
 		&i.TopicName,
 		&i.OfficeID,
 	)
@@ -805,7 +1236,7 @@ func (q *Queries) GetSupportTeacher(ctx context.Context, teacherID int32) (GetSu
 }
 
 const getTopic = `-- name: GetTopic :one
-SELECT id, subject, name, description, minutes, capacity, active FROM support_topics WHERE id = $1
+SELECT id, subject, name, description, minutes, capacity, active, written FROM support_topics WHERE id = $1
 `
 
 type GetTopicRow struct {
@@ -816,6 +1247,7 @@ type GetTopicRow struct {
 	Minutes     int16
 	Capacity    int16
 	Active      bool
+	Written     bool
 }
 
 func (q *Queries) GetTopic(ctx context.Context, id int64) (GetTopicRow, error) {
@@ -829,8 +1261,39 @@ func (q *Queries) GetTopic(ctx context.Context, id int64) (GetTopicRow, error) {
 		&i.Minutes,
 		&i.Capacity,
 		&i.Active,
+		&i.Written,
 	)
 	return i, err
+}
+
+const groupsTaughtBy = `-- name: GroupsTaughtBy :many
+SELECT DISTINCT s.group_id FROM schedule_items s JOIN groups g ON g.id = s.group_id AND g.removed_at IS NULL
+WHERE s.teacher_ids && $1::int[] AND (s.end_date IS NULL OR s.end_date >= $2::date)
+`
+
+type GroupsTaughtByParams struct {
+	TeacherIds []int32
+	Since      pgtype.Date
+}
+
+func (q *Queries) GroupsTaughtBy(ctx context.Context, arg GroupsTaughtByParams) ([]int32, error) {
+	rows, err := q.db.Query(ctx, groupsTaughtBy, arg.TeacherIds, arg.Since)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []int32
+	for rows.Next() {
+		var group_id int32
+		if err := rows.Scan(&group_id); err != nil {
+			return nil, err
+		}
+		items = append(items, group_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const hasOpenRequest = `-- name: HasOpenRequest :one
@@ -918,6 +1381,57 @@ func (q *Queries) HoursOf(ctx context.Context, teacherIds []int32) ([]HoursOfRow
 	return items, nil
 }
 
+const insertBooked = `-- name: InsertBooked :exec
+INSERT INTO support_requests (student_client_id, teacher_id, topic_id, session_id, status, booking_id, asked)
+VALUES ($1, $2, $3, $4, 'booked', $5, false)
+`
+
+type InsertBookedParams struct {
+	StudentClientID int32
+	TeacherID       int32
+	TopicID         int64
+	SessionID       pgtype.UUID
+	BookingID       pgtype.UUID
+}
+
+func (q *Queries) InsertBooked(ctx context.Context, arg InsertBookedParams) error {
+	_, err := q.db.Exec(ctx, insertBooked,
+		arg.StudentClientID,
+		arg.TeacherID,
+		arg.TopicID,
+		arg.SessionID,
+		arg.BookingID,
+	)
+	return err
+}
+
+const insertBooking = `-- name: InsertBooking :one
+INSERT INTO support_bookings (key, teacher_id, session_id, only_mine, note)
+VALUES ($1, $2, $3, $4, $5)
+RETURNING id
+`
+
+type InsertBookingParams struct {
+	Key       pgtype.UUID
+	TeacherID int32
+	SessionID pgtype.UUID
+	OnlyMine  bool
+	Note      string
+}
+
+func (q *Queries) InsertBooking(ctx context.Context, arg InsertBookingParams) (pgtype.UUID, error) {
+	row := q.db.QueryRow(ctx, insertBooking,
+		arg.Key,
+		arg.TeacherID,
+		arg.SessionID,
+		arg.OnlyMine,
+		arg.Note,
+	)
+	var id pgtype.UUID
+	err := row.Scan(&id)
+	return id, err
+}
+
 const insertHours = `-- name: InsertHours :exec
 INSERT INTO support_hours (teacher_id, weekday, starts, ends) VALUES ($1, $2, $3, $4)
 `
@@ -969,8 +1483,8 @@ func (q *Queries) InsertRequest(ctx context.Context, arg InsertRequestParams) (p
 }
 
 const insertSession = `-- name: InsertSession :one
-INSERT INTO support_sessions (teacher_id, topic_id, starts_at, ends_at, capacity, room, meeting_link, note, open)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+INSERT INTO support_sessions (teacher_id, topic_id, starts_at, ends_at, capacity, room, meeting_link, note, open, booked)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
 RETURNING id
 `
 
@@ -984,6 +1498,7 @@ type InsertSessionParams struct {
 	MeetingLink string
 	Note        string
 	Open        bool
+	Booked      bool
 }
 
 func (q *Queries) InsertSession(ctx context.Context, arg InsertSessionParams) (pgtype.UUID, error) {
@@ -997,6 +1512,7 @@ func (q *Queries) InsertSession(ctx context.Context, arg InsertSessionParams) (p
 		arg.MeetingLink,
 		arg.Note,
 		arg.Open,
+		arg.Booked,
 	)
 	var id pgtype.UUID
 	err := row.Scan(&id)
@@ -1154,6 +1670,151 @@ func (q *Queries) LeaveApart(ctx context.Context, arg LeaveApartParams) (int64, 
 	return result.RowsAffected(), nil
 }
 
+const lessonPeriods = `-- name: LessonPeriods :many
+WITH known AS (
+    SELECT coalesce(max(date), '-infinity'::date) AS upto FROM lesson_days WHERE group_id > 0
+), periods AS (
+    SELECT d.group_id, d.date, unnest(d.schedule_item_ids) AS item_id FROM lesson_days d
+    WHERE d.group_id = ANY ($1::int[]) AND d.date BETWEEN $2::date AND $3::date
+    UNION
+    SELECT s.group_id, x.day::date, s.id
+    FROM schedule_items s CROSS JOIN known CROSS JOIN generate_series($2::date, $3::date, interval '1 day') AS x(day)
+    WHERE s.group_id = ANY ($1::int[]) AND x.day::date > known.upto
+      AND s.weekdays & (1 << (extract(isodow FROM x.day)::int - 1)) <> 0
+      AND (s.begin_date IS NULL OR s.begin_date <= x.day::date) AND (s.end_date IS NULL OR s.end_date >= x.day::date)
+)
+SELECT p.group_id, p.date::date AS day, g.name AS group_name, g.learning_type, coalesce(o.name, '')::text AS office,
+       s.begin_time, s.end_time, s.weekdays, s.teacher_ids
+FROM periods p
+JOIN schedule_items s ON s.id = p.item_id AND s.group_id = p.group_id
+JOIN groups g ON g.id = p.group_id AND g.removed_at IS NULL
+LEFT JOIN offices o ON o.id = g.office_id
+ORDER BY p.group_id, p.date, s.begin_time
+`
+
+type LessonPeriodsParams struct {
+	GroupIds []int32
+	Since    pgtype.Date
+	Until    pgtype.Date
+}
+
+type LessonPeriodsRow struct {
+	GroupID      int32
+	Day          pgtype.Date
+	GroupName    string
+	LearningType string
+	Office       string
+	BeginTime    pgtype.Time
+	EndTime      pgtype.Time
+	Weekdays     int16
+	TeacherIds   []int32
+}
+
+// The lessons of groups between two days, a row for each period: the lesson
+// days HolliHop listed (moved and cancelled ones as they are), and after the
+// last of those the weekly schedule.
+func (q *Queries) LessonPeriods(ctx context.Context, arg LessonPeriodsParams) ([]LessonPeriodsRow, error) {
+	rows, err := q.db.Query(ctx, lessonPeriods, arg.GroupIds, arg.Since, arg.Until)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []LessonPeriodsRow
+	for rows.Next() {
+		var i LessonPeriodsRow
+		if err := rows.Scan(
+			&i.GroupID,
+			&i.Day,
+			&i.GroupName,
+			&i.LearningType,
+			&i.Office,
+			&i.BeginTime,
+			&i.EndTime,
+			&i.Weekdays,
+			&i.TeacherIds,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const liveAttachments = `-- name: LiveAttachments :many
+SELECT a.teacher_id, a.support_teacher_id
+FROM support_attachments a
+JOIN support_teachers st ON st.teacher_id = a.support_teacher_id AND st.active
+JOIN teachers t ON t.id = a.support_teacher_id AND t.deactivated_at IS NULL AND NOT t.fired
+`
+
+type LiveAttachmentsRow struct {
+	TeacherID        int32
+	SupportTeacherID int32
+}
+
+// Every attachment of a support teacher who works and is on (as the homework
+// checks are laid out: internal/homework).
+func (q *Queries) LiveAttachments(ctx context.Context) ([]LiveAttachmentsRow, error) {
+	rows, err := q.db.Query(ctx, liveAttachments)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []LiveAttachmentsRow
+	for rows.Next() {
+		var i LiveAttachmentsRow
+		if err := rows.Scan(&i.TeacherID, &i.SupportTeacherID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const lockBooking = `-- name: LockBooking :one
+SELECT id, key, teacher_id, session_id, only_mine, note, cancelled_at, cancelled_by, cancel_reason, created_at, updated_at FROM support_bookings WHERE id = $1 FOR UPDATE
+`
+
+func (q *Queries) LockBooking(ctx context.Context, id pgtype.UUID) (SupportBooking, error) {
+	row := q.db.QueryRow(ctx, lockBooking, id)
+	var i SupportBooking
+	err := row.Scan(
+		&i.ID,
+		&i.Key,
+		&i.TeacherID,
+		&i.SessionID,
+		&i.OnlyMine,
+		&i.Note,
+		&i.CancelledAt,
+		&i.CancelledBy,
+		&i.CancelReason,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const lockStudent = `-- name: LockStudent :exec
+SELECT pg_advisory_xact_lock($1::int, $2::int)
+`
+
+type LockStudentParams struct {
+	Space           int32
+	StudentClientID int32
+}
+
+// One at a time per student, so nobody is booked twice for one hour.
+func (q *Queries) LockStudent(ctx context.Context, arg LockStudentParams) error {
+	_, err := q.db.Exec(ctx, lockStudent, arg.Space, arg.StudentClientID)
+	return err
+}
+
 const lockSupportTeacher = `-- name: LockSupportTeacher :one
 SELECT teacher_id, notice_hours, active, (ended_at IS NOT NULL AND NOT active)::bool AS ended
 FROM support_teachers WHERE teacher_id = $1 FOR UPDATE
@@ -1237,6 +1898,93 @@ func (q *Queries) LogOf(ctx context.Context, teacherID int32) ([]LogOfRow, error
 	return items, nil
 }
 
+const moveBooking = `-- name: MoveBooking :exec
+UPDATE support_bookings SET session_id = $1, cancelled_at = NULL,
+       cancelled_by = NULL, cancel_reason = '', updated_at = now()
+WHERE id = $2
+`
+
+type MoveBookingParams struct {
+	SessionID pgtype.UUID
+	ID        pgtype.UUID
+}
+
+func (q *Queries) MoveBooking(ctx context.Context, arg MoveBookingParams) error {
+	_, err := q.db.Exec(ctx, moveBooking, arg.SessionID, arg.ID)
+	return err
+}
+
+const moveSession = `-- name: MoveSession :exec
+UPDATE support_sessions SET topic_id = $1, starts_at = $2, ends_at = $3, capacity = $4, open = $5, updated_at = now()
+WHERE id = $6
+`
+
+type MoveSessionParams struct {
+	TopicID  int64
+	StartsAt pgtype.Timestamptz
+	EndsAt   pgtype.Timestamptz
+	Capacity int16
+	Open     bool
+	ID       pgtype.UUID
+}
+
+func (q *Queries) MoveSession(ctx context.Context, arg MoveSessionParams) error {
+	_, err := q.db.Exec(ctx, moveSession,
+		arg.TopicID,
+		arg.StartsAt,
+		arg.EndsAt,
+		arg.Capacity,
+		arg.Open,
+		arg.ID,
+	)
+	return err
+}
+
+const names = `-- name: Names :many
+SELECT client_id, coalesce(first_name_custom, first_name)::text AS first_name, coalesce(last_name_custom, last_name)::text AS last_name
+FROM students WHERE client_id = ANY ($1::int[])
+`
+
+type NamesRow struct {
+	ClientID  int32
+	FirstName string
+	LastName  string
+}
+
+func (q *Queries) Names(ctx context.Context, ids []int32) ([]NamesRow, error) {
+	rows, err := q.db.Query(ctx, names, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []NamesRow
+	for rows.Next() {
+		var i NamesRow
+		if err := rows.Scan(&i.ClientID, &i.FirstName, &i.LastName); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const noteBooking = `-- name: NoteBooking :exec
+UPDATE support_bookings SET note = $1, updated_at = now() WHERE id = $2
+`
+
+type NoteBookingParams struct {
+	Note string
+	ID   pgtype.UUID
+}
+
+func (q *Queries) NoteBooking(ctx context.Context, arg NoteBookingParams) error {
+	_, err := q.db.Exec(ctx, noteBooking, arg.Note, arg.ID)
+	return err
+}
+
 const notify = `-- name: Notify :exec
 INSERT INTO notifications (person_kind, person_id, kind, title, body, link)
 VALUES ($1, $2, 'support', $3, $4, $5)
@@ -1297,7 +2045,7 @@ func (q *Queries) Offices(ctx context.Context, arg OfficesParams) ([]OfficesRow,
 
 const openRequestCount = `-- name: OpenRequestCount :one
 SELECT count(*)::int FROM support_requests r LEFT JOIN support_sessions s ON s.id = r.session_id
-WHERE r.student_client_id = $1
+WHERE r.student_client_id = $1 AND r.asked
   AND (r.status = 'waiting' OR (r.status = 'booked' AND s.ends_at > $2))
 `
 
@@ -1306,7 +2054,8 @@ type OpenRequestCountParams struct {
 	Now             pgtype.Timestamptz
 }
 
-// Requests still to come: waiting, or booked into a session not over yet.
+// The student's own requests still to come: waiting, or booked into a
+// session not over yet. What teachers booked for them doesn't count.
 func (q *Queries) OpenRequestCount(ctx context.Context, arg OpenRequestCountParams) (int32, error) {
 	row := q.db.QueryRow(ctx, openRequestCount, arg.StudentClientID, arg.Now)
 	var column_1 int32
@@ -1318,6 +2067,7 @@ const openSessions = `-- name: OpenSessions :many
 SELECT s.id, s.teacher_id, s.topic_id, s.starts_at, s.ends_at, s.capacity,
        (SELECT count(*) FROM support_requests r WHERE r.session_id = s.id AND r.status <> 'cancelled')::int AS taken
 FROM support_sessions s JOIN support_teachers st ON st.teacher_id = s.teacher_id
+JOIN support_topics tp ON tp.id = s.topic_id AND NOT tp.written
 WHERE s.teacher_id = ANY ($1::int[]) AND s.status = 'scheduled' AND s.open
   AND s.starts_at - st.notice_hours * interval '1 hour' > $2::timestamptz
 ORDER BY s.starts_at
@@ -1338,7 +2088,8 @@ type OpenSessionsRow struct {
 	Taken     int32
 }
 
-// Planned sessions still taking requests: open, with seats, far enough ahead.
+// Planned sessions still taking requests: open, with seats, far enough
+// ahead, of a topic students choose (not one in a teacher's own words).
 func (q *Queries) OpenSessions(ctx context.Context, arg OpenSessionsParams) ([]OpenSessionsRow, error) {
 	rows, err := q.db.Query(ctx, openSessions, arg.TeacherIds, arg.Now)
 	if err != nil {
@@ -1392,6 +2143,139 @@ func (q *Queries) OpenWork(ctx context.Context, arg OpenWorkParams) (OpenWorkRow
 	return i, err
 }
 
+const ownStudents = `-- name: OwnStudents :many
+SELECT DISTINCT e.student_client_id, g.id AS group_id, g.name AS group_name,
+       coalesce(st.first_name_custom, st.first_name)::text AS first_name, coalesce(st.last_name_custom, st.last_name)::text AS last_name, c.photo_id
+FROM enrollments e
+JOIN groups g ON g.id = e.group_id AND g.removed_at IS NULL
+JOIN students st ON st.client_id = e.student_client_id AND st.deactivated_at IS NULL
+LEFT JOIN credentials c ON c.person_kind = 'student' AND c.person_id = e.student_client_id
+WHERE (e.end_date IS NULL OR e.end_date >= $1::date)
+  AND EXISTS (SELECT 1 FROM schedule_items s WHERE s.group_id = g.id AND $2::int = ANY (s.teacher_ids)
+                AND (s.end_date IS NULL OR s.end_date >= $1::date))
+ORDER BY first_name, last_name, e.student_client_id, g.id
+`
+
+type OwnStudentsParams struct {
+	Today     pgtype.Date
+	TeacherID int32
+}
+
+type OwnStudentsRow struct {
+	StudentClientID int32
+	GroupID         int32
+	GroupName       string
+	FirstName       string
+	LastName        string
+	PhotoID         pgtype.Text
+}
+
+// The students of a teacher's groups now, a row for each group.
+func (q *Queries) OwnStudents(ctx context.Context, arg OwnStudentsParams) ([]OwnStudentsRow, error) {
+	rows, err := q.db.Query(ctx, ownStudents, arg.Today, arg.TeacherID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []OwnStudentsRow
+	for rows.Next() {
+		var i OwnStudentsRow
+		if err := rows.Scan(
+			&i.StudentClientID,
+			&i.GroupID,
+			&i.GroupName,
+			&i.FirstName,
+			&i.LastName,
+			&i.PhotoID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const ownSupport = `-- name: OwnSupport :many
+SELECT DISTINCT a.support_teacher_id, a.teacher_id, coalesce(t.first_name_custom, t.first_name)::text AS first_name,
+       coalesce(t.last_name_custom, t.last_name)::text AS last_name
+FROM enrollments e
+JOIN groups g ON g.id = e.group_id AND g.removed_at IS NULL
+JOIN schedule_items si ON si.group_id = g.id AND (si.end_date IS NULL OR si.end_date >= $1::date)
+JOIN support_attachments a ON a.teacher_id = ANY (si.teacher_ids)
+JOIN teachers t ON t.id = a.teacher_id
+WHERE e.student_client_id = $2 AND (e.end_date IS NULL OR e.end_date >= $1::date)
+ORDER BY first_name, last_name, a.teacher_id
+`
+
+type OwnSupportParams struct {
+	Today           pgtype.Date
+	StudentClientID int32
+}
+
+type OwnSupportRow struct {
+	SupportTeacherID int32
+	TeacherID        int32
+	FirstName        string
+	LastName         string
+}
+
+// The student's teachers (of their groups now) with the support teacher
+// attached to each (43.2).
+func (q *Queries) OwnSupport(ctx context.Context, arg OwnSupportParams) ([]OwnSupportRow, error) {
+	rows, err := q.db.Query(ctx, ownSupport, arg.Today, arg.StudentClientID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []OwnSupportRow
+	for rows.Next() {
+		var i OwnSupportRow
+		if err := rows.Scan(
+			&i.SupportTeacherID,
+			&i.TeacherID,
+			&i.FirstName,
+			&i.LastName,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const placeRequest = `-- name: PlaceRequest :exec
+UPDATE support_requests SET status = 'booked', session_id = $1, booking_id = $2, teacher_id = $3, topic_id = $4,
+       cancelled_by = NULL, cancel_reason = '', cancel_detail = NULL, updated_at = now()
+WHERE id = $5
+`
+
+type PlaceRequestParams struct {
+	SessionID pgtype.UUID
+	BookingID pgtype.UUID
+	TeacherID int32
+	TopicID   int64
+	ID        pgtype.UUID
+}
+
+// Puts a student's place of a booking into a session (back in, when it was
+// cancelled with its session).
+func (q *Queries) PlaceRequest(ctx context.Context, arg PlaceRequestParams) error {
+	_, err := q.db.Exec(ctx, placeRequest,
+		arg.SessionID,
+		arg.BookingID,
+		arg.TeacherID,
+		arg.TopicID,
+		arg.ID,
+	)
+	return err
+}
+
 const rateRequest = `-- name: RateRequest :exec
 UPDATE support_requests SET rating = $1, feedback = $2, rated_at = now(), updated_at = now() WHERE id = $3
 `
@@ -1405,6 +2289,70 @@ type RateRequestParams struct {
 func (q *Queries) RateRequest(ctx context.Context, arg RateRequestParams) error {
 	_, err := q.db.Exec(ctx, rateRequest, arg.Rating, arg.Feedback, arg.ID)
 	return err
+}
+
+const recentTopics = `-- name: RecentTopics :many
+SELECT tp.id, tp.subject, tp.name, tp.description, tp.minutes, tp.capacity
+FROM support_topics tp
+JOIN (SELECT s.topic_id, max(b.created_at) AS at FROM support_bookings b JOIN support_sessions s ON s.id = b.session_id
+      WHERE b.teacher_id = $1 GROUP BY s.topic_id) l ON l.topic_id = tp.id
+WHERE tp.active OR tp.written
+ORDER BY l.at DESC LIMIT 20
+`
+
+type RecentTopicsRow struct {
+	ID          int64
+	Subject     string
+	Name        string
+	Description string
+	Minutes     int16
+	Capacity    int16
+}
+
+// The topics a teacher booked last.
+func (q *Queries) RecentTopics(ctx context.Context, teacherID int32) ([]RecentTopicsRow, error) {
+	rows, err := q.db.Query(ctx, recentTopics, teacherID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []RecentTopicsRow
+	for rows.Next() {
+		var i RecentTopicsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Subject,
+			&i.Name,
+			&i.Description,
+			&i.Minutes,
+			&i.Capacity,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const requestPlace = `-- name: RequestPlace :one
+SELECT student_client_id, teacher_id, session_id FROM support_requests WHERE id = $1
+`
+
+type RequestPlaceRow struct {
+	StudentClientID int32
+	TeacherID       int32
+	SessionID       pgtype.UUID
+}
+
+// A request's teacher and session, before anything is locked.
+func (q *Queries) RequestPlace(ctx context.Context, id pgtype.UUID) (RequestPlaceRow, error) {
+	row := q.db.QueryRow(ctx, requestPlace, id)
+	var i RequestPlaceRow
+	err := row.Scan(&i.StudentClientID, &i.TeacherID, &i.SessionID)
+	return i, err
 }
 
 const reviewsOf = `-- name: ReviewsOf :many
@@ -1587,7 +2535,7 @@ func (q *Queries) ScheduledIDs(ctx context.Context, teacherID int32) ([]pgtype.U
 
 const sessionPeople = `-- name: SessionPeople :many
 SELECT r.id, r.session_id, r.student_client_id, coalesce(st.first_name_custom, st.first_name)::text AS first_name,
-       coalesce(st.last_name_custom, st.last_name)::text AS last_name, r.status, r.note, r.cancelled_by
+       coalesce(st.last_name_custom, st.last_name)::text AS last_name, r.status, r.note, r.cancelled_by, r.booking_id
 FROM support_requests r JOIN students st ON st.client_id = r.student_client_id
 WHERE r.session_id = ANY ($1::uuid[])
 ORDER BY r.created_at
@@ -1602,6 +2550,7 @@ type SessionPeopleRow struct {
 	Status          string
 	Note            string
 	CancelledBy     pgtype.Text
+	BookingID       pgtype.UUID
 }
 
 func (q *Queries) SessionPeople(ctx context.Context, sessionIds []pgtype.UUID) ([]SessionPeopleRow, error) {
@@ -1622,6 +2571,7 @@ func (q *Queries) SessionPeople(ctx context.Context, sessionIds []pgtype.UUID) (
 			&i.Status,
 			&i.Note,
 			&i.CancelledBy,
+			&i.BookingID,
 		); err != nil {
 			return nil, err
 		}
@@ -1653,6 +2603,52 @@ func (q *Queries) SessionTeacher(ctx context.Context, id pgtype.UUID) (int32, er
 	var teacher_id int32
 	err := row.Scan(&teacher_id)
 	return teacher_id, err
+}
+
+const sessionsBetween = `-- name: SessionsBetween :many
+SELECT s.id, s.teacher_id, s.starts_at, s.ends_at, tp.name AS topic_name
+FROM support_sessions s JOIN support_topics tp ON tp.id = s.topic_id
+WHERE s.teacher_id = ANY ($1::int[]) AND s.status = 'scheduled' AND s.starts_at < $2 AND s.ends_at > $3
+`
+
+type SessionsBetweenParams struct {
+	TeacherIds []int32
+	Until      pgtype.Timestamptz
+	Since      pgtype.Timestamptz
+}
+
+type SessionsBetweenRow struct {
+	ID        pgtype.UUID
+	TeacherID int32
+	StartsAt  pgtype.Timestamptz
+	EndsAt    pgtype.Timestamptz
+	TopicName string
+}
+
+func (q *Queries) SessionsBetween(ctx context.Context, arg SessionsBetweenParams) ([]SessionsBetweenRow, error) {
+	rows, err := q.db.Query(ctx, sessionsBetween, arg.TeacherIds, arg.Until, arg.Since)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []SessionsBetweenRow
+	for rows.Next() {
+		var i SessionsBetweenRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.TeacherID,
+			&i.StartsAt,
+			&i.EndsAt,
+			&i.TopicName,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const sessionsOf = `-- name: SessionsOf :many
@@ -1717,6 +2713,77 @@ func (q *Queries) SessionsOf(ctx context.Context, arg SessionsOfParams) ([]Sessi
 	return items, nil
 }
 
+const sessionsToJoin = `-- name: SessionsToJoin :many
+SELECT s.id, s.topic_id, tp.subject, tp.name AS topic_name, s.starts_at, s.ends_at, s.capacity, s.room,
+       (SELECT count(*) FROM support_requests r WHERE r.session_id = s.id AND r.status <> 'cancelled')::int AS taken
+FROM support_sessions s JOIN support_topics tp ON tp.id = s.topic_id
+WHERE s.teacher_id = $1 AND s.status = 'scheduled' AND s.open AND s.starts_at > $2 AND s.starts_at < $3
+ORDER BY s.starts_at
+`
+
+type SessionsToJoinParams struct {
+	TeacherID int32
+	After     pgtype.Timestamptz
+	Until     pgtype.Timestamptz
+}
+
+type SessionsToJoinRow struct {
+	ID        pgtype.UUID
+	TopicID   int64
+	Subject   string
+	TopicName string
+	StartsAt  pgtype.Timestamptz
+	EndsAt    pgtype.Timestamptz
+	Capacity  int16
+	Room      string
+	Taken     int32
+}
+
+// The planned sessions of a support teacher a teacher may join.
+func (q *Queries) SessionsToJoin(ctx context.Context, arg SessionsToJoinParams) ([]SessionsToJoinRow, error) {
+	rows, err := q.db.Query(ctx, sessionsToJoin, arg.TeacherID, arg.After, arg.Until)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []SessionsToJoinRow
+	for rows.Next() {
+		var i SessionsToJoinRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.TopicID,
+			&i.Subject,
+			&i.TopicName,
+			&i.StartsAt,
+			&i.EndsAt,
+			&i.Capacity,
+			&i.Room,
+			&i.Taken,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const setCapacity = `-- name: SetCapacity :exec
+UPDATE support_sessions SET capacity = $1, updated_at = now() WHERE id = $2
+`
+
+type SetCapacityParams struct {
+	Capacity int16
+	ID       pgtype.UUID
+}
+
+func (q *Queries) SetCapacity(ctx context.Context, arg SetCapacityParams) error {
+	_, err := q.db.Exec(ctx, setCapacity, arg.Capacity, arg.ID)
+	return err
+}
+
 const setRequestStatus = `-- name: SetRequestStatus :exec
 UPDATE support_requests SET status = $1, updated_at = now() WHERE id = $2
 `
@@ -1728,6 +2795,21 @@ type SetRequestStatusParams struct {
 
 func (q *Queries) SetRequestStatus(ctx context.Context, arg SetRequestStatusParams) error {
 	_, err := q.db.Exec(ctx, setRequestStatus, arg.Status, arg.ID)
+	return err
+}
+
+const setRequestsTopic = `-- name: SetRequestsTopic :exec
+UPDATE support_requests SET topic_id = $1, updated_at = now() WHERE session_id = $2 AND status = 'booked'
+`
+
+type SetRequestsTopicParams struct {
+	TopicID   int64
+	SessionID pgtype.UUID
+}
+
+// The students' places follow their session's topic.
+func (q *Queries) SetRequestsTopic(ctx context.Context, arg SetRequestsTopicParams) error {
+	_, err := q.db.Exec(ctx, setRequestsTopic, arg.TopicID, arg.SessionID)
 	return err
 }
 
@@ -1867,12 +2949,16 @@ SELECT r.id, r.status, r.note, r.cancelled_by, r.cancel_reason, r.rating, r.feed
        r.teacher_id, coalesce(t.first_name_custom, t.first_name)::text AS teacher_first,
        coalesce(t.last_name_custom, t.last_name)::text AS teacher_last, st.notice_hours,
        r.topic_id, tp.subject, tp.name AS topic_name,
-       r.session_id, s.starts_at, s.ends_at, s.room, s.meeting_link, s.note AS session_note, s.status AS session_status
+       r.session_id, s.starts_at, s.ends_at, s.room, s.meeting_link, s.note AS session_note, s.status AS session_status,
+       r.cancel_detail, b.teacher_id AS booked_by, coalesce(bt.first_name_custom, bt.first_name, '')::text AS booked_first,
+       coalesce(bt.last_name_custom, bt.last_name, '')::text AS booked_last
 FROM support_requests r
 JOIN support_teachers st ON st.teacher_id = r.teacher_id
 JOIN teachers t ON t.id = r.teacher_id
 JOIN support_topics tp ON tp.id = r.topic_id
 LEFT JOIN support_sessions s ON s.id = r.session_id
+LEFT JOIN support_bookings b ON b.id = r.booking_id
+LEFT JOIN teachers bt ON bt.id = b.teacher_id
 WHERE r.student_client_id = $1
 ORDER BY r.created_at DESC
 LIMIT 100
@@ -1901,6 +2987,10 @@ type StudentRequestsRow struct {
 	MeetingLink   pgtype.Text
 	SessionNote   pgtype.Text
 	SessionStatus pgtype.Text
+	CancelDetail  pgtype.Text
+	BookedBy      pgtype.Int4
+	BookedFirst   string
+	BookedLast    string
 }
 
 func (q *Queries) StudentRequests(ctx context.Context, studentClientID int32) ([]StudentRequestsRow, error) {
@@ -1935,6 +3025,97 @@ func (q *Queries) StudentRequests(ctx context.Context, studentClientID int32) ([
 			&i.MeetingLink,
 			&i.SessionNote,
 			&i.SessionStatus,
+			&i.CancelDetail,
+			&i.BookedBy,
+			&i.BookedFirst,
+			&i.BookedLast,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const studentSessionsBetween = `-- name: StudentSessionsBetween :many
+SELECT r.student_client_id, s.id, s.starts_at, s.ends_at, tp.name AS topic_name
+FROM support_requests r JOIN support_sessions s ON s.id = r.session_id JOIN support_topics tp ON tp.id = s.topic_id
+WHERE r.student_client_id = ANY ($1::int[]) AND r.status = 'booked' AND s.status = 'scheduled'
+  AND s.starts_at < $2 AND s.ends_at > $3
+`
+
+type StudentSessionsBetweenParams struct {
+	StudentIds []int32
+	Until      pgtype.Timestamptz
+	Since      pgtype.Timestamptz
+}
+
+type StudentSessionsBetweenRow struct {
+	StudentClientID int32
+	ID              pgtype.UUID
+	StartsAt        pgtype.Timestamptz
+	EndsAt          pgtype.Timestamptz
+	TopicName       string
+}
+
+func (q *Queries) StudentSessionsBetween(ctx context.Context, arg StudentSessionsBetweenParams) ([]StudentSessionsBetweenRow, error) {
+	rows, err := q.db.Query(ctx, studentSessionsBetween, arg.StudentIds, arg.Until, arg.Since)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []StudentSessionsBetweenRow
+	for rows.Next() {
+		var i StudentSessionsBetweenRow
+		if err := rows.Scan(
+			&i.StudentClientID,
+			&i.ID,
+			&i.StartsAt,
+			&i.EndsAt,
+			&i.TopicName,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const supportStates = `-- name: SupportStates :many
+SELECT st.teacher_id, (st.active AND t.deactivated_at IS NULL AND NOT t.fired)::bool AS working,
+       coalesce(t.first_name_custom, t.first_name)::text AS first_name, coalesce(t.last_name_custom, t.last_name)::text AS last_name
+FROM support_teachers st JOIN teachers t ON t.id = st.teacher_id
+WHERE st.teacher_id = ANY ($1::int[])
+`
+
+type SupportStatesRow struct {
+	TeacherID int32
+	Working   bool
+	FirstName string
+	LastName  string
+}
+
+// Whether support teachers work and are on, and whom they serve.
+func (q *Queries) SupportStates(ctx context.Context, teacherIds []int32) ([]SupportStatesRow, error) {
+	rows, err := q.db.Query(ctx, supportStates, teacherIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []SupportStatesRow
+	for rows.Next() {
+		var i SupportStatesRow
+		if err := rows.Scan(
+			&i.TeacherID,
+			&i.Working,
+			&i.FirstName,
+			&i.LastName,
 		); err != nil {
 			return nil, err
 		}
@@ -2000,15 +3181,20 @@ const teachersIn = `-- name: TeachersIn :many
 SELECT st.teacher_id, coalesce(t.first_name_custom, t.first_name)::text AS first_name,
        coalesce(t.last_name_custom, t.last_name)::text AS last_name, c.photo_id,
        st.office_id, o.name AS office_name, st.headline, st.bio, st.subjects, st.languages, st.room,
-       st.notice_hours,
+       st.notice_hours, (st.teacher_id = ANY ($1::int[]))::bool AS own,
        (SELECT count(*) FROM support_sessions s WHERE s.teacher_id = st.teacher_id AND s.status = 'done')::int AS lessons_done
 FROM support_teachers st
 JOIN teachers t ON t.id = st.teacher_id
 JOIN offices o ON o.id = st.office_id
 LEFT JOIN credentials c ON c.person_kind = 'teacher' AND c.person_id = st.teacher_id
-WHERE st.active AND t.deactivated_at IS NULL AND NOT t.fired AND st.office_id = ANY ($1::int[])
-ORDER BY lower(coalesce(t.first_name_custom, t.first_name)), st.teacher_id
+WHERE st.active AND t.deactivated_at IS NULL AND NOT t.fired AND (st.office_id = ANY ($2::int[]) OR st.teacher_id = ANY ($1::int[]))
+ORDER BY (st.teacher_id = ANY ($1::int[])) DESC, lower(coalesce(t.first_name_custom, t.first_name)), st.teacher_id
 `
+
+type TeachersInParams struct {
+	OwnIds    []int32
+	OfficeIds []int32
+}
 
 type TeachersInRow struct {
 	TeacherID   int32
@@ -2023,11 +3209,12 @@ type TeachersInRow struct {
 	Languages   string
 	Room        string
 	NoticeHours int16
+	Own         bool
 	LessonsDone int32
 }
 
-func (q *Queries) TeachersIn(ctx context.Context, officeIds []int32) ([]TeachersInRow, error) {
-	rows, err := q.db.Query(ctx, teachersIn, officeIds)
+func (q *Queries) TeachersIn(ctx context.Context, arg TeachersInParams) ([]TeachersInRow, error) {
+	rows, err := q.db.Query(ctx, teachersIn, arg.OwnIds, arg.OfficeIds)
 	if err != nil {
 		return nil, err
 	}
@@ -2048,6 +3235,7 @@ func (q *Queries) TeachersIn(ctx context.Context, officeIds []int32) ([]Teachers
 			&i.Languages,
 			&i.Room,
 			&i.NoticeHours,
+			&i.Own,
 			&i.LessonsDone,
 		); err != nil {
 			return nil, err
@@ -2058,6 +3246,45 @@ func (q *Queries) TeachersIn(ctx context.Context, officeIds []int32) ([]Teachers
 		return nil, err
 	}
 	return items, nil
+}
+
+const topicByName = `-- name: TopicByName :one
+SELECT id, subject, name, description, minutes, capacity, active, written FROM support_topics
+WHERE subject = $1 AND lower(name) = lower($2) AND (active OR written)
+ORDER BY written LIMIT 1
+`
+
+type TopicByNameParams struct {
+	Subject string
+	Name    string
+}
+
+type TopicByNameRow struct {
+	ID          int64
+	Subject     string
+	Name        string
+	Description string
+	Minutes     int16
+	Capacity    int16
+	Active      bool
+	Written     bool
+}
+
+// The office's topic of a name first.
+func (q *Queries) TopicByName(ctx context.Context, arg TopicByNameParams) (TopicByNameRow, error) {
+	row := q.db.QueryRow(ctx, topicByName, arg.Subject, arg.Name)
+	var i TopicByNameRow
+	err := row.Scan(
+		&i.ID,
+		&i.Subject,
+		&i.Name,
+		&i.Description,
+		&i.Minutes,
+		&i.Capacity,
+		&i.Active,
+		&i.Written,
+	)
+	return i, err
 }
 
 const updateOwnProfile = `-- name: UpdateOwnProfile :exec
@@ -2295,6 +3522,25 @@ func (q *Queries) WaitingForTopic(ctx context.Context, arg WaitingForTopicParams
 	return items, nil
 }
 
+const waitingRequestOf = `-- name: WaitingRequestOf :one
+SELECT id FROM support_requests
+WHERE student_client_id = $1 AND teacher_id = $2 AND topic_id = $3 AND status = 'waiting' FOR UPDATE
+`
+
+type WaitingRequestOfParams struct {
+	StudentClientID int32
+	TeacherID       int32
+	TopicID         int64
+}
+
+// The student's own request that waits for this teacher and topic.
+func (q *Queries) WaitingRequestOf(ctx context.Context, arg WaitingRequestOfParams) (pgtype.UUID, error) {
+	row := q.db.QueryRow(ctx, waitingRequestOf, arg.StudentClientID, arg.TeacherID, arg.TopicID)
+	var id pgtype.UUID
+	err := row.Scan(&id)
+	return id, err
+}
+
 const waitingRequests = `-- name: WaitingRequests :many
 SELECT r.id, r.student_client_id, tp.name AS topic_name
 FROM support_requests r JOIN support_topics tp ON tp.id = r.topic_id
@@ -2327,4 +3573,28 @@ func (q *Queries) WaitingRequests(ctx context.Context, teacherID int32) ([]Waiti
 		return nil, err
 	}
 	return items, nil
+}
+
+const writeTopic = `-- name: WriteTopic :exec
+INSERT INTO support_topics (subject, name, minutes, capacity, active, written)
+VALUES ($1, $2, $3, $4, false, true)
+ON CONFLICT (subject, lower(name)) WHERE written DO NOTHING
+`
+
+type WriteTopicParams struct {
+	Subject  string
+	Name     string
+	Minutes  int16
+	Capacity int16
+}
+
+// A topic in a teacher's own words, once a name.
+func (q *Queries) WriteTopic(ctx context.Context, arg WriteTopicParams) error {
+	_, err := q.db.Exec(ctx, writeTopic,
+		arg.Subject,
+		arg.Name,
+		arg.Minutes,
+		arg.Capacity,
+	)
+	return err
 }

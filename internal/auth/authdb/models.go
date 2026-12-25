@@ -1721,6 +1721,20 @@ type SupportAttachment struct {
 	AttachedAt       pgtype.Timestamptz
 }
 
+type SupportBooking struct {
+	ID           pgtype.UUID
+	Key          pgtype.UUID
+	TeacherID    int32
+	SessionID    pgtype.UUID
+	OnlyMine     bool
+	Note         string
+	CancelledAt  pgtype.Timestamptz
+	CancelledBy  pgtype.Text
+	CancelReason string
+	CreatedAt    pgtype.Timestamptz
+	UpdatedAt    pgtype.Timestamptz
+}
+
 type SupportClash struct {
 	ID               int64
 	SupportTeacherID int32
@@ -1777,6 +1791,9 @@ type SupportRequest struct {
 	RatedAt         pgtype.Timestamptz
 	CreatedAt       pgtype.Timestamptz
 	UpdatedAt       pgtype.Timestamptz
+	BookingID       pgtype.UUID
+	Asked           bool
+	CancelDetail    pgtype.Text
 }
 
 type SupportSession struct {
@@ -1794,6 +1811,7 @@ type SupportSession struct {
 	CancelReason string
 	CreatedAt    pgtype.Timestamptz
 	UpdatedAt    pgtype.Timestamptz
+	Booked       bool
 }
 
 type SupportTeacher struct {
@@ -1828,6 +1846,7 @@ type SupportTopic struct {
 	Position    int32
 	Active      bool
 	CreatedAt   pgtype.Timestamptz
+	Written     bool
 }
 
 type SyncCursor struct {
