@@ -96,6 +96,7 @@ enrol).
 | D71 | **The admin panel in three languages** (13.3): English, Russian and **Uzbek in the Latin script**. It opens in the **browser's language** (Russian, Uzbek or English, whichever the browser prefers first; English otherwise), and EN, RU, UZ changes it, **kept in the browser**, not on the server. Everything the panel itself writes is translated; **what the API writes stays in English for now** (its errors, the credits' reasons, Claude's reasons), to translate in a later step. | 2026-12-21, the product owner. |
 | D72 | **One course model, the teacher-driven lesson flow, extra stops and delays** (section 42): the Foundation course's model becomes **every** course's (Foundation, Pre-SAT, Advanced; Math and English), each a package with its own versions, served side by side under `/v1/me/courses/{course}…`; the course's id is `<subject>-<level>-v2`, so the live Foundation course keeps `math-foundation-v2` and its paths. Multiple choice and grid-in exercises are marked in Go; exercises may name a reading passage. **The teacher drives the group**: a lesson (or extra stop) is not yet, learning or done for the group; a teacher starts the next one once every place before it is done, confirms it done (their approval is enough), adds **extra stops** (no limit; the API builds them: the most missed exercises, a fresh set, a new level check) or undoes the last action. This replaces the count from attendance (41.10) and the one-tap position. A group's student may start a place once the teacher has started it or marked the one before done; students without a group go in order. A student who has not passed a lesson's level check keeps going with the group (proposal, to confirm). Managers see each group's **delay** (its extra stops), planned and expected end in the admin panel. | 2026-12-24, the product owner (the curriculum repository's `docs/workflow-plan.md`, sections 1–3). |
 | D73 | **The homework rule, the support teacher's check, parent alerts** (section 43): a lesson's core homework is **done in the app** when every exercise is final, every mistake is **revised** (its solution opened and gone over with Mako) and **three similar problems are right** for each mistake (same set, never harder, easier ones when the same difficulty runs out; they keep coming until three are right or none is left). Each teacher has **one support teacher** (one serves several, never two teachers whose lessons start within 15 minutes of each other on a weekday; a schedule change that makes one tells the managers). At the start of each lesson of their teachers' groups the support teacher **marks each student done or not done** in the phone app (swipe cards, a button to go back one), covering the app's homework and paper or PDF homework; when they finish, the **parents of those not done are told** by SMS (Playmobile), a new Telegram bot (a parent shares their contact once; until then SMS only) and the app. The **parents' numbers are copied from HolliHop** (agreed, changing D6's and section 16's "no parent data"); students without one are listed in the HolliHop issues. | 2026-12-24, the product owner (the curriculum repository's `docs/workflow-plan.md`, sections 4, 5 and 7). |
+| D75 | **Weekly ratings** (29.12): a teacher rates each student of a group **once a week, by Sunday 23:59**, 0 to 5, instead of lesson by lesson; each student missed is one fine of **5,000 UZS** a week, in the groups the office switched on. The five scores stay; a rating of a single lesson counts for its week. It begins on a **Monday the office sets**, so the API can go live before the apps, and nothing is ever fined by both rules. | 2026-12-24 and 2026-12-25, the product owner; how a week is counted, who is due, the 12 hours for ratings on their way and the month a week belongs to: worked out while building it. |
 | D74 | **Support teachers without a HolliHop card** (36.6): HolliHop has no card for a support teacher with no students of their own, so the panel **makes their account** (name, phone, branch). They sign in with the phone as teachers do and have support lessons and homework checks, no groups, no ratings, no Arena. The sync never changes them. When HolliHop has a card with the **same phone, first name and surname**, the two **become one by themselves** and everything stays (password, sessions, linked accounts, attached teachers, checks, lessons, ratings); when the name differs at all, or the card is in another branch, someone with the support right for both people **joins them or leaves them**. Whoever leaves is **switched off** (signed out, detached, not offered; the history stays) and can be switched on again; a HolliHop teacher only loses the support role. Every change is logged on the person's page. | 2026-12-25, the product owner. |
 | D44 | **Competitions** (section 26): editors make them in the admin panel from bank topics or reserved questions; strict (one attempt, the server's clock, answers hidden until the end); open to free accounts; prizes only as a line of text for now. | 2026-11-14. |
 | D43 | **The question bank** (section 22.8): every answer to a bank question is kept (`question_answers`) for solved counts and analytics; practice sets as a timed rush or at one's own pace with each question checked; analytics and the bank open to every student with a phone, no paid tier. | 2026-11-13. |
@@ -708,7 +709,7 @@ Each person on the access list has one role. The server keeps the rights of each
 | Methodist | `practice`, `reports`, `support`, `support_topics`, `course_reviews` | all | Practice tests, competitions, reports, support teachers and topics, Courses (Reviews) |
 | Examiner | `exams` | all | No sidebar: a top bar with To do, Exams, Re-checks and Term grades |
 
-The sidebar lists **areas**; an area's other pages are **tabs** over the page (Attendance: Lessons, Teacher corrections; HolliHop: Writes, Issues; Rating: Missed ratings, Lesson calendars, Rules; Exams: Exams, Term grades; Support: Teachers, Lessons, Topics; Practice tests: Tests, Questions to fix; SAT results: Statistics, Certificates, Settings). **More** folds the areas a role uses rarely; it stays open once opened (per browser) and opens by itself on a page under it.
+The sidebar lists **areas**; an area's other pages are **tabs** over the page (Attendance: Lessons, Teacher corrections; HolliHop: Writes, Issues; Rating: Missed ratings, Weekly ratings, Lesson calendars, Rules; Exams: Exams, Term grades; Support: Teachers, Lessons, Topics; Practice tests: Tests, Questions to fix; SAT results: Statistics, Certificates, Settings). **More** folds the areas a role uses rarely; it stays open once opened (per browser) and opens by itself on a page under it.
 
 **Who gives what.** The CEO and the IT moderator give, change and remove managers, admins, methodists and examiners; a manager gives admins, methodists and examiners. The panel never makes or changes a CEO or an IT moderator (`role_protected`), nor anyone's own access (`own_access`); a fired person can't be given access (`fired`). An admin needs at least one branch; no other role has branches. Every change is kept in `admin_access_changes` (when, who, the role and branches before and after, by whom, or "on the server") and shown under Admins → History.
 
@@ -1711,7 +1712,7 @@ accounts included. Teachers have none.
 - Not built: visiting another student's room (the old friends list and friend codes didn't come over), items
   for Mako himself, items given by staff, seasonal items.
 
-## 29. The teachers' rating (built, for the web; D47, D48)
+## 29. The teachers' rating (built, for the web; D47, D48; weekly from the Monday the office sets: 29.12, D75)
 
 What a teacher thinks of a student's lessons, as a number that moves: one signal beside the test scores, not a
 replacement for them. A teacher rates each student after a lesson; from a month of ratings every student has a
@@ -1723,7 +1724,8 @@ figure and, with enough of them, a place on the school's board. It changes no sc
 - **Who and when:** a teacher of the group (the same test as assignments, 23), for a student enrolled in it now,
   **on a day the group has a lesson** (29.7) and **on that day itself, until midnight** in school time; never for
   a future date. Until then it can be changed or taken back; after it, it stands. Super admins can leave lessons
-  open for some days more (`edit_days`, 29.6). 409 `not_lesson_day`, 409 `rating_closed`.
+  open for some days more (`edit_days`, 29.6). 409 `not_lesson_day`, 409 `rating_closed`. In a week that is rated as a
+  whole (29.12) a single lesson can be rated all the same, and nothing is due for it by itself.
 - **A hint, not a rule:** where the app's attendance (8) was taken for that lesson, the sheet says who was
   present, late or absent, and the web suggests the attendance score from it. The teacher decides.
 - **The month** (school time, by lesson date), computed on read:
@@ -1755,7 +1757,7 @@ figure and, with enough of them, a place on the school's board. It changes no sc
 answer to students and teachers tells the rules as they are. The newest rating's weight (0.4), ratings for a
 group to count (2), groups for a place (2), the board's length (30), days a lesson stays open after its own
 (**0**), a required group's lessons a week that must be rated (**3**), the fine (**5,000 UZS**), the hour of
-the evening reminder (**21**). A change applies from then on: months are computed with the rules of the moment,
+the evening reminder (**21**). The Monday weekly ratings begin on (`weekly_from`) is changed by itself (29.12). A change applies from then on: months are computed with the rules of the moment,
 and a fine keeps the amount it was made with.
 
 ### 29.7 Lesson days, and what is due
@@ -1802,6 +1804,74 @@ and no rank; the others move up.
 ### 29.11 Parents
 `GET /v1/parent/rating?month=` (a parent's token, 12): the child's month as the student sees it, with the board
 always empty, and the term grades (30). The phone app's parents' screens show it.
+
+### 29.12 Weekly ratings (built; D75)
+From the Monday the office sets a teacher rates each student **once a week**. Until then everything above holds as it is.
+Built in `internal/rating` (`weeks.go`: what a week is and the teachers' side, `weekops.go`: the worker's, `suggest.go`,
+`weekadmin.go`); migration 00098.
+- **The switch** (`rating_settings.weekly_from`, null at first): `PUT /v1/admin/rating/weekly {from}`, a Monday **still to
+  come** (422 otherwise), or null to take it back. Once it has come it stays (`409 weekly_started`): a week is never
+  counted by both rules. The lessons before it are settled by 29.7 and 29.8, however late they close; for the ones from
+  that Monday on nothing becomes due by itself, which the **database** enforces too (a trigger on `rating_obligations`), so
+  not even an older worker put back can.
+- **A weekly rating** (`week_ratings`): one per group, student and week (Monday to Sunday, school time): the five things
+  and a comment. The teacher gives whole numbers **0 to 5**; they are kept as before (halves of 0 to 10: a point is two of
+  ten), so the board, the month and old ratings compare. Whoever of the group's teachers saves last is its teacher.
+- **When:** from the day of the group's first lesson of the week until Sunday's midnight, or `edit_days` later.
+- **The week's lessons** are HolliHop's lesson days (`lesson_days`: holidays and called-off lessons are gone), or the
+  schedule's days where the sync hasn't read that week, with the admins' changes over them (29.7).
+- **Any rating in the week counts**: the weekly one, or one of any lesson. **The week's grade**, 0 to 5 with one decimal: the
+  mean of the weekly rating's five, else of the week's lessons' ratings.
+- **Due** (`week_obligations`): in a group that is switched on, each student of the group who **joined before the week's
+  last lesson** (`enrollments.joined`: a renewal is no new student). Not due:
+  - a week without a lesson, or a student with none on their own days;
+  - a student **absent from every lesson** of theirs. The attendance is the app's, by the rule of the parents' alerts (43.4:
+    absent by somebody's hand, or in an attendance that looks taken), or an absence in HolliHop (8.7); a lesson nothing is
+    known of is not an absence;
+  - a student who has left the group, or the school, before the Sunday is over;
+  - a group switched on **after** its last lesson of the week: it begins with the next week.
+- **What is due is kept up to date** by the worker while the week is open (every ten minutes) and never written afterwards.
+  Nothing new becomes due in the week's last **3 hours** (`LastNotice`), and a week the worker didn't look at in those hours
+  (`rating_week_runs`: an outage, an older version put back) isn't fined at all.
+- **Settled** once, **12 hours** after the week closed (`LateArrivals`: Monday, 12:00), a group at a time and under the same lock as
+  a save: each due rating is looked at once more with what is known then, and ends as `rated`, `missed` (a fine, 29.8, of the
+  week, `rating_penalties.week_obligation_id`) or `excused`; it can only become less. A settled week stays as it is, also
+  when the office gives extra days later; a fine is waived as any other.
+- **Several teachers** share a fine equally: those of the week's lessons who are still on the group's schedule at its last
+  lesson. Everybody on the schedule in the week can rate it, also when the group ends before the Sunday.
+- **Ratings on their way:** a phone without a connection sends later. A rating counts from when the teacher made it: now,
+  less the time between `saved_at` and `sent_at` by the phone's own clock, so a wrong clock does no harm
+  (`week_ratings.given_at`; `created_at` is when it came). One made before the week closed is taken until it is settled; an
+  older one never takes the place of a newer one.
+- **Suggestions** for each score, with the reason (in English, and as a code with its numbers); never saved by the API, and none
+  where nothing is known:
+  - attendance: the week's lessons whose attendance is known (late counts 0.7);
+  - homework: the support teacher's checks of the week (43.3), else the app's homework that was due (the lessons taught since
+    the last lesson of the week before, 43.3, but not one that nobody of the group has begun; and work given with a deadline, 23);
+  - progress: the week's level checks (22.5, 41.8; checkpoints and month tests too), else how the homework was answered (5
+    answers at least);
+  - activity and behavior: the teacher's own latest rating of this student, of the four weeks before.
+  Only everything is a 5, and only nothing a 0.
+- **The month** (`rating_values`, a view): a lesson's rating is a value on its day, and from the switch on a **week is one
+  value**: the weekly rating, else the mean of its lessons'. A week belongs to the month it **ends** in, for the
+  figure, the lists and the fines alike. Months before stay exactly as they were. The course grade (40.2) reads the same
+  values; there a week belongs to the course its Monday is in.
+- **Told:** the student and their parents, once a week and group, that there is a rating, without the number (the
+  teacher may still change it). The **teachers**, at `reminder_hour` and only when something due is missing: in the evening of a
+  group's last lesson of the week, and in the week's last evening (Sunday; the last of the extra days) of all their groups; one
+  message a teacher and evening, with how many students and groups. The **admins**, once the week is settled on Monday: due,
+  given, missed, the fines (`rating_week_reports`).
+- **API, teachers:** `GET /v1/teacher/rating/week?week=` (`on`, `weekly_from`, when it closes, the weeks open now, each group
+  with its students, rated, due and missing), `GET /v1/teacher/groups/{id}/week-ratings?week=` (each student: due or why
+  not, the rating, the attendance, the lessons' ratings, last week's, the suggestions), `PUT …/week-ratings/{week}` with
+  `{ sent_at, ratings: [{ client_id, the five, comment, saved_at }] }`: any number of students at once, each answered by
+  itself (`saved`, `older`, `refused` with `rating_closed`, `not_open`, `no_lessons`, `not_in_group` or `invalid_rating`), safe to
+  send twice; `DELETE …/{week}/{client_id}`. `409 weekly_off` for a week before the switch. `GET /v1/teacher/rating/missed`
+  has the weeks' fines too (`week`, `until`).
+- **Students and parents:** `weeks` in `GET /v1/me/rating` and `GET /v1/parent/rating` (the grades of the weeks that end in the
+  month, also from before the switch), and the weekly ratings in `history` (0 to 10, with `week`).
+- **API, admins:** `GET /v1/admin/rating/weeks?week=&office_id=` (Rating → Weekly ratings): by teacher and by group, with the
+  students missing and their fines; the month's report and its CSV have the weeks beside the lesson days.
 
 Not built: an XP or other reward for ratings, a public board, and letting a teacher ask for a closed lesson to
 be opened again (an admin waives the fine).
@@ -2853,7 +2923,7 @@ no web app for parents.
 
 ### 39.7 What is told
 Pushed with no change to what wrote them: a new assignment (23.5); a student's new rating and a teacher's
-"ratings due today" (29); a term exam's reminders, results, corrections and re-checks (35); every support event
+"ratings due today" (29), or of the week (29.12); a term exam's reminders, results, corrections and re-checks (35); every support event
 (36). New kinds: `arena`, `practice`, `competition`, `reminder`, `attendance`, `office`.
 
 ### 39.8 Reminders: what is told on a clock
@@ -2888,6 +2958,7 @@ And what parents are told (39.6), written only for a child whose code some phone
 | "Ali darsga kelmadi" (absent), with the subject, the group and the day | 10 minutes after the lesson's end or the moment its attendance was finished, or its marks last changed, whichever is latest, with the SMS and the bot's message; nobody when the attendance doesn't look taken (43.4) |
 | "Ali darsga kechikdi" (late), with the group and the day | 10 minutes after the lesson's attendance was closed (a mark the teacher sets right at once is not told wrong), for lessons closed in the last 6 hours |
 | "Yangi baho: Math A" | with the student's own notification of a new rating (29), in its transaction |
+| "Haftalik baho: Math A", "Ali: 21–27-dekabr haftasi uchun baho qo‘yildi." | with the student's own notification of a week's first rating (29.12) |
 | "Imtihon natijasi: Mid-term exam, Math" | when a term exam's results are published (35) |
 | "Ofis javob berdi", with the answer | when the office handles a report: to the phone that wrote it alone |
 | "Ali: uy vazifasi bajarilmagan" (homework not done), with the subject, the group and the day | when the support teacher finishes a check that marked the child not done, unless they were absent (43.4); kind `homework`, the parent's category `homework` |
@@ -2933,7 +3004,7 @@ published.
 Each student of a group has a grade for each course of the group they have something in: a **percent** (one
 decimal) and, from it, a **letter and points** on a scale the office sets. Four parts, each a percent:
 - **Teacher assessment**: the mean of the student's ratings in the course (each rating's mean of the five, out
-  of 10), as a percent.
+  of 10), as a percent; from the switch to weekly ratings on (29.12) one a week.
 - **Monthly exams**: the mean of the course's monthly exams. With **Drop the lowest** on and three or more of them,
   the lowest is left out.
 - **Mid-term** and **Final**: the mean of the course's exams of that kind (normally one each).

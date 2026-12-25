@@ -1268,6 +1268,41 @@ docker exec db psql -U postgres -d makonbook_api -c \
   "SELECT count(*) FILTER (WHERE deactivated_at IS NULL) AS switched_on, count(*) AS made_here FROM teachers WHERE source = 'office';"
 ```
 
+## Weekly ratings (migration 00098; spec 29.12)
+
+**What it does.** From a Monday the office chooses, a teacher rates each student of a group once a week (0 to 5, by
+Sunday 23:59) instead of lesson by lesson; each student missed in a group that is switched on is one fine. **Nothing
+changes until that Monday is set**: the API and the panel can go live before the phone app and the web.
+
+**Deploy.** Nothing new in `.env`. `docker compose pull && docker compose run --rm api migrate up && docker compose up -d`.
+00098 makes new tables and changes only the rating's small ones; it waits at most 5 seconds for a lock and then gives up
+with "canceling statement due to lock timeout" (nothing of it is applied: run it again a minute later). The old API and
+worker work on beside the new schema.
+
+**Switch it on.**
+
+1. The teachers' web and the phone app with weekly ratings are out, and the teachers have updated. (An older app
+   goes on rating single lessons; any of them counts for its week, so nobody is fined for the version they have as long as
+   they rate each student once.)
+2. The panel, Rating → Rules → *Weekly ratings*: choose the Monday. It can be moved or taken back until that day.
+3. Rating → Lesson calendars: the groups that must be rated are the ones switched on there, as before.
+
+The week before that Monday closes by the old rules. The first weekly fines come a week later, on Monday at 12:00 (a
+rating made in time on a phone without a connection may come until then), and with them the summary in the admins' chat.
+Rating → Weekly ratings shows a week's state by teacher and group at any time.
+
+**After it has begun** the Monday can't be changed any more in the panel. To stop: switch the groups off (Lesson
+calendars); what isn't settled yet is then not fined. A fine that shouldn't be there is waived (Missed ratings).
+
+**Roll back.** Set the previous `sha-…` in `.env` and `docker compose up -d`; **leave the migration in place**. Before the
+switch nothing changes. After it, the old image shows no weekly ratings and fines nothing: neither the lessons (the
+database keeps them out of the old rules) nor the weeks. A week the new worker didn't see the end of isn't fined later either.
+`migrate down` deletes the weekly ratings and their fines: only before the switch.
+
+**When something is wrong.** `docker compose logs worker | grep rating:` shows what became due, the fines and the
+reminders. "a week isn't fined: the worker didn't run in its last hours" means it was down on Sunday evening: nobody is
+fined for that week, and the admins get no summary of it.
+
 ## Push notifications (migration 00073; spec 39)
 
 What the app's notification list holds (new homework, exam times and results,
