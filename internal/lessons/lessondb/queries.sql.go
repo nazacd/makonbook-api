@@ -118,6 +118,24 @@ func (q *Queries) GroupIssues(ctx context.Context, arg GroupIssuesParams) ([]Gro
 	return items, nil
 }
 
+const markDaysRead = `-- name: MarkDaysRead :exec
+INSERT INTO lesson_days_read (day, read_at)
+SELECT d::date, now() FROM generate_series($1::date, $2::date, '1 day'::interval) d
+ON CONFLICT (day) DO UPDATE SET read_at = EXCLUDED.read_at
+`
+
+type MarkDaysReadParams struct {
+	DateFrom pgtype.Date
+	DateTo   pgtype.Date
+}
+
+// The days read, now: also those with no lesson at all (the rating asks
+// whether a week's days are known, spec 29.12).
+func (q *Queries) MarkDaysRead(ctx context.Context, arg MarkDaysReadParams) error {
+	_, err := q.db.Exec(ctx, markDaysRead, arg.DateFrom, arg.DateTo)
+	return err
+}
+
 const officeLessons = `-- name: OfficeLessons :many
 SELECT g.id AS group_id, g.name AS group_name, g.discipline, g.learning_type,
        g.office_id, coalesce(o.name, '')::text AS office,

@@ -2,6 +2,7 @@ package rating
 
 import (
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -21,9 +22,9 @@ func day(s string) time.Time {
 
 // row is a rating of all five at v (in points), for compute.
 func row(id int64, student, group int32, date string, v float64, first, last string) ratingdb.SpanRatingsRow {
-	h := int16(v * 2)
+	h := v * 2
 	return ratingdb.SpanRatingsRow{ID: id, StudentClientID: student, FirstName: first, LastName: last, GroupID: group, GroupName: map[int32]string{7: "Math", 8: "English"}[group],
-		LessonDate: pgtype.Date{Time: day(date), Valid: true}, Homework: h, Progress: h, Activity: h, Attendance: h, Behavior: h}
+		Day: pgtype.Date{Time: day(date), Valid: true}, Homework: h, Progress: h, Activity: h, Attendance: h, Behavior: h}
 }
 
 // defaults are the rules as the migration sets them.
@@ -155,7 +156,7 @@ func TestRating(t *testing.T) {
 		"too high":   {{ClientID: 11, Scores: Scores{10.5, 8, 8, 8, 8}}},
 		"not a half": {{ClientID: 11, Scores: Scores{8, 8.3, 8, 8, 8}}},
 		"twice":      {all(11, 8), all(11, 9)},
-		"long":       {{ClientID: 11, Scores: Scores{8, 8, 8, 8, 8}, Comment: string(make([]rune, 501))}},
+		"long":       {{ClientID: 11, Scores: Scores{8, 8, 8, 8, 8}, Comment: strings.Repeat("a", 501)}},
 	} {
 		group, on := int32(7), today
 		if name == "dana in 8" {

@@ -755,6 +755,7 @@ export function useReservable(f: {
 
 export type RatingSettings = Schemas["RatingSettings"];
 export type RatingGroup = Schemas["AdminRatingGroup"];
+export type RatingWeek = Schemas["AdminRatingWeek"];
 export type RatingReport = Schemas["AdminRatingReport"];
 export type RatingPenalty = RatingReport["penalties"][number];
 export type TermGradeSheet = Schemas["TermGradeSheet"];
@@ -780,6 +781,48 @@ export function useSaveRatingSettings() {
       qc.setQueryData(["rating", "settings"], saved);
       void qc.invalidateQueries({ queryKey: ["rating"] });
     },
+  });
+}
+
+export function useSaveWeeklyFrom() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (from: string | null) =>
+      call(
+        api.PUT("/v1/admin/rating/weekly", {
+          params: { header: CSRF },
+          body: { from },
+        }),
+      ),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["rating"] }),
+  });
+}
+
+export function useRatingWeek(week: string, officeId: number | undefined) {
+  return useQuery({
+    queryKey: ["rating", "week", week, officeId],
+    queryFn: () =>
+      call(
+        api.GET("/v1/admin/rating/weeks", {
+          params: { query: { week, office_id: officeId } },
+        }),
+      ),
+    placeholderData: keepPreviousData,
+  });
+}
+
+/** Marks a week as off, for a branch or (null) the whole school, or takes the mark back. */
+export function useWeekOff() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ week, officeId, off, reason }: { week: string; officeId: number | null; off: boolean; reason: string }) =>
+      call(
+        api.PUT("/v1/admin/rating/weeks/{week}/off", {
+          params: { header: CSRF, path: { week } },
+          body: { office_id: officeId, off, reason },
+        }),
+      ),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["rating"] }),
   });
 }
 
@@ -882,7 +925,7 @@ export function useReviewPenalty() {
           body: { status, note },
         }),
       ),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["rating", "report"] }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["rating"] }),
   });
 }
 
@@ -891,7 +934,7 @@ export function useSettleRatings() {
   return useMutation({
     mutationFn: () =>
       call(api.POST("/v1/admin/rating/settle", { params: { header: CSRF } })),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["rating", "report"] }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["rating"] }),
   });
 }
 

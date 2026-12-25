@@ -97,6 +97,7 @@ export const AREAS: Area[] = [
     icon: ReceiptText,
     tabs: [
       { to: '/rating/missed', label: msg('Missed ratings'), right: 'rating', also: ['/rating'] },
+      { to: '/rating/weeks', label: msg('Weekly ratings'), right: 'rating' },
       { to: '/rating/calendars', label: msg('Lesson calendars'), right: 'rating' },
       { to: '/rating/settings', label: msg('Rules'), right: 'rating' },
     ],

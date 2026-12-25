@@ -1376,6 +1376,50 @@ rm -r /tmp/staff.xlsx /tmp/staff-portraits
   are skipped. People are found by their №: a row whose name doesn't agree with the person under that № on the page is
   left alone and named in the report (a list renumbered), so add newcomers at the end of the list.
 
+## Weekly ratings (migration 00099; spec 29.12)
+
+**What it does.** From a Monday the office chooses, a teacher rates each student of a group once a week (0 to 5, by
+Sunday 23:59) instead of lesson by lesson; each student missed in a group that is switched on is one fine. **Nothing
+changes until that Monday is set**: the API and the panel can go live before the phone app and the web.
+
+**Deploy.** Nothing new in `.env`. `docker compose pull && docker compose run --rm api migrate up && docker compose up -d`.
+00099 makes new tables and changes only the rating's small ones; it waits at most 5 seconds for a lock and then gives up
+with "canceling statement due to lock timeout" (nothing of it is applied: run it again a minute later). The old API and
+worker work on beside the new schema.
+
+**Switch it on.**
+
+1. The teachers' **web** and the **phone app** with weekly ratings are out, and the teachers have updated. An older app and web
+   go on rating single lessons (any of them counts for its week) but **show nothing as due**, so a teacher who hasn't updated
+   learns of the duty only from the evening reminders. The iPhone app isn't in the store yet: those teachers need the web.
+2. The panel, Rating → Rules → *Weekly ratings*: choose the Monday. It can be moved or taken back until that day.
+3. On that Monday look at Rating → Weekly ratings: it must not say that HolliHop's lesson days weren't read. Without a working sync
+   no week is counted, and nobody is fined.
+4. Rating → Lesson calendars: the groups that must be rated are the ones switched on there, as before.
+
+**Holidays.** Where HolliHop has no lesson days in a week nothing is due. To be sure, or for a branch: Rating → Weekly ratings → the
+week → *Mark this week as off*, ahead or until it is counted. Taken back more than a day before the week closes, everything is
+due again and its teachers get a notice; later than that nobody is fined for the week, whatever happens to the mark, because they were
+told it was off. A mark made only after the week closed (on Monday) leaves the fines as they were when it is taken back. The page says
+beforehand which of these it is, and keeps who did it, when and why.
+
+The week before that Monday closes by the old rules. The first weekly fines come a week later, on Monday at 12:00 (a
+rating made in time on a phone without a connection may come until then), and with them the summary in the admins' chat.
+Rating → Weekly ratings shows a week's state by teacher and group at any time.
+
+**After it has begun** the Monday can't be changed any more in the panel. To stop: switch the groups off (Lesson
+calendars); what isn't settled yet is then not fined. A fine that shouldn't be there is waived (Missed ratings).
+
+**Roll back.** Set the previous `sha-…` in `.env` and `docker compose up -d`; **leave the migration in place**. Before the
+switch nothing changes. After it, the old image shows no weekly ratings and fines nothing: neither the lessons (the
+database keeps them out of the old rules) nor the weeks. A week the new worker didn't see the end of isn't fined later either.
+`migrate down` deletes the weekly ratings and their fines: only before the switch.
+
+**When something is wrong.** `docker compose logs worker | grep rating:` shows what became due, the fines and the
+reminders. "a week isn't counted" has the reason: `days_unknown` (the sync didn't read HolliHop's lesson days after the week was
+over, and the week waited for it until Tuesday 12:00: look at the sync's log on Monday; a run blocked by the mass-change guard counts as not read), `worker_down` (it was down on Sunday evening) or `week_off` (the office's mark). Nobody is fined for
+that week, and the summary in the admins' chat and the panel say so. Fewer *extra days to rate* count from the next week on.
+
 ## Push notifications (migration 00073; spec 39)
 
 What the app's notification list holds (new homework, exam times and results,
