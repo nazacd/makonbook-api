@@ -40,7 +40,7 @@ type Bank interface {
 	Candidates(ctx context.Context, subject string, skills []string) ([]practice.Candidate, error)
 	ApprovedCounts(ctx context.Context, subject string) (map[string]map[string]int, error)
 	BankQuestions(ctx context.Context, ids []string) (map[string]practice.PackageQuestion, error)
-	// QuestionsByID are the bank's and teachers' own (spec 44): what an
+	// QuestionsByID are the bank's and teachers' own (spec 46): what an
 	// assessment's ids name. Grade marks an answer to one.
 	QuestionsByID(ctx context.Context, ids []string) (map[string]practice.PackageQuestion, error)
 	Grade(ctx context.Context, q practice.PackageQuestion, answer string) (bool, error)

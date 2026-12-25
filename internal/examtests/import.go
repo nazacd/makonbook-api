@@ -43,7 +43,7 @@ import (
 //
 // The steps are the Importer's; where what they find is kept is the Book's.
 // The exam library's book is its tables (book.go); teachers' own homework
-// (spec 44, internal/ownhomework) reads its PDFs with the same Importer into
+// (spec 46, internal/ownhomework) reads its PDFs with the same Importer into
 // tables of its own, with other Options: no redraw, no PDFs, a picture of
 // each question cut out of its page.
 

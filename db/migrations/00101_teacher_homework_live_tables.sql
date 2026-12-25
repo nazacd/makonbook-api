@@ -1,5 +1,5 @@
 -- +goose Up
--- What teachers' own homework (00100, spec 44) changes in tables in use.
+-- What teachers' own homework (00100, spec 46) changes in tables in use.
 -- Each change is short; lock_timeout: give up rather than make others wait.
 SET LOCAL lock_timeout = '5s';
 

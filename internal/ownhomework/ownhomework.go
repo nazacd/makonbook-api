@@ -1,4 +1,4 @@
-// Package ownhomework is teachers' own homework (spec 44): a teacher's PDF is
+// Package ownhomework is teachers' own homework (spec 46): a teacher's PDF is
 // read into questions (the exam library's import, internal/examtests, with
 // no booklet), checked by the teacher one question at a time, kept as a set
 // of theirs, and given to any of their groups as an ordinary assignment

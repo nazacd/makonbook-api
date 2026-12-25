@@ -796,7 +796,7 @@ can't make sittings on the new schema, so to roll back past it, run
 tools in a container that only the API and the worker reach, on an internal
 network with no internet. Its image is large (TeX Live, over a gigabyte), and
 it is allowed 1 GB of memory while it lays out a booklet. Compose sets `TYPESETTER_URL` for both
-and gives the worker 768 MB, since an import holds a PDF and its page images.
+and gives the worker 1 GB, since an import holds a PDF and its page images.
 Copy the new `docker-compose.yml` to `/opt/makonbook-api`, then:
 
 ```bash
@@ -1017,7 +1017,7 @@ the names still waiting or counted without a person are asked about again.
 The statistics show each teacher's portrait (spec 37.10). One at a time:
 Results settings → Teacher portraits → Upload. All at once, from a folder of
 pictures each named by the teacher's HolliHop id (`117.jpg` or
-`117-khusniddinov-akhmad.jpg`; JPEG, PNG or WebP, at most 512 KB):
+`117-yusupov-kamron.jpg`; JPEG, PNG or WebP, at most 512 KB):
 
 ```bash
 scp -r portraits/ deploy@<vps>:/tmp/portraits
@@ -1267,6 +1267,56 @@ teacher's page → *What the office did* says when it was and by whom, and `supp
 docker exec db psql -U postgres -d makonbook_api -c \
   "SELECT count(*) FILTER (WHERE deactivated_at IS NULL) AS switched_on, count(*) AS made_here FROM teachers WHERE source = 'office';"
 ```
+
+## Employees (migration 00096; spec 44)
+
+The panel's Employees page (CEO, IT moderator, managers: the `staff` right) is filled once from the office's staff list,
+the Excel file, with the studio portraits beside it. Neither is ever committed: the list has everyone's phone.
+
+```bash
+scp staff.xlsx deploy@<vps>:/tmp/staff.xlsx
+scp -r staff-portraits/ deploy@<vps>:/tmp/staff-portraits
+docker compose run --rm -v /tmp/staff.xlsx:/staff.xlsx:ro -v /tmp/staff-portraits:/portraits:ro \
+  api staff load /staff.xlsx /portraits --support
+rm -r /tmp/staff.xlsx /tmp/staff-portraits
+```
+
+- It reads HolliHop's employees with the API's `HOLLIHOP_*` (without them, nobody is joined to a HolliHop employee;
+  teachers still are). Cleaners are left out.
+- The portraits are named by the list's №: `12.jpg` or `12-any-name.jpg`. They become the photos of those who have none;
+  a teacher's portrait made before stays.
+- `--support` makes the list's ACADEMIC SUPPORT rows (interns too) support teachers of their branches (spec 36.6). Rows
+  without a mobile number are skipped: add them on Support → Teachers once they have one. Leave the flag out to load the
+  list and photos only.
+- It ends with a report: who was joined to HolliHop and how, what to look at (a number that is someone else's, a name
+  several people have), the photos set and kept, and the support teachers made and not made, with why. Go through "to
+  look at" on the Employees page.
+- Running it again updates the same people by their № and keeps what was set in the panel; support teachers already made
+  are skipped. People are found by their №: a row whose name doesn't agree with the person under that № on the page is
+  left alone and named in the report (a list renumbered), so add newcomers at the end of the list.
+
+## Teachers' own homework (migrations 00100 and 00101; spec 46)
+
+Teachers upload a PDF, its questions are read into a saved set, and they give it to their groups. And teachers are reminded
+when a group has no homework after a lesson.
+
+1. Copy the new `docker-compose.yml` (the worker's memory goes from 768 MB to 1 GB: where the typesetter doesn't answer, the worker
+   reads the PDFs itself), then the usual pull, `migrate up`, `up -d`. No change to nginx: uploads come in parts of 512 KB.
+2. Reading is on where the exam library's import is: `ANTHROPIC_API_KEY` and the uploads bucket (the typesetter isn't needed).
+   `HOMEWORK_IMPORT_MODEL` changes the model for homework alone.
+3. In the panel, **Homework → Imports** (the CEO and the IT moderator): the switch, the size, the pages, the imports a teacher a day and the
+   school's a month (100 at first), and the tokens used by month and teacher.
+4. **Homework → Groups without homework**: the reminder's switch. It is off at first; switch it on once the phone app and the web
+   with the homework screens are out. Older apps show the message, and its link opens their homework page.
+
+**What it costs** (an estimate, not measured): the exam import's figure is about 30 cents a question. A homework isn't redrawn and
+thinks less over each question, so a sheet of 20 questions should come to 3 to 6 dollars, most of it for solving each question twice.
+100 imports a month: 300 to 600 dollars at most. Look at the tokens after the first ten, and set the monthly ceiling by them. A PDF that turns
+out to be no homework costs a few cents.
+
+To stop: switch the import and the reminder off in the panel. An image from before 00100 works on the new schema, but doesn't know the sets'
+questions: a homework given from a set can't be started there, and one begun shows no questions, until the new image is back. `migrate down` (with the newer image) removes the sets, the
+assignments made from them and the students' work in those.
 
 ## Push notifications (migration 00073; spec 39)
 

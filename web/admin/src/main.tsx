@@ -21,6 +21,7 @@ import { CorrectionsPage } from "./pages/Corrections";
 import { IssuesPage } from "./pages/Issues";
 import { LessonsPage } from "./pages/Lessons";
 import { ParentsPage } from "./pages/Parents";
+import { ProfilePage } from "./pages/Profile";
 import { RatingCalendarsPage } from "./pages/RatingCalendars";
 import { RatingMissedPage } from "./pages/RatingMissed";
 import { RatingSettingsPage } from "./pages/RatingSettings";
@@ -69,6 +70,8 @@ const router = createBrowserRouter([
     errorElement: <RouteError />,
     children: [
       { index: true, element: <Home /> },
+      // The signed-in person's own page, for every role (spec 44).
+      { path: "profile", element: <ProfilePage /> },
       { path: "lessons", element: <LessonsPage /> },
       { path: "sessions/:id", element: <SessionPage /> },
       { path: "corrections", element: <CorrectionsPage /> },
@@ -155,7 +158,7 @@ const router = createBrowserRouter([
           Component: (await import("./courses/GroupPage")).CourseGroupPage,
         }),
       },
-      // Teachers' homework (spec 44.10): the homework right, its imports the
+      // Teachers' homework (spec 46.10): the homework right, its imports the
       // homework_costs right.
       {
         path: "homework",
@@ -224,6 +227,13 @@ const router = createBrowserRouter([
         path: "school",
         lazy: async () => ({
           Component: (await import("./school/SchoolPage")).SchoolPage,
+        }),
+      },
+      // The school's employees (spec 44), the staff right.
+      {
+        path: "employees",
+        lazy: async () => ({
+          Component: (await import("./staff/EmployeesPage")).EmployeesPage,
         }),
       },
       // Departments, regions and branches (spec 38.5), for both statistics.

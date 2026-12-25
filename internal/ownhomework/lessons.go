@@ -12,7 +12,7 @@ import (
 	"github.com/nazacd/makonbook-api/internal/satresults"
 )
 
-// Whether a group has homework from a lesson (spec 44.8): an assignment of
+// Whether a group has homework from a lesson (spec 46.8): an assignment of
 // kind homework given since the lesson began, or still to hand in on the day
 // of the next lesson or later; the course's own homework of a lesson the
 // teacher started for it (or its due date); or the teacher's word that it is

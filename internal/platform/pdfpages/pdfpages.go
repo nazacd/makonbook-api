@@ -2,7 +2,7 @@
 // pages, a page as a picture, a range of pages as a PDF. It is PDFium
 // compiled to WebAssembly, run by wazero: the PDF is read in a sandbox with
 // no files, no network and a ceiling on its memory and time. So a teacher's
-// homework (spec 44) can be read with no typesetter on the server; with one,
+// homework (spec 46) can be read with no typesetter on the server; with one,
 // Tools uses it (it is a container of its own, with the memory for it).
 package pdfpages
 

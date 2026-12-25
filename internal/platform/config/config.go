@@ -184,7 +184,7 @@ type Config struct {
 	// import (spec 40.5), with ANTHROPIC_API_KEY; empty is examtests.DefaultModel.
 	ExamImportModel string
 	// HomeworkImportModel reads and solves the PDFs teachers upload as
-	// homework (spec 44); empty: as ExamImportModel.
+	// homework (spec 46); empty: as ExamImportModel.
 	HomeworkImportModel string
 
 	// Mako the tutor (spec 34), on with ANTHROPIC_API_KEY unless TUTOR=off:

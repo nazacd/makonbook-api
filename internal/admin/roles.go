@@ -44,6 +44,7 @@ type Right string
 
 const (
 	RightSchool          Right = "school"           // the school's figures (spec 38)
+	RightStaff           Right = "staff"            // the school's employees, their photos (spec 44)
 	RightResults         Right = "results"          // SAT results: statistics, certificates
 	RightResultsSettings Right = "results_settings" // thresholds, merges, the bot's senders, portraits
 	RightActivity        Right = "activity"         // who uses the platform
@@ -61,14 +62,14 @@ const (
 	RightArena           Right = "arena"            // Arena moderation
 	RightCourses         Right = "courses"          // the courses' flows and delays (spec 42.6)
 	RightCourseReviews   Right = "course_reviews"   // reviewing and undoing large lesson changes (spec 42.6)
-	RightHomework        Right = "homework"         // groups without homework, the reminders to teachers (spec 44.10)
-	RightHomeworkCosts   Right = "homework_costs"   // what reading teachers' PDFs uses, and its limits (spec 44.10)
+	RightHomework        Right = "homework"         // groups without homework, the reminders to teachers (spec 46.10)
+	RightHomeworkCosts   Right = "homework_costs"   // what reading teachers' PDFs uses, and its limits (spec 46.10)
 	RightAccess          Right = "access"           // who may use the panel
 )
 
 // AllRights in the panel's order.
 var AllRights = []Right{
-	RightSchool, RightResults, RightResultsSettings, RightActivity, RightAttendance, RightHolliHop, RightMergeAccounts,
+	RightSchool, RightStaff, RightResults, RightResultsSettings, RightActivity, RightAttendance, RightHolliHop, RightMergeAccounts,
 	RightRating, RightExams, RightSupport, RightSupportLessons, RightSupportTopics, RightParents, RightPractice,
 	RightReports, RightArena, RightCourses, RightCourseReviews, RightHomework, RightHomeworkCosts, RightAccess,
 }
@@ -79,7 +80,7 @@ var roleRights = map[Role][]Right{
 	// Everything but the exams (the examiners') and the Arena (the IT
 	// moderator's).
 	RoleManager: {
-		RightSchool, RightResults, RightResultsSettings, RightActivity, RightAttendance, RightHolliHop, RightMergeAccounts,
+		RightSchool, RightStaff, RightResults, RightResultsSettings, RightActivity, RightAttendance, RightHolliHop, RightMergeAccounts,
 		RightRating, RightSupport, RightSupportLessons, RightSupportTopics, RightParents, RightPractice, RightReports,
 		RightCourses, RightCourseReviews, RightHomework, RightAccess,
 	},

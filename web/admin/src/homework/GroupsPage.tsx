@@ -4,10 +4,10 @@ import { useState } from 'react';
 import { describe } from '../api/client';
 import { useHomeworkGroups, useHomeworkReminders, useHomeworkSettings, useMe, useSaveHomeworkSettings, type HomeworkOfficeGroup } from '../api/hooks';
 import { Empty, ErrorNotice, Loading, Notice, OfficeSelect, PageIcon, useOfficeParam } from '../components/ui';
-import { msg, t, tn } from '../i18n';
+import { msg, t } from '../i18n';
 import { dayMonth, longDate } from '../lib/dates';
 
-// The office's list of homework (spec 44.10): the groups that had a lesson
+// The office's list of homework (spec 46.10): the groups that had a lesson
 // with no homework in the last two weeks, by branch and name, and the
 // reminder to teachers. A plain list: nobody is counted or ranked.
 
@@ -77,7 +77,7 @@ export function HomeworkGroupsPage() {
               <tbody>
                 {list.map((g) => (
                   <tr key={g.id}>
-                    <td>{g.name}</td>
+                    <td className="nowrap">{g.name}</td>
                     <td className="small">{g.office_name}</td>
                     <td className="small">{g.teachers.join(', ')}</td>
                     <td>
@@ -107,7 +107,6 @@ export function HomeworkGroupsPage() {
               </tbody>
             </table>
           </div>
-          {!all && <p className="small muted" style={{ padding: '0 16px 12px' }}>{tn(list.length, '{n} group', '{n} groups')}</p>}
         </div>
       )}
     </div>

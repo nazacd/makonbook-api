@@ -84,7 +84,7 @@ var teacherRefs = []teacherRef{
 	{Table: "homework_checks", Column: "teacher_ids", Array: true},
 	{Table: "homework_marks", Column: "marked_by"},
 
-	// Their own homework and its reminders (spec 44).
+	// Their own homework and its reminders (spec 46).
 	{Table: "homework_sets", Column: "teacher_id"},
 	{Table: "homework_imports", Column: "teacher_id"},
 	{Table: "homework_uploads", Column: "teacher_id", Unique: []string{"key"}},
@@ -114,6 +114,9 @@ var teacherRefs = []teacherRef{
 	{Table: "sat_teacher_merges", Column: "teacher_id"},
 	{Table: "sat_teacher_merges", Column: "into_id"},
 	{Table: "teacher_portraits", Column: "teacher_id"},
+
+	// The school's employees (spec 44).
+	{Table: "staff", Column: "teacher_id"},
 
 	// The panel's history (the access itself by hand).
 	{Table: "admin_access_changes", Column: "member_id", Where: "x.member_type = 'Teacher'"},

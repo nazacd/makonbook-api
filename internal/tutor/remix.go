@@ -49,7 +49,7 @@ type RemixChecked struct {
 
 // remixable: a question without figures (a new one would need a new figure),
 // answered with a letter or a number (a remix is marked here, never by the
-// marker, which a teacher's own question may need: spec 44).
+// marker, which a teacher's own question may need: spec 46).
 func remixable(q Question) bool {
 	how := q.HowAnswered()
 	return len(q.Figures) == 0 && q.RemixID == "" && (how == practice.AnswerChoice || how == practice.AnswerNumber)

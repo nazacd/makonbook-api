@@ -5,9 +5,9 @@ import { describe } from '../api/client';
 import { useHomeworkSettings, useHomeworkUsage, useSaveHomeworkSettings, type HomeworkSettings, type HomeworkUsage } from '../api/hooks';
 import { Empty, ErrorNotice, Loading, Notice, PageIcon } from '../components/ui';
 import { msg, num, t } from '../i18n';
-import { dateTime, monthYear } from '../lib/dates';
+import { cap, dateTime, monthYear } from '../lib/dates';
 
-// What reading teachers' PDFs costs (spec 44.10): the switch, the limits,
+// What reading teachers' PDFs costs (spec 46.10): the switch, the limits,
 // and the tokens used by month and teacher. The CEO and the IT moderator.
 
 type Field = { key: 'max_mb' | 'max_pages' | 'per_day' | 'per_month'; label: string; help: string; min: number; max: number; unit: string };
@@ -139,12 +139,10 @@ function Usage() {
 function Month({ month, rows }: { month: string; rows: HomeworkUsage[] }) {
   const sum = (key: 'imports' | 'failed' | 'pages' | 'questions' | 'tokens_in' | 'tokens_out') => num(rows.reduce((n, r) => n + r[key], 0));
   return (
-    <section className="panel">
+    <section className="panel stack" style={{ gap: 12 }}>
+      <h2 style={{ margin: 0 }}>{cap(monthYear(`${month}-01`))}</h2>
       <div className="table-wrap">
         <table>
-          <caption className="card-head" style={{ textAlign: 'left', padding: '12px 16px' }}>
-            <strong>{monthYear(`${month}-01`)}</strong>
-          </caption>
           <thead>
             <tr>
               <th>{t('Teacher')}</th>

@@ -13,7 +13,7 @@ import (
 	"github.com/nazacd/makonbook-api/internal/platform/scope"
 )
 
-// The office's side (spec 44.10): the switches and limits, the groups that
+// The office's side (spec 46.10): the switches and limits, the groups that
 // had no homework lately (a plain list, by branch and name), and what
 // reading PDFs uses.
 

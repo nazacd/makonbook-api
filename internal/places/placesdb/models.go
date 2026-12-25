@@ -1745,6 +1745,26 @@ type ScheduleItem struct {
 	TeacherIds []int32
 }
 
+type Staff struct {
+	ID               int32
+	Name             string
+	OfficeID         pgtype.Int4
+	Position         string
+	Phone            string
+	Note             string
+	ListRow          pgtype.Int4
+	TeacherID        pgtype.Int4
+	EmployeeID       pgtype.Int4
+	AccountID        pgtype.Int4
+	EmployeeName     string
+	EmployeePosition string
+	PhotoID          pgtype.Text
+	LeftAt           pgtype.Timestamptz
+	CreatedAt        pgtype.Timestamptz
+	UpdatedAt        pgtype.Timestamptz
+	UpdatedBy        string
+}
+
 type Student struct {
 	ClientID        int32
 	HhStudentID     int32

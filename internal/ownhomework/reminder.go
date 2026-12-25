@@ -15,7 +15,7 @@ import (
 	"github.com/nazacd/makonbook-api/internal/push"
 )
 
-// The reminder to give homework (spec 44.9): one hour after a lesson, at the
+// The reminder to give homework (spec 46.9): one hour after a lesson, at the
 // latest at 21:00 (a lesson that ends too late for that: at 09:00 the next
 // morning), and once more the next day at 12:00 when there is still none and
 // the next lesson hasn't begun. Off until the office switches it on.

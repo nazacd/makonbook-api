@@ -260,3 +260,11 @@ sql:
         package: ownhomeworkdb
         out: internal/ownhomework/ownhomeworkdb
         sql_package: pgx/v5
+  - engine: postgresql
+    schema: db/migrations
+    queries: internal/staff/queries.sql
+    gen:
+      go:
+        package: staffdb
+        out: internal/staff/staffdb
+        sql_package: pgx/v5

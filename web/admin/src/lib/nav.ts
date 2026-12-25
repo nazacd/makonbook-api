@@ -6,8 +6,9 @@ import {
   ClipboardCheck,
   Flag,
   Hourglass,
-  NotebookPen,
+  IdCard,
   LifeBuoy,
+  NotebookPen,
   ReceiptText,
   RefreshCw,
   School,
@@ -32,6 +33,7 @@ export type Tab = { to: string; label: string; right: Right; also?: string[] };
 
 export type AreaId =
   | 'school'
+  | 'employees'
   | 'results'
   | 'activity'
   | 'attendance'
@@ -60,6 +62,7 @@ export const AREAS: Area[] = [
       { to: '/school/branches', label: msg('Branches'), right: 'school' },
     ],
   },
+  { id: 'employees', label: msg('Employees'), icon: IdCard, tabs: [{ to: '/employees', label: msg('Employees'), right: 'staff' }] },
   {
     id: 'results',
     label: msg('SAT results'),
@@ -166,13 +169,13 @@ const ALL = AREAS.map((a) => a.id);
 export const LAYOUT: Record<Role, { title: string; main: AreaId[]; more: AreaId[] }> = {
   ceo: {
     title: msg('CEO panel'),
-    main: ['school', 'results', 'activity', 'access'],
+    main: ['school', 'employees', 'results', 'activity', 'access'],
     more: ['courses', 'homework', 'attendance', 'hollihop', 'rating', 'exams', 'support', 'parents', 'practice', 'competitions', 'reports', 'arena'],
   },
   it: { title: msg('IT panel'), main: ALL, more: [] },
   manager: {
     title: msg('Manager panel'),
-    main: ['school', 'results', 'activity', 'attendance', 'hollihop', 'rating', 'support', 'courses', 'homework', 'access'],
+    main: ['school', 'employees', 'results', 'activity', 'attendance', 'hollihop', 'rating', 'support', 'courses', 'homework', 'access'],
     more: ['parents', 'practice', 'competitions', 'reports'],
   },
   admin: { title: msg('Admin panel'), main: ['attendance', 'hollihop', 'support', 'parents', 'courses', 'homework'], more: [] },
@@ -194,7 +197,7 @@ export const ROLE_NAME: Record<Role, string> = {
 export const ROLE_ABOUT: Record<Role, string> = {
   ceo: msg('Everything. Opens on the school overview; the rest waits under More.'),
   it: msg('Everything, all of it open in the sidebar, and the Arena’s moderation.'),
-  manager: msg('Runs the school: the figures, attendance, HolliHop, the rating, support, the courses’ delays and their review, homework, and the admins. No exams, no Arena.'),
+  manager: msg('Runs the school: the figures, the employees, attendance, HolliHop, the rating, support, the courses’ delays and their review, homework, and the admins. No exams, no Arena.'),
   admin: msg('Attendance, HolliHop, support, parents, the courses’ delays and homework of their branches only.'),
   methodist: msg('Practice tests, competitions, issue reports, support teachers and topics, and the review of large lesson changes.'),
   examiner: msg('Monthly, mid-term and final exams: sets them, types and checks the papers, publishes, answers re-checks, keeps the grade rules. Nothing else.'),

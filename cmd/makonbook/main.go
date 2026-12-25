@@ -16,6 +16,7 @@
 //	makonbook review-bot                 the teachers' Telegram group review
 //	makonbook results import|rematch     the teachers' SAT results (see resultsUsage)
 //	makonbook results-bot                the results group's collector
+//	makonbook staff load <list.xlsx>     the school's employees (see staffUsage)
 //	makonbook parents-bot                the parents' Telegram bot (homework alerts)
 //	makonbook demo [remove]              the store reviewers' demo account (see demoUsage)
 package main
@@ -91,7 +92,7 @@ commands:
   reset-password student|teacher <id>
                             back to the default password (last 4 digits of the phone),
                             unlock the account and log out everywhere
-` + adminUsage + practiceUsage + vocabUsage + curriculumUsage + foundationUsage + universitiesUsage + libraryUsage + gamificationUsage + demoUsage + tutorUsage + smsUsage + resultsUsage + pushUsage
+` + adminUsage + practiceUsage + vocabUsage + curriculumUsage + foundationUsage + universitiesUsage + libraryUsage + gamificationUsage + demoUsage + tutorUsage + smsUsage + resultsUsage + staffUsage + pushUsage
 
 var errUsage = errors.New("invalid usage")
 
@@ -170,6 +171,8 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout,
 		return runResults(ctx, cfg, args, stdout)
 	case "results-bot":
 		return resultsBot(ctx, cfg, log)
+	case "staff":
+		return runStaff(ctx, cfg, args, stdout)
 	case "parents-bot":
 		return parentsBot(ctx, cfg, log)
 	case "sms":
@@ -205,6 +208,8 @@ func validArgs(args []string) bool {
 		return validTutorArgs(args)
 	case len(args) >= 2 && args[0] == "results":
 		return validResultsArgs(args)
+	case len(args) >= 2 && args[0] == "staff":
+		return validStaffArgs(args)
 	case len(args) == 3 && (args[0] == "universities" || args[0] == "library"):
 		return args[1] == "import"
 	case len(args) == 2 && args[0] == "gamification":
@@ -513,9 +518,10 @@ func worker(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 	// The test library's imports and PDFs (spec 40.5).
 	go examTests(cfg, pool, log).Loop(ctx)
 	// The PDFs teachers upload as homework, and the reminder to give homework
-	// (spec 44).
+	// (spec 46).
 	{
 		own := ownHomework(cfg, pool, log)
+		go own.ImportLoop(ctx) // two at a time, so one long PDF doesn't hold up the rest
 		go own.ImportLoop(ctx)
 		go own.RemindLoop(ctx, time.Minute)
 	}

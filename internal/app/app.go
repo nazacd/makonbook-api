@@ -43,6 +43,7 @@ import (
 	"github.com/nazacd/makonbook-api/internal/roadmap"
 	"github.com/nazacd/makonbook-api/internal/satresults"
 	"github.com/nazacd/makonbook-api/internal/school"
+	"github.com/nazacd/makonbook-api/internal/staff"
 	"github.com/nazacd/makonbook-api/internal/support"
 	"github.com/nazacd/makonbook-api/internal/system"
 	"github.com/nazacd/makonbook-api/internal/system/systemdb"
@@ -117,7 +118,7 @@ type Deps struct {
 	// ExamTests is the examiners' test library (spec 40.5); nil: none.
 	ExamTests *examtests.Service
 	// HomeworkImports: the worker can read the PDFs teachers upload as
-	// homework (spec 44: ANTHROPIC_API_KEY).
+	// homework (spec 46: ANTHROPIC_API_KEY).
 	HomeworkImports bool
 	// HomeworkChannels: what a finished homework check tells parents
 	// besides the app (spec 43.4): SMS (PARENT_SMS), Telegram (the parents'
@@ -206,7 +207,7 @@ func Handler(d Deps) http.Handler {
 	universitiesSvc := universities.NewService(d.Pool, logos)
 	universities.NewHandler(universitiesSvc, authHandler.Require).Register(mux)
 	practiceSvc := practiceService(d).WithUniversities(universitiesSvc.SummaryOf).WithXP(xpSvc.Hook())
-	// Teachers' own homework (spec 44): their questions are given like the
+	// Teachers' own homework (spec 46): their questions are given like the
 	// bank's, and kept apart from it.
 	var ownFiles ownhomework.Store
 	if d.Uploads != nil {
@@ -297,6 +298,14 @@ func Handler(d Deps) http.Handler {
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	// The school's employees (spec 44): the Employees page, and their photos
+	// for anyone signed in (the profile shows their own).
+	var staffHH staff.HolliHop
+	if d.HolliHop != nil {
+		staffHH = d.HolliHop
+	}
+	staffSvc := staff.NewService(d.Pool, staffHH, satresults.NewService(d.Pool, nil))
+	staff.NewHandler(staffSvc).RegisterAdmin(mux, adminHandler.Need(admin.RightStaff), adminHandler.Require)
 	// Where each office belongs in both statistics (spec 38.5): the Online
 	// department, an offline branch in a region, or left out.
 	placesSvc := places.NewService(d.Pool)

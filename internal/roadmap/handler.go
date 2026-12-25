@@ -25,7 +25,7 @@ const (
 	CodeFinished          = "finished"
 	CodeInvalidAnswers    = "invalid_answers"
 	CodeInvalidAssessment = "invalid_assessment"
-	CodeMarkerUnavailable = "marker_unavailable" // typed maths of a teacher's own question (spec 44)
+	CodeMarkerUnavailable = "marker_unavailable" // typed maths of a teacher's own question (spec 46)
 )
 
 // ProfileFunc builds the person's profile (auth's Service.Profile).

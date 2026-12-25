@@ -1,4 +1,4 @@
--- Teachers' own homework, their saved sets and the homework reminder (spec 44).
+-- Teachers' own homework, their saved sets and the homework reminder (spec 46).
 
 -- Settings and limits -----------------------------------------------------------
 

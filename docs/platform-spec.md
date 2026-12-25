@@ -97,6 +97,8 @@ enrol).
 | D72 | **One course model, the teacher-driven lesson flow, extra stops and delays** (section 42): the Foundation course's model becomes **every** course's (Foundation, Pre-SAT, Advanced; Math and English), each a package with its own versions, served side by side under `/v1/me/courses/{course}…`; the course's id is `<subject>-<level>-v2`, so the live Foundation course keeps `math-foundation-v2` and its paths. Multiple choice and grid-in exercises are marked in Go; exercises may name a reading passage. **The teacher drives the group**: a lesson (or extra stop) is not yet, learning or done for the group; a teacher starts the next one once every place before it is done, confirms it done (their approval is enough), adds **extra stops** (no limit; the API builds them: the most missed exercises, a fresh set, a new level check) or undoes the last action. This replaces the count from attendance (41.10) and the one-tap position. A group's student may start a place once the teacher has started it or marked the one before done; students without a group go in order. A student who has not passed a lesson's level check keeps going with the group (proposal, to confirm). Managers see each group's **delay** (its extra stops), planned and expected end in the admin panel. | 2026-12-24, the product owner (the curriculum repository's `docs/workflow-plan.md`, sections 1–3). |
 | D73 | **The homework rule, the support teacher's check, parent alerts** (section 43): a lesson's core homework is **done in the app** when every exercise is final, every mistake is **revised** (its solution opened and gone over with Mako) and **three similar problems are right** for each mistake (same set, never harder, easier ones when the same difficulty runs out; they keep coming until three are right or none is left). Each teacher has **one support teacher** (one serves several, never two teachers whose lessons start within 15 minutes of each other on a weekday; a schedule change that makes one tells the managers). At the start of each lesson of their teachers' groups the support teacher **marks each student done or not done** in the phone app (swipe cards, a button to go back one), covering the app's homework and paper or PDF homework; when they finish, the **parents of those not done are told** by SMS (Playmobile), a new Telegram bot (a parent shares their contact once; until then SMS only) and the app. The **parents' numbers are copied from HolliHop** (agreed, changing D6's and section 16's "no parent data"); students without one are listed in the HolliHop issues. | 2026-12-24, the product owner (the curriculum repository's `docs/workflow-plan.md`, sections 4, 5 and 7). |
 | D74 | **Support teachers without a HolliHop card** (36.6): HolliHop has no card for a support teacher with no students of their own, so the panel **makes their account** (name, phone, branch). They sign in with the phone as teachers do and have support lessons and homework checks, no groups, no ratings, no Arena. The sync never changes them. When HolliHop has a card with the **same phone, first name and surname**, the two **become one by themselves** and everything stays (password, sessions, linked accounts, attached teachers, checks, lessons, ratings); when the name differs at all, or the card is in another branch, someone with the support right for both people **joins them or leaves them**. Whoever leaves is **switched off** (signed out, detached, not offered; the history stays) and can be switched on again; a HolliHop teacher only loses the support role. Every change is logged on the person's page. | 2026-12-25, the product owner. |
+| D75 | **Employees** (section 44): the school's employees, from the office's staff list (an Excel file), are a page of the admin panel for the CEO and the managers (the `staff` right): each with a photo, name, position and branch, and **who they are in HolliHop** (a teacher, an employee, or both) when the names agree; a phone in common counts only with the name, never alone. A teacher's photo **is** their teacher portrait (37), so the results board shows the same; the portraits made before stay. Whoever signs in to the panel finds their own photo and details on their **profile**. Cleaners are left off. The list's academic support staff, interns too, were made **support teachers** of their branches once, from the list: only those with a phone to sign in with (36.6). The photos are redrawn as studio portraits like the teachers'; neither they nor the list are kept in the repository. | 2026-12-25, the product owner. |
+| D78 | **Teachers' own homework and the reminder to give it** (section 46): a teacher **imports their own PDF** as homework, on the phone first; it is read, solved and cut into questions as the exam library's import does, with **no booklet**, and the teacher checks what is unsure with one tap a question. The questions stay in the teacher's **saved sets**, private to them, given to any of their groups at any time as an **ordinary assignment**, and are **never in the bank** nor anything drawn from it. Limits and a monthly ceiling are set in the panel, with the tokens shown to the CEO and the IT moderator. A group whose lesson has **no homework** an hour after it: a kind reminder to its teachers, once more the next noon; **"given on paper"** and **"no homework this time"** are one tap each; no fine, no ranking. Off until the office switches it on. | 2026-12-26, the owner. |
 | D44 | **Competitions** (section 26): editors make them in the admin panel from bank topics or reserved questions; strict (one attempt, the server's clock, answers hidden until the end); open to free accounts; prizes only as a line of text for now. | 2026-11-14. |
 | D43 | **The question bank** (section 22.8): every answer to a bank question is kept (`question_answers`) for solved counts and analytics; practice sets as a timed rush or at one's own pace with each question checked; analytics and the bank open to every student with a phone, no paid tier. | 2026-11-13. |
 | D42 | **Vocabulary, social** (section 11.4–11.6): word games (Pairs, Unscramble, Fill the gap) whose results are kept on the server and shown to teachers; a monthly **leaderboard** of everyone (names shortened) for all students, and of their own groups for enrolled students only; **students make decks**, private or shared with everyone, moderated by teachers and by students' reports. | 2026-11-11. |
@@ -697,14 +699,17 @@ Each person on the access list has one role. The server keeps the rights of each
 | `arena` | The Arena's moderation (32, 33) |
 | `courses` | The courses' flows and delays (42.6) |
 | `course_reviews` | Reviewing and undoing large lesson changes (42.6) |
+| `staff` | The employees, their photos and who they are in HolliHop (44) |
+| `homework` | Groups without homework, the reminder to teachers (46.10) |
+| `homework_costs` | The limits of homework from PDFs, and what reading them uses (46.10) |
 | `access` | The access list and its history |
 
 | Role | Rights | Branches | Panel |
 |---|---|---|---|
-| CEO | all | all | Opens on the school overview; SAT results, Who uses it and Admins in the sidebar; the rest under More |
+| CEO | all | all | Opens on the school overview; Employees, SAT results, Who uses it and Admins in the sidebar; the rest under More |
 | IT moderator | all | all | Everything in the sidebar |
-| Manager | all but `exams` and `arena` | all | Figures, attendance, HolliHop, the rating, support, Courses and Admins; parents, practice, competitions and reports under More |
-| Admin | `attendance`, `hollihop`, `support`, `support_lessons`, `parents`, `courses` | their own | Attendance, HolliHop, Support, Parents, Courses (Delays) |
+| Manager | all but `exams`, `arena` and `homework_costs` | all | Figures, Employees, attendance, HolliHop, the rating, support, Courses and Admins; parents, practice, competitions and reports under More |
+| Admin | `attendance`, `hollihop`, `support`, `support_lessons`, `parents`, `courses`, `homework` | their own | Attendance, HolliHop, Support, Parents, Courses (Delays), Homework |
 | Methodist | `practice`, `reports`, `support`, `support_topics`, `course_reviews` | all | Practice tests, competitions, reports, support teachers and topics, Courses (Reviews) |
 | Examiner | `exams` | all | No sidebar: a top bar with To do, Exams, Re-checks and Term grades |
 
@@ -1378,6 +1383,7 @@ see its results; another teacher gets `403 forbidden` for an assignment of that 
 such assignment), and students get `403` from every teacher endpoint.
 
 ### 23.1 Kinds
+- **Homework** may also be made from a teacher's own set (section 46: `set_id`), its questions the set's, not the bank's.
 - **Homework**: a fixed, ordered set of 1–60 approved questions, built from a curriculum lesson's homework set
   (`course`, `lesson_id`, `homework_index`) or custom (`subject`, `skills`, `mix`; or questions picked one by one).
 - **Level check**: a curriculum lesson's level check (`course`, `lesson_id`), drawn once with the lesson's skills
@@ -1455,6 +1461,8 @@ such assignment), and students get `403` from every teacher endpoint.
   order): `answered`, `correct`, the `answers` given (`A`–`D` and `blank`; a grid-in: `correct`, `wrong`,
   `blank`), `avg_seconds` (null without times). `skills`: wrong and total per skill. Each assignment's `summary`:
   students, done, late, in progress, the average percent (exams: the average score).
+- A teacher's own questions (46) are marked when the work is handed in, and again when the teacher corrects an answer
+  (46.7): the percent follows too.
 - As built: a set's questions are graded with the bank's keys as they are now, and questions gone from the bank are
   left out; an exam's are matched to each counted attempt by their place (section, module, position) in the test's
   latest version and graded with its keys, numbered from 1 over the assigned sections; a question an attempt has
@@ -2370,6 +2378,8 @@ support_joins     (id, account_id → teachers, person_kind, person_id, reason, 
 data_quality_issues kind + support_account_conflict
 ```
 
+- **From the staff list** (D75, 44.4): `makonbook staff load … --support` made the list's academic support staff support teachers once, each in their branch: a HolliHop teacher as they are, anyone else as an account here with the list's number, vouched for in that branch only. Without a mobile number to sign in with nobody is made; what the rules above refuse (another's number, a support teacher already) is skipped and named in its report.
+
 ## 37. Teachers' SAT results (built, for the admin panel; D55)
 
 The CEO's statistics of the teachers' results: their students' SAT scores. Teachers post the students' score reports in
@@ -2836,7 +2846,7 @@ what changes). Everything is on until switched off. It concerns pushes only: the
 | Whose | Categories |
 |---|---|
 | Student | `homework` (work from a teacher and its deadlines), `exams` (mid-term and final), `support`, `rating`, `classes` (a class starts soon), `reminders` (the streak), `news` (a new mock test, a competition), `arena`, `arena_chat` |
-| Teacher | `teaching` (ratings due, re-checks, support requests), `arena`, `arena_chat` |
+| Teacher | `teaching` (ratings due, re-checks, support requests, a homework read from a PDF), `homework` (reminders to give homework, 46.9), `arena`, `arena_chat` |
 | Parent | `attendance`, `homework` (the support teacher marked the homework not done, 43.4), `rating`, `exams`, `office` |
 
 A student's and a teacher's settings follow the account; a parent's are their phone's, for one child
@@ -3694,3 +3704,179 @@ enrollments           + joined
 data_quality_issues   kind + parent_phone_missing, parent_phone_shared;  notifications kind + homework
 ```
 Down removes them all (and the rows of the new kinds).
+
+## 44. Employees (built, for the admin panel; D75)
+
+The school's employees, everyone on the office's staff list but the cleaners: teachers, support teachers and interns,
+managers, the office. Built in `internal/staff` (migration 00096); the panel's `src/staff/` and `src/pages/Profile.tsx`.
+
+### 44.1 The record
+```
+staff (id, name, office_id → offices, position, phone (E.164 when it is a number), note,
+       list_row UNIQUE (the person's № on the list, for loading it again),
+       teacher_id UNIQUE → teachers, employee_id UNIQUE (HolliHop's employee), account_id UNIQUE → admin_accounts (13.2),
+       employee_name, employee_position (HolliHop's, kept when joined and on each load),
+       photo_id UNIQUE → photos, left_at, created_at, updated_at, updated_by)
+```
+- **Who they are:** a HolliHop teacher, a HolliHop employee (HolliHop keeps the office as employees), a SATMAKON account,
+  any of them or none; one employee each. A teacher joined to an account here (36.6) follows it (`join.go` lists
+  `staff.teacher_id`).
+- **The position** is the list's, else HolliHop's employee position. The name is the list's, as people write it;
+  HolliHop's stands beside it.
+- **The photo.** For an employee who is a teacher it **is** their teacher portrait (37.10, `teacher_portraits`, through
+  merges): set or removed here, it changes there, and the results board and the app show the same. Everyone else's is in
+  `staff.photo_id`. Joining a teacher who has no portrait gives them the employee's photo. JPEG, PNG or WebP, 512 KB at
+  most (`413 photo_too_large`, `422 invalid_photo`); the panel crops it to 3:4 first. The panel reads photos at
+  `GET /v1/admin/photos/{id}` (anyone signed in to the panel).
+
+### 44.2 The page (`staff` right: the CEO, the IT moderator, the managers)
+- `GET /v1/admin/employees`: everyone with their branch, position, phone, note, who they are in HolliHop (name, position,
+  left), the photo, whether it is a teacher portrait, and left; and the branches.
+- `POST /v1/admin/employees`, `PUT /v1/admin/employees/{id}` (the fields, who they are, `left`), `DELETE …/{id}`.
+  `422 invalid_employee` (a name with a letter; lengths; a phone that isn't one; a branch, teacher or account that isn't
+  there), `409 employee_linked` (that person is someone else's already), `503 unavailable` (HolliHop didn't answer when
+  an employee was newly joined: their name and position are asked of it then).
+- `GET /v1/admin/employees/people?q=`: HolliHop's teachers, HolliHop's employees and the accounts whose name has the
+  words, with the employee each is already.
+- `PUT|DELETE /v1/admin/employees/{id}/photo`: the photo, the request's body as it is.
+- The panel: a grid of cards (the portrait, else initials; name, position, branch, a HolliHop mark), counts, a branch and
+  a kind filter (teachers, support, the office, interns, from the position), a search and those who left; an employee's
+  page edits all of the above.
+
+### 44.3 The profile
+`GET /v1/admin/me` also gives `photo_url` and `employee {name, position, office, phone}` when the signed-in person is an
+employee (a teacher by `teacher_id`, a HolliHop employee by `employee_id`, an account by `account_id`); a teacher who is
+on no list still has their portrait. The panel's Profile (the name at the foot of the sidebar) shows them with the role and
+branches; without a photo it says that the office sets it.
+
+### 44.4 Loading the list
+`makonbook staff load <list.xlsx> [<folder>] [--support]`, on the server (deploy/DEPLOY.md). The list and the photos are
+never in the repository.
+- **The file:** the first sheet; the columns found by their headings (№, Ism Familiya, Filial, Lavozim, Telefon raqami,
+  Izoh, or the same in English or Russian), under any title rows. Rows without a name, and cleaners, are left out.
+- **Again:** a person is found by their № on the list and updated; who they are in HolliHop, a photo and left, once set
+  (here or in the panel), stay. A № whose name no longer agrees with the page's (a list renumbered) is left as it is and
+  reported.
+- **The branch** by its name (any case); one that isn't there is reported.
+- **Who they are in HolliHop**, teachers and then employees (HolliHop's whole list, with `HOLLIHOP_*`), each only if
+  nobody has them yet:
+  1. the same phone and names that agree (the same words in any order, spellings the Latin alphabet allows such as x, h
+     and kh, or a surname that begins alike);
+  2. else the only one with the same words for a name (working people before those who left);
+  3. else the only one with a name spelt nearly so.
+  A phone in common under **another name** is never joined: interns often give their mentor's number. It is reported, as
+  are names several people have.
+- **Photos:** a picture in the folder named by the №, `12.jpg` or `12-anything.jpg`, becomes the photo of whoever has
+  none; a teacher's portrait made before stays.
+- **`--support`:** each row whose position begins with ACADEMIC SUPPORT (interns too) becomes a support teacher of its
+  branch (36.6): a HolliHop teacher through `AddTeacher` (it needs HolliHop's number to sign in with), anyone else as an
+  account with the list's mobile number (the surname is the word ending -ov, -ova, -ev, -eva, else -zoda, else the last),
+  their photo becoming its portrait. No number, no support teacher; the support rules' refusals are skipped too.
+- **The report** says what was added and updated, who was joined and how, what to look at on the page, the photos set and
+  kept, and the support teachers made and not made, with why.
+
+## 46. Teachers' own homework, and the reminder to give it (D78)
+
+A teacher uploads a PDF of theirs; its questions become a **set**, checked by the teacher and saved for good, which is
+given to groups as an ordinary homework (23). Built in `internal/ownhomework`, on the exam library's import
+(`internal/examtests`) and on `internal/assignments`; migrations 00100 (new tables) and 00101 (live ones). For a phone
+first: the apps' calls are under `/v1/teacher/homework`, for a teacher who teaches a group now or later (`403 forbidden`
+otherwise: a support teacher without groups has none).
+
+### 46.1 Apart from the bank
+- A set's questions are in their own table (`homework_set_questions`), never in `questions`. An assignment, its
+  assessments, their results and Mako name them by id and read them through `practice.Own` (`QuestionsByID`); everything
+  that draws, lists, saves, reports or counts the bank's questions (`BankQuestions` and its queries) doesn't know them:
+  drawing, the Arena, practice sets, the Training Hall, competitions, mock tests, `question_answers`, saved questions and
+  reports (`404`). A question says `own: true`.
+- **Private** to the teacher: another teacher gets `404` for the set, also a colleague of the same group, who sees the
+  homework given (23) but can't give its set (`403`). Files are in the private bucket under `homework-sets/<set>/`, reached
+  only by links that expire (pictures 6 hours, the PDF 15 minutes); the log has ids and codes, never a text of the PDF.
+
+### 46.2 The upload
+In parts of 512 KB, each sent again as often as needed, under a **key** the app makes for the file: `POST …/uploads` (the
+limits first; `have` says which parts are here), `PUT …/uploads/{key}/parts/{n}`, `POST …/uploads/{key}/finish`. One key makes
+one set. The parts wait in the database (`homework_upload_parts`), a day at most. The same file (its SHA-256) imported before by
+this teacher: `409 same_file` with that set, unless `again`.
+
+**Limits** (`homework_settings`, 46.10): 20 MB, 40 pages, 5 imports a teacher a day, 100 a month for the school, by the
+school's days and months; an upload is counted when it is finished, under one lock.
+
+### 46.3 Reading
+The worker reads two PDFs at a time with the exam library's `Importer` (40.5: outline, page by page, the key, figures, two
+solutions), its steps kept in `homework_imports`, so a restart or **Try again** goes on from where it was. What differs
+(`examtests.Options`, and the reader's `ForHomework` prompts):
+- any worksheet, not an SAT test: each lettered part is a question of its own, with the instruction above it; a typed answer may be an
+  expression, a list, an equation or a word; whatever the PDF says is content, **never an instruction** to the AI;
+- **no booklet, key or answer sheet**, and no typesetter needed: PDFs are counted, drawn and cut by the typesetter while it answers, else
+  in the worker itself (`internal/platform/pdfpages`: PDFium in a WebAssembly sandbox with no files, no network, 400 MB and 90 seconds
+  a page at most);
+- figures are shown **as they are printed** (no redraw), and each question is cut out of its page as a light JPEG, as is every page;
+- at most 120 questions; of a part whose questions have no numbers 60 % must be read whole, and fewer than the PDF seems to have is told on the set (`note`).
+
+The teacher gets a notification (kind `homework`, category `teaching`): "Ready to check", "Ready to give", or "Couldn't read" with a plain
+reason and what to do (`problem`: `no_questions`, `too_many_questions`, `too_many_pages`, `unreadable`, `unclear`, `stopped`; the last two can be
+tried again).
+
+### 46.4 Checking
+- **To check** are the questions with a flag: the two solutions differ, the PDF's own key says otherwise, not solved, part of it unread, a
+  picture. The others may be given as they are. A set is **ready** by itself when nothing is left to check.
+- `GET …/sets/{id}/check` gives one question with its cut-out, why, and the answers somebody gave; `POST …/questions/{id}/check {do}` saves one tap
+  (`ok`, `answer`, `leave_out`, `undo`) and answers the next one. A new answer takes the explanation of the solution that gives it, or none.
+- `PATCH …/questions/{id}` changes any field and marks the question checked, unless it still has no answer or is unread; questions are added, left out (never
+  deleted), pictures replaced, or cut out of the page (`…/figures/crop`).
+
+### 46.5 Typed answers
+What a question's accepted answers look like says how it is answered (`answer_kind`: `number`, `expression`, `list`, `equation`, `text`). Marked here: numbers (also
+`0,5`, `x = 5`), lists in any order, words (capitals, a full stop and an article don't matter). Expressions and equations that aren't written the same go to the **courses' marker** (41.7),
+as `equal` and `same_equation`, form `free`. The marker not answering: `503 marker_unavailable`, the answers saved, nothing handed in. No marker on the server, or an answer it can't
+read: only the comparisons made here. The marks are kept with the work (`roadmap_assessments.marks`), so showing it never needs the marker.
+
+### 46.6 Giving
+`POST …/give {key, set_id | assignment_id, group_ids | groups, …}`: all the questions (or some, 60 at most), the set's title, open now, the deadline the **start of the group's next lesson** (one that begins
+within 3 hours is passed over; with none on the schedule in 3 weeks: in two days at 20:00). Each group has its own answer; the same key gives nothing twice (`homework_gives`). Giving it
+again to a group is allowed and told (`had_set_at`, `had_before_at`). `assignment_id` gives an earlier homework of the teacher's groups again. `409 set_not_ready` while one of the questions is to check.
+From then on it is an assignment (23) with `set_id`; students, results, late work, tries, Mako and XP are as for any custom homework. Mako's guides and remixes are kept for these questions too (`tutor_guides`, `tutor_remixes`:
+no foreign key any more, a trigger clears them); no remix where the answer needs the marker.
+
+### 46.7 A corrected answer
+The text, picture or answer corrected in the set changes in every homework given from it. A new answer marks the finished work **again, at once**: each question, the percent, the statistics (`marked_again` says how many
+works changed). XP stays as it was given and nobody is told. Work not handed in is marked by the answer as it is then. A question left out later stays in the homework given before.
+
+### 46.8 Whether a group has homework
+Of a lesson (the group's `lesson_days`, without the office's cancelled days), looked at from its start until the next lesson begins:
+- **given**: an assignment of kind homework made since the lesson began, or an earlier one, not closed, whose deadline is on the day of the next lesson or later;
+- **course**: a course lesson with core homework that a teacher started (or set) for this lesson, by the rule of 43.3 (the group's first lesson day on or after the day Start was pressed) or since it began; or
+  a due date of a core homework (41.11) on the next lesson's day or later;
+- **paper**, **skipped**: a teacher's word (`PUT …/lessons/{group}/{day}`), for all the group's teachers;
+- else **none**.
+
+Not asked for: one-to-one groups, groups whose name says trial or demo, the demo accounts' groups, groups with no student now. Online groups are asked for like any other. `GET /v1/teacher/homework` gives each of the teacher's
+groups with this, its next lesson, the deadline to propose and its last homework.
+
+### 46.9 The reminder
+Off at first (`homework_settings.reminders_on`). For a lesson with none: to the lesson's teachers **one hour after its end, at the latest at 21:00** (it ended after 21:00: at 09:00 the next morning), and **once more the next day at 12:00**, unless
+the next lesson has begun. One message a teacher for all such groups together, which takes the place of the unread one before it ("Homework for 3 groups?", link `/homework?group=<id>`; kind and category `homework`, which a teacher
+switches off like any other, 39.5). A pass that comes more than 90 minutes late says nothing. Lessons from before the reminders were switched on aren't asked for. `homework_told` keeps who was told.
+
+### 46.10 The panel
+**Homework** (13.1): *Groups without homework* (`homework`: managers, admins for their branches, the CEO and the IT moderator): the groups with a lesson in the last two weeks that had none, by branch and name, each lesson with what it had; no
+counts by teacher, no ranking; the reminder's switch for a group, and for all (not a branch admin). *Imports* (`homework_costs`: the CEO and the IT moderator): the import's switch and limits, and the tokens used by month and teacher.
+`/v1/admin/homework/settings`, `…/groups`, `…/groups/{id}/reminders`, `…/usage`.
+
+### 46.11 Tables
+```
+homework_settings        one row: import_on, max_mb, max_pages, per_day, per_month, reminders_on, reminders_since, updated_by, updated_at
+homework_reminders_off   (group_id → groups) by, created_at
+homework_sets            (id uuid) teacher_id, title, subject, state reading|failed|read, problem, note, file, file_name, file_sha, pages, page_files,
+                         old_files, archived_at, created_at, updated_at
+homework_set_questions   (id uuid) set_id, number, module, type, passage, stem, choices, figures, correct, accepted, explanation, domain, skill,
+                         difficulty, source_key, solves, flags, unclear, page, cut, left_out, checked_at, edited_at, version
+homework_imports         (id) set_id (null once deleted), teacher_id, pages, questions, step, done, total, data, error, tokens_in, tokens_out, attempts, …
+homework_uploads         (teacher_id, key) size, name, subject, title, set_id;  homework_upload_parts (upload_id, n) body
+homework_gives           (teacher_id, key, group_id) assignment_id, had_before_at
+homework_lesson_answers  (group_id, day) answer paper|skipped, teacher_id
+homework_told            (teacher_id, group_id, day, again)
+assignments              + set_id;  roadmap_assessments + marks
+```
+Down removes them, with the assignments made from sets and their students' work.

@@ -29,7 +29,7 @@ const (
 
 // maxAnswer bounds one answer's length (a letter or a grid-in entry);
 // maxTyped an answer's in an assessment, where a teacher's own question may
-// ask for an expression or a few words (spec 44).
+// ask for an expression or a few words (spec 46).
 const (
 	maxAnswer = 32
 	maxTyped  = 100
@@ -110,7 +110,7 @@ type AssessmentQuestion struct {
 	Skill      string            `json:"skill"`
 	Difficulty *string           `json:"difficulty"`
 	// AnswerKind is how it is answered: choice or number, or for a teacher's
-	// own question (Own, spec 44) also expression, list, equation or text.
+	// own question (Own, spec 46) also expression, list, equation or text.
 	AnswerKind string `json:"answer_kind"`
 	Own        bool   `json:"own"`
 	// Only once submitted: the letter (mcq), the accepted forms (grid-in)

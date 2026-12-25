@@ -19,7 +19,7 @@ import (
 	"github.com/nazacd/makonbook-api/internal/push"
 )
 
-// The worker's part: it reads the uploaded PDFs one after another with the
+// The worker's part: it reads the uploaded PDFs, each on its own, with the
 // exam library's import (examtests.Importer), into the sets' own tables, and
 // tells the teacher when a set can be checked, or why it couldn't be read.
 

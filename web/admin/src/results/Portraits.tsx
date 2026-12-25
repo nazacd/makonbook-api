@@ -1,19 +1,15 @@
 import { useMemo, useRef, useState } from 'react';
 
-import { ApiError } from '../api/client';
 import { useSatPortraits, useSatRemovePortrait, useSatSetPortrait, type SatPortrait } from '../api/hooks';
 import { Empty, ErrorNotice, Loading } from '../components/ui';
+import { photoProblem, portraitJpeg } from '../lib/portrait';
 import { msg, t, tn } from '../i18n';
 import placeholder from './art/placeholder.jpg';
 
 // The teachers' portraits (spec 37.10): the school's own pictures, the same
 // dark studio for everyone, shown on the statistics and served to the app.
-// A picture chosen here is cropped to 3 by 4 (the middle, a little above)
-// and sent as a JPEG of at most 960 by 1280.
-
-const W = 960;
-const H = 1280;
-const MAX_BYTES = 512 * 1024;
+// A picture chosen here is cropped to 3 by 4 and sent as a JPEG of at most
+// 960 by 1280 (lib/portrait.ts, which the Employees page shares).
 
 type Show = 'missing' | 'credited' | 'all';
 const SHOW: Record<Show, string> = { missing: msg('Without a portrait'), credited: msg('With results'), all: msg('Everyone') };
@@ -90,7 +86,7 @@ function PortraitCard({ t: x }: { t: SatPortrait }) {
       const image = await portraitJpeg(file);
       await set.mutateAsync({ id: x.id, image });
     } catch (e) {
-      setProblem(uploadProblem(e));
+      setProblem(photoProblem(e));
     }
   };
   return (
@@ -111,7 +107,7 @@ function PortraitCard({ t: x }: { t: SatPortrait }) {
             className="btn danger small"
             disabled={busy}
             onClick={() => {
-              if (window.confirm(t('Remove {name}’s portrait?', { name: x.name }))) remove.mutate(x.id, { onError: (e) => setProblem(uploadProblem(e)) });
+              if (window.confirm(t('Remove {name}’s portrait?', { name: x.name }))) remove.mutate(x.id, { onError: (e) => setProblem(photoProblem(e)) });
             }}>
             {t('Remove')}
           </button>
@@ -134,44 +130,4 @@ function PortraitCard({ t: x }: { t: SatPortrait }) {
       )}
     </li>
   );
-}
-
-function uploadProblem(e: unknown): string {
-  if (e instanceof ApiError) {
-    if (e.code === 'photo_too_large') return t('The picture is too large, even made smaller.');
-    if (e.code === 'invalid_photo') return t('That isn’t a picture SATMAKON can use.');
-    return e.message;
-  }
-  return e instanceof Error ? e.message : t('The picture couldn’t be read.');
-}
-
-/** The picture cropped to 3 by 4 (the middle, a little above) as a JPEG of at most 960 by 1280 and 512 KB. */
-async function portraitJpeg(file: File): Promise<Blob> {
-  let bitmap: ImageBitmap;
-  try {
-    bitmap = await createImageBitmap(file);
-  } catch {
-    throw new Error(t('That isn’t a picture the browser can open (JPEG, PNG or WebP).'));
-  }
-  const ratio = W / H;
-  let sw = bitmap.width;
-  let sh = bitmap.height;
-  if (sw / sh > ratio) sw = Math.round(sh * ratio);
-  else sh = Math.round(sw / ratio);
-  const sx = Math.round((bitmap.width - sw) / 2);
-  const sy = Math.round((bitmap.height - sh) * 0.35);
-  const scale = Math.min(1, W / sw);
-  const canvas = document.createElement('canvas');
-  canvas.width = Math.round(sw * scale);
-  canvas.height = Math.round(sh * scale);
-  const ctx = canvas.getContext('2d');
-  if (!ctx) throw new Error(t('The browser can’t draw the picture.'));
-  ctx.imageSmoothingQuality = 'high';
-  ctx.drawImage(bitmap, sx, sy, sw, sh, 0, 0, canvas.width, canvas.height);
-  bitmap.close();
-  for (const quality of [0.88, 0.8, 0.7, 0.6]) {
-    const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/jpeg', quality));
-    if (blob && blob.size <= MAX_BYTES) return blob;
-  }
-  throw new Error(t('The picture is too large, even made smaller.'));
 }

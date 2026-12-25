@@ -117,6 +117,11 @@ func (s *Service) replacePortrait(ctx context.Context, teacher int32, next func(
 	return owner, tx.Commit(ctx)
 }
 
+// CheckPortrait checks the bytes are a picture kept as a portrait or a
+// photo (a JPEG, PNG or WebP of at most 512 KB and 4096 pixels a side) and
+// returns its type.
+func CheckPortrait(data []byte) (string, error) { return portraitType(data) }
+
 // portraitType checks the bytes are an image we keep, by what they are, not
 // what they say.
 func portraitType(data []byte) (string, error) {

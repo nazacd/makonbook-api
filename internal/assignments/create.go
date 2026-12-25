@@ -64,7 +64,7 @@ type Given struct {
 }
 
 // GiveSet gives a group a homework of questions of a teacher's own set
-// (spec 44; the caller has checked the set and its questions). also runs in
+// (spec 46; the caller has checked the set and its questions). also runs in
 // the same transaction.
 func (s *Service) GiveSet(ctx context.Context, teacher int32, set string, in Input, day time.Time, also func(pgx.Tx, Given) error) (Given, error) {
 	in.Kind, in.set = KindHomework, set

@@ -7,7 +7,7 @@ import (
 	"strings"
 )
 
-// Teachers' own questions (spec 44): read from a teacher's PDF, given as an
+// Teachers' own questions (spec 46): read from a teacher's PDF, given as an
 // ordinary homework, and never in the bank. Work that names questions by id
 // (an assignment, its assessments, Mako) reads them here, from the bank or
 // from the teachers' sets; everything that draws, lists, saves or counts the

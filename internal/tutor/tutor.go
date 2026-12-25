@@ -79,7 +79,7 @@ const (
 // Bank is the question bank as Mako reads it (the practice service).
 type Bank interface {
 	BankQuestions(ctx context.Context, ids []string) (map[string]practice.PackageQuestion, error)
-	// QuestionsByID: the bank's, and teachers' own (spec 44).
+	// QuestionsByID: the bank's, and teachers' own (spec 46).
 	QuestionsByID(ctx context.Context, ids []string) (map[string]practice.PackageQuestion, error)
 	FigureLinks(ctx context.Context, keys []string) (map[string]practice.ImageLink, error)
 }

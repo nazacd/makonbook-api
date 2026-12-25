@@ -1922,7 +1922,7 @@ const settings = `-- name: Settings :one
 SELECT one, import_on, max_mb, max_pages, per_day, per_month, reminders_on, reminders_since, updated_by, updated_at FROM homework_settings
 `
 
-// Teachers' own homework, their saved sets and the homework reminder (spec 44).
+// Teachers' own homework, their saved sets and the homework reminder (spec 46).
 // Settings and limits -----------------------------------------------------------
 func (q *Queries) Settings(ctx context.Context) (HomeworkSetting, error) {
 	row := q.db.QueryRow(ctx, settings)

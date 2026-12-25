@@ -1,6 +1,6 @@
 -- +goose Up
 -- Teachers' own homework from a PDF, their saved sets, and the reminder to
--- give homework (spec 44). New tables only; 00101 changes the live ones.
+-- give homework (spec 46). New tables only; 00101 changes the live ones.
 
 -- What the office sets (one row).
 CREATE TABLE homework_settings (
@@ -9,7 +9,7 @@ CREATE TABLE homework_settings (
     max_mb          smallint NOT NULL DEFAULT 20 CHECK (max_mb BETWEEN 1 AND 40),
     max_pages       smallint NOT NULL DEFAULT 40 CHECK (max_pages BETWEEN 1 AND 100),
     per_day         smallint NOT NULL DEFAULT 5 CHECK (per_day BETWEEN 0 AND 100),    -- imports a teacher
-    per_month       integer NOT NULL DEFAULT 300 CHECK (per_month BETWEEN 0 AND 100000), -- imports, the school's together
+    per_month       integer NOT NULL DEFAULT 100 CHECK (per_month BETWEEN 0 AND 100000), -- imports, the school's together
     reminders_on    boolean NOT NULL DEFAULT false,
     reminders_since timestamptz,                    -- when they were last switched on: earlier lessons are never asked for
     updated_by      text,

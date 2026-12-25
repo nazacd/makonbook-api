@@ -38,7 +38,7 @@ func NewClaude(apiKey, model string, opts ...option.RequestOption) *Claude {
 
 func (c *Claude) Model() string { return c.model }
 
-// ForHomework reads teachers' own homework (spec 44) with the same requests:
+// ForHomework reads teachers' own homework (spec 46) with the same requests:
 // any worksheet, not only an SAT test, answers as students type them in the
 // app, and each question found on its page.
 func (c *Claude) ForHomework() *Claude {
@@ -417,9 +417,11 @@ and its difficulty as the SAT would rate it.
 The question:
 
 %s`, subjectWordsLong[in.Subject], answer, "math as \\( \\) LaTeX, no dollar signs", list.String(), text.String())
-	system := solver
+	system, effort := solver, anthropic.BetaOutputConfigEffortHigh
 	if c.homework {
-		system = homeworkSolver
+		// Class exercises are easier than a test's, and solved twice all the
+		// same: less thinking, a good part of the cost.
+		system, effort = homeworkSolver, anthropic.BetaOutputConfigEffortMedium
 		answer := "the letter of the right choice"
 		if in.Type == "grid_in" {
 			answer = "the answer as a student types it on one line of a phone, as short as it can be: a number (12, -0.5, 3/4), an expression in simplest form (x^2 - 9, 2sqrt(3)), several values with ; between them (2; -3), an equation (y = 2x + 3), or the word or words asked for; no units, no LaTeX, no full stop"
@@ -446,7 +448,7 @@ The question:
 	}
 	blocks = append(blocks, anthropic.NewBetaTextBlock(ask))
 	var out SolveOutput
-	u, err := c.structured(ctx, c.params(anthropic.BetaOutputConfigEffortHigh, 48000, system, blocks...),
+	u, err := c.structured(ctx, c.params(effort, 48000, system, blocks...),
 		object(props, "answer", "solution", "domain", "skill", "difficulty"), &out)
 	return out, u, err
 }

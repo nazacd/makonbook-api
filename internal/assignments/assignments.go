@@ -137,7 +137,7 @@ type Assignment struct {
 	GroupID       int32        `json:"group_id"`
 	GroupName     string       `json:"group_name"`
 	TeacherID     int32        `json:"teacher_id"`
-	SetID         *string      `json:"set_id"` // the teacher's own set it was made from (spec 44)
+	SetID         *string      `json:"set_id"` // the teacher's own set it was made from (spec 46)
 	Kind          string       `json:"kind"`
 	Status        string       `json:"status"`
 	Title         string       `json:"title"`
@@ -182,7 +182,7 @@ type Question struct {
 	Skill       string            `json:"skill"`
 	Difficulty  *string           `json:"difficulty"`
 	AnswerKind  string            `json:"answer_kind"` // choice, number, expression, list, equation or text
-	Own         bool              `json:"own"`         // a teacher's own question (spec 44)
+	Own         bool              `json:"own"`         // a teacher's own question (spec 46)
 }
 
 // Standing is how a student stands on an assignment: the first finished

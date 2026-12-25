@@ -7,6 +7,7 @@ import { homeOf, LAYOUT, layoutFor, placeOf, scopeLine, tabsFor, type Area } fro
 import { useNow } from '../lib/now';
 import { useTheme } from '../lib/theme';
 import { useWork, workCount } from '../exams/common';
+import { initials } from '../lib/names';
 import { t, tn } from '../i18n';
 import { SignIn } from '../pages/SignIn';
 import { Wordmark } from './brand/Logo';
@@ -31,29 +32,20 @@ function Item({ area, me, active }: { area: Area; me: Profile; active: boolean }
   );
 }
 
-function initials(name: string) {
-  return name
-    .split(/\s+/)
-    .map((w) => w[0])
-    .join('')
-    .slice(0, 2)
-    .toUpperCase();
-}
-
 function Foot({ me }: { me: Profile }) {
   const signOut = useSignOut();
   const { dark, toggle } = useTheme();
   return (
     <div className="sidebar-foot">
-      <div className="who">
+      <Link to="/profile" className="who" aria-label={t('Your profile')} title={t('Your profile')}>
         <span className="who-avatar" aria-hidden>
-          {initials(me.name)}
+          {me.photo_url ? <img src={me.photo_url} alt="" /> : initials(me.name)}
         </span>
         <div className="who-text">
           <div>{me.name}</div>
           <div className="small faint">{scopeLine(me)}</div>
         </div>
-      </div>
+      </Link>
       <div className="foot-row">
         <LangSwitch />
         <button className="icon-btn" onClick={toggle} aria-label={dark ? t('Light mode') : t('Dark mode')} title={dark ? t('Light mode') : t('Dark mode')}>
