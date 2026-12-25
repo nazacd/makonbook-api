@@ -1341,6 +1341,33 @@ docker exec db psql -U postgres -d makonbook_api -c \
   "SELECT count(*) FILTER (WHERE deactivated_at IS NULL) AS switched_on, count(*) AS made_here FROM teachers WHERE source = 'office';"
 ```
 
+## Support sessions booked by teachers (migrations 00103 and 00104; spec 36.7)
+
+**What it does.** A teacher books a session for their own students at a free time of the support teacher attached to them
+(Support → a support teacher's page → *Teachers they serve*). There is nothing to set up and nothing new in `.env`, but a
+teacher can only book when they have a support teacher attached, and that one has **weekly hours**. This says who hasn't:
+
+```bash
+docker exec db psql -U postgres -d makonbook_api -c \
+  "SELECT t.first_name, t.last_name, (SELECT count(*) FROM support_attachments a WHERE a.support_teacher_id = st.teacher_id) AS serves
+   FROM support_teachers st JOIN teachers t ON t.id = st.teacher_id
+   WHERE st.active AND NOT EXISTS (SELECT 1 FROM support_hours h WHERE h.teacher_id = st.teacher_id);"
+```
+
+**Deploy.** `docker compose pull && docker compose run --rm api migrate up && docker compose up -d`. 00103 makes a new
+table; 00104 adds columns to the support tables, which are small. Each waits at most 5 seconds for a lock and then gives up
+with "canceling statement due to lock timeout": run it again. The old API and worker work on beside the new schema, and
+the old apps and web show booked lessons as ordinary ones.
+
+**Afterwards.** `docker compose logs worker | grep "booked lessons"` says how many bookings were told of a change under
+them (hours, a lesson in HolliHop, another support teacher), never whose.
+
+**Roll back.** Set the previous `sha-…` in `.env` and `docker compose up -d`; **leave the migrations in place**. Booked lessons
+go on as ordinary ones. The old image doesn't show who booked, tells the teacher nothing, and when a support teacher
+cancels a booked lesson its students wait for a new time as if they had asked; the teacher can still choose one when the
+new image is back. Undoing the migrations as well (`migrate down` twice, with the new image still set) keeps the
+sessions and the students in them, and loses who booked them and the notes.
+
 ## Employees (migration 00096; spec 44)
 
 The panel's Employees page (CEO, IT moderator, managers: the `staff` right) is filled once from the office's staff list,
