@@ -116,7 +116,8 @@ function Weekly({ saved }: { saved: RatingSettings }) {
       <ul className="small muted" style={{ margin: 0, paddingLeft: 18, display: 'grid', gap: 4 }}>
         <li>{t('Only groups that are switched on under Lesson calendars must be rated. Each student missed is one fine of {amount} soʻm a week.', { amount: num(saved.fine_uzs) })}</li>
         <li>{t('Nobody is fined for a week without lessons, for a student who was absent from every lesson or who joined on the day of the last one.')}</li>
-        <li>{t('A holiday week: mark it as off under Weekly ratings, for a branch or the whole school, by the Monday after it, 12:00. When the platform can’t be sure what happened (HolliHop’s lesson days weren’t read, or it was down on Sunday evening), the week isn’t counted and nobody is fined.')}</li>
+        <li>{t('A holiday week: mark it as off under Weekly ratings, for a branch or the whole school, until it is counted. When the platform can’t be sure what happened (HolliHop’s lesson days weren’t read, or it was down on Sunday evening), the week isn’t counted and nobody is fined.')}</li>
+        <li>{t('Only the main teacher pays a week’s fines: the one with the most of the group’s lessons that week. A substitute owes nothing; teachers with equally many lessons share them.')}</li>
         <li>{t('A week is counted on Monday at 12:00, so ratings from a phone that had no connection can still come. Extra days move that too.')}</li>
         <li>{t('The weeks before the Monday you choose stay as they are, with the rules of today.')}</li>
       </ul>

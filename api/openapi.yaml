@@ -5068,7 +5068,8 @@ paths:
       summary: A teacher's fines for ratings that were due and not given
       description: |
         Spec 29.8. Each is one student of one lesson, or of one week (29.12).
-        A fine of a lesson with
+        A week's fine is only the main teacher's: the one with the most of the
+        group's lessons that week (those with equally many share it). A fine of a lesson with
         several teachers is split between them (`share_uzs`).
       operationId: missedRatings
       tags: [rating]
@@ -5473,8 +5474,7 @@ paths:
         made before the week closed is taken until `accepts_until`; an older
         one never takes the place of a newer one (`older`). The same request
         again (the same `saved_at`) changes nothing, whatever came between;
-        without `saved_at` the same rating of a teacher within 10 minutes is
-        taken for that. Times that can't be are taken as made now. Whole
+        without `saved_at` a request is a new rating, made when it came. Times that can't be are taken as made now. Whole
         requests
         fail with 409 `weekly_off`, 422 `invalid_date`, 422 `invalid_rating`
         (no ratings, or more than 100), 503 `unavailable` (try again).
@@ -7323,13 +7323,17 @@ paths:
         "422": { $ref: "#/components/responses/Error" }
   /v1/admin/rating/weeks/{week}/off:
     put:
-      summary: Mark a week as off, for a branch or the whole school
+      summary: Mark a week as off, for a branch or the whole school, or take the mark back
       description: |
-        Spec 29.12. Nothing is due in it and nobody is fined. A week to come,
-        this one, or the one just past until it is settled (Monday, 12:00);
-        409 `rating_closed` after. The whole school only by an admin of every
-        branch (404 otherwise). Again: the reason is changed.
-      operationId: adminMarkRatingWeekOff
+        Spec 29.12. While a week is marked nobody is asked for it or fined. A
+        week to come, this one, or the one just past until it is settled.
+        Taken back, the week is counted as if it had never been marked: at
+        its usual time, or within ten minutes when that has passed; possible
+        until a week after the usual time. 409 `rating_closed` after either.
+        The whole school only by an admin of every branch (404 otherwise);
+        404 too when there is no mark to take back. Every change is kept with
+        who, when and why.
+      operationId: adminRatingWeekOff
       tags: [admin]
       security: [{ adminCookie: [] }]
       parameters:
@@ -7341,33 +7345,18 @@ paths:
           application/json:
             schema:
               type: object
-              required: [office_id]
+              required: [office_id, off, reason]
               properties:
                 office_id: { type: [integer, "null"], description: "Null: the whole school" }
-                reason: { type: string, maxLength: 220, default: "" }
+                off: { type: boolean, description: "Mark it; false: take the mark back" }
+                reason: { type: string, minLength: 1, maxLength: 220 }
       responses:
-        "204": { description: Marked }
+        "204": { description: Saved }
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
         "409": { $ref: "#/components/responses/Error" }
         "422": { $ref: "#/components/responses/Error" }
-    delete:
-      summary: Take back the mark of a week as off
-      description: Until the week is settled (409 `rating_closed` after). What was due comes back only while the week is open. 404 if there was none.
-      operationId: adminUnmarkRatingWeekOff
-      tags: [admin]
-      security: [{ adminCookie: [] }]
-      parameters:
-        - { name: week, in: path, required: true, schema: { type: string, format: date } }
-        - { name: office_id, in: query, required: false, schema: { type: integer }, description: "The branch; without it the whole school's mark" }
-        - $ref: "#/components/parameters/AdminCSRF"
-      responses:
-        "204": { description: Taken back }
-        "401": { $ref: "#/components/responses/Error" }
-        "403": { $ref: "#/components/responses/Error" }
-        "404": { $ref: "#/components/responses/Error" }
-        "409": { $ref: "#/components/responses/Error" }
   /v1/admin/rating/groups:
     get:
       summary: The groups with lessons, whether they must be rated, and their lesson days
@@ -16418,7 +16407,7 @@ components:
         counted. week_off: the office marked it (a holiday); days_unknown:
         HolliHop's lesson days weren't read; worker_down: the platform was
         down in the week's last hours; teachers_unknown: nobody knows who
-        taught one of the group's lessons.
+        taught one of the group's lessons, or none of them has a teacher.
     TeacherRatingWeek:
       allOf:
         - $ref: "#/components/schemas/WeekLimits"
@@ -16448,7 +16437,7 @@ components:
                 allOf:
                   - $ref: "#/components/schemas/WeekCounts"
                   - type: object
-                    required: [id, name, office, required, state, not_counted, lessons, opens_on]
+                    required: [id, name, office, required, state, not_counted, pays, lessons, opens_on]
                     properties:
                       id: { type: integer }
                       name: { type: string }
@@ -16456,6 +16445,7 @@ components:
                       required: { type: boolean, description: "The office switched the group on: missing ratings are fined" }
                       state: { $ref: "#/components/schemas/WeekState" }
                       not_counted: { $ref: "#/components/schemas/WeekNotCounted" }
+                      pays: { type: boolean, description: "A missed rating's fine would be this teacher's, or a share of it: they have the most of the group's lessons this week. False for a stand-in, who can rate all the same" }
                       lessons: { type: array, items: { type: string, format: date } }
                       opens_on: { type: [string, "null"], format: date, description: "The first lesson; null with none" }
             rules: { $ref: "#/components/schemas/RatingRules" }
@@ -16502,7 +16492,7 @@ components:
                 id: { type: integer }
                 name: { type: string }
             required: { type: boolean }
-            teachers: { type: array, items: { type: string }, description: "Who share a missed rating's fine: the teachers of the week's lessons" }
+            teachers: { type: array, items: { type: string }, description: "Whose a missed rating's fine is: the teacher with the most of the group's lessons this week, or those with equally many, who share it" }
             state: { $ref: "#/components/schemas/WeekState" }
             not_counted: { $ref: "#/components/schemas/WeekNotCounted" }
             opens_on: { type: [string, "null"], format: date }
@@ -16611,7 +16601,7 @@ components:
         - $ref: "#/components/schemas/WeekLimits"
         - $ref: "#/components/schemas/WeekCounts"
         - type: object
-          required: [on, weekly_from, this_week, state, settles_at, not_counted, off, can_mark_off, fines, open_uzs, groups, teachers]
+          required: [on, weekly_from, this_week, state, settles_at, not_counted, waiting_until, off, off_log, can_mark_off, fines, open_uzs, groups, teachers]
           properties:
             on: { type: boolean, description: "False: the week is rated by lesson, and nothing is listed" }
             weekly_from: { type: [string, "null"], format: date }
@@ -16624,12 +16614,29 @@ components:
               description: The office's marks of this week as off
               items:
                 type: object
-                required: [office_id, office, reason, by]
+                required: [office_id, office, reason, by, missing, otherwise, can_take_back]
                 properties:
                   office_id: { type: [integer, "null"], description: "Null: the whole school" }
                   office: { type: string }
                   reason: { type: string }
                   by: { type: string }
+                  missing: { type: integer, description: "The ratings due and not given that count again when it is taken back (0 while another mark covers them)" }
+                  otherwise: { $ref: "#/components/schemas/WeekNotCounted", description: "Why the week isn't counted all the same when it is taken back; null: it is" }
+                  can_take_back: { type: boolean }
+            off_log:
+              type: array
+              description: Every mark and taking back of this week, newest first
+              items:
+                type: object
+                required: [office_id, office, off, reason, by, at]
+                properties:
+                  office_id: { type: [integer, "null"] }
+                  office: { type: string }
+                  off: { type: boolean, description: "Marked; false: taken back" }
+                  reason: { type: string }
+                  by: { type: string }
+                  at: { type: string, format: date-time }
+            waiting_until: { type: [string, "null"], format: date-time, description: "The usual time has passed, and the week waits until then at most for HolliHop's lesson days to be read" }
             can_mark_off: { type: boolean, description: "The week isn't settled yet" }
             fines: { type: integer }
             open_uzs: { type: integer, description: "The fines not waived" }
@@ -16649,7 +16656,7 @@ components:
                       settled: { type: boolean }
                       not_counted: { $ref: "#/components/schemas/WeekNotCounted" }
                       lessons: { type: array, items: { type: string, format: date } }
-                      teachers: { type: array, items: { type: string }, description: "Who share a fine" }
+                      teachers: { type: array, items: { type: string }, description: "Whose a fine is (the most of the week's lessons)" }
                       missing_students:
                         type: array
                         items:

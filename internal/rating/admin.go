@@ -524,7 +524,6 @@ func (h *Handler) RegisterAdmin(mux *http.ServeMux, rating, grades func(http.Han
 	mux.HandleFunc("PUT /v1/admin/rating/weekly", rating(h.adminSaveWeekly))
 	mux.HandleFunc("GET /v1/admin/rating/weeks", rating(h.adminWeeks))
 	mux.HandleFunc("PUT /v1/admin/rating/weeks/{week}/off", rating(h.adminWeekOff))
-	mux.HandleFunc("DELETE /v1/admin/rating/weeks/{week}/off", rating(h.adminWeekOn))
 	mux.HandleFunc("GET /v1/admin/rating/groups", rating(h.adminGroups))
 	mux.HandleFunc("PUT /v1/admin/rating/groups/{id}", rating(h.adminSetRequired))
 	mux.HandleFunc("PUT /v1/admin/rating/groups/{id}/exceptions/{date}", rating(h.adminSetException))

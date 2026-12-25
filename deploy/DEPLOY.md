@@ -1319,7 +1319,8 @@ worker work on beside the new schema.
 4. Rating → Lesson calendars: the groups that must be rated are the ones switched on there, as before.
 
 **Holidays.** Where HolliHop has no lesson days in a week nothing is due. To be sure, or for a branch: Rating → Weekly ratings → the
-week → *Mark this week as off*, ahead or until the Monday after it, 12:00.
+week → *Mark this week as off*, ahead or until it is counted. Taken back, the week is counted as if it had never been marked; the
+page says beforehand what that means, and keeps who did it, when and why.
 
 The week before that Monday closes by the old rules. The first weekly fines come a week later, on Monday at 12:00 (a
 rating made in time on a phone without a connection may come until then), and with them the summary in the admins' chat.
@@ -1335,7 +1336,7 @@ database keeps them out of the old rules) nor the weeks. A week the new worker d
 
 **When something is wrong.** `docker compose logs worker | grep rating:` shows what became due, the fines and the
 reminders. "a week isn't counted" has the reason: `days_unknown` (the sync didn't read HolliHop's lesson days after the week was
-over: look at the sync's log), `worker_down` (it was down on Sunday evening) or `week_off` (the office's mark). Nobody is fined for
+over, and the week waited for it until Tuesday 12:00: look at the sync's log on Monday; a run blocked by the mass-change guard counts as not read), `worker_down` (it was down on Sunday evening) or `week_off` (the office's mark). Nobody is fined for
 that week, and the summary in the admins' chat and the panel say so. Fewer *extra days to rate* count from the next week on.
 
 ## Push notifications (migration 00073; spec 39)

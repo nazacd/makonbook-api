@@ -1,11 +1,11 @@
-import { CalendarDays, CalendarOff, Trash2 } from 'lucide-react';
+import { CalendarDays, CalendarOff } from 'lucide-react';
 import { useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
 
 import { describe } from '../api/client';
-import { useMarkWeekOff, useMe, useRatingWeek, useUnmarkWeekOff, type RatingWeek } from '../api/hooks';
+import { useMe, useRatingWeek, useWeekOff, type RatingWeek } from '../api/hooks';
 import { Empty, ErrorNotice, Loading, Notice, OfficeSelect, PageIcon, Stat, useOfficeParam } from '../components/ui';
-import { msg, num, t } from '../i18n';
+import { msg, num, t, tn } from '../i18n';
 import { addDays, dateTime, isDate, mondayOf, plainDate, schoolToday, shortDate, weekRange } from '../lib/dates';
 import { useNow } from '../lib/now';
 
@@ -26,7 +26,7 @@ const SKIP_GROUP: Record<string, string> = {
   week_off: msg('A week off'),
   days_unknown: msg('Lesson days not known'),
   worker_down: msg('Not counted'),
-  teachers_unknown: msg('Not counted: it isn’t known who taught one of the lessons'),
+  teachers_unknown: msg('Not counted: it isn’t known who taught the lessons'),
 };
 /** How many weeks ahead can be opened, to mark a holiday. */
 const AHEAD = 8;
@@ -102,7 +102,12 @@ export function RatingWeeksPage() {
               {d.not_counted.note && <div>{t('Reason: {reason}', { reason: d.not_counted.note })}</div>}
             </Notice>
           )}
-          <WeekOff week={d} />
+          <WeekOff key={`${d.week}/${officeId ?? 0}`} week={d} officeId={officeId} />
+          {d.waiting_until && (
+            <Notice tone="warning" title={t('This week is waiting to be counted')}>
+              {t('HolliHop’s lesson days haven’t been read since the week ended. It is counted as soon as they are; if not by {when}, it isn’t counted and nobody is fined.', { when: dateTime(d.waiting_until) })}
+            </Notice>
+          )}
           {d.not_counted ? null : (
             <>
               <Notice>
@@ -161,7 +166,7 @@ export function RatingWeeksPage() {
                   </table>
                 </div>
                 <p className="small faint" style={{ margin: 0 }}>
-                  {t('A student of a group with several teachers counts for each of them; the fine is split between them.')}
+                  {t('Only the main teacher pays a week’s fines: the one with the most of the group’s lessons that week. A substitute owes nothing; teachers with equally many lessons share them.')}
                 </p>
               </section>
 
@@ -223,17 +228,55 @@ export function RatingWeeksPage() {
   );
 }
 
+type Off = RatingWeek['off'][number];
+
+/** What marking the week does, now. */
+function markWords(d: RatingWeek): string {
+  if (d.state === 'closed') return t('The week has closed. When it is marked, its missing ratings are not fined.');
+  return t('While it is marked, teachers aren’t asked to rate this week, and nobody is fined for it. They still can rate it.');
+}
+
+/** What taking a mark back does, now. */
+function takeBackWords(d: RatingWeek, o: Off): string {
+  if (d.off.length > 1) {
+    const others = d.off.some((x) => x !== o && (x.office_id === null || o.office_id === null));
+    if (others && o.missing === 0) return t('The week stays off here: the other mark covers it too.');
+  }
+  if (o.otherwise) return `${t('The week isn’t counted all the same.')} ${t(SKIP[o.otherwise] ?? '')}`;
+  if (d.state !== 'closed') return t('The week is counted as if it had never been marked: teachers can rate it until {date}, 23:59, and what is missing becomes a fine on {when}.', { date: plainDate(d.closes_on), when: dateTime(d.settles_at) });
+  if (o.missing === 0) return t('The week is counted as if it had never been marked. No rating is missing, so there will be no fine.');
+  const n = { when: dateTime(d.settles_at) };
+  return d.can_mark_off && !d.waiting_until
+    ? tn(o.missing, 'The week is counted as if it had never been marked. It has closed: nobody can rate it any more, and {n} missing rating becomes a fine on {when}.', 'The week is counted as if it had never been marked. It has closed: nobody can rate it any more, and {n} missing ratings become fines on {when}.', n)
+    : tn(o.missing, 'The week is counted as if it had never been marked. It has closed: nobody can rate it any more, and {n} missing rating becomes a fine within minutes.', 'The week is counted as if it had never been marked. It has closed: nobody can rate it any more, and {n} missing ratings become fines within minutes.');
+}
+
+const whose = (o: { office_id: number | null; office: string }) => (o.office_id === null ? t('The whole school') : o.office);
+
 // The office's marks of a week as off (a holiday), for a branch or the whole
-// school, until the week is settled.
-function WeekOff({ week: d }: { week: RatingWeek }) {
+// school. Taken back, the week is counted as if it had never been marked. What
+// a button will do is said before it is pressed, and every change is kept.
+function WeekOff({ week: d, officeId }: { week: RatingWeek; officeId: number | undefined }) {
   const me = useMe().data;
-  const mark = useMarkWeekOff();
-  const unmark = useUnmarkWeekOff();
+  const save = useWeekOff();
   const [open, setOpen] = useState(false);
-  const [office, setOffice] = useState('');
+  const [back, setBack] = useState<number | null>(null); // the mark being taken back: its branch, 0 the school
+  // The branch the page shows; the whole school only when somebody chooses it.
+  const only = me?.offices.length === 1 ? me.offices[0]?.id : undefined;
+  const [office, setOffice] = useState(String(officeId ?? only ?? ''));
   const [reason, setReason] = useState('');
-  if (!me || (d.off.length === 0 && !d.can_mark_off)) return null;
-  const chosen = office !== '' ? Number(office) : me.all_branches ? null : (me.offices[0]?.id ?? null);
+  if (!me || (d.off.length === 0 && d.off_log.length === 0 && !d.can_mark_off)) return null;
+  const done = () => {
+    setOpen(false);
+    setBack(null);
+    setReason('');
+  };
+  const why = (example: string) => <input className="input" style={{ flex: 1, minWidth: 180 }} placeholder={example} aria-label={t('Reason')} required maxLength={220} value={reason} onChange={(e) => setReason(e.target.value)} />;
+  const cancel = (
+    <button type="button" className="btn link" onClick={done}>
+      {t('Cancel')}
+    </button>
+  );
   return (
     <section className="card stack" style={{ gap: 10 }}>
       <div className="card-head" style={{ margin: 0 }}>
@@ -242,69 +285,102 @@ function WeekOff({ week: d }: { week: RatingWeek }) {
           {t('Week off')}
         </h2>
         {d.can_mark_off && !open && (
-          <button className="btn secondary small" onClick={() => setOpen(true)}>
+          <button
+            className="btn secondary small"
+            onClick={() => {
+              done();
+              setOffice(String(officeId ?? only ?? ''));
+              setOpen(true);
+            }}>
             {t('Mark this week as off')}
           </button>
         )}
       </div>
-      {d.off.length === 0 && !open && (
+      {d.off.length === 0 && !open && d.can_mark_off && (
         <p className="small muted" style={{ margin: 0 }}>
-          {t('A holiday? Mark the week as off for a branch or the whole school until {when}: then nothing is due and nobody is fined.', { when: dateTime(d.settles_at) })}
+          {t('A holiday? Mark the week as off for a branch or the whole school until it is counted ({when}): then nobody is asked or fined.', { when: dateTime(d.waiting_until ?? d.settles_at) })}
         </p>
       )}
       {d.off.map((o) => (
-        <div key={o.office_id ?? 0} className="toolbar" style={{ gap: 10 }}>
-          <strong>{o.office_id === null ? t('The whole school') : o.office}</strong>
-          <span className="small muted">{[o.reason, o.by].filter(Boolean).join(', ')}</span>
-          {d.can_mark_off && (o.office_id !== null || me.all_branches) && (
-            <button
-              className="icon-btn"
-              aria-label={t('Take this back')}
-              title={t('Take this back')}
-              disabled={unmark.isPending}
-              onClick={() => (d.state !== 'closed' || window.confirm(t('Take it back? The week has closed, so nothing becomes due in it again.'))) && unmark.mutate({ week: d.week, officeId: o.office_id })}>
-              <Trash2 size={15} />
-            </button>
+        <div key={o.office_id ?? 0} className="stack" style={{ gap: 8 }}>
+          <div className="toolbar" style={{ gap: 10 }}>
+            <strong>{whose(o)}</strong>
+            <span className="small muted">{[o.reason, o.by].filter(Boolean).join(', ')}</span>
+            {o.can_take_back && (o.office_id !== null || me.all_branches) && back !== (o.office_id ?? 0) && (
+              <button
+                className="btn link"
+                onClick={() => {
+                  done();
+                  setBack(o.office_id ?? 0);
+                }}>
+                {t('Take this back')}
+              </button>
+            )}
+          </div>
+          {back === (o.office_id ?? 0) && (
+            <form
+              className="stack"
+              style={{ gap: 8 }}
+              onSubmit={(e) => {
+                e.preventDefault();
+                save.mutate({ week: d.week, officeId: o.office_id, off: false, reason }, { onSuccess: done });
+              }}>
+              <Notice tone="warning">{takeBackWords(d, o)}</Notice>
+              <div className="toolbar" style={{ gap: 8, flexWrap: 'wrap' }}>
+                {why(t('Reason'))}
+                <button className="btn" disabled={save.isPending}>
+                  {save.isPending ? t('Saving…') : t('Take it back')}
+                </button>
+                {cancel}
+              </div>
+            </form>
           )}
         </div>
       ))}
       {open && (
         <form
-          className="toolbar"
-          style={{ gap: 8, flexWrap: 'wrap' }}
+          className="stack"
+          style={{ gap: 8 }}
           onSubmit={(e) => {
             e.preventDefault();
-            mark.mutate(
-              { week: d.week, officeId: chosen, reason },
-              {
-                onSuccess: () => {
-                  setOpen(false);
-                  setReason('');
-                },
-              },
-            );
+            save.mutate({ week: d.week, officeId: office === 'all' ? null : Number(office), off: true, reason }, { onSuccess: done });
           }}>
-          <select className="select" aria-label={t('For whom')} value={office} onChange={(e) => setOffice(e.target.value)}>
-            {me.all_branches && <option value="">{t('The whole school')}</option>}
-            {me.offices.map((o) => (
-              <option key={o.id} value={o.id}>
-                {o.name}
+          <Notice>{markWords(d)}</Notice>
+          <div className="toolbar" style={{ gap: 8, flexWrap: 'wrap' }}>
+            <select className="select" aria-label={t('For whom')} required value={office} onChange={(e) => setOffice(e.target.value)}>
+              <option value="" disabled>
+                {t('For whom?')}
               </option>
-            ))}
-          </select>
-          <input className="input" style={{ flex: 1, minWidth: 180 }} placeholder={t('Why (New Year, a holiday…)')} aria-label={t('Reason')} maxLength={220} value={reason} onChange={(e) => setReason(e.target.value)} />
-          <button className="btn" disabled={mark.isPending}>
-            {mark.isPending ? t('Saving…') : t('Mark as off')}
-          </button>
-          <button type="button" className="btn link" onClick={() => setOpen(false)}>
-            {t('Cancel')}
-          </button>
+              {me.offices.map((o) => (
+                <option key={o.id} value={o.id}>
+                  {o.name}
+                </option>
+              ))}
+              {me.all_branches && <option value="all">{t('The whole school')}</option>}
+            </select>
+            {why(t('Why (New Year, a holiday…)'))}
+            <button className="btn" disabled={save.isPending}>
+              {save.isPending ? t('Saving…') : t('Mark as off')}
+            </button>
+            {cancel}
+          </div>
         </form>
       )}
-      {(mark.isError || unmark.isError) && (
+      {save.isError && (
         <Notice tone="error" title={t('Couldn’t save')}>
-          {describe(mark.error ?? unmark.error)}
+          {describe(save.error)}
         </Notice>
+      )}
+      {d.off_log.length > 0 && (
+        <ul className="small faint" style={{ margin: 0, paddingLeft: 18, display: 'grid', gap: 2 }}>
+          {d.off_log.map((l, i) => (
+            <li key={i}>
+              {l.off
+                ? t('{when}: {name} marked it as off ({whose}): {reason}', { when: dateTime(l.at), name: l.by, whose: whose(l), reason: l.reason })
+                : t('{when}: {name} took the mark back ({whose}): {reason}', { when: dateTime(l.at), name: l.by, whose: whose(l), reason: l.reason })}
+            </li>
+          ))}
+        </ul>
       )}
     </section>
   );

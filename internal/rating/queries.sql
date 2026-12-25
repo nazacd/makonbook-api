@@ -426,12 +426,47 @@ ON CONFLICT (week, coalesce(office_id, 0)) DO UPDATE SET reason = EXCLUDED.reaso
 -- name: UnmarkWeekOff :execrows
 DELETE FROM rating_weeks_off WHERE week = @week AND coalesce(office_id, 0) = coalesce(sqlc.narg('office_id')::int, 0);
 
+-- name: LogWeekOff :exec
+INSERT INTO rating_weeks_off_log (week, office_id, off, reason, by_name, at) VALUES (@week, sqlc.narg('office_id'), @off, @reason, @by_name, @at);
+
+-- name: WeekOffLog :many
+SELECT l.office_id, coalesce(o.name, '')::text AS office, l.off, l.reason, l.by_name, l.at
+FROM rating_weeks_off_log l LEFT JOIN offices o ON o.id = l.office_id
+WHERE l.week = @week ORDER BY l.id DESC;
+
+-- A week settled as off, whose mark is taken back: its rows wait to be
+-- settled again (those of a branch, or every one).
+-- name: ReopenWeekRows :execrows
+UPDATE week_obligations o SET outcome = NULL, not_counted = NULL, settled_at = NULL FROM groups g
+WHERE g.id = o.group_id AND o.week = @week AND o.not_counted = 'week_off' AND (sqlc.narg('office_id')::int IS NULL OR g.office_id = sqlc.narg('office_id'));
+
+-- name: ReopenWeek :exec
+UPDATE rating_weeks SET settled_at = NULL, recounted = true,
+    decided_at = CASE WHEN not_counted = 'week_off' THEN NULL ELSE decided_at END,
+    note = CASE WHEN not_counted = 'week_off' THEN '' ELSE note END,
+    not_counted = nullif(not_counted, 'week_off')
+WHERE week = @week AND decided_at IS NOT NULL;
+
+-- name: ForgetWeekReport :exec
+DELETE FROM rating_week_reports WHERE week = @week;
+
+-- Who is kept as due in a week, whether the office marked it as off or not:
+-- not settled, or settled as off.
+-- name: KeptWeekRows :many
+SELECT group_id, student_client_id FROM week_obligations
+WHERE week = @week AND group_id = ANY (@group_ids::int[]) AND (settled_at IS NULL OR not_counted = 'week_off');
+
+-- The groups not counted in a week because nobody knows who taught them.
+-- name: WeekGroupsNoTeacher :many
+SELECT DISTINCT g.name, g.id FROM week_obligations o JOIN groups g ON g.id = o.group_id
+WHERE o.week = @week AND o.not_counted = 'teachers_unknown' ORDER BY g.name, g.id;
+
 -- name: OfficeExists :one
 SELECT EXISTS (SELECT 1 FROM offices WHERE id = @id)::bool;
 
 -- name: MarkWeekRun :exec
-INSERT INTO rating_weeks (week, last_run) VALUES (@week, @last_run)
-ON CONFLICT (week) DO UPDATE SET last_run = greatest(rating_weeks.last_run, EXCLUDED.last_run);
+INSERT INTO rating_weeks (week, last_run, known_run) VALUES (@week, @last_run, CASE WHEN @known::bool THEN @last_run::timestamptz END)
+ON CONFLICT (week) DO UPDATE SET last_run = greatest(rating_weeks.last_run, EXCLUDED.last_run), known_run = greatest(rating_weeks.known_run, EXCLUDED.known_run);
 
 -- required_at: since when it is switched on (or off).
 -- name: WeekGroups :many
@@ -545,20 +580,18 @@ SELECT o.id, @amount_uzs::int FROM week_obligations o WHERE o.id = ANY (@ids::bi
 ON CONFLICT DO NOTHING;
 
 -- The settled weeks the admins haven't had their summary of. open_uzs: the
--- week's fines not waived; no_teachers: the groups not counted because nobody
--- knows who taught them; asked: some group must be rated, or was.
+-- week's fines not waived; asked: some group must be rated, or was.
 -- name: UnreportedWeeks :many
-SELECT w.week, w.not_counted, w.note,
+SELECT w.week, w.not_counted, w.note, w.recounted,
        coalesce(x.expected, 0)::int AS expected, coalesce(x.completed, 0)::int AS completed, coalesce(x.missed, 0)::int AS missed,
-       coalesce(x.open_uzs, 0)::bigint AS open_uzs, coalesce(x.no_teachers, 0)::int AS no_teachers,
+       coalesce(x.open_uzs, 0)::bigint AS open_uzs,
        (x.week IS NOT NULL OR EXISTS (SELECT 1 FROM rating_groups g JOIN groups gr ON gr.id = g.group_id AND gr.removed_at IS NULL WHERE g.required))::bool AS asked
 FROM rating_weeks w
 LEFT JOIN (SELECT o.week,
                   count(*) FILTER (WHERE o.outcome <> 'excused') AS expected,
                   count(*) FILTER (WHERE o.outcome = 'rated') AS completed,
                   count(*) FILTER (WHERE o.outcome = 'missed') AS missed,
-                  sum(p.amount_uzs) FILTER (WHERE p.status = 'open') AS open_uzs,
-                  count(DISTINCT o.group_id) FILTER (WHERE o.not_counted = 'teachers_unknown') AS no_teachers
+                  sum(p.amount_uzs) FILTER (WHERE p.status = 'open') AS open_uzs
            FROM week_obligations o LEFT JOIN rating_penalties p ON p.week_obligation_id = o.id GROUP BY o.week) x ON x.week = w.week
 WHERE w.settled_at IS NOT NULL AND w.week >= @since::date AND NOT EXISTS (SELECT 1 FROM rating_week_reports d WHERE d.week = w.week)
 ORDER BY w.week;
@@ -580,6 +613,7 @@ WHERE o.settled_at IS NULL AND o.week = ANY (@weeks::date[]) AND (o.last_lesson 
   AND NOT EXISTS (SELECT 1 FROM lesson_ratings r WHERE r.group_id = o.group_id AND r.student_client_id = o.student_client_id
                   AND r.lesson_date BETWEEN o.week AND o.week + 6)
   AND NOT EXISTS (SELECT 1 FROM rating_reminders m WHERE m.teacher_id = t.id AND m.date = @today::date)
+  AND NOT EXISTS (SELECT 1 FROM rating_weeks_off f JOIN groups g ON g.id = o.group_id WHERE f.week = o.week AND (f.office_id IS NULL OR f.office_id = g.office_id))
 GROUP BY t.id ORDER BY t.id;
 
 -- name: GetWeekRating :one
@@ -596,12 +630,11 @@ ON CONFLICT (group_id, student_client_id, week) DO UPDATE
         given_at = EXCLUDED.given_at, updated_at = now()
 RETURNING (xmax = 0)::bool AS created;
 
--- When the same rating of a teacher's came first (within resent, when the phone
--- doesn't say when it was saved): it counts from then.
+-- When the same request came first (by the phone's saved_at): it counts from then.
 -- name: SameSave :many
 SELECT s.given_at FROM week_rating_saves s
 WHERE s.group_id = @group_id AND s.student_client_id = @student_client_id AND s.week = @week AND s.teacher_id = @teacher_id AND s.content = @content
-  AND s.saved_at IS NOT DISTINCT FROM sqlc.narg('saved_at')::timestamptz AND (s.saved_at IS NOT NULL OR s.given_at >= @resent::timestamptz)
+  AND s.saved_at = @saved_at::timestamptz
 ORDER BY s.given_at LIMIT 1;
 
 -- name: LogSave :exec

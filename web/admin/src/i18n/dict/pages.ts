@@ -422,8 +422,6 @@ export const ru: Dict = {
   'Teachers can rate this week until {date}, 23:59. What is missing becomes a fine on {when}.':
     'Преподаватели могут оценить эту неделю до {date}, 23:59. За то, чего не хватит, будут штрафы: {when}.',
   'Nothing is due this week. Switch groups on under Lesson calendars.': 'На этой неделе оценивать нечего. Включите группы в разделе «Календари уроков».',
-  'A student of a group with several teachers counts for each of them; the fine is split between them.':
-    'Ученик группы с несколькими преподавателями считается у каждого из них; штраф делится между ними.',
   '{name}’s groups': 'Группы: {name}',
   Rated: 'Оценено',
   'Students not rated': 'Неоценённые ученики',
@@ -445,8 +443,8 @@ export const ru: Dict = {
     many: 'Включено {n} групп. За каждого неоценённого ученика в неделю будет штраф {amount} сум.',
     other: 'Включено {n} группы. За каждого неоценённого ученика в неделю будет штраф {amount} сум.',
   },
-  'A holiday week: mark it as off under Weekly ratings, for a branch or the whole school, by the Monday after it, 12:00. When the platform can’t be sure what happened (HolliHop’s lesson days weren’t read, or it was down on Sunday evening), the week isn’t counted and nobody is fined.':
-    'Неделя каникул: отметьте её как выходную в разделе «Еженедельные оценки», для филиала или для всей школы, до следующего понедельника, 12:00. Если платформа не может быть уверена, что было на неделе (дни уроков из HolliHop не прочитаны или она не работала в воскресенье вечером), неделя не считается и штрафов нет.',
+  'A holiday week: mark it as off under Weekly ratings, for a branch or the whole school, until it is counted. When the platform can’t be sure what happened (HolliHop’s lesson days weren’t read, or it was down on Sunday evening), the week isn’t counted and nobody is fined.':
+    'Неделя каникул: отметьте её как выходную в разделе «Еженедельные оценки», для филиала или для всей школы, пока она не подсчитана. Если платформа не может быть уверена, что было на неделе (дни уроков из HolliHop не прочитаны или она не работала в воскресенье вечером), неделя не считается и штрафов нет.',
   'This week was not counted.': 'Эта неделя не считалась.',
   'The office marked this week as off. Nothing is due in it, and nobody is fined.':
     'Офис отметил эту неделю как выходную. Оценивать её не нужно, штрафов нет.',
@@ -457,20 +455,59 @@ export const ru: Dict = {
   'A week off': 'Выходная неделя',
   'Lesson days not known': 'Дни уроков неизвестны',
   'Not counted': 'Не считается',
-  'Not counted: it isn’t known who taught one of the lessons': 'Не считается: неизвестно, кто вёл один из уроков',
+  'Not counted: it isn’t known who taught the lessons':
+    'Не считается: неизвестно, кто вёл уроки',
   'This week isn’t counted': 'Эта неделя не считается',
   'This week was not counted': 'Эта неделя не считалась',
   'Reason: {reason}': 'Причина: {reason}',
   'Week off': 'Выходная неделя',
   'Mark this week as off': 'Отметить неделю как выходную',
-  'A holiday? Mark the week as off for a branch or the whole school until {when}: then nothing is due and nobody is fined.':
-    'Каникулы? Отметьте неделю как выходную для филиала или всей школы. Это можно сделать до: {when}. Тогда оценивать не нужно и штрафов нет.',
+  'A holiday? Mark the week as off for a branch or the whole school until it is counted ({when}): then nobody is asked or fined.':
+    'Каникулы? Отметьте неделю как выходную для филиала или всей школы, пока она не подсчитана ({when}): тогда никого не просят оценивать и штрафов нет.',
   'The whole school': 'Вся школа',
   'Take this back': 'Отменить',
-  'Take it back? The week has closed, so nothing becomes due in it again.': 'Отменить? Неделя уже закрыта, поэтому оценивать её снова не потребуется.',
   'For whom': 'Для кого',
   'Why (New Year, a holiday…)': 'Почему (Новый год, каникулы…)',
   'Mark as off': 'Отметить',
+
+  'Only the main teacher pays a week’s fines: the one with the most of the group’s lessons that week. A substitute owes nothing; teachers with equally many lessons share them.':
+    'Штрафы за неделю платит только основной преподаватель: тот, кто провёл больше всего уроков группы за эту неделю. Заменяющий ничего не платит; если уроков поровну, штраф делится.',
+  'This week is waiting to be counted':
+    'Эта неделя ждёт подсчёта',
+  'HolliHop’s lesson days haven’t been read since the week ended. It is counted as soon as they are; if not by {when}, it isn’t counted and nobody is fined.':
+    'Дни уроков из HolliHop ещё не прочитаны после конца недели. Неделя будет подсчитана, как только это произойдёт. Если этого не случится до {when}, неделя не считается и штрафов нет.',
+  'The week has closed. When it is marked, its missing ratings are not fined.':
+    'Неделя уже закрыта. Если её отметить, за недостающие оценки штрафов не будет.',
+  'While it is marked, teachers aren’t asked to rate this week, and nobody is fined for it. They still can rate it.':
+    'Пока неделя отмечена, преподавателей не просят её оценивать и штрафов за неё нет. Оценить её всё же можно.',
+  'The week stays off here: the other mark covers it too.':
+    'Здесь неделя останется выходной: на неё действует и другая отметка.',
+  'The week isn’t counted all the same.':
+    'Неделя всё равно не считается.',
+  'The week is counted as if it had never been marked: teachers can rate it until {date}, 23:59, and what is missing becomes a fine on {when}.':
+    'Неделя будет считаться так, как будто её не отмечали: преподаватели могут оценить её до {date}, 23:59, а за недостающее будут штрафы ({when}).',
+  'The week is counted as if it had never been marked. No rating is missing, so there will be no fine.':
+    'Неделя будет считаться так, как будто её не отмечали. Все оценки на месте, поэтому штрафов не будет.',
+  'Take it back':
+    'Отменить отметку',
+  'For whom?':
+    'Для кого?',
+  '{when}: {name} marked it as off ({whose}): {reason}':
+    '{when}: {name}, отмечена как выходная ({whose}): {reason}',
+  '{when}: {name} took the mark back ({whose}): {reason}':
+    '{when}: {name}, отметка отменена ({whose}): {reason}',
+  'The week is counted as if it had never been marked. It has closed: nobody can rate it any more, and {n} missing rating becomes a fine on {when}.': {
+    one: 'Неделя будет считаться так, как будто её не отмечали. Она закрыта: оценить её уже нельзя, и за {n} недостающую оценку будет штраф ({when}).',
+    few: 'Неделя будет считаться так, как будто её не отмечали. Она закрыта: оценить её уже нельзя, и за {n} недостающие оценки будут штрафы ({when}).',
+    many: 'Неделя будет считаться так, как будто её не отмечали. Она закрыта: оценить её уже нельзя, и за {n} недостающих оценок будут штрафы ({when}).',
+    other: 'Неделя будет считаться так, как будто её не отмечали. Она закрыта: оценить её уже нельзя, и за {n} недостающей оценки будут штрафы ({when}).',
+  },
+  'The week is counted as if it had never been marked. It has closed: nobody can rate it any more, and {n} missing rating becomes a fine within minutes.': {
+    one: 'Неделя будет считаться так, как будто её не отмечали. Она закрыта: оценить её уже нельзя, и за {n} недостающую оценку будет штраф через несколько минут.',
+    few: 'Неделя будет считаться так, как будто её не отмечали. Она закрыта: оценить её уже нельзя, и за {n} недостающие оценки будут штрафы через несколько минут.',
+    many: 'Неделя будет считаться так, как будто её не отмечали. Она закрыта: оценить её уже нельзя, и за {n} недостающих оценок будут штрафы через несколько минут.',
+    other: 'Неделя будет считаться так, как будто её не отмечали. Она закрыта: оценить её уже нельзя, и за {n} недостающей оценки будут штрафы через несколько минут.',
+  },
 
   // Missed ratings (RatingMissed.tsx).
   '{amount} soʻm': '{amount} сум',
@@ -500,8 +537,8 @@ export const ru: Dict = {
   Fines: 'Штрафы',
   'Not waived': 'Не списано',
   'No fines this month.': 'В этом месяце штрафов нет.',
-  'A lesson or a week with several teachers on the schedule is their shared duty: its fine is split between them.':
-    'За урок или неделю с несколькими преподавателями в расписании отвечают все они: штраф делится между ними.',
+  'A fine of a single lesson is split between its teachers.':
+    'Штраф за отдельный урок делится между его преподавателями.',
   'By day': 'По дням',
   'Lesson day': 'День урока',
   'open|not settled': 'открыт',
@@ -1075,8 +1112,6 @@ export const uz: Dict = {
     'Oʻqituvchilar bu haftani {date}, 23:59 gacha baholashi mumkin. Yetishmaganlari jarimaga aylanadi: {when}.',
   'Nothing is due this week. Switch groups on under Lesson calendars.':
     'Bu hafta baholash shart boʻlgan guruh yoʻq. Guruhlarni «Dars taqvimlari» boʻlimida yoqing.',
-  'A student of a group with several teachers counts for each of them; the fine is split between them.':
-    'Bir nechta oʻqituvchisi bor guruhning oʻquvchisi ularning har birida hisoblanadi; jarima ular orasida boʻlinadi.',
   '{name}’s groups': '{name}: guruhlar',
   Rated: 'Baholangan',
   'Students not rated': 'Baholanmagan oʻquvchilar',
@@ -1090,8 +1125,8 @@ export const uz: Dict = {
     '{n} ta guruh yoqilsinmi? Har haftaning birinchi darslari baholanishi kerak boʻladi, baholanmaganlari uchun jarima solinadi.',
   '{n} group is switched on. Each student missed in a week will be a fine of {amount} soʻm.':
     '{n} ta guruh yoqilgan. Haftada baholanmagan har bir oʻquvchi uchun {amount} soʻm jarima solinadi.',
-  'A holiday week: mark it as off under Weekly ratings, for a branch or the whole school, by the Monday after it, 12:00. When the platform can’t be sure what happened (HolliHop’s lesson days weren’t read, or it was down on Sunday evening), the week isn’t counted and nobody is fined.':
-    'Bayram haftasi: uni «Haftalik baholar» boʻlimida filial yoki butun maktab uchun, keyingi dushanba soat 12:00 gacha dam olish haftasi deb belgilang. Platforma haftada nima boʻlganini aniq bilmasa (HolliHopdagi dars kunlari oʻqilmagan yoki yakshanba kechqurun u ishlamagan boʻlsa), hafta hisoblanmaydi va hech kimga jarima solinmaydi.',
+  'A holiday week: mark it as off under Weekly ratings, for a branch or the whole school, until it is counted. When the platform can’t be sure what happened (HolliHop’s lesson days weren’t read, or it was down on Sunday evening), the week isn’t counted and nobody is fined.':
+    'Bayram haftasi: uni «Haftalik baholar» boʻlimida filial yoki butun maktab uchun, hisoblanguncha dam olish haftasi deb belgilang. Platforma haftada nima boʻlganini aniq bilmasa (HolliHopdagi dars kunlari oʻqilmagan yoki yakshanba kechqurun u ishlamagan boʻlsa), hafta hisoblanmaydi va hech kimga jarima solinmaydi.',
   'This week was not counted.': 'Bu hafta hisoblanmagan.',
   'The office marked this week as off. Nothing is due in it, and nobody is fined.':
     'Ofis bu haftani dam olish haftasi deb belgilagan. Uni baholash shart emas, jarima yoʻq.',
@@ -1102,21 +1137,51 @@ export const uz: Dict = {
   'A week off': 'Dam olish haftasi',
   'Lesson days not known': 'Dars kunlari nomaʼlum',
   'Not counted': 'Hisoblanmaydi',
-  'Not counted: it isn’t known who taught one of the lessons': 'Hisoblanmaydi: darslardan birini kim oʻtgani nomaʼlum',
+  'Not counted: it isn’t known who taught the lessons':
+    'Hisoblanmaydi: darslarni kim oʻtgani nomaʼlum',
   'This week isn’t counted': 'Bu hafta hisoblanmaydi',
   'This week was not counted': 'Bu hafta hisoblanmagan',
   'Reason: {reason}': 'Sabab: {reason}',
   'Week off': 'Dam olish haftasi',
   'Mark this week as off': 'Haftani dam olish deb belgilash',
-  'A holiday? Mark the week as off for a branch or the whole school until {when}: then nothing is due and nobody is fined.':
-    'Bayrammi? Haftani filial yoki butun maktab uchun dam olish deb belgilang. Buni shu vaqtgacha qilish mumkin: {when}. Shunda baholash shart emas va jarima yoʻq.',
+  'A holiday? Mark the week as off for a branch or the whole school until it is counted ({when}): then nobody is asked or fined.':
+    'Bayrammi? Haftani hisoblanguncha ({when}) filial yoki butun maktab uchun dam olish deb belgilang: shunda hech kimdan baholash soʻralmaydi va jarima boʻlmaydi.',
   'The whole school': 'Butun maktab',
   'Take this back': 'Bekor qilish',
-  'Take it back? The week has closed, so nothing becomes due in it again.':
-    'Bekor qilinsinmi? Hafta yopilgan, shuning uchun uni baholash yana majburiy boʻlmaydi.',
   'For whom': 'Kim uchun',
   'Why (New Year, a holiday…)': 'Sababi (Yangi yil, bayram…)',
   'Mark as off': 'Belgilash',
+
+  'Only the main teacher pays a week’s fines: the one with the most of the group’s lessons that week. A substitute owes nothing; teachers with equally many lessons share them.':
+    'Hafta uchun jarimani faqat asosiy oʻqituvchi toʻlaydi: oʻsha hafta guruh darslarini eng koʻp oʻtgan oʻqituvchi. Oʻrniga kirgan oʻqituvchi hech narsa toʻlamaydi; darslar soni teng boʻlsa, jarima boʻlinadi.',
+  'This week is waiting to be counted':
+    'Bu hafta hisoblanishini kutmoqda',
+  'HolliHop’s lesson days haven’t been read since the week ended. It is counted as soon as they are; if not by {when}, it isn’t counted and nobody is fined.':
+    'Hafta tugaganidan beri HolliHopdagi dars kunlari oʻqilmagan. Ular oʻqilishi bilan hafta hisoblanadi. {when} gacha oʻqilmasa, hafta hisoblanmaydi va jarima boʻlmaydi.',
+  'The week has closed. When it is marked, its missing ratings are not fined.':
+    'Hafta yopilgan. Belgilansa, yetishmagan baholar uchun jarima boʻlmaydi.',
+  'While it is marked, teachers aren’t asked to rate this week, and nobody is fined for it. They still can rate it.':
+    'Hafta belgilangan paytda oʻqituvchilardan uni baholash soʻralmaydi va jarima boʻlmaydi. Baholash esa mumkin.',
+  'The week stays off here: the other mark covers it too.':
+    'Bu yerda hafta dam olish haftasi boʻlib qoladi: unga boshqa belgi ham taalluqli.',
+  'The week isn’t counted all the same.':
+    'Hafta baribir hisoblanmaydi.',
+  'The week is counted as if it had never been marked: teachers can rate it until {date}, 23:59, and what is missing becomes a fine on {when}.':
+    'Hafta hech belgilanmagandek hisoblanadi: oʻqituvchilar uni {date}, 23:59 gacha baholashi mumkin, yetishmaganlari jarimaga aylanadi ({when}).',
+  'The week is counted as if it had never been marked. No rating is missing, so there will be no fine.':
+    'Hafta hech belgilanmagandek hisoblanadi. Hamma baholar bor, shuning uchun jarima boʻlmaydi.',
+  'Take it back':
+    'Belgini olib tashlash',
+  'For whom?':
+    'Kim uchun?',
+  '{when}: {name} marked it as off ({whose}): {reason}':
+    '{when}: {name} dam olish deb belgiladi ({whose}): {reason}',
+  '{when}: {name} took the mark back ({whose}): {reason}':
+    '{when}: {name} belgini olib tashladi ({whose}): {reason}',
+  'The week is counted as if it had never been marked. It has closed: nobody can rate it any more, and {n} missing rating becomes a fine on {when}.':
+    'Hafta hech belgilanmagandek hisoblanadi. U yopilgan: endi uni baholab boʻlmaydi, {n} ta yetishmagan baho jarimaga aylanadi ({when}).',
+  'The week is counted as if it had never been marked. It has closed: nobody can rate it any more, and {n} missing rating becomes a fine within minutes.':
+    'Hafta hech belgilanmagandek hisoblanadi. U yopilgan: endi uni baholab boʻlmaydi, {n} ta yetishmagan baho bir necha daqiqada jarimaga aylanadi.',
 
   // Missed ratings (RatingMissed.tsx).
   '{amount} soʻm': '{amount} soʻm',
@@ -1141,8 +1206,8 @@ export const uz: Dict = {
   Fines: 'Jarimalar',
   'Not waived': 'Kechirilmagan',
   'No fines this month.': 'Bu oyda jarima yoʻq.',
-  'A lesson or a week with several teachers on the schedule is their shared duty: its fine is split between them.':
-    'Jadvalda bir nechta oʻqituvchi boʻlgan dars yoki hafta ularning umumiy majburiyati: jarima ular orasida boʻlinadi.',
+  'A fine of a single lesson is split between its teachers.':
+    'Bitta dars uchun jarima uning oʻqituvchilari orasida boʻlinadi.',
   'By day': 'Kunlar boʻyicha',
   'Lesson day': 'Dars kuni',
   'open|not settled': 'ochiq',

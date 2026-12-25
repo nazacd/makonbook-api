@@ -6,7 +6,6 @@ import (
 	"net/http"
 	"slices"
 	"sort"
-	"strconv"
 	"time"
 	"unicode/utf8"
 
@@ -78,36 +77,48 @@ type WeekOff struct {
 	Office   string `json:"office"`
 	Reason   string `json:"reason"`
 	By       string `json:"by"`
+	// Missing are the ratings due and not given that count again when this
+	// mark is taken back (0 while another mark covers them).
+	Missing int `json:"missing"`
+	// Otherwise: why the week isn't counted all the same when the mark is taken
+	// back; null: it is.
+	Otherwise *string `json:"otherwise"`
+	// CanTakeBack: until TakeBackFor after the usual settling.
+	CanTakeBack bool `json:"can_take_back"`
+}
+
+// WeekOffChange is a mark, or the taking back of one: who, when and why.
+type WeekOffChange struct {
+	OfficeID *int32    `json:"office_id"`
+	Office   string    `json:"office"`
+	Off      bool      `json:"off"` // marked; false: taken back
+	Reason   string    `json:"reason"`
+	By       string    `json:"by"`
+	At       time.Time `json:"at"`
 }
 
 // MarkWeekOff marks the week day is in as off, for a branch or (office nil)
-// the whole school: nothing is due in it. For a week to come, this one, or
-// the one just past until it is settled (ErrClosed after).
+// the whole school: nobody is asked for it or fined. For a week to come, this
+// one, or the one just past until it is settled (ErrClosed after).
 func (s *Service) MarkWeekOff(ctx context.Context, sc scope.Offices, by string, day, now time.Time, office *int32, reason string) error {
-	reason = cleanText(reason)
-	if utf8.RuneCountInString(reason) > 220 {
-		return &InputError{"a reason is at most 220 characters"}
-	}
-	return s.changeWeekOff(ctx, sc, day, now, office, func(q *ratingdb.Queries, week pgtype.Date, of pgtype.Int4) error {
-		return q.MarkWeekOff(ctx, ratingdb.MarkWeekOffParams{Week: week, OfficeID: of, Reason: reason, CreatedBy: by})
-	})
+	return s.changeWeekOff(ctx, sc, by, day, now, office, true, reason)
 }
 
-// UnmarkWeekOff takes the mark back. What is due comes back only while the
-// week is open. ErrNotFound if there was none.
-func (s *Service) UnmarkWeekOff(ctx context.Context, sc scope.Offices, day, now time.Time, office *int32) error {
-	return s.changeWeekOff(ctx, sc, day, now, office, func(q *ratingdb.Queries, week pgtype.Date, of pgtype.Int4) error {
-		n, err := q.UnmarkWeekOff(ctx, ratingdb.UnmarkWeekOffParams{Week: week, OfficeID: of})
-		if err == nil && n == 0 {
-			return ErrNotFound
-		}
-		return err
-	})
+// UnmarkWeekOff takes the mark back: the week is counted as if it had never
+// been marked, at its usual time, or at the worker's next round when that has
+// passed. ErrNotFound if there was none, ErrClosed TakeBackFor after the usual
+// time.
+func (s *Service) UnmarkWeekOff(ctx context.Context, sc scope.Offices, by string, day, now time.Time, office *int32, reason string) error {
+	return s.changeWeekOff(ctx, sc, by, day, now, office, false, reason)
 }
 
-func (s *Service) changeWeekOff(ctx context.Context, sc scope.Offices, day, now time.Time, office *int32, change func(*ratingdb.Queries, pgtype.Date, pgtype.Int4) error) error {
+func (s *Service) changeWeekOff(ctx context.Context, sc scope.Offices, by string, day, now time.Time, office *int32, off bool, reason string) error {
 	if office == nil && !sc.All || office != nil && !sc.Has(*office) {
 		return ErrNotFound
+	}
+	reason = cleanText(reason)
+	if n := utf8.RuneCountInString(reason); n == 0 || n > 220 {
+		return &InputError{"say why, in at most 220 characters"}
 	}
 	cfg, err := s.freshSettings(ctx)
 	if err != nil {
@@ -124,6 +135,7 @@ func (s *Service) changeWeekOff(ctx context.Context, sc scope.Offices, day, now 
 	if office != nil {
 		of = pgtype.Int4{Int32: *office, Valid: true}
 	}
+	week := date(sp.week)
 	return postgres.InTx(ctx, s.pool, func(tx pgx.Tx) error {
 		q := ratingdb.New(tx)
 		if office != nil {
@@ -134,18 +146,66 @@ func (s *Service) changeWeekOff(ctx context.Context, sc scope.Offices, day, now 
 			}
 		}
 		// Never in the middle of the week's settling (decideWeek).
-		if err := q.LockWeek(ctx, ratingdb.LockWeekParams{Week: date(sp.week)}); err != nil {
+		if err := q.LockWeek(ctx, ratingdb.LockWeekParams{Week: week}); err != nil {
 			return err
 		}
-		w, err := q.GetWeek(ctx, date(sp.week))
+		w, err := q.GetWeek(ctx, week)
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return err
 		}
-		if w.DecidedAt.Valid || !now.Before(sp.acceptsTill) {
-			return ErrClosed
+		if off {
+			if w.DecidedAt.Valid {
+				return ErrClosed
+			}
+			err = q.MarkWeekOff(ctx, ratingdb.MarkWeekOffParams{Week: week, OfficeID: of, Reason: reason, CreatedBy: by})
+		} else {
+			if !canTakeBack(w, sp, now) {
+				return ErrClosed
+			}
+			var n int64
+			if n, err = q.UnmarkWeekOff(ctx, ratingdb.UnmarkWeekOffParams{Week: week, OfficeID: of}); err == nil && n == 0 {
+				return ErrNotFound
+			}
+			if err == nil && w.DecidedAt.Valid {
+				err = reopenWeek(ctx, q, week, of, w.NotCounted)
+			}
 		}
-		return change(q, date(sp.week), of)
+		if err != nil {
+			return err
+		}
+		return q.LogWeekOff(ctx, ratingdb.LogWeekOffParams{Week: week, OfficeID: of, Off: off, Reason: reason, ByName: by, At: pgtype.Timestamptz{Time: now, Valid: true}})
 	})
+}
+
+// canTakeBack: a mark can be taken back while the week isn't being settled,
+// and TakeBackFor after its usual time at most.
+func canTakeBack(w ratingdb.RatingWeek, sp span, now time.Time) bool {
+	return w.DecidedAt.Valid == w.SettledAt.Valid && now.Before(sp.acceptsTill.Add(TakeBackFor))
+}
+
+// reopenWeek has a week that was settled as off settled again, where no other
+// mark covers it any more, and the admins told of it again.
+func reopenWeek(ctx context.Context, q *ratingdb.Queries, week pgtype.Date, office pgtype.Int4, why pgtype.Text) error {
+	offs, err := q.WeeksOff(ctx, week)
+	if err != nil {
+		return err
+	}
+	for _, o := range offs {
+		if !o.OfficeID.Valid {
+			return nil // the whole school is off still
+		}
+	}
+	n, err := q.ReopenWeekRows(ctx, ratingdb.ReopenWeekRowsParams{Week: week, OfficeID: office})
+	if err != nil {
+		return err
+	}
+	if n == 0 && why.String != SkipWeekOff {
+		return nil // nothing was let off by this mark
+	}
+	if err := q.ReopenWeek(ctx, week); err != nil {
+		return err
+	}
+	return q.ForgetWeekReport(ctx, week)
 }
 
 // AdminWeek is GET /v1/admin/rating/weeks: a week in the admin's branches.
@@ -160,9 +220,14 @@ type AdminWeek struct {
 	// NotCounted: why the week isn't counted for the whole school, as far as
 	// is known (its figures are 0 then); null: it is.
 	NotCounted *NotCounted `json:"not_counted"`
-	// Off are the marks of the week as off; CanMarkOff: it isn't settled yet.
-	Off        []WeekOff `json:"off"`
-	CanMarkOff bool      `json:"can_mark_off"`
+	// WaitingUntil: the usual time has passed, and the week waits until then for
+	// HolliHop's lesson days to be read; null: it doesn't.
+	WaitingUntil *time.Time `json:"waiting_until"`
+	// Off are the marks of the week as off, OffLog every mark and taking back,
+	// newest first; CanMarkOff: it isn't settled yet.
+	Off        []WeekOff       `json:"off"`
+	OffLog     []WeekOffChange `json:"off_log"`
+	CanMarkOff bool            `json:"can_mark_off"`
 	WeekCounts
 	Fines    int                `json:"fines"`
 	OpenUZS  int64              `json:"open_uzs"` // not waived
@@ -222,7 +287,7 @@ func (s *Service) AdminWeek(ctx context.Context, sc scope.Offices, day, now time
 	today := s.today(now)
 	sp := s.spanOf(monday(day), cfg)
 	out := AdminWeek{On: cfg.weekly(sp.week), WeeklyFrom: cfg.WeeklyFrom, WeekLimits: sp.limits(), ThisWeek: monday(today).Format(dayLayout), State: sp.state(today, now),
-		SettlesAt: sp.acceptsTill.UTC(), Off: []WeekOff{}, Groups: []AdminWeekGroup{}, Teachers: []AdminWeekTeacher{}}
+		SettlesAt: sp.acceptsTill.UTC(), Off: []WeekOff{}, OffLog: []WeekOffChange{}, Groups: []AdminWeekGroup{}, Teachers: []AdminWeekTeacher{}}
 	if !out.On {
 		return out, nil
 	}
@@ -249,6 +314,9 @@ func (s *Service) AdminWeek(ctx context.Context, sc scope.Offices, day, now time
 		for _, t := range r.TeacherIds {
 			teacherIDs[t] = true
 		}
+	}
+	if err := s.missingUnderMarks(ctx, q, sp, now, ids, groups, &out); err != nil {
+		return AdminWeek{}, err
 	}
 	for _, g := range groups {
 		for _, t := range g.teachers {
@@ -288,7 +356,7 @@ func (s *Service) AdminWeek(ctx context.Context, sc scope.Offices, day, now time
 			v.NotCounted = &out.NotCounted.Reason
 		}
 		rated, due, missing := g.counts()
-		teachers := g.teachers
+		teachers := whoPays(g.taught)
 		if v.Settled {
 			v.State = WeekClosed
 			due, missing = 0, 0
@@ -382,12 +450,16 @@ func (s *Service) AdminWeek(ctx context.Context, sc scope.Offices, day, now time
 // adminWeekSkip fills in whether the week is counted, and the office's marks
 // (an admin of some branches sees the school's and theirs).
 func (s *Service) adminWeekSkip(ctx context.Context, q *ratingdb.Queries, sc scope.Offices, sp span, now time.Time, out *AdminWeek) error {
+	w, err := q.GetWeek(ctx, date(sp.week))
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return err
+	}
 	offs, err := q.WeeksOff(ctx, date(sp.week))
 	if err != nil {
 		return err
 	}
 	for _, o := range offs {
-		w := WeekOff{Office: o.Office, Reason: o.Reason, By: o.CreatedBy}
+		w := WeekOff{Office: o.Office, Reason: o.Reason, By: o.CreatedBy, CanTakeBack: canTakeBack(w, sp, now)}
 		if o.OfficeID.Valid {
 			if !sc.Has(o.OfficeID.Int32) {
 				continue
@@ -396,27 +468,103 @@ func (s *Service) adminWeekSkip(ctx context.Context, q *ratingdb.Queries, sc sco
 		}
 		out.Off = append(out.Off, w)
 	}
-	w, err := q.GetWeek(ctx, date(sp.week))
-	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+	log, err := q.WeekOffLog(ctx, date(sp.week))
+	if err != nil {
 		return err
 	}
-	out.CanMarkOff = !w.DecidedAt.Valid && now.Before(sp.acceptsTill)
+	for _, l := range log {
+		c := WeekOffChange{Office: l.Office, Off: l.Off, Reason: l.Reason, By: l.ByName, At: l.At.Time.UTC()}
+		if l.OfficeID.Valid {
+			if !sc.Has(l.OfficeID.Int32) {
+				continue
+			}
+			c.OfficeID = &l.OfficeID.Int32
+		}
+		out.OffLog = append(out.OffLog, c)
+	}
+	out.CanMarkOff = !w.DecidedAt.Valid
 	if w.DecidedAt.Valid {
 		out.NotCounted = notCounted(w.NotCounted, w.Note)
 		return nil
 	}
-	why, note, err := s.schoolSkip(ctx, q, sp, false)
+	why, note, err := officeSkip(ctx, q, sp.week)
 	if err != nil {
 		return err
 	}
-	if why == SkipDays && s.today(now).Before(sp.week) {
-		why = "" // the sync reads two weeks ahead: a later one is just not read yet
-	}
-	// Closed and not settled yet: what is known already.
-	if why == "" && !now.Before(sp.closesAt) && (!w.LastRun.Valid || w.LastRun.Time.Before(sp.closesAt.Add(-LastNotice))) {
-		why = SkipWorker
+	switch {
+	case why != "":
+	case now.Before(sp.closesAt):
+		// (The sync reads two weeks ahead: a later week is just not read yet.)
+		known, err := s.daysRead(ctx, q, sp, false)
+		if err != nil {
+			return err
+		}
+		if !known && !s.today(now).Before(sp.week) {
+			why = SkipDays
+		}
+	default:
+		// Closed and not settled yet: what is known already.
+		var late bool
+		if why, note, late, err = s.schoolSkip(ctx, q, sp); err != nil {
+			return err
+		}
+		if late {
+			why = ""
+			if !now.Before(sp.acceptsTill) {
+				until := sp.acceptsTill.Add(WaitForDays).UTC()
+				out.WaitingUntil = &until
+			}
+		}
 	}
 	out.NotCounted = notCounted(pgtype.Text{String: why, Valid: why != ""}, note)
+	return nil
+}
+
+// missingUnderMarks counts, for each of the office's marks, the ratings that
+// count again when it is taken back: due but for the mark and not given; once
+// the week has closed, only those kept as due then.
+func (s *Service) missingUnderMarks(ctx context.Context, q *ratingdb.Queries, sp span, now time.Time, ids []int32, groups []*weekGroup, out *AdminWeek) error {
+	if len(out.Off) == 0 {
+		return nil
+	}
+	rows, err := q.KeptWeekRows(ctx, ratingdb.KeptWeekRowsParams{Week: date(sp.week), GroupIds: ids})
+	if err != nil {
+		return err
+	}
+	if !now.Before(sp.closesAt) {
+		why, late, err := s.factSkip(ctx, q, sp)
+		if err != nil {
+			return err
+		}
+		if why != "" && !late {
+			for i := range out.Off {
+				out.Off[i].Otherwise = &why
+			}
+			return nil
+		}
+	}
+	kept := map[groupStudent]bool{}
+	for _, r := range rows {
+		kept[groupStudent{r.GroupID, r.StudentClientID}] = true
+	}
+	for _, g := range groups {
+		var only *WeekOff // the one mark that covers the group
+		n := 0
+		for i, o := range out.Off {
+			if o.OfficeID == nil || (g.OfficeID.Valid && *o.OfficeID == g.OfficeID.Int32) {
+				only = &out.Off[i]
+				n++
+			}
+		}
+		if n != 1 {
+			continue
+		}
+		for _, st := range g.students {
+			if st.owed && !st.rated() && (now.Before(sp.closesAt) || kept[groupStudent{g.ID, st.id}]) {
+				only.Missing++
+			}
+		}
+	}
 	return nil
 }
 
@@ -458,8 +606,8 @@ func (h *Handler) adminSaveWeekly(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, r, http.StatusOK, h.settingsView(out))
 }
 
-// adminWeekOff marks a week as off, adminWeekOn takes the mark back: for one
-// of the admin's branches, or (office_id null) the whole school.
+// adminWeekOff marks a week as off, or takes the mark back: for one of the
+// admin's branches, or (office_id null) the whole school.
 func (h *Handler) adminWeekOff(w http.ResponseWriter, r *http.Request) {
 	day, ok := h.dayOf(w, r, r.PathValue("week"))
 	if !ok {
@@ -467,48 +615,32 @@ func (h *Handler) adminWeekOff(w http.ResponseWriter, r *http.Request) {
 	}
 	var in struct {
 		OfficeID *int32 `json:"office_id"`
+		Off      *bool  `json:"off"`
 		Reason   string `json:"reason"`
 	}
 	if !httpx.DecodeJSON(w, r, &in) {
 		return
 	}
-	p, _ := admin.PrincipalFrom(r.Context())
-	if err := h.svc.MarkWeekOff(r.Context(), p.Scope(), p.Name, day, h.now(), in.OfficeID, in.Reason); err != nil {
-		h.failOff(w, r, "mark a week off", err)
+	if in.Off == nil {
+		httpx.WriteError(w, r, http.StatusUnprocessableEntity, CodeInvalidRating, "off is true or false")
 		return
 	}
-	w.WriteHeader(http.StatusNoContent)
-}
-
-func (h *Handler) failOff(w http.ResponseWriter, r *http.Request, what string, err error) {
-	if errors.Is(err, ErrClosed) {
+	p, _ := admin.PrincipalFrom(r.Context())
+	change := h.svc.MarkWeekOff
+	if !*in.Off {
+		change = h.svc.UnmarkWeekOff
+	}
+	err := change(r.Context(), p.Scope(), p.Name, day, h.now(), in.OfficeID, in.Reason)
+	switch {
+	case errors.Is(err, ErrClosed) && *in.Off:
 		httpx.WriteError(w, r, http.StatusConflict, CodeRatingClosed, "this week is settled already: waive its fines instead")
-		return
+	case errors.Is(err, ErrClosed):
+		httpx.WriteError(w, r, http.StatusConflict, CodeRatingClosed, "it is too late to take this back, or the week is being settled at this moment")
+	case err != nil:
+		h.fail(w, r, "mark a week off", err)
+	default:
+		w.WriteHeader(http.StatusNoContent)
 	}
-	h.fail(w, r, what, err)
-}
-
-func (h *Handler) adminWeekOn(w http.ResponseWriter, r *http.Request) {
-	day, ok := h.dayOf(w, r, r.PathValue("week"))
-	if !ok {
-		return
-	}
-	var office *int32
-	if v := r.URL.Query().Get("office_id"); v != "" {
-		id, err := strconv.ParseInt(v, 10, 32)
-		if err != nil {
-			httpx.NotFound(w, r)
-			return
-		}
-		n := int32(id)
-		office = &n
-	}
-	p, _ := admin.PrincipalFrom(r.Context())
-	if err := h.svc.UnmarkWeekOff(r.Context(), p.Scope(), day, h.now(), office); err != nil {
-		h.failOff(w, r, "take a week off back", err)
-		return
-	}
-	w.WriteHeader(http.StatusNoContent)
 }
 
 func (h *Handler) adminWeeks(w http.ResponseWriter, r *http.Request) {

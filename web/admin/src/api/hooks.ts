@@ -807,27 +807,15 @@ export function useRatingWeek(week: string, officeId: number | undefined) {
   });
 }
 
-export function useMarkWeekOff() {
+/** Marks a week as off, for a branch or (null) the whole school, or takes the mark back. */
+export function useWeekOff() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: ({ week, officeId, reason }: { week: string; officeId: number | null; reason: string }) =>
+    mutationFn: ({ week, officeId, off, reason }: { week: string; officeId: number | null; off: boolean; reason: string }) =>
       call(
         api.PUT("/v1/admin/rating/weeks/{week}/off", {
           params: { header: CSRF, path: { week } },
-          body: { office_id: officeId, reason },
-        }),
-      ),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["rating"] }),
-  });
-}
-
-export function useUnmarkWeekOff() {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: ({ week, officeId }: { week: string; officeId: number | null }) =>
-      call(
-        api.DELETE("/v1/admin/rating/weeks/{week}/off", {
-          params: { header: CSRF, path: { week }, query: { office_id: officeId ?? undefined } },
+          body: { office_id: officeId, off, reason },
         }),
       ),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["rating"] }),

@@ -127,7 +127,7 @@ export function RatingMissedPage() {
                 </table>
               </div>
               <p className="small faint" style={{ margin: 0 }}>
-                {t('A lesson or a week with several teachers on the schedule is their shared duty: its fine is split between them.')}
+                {t('Only the main teacher pays a week’s fines: the one with the most of the group’s lessons that week. A substitute owes nothing; teachers with equally many lessons share them.')} {t('A fine of a single lesson is split between its teachers.')}
               </p>
             </section>
             <section className="stack" style={{ gap: 10 }}>

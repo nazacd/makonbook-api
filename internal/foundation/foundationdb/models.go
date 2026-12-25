@@ -1463,10 +1463,12 @@ type RatingWeek struct {
 	Week       pgtype.Date
 	EditDays   pgtype.Int2
 	LastRun    pgtype.Timestamptz
+	KnownRun   pgtype.Timestamptz
 	DecidedAt  pgtype.Timestamptz
 	NotCounted pgtype.Text
 	Note       string
 	SettledAt  pgtype.Timestamptz
+	Recounted  bool
 }
 
 type RatingWeekReport struct {
@@ -1484,6 +1486,16 @@ type RatingWeeksOff struct {
 	Reason    string
 	CreatedBy string
 	CreatedAt pgtype.Timestamptz
+}
+
+type RatingWeeksOffLog struct {
+	ID       int64
+	Week     pgtype.Date
+	OfficeID pgtype.Int4
+	Off      bool
+	Reason   string
+	ByName   string
+	At       pgtype.Timestamptz
 }
 
 type Region struct {

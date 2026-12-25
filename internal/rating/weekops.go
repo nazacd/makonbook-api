@@ -36,8 +36,10 @@ import (
 //     doubt nobody is fined, and the summary and the panel say why;
 //   - when the week is settled everything is looked at once more, and only
 //     what is still due and still not rated is fined: it can become less,
-//     never more. A fine is of those who taught the week's lessons, and who
-//     leaves takes their share along;
+//     never more. A fine is of the teacher with the most of the week's lessons
+//     (whoPays), and who leaves takes their share along;
+//   - what is due is kept in a week marked as off too, and the mark looked at
+//     only when it is settled: taken back, it is as if it had never been;
 //   - a group's week is settled once, LateArrivals after it closed, under the
 //     same lock as a save, and the database allows one fine a student and week.
 
@@ -77,6 +79,10 @@ func (s *Service) PrepareWeeks(ctx context.Context, now time.Time) (int64, error
 		for _, g := range groups {
 			byID[g.ID] = g
 		}
+		known, err := s.daysRead(ctx, q, sp, false)
+		if err != nil {
+			return total, err
+		}
 		for _, id := range ids {
 			n, err := s.prepareWeek(ctx, id, byID[id], sp, sp.closesAt.Sub(now) < LastNotice)
 			if err != nil {
@@ -84,7 +90,7 @@ func (s *Service) PrepareWeeks(ctx context.Context, now time.Time) (int64, error
 			}
 			total += n
 		}
-		if err := q.MarkWeekRun(ctx, ratingdb.MarkWeekRunParams{Week: date(sp.week), LastRun: pgtype.Timestamptz{Time: now, Valid: true}}); err != nil {
+		if err := q.MarkWeekRun(ctx, ratingdb.MarkWeekRunParams{Week: date(sp.week), LastRun: pgtype.Timestamptz{Time: now, Valid: true}, Known: known}); err != nil {
 			return total, err
 		}
 	}
@@ -143,7 +149,7 @@ func (s *Service) prepareWeek(ctx context.Context, group int32, g *weekGroup, sp
 	due := []int32{}
 	if g != nil && !g.Settled {
 		for _, st := range g.students {
-			if st.due {
+			if st.owed {
 				due = append(due, st.id)
 			}
 		}
@@ -215,9 +221,12 @@ func (s *Service) SettleWeeks(ctx context.Context, now time.Time) (int64, error)
 		if !cfg.weekly(w) || settled[w] || now.Before(sp.acceptsTill) {
 			continue
 		}
-		skip, err := s.decideWeek(ctx, sp)
+		skip, wait, err := s.decideWeek(ctx, sp, now)
 		if err != nil {
 			return fines, err
+		}
+		if wait {
+			continue
 		}
 		if skip != "" {
 			slog.WarnContext(ctx, "rating: a week isn't counted", "week", w.Format(dayLayout), "why", skip)
@@ -241,16 +250,24 @@ func (s *Service) SettleWeeks(ctx context.Context, now time.Time) (int64, error)
 }
 
 // decideWeek begins a closed week's settling: whether it counts, and if not
-// why, once and for good. From then on the office can't mark it any more.
-func (s *Service) decideWeek(ctx context.Context, sp span) (skip string, err error) {
+// why. From then on the office can't mark it any more. wait: HolliHop's lesson
+// days aren't read yet, and there is time (WaitForDays).
+func (s *Service) decideWeek(ctx context.Context, sp span, now time.Time) (skip string, wait bool, err error) {
 	err = postgres.InTx(ctx, s.pool, func(tx pgx.Tx) error {
 		q := ratingdb.New(tx)
 		if err := q.LockWeek(ctx, ratingdb.LockWeekParams{Week: date(sp.week)}); err != nil {
 			return err
 		}
-		why, note, err := s.schoolSkip(ctx, q, sp, true)
+		wait = false
+		why, note, late, err := s.schoolSkip(ctx, q, sp)
 		if err != nil {
 			return err
+		}
+		if w, err := q.GetWeek(ctx, date(sp.week)); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return err
+		} else if late && !w.DecidedAt.Valid && now.Before(sp.acceptsTill.Add(WaitForDays)) {
+			wait = true
+			return nil
 		}
 		if err := q.DecideWeek(ctx, ratingdb.DecideWeekParams{Week: date(sp.week), NotCounted: pgtype.Text{String: why, Valid: why != ""}, Note: note}); err != nil {
 			return err
@@ -259,27 +276,15 @@ func (s *Service) decideWeek(ctx context.Context, sp span) (skip string, err err
 		skip = w.NotCounted.String
 		return err
 	})
-	return skip, err
+	return skip, wait, err
 }
 
-// schoolSkip says why a week isn't counted for the whole school, or "": the
-// office marked it; HolliHop's lesson days weren't read; the worker wasn't
-// there in its last hours. over: the week is being settled, so each of its
-// days must have been read after it was over, when it is certain what was
-// held on it.
-func (s *Service) schoolSkip(ctx context.Context, q *ratingdb.Queries, sp span, over bool) (why, note string, err error) {
-	offs, err := q.WeeksOff(ctx, date(sp.week))
-	if err != nil {
-		return "", "", err
-	}
-	for _, o := range offs {
-		if !o.OfficeID.Valid {
-			return SkipWeekOff, o.Reason, nil
-		}
-	}
+// daysRead: the sync has read HolliHop's lesson days of the whole week; over:
+// each of its days after it was over, when it is certain what was held on it.
+func (s *Service) daysRead(ctx context.Context, q *ratingdb.Queries, sp span, over bool) (bool, error) {
 	reads, err := q.WeekDaysRead(ctx, date(sp.week))
 	if err != nil {
-		return "", "", err
+		return false, err
 	}
 	read := 0
 	for _, r := range reads {
@@ -288,19 +293,54 @@ func (s *Service) schoolSkip(ctx context.Context, q *ratingdb.Queries, sp span, 
 			read++
 		}
 	}
-	if read < 7 {
-		return SkipDays, "", nil
+	return read == 7, nil
+}
+
+// officeSkip is the office's mark of a week as off for the whole school.
+func officeSkip(ctx context.Context, q *ratingdb.Queries, week time.Time) (why, note string, err error) {
+	offs, err := q.WeeksOff(ctx, date(week))
+	if err != nil {
+		return "", "", err
 	}
-	if over {
-		w, err := q.GetWeek(ctx, date(sp.week))
-		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-			return "", "", err
-		}
-		if !w.LastRun.Valid || w.LastRun.Time.Before(sp.closesAt.Add(-LastNotice)) {
-			return SkipWorker, "", nil
+	for _, o := range offs {
+		if !o.OfficeID.Valid {
+			return SkipWeekOff, o.Reason, nil
 		}
 	}
 	return "", "", nil
+}
+
+// schoolSkip says why a closed week isn't counted for the whole school, or "":
+// the office marked it; the worker wasn't there in its last hours, or
+// HolliHop's lesson days weren't known in them (so nobody was told what is
+// due); or they weren't read after the week was over. late: that last one,
+// which may still change.
+func (s *Service) schoolSkip(ctx context.Context, q *ratingdb.Queries, sp span) (why, note string, late bool, err error) {
+	if why, note, err = officeSkip(ctx, q, sp.week); err != nil || why != "" {
+		return why, note, false, err
+	}
+	why, late, err = s.factSkip(ctx, q, sp)
+	return why, "", late, err
+}
+
+// factSkip is schoolSkip but for the office's marks.
+func (s *Service) factSkip(ctx context.Context, q *ratingdb.Queries, sp span) (why string, late bool, err error) {
+	w, err := q.GetWeek(ctx, date(sp.week))
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return "", false, err
+	}
+	last := sp.closesAt.Add(-LastNotice)
+	switch {
+	case !w.LastRun.Valid || w.LastRun.Time.Before(last):
+		return SkipWorker, false, nil
+	case !w.KnownRun.Valid || w.KnownRun.Time.Before(last):
+		return SkipDays, false, nil
+	}
+	read, err := s.daysRead(ctx, q, sp, true)
+	if err != nil || read {
+		return "", false, err
+	}
+	return SkipDays, true, nil
 }
 
 // settleWeek settles one group's week, as it stood on the Sunday with what is
@@ -334,31 +374,31 @@ func (s *Service) settleWeek(ctx context.Context, group int32, week time.Time, f
 			return settle(outcomeExcused, "", nil, all...)
 		}
 		g := groups[0]
-		if g.skip != "" {
-			return settle(outcomeExcused, g.skip, nil, all...)
+		if why := g.notCounted(); why != nil {
+			return settle(outcomeExcused, *why, nil, all...)
 		}
 		missed := func(r ratingdb.OpenWeekObligationsRow) bool {
 			st := g.student(r.StudentClientID)
 			return st != nil && st.due && !st.rated()
 		}
-		if g.unwritten && slices.ContainsFunc(rows, missed) {
+		if (g.unwritten || len(g.taught) == 0) && slices.ContainsFunc(rows, missed) {
 			return settle(outcomeExcused, SkipTeachers, nil, all...)
 		}
+		pay := whoPays(g.taught)
 		for _, r := range rows {
 			if !missed(r) {
 				outcome := outcomeExcused
 				if st := g.student(r.StudentClientID); st != nil && st.rated() {
 					outcome = outcomeRated
 				}
-				if err := settle(outcome, "", nil, r.ID); err != nil {
+				if err := settle(outcome, "", pay, r.ID); err != nil {
 					return err
 				}
 				continue
 			}
-			// Those who taught the week's lessons share it equally; the share of
-			// one who has gone (they weren't among r's teachers while the week
-			// was open) is nobody's.
-			owe := slices.DeleteFunc(slices.Clone(r.TeacherIds), func(t int32) bool { return !slices.Contains(g.taught, t) })
+			// The share of one who has gone (they weren't among r's teachers
+			// when the week closed) is nobody's.
+			owe := slices.DeleteFunc(slices.Clone(pay), func(t int32) bool { return !slices.Contains(r.TeacherIds, t) })
 			if len(owe) == 0 {
 				if err := settle(outcomeExcused, "", nil, r.ID); err != nil {
 					return err
@@ -366,8 +406,8 @@ func (s *Service) settleWeek(ctx context.Context, group int32, week time.Time, f
 				continue
 			}
 			amount := fine
-			if len(owe) < len(g.taught) {
-				amount = fine / len(g.taught) * len(owe)
+			if len(owe) < len(pay) {
+				amount = fine / len(pay) * len(owe)
 			}
 			if err := settle(outcomeMissed, "", owe, r.ID); err != nil {
 				return err
@@ -383,10 +423,13 @@ func (s *Service) settleWeek(ctx context.Context, group int32, week time.Time, f
 	return fines, err
 }
 
+// groupsNamed is how many groups not counted the summary names.
+const groupsNamed = 10
+
 // skipWords are the reasons as the admins' summary says them.
 var skipWords = map[string]string{
 	SkipWeekOff: "the office marked it as a week off",
-	SkipDays:    "HolliHop's lesson days of the week weren't read to its end, so it isn't known which lessons were held",
+	SkipDays:    "HolliHop's lesson days of the week couldn't be read, so it isn't known which lessons were held",
 	SkipWorker:  "the platform was down in the week's last hours",
 }
 
@@ -429,6 +472,9 @@ func weekSummary(ctx context.Context, q *ratingdb.Queries, w ratingdb.Unreported
 		return "", nil
 	}
 	head := fmt.Sprintf("Weekly ratings, %s %d: ", weekWords(w.Week.Time), w.Week.Time.AddDate(0, 0, 6).Year())
+	if w.Recounted {
+		head += "counted after all, the mark as a week off was taken back. "
+	}
 	if w.NotCounted.Valid {
 		msg := head + "this week was not counted, and nobody is fined: " + skipWords[w.NotCounted.String]
 		if w.Note != "" {
@@ -448,8 +494,20 @@ func weekSummary(ctx context.Context, q *ratingdb.Queries, w ratingdb.Unreported
 		}
 		more = append(more, what+".")
 	}
-	if w.NoTeachers > 0 {
-		more = append(more, "Not counted: "+plural(int(w.NoTeachers), "group")+", because it isn't known who taught one of the lessons.")
+	groups, err := q.WeekGroupsNoTeacher(ctx, w.Week)
+	if err != nil {
+		return "", err
+	}
+	if len(groups) > 0 {
+		var names []string
+		for _, g := range groups[:min(len(groups), groupsNamed)] {
+			names = append(names, g.Name)
+		}
+		what := "Not counted, because it isn't known who taught one of the lessons: " + strings.Join(names, ", ")
+		if n := len(groups) - len(names); n > 0 {
+			what += fmt.Sprintf(" and %d more", n)
+		}
+		more = append(more, what+".")
 	}
 	if w.Expected == 0 {
 		if len(more) == 0 {

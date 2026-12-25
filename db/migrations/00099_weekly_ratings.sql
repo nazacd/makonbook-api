@@ -78,20 +78,25 @@ CREATE INDEX week_lesson_teachers_day_idx ON week_lesson_teachers (day);
 
 -- A week as it goes. edit_days: the extra days it was given, when the setting
 -- was lowered since. last_run: when the worker last looked at it while it was
--- open. decided_at: its settling began, with not_counted (null: counted) and
--- note; settled_at: done.
+-- open, and known_run when HolliHop's lesson days were read then: the teachers
+-- were told what is due. decided_at: its settling began, with not_counted (null: counted) and
+-- note; settled_at: done; recounted: counted after a mark as off was taken
+-- back, when the admins had been told it wasn't.
 CREATE TABLE rating_weeks (
     week        date PRIMARY KEY CHECK (extract(isodow FROM week) = 1),
     edit_days   smallint CHECK (edit_days BETWEEN 0 AND 14),
     last_run    timestamptz,
+    known_run   timestamptz,
     decided_at  timestamptz,
     not_counted text CHECK (not_counted IN ('week_off', 'days_unknown', 'worker_down')),
     note        text NOT NULL DEFAULT '',
-    settled_at  timestamptz
+    settled_at  timestamptz,
+    recounted   boolean NOT NULL DEFAULT false
 );
 
 -- Weeks the office marked as off, for a branch or (office_id null) the whole
--- school: nothing is due in them.
+-- school: nobody is asked or fined. What would be due is kept all the same,
+-- so that a week taken back is counted as if it had never been marked.
 CREATE TABLE rating_weeks_off (
     id         bigserial PRIMARY KEY,
     week       date NOT NULL CHECK (extract(isodow FROM week) = 1),
@@ -102,9 +107,22 @@ CREATE TABLE rating_weeks_off (
 );
 CREATE UNIQUE INDEX rating_weeks_off_one_idx ON rating_weeks_off (week, coalesce(office_id, 0));
 
+-- Every mark and every taking back, with who, when and why.
+CREATE TABLE rating_weeks_off_log (
+    id        bigserial PRIMARY KEY,
+    week      date NOT NULL,
+    office_id integer REFERENCES offices ON DELETE CASCADE,
+    off       boolean NOT NULL,                 -- marked; false: taken back
+    reason    text NOT NULL,
+    by_name   text NOT NULL,
+    at        timestamptz NOT NULL
+);
+CREATE INDEX rating_weeks_off_log_week_idx ON rating_weeks_off_log (week);
+
 -- What came for a student's week, so that the same request sent again is
 -- known for what it is: when each rating was made, and that one was taken
--- back. saved_at: by the phone's clock (null: not said); content: what was sent.
+-- back. saved_at: by the phone's clock (null: not said, a request like any
+-- other); content: what was sent.
 CREATE TABLE week_rating_saves (
     id                bigserial PRIMARY KEY,
     group_id          integer NOT NULL REFERENCES groups ON DELETE CASCADE,
@@ -171,6 +189,7 @@ DROP TRIGGER rating_no_lesson_due_in_weeks ON rating_obligations;
 DROP FUNCTION rating_no_lesson_due_in_weeks();
 DROP TABLE rating_week_reports;
 DROP TABLE week_rating_saves;
+DROP TABLE rating_weeks_off_log;
 DROP TABLE rating_weeks_off;
 DROP TABLE rating_weeks;
 DROP TABLE week_lesson_teachers;

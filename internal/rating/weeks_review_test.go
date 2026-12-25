@@ -1,6 +1,7 @@
 package rating
 
 import (
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -73,6 +74,9 @@ func TestAWeekNotRead(t *testing.T) {
 			e.exec(change)
 			if n := e.wholeWeek("2027-01-04"); n != 0 {
 				t.Fatalf("fines: %d", n)
+			}
+			if n := e.tick(at("2027-01-12", "12:00")); n != 0 { // the last moment to have read it
+				t.Fatalf("fines on Tuesday: %d", n)
 			}
 			// A week the sync hasn't come to yet is no reason to worry.
 			if aw, err := e.svc.AdminWeek(t.Context(), scope.Offices{All: true}, day("2027-03-15"), at("2027-01-11", "13:00")); err != nil || aw.NotCounted != nil || aw.Groups[0].NotCounted != nil {
@@ -298,14 +302,16 @@ func TestMarkingAWeekOff(t *testing.T) {
 		office *int32
 		want   error
 	}{"the school, by a branch's admin": {novza, nil, ErrNotFound}, "another branch": {novza, &two, ErrNotFound}} {
-		if err := e.svc.MarkWeekOff(ctx, c.sc, "Aziz", week, mon, c.office, ""); err == nil || err != c.want { //nolint:errorlint // the plain error
+		if err := e.svc.MarkWeekOff(ctx, c.sc, "Aziz", week, mon, c.office, "x"); err == nil || err != c.want { //nolint:errorlint // the plain error
 			t.Errorf("%s: %v", name, err)
 		}
 	}
-	if err := e.svc.MarkWeekOff(ctx, all, "Aziz", day("2027-01-02"), mon, nil, ""); err != ErrWeeklyOff { //nolint:errorlint // the plain error
+	if err := e.svc.MarkWeekOff(ctx, all, "Aziz", day("2027-01-02"), mon, nil, "x"); err != ErrWeeklyOff { //nolint:errorlint // the plain error
 		t.Errorf("before the switch: %v", err)
 	}
-	// Marked for the school, taken back (what was due doesn't come back: the week has closed), and for Novza alone.
+	if err := e.svc.MarkWeekOff(ctx, all, "Aziz", week, mon, nil, " \x00"); !errors.As(err, new(*InputError)) {
+		t.Errorf("without a reason: %v", err)
+	}
 	if err := e.svc.MarkWeekOff(ctx, novza, "Aziz", week, mon, &one, " Power\x00 cut "); err != nil {
 		t.Fatal(err)
 	}
@@ -323,11 +329,11 @@ func TestMarkingAWeekOff(t *testing.T) {
 		t.Fatalf("the summary: %q %v", told, err)
 	}
 	// Settled: no mark, and none taken back.
-	if err := e.svc.MarkWeekOff(ctx, all, "Aziz", week, at("2027-01-11", "12:01"), nil, ""); err != ErrClosed { //nolint:errorlint // the plain error
+	if err := e.svc.MarkWeekOff(ctx, all, "Aziz", week, at("2027-01-11", "12:01"), nil, "x"); err != ErrClosed { //nolint:errorlint // the plain error
 		t.Errorf("after it was settled: %v", err)
 	}
-	if err := e.svc.UnmarkWeekOff(ctx, all, week, at("2027-01-11", "12:01"), &one); err != ErrClosed { //nolint:errorlint // the plain error
-		t.Errorf("taking it back after: %v", err)
+	if err := e.svc.UnmarkWeekOff(ctx, all, "Aziz", week, at("2027-01-18", "12:00"), &one, "x"); err != ErrClosed { //nolint:errorlint // the plain error
+		t.Errorf("taking it back a week after: %v", err)
 	}
 	// The next week, for the whole school and ahead: nothing is due, no reminder; taken back in time it is due again.
 	next := day("2027-01-11")
@@ -335,10 +341,10 @@ func TestMarkingAWeekOff(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.tick(at("2027-01-12", "15:00"))
-	if d := e.due("2027-01-11"); d != "" {
-		t.Fatalf("due in a week off: %s", d)
+	if tw, err := e.svc.TeacherWeek(ctx, 3, next, at("2027-01-12", "15:00")); err != nil || tw.Due != 0 || *tw.Groups[0].NotCounted != SkipWeekOff {
+		t.Fatalf("due in a week off: %+v %v", tw, err)
 	}
-	if err := e.svc.UnmarkWeekOff(ctx, all, next, at("2027-01-13", "10:00"), nil); err != nil {
+	if err := e.svc.UnmarkWeekOff(ctx, all, "Aziz", next, at("2027-01-13", "10:00"), nil, "x"); err != nil {
 		t.Fatal(err)
 	}
 	e.tick(at("2027-01-13", "15:00"))
@@ -382,7 +388,7 @@ func TestALessonNobodyWroteDown(t *testing.T) {
 	}
 	var told notes
 	if _, err := e.svc.ReportWeeks(t.Context(), day("2027-01-11"), &told, ""); err != nil || len(told) != 1 ||
-		told[0] != "Weekly ratings, 4 to 10 January 2027: 2 due, 2 given, 0 missed.\nNot counted: 1 group, because it isn't known who taught one of the lessons." {
+		told[0] != "Weekly ratings, 4 to 10 January 2027: 2 due, 2 given, 0 missed.\nNot counted, because it isn't known who taught one of the lessons: Math." {
 		t.Fatalf("the summary: %q %v", told, err)
 	}
 	aw, err := e.svc.AdminWeek(t.Context(), scope.Offices{All: true}, day("2027-01-04"), at("2027-01-11", "13:00"))
@@ -420,27 +426,10 @@ func TestTheTeacherOfTheDay(t *testing.T) {
 	}
 }
 
-// F5: without the phone's times, the same rating of a teacher within some
-// minutes is the request again; a teacher may still go back to a first score.
-func TestTheSameRequestWithoutTimes(t *testing.T) {
+// F5: a rating taken back, and one saved whose answer was lost.
+func TestTheSameRequestAgain(t *testing.T) {
 	e := newWeek(t)
 	fri := at("2027-01-08", "19:00")
-	put := func(teacher int32, after time.Duration, v float64) WeekResult {
-		t.Helper()
-		return e.save(teacher, 8, fri.Add(after), all5(11, v)).Results[0]
-	}
-	put(3, 0, 4)
-	put(4, time.Minute, 2)
-	if r := put(3, 2*time.Minute, 4); r.Status != SaveOlder || r.Rating.Grade != 2 {
-		t.Fatalf("sent again: %+v %+v", r, r.Rating)
-	}
-	if r := put(3, 30*time.Minute, 4); r.Status != SaveSaved || r.Rating.Grade != 4 {
-		t.Fatalf("half an hour later it is a new one: %+v", r)
-	}
-	put(3, 31*time.Minute, 5)
-	if r := put(3, 32*time.Minute, 4); r.Status != SaveSaved || r.Rating.Grade != 4 {
-		t.Fatalf("back to one's own first score: %+v", r)
-	}
 	// One taken back doesn't come again with an old request.
 	sent, saved := fri.Add(time.Hour), fri.Add(time.Hour)
 	in := all5(12, 3)
@@ -470,14 +459,19 @@ func TestTheSameRequestWithoutTimes(t *testing.T) {
 	}
 }
 
-// F2: a lesson HolliHop names no teacher for isn't put on the other one.
+// N5: a lesson HolliHop names no teacher for says nothing; the others count.
 func TestALessonWithNoTeacher(t *testing.T) {
 	e := newWeek(t)
 	e.exec(`DELETE FROM week_lesson_teachers; UPDATE schedule_items SET teacher_ids = '{}' WHERE id = 2; UPDATE rating_groups SET required = false WHERE group_id = 7`)
-	if n := e.wholeWeek("2027-01-04"); n != 0 {
+	if n := e.wholeWeek("2027-01-04"); n != 2 {
 		t.Fatalf("fines: %d", n)
 	}
-	if n := e.count(`SELECT count(*) FROM week_obligations WHERE not_counted = 'teachers_unknown'`); n != 2 {
-		t.Fatalf("not counted: %d", n)
+	if m, err := e.svc.Missed(t.Context(), 4, day("2027-01-01")); err != nil || m.OpenUZS != 10000 {
+		t.Fatalf("the other lesson's teacher owes %d %v", m.OpenUZS, err)
+	}
+	// None of its lessons has one: nobody can be asked.
+	e.exec(`UPDATE schedule_items SET teacher_ids = '{}' WHERE id = 3`)
+	if n := e.wholeWeek("2027-01-11"); n != 0 {
+		t.Fatalf("nobody's group: %d", n)
 	}
 }

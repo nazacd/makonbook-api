@@ -33,9 +33,12 @@ const (
 	LateArrivals = 12 * time.Hour
 	// WeekBatch is the most students saved in one request.
 	WeekBatch = 100
-	// Resent is how soon after a rating the same one of the same teacher is
-	// the request sent again, when the client doesn't say when it was saved.
-	Resent = 10 * time.Minute
+	// WaitForDays is how long a week's settling waits for the sync to read
+	// HolliHop's lesson days, before the week isn't counted.
+	WaitForDays = 24 * time.Hour
+	// TakeBackFor is how long after the usual settling a mark as a week off
+	// can still be taken back: later the fines would come out of nowhere.
+	TakeBackFor = 7 * 24 * time.Hour
 	// clockSlack is how far a phone's clock may go back between saving and
 	// sending without having jumped.
 	clockSlack = time.Minute
@@ -71,7 +74,7 @@ const (
 	SkipWeekOff  = "week_off"         // the office marked it as off
 	SkipDays     = "days_unknown"     // HolliHop's lesson days weren't read (to the week's end)
 	SkipWorker   = "worker_down"      // the platform didn't follow the week to its end
-	SkipTeachers = "teachers_unknown" // a group's: nobody knows who taught one of its lessons
+	SkipTeachers = "teachers_unknown" // a group's: nobody wrote down who taught one of its lessons, or none has a teacher
 )
 
 // How a save went for one student.
@@ -153,8 +156,9 @@ type weekStudent struct {
 	joined      *time.Time           // nil: not known, taken as always
 	days        []time.Time          // the lessons of the week they are in the group for
 	marks       map[time.Time]string // of those: present, late, absent; missing: not known
-	due         bool
-	why         string // why not due
+	owed        bool                 // must be rated, if the office's mark as a week off weren't there
+	due         bool                 // must be rated
+	why         string               // why not due
 	rating      *ratingdb.WeekRatingsRow
 	lessons     []ratingdb.WeekLessonRatingsRow
 }
@@ -196,14 +200,38 @@ type weekGroup struct {
 	ratingdb.WeekGroupsRow
 	lessons  []time.Time        // the lessons of the week, in order
 	added    map[time.Time]bool // those the admins added
-	teachers []int32            // of those lessons, as far as is known: who a missed rating is shared by
-	// taught are the teachers written down on the lessons' own days; unwritten:
-	// one of the lessons has none, or nobody was named for it.
-	taught    []int32
+	teachers []int32            // of those lessons, as far as is known: who can rate the week
+	// taught are the teachers of each lesson that has any: those written down
+	// on its own day, or the schedule's for one that hasn't been held.
+	// unwritten: nobody wrote down one of the lessons.
+	taught    [][]int32
 	unwritten bool
-	skip      string // why the week isn't counted for the group; "": it is
+	skip      string // why the week isn't counted for the group; "": it is, but for off
+	off       bool   // the office marked it as a week off
 	students  []*weekStudent
 	cal       *weekCalendar
+}
+
+// whoPays says whose a missed rating's fine is, from the teachers of each of
+// the group's lessons of the week: only the main teacher's (the owner, 26
+// December 2026), who is the one with the most of them. A stand-in or a teacher
+// with fewer owes nothing; only those with equally many share it.
+func whoPays(lessons [][]int32) []int32 {
+	n, most := map[int32]int{}, 0
+	for _, teachers := range lessons {
+		for _, t := range teachers {
+			n[t]++
+			most = max(most, n[t])
+		}
+	}
+	var out []int32
+	for t, lessons := range n {
+		if lessons == most {
+			out = append(out, t)
+		}
+	}
+	slices.Sort(out)
+	return out
 }
 
 // weekCalendar is a group's calendar in a week, with what the schedule says of
@@ -388,10 +416,10 @@ func weekSkips(ctx context.Context, q *ratingdb.Queries, week time.Time, groups 
 	for _, g := range groups {
 		for _, o := range offs {
 			if !o.OfficeID.Valid || o.OfficeID == g.OfficeID {
-				g.skip = SkipWeekOff
+				g.off = true
 			}
 		}
-		if w.NotCounted.Valid {
+		if w.NotCounted.Valid && w.NotCounted.String != SkipWeekOff {
 			g.skip = w.NotCounted.String
 		}
 	}
@@ -470,18 +498,18 @@ func (s *Service) weekLessons(ctx context.Context, q *ratingdb.Queries, ids []in
 			}
 			g.lessons = append(g.lessons, d)
 			who, known := taught[groupDay{id, d}]
-			if known && len(who) > 0 {
-				g.taught = append(g.taught, who...)
-			} else {
+			if !known {
 				g.unwritten = true
 				who = g.cal.teachersNow(d)
 			}
-			g.teachers = append(g.teachers, who...)
+			// (A lesson HolliHop names nobody for says nothing: the others do.)
+			if len(who) > 0 {
+				g.taught = append(g.taught, who)
+				g.teachers = append(g.teachers, who...)
+			}
 		}
 		slices.Sort(g.teachers)
 		g.teachers = slices.Compact(g.teachers)
-		slices.Sort(g.taught)
-		g.taught = slices.Compact(g.taught)
 	}
 	return nil
 }
@@ -550,6 +578,10 @@ func (s *Service) weekStudents(ctx context.Context, q *ratingdb.Queries, ids []i
 			}
 		}
 		st.why = s.notDue(g, st)
+		st.owed = st.why == ""
+		if g.off && st.why != NotDueNotRequired {
+			st.why = NotDueNotCounted
+		}
 		st.due = st.why == ""
 		g.students = append(g.students, st)
 	}
@@ -703,17 +735,24 @@ type TeacherWeekGroup struct {
 	Required bool   `json:"required"`
 	State    string `json:"state"`
 	// NotCounted: why nothing is due in the group this week; null: it is counted.
-	NotCounted *string  `json:"not_counted"`
-	Lessons    []string `json:"lessons"`
-	OpensOn    *string  `json:"opens_on"`
+	NotCounted *string `json:"not_counted"`
+	// Pays: a missed rating's fine would be this teacher's (or a share of it);
+	// false for a stand-in, who can rate the week all the same.
+	Pays    bool     `json:"pays"`
+	Lessons []string `json:"lessons"`
+	OpensOn *string  `json:"opens_on"`
 	WeekCounts
 }
 
 func (g *weekGroup) notCounted() *string {
-	if g.skip == "" {
-		return nil
+	switch {
+	case g.off:
+		why := SkipWeekOff
+		return &why
+	case g.skip != "":
+		return &g.skip
 	}
-	return &g.skip
+	return nil
 }
 
 func dates(days []time.Time) []string {
@@ -758,7 +797,7 @@ func (s *Service) TeacherWeek(ctx context.Context, teacher int32, day, now time.
 	}
 	for _, g := range groups {
 		one := out.add(g)
-		out.Groups = append(out.Groups, TeacherWeekGroup{ID: g.ID, Name: g.Name, Office: g.Office, Required: g.Required, State: g.state(sp, today, now), NotCounted: g.notCounted(),
+		out.Groups = append(out.Groups, TeacherWeekGroup{ID: g.ID, Name: g.Name, Office: g.Office, Required: g.Required, State: g.state(sp, today, now), NotCounted: g.notCounted(), Pays: slices.Contains(whoPays(g.taught), teacher),
 			Lessons: dates(g.lessons), OpensOn: g.opensOn(), WeekCounts: one})
 	}
 	for _, o := range s.openWeeks(cfg, now) {
@@ -918,7 +957,7 @@ func (s *Service) WeekSheet(ctx context.Context, teacher, group int32, day, now 
 		Lessons: dates(g.lessons), Rules: cfg.rules(), Students: make([]WeekSheetStudent, 0, len(g.students))}
 	out.Group.ID, out.Group.Name = g.ID, g.Name
 	out.Rated, out.Due, out.Missing = g.counts()
-	names, err := q.TeacherNames(ctx, g.teachers)
+	names, err := q.TeacherNames(ctx, whoPays(g.taught))
 	if err != nil {
 		return WeekSheet{}, err
 	}
@@ -1146,11 +1185,11 @@ func (s *Service) saveOne(ctx context.Context, tx pgx.Tx, q *ratingdb.Queries, g
 	if in.SavedAt != nil {
 		saved = stamp(in.SavedAt.Truncate(time.Microsecond))
 	}
-	// The same request again: it is as it was then. (Without saved_at only
-	// after somebody else's: a teacher may go back to their own first score.)
-	if in.SavedAt != nil || (has && old.TeacherID != teacher) {
+	// The same request again, by the phone's saved_at: it is as it was then.
+	// (Without one it is a request like any other, made when it came.)
+	if in.SavedAt != nil {
 		first, err := q.SameSave(ctx, ratingdb.SameSaveParams{GroupID: g.ID, StudentClientID: in.ClientID, Week: date(sp.week), TeacherID: teacher, Content: content,
-			SavedAt: saved, Resent: stamp(now.Add(-Resent))})
+			SavedAt: saved})
 		if err != nil {
 			return WeekResult{}, err
 		}
