@@ -107,6 +107,9 @@ var teacherRefs = []teacherRef{
 	{Table: "sat_teacher_merges", Column: "into_id"},
 	{Table: "teacher_portraits", Column: "teacher_id"},
 
+	// The school's employees (spec 44).
+	{Table: "staff", Column: "teacher_id"},
+
 	// The panel's history (the access itself by hand).
 	{Table: "admin_access_changes", Column: "member_id", Where: "x.member_type = 'Teacher'"},
 	{Table: "admin_access_changes", Column: "by_id", Where: "x.by_type = 'Teacher'"},

@@ -2153,3 +2153,99 @@ export function useHomeworkAlerts(day: string, officeId: number | undefined) {
     placeholderData: keepPreviousData,
   });
 }
+
+// ---- The school's employees (spec 44, the staff right) ----
+
+export type Employee = Schemas["Employee"];
+export type EmployeeInput = Schemas["EmployeeInput"];
+export type EmployeeLink = Schemas["EmployeeLink"];
+export type EmployeePerson = Schemas["EmployeePerson"];
+export type EmployeesListing = Schemas["EmployeesListing"];
+
+const employeesKey = ["employees"] as const;
+
+/** Everyone on the employees' list, those still working first, with the branches to choose from. */
+export function useEmployees() {
+  return useQuery({
+    queryKey: employeesKey,
+    queryFn: () => call(api.GET("/v1/admin/employees")),
+  });
+}
+
+/** Teachers, HolliHop's employees and panel accounts an employee can be joined to, by name (two letters at least). */
+export function useEmployeePeople(q: string) {
+  return useQuery({
+    queryKey: ["employees", "people", q],
+    queryFn: () => call(api.GET("/v1/admin/employees/people", { params: { query: { q } } })),
+    enabled: q.length >= 2,
+    placeholderData: keepPreviousData,
+    staleTime: 30_000,
+    retry: false, // a person is waiting on the answer
+  });
+}
+
+/** After any change: the list (and the people's links) again, the signed-in
+ * person's own photo, and the portraits, since a teacher's photo is theirs. */
+function afterEmployeeChange(qc: ReturnType<typeof useQueryClient>) {
+  void qc.invalidateQueries({ queryKey: employeesKey });
+  void qc.invalidateQueries({ queryKey: meKey });
+  void qc.invalidateQueries({ queryKey: ["sat"] });
+}
+
+/** A change the API answers with the employee: written into the list at once, then everything refetched. */
+function useEmployeeWrite<V>(fn: (v: V) => Promise<Employee>) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: fn,
+    onSuccess: (e) => {
+      qc.setQueryData<EmployeesListing>(employeesKey, (d) =>
+        d && {
+          ...d,
+          employees: d.employees.some((x) => x.id === e.id) ? d.employees.map((x) => (x.id === e.id ? e : x)) : [...d.employees, e],
+        },
+      );
+      afterEmployeeChange(qc);
+    },
+  });
+}
+
+/** Adds an employee (id null) or changes one: the whole record each time. */
+export function useSaveEmployee() {
+  return useEmployeeWrite(({ id, body }: { id: number | null; body: EmployeeInput }) =>
+    call(
+      id === null
+        ? api.POST("/v1/admin/employees", { params: { header: CSRF }, body })
+        : api.PUT("/v1/admin/employees/{id}", { params: { header: CSRF, path: { id } }, body }),
+    ),
+  );
+}
+
+export function useDeleteEmployee() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: number) => call(api.DELETE("/v1/admin/employees/{id}", { params: { header: CSRF, path: { id } } })),
+    onSuccess: (_, id) => {
+      qc.setQueryData<EmployeesListing>(employeesKey, (d) => d && { ...d, employees: d.employees.filter((x) => x.id !== id) });
+      afterEmployeeChange(qc);
+    },
+  });
+}
+
+/** Sets an employee's photo: the picture is sent as it is (a JPEG the page made). A teacher's becomes their portrait. */
+export function useSetEmployeePhoto() {
+  return useEmployeeWrite(({ id, image }: { id: number; image: Blob }) =>
+    call(
+      api.PUT("/v1/admin/employees/{id}/photo", {
+        params: { header: CSRF, path: { id } },
+        body: image as unknown as string,
+        bodySerializer: (b: unknown) => b as BodyInit,
+        headers: { "Content-Type": image.type || "image/jpeg" },
+      }),
+    ),
+  );
+}
+
+/** Takes an employee's photo away, a teacher's portrait with it. */
+export function useRemoveEmployeePhoto() {
+  return useEmployeeWrite((id: number) => call(api.DELETE("/v1/admin/employees/{id}/photo", { params: { header: CSRF, path: { id } } })));
+}

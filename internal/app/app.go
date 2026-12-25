@@ -42,6 +42,7 @@ import (
 	"github.com/nazacd/makonbook-api/internal/roadmap"
 	"github.com/nazacd/makonbook-api/internal/satresults"
 	"github.com/nazacd/makonbook-api/internal/school"
+	"github.com/nazacd/makonbook-api/internal/staff"
 	"github.com/nazacd/makonbook-api/internal/support"
 	"github.com/nazacd/makonbook-api/internal/system"
 	"github.com/nazacd/makonbook-api/internal/system/systemdb"
@@ -282,6 +283,14 @@ func Handler(d Deps) http.Handler {
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	// The school's employees (spec 44): the Employees page, and their photos
+	// for anyone signed in (the profile shows their own).
+	var staffHH staff.HolliHop
+	if d.HolliHop != nil {
+		staffHH = d.HolliHop
+	}
+	staffSvc := staff.NewService(d.Pool, staffHH, satresults.NewService(d.Pool, nil))
+	staff.NewHandler(staffSvc).RegisterAdmin(mux, adminHandler.Need(admin.RightStaff), adminHandler.Require)
 	// Where each office belongs in both statistics (spec 38.5): the Online
 	// department, an offline branch in a region, or left out.
 	placesSvc := places.NewService(d.Pool)
