@@ -1,0 +1,73 @@
+package examtests
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"image"
+	"image/color"
+	"image/jpeg"
+	"image/png"
+	"slices"
+
+	"golang.org/x/image/draw"
+)
+
+// Light pictures of an import's pages and questions, for a phone on a slow
+// connection (Options.QuestionCuts): JPEGs, small enough to load at once.
+
+const (
+	pageWidth    = 1100 // a whole page's light picture, in pixels
+	pageQuality  = 72
+	lightPageDPI = 130 // pages with no question, drawn only for this
+)
+
+// light is img as a JPEG at most width pixels wide, on white.
+func light(img image.Image, width, quality int) []byte {
+	b := img.Bounds()
+	w, h := b.Dx(), b.Dy()
+	if w > width {
+		w, h = width, max(1, h*width/w)
+	}
+	out := image.NewRGBA(image.Rect(0, 0, w, h))
+	draw.Draw(out, out.Bounds(), image.NewUniform(color.White), image.Point{}, draw.Src)
+	if w == b.Dx() {
+		draw.Draw(out, out.Bounds(), img, b.Min, draw.Over)
+	} else {
+		draw.CatmullRom.Scale(out, out.Bounds(), img, b, draw.Over, nil)
+	}
+	var body bytes.Buffer
+	if err := jpeg.Encode(&body, out, &jpeg.Options{Quality: quality}); err != nil {
+		return nil // never: the encoder fails only on its writer
+	}
+	return body.Bytes()
+}
+
+func (s *Importer) lightPage(ctx context.Context, b Book, page int, img image.Image) error {
+	key, err := b.Put(ctx, fmt.Sprintf("page-%d.jpg", page), light(img, pageWidth, pageQuality), "image/jpeg")
+	if err != nil {
+		return err
+	}
+	return b.SetPage(ctx, page, key)
+}
+
+// lightPages keeps a light picture of the pages that have none yet.
+func (s *Importer) lightPages(ctx context.Context, b Book, pdf []byte, pages int, done []int) error {
+	for page := 1; page <= pages; page++ {
+		if slices.Contains(done, page) {
+			continue
+		}
+		drawn, err := s.Tools.Render(ctx, pdf, []int{page}, lightPageDPI)
+		if err != nil {
+			return err
+		}
+		img, err := png.Decode(bytes.NewReader(drawn[page]))
+		if err != nil {
+			return err
+		}
+		if err := s.lightPage(ctx, b, page, img); err != nil {
+			return err
+		}
+	}
+	return nil
+}
