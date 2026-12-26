@@ -235,10 +235,9 @@ func TestTelegramSignIn(t *testing.T) {
 		t.Errorf("linked: %v", r.body)
 	}
 
-	// b) The phone is student 1's: Telegram is linked to them; must still
-	// replace the default password.
+	// b) The phone is student 1's: Telegram proves their number for this session.
 	r = a.tgSignIn(a.tgClaims(7002, "998902001234"))
-	if u := r.body["user"].(map[string]any); u["id"] != float64(1) || u["telegram"] != true || u["must_change_password"] != true {
+	if u := r.body["user"].(map[string]any); u["id"] != float64(1) || u["telegram"] != true || u["must_change_password"] != false {
 		t.Errorf("by phone: %v", r.body)
 	}
 	// and a teacher's.

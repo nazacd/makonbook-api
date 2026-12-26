@@ -184,8 +184,8 @@ func TestRoadmaps(t *testing.T) {
 		obj(mp["current"])["university"] != "Example University" || obj(maps[1])["id"] != "english-foundation" {
 		t.Errorf("enrolled roadmaps: %v", maps)
 	}
-	if r := do("GET", "/v1/me", student, nil); r.body["onboarded"] != true {
-		t.Errorf("an enrolled student is onboarded: %v", r.body)
+	if r := do("GET", "/v1/me", student, nil); r.body["onboarded"] != false {
+		t.Errorf("an enrolled student still needs a goal: %v", r.body)
 	}
 	if r := do("POST", "/v1/me/onboarding", student, onboarding); r.status != http.StatusConflict || r.code() != CodeNotNeeded {
 		t.Errorf("an enrolled student onboarding: %v", r)

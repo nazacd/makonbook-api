@@ -404,6 +404,9 @@ func (s *Service) telegramSignIn(ctx context.Context, tx pgx.Tx, ticket, deviceI
 		return LoginResult{}, p, "", err
 	}
 	res, err = s.signInPerson(ctx, q, p, deviceID)
+	if err == nil {
+		err = markPhoneProof(ctx, tx, &res, p, acc.Phone)
+	}
 	return res, p, acc.PhotoURL, err
 }
 

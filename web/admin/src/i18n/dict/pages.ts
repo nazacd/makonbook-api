@@ -3,6 +3,21 @@ import type { Dict } from '../types';
 // The pages in src/pages: attendance, HolliHop, rating, parents, activity, reports, Arena moderation, admins.
 
 export const ru: Dict = {
+  'English': 'Английский',
+  'Advanced': 'Продвинутый',
+  'Pre-SAT': 'Подготовительный',
+  'Foundation': 'Базовый',
+  'Level Check contacts': 'Контакты тестирования',
+  'Reload contacts': 'Обновить контакты',
+  'Submitted at': 'Время отправки',
+  'Student name': 'Имя ученика',
+  'Contact number': 'Контактный номер',
+  'Test subject': 'Предмет теста',
+  'Placement result': 'Результат тестирования',
+  'Awaiting result': 'Ожидается результат',
+  'No Level Check contacts yet': 'Заявок на тестирование пока нет',
+  'Newer contacts': 'Более новые заявки',
+  'Older contacts': 'Более ранние заявки',
   // Admins (Access.tsx).
   'HolliHop teacher {id}': 'Преподаватель HolliHop {id}',
   'HolliHop employee {id}': 'Сотрудник HolliHop {id}',
@@ -797,6 +812,22 @@ export const ru: Dict = {
 };
 
 export const uz: Dict = {
+  'English': 'Ingliz tili',
+  'Advanced': 'Yuqori',
+  'Pre-SAT': 'Pre-SAT',
+  'Foundation': 'Boshlangʻich',
+  'Level Check contacts': 'Daraja testi arizalari',
+  'Reload contacts': 'Arizalarni yangilash',
+  'Submitted at': 'Yuborilgan vaqt',
+  'Student name': 'Oʻquvchi ismi',
+  'Contact number': 'Aloqa raqami',
+  'Test subject': 'Test fani',
+  'Placement result': 'Test natijasi',
+  'Awaiting result': 'Natija kutilmoqda',
+  'No Level Check contacts yet': 'Hozircha arizalar yoʻq',
+  'Newer contacts': 'Yangi arizalar',
+  'Older contacts': 'Oldingi arizalar',
+
   // Admins (Access.tsx).
   'HolliHop teacher {id}': 'HolliHop oʻqituvchisi {id}',
   'HolliHop employee {id}': 'HolliHop xodimi {id}',

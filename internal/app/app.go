@@ -30,6 +30,7 @@ import (
 	"github.com/nazacd/makonbook-api/internal/parentpages"
 	"github.com/nazacd/makonbook-api/internal/parents"
 	"github.com/nazacd/makonbook-api/internal/people"
+	"github.com/nazacd/makonbook-api/internal/placement"
 	"github.com/nazacd/makonbook-api/internal/places"
 	"github.com/nazacd/makonbook-api/internal/platform/alert"
 	"github.com/nazacd/makonbook-api/internal/platform/httpx"
@@ -271,6 +272,7 @@ func Handler(d Deps) http.Handler {
 	}
 	adminHandler := admin.NewHandler(admin.NewService(d.Pool, d.HolliHop), panel, d.TrustProxy, d.SecureCookies)
 	adminHandler.Register(mux)
+	placement.Register(mux, d.Pool, authHandler.RequireContent, adminHandler.Need(admin.RightAttendance), d.TrustProxy)
 	tutorHandler.RegisterAdmin(mux, adminHandler.Need(admin.RightReports)) // Mako's reported answers (spec 45.5)
 	ratingHandler.RegisterAdmin(mux, adminHandler.Need(admin.RightRating), adminHandler.Need(admin.RightExams))
 	if courses != nil {

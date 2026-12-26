@@ -81,6 +81,7 @@ export const AREAS: Area[] = [
     icon: CalendarCheck,
     tabs: [
       { to: '/lessons', label: msg('Lessons'), right: 'attendance', also: ['/sessions'] },
+      { to: '/placement', label: msg('Level Check contacts'), right: 'attendance' },
       { to: '/corrections', label: msg('Teacher corrections'), right: 'attendance' },
     ],
   },

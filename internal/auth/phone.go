@@ -54,6 +54,12 @@ func (s *Service) StartMyPhone(ctx context.Context, pr Principal, raw, ip string
 	if s.sms == nil {
 		return ErrSMSOff
 	}
+	if pr.MustChangePassword {
+		if _, err := s.loginPhone(ctx, pr, raw); err != nil {
+			return err
+		}
+		return s.StartPhone(ctx, raw, purposeVerify, ip)
+	}
 	if _, err := s.phoneless(ctx, pr); err != nil {
 		return err
 	}
@@ -62,6 +68,36 @@ func (s *Service) StartMyPhone(ctx context.Context, pr Principal, raw, ip string
 
 // VerifyMyPhone checks that code and adds the phone (applyPhone).
 func (s *Service) VerifyMyPhone(ctx context.Context, pr Principal, raw, code, deviceID string) (LoginResult, error) {
+	if pr.MustChangePassword {
+		person, err := s.loginPhone(ctx, pr, raw)
+		if err != nil {
+			return LoginResult{}, err
+		}
+		phone, use, err := s.rightPhoneCode(ctx, raw, code, purposeVerify)
+		if err != nil {
+			return LoginResult{}, err
+		}
+		tx, err := s.db.Begin(ctx)
+		if err != nil {
+			return LoginResult{}, err
+		}
+		defer func() { _ = tx.Rollback(ctx) }()
+		q := authdb.New(tx)
+		if err = use(ctx, q); err != nil {
+			return LoginResult{}, err
+		}
+		login, err := s.openSession(ctx, q, person, deviceID, true)
+		if err != nil {
+			return LoginResult{}, err
+		}
+		if err = markPhoneProof(ctx, tx, &login, person, phone); err != nil {
+			return LoginResult{}, err
+		}
+		if err = q.RevokeSession(ctx, pr.SessionID); err != nil {
+			return LoginResult{}, err
+		}
+		return login, tx.Commit(ctx)
+	}
 	u, err := s.phoneless(ctx, pr)
 	if err != nil {
 		return LoginResult{}, err
@@ -125,7 +161,10 @@ func (s *Service) applyPhone(ctx context.Context, u people.Person, phone string,
 			}
 		}
 		res, err = s.signInPerson(ctx, q, target, deviceID)
-		return err
+		if err != nil {
+			return err
+		}
+		return markPhoneProof(ctx, tx, &res, target, phone)
 	})
 	if err != nil {
 		return LoginResult{}, err
@@ -268,4 +307,28 @@ func (s *Service) MergeWebAccount(ctx context.Context, from int32, toKind string
 		}
 		return people.SettleSelfAccountConflict(ctx, tx, o.Kind, o.ID, phone)
 	})
+}
+
+func (s *Service) loginPhone(ctx context.Context, pr Principal, raw string) (people.Person, error) {
+	p, err := s.people.Get(ctx, pr.Kind, pr.ID)
+	if err != nil {
+		return p, err
+	}
+	if phone, ok := uzbekPhone(raw); !ok || phone != p.LoginPhone {
+		return p, ErrInvalidPhone
+	}
+	return p, nil
+}
+
+// A phone proved during a provider sign-in or an account merge is already
+// sufficient for that new session. Never trust a different provider number.
+func markPhoneProof(ctx context.Context, tx pgx.Tx, res *LoginResult, p people.Person, phone string) error {
+	if !res.Principal.MustChangePassword || phone == "" || phone != p.LoginPhone {
+		return nil
+	}
+	if _, err := tx.Exec(ctx, "UPDATE auth_sessions SET verified_login_phone=$1 WHERE id=$2", phone, res.Principal.SessionID); err != nil {
+		return err
+	}
+	res.Principal.MustChangePassword = false
+	return nil
 }

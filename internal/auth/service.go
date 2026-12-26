@@ -365,7 +365,14 @@ func (s *Service) Authenticate(ctx context.Context, token string) (Principal, er
 	}
 
 	_, custom := ownPassword(row.PasswordHash, row.PasswordChangedAt, p)
-	return Principal{SessionID: row.ID, Kind: p.Kind, ID: p.ID, MustChangePassword: usesDefault(p, custom), Registered: p.Registered,
+	// A phone-derived temporary password alone cannot unlock student data.
+	pending := usesDefault(p, custom)
+	if pending && p.LoginPhone != "" {
+		if err := s.db.QueryRow(ctx, "SELECT verified_login_phone IS DISTINCT FROM $2 FROM auth_sessions WHERE id=$1", row.ID, p.LoginPhone).Scan(&pending); err != nil {
+			return Principal{}, err
+		}
+	}
+	return Principal{SessionID: row.ID, Kind: p.Kind, ID: p.ID, MustChangePassword: pending, Registered: p.Registered,
 		NeedsPhone: p.Registered && p.LoginPhone == "", Office: p.Office}, nil
 }
 
@@ -582,6 +589,11 @@ func (s *Service) Profile(ctx context.Context, pr Principal, today time.Time) (P
 			if prof.Onboarded, err = s.onboarded(ctx, p.ID); err != nil {
 				return Profile{}, fmt.Errorf("onboarded: %w", err)
 			}
+		}
+	}
+	if !p.Registered && p.Kind == people.KindStudent {
+		if err := s.db.QueryRow(ctx, "SELECT EXISTS(SELECT FROM student_goals WHERE student_client_id=$1 AND target_math IS NOT NULL AND target_rw IS NOT NULL)", p.ID).Scan(&prof.Onboarded); err != nil {
+			return Profile{}, err
 		}
 	}
 	if p.Kind == people.KindTeacher && s.support != nil {

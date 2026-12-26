@@ -473,11 +473,11 @@ func TestAddPhoneMerges(t *testing.T) {
 	}
 
 	// Student 1's number: U goes into student 1, who keeps the default
-	// password (must change it, as at any login).
+	// password and has just proved the number.
 	r := a.addPhone(token, "+998902001234")
 	o, _ := r.body["user"].(map[string]any)
 	if r.status != http.StatusOK || o["id"] != float64(1) || o["email"] != "aziz.web@example.com" || o["google"] != true ||
-		o["telegram"] != true || o["must_change_password"] != true || o["status"] != StatusEnrolled {
+		o["telegram"] != true || o["must_change_password"] != false || o["status"] != StatusEnrolled {
 		t.Fatalf("merge: %d %v", r.status, r.body)
 	}
 	for sql, want := range map[string]int{
@@ -656,5 +656,36 @@ func TestNamesChecked(t *testing.T) {
 	}
 	if len(check.seen) != 3 || check.seen[2].Kind != moderation.KindName || check.seen[2].PersonKind != "student" || check.seen[2].Text != "username: aziz.k" {
 		t.Errorf("checked: %+v", check.seen)
+	}
+}
+
+func TestTemporaryPasswordPhoneProof(t *testing.T) {
+	a := setupAccounts(t, nil)
+	phone := "+998902001234"
+	token, _ := a.mustLogin(phone, "1234")
+	start := func(number string) response {
+		return a.do("POST", "/v1/me/phone/start", token, map[string]string{"phone": number})
+	}
+	if r := start("+998935550010"); r.status == 200 {
+		t.Fatal("accepted a different phone")
+	}
+	if r := start(phone); r.status != 200 {
+		t.Fatal(r)
+	}
+	code := a.sms.code(t, phone, 1)
+	r := a.do("POST", "/v1/me/phone/verify", token, map[string]string{"phone": phone, "code": code})
+	if r.status != 200 {
+		t.Fatal(r)
+	}
+	session := r.body["token"].(string)
+	if p, err := a.svc.Authenticate(t.Context(), session); err != nil || p.MustChangePassword {
+		t.Fatalf("still locked: %v %v", p, err)
+	}
+	if _, err := a.svc.Authenticate(t.Context(), token); err == nil {
+		t.Error("old session not rotated")
+	}
+	_, profile := a.mustLogin(phone, "1234")
+	if profile["must_change_password"] != true {
+		t.Error("a separate session must verify too")
 	}
 }

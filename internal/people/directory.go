@@ -142,6 +142,9 @@ func SetSelfPhone(ctx context.Context, db peopledb.DBTX, id int32, phone string)
 func MergeSelfStudent(ctx context.Context, db peopledb.DBTX, from, toStudent int32) error {
 	q := peopledb.New(db)
 	if toStudent != 0 {
+		if _, err := db.Exec(ctx, "UPDATE placement_attempts SET student=$1 WHERE student=$2", toStudent, from); err != nil {
+			return fmt.Errorf("move Level Checks: %w", err)
+		}
 		for _, move := range []func(context.Context) error{
 			func(ctx context.Context) error {
 				return q.MoveStudentAttempts(ctx, peopledb.MoveStudentAttemptsParams{ToID: toStudent, FromID: from})

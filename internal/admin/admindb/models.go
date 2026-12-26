@@ -341,15 +341,16 @@ type AttendanceSession struct {
 }
 
 type AuthSession struct {
-	ID         int64
-	TokenHash  []byte
-	PersonKind string
-	PersonID   int32
-	DeviceID   string
-	CreatedAt  pgtype.Timestamptz
-	LastSeenAt pgtype.Timestamptz
-	ExpiresAt  pgtype.Timestamptz
-	RevokedAt  pgtype.Timestamptz
+	ID                 int64
+	TokenHash          []byte
+	PersonKind         string
+	PersonID           int32
+	DeviceID           string
+	CreatedAt          pgtype.Timestamptz
+	LastSeenAt         pgtype.Timestamptz
+	ExpiresAt          pgtype.Timestamptz
+	RevokedAt          pgtype.Timestamptz
+	VerifiedLoginPhone pgtype.Text
 }
 
 type AuthTicket struct {
@@ -1376,6 +1377,21 @@ type Photo struct {
 	ContentType string
 	Data        []byte
 	CreatedAt   pgtype.Timestamptz
+}
+
+type PlacementAttempt struct {
+	ID         int64
+	TicketHash []byte
+	Subject    string
+	StartedAt  pgtype.Timestamptz
+	FinishedAt pgtype.Timestamptz
+	FirstName  pgtype.Text
+	LastName   pgtype.Text
+	Phone      pgtype.Text
+	Answers    []byte
+	Score      pgtype.Int2
+	Level      pgtype.Text
+	Student    pgtype.Int4
 }
 
 type PracticeAttempt struct {

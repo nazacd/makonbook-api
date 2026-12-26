@@ -1,3 +1,4 @@
+import { PlacementPage } from "./pages/Placement";
 import {
   MutationCache,
   QueryCache,
@@ -81,6 +82,7 @@ const router = createBrowserRouter([
       { path: "issues", element: <IssuesPage /> },
       { path: "data-quality", element: <Navigate to="/issues" replace /> },
       { path: "parents", element: <ParentsPage /> },
+      { path: "placement", element: <PlacementPage /> },
       { path: "activity", element: <ActivityPage /> },
       { path: "rating", element: <Navigate to="/rating/missed" replace /> },
       { path: "rating/calendars", element: <RatingCalendarsPage /> },
