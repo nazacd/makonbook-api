@@ -533,7 +533,10 @@ func (s *Service) Bookings(ctx context.Context, teacher int32, offset, limit int
 	if out.Coming, _, err = s.bookingsOf(ctx, q, p); err != nil {
 		return out, err
 	}
-	p.Coming, p.Page, p.Skip = false, int32(limit), int32(offset) //nolint:gosec // checked
-	out.Past, out.PastTotal, err = s.bookingsOf(ctx, q, p)
+	p.Coming, p.Page, p.Skip = false, int32(limit), int32(offset)                                               //nolint:gosec // checked
+	if out.Past, out.PastTotal, err = s.bookingsOf(ctx, q, p); err == nil && len(out.Past) == 0 && offset > 0 { // past the end
+		p.Page, p.Skip = 1, 0
+		_, out.PastTotal, err = s.bookingsOf(ctx, q, p)
+	}
 	return out, err
 }

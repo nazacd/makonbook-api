@@ -13,7 +13,7 @@ CREATE TABLE support_bookings (
     teacher_id    integer NOT NULL REFERENCES teachers ON DELETE CASCADE,  -- who booked
     session_id    uuid NOT NULL REFERENCES support_sessions,
     only_mine     boolean NOT NULL DEFAULT false, -- nobody else joins
-    maybe_ok      boolean NOT NULL DEFAULT false, -- booked though a student may have a lesson then (the teacher saw it)
+    maybe_known   text[] NOT NULL DEFAULT '{}',   -- the lessons students may have then that the teacher saw when choosing the time
     note          text NOT NULL DEFAULT '',       -- the support teacher's to read, never the students'
     cancelled_at  timestamptz,
     cancelled_by  text CHECK (cancelled_by IN ('student', 'support_teacher', 'teacher', 'office')),

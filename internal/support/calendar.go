@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"sort"
+	"strconv"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgtype"
@@ -380,6 +381,17 @@ func (c *calendar) clashesOf(students []int32, start, end time.Time, names map[i
 	}
 	return out
 }
+
+// lessonKeys name each student's lesson among clashes.
+func lessonKeys(clashes []Clash) []string {
+	out := []string{}
+	for _, c := range clashes {
+		out = append(out, strconv.Itoa(int(c.Student.ID))+"/"+lessonKey(c.Busy))
+	}
+	return out
+}
+
+func lessonKey(b Busy) string { return strconv.FormatInt(b.StartsAt.Unix(), 10) + "/" + b.Name }
 
 // clashText: "Ali Valiyev has English B then." or "3 students have lessons then."
 func clashText(clashes []Clash) string {

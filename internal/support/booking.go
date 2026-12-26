@@ -390,7 +390,7 @@ func (s *Service) Book(ctx context.Context, teacher int32, in BookInput) (out Bo
 			return err
 		}
 		if id, err = q.InsertBooking(ctx, supportdb.InsertBookingParams{Key: key, TeacherID: teacher, SessionID: session.ID,
-			OnlyMine: in.OnlyMine, MaybeOk: p.maybe, Note: note}); err != nil {
+			OnlyMine: in.OnlyMine, MaybeKnown: p.maybe, Note: note}); err != nil {
 			return err
 		}
 		booker, err := bookerName(ctx, q, id, session.ID)
@@ -428,7 +428,7 @@ type placing struct {
 	start    time.Time
 	end      time.Time
 	onlyMine bool
-	maybe    bool // place says so: a student may have a lesson then
+	maybe    []string // place says so: the lessons students may have then
 }
 
 // place finds or makes the session of a booking, with places for its
@@ -462,7 +462,7 @@ func (s *Service) place(ctx context.Context, q *supportdb.Queries, p *placing, b
 		return none, err
 	}
 	after := s.now().Add(notice(p.t.NoticeHours))
-	p.maybe = len(c.perhaps(p.students, p.start, p.end, p.names, but.students)) > 0
+	p.maybe = lessonKeys(c.perhaps(p.students, p.start, p.end, p.names, but.students))
 	if p.join != "" {
 		if clashes := c.clashes(p.students, p.start, p.end, p.names, but.students); len(clashes) > 0 {
 			return none, &SlotError{Message: clashText(clashes) + " Please choose another time.", Clashes: clashes,
@@ -907,10 +907,8 @@ func (s *Service) addTo(ctx context.Context, q *supportdb.Queries, h heldBooking
 	if err != nil {
 		return err
 	}
-	if len(c.perhaps(added, start, end, names, pgtype.UUID{})) > 0 {
-		if err := q.SetMaybeOK(ctx, supportdb.SetMaybeOKParams{ID: h.b.ID, MaybeOk: true}); err != nil {
-			return err
-		}
+	if err := q.SetMaybeKnown(ctx, supportdb.SetMaybeKnownParams{ID: h.b.ID, More: true, Known: lessonKeys(c.perhaps(added, start, end, names, pgtype.UUID{}))}); err != nil {
+		return err
 	}
 	if clashes := c.clashes(added, start, end, names, pgtype.UUID{}); len(clashes) > 0 {
 		return &SlotError{Message: clashText(clashes) + " Please choose another time.", Clashes: clashes,
@@ -990,7 +988,7 @@ func (s *Service) move(ctx context.Context, q *supportdb.Queries, h heldBooking,
 			Capacity: seats(was.Capacity, len(students)), Open: was.Open}); err != nil {
 			return none, err
 		}
-		if err := q.SetMaybeOK(ctx, supportdb.SetMaybeOKParams{ID: h.b.ID, MaybeOk: len(c.perhaps(students, start, end, names, but.students)) > 0}); err != nil {
+		if err := q.SetMaybeKnown(ctx, supportdb.SetMaybeKnownParams{ID: h.b.ID, Known: lessonKeys(c.perhaps(students, start, end, names, but.students))}); err != nil {
 			return none, err
 		}
 		if err := q.ForgetReminders(ctx, uuidString(was.ID)); err != nil {
@@ -1017,7 +1015,7 @@ func (s *Service) move(ctx context.Context, q *supportdb.Queries, h heldBooking,
 	if err := q.SetOnlyMine(ctx, supportdb.SetOnlyMineParams{ID: h.b.ID, OnlyMine: h.b.OnlyMine}); err != nil {
 		return none, err
 	}
-	if err := q.SetMaybeOK(ctx, supportdb.SetMaybeOKParams{ID: h.b.ID, MaybeOk: p.maybe}); err != nil {
+	if err := q.SetMaybeKnown(ctx, supportdb.SetMaybeKnownParams{ID: h.b.ID, Known: p.maybe}); err != nil {
 		return none, err
 	}
 	for _, id := range students {

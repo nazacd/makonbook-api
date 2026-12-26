@@ -37,6 +37,30 @@ type Problem struct {
 	Message  string   `json:"message"`
 	Students []Person `json:"students"` // code lesson: who
 	Sure     bool     `json:"sure"`     // code lesson: false when they may have it (an extra lesson of their group)
+
+	tell []telling // what is told of it, each once
+}
+
+// telling is one thing to tell of a problem: a lesson, or the problem itself.
+type telling struct{ key, message string }
+
+// lessonsToTell are the lessons among clashes, one telling each.
+func lessonsToTell(clashes []Clash) []telling {
+	out := []telling{}
+	of := map[string][]Clash{}
+	for _, c := range clashes {
+		key := ProblemLesson + ":" + lessonKey(c.Busy)
+		if !c.Busy.Sure {
+			key += "?"
+		}
+		if of[key] = append(of[key], c); len(of[key]) == 1 {
+			out = append(out, telling{key: key})
+		}
+	}
+	for i := range out {
+		out[i].message = clashText(of[out[i].key])
+	}
+	return out
 }
 
 // planned is a planned session to look at.
@@ -124,8 +148,13 @@ func (s *Service) problems(ctx context.Context, q *supportdb.Queries, sessions [
 		p := at[b.SessionID]
 		who := called[p.support]
 		clashes := lessonsOnly(c.clashes(in[b.ID], p.start, p.end, names, p.id))
-		if len(clashes) == 0 && !b.MaybeOk { // one the teacher hasn't seen when they chose the time
-			clashes = c.perhaps(in[b.ID], p.start, p.end, names, p.id)
+		// Those the teacher saw when they chose the time are their decision.
+		news := slices.DeleteFunc(c.perhaps(in[b.ID], p.start, p.end, names, p.id), func(cl Clash) bool {
+			return slices.Contains(b.MaybeKnown, lessonKeys([]Clash{cl})[0])
+		})
+		tell := lessonsToTell(slices.Concat(clashes, news))
+		if len(clashes) == 0 {
+			clashes = news
 		}
 		has := c.supportBusy(p.support, p.start, p.end)
 		pr := &Problem{Students: []Person{}, Sure: true}
@@ -149,6 +178,9 @@ func (s *Service) problems(ctx context.Context, q *supportdb.Queries, sessions [
 			pr.Code, pr.Message = ProblemDetached, who+" isn't the support teacher of "+name(b.FirstName, b.LastName)+" any more."
 		default:
 			continue
+		}
+		if pr.tell = tell; pr.Code != ProblemLesson {
+			pr.tell = []telling{{pr.Code, pr.Message}}
 		}
 		out[b.ID] = pr
 	}
@@ -176,7 +208,8 @@ func (c *calendar) supportBusy(support int32, start, end time.Time) *Busy {
 }
 
 // TellProblems tells the support teacher and the teacher who booked of what
-// changed under a booking, once for each time and kind of problem. It answers
+// changed under a booking, once for each time and kind of problem, and once for
+// each lesson over it. It answers
 // how many bookings were told of. The worker runs it, also after each sync.
 func (s *Service) TellProblems(ctx context.Context) (int, error) {
 	q := supportdb.New(s.pool)
@@ -206,22 +239,28 @@ func (s *Service) TellProblems(ctx context.Context) (int, error) {
 			continue
 		}
 		p := at[b.SessionID]
-		key := strings.Join([]string{"support-problem", uuidString(b.ID), p.start.Format("200601021504"), pr.Code}, ":")
-		if !pr.Sure {
-			key += "?"
-		}
+		head := strings.Join([]string{"support-problem", uuidString(b.ID), p.start.Format("200601021504"), ""}, ":")
 		title := "Look at a booked lesson: " + topic[b.SessionID]
-		what := s.when(p.start) + ". " + pr.Message + " The lesson still stands. You can move it or cancel it."
 		wrote := false
 		err := postgres.InTx(ctx, s.pool, func(tx pgx.Tx) error {
-			var err error
-			if wrote, err = push.Notify(ctx, tx, push.Notice{PersonKind: push.KindTeacher, PersonID: b.TeacherID, Kind: "support", Title: title, Body: what,
-				Link: bookingLink(b.ID), Dedup: key + ":b", Expires: p.start}); err != nil || !wrote || pr.Code == ProblemOff {
-				return err
+			wrote = false
+			for _, one := range pr.tell {
+				what := s.when(p.start) + ". " + one.message + " The lesson still stands. You can move it or cancel it."
+				fresh, err := push.Notify(ctx, tx, push.Notice{PersonKind: push.KindTeacher, PersonID: b.TeacherID, Kind: "support", Title: title, Body: what,
+					Link: bookingLink(b.ID), Dedup: head + one.key + ":b", Expires: p.start})
+				if err != nil {
+					return err
+				}
+				wrote = wrote || fresh
+				if !fresh || pr.Code == ProblemOff {
+					continue
+				}
+				if _, err := push.Notify(ctx, tx, push.Notice{PersonKind: push.KindTeacher, PersonID: p.support, Kind: "support", Title: title,
+					Body: "Booked by " + name(b.FirstName, b.LastName) + ", " + what, Link: "/support", Dedup: head + one.key + ":s", Expires: p.start}); err != nil {
+					return err
+				}
 			}
-			_, err = push.Notify(ctx, tx, push.Notice{PersonKind: push.KindTeacher, PersonID: p.support, Kind: "support", Title: title,
-				Body: "Booked by " + name(b.FirstName, b.LastName) + ", " + what, Link: "/support", Dedup: key + ":s", Expires: p.start})
-			return err
+			return nil
 		})
 		if err != nil {
 			return told, err

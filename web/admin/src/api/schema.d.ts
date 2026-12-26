@@ -25393,7 +25393,7 @@ export interface operations {
                         coming: components["schemas"]["SupportBooking"][];
                         /** @description Latest first, a page */
                         past: components["schemas"]["SupportBooking"][];
-                        /** @description How many past ones there are (0 on a page past the end) */
+                        /** @description How many past ones there are */
                         past_total: number;
                     };
                 };

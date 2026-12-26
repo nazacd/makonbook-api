@@ -1926,7 +1926,7 @@ type SupportBooking struct {
 	TeacherID    int32
 	SessionID    pgtype.UUID
 	OnlyMine     bool
-	MaybeOk      bool
+	MaybeKnown   []string
 	Note         string
 	CancelledAt  pgtype.Timestamptz
 	CancelledBy  pgtype.Text

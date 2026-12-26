@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"math/rand/v2"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -330,6 +331,60 @@ func TestEverythingAtOnce(t *testing.T) {
 	} {
 		if n := count(t, pool, sql); n != 0 {
 			t.Errorf("%s: %d", what, n)
+		}
+	}
+}
+
+// The second pass: a possible clash the teacher hasn't seen is told, though
+// they booked in spite of another; each new lesson once.
+func TestEachNewPossibleClashIsTold(t *testing.T) {
+	svc, pool, _ := bookingSetup(t)
+	ctx := t.Context()
+	extra := func(id, group int, from, to string) {
+		exec(t, pool, fmt.Sprintf(`INSERT INTO schedule_items (id, group_id, begin_date, end_date, begin_time, end_time, weekdays, classroom, teacher_ids)
+			VALUES (%d, %d, '2026-12-10', '2026-12-10', '%s', '%s', 8, '', '{4}')`, id, group, from, to))
+	}
+	tell := func(want int) {
+		t.Helper()
+		if n, err := svc.TellProblems(ctx); err != nil || n != want {
+			t.Fatalf("told %d, want %d: %v", n, want, err)
+		}
+	}
+	exec(t, pool, `UPDATE enrollments SET weekdays = 2 WHERE group_id = 17; INSERT INTO enrollments (group_id, student_client_id, weekdays) VALUES (17, 12, 2)`)
+	extra(21, 7, "16:00", "17:00")
+	b := mustBook(t, svc, 3, BookInput{Key: key(1), StudentIDs: []int32{11, 12}, StartsAt: dec(10, 16, 0), TopicID: 101})
+	tell(0) // they saw it
+	extra(22, 17, "16:30", "17:30")
+	if b, _ = svc.Booking(ctx, 3, b.ID); b.Problem == nil || b.Problem.Sure || len(b.Problem.Students) != 2 {
+		t.Fatalf("the second: %+v", b.Problem)
+	}
+	tell(1)
+	tell(0)
+	if m := last(told(t, pool, "teacher", 3)); !strings.Contains(m, "2 students may have a lesson then.") {
+		t.Fatalf("Sarvar: %s", m)
+	}
+	// A third, and the second goes: only the third is told, once.
+	extra(23, 17, "16:15", "16:45")
+	tell(1)
+	exec(t, pool, `DELETE FROM schedule_items WHERE id = 22`)
+	tell(0)
+	// The same for lessons that are surely theirs: the next one is told too.
+	exec(t, pool, `UPDATE enrollments SET weekdays = 0 WHERE group_id = 17`)
+	tell(1)
+	exec(t, pool, `UPDATE enrollments SET weekdays = 0 WHERE group_id = 7`)
+	tell(1)
+	tell(0)
+}
+
+func TestPastTotalOnAnyPage(t *testing.T) {
+	svc, pool, _ := bookingSetup(t)
+	exec(t, pool, `WITH s AS (INSERT INTO support_sessions (teacher_id, topic_id, starts_at, ends_at, capacity, status)
+			SELECT 5, 101, '2026-12-01 10:00Z'::timestamptz - i * interval '4 hours', '2026-12-01 11:00Z'::timestamptz - i * interval '4 hours', 5, 'done'
+			FROM generate_series(1, 5) i RETURNING id)
+		INSERT INTO support_bookings (key, teacher_id, session_id) SELECT gen_random_uuid(), 3, id FROM s`)
+	for _, offset := range []int{0, 4, 5, 100} {
+		if l, err := svc.Bookings(t.Context(), 3, offset, 2); err != nil || l.PastTotal != 5 || len(l.Past) != min(2, max(0, 5-offset)) {
+			t.Errorf("from %d: %d of %d %v", offset, len(l.Past), l.PastTotal, err)
 		}
 	}
 }

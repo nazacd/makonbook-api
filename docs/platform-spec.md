@@ -2526,7 +2526,7 @@ Built in `internal/support`: `calendar.go` (who is free when), `booking.go` (boo
   cancel. The lessons are HolliHop's lesson days as far as the sync has read them (14 days), then the weekly schedule. A student with days
   of their own in HolliHop surely has the group's lessons on those days, and those of them moved to another day. Any other lesson of the group (an extra one, with a schedule
   item of its own) **may** be theirs: it is shown as a **possible clash** (`maybe`, "Bek may have Math A then"), such a time doesn't "suit" and comes after those that do, and the teacher decides. One that
-  appears later under a booking is told as a problem; one the teacher saw when choosing the time isn't told again (`support_bookings.maybe_ok`).
+  appears later under a booking is told as a problem; one the teacher saw when choosing the time isn't told again (`support_bookings.maybe_known`); each new lesson over a booking is told once.
 - **`GET /v1/teacher/support-bookings/options?group_id=&students=&topic_id=&booking_id=`**: everything to book with, in
   one call, for a phone (a booking from the group's list in four taps): the support teacher or why there is no booking now; the topics,
   the three booked last and a proposed one; the group's students with what they have at those times; the free times (every half hour, and right after
@@ -2562,7 +2562,7 @@ Built in `internal/support`: `calendar.go` (who is free when), `booking.go` (boo
   advisory lock each), then the session and its requests, always in that order.
 
 ```
-support_bookings   (id uuid, key, teacher_id → teachers, session_id, only_mine, maybe_ok, note, cancelled_at, cancelled_by, cancel_reason) UNIQUE (teacher_id, key)
+support_bookings   (id uuid, key, teacher_id → teachers, session_id, only_mine, maybe_known, note, cancelled_at, cancelled_by, cancel_reason) UNIQUE (teacher_id, key)
 support_requests   + booking_id, asked (the student did), asked_topic_id, cancel_detail ('booker' | 'session')
 support_sessions   + booked (made for a booking)
 support_topics     + written (a teacher's own words; its names are apart from the office's)

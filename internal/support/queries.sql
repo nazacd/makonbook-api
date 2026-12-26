@@ -627,8 +627,8 @@ WHERE s.teacher_id = @teacher_id AND s.status = 'scheduled' AND s.open AND s.sta
 ORDER BY s.starts_at;
 
 -- name: InsertBooking :one
-INSERT INTO support_bookings (key, teacher_id, session_id, only_mine, maybe_ok, note)
-VALUES (@key, @teacher_id, @session_id, @only_mine, @maybe_ok, @note)
+INSERT INTO support_bookings (key, teacher_id, session_id, only_mine, maybe_known, note)
+VALUES (@key, @teacher_id, @session_id, @only_mine, @maybe_known::text[], @note)
 RETURNING id;
 
 -- name: BookingByKey :one
@@ -656,7 +656,7 @@ WHERE id = @id AND cancelled_at IS NULL;
 
 -- The bookings in sessions, the first made first.
 -- name: BookingsIn :many
-SELECT b.id, b.session_id, b.teacher_id, b.note, b.maybe_ok, b.cancelled_at, b.cancelled_by,
+SELECT b.id, b.session_id, b.teacher_id, b.note, b.maybe_known, b.cancelled_at, b.cancelled_by,
        coalesce(t.first_name_custom, t.first_name)::text AS first_name, coalesce(t.last_name_custom, t.last_name)::text AS last_name
 FROM support_bookings b JOIN teachers t ON t.id = b.teacher_id
 WHERE b.session_id = ANY (@session_ids::uuid[])
@@ -699,9 +699,10 @@ UPDATE support_sessions SET open = @open, updated_at = now() WHERE id = @id;
 -- name: SetOnlyMine :exec
 UPDATE support_bookings SET only_mine = @only_mine, updated_at = now() WHERE id = @id;
 
--- Whether the teacher was told that a student may have a lesson then.
--- name: SetMaybeOK :exec
-UPDATE support_bookings SET maybe_ok = @maybe_ok WHERE id = @id;
+-- The lessons students may have then that the teacher saw (more: beside those
+-- they saw before).
+-- name: SetMaybeKnown :exec
+UPDATE support_bookings SET maybe_known = CASE WHEN @more::bool THEN maybe_known ELSE '{}' END || @known::text[] WHERE id = @id;
 
 -- A session that moved is reminded of again.
 -- name: ForgetReminders :exec

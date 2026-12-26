@@ -970,7 +970,7 @@ func (s *Service) MoveSession(ctx context.Context, teacher int32, id string, sta
 				continue
 			}
 			// They haven't seen who may have a lesson then: that is told.
-			if err := q.SetMaybeOK(ctx, supportdb.SetMaybeOKParams{ID: b.ID}); err != nil {
+			if err := q.SetMaybeKnown(ctx, supportdb.SetMaybeKnownParams{ID: b.ID, Known: []string{}}); err != nil {
 				return err
 			}
 			if err := s.tellBooker(ctx, q, b.TeacherID, b.ID, "Support lesson moved: "+was.TopicName, moved+" "+who+" moved it."); err != nil {

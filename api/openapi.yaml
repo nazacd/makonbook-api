@@ -5150,7 +5150,7 @@ paths:
                     properties:
                       coming: { type: array, items: { $ref: "#/components/schemas/SupportBooking" }, description: "By time, all of them on every page" }
                       past: { type: array, items: { $ref: "#/components/schemas/SupportBooking" }, description: "Latest first, a page" }
-                      past_total: { type: integer, description: "How many past ones there are (0 on a page past the end)" }
+                      past_total: { type: integer, description: How many past ones there are, on every page }
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
         "422": { $ref: "#/components/responses/Error" }

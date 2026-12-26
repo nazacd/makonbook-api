@@ -636,7 +636,7 @@ func (q *Queries) BookingStudents(ctx context.Context, bookingIds []pgtype.UUID)
 }
 
 const bookingsIn = `-- name: BookingsIn :many
-SELECT b.id, b.session_id, b.teacher_id, b.note, b.maybe_ok, b.cancelled_at, b.cancelled_by,
+SELECT b.id, b.session_id, b.teacher_id, b.note, b.maybe_known, b.cancelled_at, b.cancelled_by,
        coalesce(t.first_name_custom, t.first_name)::text AS first_name, coalesce(t.last_name_custom, t.last_name)::text AS last_name
 FROM support_bookings b JOIN teachers t ON t.id = b.teacher_id
 WHERE b.session_id = ANY ($1::uuid[])
@@ -648,7 +648,7 @@ type BookingsInRow struct {
 	SessionID   pgtype.UUID
 	TeacherID   int32
 	Note        string
-	MaybeOk     bool
+	MaybeKnown  []string
 	CancelledAt pgtype.Timestamptz
 	CancelledBy pgtype.Text
 	FirstName   string
@@ -670,7 +670,7 @@ func (q *Queries) BookingsIn(ctx context.Context, sessionIds []pgtype.UUID) ([]B
 			&i.SessionID,
 			&i.TeacherID,
 			&i.Note,
-			&i.MaybeOk,
+			&i.MaybeKnown,
 			&i.CancelledAt,
 			&i.CancelledBy,
 			&i.FirstName,
@@ -688,7 +688,7 @@ func (q *Queries) BookingsIn(ctx context.Context, sessionIds []pgtype.UUID) ([]B
 
 const bookingsOf = `-- name: BookingsOf :many
 WITH mine AS (
-    SELECT b.id, b.key, b.teacher_id, b.session_id, b.only_mine, b.maybe_ok, b.note, b.cancelled_at, b.cancelled_by, b.cancel_reason, b.created_at, b.updated_at, (s.ends_at > $5::timestamptz AND (
+    SELECT b.id, b.key, b.teacher_id, b.session_id, b.only_mine, b.maybe_known, b.note, b.cancelled_at, b.cancelled_by, b.cancel_reason, b.created_at, b.updated_at, (s.ends_at > $5::timestamptz AND (
             (b.cancelled_at IS NULL AND s.status = 'scheduled')
             OR ((b.cancelled_by IN ('support_teacher', 'office') OR (b.cancelled_at IS NULL AND s.status = 'cancelled'))
                 AND EXISTS (SELECT 1 FROM support_requests r WHERE r.booking_id = b.id AND (r.status = 'waiting' OR r.cancel_detail = 'session')))
@@ -1459,18 +1459,18 @@ func (q *Queries) InsertBooked(ctx context.Context, arg InsertBookedParams) erro
 }
 
 const insertBooking = `-- name: InsertBooking :one
-INSERT INTO support_bookings (key, teacher_id, session_id, only_mine, maybe_ok, note)
-VALUES ($1, $2, $3, $4, $5, $6)
+INSERT INTO support_bookings (key, teacher_id, session_id, only_mine, maybe_known, note)
+VALUES ($1, $2, $3, $4, $5::text[], $6)
 RETURNING id
 `
 
 type InsertBookingParams struct {
-	Key       pgtype.UUID
-	TeacherID int32
-	SessionID pgtype.UUID
-	OnlyMine  bool
-	MaybeOk   bool
-	Note      string
+	Key        pgtype.UUID
+	TeacherID  int32
+	SessionID  pgtype.UUID
+	OnlyMine   bool
+	MaybeKnown []string
+	Note       string
 }
 
 func (q *Queries) InsertBooking(ctx context.Context, arg InsertBookingParams) (pgtype.UUID, error) {
@@ -1479,7 +1479,7 @@ func (q *Queries) InsertBooking(ctx context.Context, arg InsertBookingParams) (p
 		arg.TeacherID,
 		arg.SessionID,
 		arg.OnlyMine,
-		arg.MaybeOk,
+		arg.MaybeKnown,
 		arg.Note,
 	)
 	var id pgtype.UUID
@@ -1833,7 +1833,7 @@ func (q *Queries) LiveAttachments(ctx context.Context) ([]LiveAttachmentsRow, er
 }
 
 const lockBooking = `-- name: LockBooking :one
-SELECT id, key, teacher_id, session_id, only_mine, maybe_ok, note, cancelled_at, cancelled_by, cancel_reason, created_at, updated_at FROM support_bookings WHERE id = $1 FOR UPDATE
+SELECT id, key, teacher_id, session_id, only_mine, maybe_known, note, cancelled_at, cancelled_by, cancel_reason, created_at, updated_at FROM support_bookings WHERE id = $1 FOR UPDATE
 `
 
 func (q *Queries) LockBooking(ctx context.Context, id pgtype.UUID) (SupportBooking, error) {
@@ -1845,7 +1845,7 @@ func (q *Queries) LockBooking(ctx context.Context, id pgtype.UUID) (SupportBooki
 		&i.TeacherID,
 		&i.SessionID,
 		&i.OnlyMine,
-		&i.MaybeOk,
+		&i.MaybeKnown,
 		&i.Note,
 		&i.CancelledAt,
 		&i.CancelledBy,
@@ -2841,18 +2841,20 @@ func (q *Queries) SetCapacity(ctx context.Context, arg SetCapacityParams) error 
 	return err
 }
 
-const setMaybeOK = `-- name: SetMaybeOK :exec
-UPDATE support_bookings SET maybe_ok = $1 WHERE id = $2
+const setMaybeKnown = `-- name: SetMaybeKnown :exec
+UPDATE support_bookings SET maybe_known = CASE WHEN $1::bool THEN maybe_known ELSE '{}' END || $2::text[] WHERE id = $3
 `
 
-type SetMaybeOKParams struct {
-	MaybeOk bool
-	ID      pgtype.UUID
+type SetMaybeKnownParams struct {
+	More  bool
+	Known []string
+	ID    pgtype.UUID
 }
 
-// Whether the teacher was told that a student may have a lesson then.
-func (q *Queries) SetMaybeOK(ctx context.Context, arg SetMaybeOKParams) error {
-	_, err := q.db.Exec(ctx, setMaybeOK, arg.MaybeOk, arg.ID)
+// The lessons students may have then that the teacher saw (more: beside those
+// they saw before).
+func (q *Queries) SetMaybeKnown(ctx context.Context, arg SetMaybeKnownParams) error {
+	_, err := q.db.Exec(ctx, setMaybeKnown, arg.More, arg.Known, arg.ID)
 	return err
 }
 
