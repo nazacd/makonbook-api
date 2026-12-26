@@ -796,7 +796,7 @@ can't make sittings on the new schema, so to roll back past it, run
 tools in a container that only the API and the worker reach, on an internal
 network with no internet. Its image is large (TeX Live, over a gigabyte), and
 it is allowed 1 GB of memory while it lays out a booklet. Compose sets `TYPESETTER_URL` for both
-and gives the worker 768 MB, since an import holds a PDF and its page images.
+and gives the worker 1 GB, since an import holds a PDF and its page images.
 Copy the new `docker-compose.yml` to `/opt/makonbook-api`, then:
 
 ```bash
@@ -1354,6 +1354,33 @@ docker exec db psql -U postgres -d makonbook_api -c \
   "SELECT count(*) FILTER (WHERE deactivated_at IS NULL) AS switched_on, count(*) AS made_here FROM teachers WHERE source = 'office';"
 ```
 
+## Support sessions booked by teachers (migrations 00103 and 00104; spec 36.7)
+
+**What it does.** A teacher books a session for their own students at a free time of the support teacher attached to them
+(Support → a support teacher's page → *Teachers they serve*). There is nothing to set up and nothing new in `.env`, but a
+teacher can only book when they have a support teacher attached, and that one has **weekly hours**. This says who hasn't:
+
+```bash
+docker exec db psql -U postgres -d makonbook_api -c \
+  "SELECT t.first_name, t.last_name, (SELECT count(*) FROM support_attachments a WHERE a.support_teacher_id = st.teacher_id) AS serves
+   FROM support_teachers st JOIN teachers t ON t.id = st.teacher_id
+   WHERE st.active AND NOT EXISTS (SELECT 1 FROM support_hours h WHERE h.teacher_id = st.teacher_id);"
+```
+
+**Deploy.** `docker compose pull && docker compose run --rm api migrate up && docker compose up -d`. 00103 makes a new
+table; 00104 adds columns to the support tables, which are small. Each waits at most 5 seconds for a lock and then gives up
+with "canceling statement due to lock timeout": run it again. The old API and worker work on beside the new schema, and
+the old apps and web show booked lessons as ordinary ones.
+
+**Afterwards.** `docker compose logs worker | grep "booked lessons"` says how many bookings were told of a change under
+them (hours, a lesson in HolliHop, another support teacher), never whose.
+
+**Roll back.** Set the previous `sha-…` in `.env` and `docker compose up -d`; **leave the migrations in place**. Booked lessons
+go on as ordinary ones. The old image doesn't show who booked, tells the teacher nothing, and when a support teacher
+cancels a booked lesson its students wait for a new time as if they had asked; the teacher can still choose one when the
+new image is back. Undoing the migrations as well (`migrate down` twice, with the new image still set) keeps the
+sessions and the students in them, and loses who booked them and the notes.
+
 ## Employees (migration 00096; spec 44)
 
 The panel's Employees page (CEO, IT moderator, managers: the `staff` right) is filled once from the office's staff list,
@@ -1432,6 +1459,45 @@ database keeps them out of the old rules) nor the weeks. A week the new worker d
 reminders. "a week isn't counted" has the reason: `days_unknown` (the sync didn't read HolliHop's lesson days after the week was
 over, and the week waited for it until Tuesday 12:00: look at the sync's log on Monday; a run blocked by the mass-change guard counts as not read), `worker_down` (it was down on Sunday evening) or `week_off` (the office's mark). Nobody is fined for
 that week, and the summary in the admins' chat and the panel say so. Fewer *extra days to rate* count from the next week on.
+
+## Teachers' own homework (migrations 00100 and 00101; spec 46)
+
+Teachers upload a PDF, its questions are read into a saved set, and they give it to their groups. And teachers are reminded
+when a group has no homework after a lesson.
+
+1. **The worker's memory**, in the server's own `/opt/makonbook-api/docker-compose.yml`. Under `worker:` (not `api:`, `bot:` or another service)
+   change this one line (the only one in the file with `768m`):
+
+   ```
+       mem_limit: 768m
+   ```
+
+   to
+
+   ```
+       mem_limit: 1g
+   ```
+
+   Nothing else in the file changes. Look at it: `docker compose config worker | grep mem_limit` must say `mem_limit: "1073741824"`. (Where the
+   typesetter doesn't answer, the worker reads the PDFs itself, and needs the room.)
+2. Then the usual pull, `migrate up`, `up -d`. No change to nginx: uploads come in parts of 512 KB. Everything new is **off**: it can go live before the apps.
+3. Reading needs what the exam library's import needs: `ANTHROPIC_API_KEY` and the uploads bucket (the typesetter isn't needed).
+   `HOMEWORK_AI_MODEL` in `.env` changes the model that reads and solves homework, and nothing else; leave it empty for the default. The
+   exams' `EXAM_IMPORT_MODEL` doesn't touch homework.
+4. Once the phone app and the web with the homework screens are out, in the panel, **Homework → Imports** (the CEO and the IT moderator): switch
+   *Teachers can import* on. The limits are there too: the size, the pages, the imports a teacher a day, and the money a month (50 dollars at first), with what is used
+   and left.
+5. **Homework → Groups without homework**: switch the reminder on, also once they are out. Older apps show the message, and its link opens their homework page.
+
+**What it costs** (an estimate by the prices of 25 December 2026; spec 46.3 has the sums, step by step): about **46 cents** for 4 pages with 20 questions, **34 cents** when
+the PDF has its own answers, 70 cents if the model thinks twice as long as assumed. 50 dollars are about 100 such sheets. A PDF that turns out to be no homework costs less than
+a cent, a book of 40 pages about 10 cents. The page shows what it really was; the worker's log has it for each PDF, step by step
+(`docker compose logs worker | grep "what a reading cost"`). With `HOMEWORK_AI_MODEL=claude-haiku-5-5` a sheet costs about 3 cents, but more is misread and more is left for the teacher to check;
+`claude-opus-5-6` costs about 90 cents. When the provider changes its prices, `internal/examtests/prices.go` has to follow.
+
+To stop: switch the import and the reminder off in the panel. An image from before 00100 works on the new schema, but doesn't know the sets'
+questions: a homework given from a set can't be started there, and one begun shows no questions, until the new image is back. `migrate down` (with the newer image) removes the sets, the
+assignments made from them and the students' work in those.
 
 ## Push notifications (migration 00073; spec 39)
 

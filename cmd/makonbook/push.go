@@ -30,6 +30,8 @@ const pushUsage = `
 const (
 	pushEvery      = 3 * time.Second
 	remindersEvery = 5 * time.Minute
+	// What changed under the lessons teachers booked (spec 36.7).
+	bookingsEvery = 3 * time.Minute
 )
 
 // pushSender is the push service PUSH_PROVIDER names; nil when none.

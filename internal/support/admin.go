@@ -537,10 +537,13 @@ func (s *Service) Topics(ctx context.Context) ([]AdminTopic, error) {
 	if err != nil {
 		return nil, err
 	}
-	out := make([]AdminTopic, len(rows))
-	for i, r := range rows {
-		out[i] = AdminTopic{Topic: Topic{ID: r.ID, Subject: r.Subject, Name: r.Name, Description: r.Description, Minutes: int(r.Minutes), Capacity: int(r.Capacity)},
-			Position: int(r.Position), Active: r.Active, Requests: int(r.Requests)}
+	out := make([]AdminTopic, 0, len(rows))
+	for _, r := range rows {
+		if r.Written {
+			continue // a teacher's own words for one booking
+		}
+		out = append(out, AdminTopic{Topic: Topic{ID: r.ID, Subject: r.Subject, Name: r.Name, Description: r.Description, Minutes: int(r.Minutes), Capacity: int(r.Capacity)},
+			Position: int(r.Position), Active: r.Active, Requests: int(r.Requests)})
 	}
 	return out, nil
 }
@@ -615,30 +618,23 @@ func (s *Service) Lessons(ctx context.Context, sc scope.Offices, since, until ti
 	}
 	out := Lessons{Sessions: make([]AdminSession, 0, len(rows)), Waiting: []AdminWaiting{}}
 	sessionIDs := make([]pgtype.UUID, len(rows))
+	coming := []planned{}
 	for i, r := range rows {
 		sessionIDs[i] = r.ID
+		if r.Status == SessionScheduled {
+			coming = append(coming, plannedOf(r.ID, r.TeacherID, r.StartsAt, r.EndsAt))
+		}
 	}
-	people, err := q.SessionPeople(ctx, sessionIDs)
+	in, err := s.seatsOf(ctx, q, sessionIDs, coming)
 	if err != nil {
 		return Lessons{}, err
 	}
-	by := map[pgtype.UUID][]SessionStudent{}
-	taken := map[pgtype.UUID]int{}
-	for _, p := range people {
-		by[p.SessionID] = append(by[p.SessionID], SessionStudent{RequestID: uuidString(p.ID), Student: Person{p.StudentClientID, name(p.FirstName, p.LastName)},
-			Status: p.Status, Note: p.Note, CancelledBy: textPtr(p.CancelledBy)})
-		if p.Status != StatusCancelled {
-			taken[p.SessionID]++
-		}
-	}
 	for _, r := range rows {
 		ss := AdminSession{Session: Session{ID: uuidString(r.ID), Topic: topics[r.TopicID], StartsAt: r.StartsAt.Time.UTC(), EndsAt: r.EndsAt.Time.UTC(),
-			Capacity: int(r.Capacity), Taken: taken[r.ID], Room: r.Room, MeetingLink: r.MeetingLink, Note: r.Note, Open: r.Open, Status: r.Status,
-			CancelReason: r.CancelReason, Students: by[r.ID]},
+			Capacity: int(r.Capacity), Room: r.Room, MeetingLink: r.MeetingLink, Note: r.Note, Open: r.Open, Status: r.Status,
+			CancelReason: r.CancelReason},
 			Teacher: Person{r.TeacherID, name(r.TeacherFirst, r.TeacherLast)}, Office: Office{r.OfficeID, r.OfficeName}}
-		if ss.Students == nil {
-			ss.Students = []SessionStudent{}
-		}
+		in.fill(&ss.Session, r.ID)
 		out.Sessions = append(out.Sessions, ss)
 	}
 	waiting, err := q.AdminWaiting(ctx, supportdb.AdminWaitingParams{AllOffices: sc.All, OfficeIds: sc.List(), TeacherID: teacher})
@@ -653,7 +649,7 @@ func (s *Service) Lessons(ctx context.Context, sc scope.Offices, since, until ti
 	return out, nil
 }
 
-// holdSessionTeacher holds a session's teacher before the session is locked
+// holdSessionTeacher holds a session's teacher and locks their support record before the session is locked
 // (the order of lockTeacher).
 func holdSessionTeacher(ctx context.Context, tx pgx.Tx, q *supportdb.Queries, id string) error {
 	uid, ok := parseUUID(id)
@@ -664,10 +660,11 @@ func holdSessionTeacher(ctx context.Context, tx pgx.Tx, q *supportdb.Queries, id
 	if err != nil {
 		return err // no rows: not found
 	}
-	if _, err := people.HoldTeacher(ctx, tx, teacher); !errors.Is(err, people.ErrNotFound) {
+	if _, err := people.HoldTeacher(ctx, tx, teacher); err != nil && !errors.Is(err, people.ErrNotFound) {
 		return err
 	}
-	return nil
+	_, err = q.LockSupportTeacher(ctx, teacher)
+	return err
 }
 
 // AdminCancelSession is the office cancelling a session of its branches.
@@ -685,6 +682,6 @@ func (s *Service) AdminCancelSession(ctx context.Context, sc scope.Offices, id, 
 		if err != nil {
 			return err
 		}
-		return s.cancelSession(ctx, q, row, "admin", reason)
+		return s.cancelSession(ctx, q, row, "admin", "the office", reason)
 	})
 }

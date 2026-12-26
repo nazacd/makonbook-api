@@ -36,8 +36,8 @@ func recordAnswers(ctx context.Context, q *roadmapdb.Queries, student int32, ass
 	}
 	for qid, a := range answers {
 		pq, ok := questions[qid]
-		if !ok || a == nil || strings.TrimSpace(*a) == "" {
-			continue
+		if !ok || pq.Own || a == nil || strings.TrimSpace(*a) == "" {
+			continue // a teacher's own question is no question of the bank
 		}
 		u, ok := parseUUID(qid)
 		if !ok {

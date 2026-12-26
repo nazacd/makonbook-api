@@ -26,6 +26,7 @@ import (
 	"github.com/nazacd/makonbook-api/internal/lessons"
 	"github.com/nazacd/makonbook-api/internal/library"
 	"github.com/nazacd/makonbook-api/internal/moderation"
+	"github.com/nazacd/makonbook-api/internal/ownhomework"
 	"github.com/nazacd/makonbook-api/internal/parentpages"
 	"github.com/nazacd/makonbook-api/internal/parents"
 	"github.com/nazacd/makonbook-api/internal/people"
@@ -120,6 +121,9 @@ type Deps struct {
 	Moderation *moderation.Service
 	// ExamTests is the examiners' test library (spec 40.5); nil: none.
 	ExamTests *examtests.Service
+	// HomeworkImports: the worker can read the PDFs teachers upload as
+	// homework (spec 46: ANTHROPIC_API_KEY).
+	HomeworkImports bool
 	// HomeworkChannels: what a finished homework check tells parents
 	// besides the app (spec 43.4): SMS (PARENT_SMS), Telegram (the parents'
 	// bot's token).
@@ -214,6 +218,14 @@ func Handler(d Deps) http.Handler {
 	universitiesSvc := universities.NewService(d.Pool, logos)
 	universities.NewHandler(universitiesSvc, authHandler.Require).Register(mux)
 	practiceSvc := practiceService(d).WithUniversities(universitiesSvc.SummaryOf).WithXP(xpSvc.Hook())
+	// Teachers' own homework (spec 46): their questions are given like the
+	// bank's, and kept apart from it.
+	var ownFiles ownhomework.Store
+	if d.Uploads != nil {
+		ownFiles = d.Uploads
+	}
+	ownSvc := ownhomework.NewService(d.Pool, ownFiles, d.Location, d.Log).WithImports(d.HomeworkImports).WithMarker(d.FoundationMarker)
+	practiceSvc.WithOwn(ownhomework.Bank{S: ownSvc})
 	// The content is locked for registered students until they add a phone.
 	practice.NewHandler(practiceSvc, d.Location, authHandler.RequireContent).Register(mux)
 	vocabSvc := vocab.NewService(d.Pool, signer(d.Uploads)).WithXP(xpSvc.Hook(), d.Location).WithModeration(d.Moderation)
@@ -248,8 +260,10 @@ func Handler(d Deps) http.Handler {
 		appHomework = foundationSvc
 		ratingSvc.WithApp(foundationSvc) // the weekly ratings' suggestions (spec 29.12)
 	}
-	assignments.NewHandler(assignments.NewService(d.Pool, roadmapSvc, practiceSvc, d.Location), d.Location,
-		authHandler.Require, authHandler.RequireContent).Register(mux)
+	assignmentsSvc := assignments.NewService(d.Pool, roadmapSvc, practiceSvc, d.Location)
+	assignments.NewHandler(assignmentsSvc, d.Location, authHandler.Require, authHandler.RequireContent).Register(mux)
+	ownHandler := ownhomework.NewHandler(ownSvc.WithAssignments(assignmentsSvc), authHandler.Require)
+	ownHandler.Register(mux)
 	panel := admin.Panel{
 		Lessons: lessonsSvc, Attendance: attendanceSvc, People: directory, Practice: practiceSvc, Parents: parentsSvc, SawNetwork: networks.Saw,
 		Location: d.Location, WriteEnabled: d.HolliHopWriteEnabled,
@@ -294,6 +308,7 @@ func Handler(d Deps) http.Handler {
 	parentpages.NewService(d.Pool, parentpages.Sources{Parents: parentsSvc, Homework: homeworkSvc, Rating: ratingSvc, Exams: examsSvc,
 		People: directory, Push: pushSvc}).Register(mux, parentsHandler.Require)
 	homeworkHandler.RegisterAdmin(mux, adminHandler.Need(admin.RightSupport))
+	ownHandler.RegisterAdmin(mux, adminHandler.Need(admin.RightHomework), adminHandler.Need(admin.RightHomeworkCosts))
 	seen.RegisterAdmin(mux, adminHandler.Need(admin.RightActivity))
 	// Teachers' SAT results (spec 37): the certificates the results bot
 	// collects, matched to HolliHop's students and credited to their

@@ -247,6 +247,25 @@ func (q *Queries) Answered(ctx context.Context, arg AnsweredParams) (bool, error
 	return column_1, err
 }
 
+const answeredOwn = `-- name: AnsweredOwn :one
+SELECT EXISTS (SELECT 1 FROM roadmap_assessments r
+               WHERE r.student_client_id = $1 AND r.finished_at IS NOT NULL AND r.assignment_id IS NOT NULL
+                 AND $2::uuid = ANY (r.question_ids))::boolean
+`
+
+type AnsweredOwnParams struct {
+	Student    int32
+	QuestionID pgtype.UUID
+}
+
+// Whether the student has finished a homework with a teacher's own question.
+func (q *Queries) AnsweredOwn(ctx context.Context, arg AnsweredOwnParams) (bool, error) {
+	row := q.db.QueryRow(ctx, answeredOwn, arg.Student, arg.QuestionID)
+	var column_1 bool
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const assessmentFor = `-- name: AssessmentFor :one
 
 SELECT id, kind, finished_at, question_ids, practice, competition_id, assignment_id, answers

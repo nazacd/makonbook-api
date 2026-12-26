@@ -99,8 +99,14 @@ UPDATE roadmap_assessments SET answers = @answers, times = @times WHERE id = @id
 
 -- name: FinishAssessment :exec
 UPDATE roadmap_assessments
-SET answers = @answers, times = @times, finished_at = now(), correct = @correct, total = @total, percent = @percent
+SET answers = @answers, times = @times, finished_at = now(), correct = @correct, total = @total, percent = @percent, marks = sqlc.narg(marks), mark_notes = sqlc.narg(mark_notes)
 WHERE id = @id;
+
+-- The versions of a teacher's own questions as they are now (spec 46), held
+-- until the work is handed in: a correction saved at the same moment is seen
+-- here, or waits and then marks this work again.
+-- name: OwnVersions :many
+SELECT id, version FROM homework_set_questions WHERE id = ANY (@ids::uuid[]) ORDER BY id FOR SHARE;
 
 -- The assignment an assessment was started from (spec 23).
 -- name: AssessmentAssignment :one

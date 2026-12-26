@@ -46,9 +46,9 @@ ORDER BY e.group_id;
 
 -- name: InsertAssignment :one
 INSERT INTO assignments (group_id, teacher_id, kind, title, instructions, subject, course, lesson_id, homework_index,
-                         test_code, sections, question_ids, skills, mix, opens_at, due_at)
+                         test_code, sections, question_ids, skills, mix, opens_at, due_at, set_id)
 VALUES (@group_id, @teacher_id, @kind, @title, @instructions, @subject, @course, @lesson_id, @homework_index,
-        @test_code, @sections::text[], @question_ids::uuid[], @skills::text[], @mix, @opens_at, @due_at)
+        @test_code, @sections::text[], @question_ids::uuid[], @skills::text[], @mix, @opens_at, @due_at, sqlc.narg(set_id))
 RETURNING *;
 
 -- name: GetAssignment :one
@@ -76,7 +76,7 @@ SELECT EXISTS (SELECT 1 FROM roadmap_assessments WHERE assignment_id = @id);
 
 -- Work on assignments: the roadmap assessments started from them, oldest first.
 -- name: Work :many
-SELECT id, assignment_id, student_client_id, created_at, finished_at, correct, total, percent, answers, times
+SELECT id, assignment_id, student_client_id, created_at, finished_at, correct, total, percent, answers, times, marks
 FROM roadmap_assessments
 WHERE assignment_id = ANY (@ids::uuid[]) AND student_client_id = ANY (@students::int[])
 ORDER BY created_at, id;

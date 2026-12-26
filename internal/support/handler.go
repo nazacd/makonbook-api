@@ -48,6 +48,7 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/teacher/support/sessions/{id}/cancel", h.require(h.teacher(h.cancelSession)))
 	mux.HandleFunc("POST /v1/teacher/support/requests/{id}/cancel", h.require(h.teacher(h.cancelRequest)))
 	mux.HandleFunc("PUT /v1/teacher/support/requests/{id}/missed", h.require(h.teacher(h.setMissed)))
+	h.registerBookings(mux)
 }
 
 // RegisterAdmin adds the admin panel's routes: teachers guards the support
@@ -80,9 +81,15 @@ func (h *Handler) fail(w http.ResponseWriter, r *http.Request, what string, err 
 	var state *StateError
 	var phone *PhoneError
 	var off *OffError
+	var slot *SlotError
+	var full *FullError
 	switch {
 	case errors.Is(err, postgres.ErrBusy):
 		httpx.WriteBusy(w, r)
+	case errors.As(err, &slot):
+		failSlot(w, r, slot)
+	case errors.As(err, &full):
+		failFull(w, r, full)
 	case errors.As(err, &phone):
 		httpx.WriteJSON(w, r, http.StatusConflict, map[string]any{"error": map[string]any{
 			"code": phone.Code, "message": phone.Message, "teacher": phone.Teacher, "request_id": httpx.RequestID(r.Context())}})

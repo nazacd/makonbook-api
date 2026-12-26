@@ -137,6 +137,7 @@ type Assignment struct {
 	GroupID       int32        `json:"group_id"`
 	GroupName     string       `json:"group_name"`
 	TeacherID     int32        `json:"teacher_id"`
+	SetID         *string      `json:"set_id"` // the teacher's own set it was made from (spec 46)
 	Kind          string       `json:"kind"`
 	Status        string       `json:"status"`
 	Title         string       `json:"title"`
@@ -180,6 +181,8 @@ type Question struct {
 	Domain      string            `json:"domain"`
 	Skill       string            `json:"skill"`
 	Difficulty  *string           `json:"difficulty"`
+	AnswerKind  string            `json:"answer_kind"` // choice, number, expression, list, equation or text
+	Own         bool              `json:"own"`         // a teacher's own question (spec 46)
 }
 
 // Standing is how a student stands on an assignment: the first finished
@@ -215,6 +218,7 @@ type work struct {
 	correct, total, percent int
 	answers                 map[string]*string
 	times                   map[string]int
+	marks                   map[string]bool // answers to a teacher's own questions, as they were marked
 }
 
 // examAttempt is a practice attempt that may count for an exam.
@@ -342,7 +346,7 @@ func workOf(w assignmentsdb.WorkRow) (work, error) {
 	out := work{
 		id: uuidString(w.ID), assignment: uuidString(w.AssignmentID), student: w.StudentClientID, created: w.CreatedAt.Time.UTC(),
 		correct: int(w.Correct.Int16), total: int(w.Total.Int16), percent: int(w.Percent.Int16),
-		answers: map[string]*string{}, times: map[string]int{},
+		answers: map[string]*string{}, times: map[string]int{}, marks: map[string]bool{},
 	}
 	if w.FinishedAt.Valid {
 		t := w.FinishedAt.Time.UTC()
@@ -353,6 +357,11 @@ func workOf(w assignmentsdb.WorkRow) (work, error) {
 	}
 	if err := json.Unmarshal(w.Times, &out.times); err != nil {
 		return out, fmt.Errorf("assessment %s times: %w", out.id, err)
+	}
+	if len(w.Marks) > 0 {
+		if err := json.Unmarshal(w.Marks, &out.marks); err != nil {
+			return out, fmt.Errorf("assessment %s marks: %w", out.id, err)
+		}
 	}
 	return out, nil
 }
@@ -543,6 +552,10 @@ func (s *Service) view(ctx context.Context, r assignmentsdb.Assignment, f facts)
 		i := int(r.HomeworkIndex.Int16)
 		a.HomeworkIndex = &i
 	}
+	if r.SetID.Valid {
+		id := uuidString(r.SetID)
+		a.SetID = &id
+	}
 	if len(r.Mix) > 0 {
 		a.Mix = new(roadmap.Mix)
 		if err := json.Unmarshal(r.Mix, a.Mix); err != nil {
@@ -713,7 +726,7 @@ func (s *Service) questions(ctx context.Context, ids []string) ([]Question, map[
 	if len(ids) == 0 {
 		return items, map[string]practice.ImageLink{}, nil
 	}
-	bank, err := s.practice.BankQuestions(ctx, ids)
+	bank, err := s.practice.QuestionsByID(ctx, ids)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -730,7 +743,7 @@ func (s *Service) questions(ctx context.Context, ids []string) ([]Question, map[
 		items = append(items, Question{
 			ID: id, Position: len(items) + 1, Type: pq.Type, Passage: pq.Passage, Stem: pq.Stem, Choices: pq.Choices,
 			Figures: figures, Correct: pq.Key, Accepted: pq.Accepted, Explanation: pq.Explanation, Domain: pq.Domain,
-			Skill: pq.Skill, Difficulty: pq.Difficulty,
+			Skill: pq.Skill, Difficulty: pq.Difficulty, AnswerKind: pq.HowAnswered(), Own: pq.Own,
 		})
 		for _, fig := range pq.Figures {
 			keys = append(keys, fig.Key)

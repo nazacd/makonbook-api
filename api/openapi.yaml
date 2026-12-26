@@ -4975,7 +4975,8 @@ paths:
         Spec 36.3. The support teachers of the student's branches (HolliHop's
         and their groups' now), with their weekly hours and the planned
         sessions a new request would join now; the topics; the student's
-        requests, newest first. A session nobody closed is closed as done a
+        requests, newest first. The support teachers attached to the student's
+        own teachers come first (`yours`), also from another branch. A session nobody closed is closed as done a
         day after it ends. Enrolled students only: 403 `enrolled_only`.
       operationId: mySupport
       tags: [support]
@@ -5187,6 +5188,236 @@ paths:
           content: { application/json: { schema: { $ref: "#/components/schemas/SupportPlanner" } } }
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
+  /v1/teacher/support-bookings:
+    get:
+      summary: The teacher's bookings of support sessions
+      description: |
+        Spec 36.7. Every one to come (and those the support teacher or the office cancelled, whose time hasn't passed: they can be
+        booked again in one step), and a page of the others with who came. Any teacher; `support_teacher` is the one attached to them.
+        422 `invalid_support` for a page that can't be.
+      operationId: supportBookings
+      tags: [support]
+      security: [{ bearer: [] }]
+      parameters:
+        - { name: offset, in: query, schema: { type: integer, minimum: 0, default: 0 }, description: Of `past` }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 20 }, description: Of `past` }
+      responses:
+        "200":
+          description: The bookings
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/SupportBookWith"
+                  - type: object
+                    required: [coming, past, past_total]
+                    properties:
+                      coming: { type: array, items: { $ref: "#/components/schemas/SupportBooking" }, description: "By time, all of them on every page" }
+                      past: { type: array, items: { $ref: "#/components/schemas/SupportBooking" }, description: "Latest first, a page" }
+                      past_total: { type: integer, description: How many past ones there are, on every page }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+    post:
+      summary: Book a support session for the teacher's own students
+      description: |
+        Spec 36.7. With the support teacher attached to the teacher, at one of their free times (`starts_at` and a topic), or in a
+        planned session of theirs (`session_id`). It stands at once; the students and the support teacher are told. The same `key`
+        again answers the same booking (200). 409 `support_slot_taken` (somebody was faster) and `support_students_busy` (`clashes`) carry
+        the `nearest` free times that suit the students; `support_full` the `places` left; `no_support_teacher`, `support_not_available`.
+        422 `invalid_support`: not the teacher's own student, sooner than the support teacher's notice, over 14 days ahead, no topic.
+      operationId: bookSupport
+      tags: [support]
+      security: [{ bearer: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [key, student_ids]
+              properties:
+                key: { type: string, format: uuid, description: "Made by the app when the sheet opens: sending again books once" }
+                student_ids: { type: array, minItems: 1, maxItems: 50, items: { type: integer } }
+                starts_at: { type: string, format: date-time }
+                topic_id: { type: integer, format: int64 }
+                topic_text: { type: string, minLength: 3, maxLength: 80, description: "In place of `topic_id`: the teacher's own words, which the students see. The session is `own_words_minutes` long (60)" }
+                subject: { type: string, enum: [english, math], description: "With `topic_text`, when the options' `subject` is null" }
+                session_id: { type: string, format: uuid, description: "Join this planned session, in place of `starts_at` and the topic" }
+                note: { type: string, maxLength: 500, description: "For the support teacher; the students never see it" }
+                only_mine: { type: boolean, description: "Nobody else joins the session. False: students waiting for the topic, and later ones, join it while there are places" }
+      responses:
+        "200":
+          description: The booking this key made before
+          content: { application/json: { schema: { $ref: "#/components/schemas/SupportBooking" } } }
+        "201":
+          description: The booking
+          content: { application/json: { schema: { $ref: "#/components/schemas/SupportBooking" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "409":
+          description: "`support_slot_taken`, `support_students_busy`, `support_full`, `no_support_teacher`, `support_not_available`, `support_closed`"
+          content: { application/json: { schema: { $ref: "#/components/schemas/SupportSlotError" } } }
+        "422": { $ref: "#/components/responses/Error" }
+  /v1/teacher/support-bookings/options:
+    get:
+      summary: Everything to book a support session with, in one call
+      description: |
+        Spec 36.7. The support teacher (or why there is no booking now, `why_not`), the topics, the students with what they have in the
+        next 14 days, the free times (those that suit all the chosen students first, then those with the fewest busy) and the planned
+        sessions with places left. A slot's `busy` names every busy student of `students`, so ticking students needs no new call.
+        422 `invalid_support` for a student who isn't in the teacher's groups; 404 for a booking that isn't theirs.
+      operationId: supportBookingOptions
+      tags: [support]
+      security: [{ bearer: [] }]
+      parameters:
+        - { name: group_id, in: query, schema: { type: integer }, description: The group the teacher came from; all its students are listed }
+        - { name: students, in: query, schema: { type: string, example: "11,12" }, description: The chosen students' ids }
+        - { name: topic_id, in: query, schema: { type: integer, format: int64 }, description: The times are for its length }
+        - { name: own_words, in: query, schema: { type: boolean }, description: "The topic will be in the teacher's own words: the times are for `own_words_minutes`, whatever `topic_id` says" }
+        - { name: booking_id, in: query, schema: { type: string, format: uuid }, description: "To move this booking: its students and topic; its own place counts as free" }
+      responses:
+        "200":
+          description: The options
+          content: { application/json: { schema: { $ref: "#/components/schemas/SupportBookOptions" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /v1/teacher/support-bookings/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      summary: One of the teacher's bookings
+      operationId: supportBooking
+      tags: [support]
+      security: [{ bearer: [] }]
+      responses:
+        "200":
+          description: The booking
+          content: { application/json: { schema: { $ref: "#/components/schemas/SupportBooking" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+    put:
+      summary: Move or change a booking
+      description: |
+        Spec 36.7. Only what is sent changes. `starts_at` or `session_id` moves it, to the support teacher the teacher has now; a booking the support
+        teacher or the office cancelled is booked again so, for the same students. When other people's students are in the session, they
+        stay and only this booking moves. Everybody it concerns is told. Errors as when booking; 409 `support_closed` once the lesson
+        has begun, or for a booking the teacher or its last student cancelled.
+      operationId: changeSupportBooking
+      tags: [support]
+      security: [{ bearer: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                starts_at: { type: string, format: date-time }
+                session_id: { type: string, format: uuid }
+                topic_id: { type: integer, format: int64 }
+                topic_text: { type: string, minLength: 3, maxLength: 80 }
+                subject: { type: string, enum: [english, math] }
+                student_ids: { type: array, minItems: 1, maxItems: 50, items: { type: integer }, description: The whole list }
+                note: { type: string, maxLength: 500 }
+                only_mine: { type: boolean, description: "Whether others may join. Closing leaves those in it; 422 `invalid_support` while another teacher's booking is in the session, or the support teacher planned it (send `starts_at` too, to have a session of one's own). Without effect with `session_id`" }
+                reason: { type: string, maxLength: 300, description: Told to the students left out }
+      responses:
+        "200":
+          description: The booking
+          content: { application/json: { schema: { $ref: "#/components/schemas/SupportBooking" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409":
+          description: "`support_slot_taken`, `support_students_busy`, `support_full`, `no_support_teacher`, `support_not_available`, `support_closed`"
+          content: { application/json: { schema: { $ref: "#/components/schemas/SupportSlotError" } } }
+        "422": { $ref: "#/components/responses/Error" }
+  /v1/teacher/support-bookings/{id}/cancel:
+    post:
+      summary: Cancel a booking
+      description: The teacher who booked; a reason is needed (422 `invalid_support`), and the students and the support teacher read it. 409 `support_closed` once the lesson has begun or is cancelled.
+      operationId: cancelSupportBooking
+      tags: [support]
+      security: [{ bearer: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reason]
+              properties:
+                reason: { type: string, minLength: 1, maxLength: 300 }
+      responses:
+        "200":
+          description: The booking
+          content: { application/json: { schema: { $ref: "#/components/schemas/SupportBooking" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /v1/teacher/support/sessions/{id}/slots:
+    get:
+      summary: The free times to move a planned session to
+      description: Spec 36.7. The support teacher's own session, in the next 14 days; those that suit everybody in it first. 409 `support_closed` once it has begun or is cancelled.
+      operationId: supportSessionSlots
+      tags: [support]
+      security: [{ bearer: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200":
+          description: The times
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [minutes, until, students, slots]
+                properties:
+                  minutes: { type: integer }
+                  until: { type: string, format: date }
+                  students: { type: array, items: { $ref: "#/components/schemas/SupportBookStudent" } }
+                  slots: { type: array, items: { $ref: "#/components/schemas/SupportFreeSlot" } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+  /v1/teacher/support/sessions/{id}/move:
+    post:
+      summary: Move a planned session to another time
+      description: Spec 36.7. With everybody in it; they and the teachers who booked are told. Inside the weekly hours, not over anything else of the support teacher's or the students' (409 `support_slot_taken`, `support_students_busy`).
+      operationId: moveSupportSession
+      tags: [support]
+      security: [{ bearer: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [starts_at]
+              properties:
+                starts_at: { type: string, format: date-time }
+      responses:
+        "200":
+          description: The planner
+          content: { application/json: { schema: { $ref: "#/components/schemas/SupportPlanner" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409":
+          description: "`support_slot_taken`, `support_students_busy`, `support_full`, `no_support_teacher`, `support_not_available`, `support_closed`"
+          content: { application/json: { schema: { $ref: "#/components/schemas/SupportSlotError" } } }
+        "422": { $ref: "#/components/responses/Error" }
   /v1/teacher/support/profile:
     put:
       summary: Change what students read about the support teacher
@@ -5317,7 +5548,7 @@ paths:
   /v1/teacher/support/sessions/{id}/cancel:
     post:
       summary: Cancel a planned session
-      description: Its booked requests wait for a new time again (or are cancelled, when the student asked again meanwhile); the students are told, with the reason.
+      description: Its booked requests wait for a new time again (or are cancelled, when the student asked again meanwhile, or a teacher booked them); the students are told, with the reason, and so are the teachers who booked, who can choose another time in one step (36.7).
       operationId: cancelSupportSession
       tags: [support]
       security: [{ bearer: [] }]
@@ -6064,7 +6295,9 @@ paths:
         Saves the answers sent (as PUT …/answers does) and grades the
         assessment exactly as practice tests are graded: the letter for
         multiple choice, any accepted form or the same number for grid-in.
-        The percent is rounded down; a level check passes at 70 %.
+        The percent is rounded down; a level check passes at 70 %. Typed
+        maths of a teacher's own question (spec 46) is marked by the courses'
+        marker: when it doesn't answer, the answers are saved and it is 503.
       operationId: submitAssessment
       tags: [roadmaps]
       security: [{ bearer: [] }]
@@ -6088,6 +6321,9 @@ paths:
           content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
         "422":
           description: "`invalid_answers`"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "503":
+          description: "`marker_unavailable`: the answers are saved; submit again in a moment"
           content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
 
   /v1/universities:
@@ -12372,6 +12608,482 @@ paths:
         "409":
           description: "`similar_done`: three similar problems are right already; `similar_open`: the only ones left are in another open practice, which must be finished first (`error.attempt_id`, `error.kind`, `error.place`: usually another mistake's similar problem, place `<lesson>/<item>`)"
           content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+  /v1/teacher/homework:
+    get:
+      summary: "\"Give homework\": the groups, what they have, the deadline to propose, the saved sets, the import's limits"
+      description: |
+        Spec 46. One call for the whole screen, for a phone first. Only for a teacher who teaches a group
+        (`403 forbidden` otherwise), as everything under `/v1/teacher/homework`.
+      operationId: teacherHomework
+      tags: [homework]
+      security: [{ bearer: [] }]
+      parameters:
+        - { name: group_id, in: query, description: "This group first (a notification's link)", schema: { type: integer } }
+        - { name: set_id, in: query, description: "Say which groups had this set", schema: { type: string, format: uuid } }
+      responses:
+        "200":
+          description: The screen
+          content: { application/json: { schema: { $ref: "#/components/schemas/HomeworkHome" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+  /v1/teacher/homework/uploads:
+    post:
+      summary: Begin an upload, or say how far one is
+      description: |
+        The app makes `key` (a UUID) when the teacher picks the file. The limits are checked first. With a key
+        that was used, `have` lists the parts already here and `set` is the set once it is finished.
+      operationId: startHomeworkUpload
+      tags: [homework]
+      security: [{ bearer: [] }]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/HomeworkUploadInput" } } }
+      responses:
+        "200":
+          description: How far it is
+          content: { application/json: { schema: { $ref: "#/components/schemas/HomeworkUpload" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403":
+          description: "`forbidden`, or `ai_not_allowed`: the teacher said no to the AI"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "409":
+          description: "`import_off`"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "422":
+          description: "`invalid_homework`: too large, no subject"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "429":
+          description: "`import_day_limit`, `import_month_limit`"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+  /v1/teacher/homework/uploads/{key}/parts/{n}:
+    put:
+      summary: Send one part of the file
+      description: |
+        `part_size` bytes, the last part the rest. In any order; sent again, it takes the place of the one before.
+      operationId: putHomeworkUploadPart
+      tags: [homework]
+      security: [{ bearer: [] }]
+      parameters:
+        - { name: key, in: path, required: true, description: "The key the app made for the file", schema: { type: string, format: uuid } }
+        - { name: n, in: path, required: true, description: From 0, schema: { type: integer, minimum: 0 } }
+      requestBody:
+        required: true
+        content: { application/octet-stream: { schema: { type: string, format: binary } } }
+      responses:
+        "200":
+          description: How far it is
+          content: { application/json: { schema: { $ref: "#/components/schemas/HomeworkUpload" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403":
+          description: "`forbidden`, or `ai_not_allowed`: the teacher said no to the AI"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "404":
+          description: "No such upload (any longer): begin again"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "413": { $ref: "#/components/responses/Error" }
+        "422":
+          description: "`invalid_homework`: not that many bytes, or no such part"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+  /v1/teacher/homework/uploads/{key}/finish:
+    post:
+      summary: Make a set of the whole file; the server then reads it
+      description: |
+        One key makes one set: sent again, it answers the same set (200). The teacher is told by a notification
+        when the set can be checked, or why it couldn't be read.
+      operationId: finishHomeworkUpload
+      tags: [homework]
+      security: [{ bearer: [] }]
+      parameters:
+        - { name: key, in: path, required: true, description: "The key the app made for the file", schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content: { application/json: { schema: { type: object, properties: { again: { type: boolean, description: "Read the file again though this teacher imported it before" } } } } }
+      responses:
+        "200":
+          description: The set this key made before
+          content: { application/json: { schema: { $ref: "#/components/schemas/HomeworkSet" } } }
+        "201":
+          description: The set, being read
+          content: { application/json: { schema: { $ref: "#/components/schemas/HomeworkSet" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403":
+          description: "`forbidden`, or `ai_not_allowed`: the teacher said no to the AI"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "404": { $ref: "#/components/responses/Error" }
+        "409":
+          description: "`parts_missing` (`error.missing`), `same_file` (`error.set`: the one made before), `import_off`"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "422":
+          description: "`invalid_homework`: not a PDF. (What is wrong inside one, a password or too many pages, is the set's `problem` a moment later)"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "429":
+          description: "`import_day_limit`, `import_month_limit`"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+  /v1/teacher/homework/sets:
+    get:
+      summary: The teacher's saved sets, last used (given or made) first
+      operationId: homeworkSets
+      tags: [homework]
+      security: [{ bearer: [] }]
+      parameters:
+        - { name: q, in: query, description: In the title, schema: { type: string } }
+        - { name: archived, in: query, schema: { type: boolean, default: false } }
+        - { name: offset, in: query, schema: { type: integer, minimum: 0, default: 0 } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 50, default: 20 } }
+      responses:
+        "200":
+          description: A page of them
+          content: { application/json: { schema: { type: object, required: [sets, total], properties: { sets: { type: array, items: { $ref: "#/components/schemas/HomeworkSet" } }, total: { type: integer } } } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+  /v1/teacher/homework/sets/{id}:
+    get:
+      summary: One set
+      operationId: homeworkSet
+      tags: [homework]
+      security: [{ bearer: [] }]
+      parameters:
+        - { name: id, in: path, required: true, description: The set, schema: { type: string, format: uuid } }
+      responses:
+        "200":
+          description: The set
+          content: { application/json: { schema: { $ref: "#/components/schemas/HomeworkSet" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+    patch:
+      summary: Rename a set, or put it into the archive or out of it
+      operationId: changeHomeworkSet
+      tags: [homework]
+      security: [{ bearer: [] }]
+      parameters:
+        - { name: id, in: path, required: true, description: The set, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content: { application/json: { schema: { type: object, properties: { title: { type: string, maxLength: 120 }, archived: { type: boolean } } } } }
+      responses:
+        "200":
+          description: The set
+          content: { application/json: { schema: { $ref: "#/components/schemas/HomeworkSet" } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+    delete:
+      summary: Delete a set never given, with its files
+      operationId: deleteHomeworkSet
+      tags: [homework]
+      security: [{ bearer: [] }]
+      parameters:
+        - { name: id, in: path, required: true, description: The set, schema: { type: string, format: uuid } }
+      responses:
+        "204":
+          description: Deleted
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409":
+          description: "`set_used`: it was given; archive it"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+  /v1/teacher/homework/sets/{id}/retry:
+    post:
+      summary: Go on with a reading that stopped
+      description: |
+        Uses up no other import.
+      operationId: retryHomeworkSet
+      tags: [homework]
+      security: [{ bearer: [] }]
+      parameters:
+        - { name: id, in: path, required: true, description: The set, schema: { type: string, format: uuid } }
+      responses:
+        "200":
+          description: The set, being read
+          content: { application/json: { schema: { $ref: "#/components/schemas/HomeworkSet" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403":
+          description: "`forbidden`, or `ai_not_allowed`: the teacher said no to the AI"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "404": { $ref: "#/components/responses/Error" }
+        "409":
+          description: "`set_state`, `import_off`"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "429":
+          description: "`import_month_limit`"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+  /v1/teacher/homework/sets/{id}/file:
+    get:
+      summary: A link to the PDF the set was read from
+      operationId: homeworkSetFile
+      tags: [homework]
+      security: [{ bearer: [] }]
+      parameters:
+        - { name: id, in: path, required: true, description: The set, schema: { type: string, format: uuid } }
+      responses:
+        "200":
+          description: The link, for 15 minutes
+          content: { application/json: { schema: { type: object, required: [url, name, pages, expires_at], properties: { url: { type: string }, name: { type: string }, pages: { type: [integer, "null"] }, expires_at: { type: string, format: date-time } } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+  /v1/teacher/homework/sets/{id}/pages/{n}:
+    get:
+      summary: One page of the PDF as a light picture
+      operationId: homeworkSetPage
+      tags: [homework]
+      security: [{ bearer: [] }]
+      parameters:
+        - { name: id, in: path, required: true, description: The set, schema: { type: string, format: uuid } }
+        - { name: n, in: path, required: true, description: From 1, schema: { type: integer, minimum: 1 } }
+      responses:
+        "200":
+          description: The page
+          content: { application/json: { schema: { type: object, required: [page, pages, image], properties: { page: { type: integer }, pages: { type: integer }, image: { $ref: "#/components/schemas/HomeworkPicture" } } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+  /v1/teacher/homework/sets/{id}/preview:
+    get:
+      summary: The set as students would get it, without answers
+      operationId: homeworkSetPreview
+      tags: [homework]
+      security: [{ bearer: [] }]
+      parameters:
+        - { name: id, in: path, required: true, description: The set, schema: { type: string, format: uuid } }
+      responses:
+        "200":
+          description: Title, subject and questions
+          content: { application/json: { schema: { type: object, required: [title, subject, questions, images], properties: { title: { type: string }, subject: { type: string, enum: [math, english] }, questions: { $ref: "#/components/schemas/Assessment/properties/questions" }, images: { $ref: "#/components/schemas/ImageLinks" } } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+  /v1/teacher/homework/sets/{id}/check:
+    get:
+      summary: The next question to check
+      operationId: nextHomeworkCheck
+      tags: [homework]
+      security: [{ bearer: [] }]
+      parameters:
+        - { name: id, in: path, required: true, description: The set, schema: { type: string, format: uuid } }
+        - { name: after, in: query, description: "After this question's number, then from the start", schema: { type: integer, minimum: 0 } }
+      responses:
+        "200":
+          description: The question, or null when nothing is left
+          content: { application/json: { schema: { $ref: "#/components/schemas/HomeworkCheckStep" } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+  /v1/teacher/homework/sets/{id}/questions:
+    get:
+      summary: Every question of a set, whole, those left out too
+      operationId: homeworkSetQuestions
+      tags: [homework]
+      security: [{ bearer: [] }]
+      parameters:
+        - { name: id, in: path, required: true, description: The set, schema: { type: string, format: uuid } }
+      responses:
+        "200":
+          description: In order
+          content: { application/json: { schema: { type: object, required: [set, questions, images], properties: { set: { $ref: "#/components/schemas/HomeworkSet" }, questions: { type: array, items: { $ref: "#/components/schemas/HomeworkQuestion" } }, images: { $ref: "#/components/schemas/ImageLinks" } } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+    post:
+      summary: Add a question
+      operationId: addHomeworkQuestion
+      tags: [homework]
+      security: [{ bearer: [] }]
+      parameters:
+        - { name: id, in: path, required: true, description: The set, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content: { application/json: { schema: { allOf: [{ $ref: "#/components/schemas/HomeworkQuestionChange" }, { type: object, properties: { after: { type: [integer, "null"], description: "Put it after this number; missing: last" } } }] } } }
+      responses:
+        "201":
+          description: The question
+          content: { application/json: { schema: { $ref: "#/components/schemas/HomeworkQuestionChanged" } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409":
+          description: "`set_state`: still being read"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "422":
+          description: "`invalid_homework`"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+  /v1/teacher/homework/sets/{id}/questions/{questionId}:
+    patch:
+      summary: "Change a question: only the fields sent"
+      description: |
+        Saves at once, and marks the question checked unless it still can't be given (no answer, unread). A new
+        answer marks the work already handed in again (`marked_again`).
+      operationId: changeHomeworkQuestion
+      tags: [homework]
+      security: [{ bearer: [] }]
+      parameters:
+        - { name: id, in: path, required: true, description: The set, schema: { type: string, format: uuid } }
+        - { name: questionId, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/HomeworkQuestionChange" } } }
+      responses:
+        "200":
+          description: The question
+          content: { application/json: { schema: { $ref: "#/components/schemas/HomeworkQuestionChanged" } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409":
+          description: "`set_state`"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "422":
+          description: "`invalid_homework`"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "503":
+          description: "`marker_unavailable`: work already handed in can't be marked again now"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+  /v1/teacher/homework/sets/{id}/questions/{questionId}/check:
+    post:
+      summary: Answer a question to check with one tap; gives the next one
+      operationId: checkHomeworkQuestion
+      tags: [homework]
+      security: [{ bearer: [] }]
+      parameters:
+        - { name: id, in: path, required: true, description: The set, schema: { type: string, format: uuid } }
+        - { name: questionId, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content: { application/json: { schema: { type: object, required: [do], properties: { do: { type: string, enum: [ok, answer, leave_out, undo] }, answer: { type: string, maxLength: 100, description: "do: answer: the letter, or what a student would type" } } } } }
+      responses:
+        "200":
+          description: "The question just answered (`checked`) and the next"
+          content: { application/json: { schema: { $ref: "#/components/schemas/HomeworkCheckStep" } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409":
+          description: "`set_state`"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "422":
+          description: "`invalid_homework`: no answer yet, or part of it is unread"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "503":
+          description: "`marker_unavailable`"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+  /v1/teacher/homework/sets/{id}/questions/{questionId}/figures:
+    put:
+      summary: Put a picture in place of one, or add one
+      description: |
+        900 KB at most: the apps make a photo smaller first.
+      operationId: putHomeworkFigure
+      tags: [homework]
+      security: [{ bearer: [] }]
+      parameters:
+        - { name: id, in: path, required: true, description: The set, schema: { type: string, format: uuid } }
+        - { name: questionId, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: key, in: query, description: "The figure it takes the place of; missing: a new one at the end of the text", schema: { type: string } }
+      requestBody:
+        required: true
+        content: { image/png: { schema: { type: string, format: binary } }, image/jpeg: { schema: { type: string, format: binary } } }
+      responses:
+        "200":
+          description: The question
+          content: { application/json: { schema: { $ref: "#/components/schemas/HomeworkQuestionChanged" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409":
+          description: "`set_state`"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "413": { $ref: "#/components/responses/Error" }
+        "422":
+          description: "`invalid_homework`"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+  /v1/teacher/homework/sets/{id}/questions/{questionId}/figures/crop:
+    post:
+      summary: Cut a picture out of the PDF's page
+      description: |
+        x and y are fractions of the page's width and height, 0 to 1.
+      operationId: cropHomeworkFigure
+      tags: [homework]
+      security: [{ bearer: [] }]
+      parameters:
+        - { name: id, in: path, required: true, description: The set, schema: { type: string, format: uuid } }
+        - { name: questionId, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content: { application/json: { schema: { type: object, required: [page, x0, y0, x1, y1], properties: { key: { type: [string, "null"] }, page: { type: integer }, x0: { type: number }, y0: { type: number }, x1: { type: number }, y1: { type: number } } } } }
+      responses:
+        "200":
+          description: The question
+          content: { application/json: { schema: { $ref: "#/components/schemas/HomeworkQuestionChanged" } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409":
+          description: "`set_state`"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "422":
+          description: "`invalid_homework`"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+  /v1/teacher/homework/give:
+    post:
+      summary: Give a set, or a homework given before, to one or more groups
+      description: |
+        Each group has its own answer; one refused stops no other. The same `key` again gives nothing twice. What
+        is given is an ordinary assignment (`/v1/teacher/assignments*`).
+      operationId: giveHomework
+      tags: [homework]
+      security: [{ bearer: [] }]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/HomeworkGive" } } }
+      responses:
+        "200":
+          description: One result for each group
+          content: { application/json: { schema: { type: object, required: [results], properties: { results: { type: array, items: { $ref: "#/components/schemas/HomeworkGiveResult" } } } } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409":
+          description: "`set_not_ready`: `error.to_check` questions to look at first"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "422":
+          description: "`invalid_homework`: no groups, no questions, more than 60"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+  /v1/teacher/homework/lessons/{groupId}/{day}:
+    put:
+      summary: "\"Given on paper\", or \"No homework this time\""
+      description: |
+        Stops the reminder for that lesson, for every teacher of the group.
+      operationId: answerHomeworkLesson
+      tags: [homework]
+      security: [{ bearer: [] }]
+      parameters:
+        - { name: groupId, in: path, required: true, schema: { type: integer } }
+        - { name: day, in: path, required: true, description: The lesson's day, schema: { type: string, format: date } }
+      requestBody:
+        required: true
+        content: { application/json: { schema: { type: object, required: [answer], properties: { answer: { type: [string, "null"], enum: [paper, skipped, null], description: "null takes it back" } } } } }
+      responses:
+        "200":
+          description: The group
+          content: { application/json: { schema: { $ref: "#/components/schemas/HomeworkGiveGroup" } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "409":
+          description: "`no_lesson`: no lesson that day"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "422": { $ref: "#/components/responses/Error" }
   /v1/teacher/homework-checks:
     get:
       summary: A support teacher's homework checks of a day
@@ -12661,6 +13373,93 @@ paths:
                 required: [clashes]
                 properties:
                   clashes: { type: array, items: { $ref: "#/components/schemas/SupportClash" } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+  /v1/admin/homework/settings:
+    get:
+      summary: The homework reminders' switch, the import's switch and limits
+      description: |
+        Spec 46.10. The `homework` right.
+      operationId: adminHomeworkSettings
+      tags: [admin]
+      security: [{ adminCookie: [] }]
+      responses:
+        "200":
+          description: The settings
+          content: { application/json: { schema: { $ref: "#/components/schemas/HomeworkSettings" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+    put:
+      summary: Change some of them
+      description: |
+        The reminders: the `homework` right, for every branch. The import: also `homework_costs`.
+      operationId: saveAdminHomeworkSettings
+      tags: [admin]
+      security: [{ adminCookie: [] }]
+      parameters:
+        - { $ref: "#/components/parameters/AdminCSRF" }
+      requestBody:
+        required: true
+        content: { application/json: { schema: { type: object, properties: { reminders_on: { type: boolean }, import_on: { type: boolean }, max_mb: { type: integer, minimum: 1, maximum: 40 }, max_pages: { type: integer, minimum: 1, maximum: 100 }, per_day: { type: integer, minimum: 0, maximum: 100 }, month_dollars: { type: integer, minimum: 0, maximum: 1000 } } } } }
+      responses:
+        "200":
+          description: The settings
+          content: { application/json: { schema: { $ref: "#/components/schemas/HomeworkSettings" } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "422":
+          description: "`invalid_homework`"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+  /v1/admin/homework/groups:
+    get:
+      summary: Groups and their homework over the last two weeks
+      description: |
+        Spec 46.10. By branch and name; the `homework` right, a branch admin's own branches.
+      operationId: adminHomeworkGroups
+      tags: [admin]
+      security: [{ adminCookie: [] }]
+      parameters:
+        - { name: office_id, in: query, schema: { type: integer } }
+        - { name: all, in: query, description: "Every group, not only those with a lesson that had none", schema: { type: boolean, default: false } }
+      responses:
+        "200":
+          description: The groups
+          content: { application/json: { schema: { type: object, required: [groups], properties: { groups: { type: array, items: { $ref: "#/components/schemas/HomeworkOfficeGroup" } } } } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+  /v1/admin/homework/groups/{groupId}/reminders:
+    put:
+      summary: Switch the homework reminder off or on for a group
+      operationId: setHomeworkGroupReminders
+      tags: [admin]
+      security: [{ adminCookie: [] }]
+      parameters:
+        - { $ref: "#/components/parameters/AdminCSRF" }
+        - { name: groupId, in: path, required: true, schema: { type: integer } }
+      requestBody:
+        required: true
+        content: { application/json: { schema: { type: object, required: [on], properties: { on: { type: boolean } } } } }
+      responses:
+        "204":
+          description: Done
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+  /v1/admin/homework/usage:
+    get:
+      summary: What reading teachers' PDFs used, by month and teacher
+      description: |
+        The last twelve months. The `homework_costs` right (the CEO and the IT moderator).
+      operationId: adminHomeworkUsage
+      tags: [admin]
+      security: [{ adminCookie: [] }]
+      responses:
+        "200":
+          description: Latest month first
+          content: { application/json: { schema: { type: object, required: [usage], properties: { usage: { type: array, items: { $ref: "#/components/schemas/HomeworkUsage" } } } } } }
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
   /v1/admin/homework/checks:
@@ -13443,7 +14242,7 @@ components:
 
     AdminRight:
       type: string
-      enum: [school, staff, results, results_settings, activity, attendance, hollihop, merge_accounts, rating, exams, support, support_lessons, support_topics, parents, practice, reports, arena, courses, course_reviews, access]
+      enum: [school, staff, results, results_settings, activity, attendance, hollihop, merge_accounts, rating, exams, support, support_lessons, support_topics, parents, practice, reports, arena, courses, course_reviews, homework, homework_costs, access]
       description: What the panel lets someone see or do; every admin route needs one (else 403 `forbidden`).
 
     PracticeTestSummary:
@@ -13990,7 +14789,7 @@ components:
 
     SupportTeacherCard:
       type: object
-      required: [id, name, photo_url, office, headline, bio, subjects, languages, room, notice_hours, lessons_done, hours, sessions]
+      required: [id, name, photo_url, office, headline, bio, subjects, languages, room, notice_hours, lessons_done, yours, yours_with, hours, sessions]
       properties:
         id: { type: integer }
         name: { type: string }
@@ -14003,6 +14802,8 @@ components:
         room: { type: string, description: Where their lessons usually are }
         notice_hours: { type: integer, description: Cancelling online and joining a session close this long before it starts }
         lessons_done: { type: integer }
+        yours: { type: boolean, description: The support teacher of one of the student's own teachers (they come first) }
+        yours_with: { type: array, items: { $ref: "#/components/schemas/SupportPerson" }, description: Those teachers }
         hours: { type: array, items: { $ref: "#/components/schemas/SupportWindow" } }
         sessions:
           type: array
@@ -14019,7 +14820,7 @@ components:
 
     SupportRequest:
       type: object
-      required: [id, status, teacher, topic, note, created_at, session, can_cancel, cancel_until, cancelled_by, cancel_reason, rating, feedback, can_rate]
+      required: [id, status, teacher, topic, note, created_at, session, can_cancel, cancel_until, cancelled_by, cancelled_by_who, booked_by, cancel_reason, rating, feedback, can_rate]
       properties:
         id: { type: string, format: uuid }
         status:
@@ -14045,7 +14846,13 @@ components:
                 status: { type: string, enum: [scheduled, done, cancelled] }
         can_cancel: { type: boolean }
         cancel_until: { type: [string, "null"], format: date-time, description: "Booked: cancelled online until then" }
-        cancelled_by: { type: [string, "null"], enum: [student, teacher, admin, null] }
+        cancelled_by: { type: [string, "null"], enum: [student, teacher, admin, null], description: "teacher: the support teacher, or the teacher who booked" }
+        cancelled_by_who: { type: [string, "null"], enum: [student, support_teacher, teacher, office, null], description: "As cancelled_by, but tells the two teachers apart" }
+        booked_by:
+          description: The teacher who booked it for the student (null, they asked themselves)
+          oneOf:
+            - type: "null"
+            - $ref: "#/components/schemas/SupportPerson"
         cancel_reason: { type: string }
         rating: { type: [integer, "null"] }
         feedback: { type: string }
@@ -14097,7 +14904,7 @@ components:
 
     SupportSession:
       type: object
-      required: [id, topic, starts_at, ends_at, capacity, taken, room, meeting_link, note, open, status, cancel_reason, students]
+      required: [id, topic, starts_at, ends_at, capacity, taken, room, meeting_link, note, open, status, cancel_reason, students, bookings]
       properties:
         id: { type: string, format: uuid }
         topic: { $ref: "#/components/schemas/SupportTopic" }
@@ -14115,13 +14922,193 @@ components:
           type: array
           items:
             type: object
-            required: [request_id, student, status, note, cancelled_by]
+            required: [request_id, student, status, note, cancelled_by, booked_by]
             properties:
               request_id: { type: string, format: uuid }
               student: { $ref: "#/components/schemas/SupportPerson" }
               status: { type: string, enum: [booked, done, missed, cancelled] }
               note: { type: string }
               cancelled_by: { type: [string, "null"], enum: [student, teacher, admin, null] }
+              booked_by:
+                description: The teacher who booked them (null, they asked themselves)
+                oneOf:
+                  - type: "null"
+                  - $ref: "#/components/schemas/SupportPerson"
+        bookings:
+          type: array
+          description: Teachers' bookings that stand in it (spec 36.7)
+          items:
+            type: object
+            required: [id, teacher, note, problem]
+            properties:
+              id: { type: string, format: uuid }
+              teacher: { $ref: "#/components/schemas/SupportPerson" }
+              note: { type: string, description: "For the support teacher, never the students" }
+              problem:
+                oneOf:
+                  - type: "null"
+                  - $ref: "#/components/schemas/SupportProblem"
+
+    SupportProblem:
+      type: object
+      description: "Something changed under a booking. The lesson still stands until somebody moves or cancels it."
+      required: [code, message, students, sure]
+      properties:
+        code:
+          type: string
+          enum: [support_off, lesson, support_lesson, homework_check, hours, detached]
+          description: "support_off: the support teacher is off or gone; lesson: a student has a lesson then; support_lesson, homework_check: the support teacher has one then; hours: outside their weekly hours; detached: no longer this teacher's support teacher"
+        message: { type: string }
+        students: { type: array, items: { $ref: "#/components/schemas/SupportPerson" }, description: "lesson: who" }
+        sure: { type: boolean, description: "lesson: false when they may have it (an extra lesson of their group)" }
+
+    SupportBookWith:
+      type: object
+      required: [support_teacher, why_not, message]
+      properties:
+        support_teacher:
+          description: The support teacher attached to the teacher
+          oneOf:
+            - type: "null"
+            - type: object
+              required: [id, name, photo_url, headline, subjects, languages, room, online, notice_hours]
+              properties:
+                id: { type: integer }
+                name: { type: string }
+                photo_url: { type: [string, "null"] }
+                headline: { type: string }
+                subjects: { type: array, items: { type: string, enum: [english, math] }, description: "Empty: both" }
+                languages: { type: string }
+                room: { type: string }
+                online: { type: boolean }
+                notice_hours: { type: integer, description: A booking starts later than this from now }
+        why_not: { type: [string, "null"], enum: [no_support_teacher, support_off, no_hours, no_free_time, null], description: "Why there is no booking now. The list gives only the first two" }
+        message: { type: [string, "null"], description: "why_not in words" }
+
+    SupportBusy:
+      type: object
+      required: [kind, name, starts_at, ends_at, sure]
+      properties:
+        kind: { type: string, enum: [lesson, support] }
+        name: { type: string, description: "The group's, or the support session's topic" }
+        starts_at: { type: string, format: date-time }
+        ends_at: { type: string, format: date-time }
+        sure: { type: boolean, description: "False: a lesson of the student's group on a day that isn't one of theirs in HolliHop. They may have it" }
+
+    SupportBookStudent:
+      type: object
+      required: [id, name, photo_url, chosen, busy]
+      properties:
+        id: { type: integer }
+        name: { type: string }
+        photo_url: { type: [string, "null"] }
+        chosen: { type: boolean }
+        busy: { type: array, items: { $ref: "#/components/schemas/SupportBusy" }, description: "What they have at the times offered, and their support sessions" }
+
+    SupportFreeSlot:
+      type: object
+      required: [starts_at, ends_at, suits, busy, maybe]
+      properties:
+        starts_at: { type: string, format: date-time }
+        ends_at: { type: string, format: date-time }
+        suits: { type: boolean, description: "None of the chosen students is busy or may be (none chosen, none of all)" }
+        busy: { type: array, items: { type: integer }, description: The listed students who are busy then }
+        maybe: { type: array, items: { type: integer }, description: "Those who may have a lesson then: the teacher decides" }
+
+    SupportBookOptions:
+      allOf:
+        - $ref: "#/components/schemas/SupportBookWith"
+        - type: object
+          required: [subject, topics, recent, topic, minutes, own_words_minutes, until, students, slots, join]
+          properties:
+            subject: { type: [string, "null"], enum: [english, math, null], description: "What the group's name says, or the support teacher's only one" }
+            topics: { type: array, items: { $ref: "#/components/schemas/SupportTopic" }, description: "Those the support teacher gives, the subject's first" }
+            recent: { type: array, items: { $ref: "#/components/schemas/SupportTopic" }, description: "The three the teacher booked last, own words too" }
+            topic: { type: [integer, "null"], format: int64, description: The one asked for, or proposed }
+            minutes: { type: integer, description: The slots' length }
+            own_words_minutes: { type: integer, description: "How long a session with `topic_text` is (60), also when the office has a topic of that name" }
+            until: { type: string, format: date, description: The last day to choose }
+            students: { type: array, items: { $ref: "#/components/schemas/SupportBookStudent" } }
+            slots: { type: array, items: { $ref: "#/components/schemas/SupportFreeSlot" }, description: "Best first" }
+            join:
+              type: array
+              description: Planned sessions of the support teacher with places left, the same topic first
+              items:
+                type: object
+                required: [session_id, topic, starts_at, ends_at, room, places, taken, same_topic, suits, busy, maybe]
+                properties:
+                  session_id: { type: string, format: uuid }
+                  topic: { $ref: "#/components/schemas/SupportTopicRef" }
+                  starts_at: { type: string, format: date-time }
+                  ends_at: { type: string, format: date-time }
+                  room: { type: string }
+                  places: { type: integer, description: Left }
+                  taken: { type: integer }
+                  same_topic: { type: boolean }
+                  suits: { type: boolean }
+                  busy: { type: array, items: { type: integer } }
+                  maybe: { type: array, items: { type: integer } }
+
+    SupportBooking:
+      type: object
+      required: [id, status, session_id, starts_at, ends_at, topic, support_teacher, room, meeting_link, note, session_note, only_mine, students, others, can_change, can_cancel, problem, cancelled_by, cancel_reason, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        status: { type: string, enum: [booked, held, cancelled] }
+        session_id: { type: string, format: uuid }
+        starts_at: { type: string, format: date-time }
+        ends_at: { type: string, format: date-time }
+        topic: { $ref: "#/components/schemas/SupportTopicRef" }
+        support_teacher: { $ref: "#/components/schemas/SupportPerson" }
+        room: { type: string }
+        meeting_link: { type: string }
+        note: { type: string, description: For the support teacher only }
+        session_note: { type: string, description: "The support teacher's, for the students" }
+        only_mine: { type: boolean }
+        students:
+          type: array
+          items:
+            type: object
+            required: [id, name, status, cancelled_by, cancel_reason]
+            properties:
+              id: { type: integer }
+              name: { type: string }
+              status: { type: string, enum: [booked, done, missed, cancelled], description: "done: they came; missed: they didn't" }
+              cancelled_by: { type: [string, "null"], enum: [student, support_teacher, teacher, office, null] }
+              cancel_reason: { type: string }
+        others: { type: integer, description: Students of other people in the same session }
+        can_change: { type: boolean, description: "Also of a booking the support teacher or the office cancelled: choosing another time books it again" }
+        can_cancel: { type: boolean }
+        problem:
+          oneOf:
+            - type: "null"
+            - $ref: "#/components/schemas/SupportProblem"
+        cancelled_by: { type: [string, "null"], enum: [student, support_teacher, teacher, office, null], description: "student: the last one left" }
+        cancel_reason: { type: string }
+        created_at: { type: string, format: date-time }
+
+    SupportSlotError:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code: { type: string }
+            message: { type: string }
+            request_id: { type: string }
+            nearest: { type: array, items: { $ref: "#/components/schemas/SupportFreeSlot" }, description: "support_slot_taken, support_students_busy: the 3 nearest free times that suit the students" }
+            clashes:
+              type: array
+              description: "support_students_busy: who has what"
+              items:
+                type: object
+                required: [student, busy]
+                properties:
+                  student: { $ref: "#/components/schemas/SupportPerson" }
+                  busy: { $ref: "#/components/schemas/SupportBusy" }
+            places: { type: integer, description: "support_full: the places left" }
 
     SupportPlanner:
       type: object
@@ -16355,11 +17342,13 @@ components:
           description: Easy to hard. While open, without correct, accepted and explanation.
           items:
             type: object
-            required: [id, position, type, passage, stem, choices, figures, domain, skill, difficulty]
+            required: [id, position, type, answer_kind, own, passage, stem, choices, figures, domain, skill, difficulty]
             properties:
               id: { type: string, format: uuid }
               position: { type: integer, description: From 1 }
               type: { type: string, enum: [mcq, grid_in] }
+              answer_kind: { $ref: "#/components/schemas/AnswerKind" }
+              own: { type: boolean, description: "A teacher's own question (spec 46): it can't be saved or reported" }
               passage: { type: [string, "null"] }
               stem: { type: string }
               choices: { type: [object, "null"], additionalProperties: { type: string } }
@@ -16403,13 +17392,14 @@ components:
                   type: array
                   items:
                     type: object
-                    required: [question_id, given, correct, correct_answer, explanation]
+                    required: [question_id, given, correct, correct_answer, explanation, note]
                     properties:
                       question_id: { type: string, format: uuid }
                       given: { type: [string, "null"] }
                       correct: { type: boolean }
                       correct_answer: { type: string, description: The letter, or the first accepted form }
                       explanation: { type: string }
+                      note: { type: [string, "null"], description: "A teacher's own question (spec 46.5): the answer equals the right one, but isn't worked out as the question asks, so it isn't right. Says so to the student: show it by the answer" }
 
         competition:
           description: "A competition attempt (kind competition): its competition, the attempt's deadline and the server's clock; until the competition ends, a finished attempt carries its score only (no keys, explanations or result items)"
@@ -16475,14 +17465,330 @@ components:
           width: { type: integer }
           height: { type: integer }
 
+    HomeworkPicture:
+      description: A light picture by a link that works for some hours; null when there is none
+      oneOf:
+        - type: "null"
+        - type: object
+          required: [url, width, height]
+          properties:
+            url: { type: string }
+            width: { type: integer }
+            height: { type: integer }
+    AnswerKind:
+      type: string
+      description: |
+        How a question is answered. The bank's: choice, number. A teacher's own (spec 46) also: expression (`x^2 - 9`), list
+        (`2; -3`, any order), equation (`y = 2x + 3`), text (a word or a few). Maths is typed as in the courses.
+      enum: [choice, number, expression, list, equation, text]
+    HomeworkHome:
+      type: object
+      required: [import, groups, sets]
+      properties:
+        import: { $ref: "#/components/schemas/HomeworkLimits" }
+        groups: { type: array, items: { $ref: "#/components/schemas/HomeworkGiveGroup" }, description: "The one asked for, then those that need homework, then by name" }
+        sets: { type: array, items: { $ref: "#/components/schemas/HomeworkSet" }, description: "The five used or made last, those that can be given first" }
+    HomeworkLimits:
+      type: object
+      description: What the teacher can import now
+      required: [on, why_off, max_bytes, max_pages, per_day, left_today]
+      properties:
+        on: { type: boolean }
+        why_off: { type: [string, "null"], enum: [off, ai_not_allowed, day_limit, month_limit, null], description: "ai_not_allowed: the teacher said no to the AI (spec 45.1), and the PDF is read by one" }
+        max_bytes: { type: integer }
+        max_pages: { type: integer }
+        per_day: { type: integer }
+        left_today: { type: integer }
+    HomeworkGiveGroup:
+      type: object
+      required: [id, name, subject, needs, lesson, next_lesson_at, give, last_given, had_set_at]
+      properties:
+        id: { type: integer }
+        name: { type: string }
+        subject: { type: [string, "null"], enum: [math, english, null] }
+        needs: { type: boolean, description: "The last lesson is over and has no homework" }
+        lesson:
+          description: The last lesson that has begun
+          oneOf:
+            - type: "null"
+            - type: object
+              required: [day, starts_at, ends_at, homework]
+              properties:
+                day: { type: string, format: date }
+                starts_at: { type: string, format: date-time }
+                ends_at: { type: string, format: date-time }
+                homework: { type: string, enum: [given, course, paper, skipped, none, not_asked], description: "course: the course's own homework; not_asked: a group that is never reminded" }
+        next_lesson_at: { type: [string, "null"], format: date-time }
+        give:
+          type: object
+          description: The deadline to propose
+          required: [due_at, why]
+          properties:
+            due_at: { type: string, format: date-time }
+            why: { type: string, enum: [next_lesson, no_lesson] }
+        last_given:
+          description: The group's latest homework given as an assignment
+          oneOf:
+            - type: "null"
+            - type: object
+              required: [assignment_id, set_id, title, questions, given_at, due_at]
+              properties:
+                assignment_id: { type: string, format: uuid }
+                set_id: { type: [string, "null"], format: uuid }
+                title: { type: string }
+                questions: { type: integer }
+                given_at: { type: string, format: date-time }
+                due_at: { type: string, format: date-time }
+        had_set_at: { type: [string, "null"], format: date-time, description: "With set_id: when the group last had that set" }
+    HomeworkUploadInput:
+      type: object
+      required: [key, size, name, subject]
+      properties:
+        key: { type: string, format: uuid }
+        size: { type: integer, description: Bytes }
+        name: { type: string }
+        subject: { type: string, enum: [math, english] }
+        title: { type: string, maxLength: 120, description: "Missing: the file's name" }
+    HomeworkUpload:
+      type: object
+      required: [key, part_size, parts, have, set]
+      properties:
+        key: { type: string, format: uuid }
+        part_size: { type: integer }
+        parts: { type: integer }
+        have: { type: array, items: { type: integer }, description: The parts that are here }
+        set: { oneOf: [{ type: "null" }, { $ref: "#/components/schemas/HomeworkSet" }] }
+    HomeworkSet:
+      type: object
+      description: A teacher's own set of questions, read from a PDF of theirs. Private to them.
+      required: [id, title, subject, state, questions, to_check, left_out, pictures, note, progress, problem, created_at, updated_at, archived, given, file]
+      properties:
+        id: { type: string, format: uuid }
+        title: { type: string }
+        subject: { type: string, enum: [math, english] }
+        state: { type: string, enum: [reading, failed, check, ready], description: "ready by itself once nothing is left to check" }
+        questions: { type: integer, description: "Without those left out" }
+        to_check: { type: integer }
+        left_out: { type: integer }
+        pictures: { type: integer }
+        note: { type: [string, "null"], description: "What the teacher should know, e.g. fewer questions were read than the PDF seems to have" }
+        progress:
+          description: While it is read
+          oneOf:
+            - type: "null"
+            - type: object
+              required: [step, percent, text]
+              properties:
+                step: { type: string, enum: [queued, parts, questions, key, pictures, solving] }
+                percent: { type: integer }
+                text: { type: string }
+        problem:
+          description: Why it couldn't be read
+          oneOf:
+            - type: "null"
+            - type: object
+              required: [code, message, what_to_do, can_retry]
+              properties:
+                code: { type: string, enum: [no_questions, too_many_questions, too_many_pages, unreadable, unclear, stopped, ai_not_allowed, month_limit] }
+                message: { type: string }
+                what_to_do: { type: string }
+                can_retry: { type: boolean }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+        archived: { type: boolean }
+        given:
+          type: object
+          required: [times, last_at, groups]
+          properties:
+            times: { type: integer }
+            last_at: { type: [string, "null"], format: date-time }
+            groups:
+              type: array
+              items:
+                type: object
+                required: [id, name, times, last_at]
+                properties:
+                  id: { type: integer }
+                  name: { type: string }
+                  times: { type: integer }
+                  last_at: { type: string, format: date-time }
+        file:
+          type: object
+          required: [name, pages]
+          properties:
+            name: { type: string }
+            pages: { type: [integer, "null"], description: Null until the reading has begun }
+    HomeworkQuestion:
+      type: object
+      description: A question of a set, as its teacher sees it
+      required: [id, number, label, state, type, answer_kind, passage, stem, choices, figures, correct, accepted, answer, counts, explanation, domain, skill, difficulty, why, suggestions, page, cut, edited]
+      properties:
+        id: { type: string, format: uuid }
+        number: { type: integer, description: Its place in the set }
+        label: { type: [string, "null"], description: "Its number as printed in the PDF, with its letter (5, 3a)" }
+        state: { type: string, enum: [to_check, ok, left_out] }
+        type: { type: string, enum: [mcq, grid_in] }
+        answer_kind: { $ref: "#/components/schemas/AnswerKind" }
+        passage: { type: [string, "null"] }
+        stem: { type: string }
+        choices: { type: [object, "null"], additionalProperties: { type: string } }
+        figures: { type: array, items: { $ref: "#/components/schemas/PracticeFigure" } }
+        correct: { type: [string, "null"] }
+        accepted: { type: [array, "null"], items: { type: string } }
+        answer: { type: [string, "null"], description: "To show: the letter, or the first accepted answer" }
+        counts:
+          description: "A typed answer: how it will be marked. Show it under the answer, so that one that would be read wrongly is seen (null: multiple choice, or no answer yet)"
+          oneOf:
+            - type: "null"
+            - type: object
+              required: [examples, note]
+              properties:
+                examples: { type: array, items: { type: string }, description: "Up to six ways of writing it that are right: 12,000 | 12000 | 12 000" }
+                note: { type: string, description: What else counts, or doesn't }
+        explanation: { type: string }
+        domain: { type: string }
+        skill: { type: string }
+        difficulty: { type: [string, "null"], enum: [easy, medium, hard, null] }
+        why:
+          type: array
+          description: Why it should be looked at (while to_check)
+          items:
+            type: object
+            required: [code, text]
+            properties:
+              code: { type: string, enum: [answers_differ, key_differs, not_solved, no_answer, picture, unreadable] }
+              text: { type: string }
+        suggestions:
+          type: array
+          description: Answers somebody gave, to choose with one tap
+          items:
+            type: object
+            required: [answer, from]
+            properties:
+              answer: { type: string }
+              from: { type: array, items: { type: string, enum: [key, solution] } }
+        page: { type: [integer, "null"], description: Of the PDF }
+        cut: { $ref: "#/components/schemas/HomeworkPicture" }
+        edited: { type: boolean }
+    HomeworkCheckStep:
+      type: object
+      required: [left, done, state, question, images, marked_again]
+      properties:
+        left: { type: integer }
+        done: { type: integer, description: Of those that needed a look }
+        state: { type: string, enum: [reading, failed, check, ready] }
+        question: { oneOf: [{ type: "null" }, { $ref: "#/components/schemas/HomeworkQuestion" }] }
+        images: { $ref: "#/components/schemas/ImageLinks" }
+        checked: { $ref: "#/components/schemas/HomeworkQuestion" }
+        marked_again: { type: integer, description: Finished works the new answer changed }
+    HomeworkQuestionChange:
+      type: object
+      properties:
+        type: { type: string, enum: [mcq, grid_in] }
+        passage: { type: string, description: '"" takes it away' }
+        stem: { type: string }
+        choices: { type: object, additionalProperties: { type: string }, description: "All of them, A to D" }
+        correct: { type: string }
+        accepted: { type: array, items: { type: string, maxLength: 100 }, maxItems: 10, description: "All of them: every form a student may type" }
+        explanation: { type: string }
+        difficulty: { type: string, enum: [easy, medium, hard] }
+        left_out: { type: boolean }
+        figures: { type: array, description: "Those kept; one left out goes, with its place in the text", items: { type: object, required: [key], properties: { key: { type: string }, alt: { type: string } } } }
+    HomeworkQuestionChanged:
+      type: object
+      required: [question, images, set, marked_again]
+      properties:
+        question: { $ref: "#/components/schemas/HomeworkQuestion" }
+        images: { $ref: "#/components/schemas/ImageLinks" }
+        set: { $ref: "#/components/schemas/HomeworkSet" }
+        marked_again: { type: integer }
+    HomeworkGive:
+      type: object
+      description: "`set_id` or `assignment_id`, and `group_ids` or `groups`. Everything else has a default: every question, the set's title, open now, each group's next lesson as the deadline."
+      required: [key]
+      properties:
+        key: { type: string, format: uuid, description: The app makes one for each tap on Give }
+        set_id: { type: string, format: uuid }
+        assignment_id: { type: string, format: uuid, description: A homework given before to one of the teacher's groups }
+        group_ids: { type: array, items: { type: integer } }
+        groups: { type: array, items: { type: object, required: [id], properties: { id: { type: integer }, opens_at: { type: [string, "null"], format: date-time }, due_at: { type: [string, "null"], format: date-time } } } }
+        question_ids: { type: array, items: { type: string, format: uuid }, maxItems: 60 }
+        title: { type: string, maxLength: 120 }
+        instructions: { type: string, maxLength: 2000 }
+        opens_at: { type: [string, "null"], format: date-time }
+        due_at: { type: [string, "null"], format: date-time }
+    HomeworkGiveResult:
+      type: object
+      required: [group_id, group_name, status, assignment_id, due_at, had_before_at, code, message]
+      properties:
+        group_id: { type: integer }
+        group_name: { type: string }
+        status: { type: string, enum: [given, refused] }
+        assignment_id: { type: [string, "null"], format: uuid }
+        due_at: { type: [string, "null"], format: date-time }
+        had_before_at: { type: [string, "null"], format: date-time, description: The group had this set before }
+        code: { type: [string, "null"], enum: [forbidden, invalid_assignment, null] }
+        message: { type: [string, "null"] }
+    HomeworkSettings:
+      type: object
+      required: [reminders_on, import_on, max_mb, max_pages, per_day, month_dollars, updated_by, updated_at, import_ready, used_month, used_dollars, left_dollars]
+      properties:
+        reminders_on: { type: boolean }
+        import_on: { type: boolean }
+        max_mb: { type: integer }
+        max_pages: { type: integer }
+        per_day: { type: integer, description: Imports a teacher }
+        month_dollars: { type: integer, description: "What reading PDFs may cost a month, everyone's together" }
+        updated_by: { type: [string, "null"] }
+        updated_at: { type: string, format: date-time }
+        import_ready: { type: boolean, description: The server has what reading needs }
+        used_month: { type: integer, description: Imports this month }
+        used_dollars: { type: number, description: "What reading cost this month, to the cent" }
+        left_dollars: { type: number, description: "Of month_dollars" }
+    HomeworkOfficeGroup:
+      type: object
+      required: [id, name, office_id, office_name, teachers, lessons, without, reminders]
+      properties:
+        id: { type: integer }
+        name: { type: string }
+        office_id: { type: integer }
+        office_name: { type: string }
+        teachers: { type: array, items: { type: string } }
+        lessons:
+          type: array
+          items:
+            type: object
+            required: [day, homework]
+            properties:
+              day: { type: string, format: date }
+              homework: { type: string, enum: [given, course, paper, skipped, none, waiting], description: "waiting: the lesson was today" }
+        without: { type: integer, description: Lessons with none }
+        reminders: { type: boolean }
+    HomeworkUsage:
+      type: object
+      required: [month, teacher_id, teacher, imports, failed, pages, questions, tokens_in, tokens_out, dollars]
+      properties:
+        month: { type: string, description: 2027-01 }
+        teacher_id: { type: integer }
+        teacher: { type: string }
+        imports: { type: integer }
+        failed: { type: integer }
+        pages: { type: integer }
+        questions: { type: integer }
+        tokens_in: { type: integer }
+        tokens_out: { type: integer }
+        dollars: { type: number, description: "What it cost, to the cent" }
+
     AssignmentQuestion:
       type: object
       description: A question as the teacher sees it, whole
-      required: [id, position, type, passage, stem, choices, figures, correct, accepted, explanation, domain, skill, difficulty]
+      required: [id, position, type, answer_kind, own, passage, stem, choices, figures, correct, accepted, explanation, domain, skill, difficulty]
       properties:
         id: { type: string, format: uuid }
         position: { type: integer, description: From 1 }
         type: { type: string, enum: [mcq, grid_in] }
+        answer_kind: { $ref: "#/components/schemas/AnswerKind" }
+        own: { type: boolean, description: "A teacher's own question (spec 46)" }
         passage: { type: [string, "null"] }
         stem: { type: string }
         choices: { type: [object, "null"], additionalProperties: { type: string } }
@@ -16519,12 +17825,13 @@ components:
 
     Assignment:
       type: object
-      required: [id, group_id, group_name, teacher_id, kind, status, title, instructions, subject, lesson, homework_index, test, skills, mix, questions, opens_at, due_at, closed_at, created_at, updated_at, summary]
+      required: [id, group_id, group_name, teacher_id, set_id, kind, status, title, instructions, subject, lesson, homework_index, test, skills, mix, questions, opens_at, due_at, closed_at, created_at, updated_at, summary]
       properties:
         id: { type: string, format: uuid }
         group_id: { type: integer }
         group_name: { type: string }
         teacher_id: { type: integer, description: Who gave it }
+        set_id: { type: [string, "null"], format: uuid, description: "The teacher's own set it was made from (spec 46)" }
         kind: { $ref: "#/components/schemas/AssignmentKind" }
         status: { $ref: "#/components/schemas/AssignmentStatus" }
         title: { type: string }
@@ -18166,7 +19473,8 @@ components:
           description: |
             The person's categories, in the order to list them. A student's:
             homework, exams, support, rating, classes, reminders, news, arena,
-            arena_chat; a teacher's: teaching, arena, arena_chat; a parent's:
+            arena_chat; a teacher's: teaching, homework (reminders to give
+            homework), arena, arena_chat; a parent's:
             attendance, homework, rating, exams, office.
           items:
             type: object
@@ -18886,6 +20194,16 @@ components:
                 - check_closed
                 - mark_changed
                 - nothing_to_take_back
+                - invalid_homework
+                - import_off
+                - import_day_limit
+                - import_month_limit
+                - parts_missing
+                - same_file
+                - set_state
+                - set_used
+                - set_not_ready
+                - no_lesson
                 - students_unmarked
                 - invalid_homework_check
                 - not_support_teacher
@@ -18940,6 +20258,9 @@ components:
                 phone: { type: [string, "null"], description: E.164 }
             next_at: { type: string, format: date-time, description: "`tutor_limit` on a homework mistake: when the student can go on" }
             unmarked: { type: integer, description: "`students_unmarked`: how many" }
+            missing: { type: array, items: { type: integer }, description: "`parts_missing`: which" }
+            set: { $ref: "#/components/schemas/HomeworkSet" }
+            to_check: { type: integer, description: "`set_not_ready`: how many questions" }
             attempt_id: { type: string, format: uuid, description: "`similar_open`: the open practice to finish first" }
             kind: { type: string, description: "`similar_open`: its kind" }
             place: { type: string, description: "`similar_open`: its place (`<lesson>/<item>` for a similar problem)" }

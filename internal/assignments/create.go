@@ -10,6 +10,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/nazacd/makonbook-api/internal/assignments/assignmentsdb"
@@ -36,6 +37,8 @@ type Input struct {
 	QuestionIDs   []string     `json:"question_ids"`
 	Test          string       `json:"test"`
 	Sections      []string     `json:"sections"`
+
+	set string // a teacher's own set the questions are of (GiveSet)
 }
 
 // kindWords name the kinds in notifications.
@@ -47,34 +50,95 @@ var kindLinks = map[string]string{KindHomework: "/homework", KindLevelCheck: "/l
 // Create gives one of the teacher's groups an assignment and notifies the
 // students enrolled in it now.
 func (s *Service) Create(ctx context.Context, teacher int32, in Input, day time.Time) (Detail, error) {
+	r, err := s.create(ctx, teacher, in, day, nil)
+	if err != nil {
+		return Detail{}, err
+	}
+	return s.detail(ctx, r, day)
+}
+
+// Given is a homework as it was given.
+type Given struct {
+	ID    pgtype.UUID
+	DueAt time.Time
+}
+
+// GiveSet gives a group a homework of questions of a teacher's own set
+// (spec 46; the caller has checked the set and its questions). also runs in
+// the same transaction.
+func (s *Service) GiveSet(ctx context.Context, teacher int32, set string, in Input, day time.Time, also func(pgx.Tx, Given) error) (Given, error) {
+	in.Kind, in.set = KindHomework, set
+	return s.give(ctx, teacher, in, day, also)
+}
+
+// GiveAgain gives a group a homework that one of the teacher's groups was
+// given before: its questions (its set's, its lesson's), with the title,
+// instructions and dates of in, or its own where in has none.
+func (s *Service) GiveAgain(ctx context.Context, teacher int32, id string, in Input, day time.Time, also func(pgx.Tx, Given) error) (Given, error) {
+	r, err := s.access(ctx, teacher, id, day)
+	if err != nil {
+		return Given{}, err
+	}
+	if r.Kind != KindHomework {
+		return Given{}, ErrNotFound
+	}
+	again := Input{GroupID: in.GroupID, Kind: r.Kind, Title: in.Title, Instructions: in.Instructions, OpensAt: in.OpensAt, DueAt: in.DueAt,
+		Course: r.Course.String, LessonID: r.LessonID.String, Subject: r.Subject, Skills: r.Skills, QuestionIDs: idStrings(r.QuestionIds)}
+	if again.Title == "" {
+		again.Title = r.Title
+	}
+	if again.Instructions == "" {
+		again.Instructions = r.Instructions
+	}
+	if r.HomeworkIndex.Valid {
+		i := int(r.HomeworkIndex.Int16)
+		again.HomeworkIndex = &i
+	}
+	if r.SetID.Valid {
+		again.set = uuidString(r.SetID)
+	}
+	return s.give(ctx, teacher, again, day, also)
+}
+
+func (s *Service) give(ctx context.Context, teacher int32, in Input, day time.Time, also func(pgx.Tx, Given) error) (Given, error) {
+	r, err := s.create(ctx, teacher, in, day, func(tx pgx.Tx, r assignmentsdb.Assignment) error {
+		return also(tx, Given{ID: r.ID, DueAt: r.DueAt.Time})
+	})
+	return Given{ID: r.ID, DueAt: r.DueAt.Time}, err
+}
+
+// create gives the assignment and tells the group's students, in one
+// transaction with also (nil: nothing).
+func (s *Service) create(ctx context.Context, teacher int32, in Input, day time.Time, also func(pgx.Tx, assignmentsdb.Assignment) error) (assignmentsdb.Assignment, error) {
+	var none assignmentsdb.Assignment
 	if in.GroupID == 0 {
-		return Detail{}, invalid("group_id", "choose a group")
+		return none, invalid("group_id", "choose a group")
 	}
 	if err := s.teaches(ctx, teacher, in.GroupID, day); err != nil {
-		return Detail{}, err
+		return none, err
 	}
 	p, err := s.check(ctx, in)
 	if err != nil {
-		return Detail{}, err
+		return none, err
 	}
 	p.GroupID, p.TeacherID = in.GroupID, teacher
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
-		return Detail{}, err
+		return none, err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	q := assignmentsdb.New(tx)
 	r, err := q.InsertAssignment(ctx, p)
 	if err != nil {
-		return Detail{}, err
+		return none, err
 	}
 	group, err := q.GetGroup(ctx, r.GroupID)
 	if err != nil {
-		return Detail{}, err
+		return none, err
 	}
 	roster, err := q.Rosters(ctx, assignmentsdb.RostersParams{GroupIds: []int32{r.GroupID}, Today: date(day)})
 	if err != nil {
-		return Detail{}, err
+		return none, err
 	}
 	// "New level check: Linear equations", not "New level check: Level check: Linear equations".
 	named := strings.TrimPrefix(r.Title, strings.ToUpper(kindWords[r.Kind][:1])+kindWords[r.Kind][1:]+": ")
@@ -90,13 +154,15 @@ func (s *Service) Create(ctx context.Context, teacher int32, in Input, day time.
 			Link: pgtype.Text{String: kindLinks[r.Kind], Valid: true}, AssignmentID: r.ID,
 		})
 		if err != nil {
-			return Detail{}, err
+			return none, err
 		}
 	}
-	if err := tx.Commit(ctx); err != nil {
-		return Detail{}, err
+	if also != nil {
+		if err := also(tx, r); err != nil {
+			return none, err
+		}
 	}
-	return s.detail(ctx, r, day)
+	return r, tx.Commit(ctx)
 }
 
 // check validates a new assignment and fills what it defaults to.
@@ -179,8 +245,13 @@ func (s *Service) check(ctx context.Context, in Input) (assignmentsdb.InsertAssi
 			defaultTitle = "Homework"
 		}
 		p.Subject = subject
-		ids, msg, err := s.checkQuestions(ctx, in.QuestionIDs, subject)
-		if err != nil {
+		var ids []pgtype.UUID
+		var msg string
+		var err error
+		if in.set != "" {
+			p.SetID, _ = parseUUID(in.set)
+			ids, msg = ownQuestions(in.QuestionIDs)
+		} else if ids, msg, err = s.checkQuestions(ctx, in.QuestionIDs, subject); err != nil {
 			return p, err
 		}
 		if msg != "" {
@@ -240,6 +311,26 @@ func (s *Service) lessonFor(ctx context.Context, course, lessonID string) (*road
 		return nil, nil, map[string]string{"lesson_id": "no such lesson in " + course}, nil
 	}
 	return c, l, nil, nil
+}
+
+// ownQuestions are the questions of a teacher's own set (GiveSet), which
+// the caller has checked but for their number.
+func ownQuestions(ids []string) ([]pgtype.UUID, string) {
+	switch {
+	case len(ids) == 0:
+		return nil, "add at least one question"
+	case len(ids) > maxQuestions:
+		return nil, fmt.Sprintf("at most %d questions", maxQuestions)
+	}
+	out := make([]pgtype.UUID, 0, len(ids))
+	for _, id := range ids {
+		u, ok := parseUUID(id)
+		if !ok {
+			return nil, fmt.Sprintf("%q is not a question id", id)
+		}
+		out = append(out, u)
+	}
+	return out, ""
 }
 
 // checkQuestions checks a set: 1–60 approved questions of the subject, no

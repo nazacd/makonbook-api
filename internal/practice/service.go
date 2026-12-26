@@ -43,6 +43,7 @@ type Service struct {
 	pictures Pictures                                  // nil: question pictures not configured
 	page     string                                    // the question picture page (web/admin's CardPage)
 	stats    statsCache
+	own      Own // teachers' own questions (spec 46); nil: none
 	// universities describes a goal's dream university; nil: only its id.
 	universities func(ctx context.Context, id string) (universities.Summary, error)
 }

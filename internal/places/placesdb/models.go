@@ -294,6 +294,7 @@ type Assignment struct {
 	ClosedAt      pgtype.Timestamptz
 	CreatedAt     pgtype.Timestamptz
 	UpdatedAt     pgtype.Timestamptz
+	SetID         pgtype.UUID
 }
 
 type AttendanceAudit struct {
@@ -911,6 +912,51 @@ type HomeworkCheck struct {
 	CreatedAt        pgtype.Timestamptz
 }
 
+type HomeworkCost struct {
+	ImportID  int64
+	Month     pgtype.Date
+	Step      string
+	Requests  int32
+	TokensIn  int64
+	TokensOut int64
+	CostMicro int64
+}
+
+type HomeworkGife struct {
+	TeacherID    int32
+	Key          pgtype.UUID
+	GroupID      int32
+	AssignmentID pgtype.UUID
+	HadBeforeAt  pgtype.Timestamptz
+	CreatedAt    pgtype.Timestamptz
+}
+
+type HomeworkImport struct {
+	ID          int64
+	SetID       pgtype.UUID
+	TeacherID   int32
+	Pages       int32
+	Questions   int32
+	Step        string
+	Done        int32
+	Total       int32
+	Data        []byte
+	Error       pgtype.Text
+	Model       string
+	Attempts    int32
+	CreatedAt   pgtype.Timestamptz
+	HeartbeatAt pgtype.Timestamptz
+	FinishedAt  pgtype.Timestamptz
+}
+
+type HomeworkLessonAnswer struct {
+	GroupID   int32
+	Day       pgtype.Date
+	Answer    string
+	TeacherID int32
+	CreatedAt pgtype.Timestamptz
+}
+
 type HomeworkMark struct {
 	CheckID         pgtype.UUID
 	StudentClientID int32
@@ -918,6 +964,99 @@ type HomeworkMark struct {
 	MarkedBy        int32
 	MarkedAt        pgtype.Timestamptz
 	Seq             int64
+}
+
+type HomeworkRemindersOff struct {
+	GroupID   int32
+	By        string
+	CreatedAt pgtype.Timestamptz
+}
+
+type HomeworkSet struct {
+	ID         pgtype.UUID
+	TeacherID  int32
+	Title      string
+	Subject    string
+	State      string
+	Problem    pgtype.Text
+	Note       string
+	File       pgtype.Text
+	FileName   string
+	FileSha    []byte
+	Pages      pgtype.Int4
+	PageFiles  []byte
+	OldFiles   []string
+	ArchivedAt pgtype.Timestamptz
+	CreatedAt  pgtype.Timestamptz
+	UpdatedAt  pgtype.Timestamptz
+}
+
+type HomeworkSetQuestion struct {
+	ID          pgtype.UUID
+	SetID       pgtype.UUID
+	Number      int16
+	Label       string
+	Module      int16
+	Type        string
+	Passage     pgtype.Text
+	Stem        string
+	Choices     []byte
+	Figures     []byte
+	Correct     pgtype.Text
+	Accepted    []string
+	Explanation string
+	Domain      string
+	Skill       string
+	Difficulty  pgtype.Text
+	SourceKey   pgtype.Text
+	Solves      []byte
+	Flags       []string
+	Unclear     string
+	Page        pgtype.Int4
+	Cut         pgtype.Text
+	LeftOut     bool
+	CheckedAt   pgtype.Timestamptz
+	EditedAt    pgtype.Timestamptz
+	Version     int32
+}
+
+type HomeworkSetting struct {
+	One            bool
+	ImportOn       bool
+	MaxMb          int16
+	MaxPages       int16
+	PerDay         int16
+	MonthDollars   int32
+	RemindersOn    bool
+	RemindersSince pgtype.Timestamptz
+	UpdatedBy      pgtype.Text
+	UpdatedAt      pgtype.Timestamptz
+}
+
+type HomeworkTold struct {
+	TeacherID int32
+	GroupID   int32
+	Day       pgtype.Date
+	Again     bool
+	CreatedAt pgtype.Timestamptz
+}
+
+type HomeworkUpload struct {
+	ID        int64
+	TeacherID int32
+	Key       pgtype.UUID
+	Size      int32
+	Name      string
+	Subject   string
+	Title     string
+	SetID     pgtype.UUID
+	CreatedAt pgtype.Timestamptz
+}
+
+type HomeworkUploadPart struct {
+	UploadID int64
+	N        int16
+	Body     []byte
 }
 
 type HomeworkWait struct {
@@ -1561,6 +1700,8 @@ type RoadmapAssessment struct {
 	Times           []byte
 	Practice        []byte
 	CompetitionID   pgtype.UUID
+	Marks           []byte
+	MarkNotes       []byte
 }
 
 type RoadmapChoice struct {
@@ -1798,6 +1939,21 @@ type SupportAttachment struct {
 	AttachedAt       pgtype.Timestamptz
 }
 
+type SupportBooking struct {
+	ID           pgtype.UUID
+	Key          pgtype.UUID
+	TeacherID    int32
+	SessionID    pgtype.UUID
+	OnlyMine     bool
+	MaybeKnown   []string
+	Note         string
+	CancelledAt  pgtype.Timestamptz
+	CancelledBy  pgtype.Text
+	CancelReason string
+	CreatedAt    pgtype.Timestamptz
+	UpdatedAt    pgtype.Timestamptz
+}
+
 type SupportClash struct {
 	ID               int64
 	SupportTeacherID int32
@@ -1854,6 +2010,10 @@ type SupportRequest struct {
 	RatedAt         pgtype.Timestamptz
 	CreatedAt       pgtype.Timestamptz
 	UpdatedAt       pgtype.Timestamptz
+	BookingID       pgtype.UUID
+	Asked           bool
+	AskedTopicID    pgtype.Int8
+	CancelDetail    pgtype.Text
 }
 
 type SupportSession struct {
@@ -1871,6 +2031,7 @@ type SupportSession struct {
 	CancelReason string
 	CreatedAt    pgtype.Timestamptz
 	UpdatedAt    pgtype.Timestamptz
+	Booked       bool
 }
 
 type SupportTeacher struct {
@@ -1905,6 +2066,7 @@ type SupportTopic struct {
 	Position    int32
 	Active      bool
 	CreatedAt   pgtype.Timestamptz
+	Written     bool
 }
 
 type SyncCursor struct {

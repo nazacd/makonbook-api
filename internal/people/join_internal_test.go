@@ -142,6 +142,7 @@ INSERT INTO support_sessions (id, teacher_id, topic_id, starts_at, ends_at, capa
 INSERT INTO support_requests (student_client_id, teacher_id, topic_id, status, session_id, rating) VALUES
   (11, -1000001, 1, 'waiting', NULL, NULL), (11, 50, 1, 'waiting', NULL, NULL), (12, -1000001, 1, 'waiting', NULL, NULL),
   (13, -1000001, 1, 'done', '00000000-0000-0000-0000-0000000000a1', 5), (13, 50, 1, 'done', '00000000-0000-0000-0000-0000000000a2', 4);
+INSERT INTO support_bookings (key, teacher_id, session_id) SELECT gen_random_uuid(), -1000001, id FROM support_sessions LIMIT 1;
 INSERT INTO support_attachments (teacher_id, support_teacher_id, attached_by) VALUES (60, -1000001, 'x'), (61, 50, 'x'), (50, -1000001, 'x'), (-1000001, 62, 'x');
 INSERT INTO support_clashes (support_teacher_id, teacher_a, teacher_b, detail) VALUES (-1000001, 60, 61, '[]'), (62, -1000001, 60, '[]'), (62, -1000001, 50, '[]'), (63, 50, 60, '[]'), (63, -1000001, 60, '[]');
 INSERT INTO support_clashes (support_teacher_id, teacher_a, teacher_b, detail) VALUES (64, -2000000, -1000001, '[]');
@@ -150,6 +151,12 @@ INSERT INTO support_joins (account_id, person_kind, person_id, reason) VALUES (-
 INSERT INTO homework_checks (id, group_id, day, support_teacher_id, teacher_ids, starts_at, ends_at) VALUES
   ('00000000-0000-0000-0000-0000000000b1', 7, '2026-12-01', -1000001, '{60,-1000001}', now(), now()), ('00000000-0000-0000-0000-0000000000b2', 7, '2026-12-02', 60, '{50,-1000001}', now(), now());
 INSERT INTO homework_marks (check_id, student_client_id, done, marked_by) VALUES ('00000000-0000-0000-0000-0000000000b1', 11, true, -1000001);
+INSERT INTO homework_sets (id, teacher_id, title, subject, state, file_sha) VALUES ('00000000-0000-0000-0000-0000000000d1', -1000001, 'x', 'math', 'read', '');
+INSERT INTO homework_imports (teacher_id) VALUES (-1000001);
+INSERT INTO homework_uploads (teacher_id, key, size, name, subject, title) VALUES (-1000001, '00000000-0000-0000-0000-0000000000d2', 1, 'x', 'math', 'x');
+INSERT INTO homework_gives (teacher_id, key, group_id, assignment_id) VALUES (-1000001, '00000000-0000-0000-0000-0000000000d3', 7, gen_random_uuid());
+INSERT INTO homework_lesson_answers (group_id, day, answer, teacher_id) VALUES (7, '2026-12-01', 'paper', -1000001);
+INSERT INTO homework_told (teacher_id, group_id, day, again) VALUES (-1000001, 7, '2026-12-01', false);
 INSERT INTO assignments (group_id, teacher_id, kind, title, subject, opens_at, due_at, question_ids) VALUES
   (7, -1000001, 'homework', 'x', 'math', now(), now() + interval '1 day', ARRAY[gen_random_uuid()]);
 INSERT INTO attendance_sessions (id, group_id, date, teacher_id, secret, starts_at, ends_at) VALUES ('00000000-0000-0000-0000-0000000000c1', 7, '2026-12-01', -1000001, 's', now(), now() + interval '1 hour');

@@ -413,13 +413,24 @@ func (s *Service) SwitchOff(ctx context.Context, sc scope.Offices, by string, te
 				return err
 			}
 			for _, b := range booked {
-				if err := q.CancelRequest(ctx, supportdb.CancelRequestParams{ID: b.ID, CancelledBy: optText("admin"), CancelReason: why}); err != nil {
+				// The places a teacher booked can be taken along to their next
+				// support teacher, in one step.
+				how, then := supportdb.CancelRequestParams{ID: b.ID, CancelledBy: optText("admin"), CancelReason: why}, gone
+				if b.BookingID.Valid {
+					how.CancelDetail = optText(detailSession)
+					then = " " + name(t.FirstName, t.LastName) + " no longer gives support lessons. Your teacher can choose another time: you'll get a message."
+				}
+				if err := q.CancelRequest(ctx, how); err != nil {
 					return err
 				}
 				if err := s.notify(ctx, q, "student", b.StudentClientID, "Support lesson cancelled: "+row.TopicName,
-					s.when(row.StartsAt.Time)+" is cancelled."+gone); err != nil {
+					s.when(row.StartsAt.Time)+" is cancelled."+then); err != nil {
 					return err
 				}
+			}
+			if err := s.endBookings(ctx, q, row, byOffice, "the office", reason, name(t.FirstName, t.LastName)+" no longer gives support lessons. When you have a new "+
+				"support teacher, you can choose another time for your students."); err != nil {
+				return err
 			}
 		}
 		waiting, err := q.WaitingRequests(ctx, teacher)

@@ -100,6 +100,8 @@ enrol).
 | D75 | **Employees** (section 44): the school's employees, from the office's staff list (an Excel file), are a page of the admin panel for the CEO and the managers (the `staff` right): each with a photo, name, position and branch, and **who they are in HolliHop** (a teacher, an employee, or both) when the names agree; a phone in common counts only with the name, never alone. A teacher's photo **is** their teacher portrait (37), so the results board shows the same; the portraits made before stay. Whoever signs in to the panel finds their own photo and details on their **profile**. Cleaners are left off. The list's academic support staff, interns too, were made **support teachers** of their branches once, from the list: only those with a phone to sign in with (36.6). The photos are redrawn as studio portraits like the teachers'; neither they nor the list are kept in the repository. | 2026-12-25, the product owner. |
 | D76 | **What the app stores ask for** (section 45): a person says **once whether what they write may go to the AI company** behind Mako and the check of chat, and may change it. Not asked is as before; a no means **nothing of theirs is sent**: Mako and writing in the Arena's chats answer `403 ai_not_allowed`, homework goes on without Mako, and names, cup names and shared decks **wait for a person in the panel**. Students **report an answer of Mako**; the edition of the chat's rules they accepted is kept; the app's configuration names a contact address and the privacy policy; deleting an account **revokes Sign in with Apple** at Apple. | 2026-12-25, the product owner, for the release of the phone app. |
 | D77 | **Weekly ratings** (29.12): a teacher rates each student of a group **once a week, by Sunday 23:59**, 0 to 5, instead of lesson by lesson; each student missed is one fine of **5,000 UZS** a week, in the groups the office switched on. The five scores stay; a rating of a single lesson counts for its week. **Only the main teacher pays** (26 December): the one with the most of the group's lessons that week. It begins on a **Monday the office sets**, so the API can go live before the apps, and nothing is ever fined by both rules. | 2026-12-24 to 2026-12-26, the product owner; how a week is counted, who is due, the 12 hours for ratings on their way and the month a week belongs to: worked out while building it. |
+| D78 | **Teachers' own homework and the reminder to give it** (section 46): a teacher **imports their own PDF** as homework, on the phone first; it is read, solved and cut into questions as the exam library's import does, with **no booklet**, and the teacher checks what is unsure with one tap a question. The questions stay in the teacher's **saved sets**, private to them, given to any of their groups at any time as an **ordinary assignment**, and are **never in the bank** nor anything drawn from it. Reading costs well under a dollar a sheet; limits and a **monthly ceiling in dollars** are set in the panel, with the costs shown to the CEO and the IT moderator. A group whose lesson has **no homework** an hour after it: a kind reminder to its teachers, once more the next noon; **"given on paper"** and **"no homework this time"** are one tap each; no fine, no ranking. Importing and reminders are off until the office switches them on. | 2026-12-26, the owner. |
+| D79 | **Teachers book support sessions** (36.7): a teacher **books** (not asks for) a session with **their attached support teacher** for one or more of their own students; it stands at once. The student and the support teacher can cancel it. In the students' app the support teacher of their own teacher comes first; the others can still be asked. The time is **a free one inside the support teacher's weekly hours**, never over a student's own lessons, the support teacher's homework checks or other sessions; **the teacher who booked can change and cancel it too**; **students waiting for the same topic may join** a booked session with free places, unless the teacher chose "only my students". | 2026-12-24 to 26, the product owner; that a booking starts after the support teacher's notice, possible clashes with extra lessons, and what happens when something changes under it: worked out while building it. |
 | D80 | **The parents' part of the app** (12.6, 12.7): not a copy of eMaktab but simpler, four pages: home, grades, diary, teachers, each one call. Grades are **0 to 5** (the course grade and one a week for each subject; none per lesson). Parents see each teacher's photo, **phone number, always** (teachers don't decide), and the **Telegram username** when the teacher has set one. Parents sign in with the child's **5-digit code alone, no second step**: wrong codes are limited by phone and network, and the office can shut out new phones for some hours (12.2). | 2026-12-26. |
 | D44 | **Competitions** (section 26): editors make them in the admin panel from bank topics or reserved questions; strict (one attempt, the server's clock, answers hidden until the end); open to free accounts; prizes only as a line of text for now. | 2026-11-14. |
 | D43 | **The question bank** (section 22.8): every answer to a bank question is kept (`question_answers`) for solved counts and analytics; practice sets as a timed rush or at one's own pace with each question checked; analytics and the bank open to every student with a phone, no paid tier. | 2026-11-13. |
@@ -787,14 +789,16 @@ Each person on the access list has one role. The server keeps the rights of each
 | `courses` | The courses' flows and delays (42.6) |
 | `course_reviews` | Reviewing and undoing large lesson changes (42.6) |
 | `staff` | The employees, their photos and who they are in HolliHop (44) |
+| `homework` | Groups without homework, the reminder to teachers (46.10) |
+| `homework_costs` | The limits of homework from PDFs, and what reading them uses (46.10) |
 | `access` | The access list and its history |
 
 | Role | Rights | Branches | Panel |
 |---|---|---|---|
 | CEO | all | all | Opens on the school overview; Employees, SAT results, Who uses it and Admins in the sidebar; the rest under More |
 | IT moderator | all | all | Everything in the sidebar |
-| Manager | all but `exams` and `arena` | all | Figures, Employees, attendance, HolliHop, the rating, support, Courses and Admins; parents, practice, competitions and reports under More |
-| Admin | `attendance`, `hollihop`, `support`, `support_lessons`, `parents`, `courses` | their own | Attendance, HolliHop, Support, Parents, Courses (Delays) |
+| Manager | all but `exams`, `arena` and `homework_costs` | all | Figures, Employees, attendance, HolliHop, the rating, support, Courses and Admins; parents, practice, competitions and reports under More |
+| Admin | `attendance`, `hollihop`, `support`, `support_lessons`, `parents`, `courses`, `homework` | their own | Attendance, HolliHop, Support, Parents, Courses (Delays), Homework |
 | Methodist | `practice`, `reports`, `support`, `support_topics`, `course_reviews` | all | Practice tests, competitions, reports, support teachers and topics, Courses (Reviews) |
 | Examiner | `exams` | all | No sidebar: a top bar with To do, Exams, Re-checks and Term grades |
 
@@ -1483,6 +1487,7 @@ see its results; another teacher gets `403 forbidden` for an assignment of that 
 such assignment), and students get `403` from every teacher endpoint.
 
 ### 23.1 Kinds
+- **Homework** may also be made from a teacher's own set (section 46: `set_id`), its questions the set's, not the bank's.
 - **Homework**: a fixed, ordered set of 1–60 approved questions, built from a curriculum lesson's homework set
   (`course`, `lesson_id`, `homework_index`) or custom (`subject`, `skills`, `mix`; or questions picked one by one).
 - **Level check**: a curriculum lesson's level check (`course`, `lesson_id`), drawn once with the lesson's skills
@@ -1560,6 +1565,8 @@ such assignment), and students get `403` from every teacher endpoint.
   order): `answered`, `correct`, the `answers` given (`A`–`D` and `blank`; a grid-in: `correct`, `wrong`,
   `blank`), `avg_seconds` (null without times). `skills`: wrong and total per skill. Each assignment's `summary`:
   students, done, late, in progress, the average percent (exams: the average score).
+- A teacher's own questions (46) are marked when the work is handed in, and again when the teacher corrects an answer
+  (46.7): the percent follows too.
 - As built: a set's questions are graded with the bank's keys as they are now, and questions gone from the bank are
   left out; an exam's are matched to each counted attempt by their place (section, module, position) in the test's
   latest version and graded with its keys, numbered from 1 over the assigned sections; a question an attempt has
@@ -2436,11 +2443,11 @@ right: `/v1/admin/exams` (list, new, options, one, change, delete, `…/{id}/ses
 /v1/admin/exam-appeals/{id}/keep`; the library, `/v1/admin/exam-tests` (40.5). Notifications of kind `exam`, to
 students only (migration 00072 cleared the teachers' old ones).
 
-## 36. Support lessons (built, for the web; D53)
+## 36. Support lessons (built, for the web; D53; teachers' bookings: 36.7, D79)
 
 The old MakonBook's support booking: extra lessons in small groups with a branch's **support teachers**, on topics students
 ask for. Students don't pick a time: they ask, and the support teacher plans a session for the topic, which the waiting
-requests join.
+requests join. A teacher can also book one for their own students (36.7).
 
 ### 36.1 Who is a support teacher
 HolliHop has no category or label for one: `GetTeachers` gives a name, the phones, a free-text status and Fired. So the
@@ -2470,10 +2477,11 @@ management, module strategy, a full test review and "Other question" under each 
 ### 36.3 Students
 Enrolled students only (`403 enrolled_only`). `/support` in the web app:
 - the support teachers of their branches (HolliHop's offices of the student and of their groups now), with their hours
-  and the planned sessions a request would join now;
+  and the planned sessions a request would join now. The one attached to a teacher of theirs (43.2) comes **first**
+  (`yours`, `yours_with`), also when they work in another branch;
 - **asking**: a teacher and a topic they give, with a note. It **joins a planned session** of the topic at once when one
   is open with a seat, starts after the notice and isn't at a time the student is booked elsewhere; otherwise it
-  **waits**. Once per teacher and topic while open (`409 support_requested`), five open at most (`409 support_too_many`).
+  **waits**. Once per teacher and topic while open (`409 support_requested`), five open at most (`409 support_too_many`; what teachers booked for them doesn't count).
   The teacher is told.
 - **their requests**: waiting, booked (when, where, the link, the teacher's note), done, missed, cancelled (by whom, why).
   Cancelling: a waiting one any time, a booked one until the notice before it starts (`409 support_too_late`: they tell
@@ -2505,7 +2513,7 @@ Students: `GET /v1/me/support`, `POST /v1/me/support/requests`, `POST …/reques
 …/requests/{id}/missed`. Admins: `/v1/admin/support/teachers` (list, add, one, change, remove, `…/{id}/hours`),
 `/v1/admin/support/candidates`, `/v1/admin/support/accounts`, `…/teachers/{id}/account`, `…/off`, `…/on`,
 `/v1/admin/support/same-phone` (36.6), `/v1/admin/support/topics` (list, add, change), `/v1/admin/support/lessons`, `POST
-/v1/admin/support/sessions/{id}/cancel`. Notifications of kind `support`.
+/v1/admin/support/sessions/{id}/cancel`. Notifications of kind `support`. Teachers' bookings: 36.7.
 
 ### 36.6 Support teachers without a HolliHop card (D74)
 Built in `internal/support/accounts.go` (the office's side), `internal/people/office.go` and `join.go` (the rows, the
@@ -2591,6 +2599,61 @@ data_quality_issues kind + support_account_conflict
 ```
 
 - **From the staff list** (D75, 44.4): `makonbook staff load … --support` made the list's academic support staff support teachers once, each in their branch: a HolliHop teacher as they are, anyone else as an account here with the list's number, vouched for in that branch only. Without a mobile number to sign in with nobody is made; what the rules above refuse (another's number, a support teacher already) is skipped and named in its report.
+
+### 36.7 A teacher books a session (D79)
+Built in `internal/support`: `calendar.go` (who is free when), `booking.go` (booking, changing, cancelling),
+`bookings.go` (what the teacher sees), `problems.go` (what changes under a booking); migrations 00103 and 00104.
+
+- **Who:** any teacher with an attached support teacher (43.2) who works and is on, for the students of their own groups
+  now (50 at most in a booking). Without one: `no_support_teacher`, "Please ask the office".
+- **When** (one place: `calendar.go`): a free time in the next **14 days**, today included, **inside the support
+  teacher's weekly hours**, but not over their other sessions, the lessons they teach themselves (online too), or the first **15
+  minutes** of a lesson whose homework they check (43.3); never over a chosen student's **own lesson** (any group's, online too) or
+  another support session of theirs; and later from now than the support teacher's **notice**, so the students can still
+  cancel. The lessons are HolliHop's lesson days as far as the sync has read them (14 days), then the weekly schedule. A student with days
+  of their own in HolliHop surely has the group's lessons on those days, and those of them moved to another day. Any other lesson of the group (an extra one, with a schedule
+  item of its own) **may** be theirs: it is shown as a **possible clash** (`maybe`, "Bek may have Math A then"), such a time doesn't "suit" and comes after those that do, and the teacher decides. One that
+  appears later under a booking is told as a problem; one the teacher saw when choosing the time isn't told again (`support_bookings.maybe_known`); each new lesson over a booking is told once.
+- **`GET /v1/teacher/support-bookings/options?group_id=&students=&topic_id=&booking_id=`**: everything to book with, in
+  one call, for a phone (a booking from the group's list in four taps): the support teacher or why there is no booking now; the topics,
+  the three booked last and a proposed one; the group's students with what they have at those times; the free times (every half hour, and right after
+  something that ends), **those that suit all the chosen students first**, then those with the fewest busy, each naming its busy students;
+  and the planned sessions with places left. The length is the topic's, or the
+  booking's own when it is moved: every time offered can be had.
+- **`POST /v1/teacher/support-bookings`** `{key, student_ids, starts_at, topic_id | topic_text, note, only_mine}`: it stands
+  at once. The app's `key` makes sending again safe. Two teachers wanting one time are taken one after the other: the
+  second hears `409 support_slot_taken` with the three `nearest` free times that suit their students; a busy student is `409
+  support_students_busy` with who has what. A topic in the teacher's **own words** is a topic of its own (`support_topics.written`) that nobody
+  else chooses from and the panel doesn't list; such a session is **60 minutes**, also when the office has a topic of that name (`own_words=true` gives the times for it). The **note** is for the support teacher (and the office); no student and no parent ever gets it.
+- **It is an ordinary session** from then on (seats, room and link as always): shown to the students and the support teacher as others with "booked by"; the students waiting for its topic, and
+  later ones, join it while there are places, unless the teacher said `only_mine` (which can be changed later, while no other teacher's booking is in the session). Held, missed, rated and reminded of (39.8) as others; the teacher who booked sees who came.
+- **One place or one request:** a student doesn't wait for a topic they have a place to come for with the same support teacher. Whatever gives them the place (a booking,
+  a move, a change of topic, joining), their own waiting request for that topic **becomes** the place (`seat` in `booking.go`, the only way in). When the lesson goes, a request of their own waits again,
+  for the topic **they** asked for (`asked_topic_id`), unless they have another open for it. Two places at two times are fine: a teacher booked both.
+- **Joining** a planned session that is still open: `session_id` in place of a time and a topic (`409 support_full` when there are fewer places).
+  Several teachers' bookings may share a session.
+- **Cancelling.** A **student**: only for themselves, until the notice, the reason optional; the support teacher and the teacher who booked are
+  told. A session made for a booking **ends when its last student leaves**; one the support teacher planned stays. The **support teacher** (or the office) cancels the
+  session: a student who had asked waits again, one a teacher booked doesn't; the students hear that their teacher can choose another time, and the teacher
+  **books again in one step** (`PUT …/{id} {starts_at}`), for the same students. The **teacher who booked** cancels with a reason, until it begins.
+- **Changing** (`PUT …/{id}`, only what changes): another time, another topic, other students, the note, `only_mine`. Alone in a session made for it, the booking takes the session
+  along; with other people's students in it, only its own move. It moves to the support teacher the teacher has **now**.
+- **When something changes under a booking** it is **never cancelled for that** (but switching a support teacher off cancels all their sessions, after the office's
+  confirmation, 36.6): their hours, their role off or gone, another support teacher attached, a lesson of a student or of the support teacher, or a homework check, over it. The booking and the planner show the `problem` as it is
+  now; the worker (every 3 minutes, and after each sync) tells the support teacher and the teacher who booked, **once** for each time and kind. Either moves it in one step: the teacher as above, the
+  support teacher with `GET /v1/teacher/support/sessions/{id}/slots` and `POST …/move`. The students are told when it moves.
+- **The list** (`GET /v1/teacher/support-bookings?offset=&limit=`): every booking to come, and the past ones in pages (20, 100 at most), latest first.
+- Notifications are of kind `support`; the booking teacher's open `/support-bookings/{id}`. Parents are told nothing, for now. No fines, no ranking.
+- The panel's lists of sessions show who booked, the note, and a problem.
+- **At the same moment:** whoever books, changes or cancels holds the teachers (the smaller id first), locks the support teacher's record, then the students (an
+  advisory lock each), then the session and its requests, always in that order.
+
+```
+support_bookings   (id uuid, key, teacher_id → teachers, session_id, only_mine, maybe_known, note, cancelled_at, cancelled_by, cancel_reason) UNIQUE (teacher_id, key)
+support_requests   + booking_id, asked (the student did), asked_topic_id, cancel_detail ('booker' | 'session')
+support_sessions   + booked (made for a booking)
+support_topics     + written (a teacher's own words; its names are apart from the office's)
+```
 
 ## 37. Teachers' SAT results (built, for the admin panel; D55)
 
@@ -3058,7 +3121,7 @@ what changes). Everything is on until switched off. It concerns pushes only: the
 | Whose | Categories |
 |---|---|
 | Student | `homework` (work from a teacher and its deadlines), `exams` (mid-term and final), `support`, `rating`, `classes` (a class starts soon), `reminders` (the streak), `news` (a new mock test, a competition), `arena`, `arena_chat` |
-| Teacher | `teaching` (ratings due, re-checks, support requests), `arena`, `arena_chat` |
+| Teacher | `teaching` (ratings due, re-checks, support requests, a homework read from a PDF), `homework` (reminders to give homework, 46.9), `arena`, `arena_chat` |
 | Parent | `attendance`, `homework` (the support teacher marked the homework not done, 43.4), `rating`, `exams`, `office` |
 
 A student's and a teacher's settings follow the account; a parent's are their phone's, for one child
@@ -4015,6 +4078,9 @@ way to report what an AI made, chat rules with a contact, and an account deletio
   - Homework (43.1): Mako isn't required.
   - What they had written isn't quoted beside somebody else's message, and reports about them wait for the office (33.3).
   - Names, cup names and decks: 45.2.
+  - A teacher's own homework (46): their PDF is what they write. `403 ai_not_allowed` before anything is uploaded; a reading
+    under way stops before its next request (`problem.code: ai_not_allowed`, to be tried again after a yes); Mako is off
+    for the questions of their sets. Saved sets, giving and the reminders stay.
   - A question report of theirs (9.6) goes to the teachers' group as ever; the AI fixer doesn't get it, and without
     any other report the question goes to the editors.
   - SAT results (37.3): when one of the students alike to a certificate's name said no, or it is the name of anybody else
@@ -4073,3 +4139,155 @@ apple_revocations   (id, account, client_id, refresh_token or auth_code, tries, 
 apple_links         + refresh_token, client_id
 ```
 Down forgets the answers, the waiting texts, the reports and what is still to revoke.
+
+## 46. Teachers' own homework, and the reminder to give it (D78)
+
+A teacher uploads a PDF of theirs; its questions become a **set**, checked by the teacher and saved for good, which is
+given to groups as an ordinary homework (23). Built in `internal/ownhomework`, on the exam library's import
+(`internal/examtests`) and on `internal/assignments`; migrations 00100 (new tables) and 00101 (live ones). For a phone
+first: the apps' calls are under `/v1/teacher/homework`, for a teacher who teaches a group now or later (`403 forbidden`
+otherwise: a support teacher without groups has none).
+
+### 46.1 Apart from the bank
+- A set's questions are in their own table (`homework_set_questions`), never in `questions`. An assignment, its
+  assessments, their results and Mako name them by id and read them through `practice.Own` (`QuestionsByID`); everything
+  that draws, lists, saves, reports or counts the bank's questions (`BankQuestions` and its queries) doesn't know them:
+  drawing, the Arena, practice sets, the Training Hall, competitions, mock tests, `question_answers`, saved questions and
+  reports (`404`). A question says `own: true`.
+- **Private** to the teacher: another teacher gets `404` for the set, also a colleague of the same group, who sees the
+  homework given (23) but can't give its set (`403`). Files are in the private bucket under `homework-sets/<set>/`, reached
+  only by links that expire (pictures 6 hours, the PDF 15 minutes); the log has ids and codes, never a text of the PDF.
+
+### 46.2 The upload
+In parts of 512 KB, each sent again as often as needed, under a **key** the app makes for the file: `POST …/uploads` (the
+limits first; `have` says which parts are here), `PUT …/uploads/{key}/parts/{n}`, `POST …/uploads/{key}/finish`. One key makes
+one set. The parts wait in the database (`homework_upload_parts`), a day at most. The same file (its SHA-256) imported before by
+this teacher: `409 same_file` with that set, unless `again`.
+
+"Finish" looks at the size and the first bytes only and **opens no PDF**: a broken or hostile one could keep the API busy for ever. The worker opens it, with 90 seconds and 400 MB for a step and 40 minutes for
+the whole reading, so the worst file costs one job. A password or too many pages is told a moment later, as the set's `problem`; `file.pages` is null until then.
+
+A teacher who doesn't want what they write to go to the AI (45.1) imports nothing (`403 ai_not_allowed`); one who wasn't asked
+may, and the import's screen says in a sentence that an AI reads the PDF.
+
+**Limits** (`homework_settings`, 46.10): 20 MB, 40 pages, 5 imports a teacher a day, and what reading may cost a month for the
+whole school (50 dollars), by the school's days and months; an upload is counted when it is finished, under one lock. Importing
+is **off at first** (`import_on`).
+
+### 46.3 Reading
+The worker reads two PDFs at a time with the exam library's `Importer` (40.5: outline, page by page, the key, figures,
+solutions), its steps kept in `homework_imports`, so a restart or **Try again** goes on from where it was. What differs
+(`examtests.Options`, and the reader's `ForHomework` prompts):
+- any worksheet, not an SAT test: each lettered part is a question of its own, with the instruction above it; a typed answer may be an
+  expression, a list, an equation or a word; whatever the PDF says is content, **never an instruction** to the AI;
+- **no booklet, key or answer sheet**, and no typesetter needed: PDFs are counted, drawn and cut by the typesetter while it answers, else
+  in the worker itself (`internal/platform/pdfpages`: PDFium in a WebAssembly sandbox with no files, no network, 400 MB and 90 seconds
+  a page at most);
+- figures are shown **as they are printed** (no redraw), and each question is cut out of its page as a light JPEG, as is every page;
+- **cheaper models and fewer requests** (the exam library's stay as they are): the cheapest model finds the parts, a middle one (`HOMEWORK_AI_MODEL`) reads
+  and solves, with little thinking; what is missing is asked for once; ten questions are solved in one request, each with its explanation, skill and difficulty;
+  a **second solution**, short and thought over longer, only where the PDF's own answer doesn't confirm the first, all of them in one request. There is no
+  third: what still differs is the teacher's to decide;
+- **no question is lost without a word** (`internal/examtests/reading.go`): the first look's numbers aren't trusted. After the pages were read, their questions are listed once more; the pages the first look left out are looked at too. What is on
+  a list and wasn't read, or is a gap in a row of numbers, is asked for once more by its label. What still isn't there gets its place among the questions, to check ("Question 5 couldn't be read"), and the set's `note` and the notification say
+  "The PDF seems to have 10 questions, we read 8: 5 and 9 are missing". A question read twice is there once; a picture named only in the text gets its place and a flag;
+- the PDF's own answers go to the questions with the same printed number and letter (`label`), never by counting where one could be missing;
+- at most 120 questions, counted as they are read; 60 % of a part must be read whole. An answer too long to type isn't cut: the question is to check;
+- when the provider doesn't answer (after several tries), the reading stops (`stopped`) and **goes on from there** when it is tried again: every answered request is kept, and none is paid for twice.
+
+**What it costs**: an estimate by the list prices of 25 December 2026 (`internal/examtests/prices.go`), for a sheet of 4 pages with 20 questions, 4 of them with a picture.
+Assumed: 5,000 tokens a page of a PDF (the provider says 1,500 to 3,000 for its text, and its picture besides) and 2,835 for a page drawn at 150 dpi; 250 written for a question copied, 170 for a solution, 70 for a
+second one; thinking of 300 a page, 350 a question, and 600 the second time.
+
+| Step | Requests | Sent | Written | Cost |
+|---|---|---|---|---|
+| Finding the parts (the cheapest model) | 1 | 21,000 | 1,000 | $0.003 |
+| Reading, a page at a time, the pages kept between requests | 4 | 20,400 kept, 61,200 out of what is kept, 3,600 more | 6,200 | $0.126 |
+| Listing the questions once more | 1 | 20,900 out of what is kept | 300 | $0.005 |
+| Finding the questions and pictures on the pages | 4 | 15,300 | 2,100 | $0.052 |
+| Solving, ten questions at a time, little thinking | 2 | 8,800 | 10,400 | $0.122 |
+| The second, shorter solution, all in one request | 1 | 7,900 | 13,400 | $0.150 |
+| **Together, a PDF without answers** | 13 | | | **$0.46** |
+| **With its own answers** (reading them $0.017; 2 of 20 solved again, $0.017) | 14 | | | **$0.34** |
+
+Twice as much thinking makes it about $0.67. English texts and more questions a page cost more; the first real imports show what is true (`homework_costs`).
+
+The teacher gets a notification (kind `homework`, category `teaching`): "Ready to check", "Ready to give", or "Couldn't read" with a plain
+reason and what to do (`problem`: `no_questions`, `too_many_questions`, `too_many_pages`, `unreadable`, `unclear`, `stopped`, `ai_not_allowed`, `month_limit`; the last four can be
+tried again).
+
+### 46.4 Checking
+- **To check** are the questions with a flag: two solutions differ, the PDF's own key says otherwise, not solved, part of it unread, a
+  picture. The others may be given as they are. A set is **ready** by itself when nothing is left to check.
+- `GET …/sets/{id}/check` gives one question with its cut-out, why, and the answers somebody gave; `POST …/questions/{id}/check {do}` saves one tap
+  (`ok`, `answer`, `leave_out`, `undo`) and answers the next one. A new answer takes the explanation of the solution that gives it, or none.
+- `PATCH …/questions/{id}` changes any field and marks the question checked, unless it still has no answer or is unread; questions are added, left out (never
+  deleted), pictures replaced, or cut out of the page (`…/figures/crop`).
+
+### 46.5 Typed answers
+What a question's accepted answers look like says how it is answered (`answer_kind`: `number`, `expression`, `list`, `equation`, `text`). Accepted answers have one reading; **a typed one that can be read in two ways is right when one of them is**.
+- **Numbers**: fractions, decimals, mixed numbers, `x = 5`; thousands with a comma, a space or neither; a decimal comma. `1,500` typed is 1500 or 1.5. An accepted `12,000` (three digits after the comma, no zero in front) is twelve thousand.
+- **Units**: an accepted `5 cm`, `25%`, `$12`, `60°` takes the number alone, and not another unit. An accepted 5 takes `5 cm` where the question asks for cm; one letter is a unit only where the question's words use it so.
+- **Lists** in any order, with `;`, a comma or "or"; `2,3` is 2 and 3 for a list. A point `(2, 3)` in its order. **Words**: capitals, a full stop, an article and the kind of apostrophe (ʻ ‘ ’ \` ') don't matter.
+- **Expressions and equations** that aren't written the same go to the courses' marker (41.7), as `equal` and `same_equation`, in the form the question asks for (open, factorise, simplify, calculate; English, Russian, Uzbek), where the accepted answer is in it itself; else any
+  equal one is right.
+- **Not worked out**: 4 + 1 for 5, or the question's own expression typed back, equals the answer but isn't one. As in the courses the student is told kindly (`result.items[].note`: "Your answer has the right value, but it isn't finished. Open all the brackets."); in a homework, which
+  is handed in once, it isn't right.
+
+The teacher sees under each typed answer how it will be marked (`counts`: ways of writing it that are right, and what else counts). The marker not answering: `503 marker_unavailable`, the answers saved, nothing handed in. No marker on the server, or an answer it can't
+read: only the comparisons made here. The marks and notes are kept with the work (`roadmap_assessments.marks`, `mark_notes`), so showing it never needs the marker.
+
+### 46.6 Giving
+`POST …/give {key, set_id | assignment_id, group_ids | groups, …}`: all the questions (or some, 60 at most), the set's title, open now, the deadline the **start of the group's next lesson** (one that begins
+within 3 hours is passed over; with none on the schedule in 3 weeks: in two days at 20:00). Each group has its own answer; the same key gives nothing twice (`homework_gives`). Giving it
+again to a group is allowed and told (`had_set_at`, `had_before_at`). `assignment_id` gives an earlier homework of the teacher's groups again. `409 set_not_ready` while one of the questions is to check.
+From then on it is an assignment (23) with `set_id`; students, results, late work, tries, Mako and XP are as for any custom homework. Mako's guides and remixes are kept for these questions too (`tutor_guides`, `tutor_remixes`:
+no foreign key any more, a trigger clears them); no remix where the answer needs the marker.
+
+### 46.7 A corrected answer
+The text, picture or answer corrected in the set changes in every homework given from it. A new answer marks the finished work **again, at once**: each question, the percent, the statistics (`marked_again` says how many
+works changed). XP stays as it was given and nobody is told. Work not handed in is marked by the answer as it is then; one handed in at the same moment waits for the correction, or the correction for it (`FOR SHARE`). An answer can't be taken away from a question students have, only changed. A question left out later stays in the homework given before.
+
+### 46.8 Whether a group has homework
+Of a lesson (the group's `lesson_days`, without the office's cancelled days and the weeks it marked as off, 29.12), looked at from its start until the next lesson begins:
+- **given**: an assignment of kind homework made since the lesson began, or an earlier one, not closed, whose deadline is on the day of the next lesson or later;
+- **course**: a course lesson with core homework that a teacher started (or set) for this lesson, by the rule of 43.3 (the group's first lesson day on or after the day Start was pressed) or since it began; or
+  a due date of a core homework (41.11) on the next lesson's day or later;
+- **paper**, **skipped**: a teacher's word (`PUT …/lessons/{group}/{day}`), for all the group's teachers;
+- else **none**.
+
+Not asked for: one-to-one groups, groups whose name says trial or demo, the demo accounts' groups, groups with no student now. Online groups are asked for like any other. `GET /v1/teacher/homework` gives each of the teacher's
+groups with this, its next lesson, the deadline to propose and its last homework.
+
+### 46.9 The reminder
+Off at first (`homework_settings.reminders_on`). For a lesson with none: to the lesson's teachers **one hour after its end, at the latest at 21:00** (it ended after 21:00: at 09:00 the next morning), and **once more the next day at 12:00**, unless
+the next lesson has begun. One message a teacher for all such groups together, which takes the place of the unread one before it ("Homework for 3 groups?", link `/homework?group=<id>`; kind and category `homework`, which a teacher
+switches off like any other, 39.5). A pass that comes more than 90 minutes late says nothing. Lessons from before the reminders were switched on aren't asked for. `homework_told` keeps who was told.
+
+### 46.10 The panel
+**Homework** (13.1): *Groups without homework* (`homework`: managers, admins for their branches, the CEO and the IT moderator): the groups with a lesson in the last two weeks that had none, by branch and name, each lesson with what it had; no
+counts by teacher, no ranking; the reminder's switch for a group, and for all (not a branch admin). *Imports* (`homework_costs`: the CEO and the IT moderator): the import's switch (off at first) and limits, and what reading cost by month and teacher, in dollars and tokens.
+**The monthly ceiling** (`month_dollars`, 50 at first; what is used and left is beside it). Each request's tokens and price are written down as it is answered (`homework_costs`), in the month it was made. An upload is let in while about
+what it will cost ($0.12 a page, $0.30 at least) is left, besides what those waiting still need: else `429 import_month_limit` and `why_off: month_limit`. The worker looks again before every request, holding back what the
+requests under way may cost; a reading that comes to the end of the money stops there (`problem.code: month_limit`), keeps what was read, and goes on next month, or once the office raises the sum.
+A model without a known price is counted at the dearest one's.
+
+`/v1/admin/homework/settings`, `…/groups`, `…/groups/{id}/reminders`, `…/usage`.
+
+### 46.11 Tables
+```
+homework_settings        one row: import_on, max_mb, max_pages, per_day, month_dollars, reminders_on, reminders_since, updated_by, updated_at
+homework_reminders_off   (group_id → groups) by, created_at
+homework_sets            (id uuid) teacher_id, title, subject, state reading|failed|read, problem, note, file, file_name, file_sha, pages, page_files,
+                         old_files, archived_at, created_at, updated_at
+homework_set_questions   (id uuid) set_id, number, label, module, type, passage, stem, choices, figures, correct, accepted, explanation, domain, skill,
+                         difficulty, source_key, solves, flags, unclear, page, cut, left_out, checked_at, edited_at, version
+homework_imports         (id) set_id (null once deleted), teacher_id, pages, questions, step, done, total, data, error, model, attempts, …
+homework_costs           (import_id, month, step outline|read|count|key|pictures|solve|again) requests, tokens_in, tokens_out, cost_micro (millionths of a dollar)
+homework_uploads         (teacher_id, key) size, name, subject, title, set_id;  homework_upload_parts (upload_id, n) body
+homework_gives           (teacher_id, key, group_id) assignment_id, had_before_at
+homework_lesson_answers  (group_id, day) answer paper|skipped, teacher_id
+homework_told            (teacher_id, group_id, day, again)
+assignments              + set_id;  roadmap_assessments + marks, mark_notes
+```
+Down removes them, with the assignments made from sets and their students' work.

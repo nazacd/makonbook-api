@@ -78,11 +78,20 @@ var teacherRefs = []teacherRef{
 
 	// Support (the role itself, its requests, clashes and attachments by hand).
 	{Table: "support_sessions", Column: "teacher_id"},
+	{Table: "support_bookings", Column: "teacher_id"},
 	{Table: "support_log", Column: "teacher_id"},
 	{Table: "support_teachers", Column: "vouched_id", Where: "x.vouched_type = 'Teacher'"},
 	{Table: "homework_checks", Column: "support_teacher_id"},
 	{Table: "homework_checks", Column: "teacher_ids", Array: true},
 	{Table: "homework_marks", Column: "marked_by"},
+
+	// Their own homework and its reminders (spec 46).
+	{Table: "homework_sets", Column: "teacher_id"},
+	{Table: "homework_imports", Column: "teacher_id"},
+	{Table: "homework_uploads", Column: "teacher_id", Unique: []string{"key"}},
+	{Table: "homework_gives", Column: "teacher_id", Unique: []string{"key", "group_id"}},
+	{Table: "homework_lesson_answers", Column: "teacher_id"},
+	{Table: "homework_told", Column: "teacher_id", Unique: []string{"group_id", "day", "again"}},
 
 	// Teaching.
 	{Table: "assignments", Column: "teacher_id"},

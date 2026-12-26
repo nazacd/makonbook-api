@@ -34,7 +34,7 @@ const (
 // Categories: what a person can switch off, one by one (spec 39.5). A
 // notification's category is its own, or follows from whose it is and its kind.
 const (
-	CatHomework   = "homework"   // new work from a teacher, and its deadlines
+	CatHomework   = "homework"   // new work from a teacher, and its deadlines; a teacher's: reminders to give homework (spec 46.9)
 	CatExams      = "exams"      // mid-term and final exams: times, results, re-checks
 	CatSupport    = "support"    // support lessons
 	CatRating     = "rating"     // a teacher's rating of a lesson
@@ -50,7 +50,7 @@ const (
 
 var categories = map[string][]string{
 	KindStudent: {CatHomework, CatExams, CatSupport, CatRating, CatClasses, CatReminders, CatNews, CatArena, CatArenaChat},
-	KindTeacher: {CatTeaching, CatArena, CatArenaChat},
+	KindTeacher: {CatTeaching, CatHomework, CatArena, CatArenaChat},
 	KindParent:  {CatAttendance, CatHomework, CatRating, CatExams, CatOffice},
 }
 
