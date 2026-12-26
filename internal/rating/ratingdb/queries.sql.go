@@ -2663,15 +2663,14 @@ func (q *Queries) UnreportedDays(ctx context.Context, arg UnreportedDaysParams) 
 const unreportedWeeks = `-- name: UnreportedWeeks :many
 SELECT w.week, w.not_counted, w.note, w.recounted,
        coalesce(x.expected, 0)::int AS expected, coalesce(x.completed, 0)::int AS completed, coalesce(x.missed, 0)::int AS missed,
-       coalesce(x.open_uzs, 0)::bigint AS open_uzs, coalesce(x.unfined, 0)::int AS unfined,
+       coalesce(x.open_uzs, 0)::bigint AS open_uzs,
        (x.week IS NOT NULL OR EXISTS (SELECT 1 FROM rating_groups g JOIN groups gr ON gr.id = g.group_id AND gr.removed_at IS NULL WHERE g.required))::bool AS asked
 FROM rating_weeks w
 LEFT JOIN (SELECT o.week,
                   count(*) FILTER (WHERE o.outcome <> 'excused') AS expected,
                   count(*) FILTER (WHERE o.outcome = 'rated') AS completed,
                   count(*) FILTER (WHERE o.outcome = 'missed') AS missed,
-                  sum(p.amount_uzs) FILTER (WHERE p.status = 'open') AS open_uzs,
-                  count(*) FILTER (WHERE o.outcome = 'missed' AND p.id IS NULL) AS unfined
+                  sum(p.amount_uzs) FILTER (WHERE p.status = 'open') AS open_uzs
            FROM week_obligations o LEFT JOIN rating_penalties p ON p.week_obligation_id = o.id GROUP BY o.week) x ON x.week = w.week
 WHERE w.settled_at IS NOT NULL AND w.week >= $1::date AND NOT EXISTS (SELECT 1 FROM rating_week_reports d WHERE d.week = w.week)
 ORDER BY w.week
@@ -2686,13 +2685,11 @@ type UnreportedWeeksRow struct {
 	Completed  int32
 	Missed     int32
 	OpenUzs    int64
-	Unfined    int32
 	Asked      bool
 }
 
 // The settled weeks the admins haven't had their summary of. open_uzs: the
-// week's fines not waived; unfined: missed in a week the teachers were told was
-// off; asked: some group must be rated, or was.
+// week's fines not waived; asked: some group must be rated, or was.
 func (q *Queries) UnreportedWeeks(ctx context.Context, since pgtype.Date) ([]UnreportedWeeksRow, error) {
 	rows, err := q.db.Query(ctx, unreportedWeeks, since)
 	if err != nil {
@@ -2711,7 +2708,6 @@ func (q *Queries) UnreportedWeeks(ctx context.Context, since pgtype.Date) ([]Unr
 			&i.Completed,
 			&i.Missed,
 			&i.OpenUzs,
-			&i.Unfined,
 			&i.Asked,
 		); err != nil {
 			return nil, err
@@ -3761,6 +3757,46 @@ func (q *Queries) WeekTests(ctx context.Context, arg WeekTestsParams) ([]WeekTes
 	for rows.Next() {
 		var i WeekTestsRow
 		if err := rows.Scan(&i.StudentClientID, &i.Tests, &i.Percent); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const weekUnfined = `-- name: WeekUnfined :many
+SELECT DISTINCT g.office_id, o.student_client_id FROM week_obligations o
+JOIN groups g ON g.id = o.group_id LEFT JOIN rating_penalties p ON p.week_obligation_id = o.id
+WHERE o.week = $1 AND cardinality(o.teacher_ids) > 0 AND (o.not_counted = 'week_off' OR (o.outcome = 'missed' AND p.id IS NULL))
+  AND ($2::bool OR g.office_id = ANY ($3::int[]))
+`
+
+type WeekUnfinedParams struct {
+	Week       pgtype.Date
+	AllOffices bool
+	OfficeIds  []int32
+}
+
+type WeekUnfinedRow struct {
+	OfficeID        pgtype.Int4
+	StudentClientID int32
+}
+
+// The students of a settled week whose missing rating would have been a fine
+// (somebody would owe it: teacher_ids) but for a mark as a week off.
+func (q *Queries) WeekUnfined(ctx context.Context, arg WeekUnfinedParams) ([]WeekUnfinedRow, error) {
+	rows, err := q.db.Query(ctx, weekUnfined, arg.Week, arg.AllOffices, arg.OfficeIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []WeekUnfinedRow
+	for rows.Next() {
+		var i WeekUnfinedRow
+		if err := rows.Scan(&i.OfficeID, &i.StudentClientID); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

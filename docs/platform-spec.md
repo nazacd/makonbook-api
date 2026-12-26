@@ -1863,7 +1863,7 @@ Built in `internal/rating` (`weeks.go`: what a week is and the teachers' side, `
   when that has passed (the summary then says so). What is due is kept all the while and only the settling looks at the mark; there
   are no reminders while it is there. **Nobody is ever fined for a week they were told is off** (`toldOff`, from the log below):
   - taken back while the week is open, everything is due again from then on, and the teachers of the groups get a notice that the
-    week counts after all, with the deadline. With **less than 24 hours** (`TimeToRate`) left, nobody is fined for that week, and
+    week counts after all; those with students missing are asked to rate them, with the deadline. With **less than 24 hours** (`TimeToRate`) left, nobody is fined for that week, and
     the notice says so;
   - when the mark **stood as the week closed**, taking it back counts the week for the figures only: missing ratings are missed, with
     no fine, ever;
@@ -1919,7 +1919,10 @@ Built in `internal/rating` (`weeks.go`: what a week is and the teachers' side, `
   teacher may still change it). The **teachers**, at `reminder_hour` and only when something due is missing: in the evening of a
   group's last lesson of the week, and in the week's last evening (Sunday; the last of the extra days) of all their groups; one
   message a teacher and evening, with how many students and groups. The **admins**, once the week is settled on Monday: due,
-  given, missed, the fines, and the branches and groups not counted; or, for a week that isn't, only that and why
+  given, missed, the fines, and the branches and groups not counted; or, for a week that isn't, only that and why. For
+  each mark as a week off that let somebody off, or was taken back too late, it names the branch, who marked it (and took it back)
+  and how many students nobody is fined for, never a student, a teacher or the reason somebody typed; the panel has the same number
+  beside each change
   (`rating_week_reports`).
 - **API, teachers:** `GET /v1/teacher/rating/week?week=` (`on`, `weekly_from`, when it closes, the weeks open now, each group
   with its students, rated, due and missing, and `pays`: a fine would be this teacher's), `GET /v1/teacher/groups/{id}/week-ratings?week=` (each student: due or why
