@@ -17,6 +17,12 @@ on:
     tags: ["v*"]
   workflow_dispatch:
 
+# One build of main at a time, in order: two merges within a minute used to
+# build side by side, and the older one could finish last and become :latest.
+concurrency:
+  group: docker-image-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   image:
     runs-on: ubuntu-latest
