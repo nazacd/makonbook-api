@@ -26,7 +26,8 @@ func TestMigrationsWithRows(t *testing.T) {
 		UNION ALL SELECT indexdef FROM pg_indexes WHERE schemaname = 'public'
 		UNION ALL SELECT pg_get_triggerdef(oid) FROM pg_trigger WHERE NOT tgisinternal) s`
 	before := value[string](w, shape)
-	for range 2 { // 00101, 00100
+	// 00101 and 00100, and what came after them first.
+	for value[int](w, `SELECT max(version_id)::int FROM goose_db_version WHERE is_applied`) >= 100 {
 		if err := migrate.Down(t.Context(), w.pool, io.Discard); err != nil {
 			t.Fatal(err)
 		}
