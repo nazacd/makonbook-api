@@ -130,7 +130,15 @@ func (s *Service) fail(ctx context.Context, job examtestsdb.ExamTestJob, cause e
 	return q.SetBuildError(ctx, examtestsdb.SetBuildErrorParams{ID: t.ID, BuildError: textArg(&msg), Revision: t.Revision})
 }
 
-// ImportError is a failure the examiner reads as it is.
-type ImportError struct{ Message string }
+// What an import failed on (ImportError.Code).
+const (
+	ImportNoTest  = "no_test"  // no questions in the PDF
+	ImportTooMany = "too_many" // more than one test's
+	ImportUnread  = "unread"   // too much of it couldn't be read
+	ImportNoFile  = "no_file"  // the PDF is gone from the bucket
+)
+
+// ImportError is a failure the examiner reads as it is; Code says which.
+type ImportError struct{ Code, Message string }
 
 func (e *ImportError) Error() string { return e.Message }

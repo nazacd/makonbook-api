@@ -446,16 +446,16 @@ func TestOutcome(t *testing.T) {
 	key := "C"
 	q := Question{Type: "mcq", Choices: map[string]string{"A": "1", "B": "2", "C": "3", "D": "4"}, SourceKey: &key,
 		Solves: []Solve{{Answer: "B", Solution: "b"}, {Answer: "B", Solution: "b2"}}}
-	p := outcome(q)
+	p := outcomeRow((&Importer{}).decide(q))
 	if p.Correct.String != "B" || !slices.Equal(p.Flags, []string{FlagKeyDiffers}) || p.Explanation != "b" {
 		t.Fatalf("agree, key differs: %+v", p)
 	}
 	q.Solves = []Solve{{Error: "declined"}, {Answer: "C", Solution: "c"}}
-	if p = outcome(q); p.Correct.String != "C" || !slices.Equal(p.Flags, []string{FlagNotSolved}) || p.Explanation != "c" {
+	if p = outcomeRow((&Importer{}).decide(q)); p.Correct.String != "C" || !slices.Equal(p.Flags, []string{FlagNotSolved}) || p.Explanation != "c" {
 		t.Fatalf("one solved: %+v", p)
 	}
 	q.SourceKey, q.Solves = nil, []Solve{{Error: "x"}, {Error: "y"}}
-	if p = outcome(q); p.Correct.Valid || !slices.Equal(p.Flags, []string{FlagNotSolved}) {
+	if p = outcomeRow((&Importer{}).decide(q)); p.Correct.Valid || !slices.Equal(p.Flags, []string{FlagNotSolved}) {
 		t.Fatalf("none solved: %+v", p)
 	}
 	if !sameAnswer("grid_in", "3/4", ".75") || sameAnswer("grid_in", "3/4", "0.7") || !sameAnswer("mcq", "b", "B") {
@@ -606,7 +606,7 @@ func (*fakePages) Solve(context.Context, SolveInput) (SolveOutput, Usage, error)
 // One question in ten may stay unread: it is kept as "?" for the examiner.
 func TestReadModule(t *testing.T) {
 	r := &fakePages{never: []int{7}}
-	s := &Service{reader: r, log: slog.New(slog.DiscardHandler)}
+	s := &Importer{Reader: r, Log: slog.New(slog.DiscardHandler)}
 	var (
 		progress []int
 		saved    []ReadQuestion
@@ -640,7 +640,7 @@ func TestReadModule(t *testing.T) {
 	if read[4].Stem != "Five, whole" || read[6].Stem != "" || read[6].Unclear == "" || read[6].Page != 2 {
 		t.Fatalf("five %+v, seven %+v", read[4], read[6])
 	}
-	p := insertRead(pgtype.UUID{}, 7, 1, 3, read[6])
+	p := questionRow(pgtype.UUID{}, readQuestion(7, 1, 3, read[6]))
 	if p.Stem != "?" || !slices.Equal(p.Flags, []string{FlagUnclear}) || p.Page.Int32 != 5 {
 		t.Fatalf("seven as a row: %+v", p)
 	}

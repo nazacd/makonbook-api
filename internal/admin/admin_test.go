@@ -254,7 +254,7 @@ func TestSignIn(t *testing.T) {
 		t.Errorf("me: %d %v", status, me)
 	}
 
-	if rights, _ := body["rights"].([]any); len(rights) != 6 || rights[0] != "attendance" {
+	if rights, _ := body["rights"].([]any); len(rights) != 7 || rights[0] != "attendance" {
 		t.Errorf("novza's rights = %v", body["rights"])
 	}
 
@@ -361,10 +361,10 @@ func TestRoles(t *testing.T) {
 	}
 	// What each role may never do.
 	for role, nots := range map[Role][]Right{
-		RoleManager:   {RightExams, RightArena},
-		RoleAdmin:     {RightSchool, RightResults, RightActivity, RightRating, RightExams, RightSupportTopics, RightPractice, RightReports, RightArena, RightCourseReviews, RightAccess},
-		RoleMethodist: {RightSchool, RightResults, RightAttendance, RightHolliHop, RightRating, RightExams, RightSupportLessons, RightParents, RightArena, RightCourses, RightAccess},
-		RoleExaminer:  {RightSchool, RightResults, RightAttendance, RightHolliHop, RightRating, RightSupport, RightParents, RightPractice, RightReports, RightArena, RightCourses, RightCourseReviews, RightAccess},
+		RoleManager:   {RightExams, RightArena, RightHomeworkCosts},
+		RoleAdmin:     {RightSchool, RightResults, RightActivity, RightRating, RightExams, RightSupportTopics, RightPractice, RightReports, RightArena, RightCourseReviews, RightHomeworkCosts, RightAccess},
+		RoleMethodist: {RightSchool, RightResults, RightAttendance, RightHolliHop, RightRating, RightExams, RightSupportLessons, RightParents, RightArena, RightCourses, RightHomework, RightHomeworkCosts, RightAccess},
+		RoleExaminer:  {RightSchool, RightResults, RightAttendance, RightHolliHop, RightRating, RightSupport, RightParents, RightPractice, RightReports, RightArena, RightCourses, RightCourseReviews, RightHomework, RightHomeworkCosts, RightAccess},
 	} {
 		for _, r := range nots {
 			if role.Has(r) {

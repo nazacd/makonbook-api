@@ -101,6 +101,14 @@ type ImageLink struct {
 // is left out and logged: the question still shows, without it.
 func (s *Service) FigureLinks(ctx context.Context, keys []string) (map[string]ImageLink, error) {
 	out := map[string]ImageLink{}
+	keys, own := ownKeys(keys)
+	if len(own) > 0 && s.own != nil {
+		links, err := s.own.FigureLinks(ctx, own)
+		if err != nil {
+			return nil, err
+		}
+		out = links
+	}
 	if len(keys) == 0 || s.signer == nil {
 		return out, nil
 	}

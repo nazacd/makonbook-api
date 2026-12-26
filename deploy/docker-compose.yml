@@ -98,7 +98,7 @@ services:
     networks:
       - sat_makon_network
       - typeset
-    mem_limit: 768m
+    mem_limit: 1g
 
   # The teachers' Telegram group review (spec 9.4): posts questions as
   # pictures, counts votes. Off until TELEGRAM_REVIEW_TOKEN is set.

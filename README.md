@@ -108,6 +108,7 @@ internal/
   people/              mirror of HolliHop people and groups; login phones; data-quality issues
   sync/                sync runs: fetch → people.Apply in one transaction → cursor, guard, alerts
   examtests/           the examiners' test library: import with Claude, review, the PDFs (spec 40.5)
+  ownhomework/         teachers' own homework from a PDF, saved sets, the homework reminder (spec 46)
   system/              health checks and public app config
     queries.sql        each feature's SQL
     systemdb/          sqlc-generated code — do not edit

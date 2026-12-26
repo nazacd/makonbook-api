@@ -81,4 +81,9 @@ type Question struct {
 	CheckedBy   *string           `json:"checked_by"`
 	CheckedAt   *time.Time        `json:"checked_at"`
 	Page        *int              `json:"page"`
+	// Cut is the question's picture out of its page (Options.QuestionCuts;
+	// never for the exam library).
+	Cut string `json:"-"`
+	// Label is the number printed on a homework's question, with its letter.
+	Label string `json:"-"`
 }

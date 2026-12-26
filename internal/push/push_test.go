@@ -723,8 +723,8 @@ func TestSettings(t *testing.T) {
 	if got.QuietHours {
 		t.Error("the quiet hours came back on")
 	}
-	if _, err := r.svc.SaveSettings(ctx, KindTeacher, 3, "", SettingsChange{Categories: []CategorySetting{{ID: CatHomework, Enabled: false}}}); !errors.Is(err, ErrInvalid) {
-		t.Errorf("a teacher has no homework category: %v", err)
+	if _, err := r.svc.SaveSettings(ctx, KindTeacher, 3, "", SettingsChange{Categories: []CategorySetting{{ID: CatClasses, Enabled: false}}}); !errors.Is(err, ErrInvalid) {
+		t.Errorf("a teacher has no classes category: %v", err)
 	}
 }
 
