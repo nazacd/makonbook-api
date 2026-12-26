@@ -12151,7 +12151,7 @@ paths:
           description: "`parts_missing` (`error.missing`), `same_file` (`error.set`: the one made before), `import_off`"
           content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
         "422":
-          description: "`invalid_homework`: not a PDF, a password, too many pages"
+          description: "`invalid_homework`: not a PDF. (What is wrong inside one, a password or too many pages, is the set's `problem` a moment later)"
           content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
         "429":
           description: "`import_day_limit`, `import_month_limit`"
@@ -16438,13 +16438,14 @@ components:
                   type: array
                   items:
                     type: object
-                    required: [question_id, given, correct, correct_answer, explanation]
+                    required: [question_id, given, correct, correct_answer, explanation, note]
                     properties:
                       question_id: { type: string, format: uuid }
                       given: { type: [string, "null"] }
                       correct: { type: boolean }
                       correct_answer: { type: string, description: The letter, or the first accepted form }
                       explanation: { type: string }
+                      note: { type: [string, "null"], description: "A teacher's own question (spec 46.5): the answer equals the right one, but isn't worked out as the question asks, so it isn't right. Says so to the student: show it by the answer" }
 
         competition:
           description: "A competition attempt (kind competition): its competition, the attempt's deadline and the server's clock; until the competition ends, a finished attempt carries its score only (no keys, explanations or result items)"
@@ -16662,14 +16663,15 @@ components:
           required: [name, pages]
           properties:
             name: { type: string }
-            pages: { type: [integer, "null"] }
+            pages: { type: [integer, "null"], description: Null until the reading has begun }
     HomeworkQuestion:
       type: object
       description: A question of a set, as its teacher sees it
-      required: [id, number, state, type, answer_kind, passage, stem, choices, figures, correct, accepted, answer, explanation, domain, skill, difficulty, why, suggestions, page, cut, edited]
+      required: [id, number, label, state, type, answer_kind, passage, stem, choices, figures, correct, accepted, answer, counts, explanation, domain, skill, difficulty, why, suggestions, page, cut, edited]
       properties:
         id: { type: string, format: uuid }
-        number: { type: integer }
+        number: { type: integer, description: Its place in the set }
+        label: { type: [string, "null"], description: "Its number as printed in the PDF, with its letter (5, 3a)" }
         state: { type: string, enum: [to_check, ok, left_out] }
         type: { type: string, enum: [mcq, grid_in] }
         answer_kind: { $ref: "#/components/schemas/AnswerKind" }
@@ -16680,6 +16682,15 @@ components:
         correct: { type: [string, "null"] }
         accepted: { type: [array, "null"], items: { type: string } }
         answer: { type: [string, "null"], description: "To show: the letter, or the first accepted answer" }
+        counts:
+          description: "A typed answer: how it will be marked. Show it under the answer, so that one that would be read wrongly is seen (null: multiple choice, or no answer yet)"
+          oneOf:
+            - type: "null"
+            - type: object
+              required: [examples, note]
+              properties:
+                examples: { type: array, items: { type: string }, description: "Up to six ways of writing it that are right: 12,000 | 12000 | 12 000" }
+                note: { type: string, description: What else counts, or doesn't }
         explanation: { type: string }
         domain: { type: string }
         skill: { type: string }

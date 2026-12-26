@@ -4018,6 +4018,9 @@ limits first; `have` says which parts are here), `PUT …/uploads/{key}/parts/{n
 one set. The parts wait in the database (`homework_upload_parts`), a day at most. The same file (its SHA-256) imported before by
 this teacher: `409 same_file` with that set, unless `again`.
 
+"Finish" looks at the size and the first bytes only and **opens no PDF**: a broken or hostile one could keep the API busy for ever. The worker opens it, with 90 seconds and 400 MB for a step and 40 minutes for
+the whole reading, so the worst file costs one job. A password or too many pages is told a moment later, as the set's `problem`; `file.pages` is null until then.
+
 A teacher who doesn't want what they write to go to the AI (45.1) imports nothing (`403 ai_not_allowed`); one who wasn't asked
 may, and the import's screen says in a sentence that an AI reads the PDF.
 
@@ -4039,7 +4042,12 @@ solutions), its steps kept in `homework_imports`, so a restart or **Try again** 
   and solves, with little thinking; what is missing is asked for once; ten questions are solved in one request, each with its explanation, skill and difficulty;
   a **second solution**, short and thought over longer, only where the PDF's own answer doesn't confirm the first, all of them in one request. There is no
   third: what still differs is the teacher's to decide;
-- at most 120 questions; 60 % of a part must be read whole, and fewer than the PDF seems to have is told on the set (`note`).
+- **no question is lost without a word** (`internal/examtests/reading.go`): the first look's numbers aren't trusted. After the pages were read, their questions are listed once more; the pages the first look left out are looked at too. What is on
+  a list and wasn't read, or is a gap in a row of numbers, is asked for once more by its label. What still isn't there gets its place among the questions, to check ("Question 5 couldn't be read"), and the set's `note` and the notification say
+  "The PDF seems to have 10 questions, we read 8: 5 and 9 are missing". A question read twice is there once; a picture named only in the text gets its place and a flag;
+- the PDF's own answers go to the questions with the same printed number and letter (`label`), never by counting where one could be missing;
+- at most 120 questions, counted as they are read; 60 % of a part must be read whole. An answer too long to type isn't cut: the question is to check;
+- when the provider doesn't answer (after several tries), the reading stops (`stopped`) and **goes on from there** when it is tried again: every answered request is kept, and none is paid for twice.
 
 **What it costs**: an estimate by the list prices of 25 December 2026 (`internal/examtests/prices.go`), for a sheet of 4 pages with 20 questions, 4 of them with a picture.
 Assumed: 5,000 tokens a page of a PDF (the provider says 1,500 to 3,000 for its text, and its picture besides) and 2,835 for a page drawn at 150 dpi; 250 written for a question copied, 170 for a solution, 70 for a
@@ -4049,11 +4057,12 @@ second one; thinking of 300 a page, 350 a question, and 600 the second time.
 |---|---|---|---|---|
 | Finding the parts (the cheapest model) | 1 | 21,000 | 1,000 | $0.003 |
 | Reading, a page at a time, the pages kept between requests | 4 | 20,400 kept, 61,200 out of what is kept, 3,600 more | 6,200 | $0.126 |
+| Listing the questions once more | 1 | 20,900 out of what is kept | 300 | $0.005 |
 | Finding the questions and pictures on the pages | 4 | 15,300 | 2,100 | $0.052 |
 | Solving, ten questions at a time, little thinking | 2 | 8,800 | 10,400 | $0.122 |
 | The second, shorter solution, all in one request | 1 | 7,900 | 13,400 | $0.150 |
-| **Together, a PDF without answers** | 12 | | | **$0.45** |
-| **With its own answers** (reading them $0.017; 2 of 20 solved again, $0.017) | 13 | | | **$0.34** |
+| **Together, a PDF without answers** | 13 | | | **$0.46** |
+| **With its own answers** (reading them $0.017; 2 of 20 solved again, $0.017) | 14 | | | **$0.34** |
 
 Twice as much thinking makes it about $0.67. English texts and more questions a page cost more; the first real imports show what is true (`homework_costs`).
 
@@ -4070,10 +4079,17 @@ tried again).
   deleted), pictures replaced, or cut out of the page (`…/figures/crop`).
 
 ### 46.5 Typed answers
-What a question's accepted answers look like says how it is answered (`answer_kind`: `number`, `expression`, `list`, `equation`, `text`). Marked here: numbers (also
-`0,5`, `x = 5`), lists in any order, words (capitals, a full stop and an article don't matter). Expressions and equations that aren't written the same go to the **courses' marker** (41.7),
-as `equal` and `same_equation`, form `free`. The marker not answering: `503 marker_unavailable`, the answers saved, nothing handed in. No marker on the server, or an answer it can't
-read: only the comparisons made here. The marks are kept with the work (`roadmap_assessments.marks`), so showing it never needs the marker.
+What a question's accepted answers look like says how it is answered (`answer_kind`: `number`, `expression`, `list`, `equation`, `text`). Accepted answers have one reading; **a typed one that can be read in two ways is right when one of them is**.
+- **Numbers**: fractions, decimals, mixed numbers, `x = 5`; thousands with a comma, a space or neither; a decimal comma. `1,500` typed is 1500 or 1.5. An accepted `12,000` (three digits after the comma, no zero in front) is twelve thousand.
+- **Units**: an accepted `5 cm`, `25%`, `$12`, `60°` takes the number alone, and not another unit. An accepted 5 takes `5 cm` where the question asks for cm; one letter is a unit only where the question's words use it so.
+- **Lists** in any order, with `;`, a comma or "or"; `2,3` is 2 and 3 for a list. A point `(2, 3)` in its order. **Words**: capitals, a full stop, an article and the kind of apostrophe (ʻ ‘ ’ \` ') don't matter.
+- **Expressions and equations** that aren't written the same go to the courses' marker (41.7), as `equal` and `same_equation`, in the form the question asks for (open, factorise, simplify, calculate; English, Russian, Uzbek), where the accepted answer is in it itself; else any
+  equal one is right.
+- **Not worked out**: 4 + 1 for 5, or the question's own expression typed back, equals the answer but isn't one. As in the courses the student is told kindly (`result.items[].note`: "Your answer has the right value, but it isn't finished. Open all the brackets."); in a homework, which
+  is handed in once, it isn't right.
+
+The teacher sees under each typed answer how it will be marked (`counts`: ways of writing it that are right, and what else counts). The marker not answering: `503 marker_unavailable`, the answers saved, nothing handed in. No marker on the server, or an answer it can't
+read: only the comparisons made here. The marks and notes are kept with the work (`roadmap_assessments.marks`, `mark_notes`), so showing it never needs the marker.
 
 ### 46.6 Giving
 `POST …/give {key, set_id | assignment_id, group_ids | groups, …}`: all the questions (or some, 60 at most), the set's title, open now, the deadline the **start of the group's next lesson** (one that begins
@@ -4084,7 +4100,7 @@ no foreign key any more, a trigger clears them); no remix where the answer needs
 
 ### 46.7 A corrected answer
 The text, picture or answer corrected in the set changes in every homework given from it. A new answer marks the finished work **again, at once**: each question, the percent, the statistics (`marked_again` says how many
-works changed). XP stays as it was given and nobody is told. Work not handed in is marked by the answer as it is then. A question left out later stays in the homework given before.
+works changed). XP stays as it was given and nobody is told. Work not handed in is marked by the answer as it is then; one handed in at the same moment waits for the correction, or the correction for it (`FOR SHARE`). An answer can't be taken away from a question students have, only changed. A question left out later stays in the homework given before.
 
 ### 46.8 Whether a group has homework
 Of a lesson (the group's `lesson_days`, without the office's cancelled days and the weeks it marked as off, 29.12), looked at from its start until the next lesson begins:
@@ -4118,14 +4134,14 @@ homework_settings        one row: import_on, max_mb, max_pages, per_day, month_d
 homework_reminders_off   (group_id → groups) by, created_at
 homework_sets            (id uuid) teacher_id, title, subject, state reading|failed|read, problem, note, file, file_name, file_sha, pages, page_files,
                          old_files, archived_at, created_at, updated_at
-homework_set_questions   (id uuid) set_id, number, module, type, passage, stem, choices, figures, correct, accepted, explanation, domain, skill,
+homework_set_questions   (id uuid) set_id, number, label, module, type, passage, stem, choices, figures, correct, accepted, explanation, domain, skill,
                          difficulty, source_key, solves, flags, unclear, page, cut, left_out, checked_at, edited_at, version
 homework_imports         (id) set_id (null once deleted), teacher_id, pages, questions, step, done, total, data, error, model, attempts, …
-homework_costs           (import_id, month, step outline|read|key|pictures|solve|again) requests, tokens_in, tokens_out, cost_micro (millionths of a dollar)
+homework_costs           (import_id, month, step outline|read|count|key|pictures|solve|again) requests, tokens_in, tokens_out, cost_micro (millionths of a dollar)
 homework_uploads         (teacher_id, key) size, name, subject, title, set_id;  homework_upload_parts (upload_id, n) body
 homework_gives           (teacher_id, key, group_id) assignment_id, had_before_at
 homework_lesson_answers  (group_id, day) answer paper|skipped, teacher_id
 homework_told            (teacher_id, group_id, day, again)
-assignments              + set_id;  roadmap_assessments + marks
+assignments              + set_id;  roadmap_assessments + marks, mark_notes
 ```
 Down removes them, with the assignments made from sets and their students' work.

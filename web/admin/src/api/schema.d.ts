@@ -13124,6 +13124,8 @@ export interface components {
                     /** @description The letter */
                     correct_answer: string;
                     explanation: string;
+                    /** @description A teacher's own question (spec 46.5): the answer equals the right one, but isn't worked out as the question asks, so it isn't right. Says so to the student: show it by the answer */
+                    note: string | null;
                 }[];
             };
             /** @description A competition attempt (kind competition): its competition, the attempt's deadline and the server's clock; until the competition ends, a finished attempt carries its score only (no keys, explanations or result items) */
@@ -13330,6 +13332,7 @@ export interface components {
             };
             file: {
                 name: string;
+                /** @description Null until the reading has begun */
                 pages: number | null;
             };
         };
@@ -13337,7 +13340,10 @@ export interface components {
         HomeworkQuestion: {
             /** Format: uuid */
             id: string;
+            /** @description Its place in the set */
             number: number;
+            /** @description Its number as printed in the PDF, with its letter (5, 3a) */
+            label: string | null;
             /** @enum {string} */
             state: "to_check" | "ok" | "left_out";
             /** @enum {string} */
@@ -13353,6 +13359,13 @@ export interface components {
             accepted: string[] | null;
             /** @description To show: the letter, or the first accepted answer */
             answer: string | null;
+            /** @description A typed answer: how it will be marked. Show it under the answer, so that one that would be read wrongly is seen (null: multiple choice, or no answer yet) */
+            counts: null | {
+                /** @description Up to six ways of writing it that are right: 12,000 | 12000 | 12 000 */
+                examples: string[];
+                /** @description What else counts */
+                note: string;
+            };
             explanation: string;
             domain: string;
             skill: string;
@@ -34764,7 +34777,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description `invalid_homework`: not a PDF, a password, too many pages */
+            /** @description `invalid_homework`: not a PDF. (What is wrong inside one, a password or too many pages, is the set's `problem` a moment later) */
             422: {
                 headers: {
                     [name: string]: unknown;
