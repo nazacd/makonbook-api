@@ -13996,6 +13996,8 @@ export interface components {
                 by: string;
                 /** Format: date-time */
                 at: string;
+                /** @description Students not rated whom nobody is fined for because of this mark (in the admin's branches); 0 until the week is settled */
+                students: number;
             }[];
             /**
              * Format: date-time

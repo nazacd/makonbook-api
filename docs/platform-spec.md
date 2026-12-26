@@ -1919,7 +1919,7 @@ Built in `internal/rating` (`weeks.go`: what a week is and the teachers' side, `
   when that has passed (the summary then says so). What is due is kept all the while and only the settling looks at the mark; there
   are no reminders while it is there. **Nobody is ever fined for a week they were told is off** (`toldOff`, from the log below):
   - taken back while the week is open, everything is due again from then on, and the teachers of the groups get a notice that the
-    week counts after all, with the deadline. With **less than 24 hours** (`TimeToRate`) left, nobody is fined for that week, and
+    week counts after all; those with students missing are asked to rate them, with the deadline. With **less than 24 hours** (`TimeToRate`) left, nobody is fined for that week, and
     the notice says so;
   - when the mark **stood as the week closed**, taking it back counts the week for the figures only: missing ratings are missed, with
     no fine, ever;
@@ -1975,7 +1975,10 @@ Built in `internal/rating` (`weeks.go`: what a week is and the teachers' side, `
   teacher may still change it). The **teachers**, at `reminder_hour` and only when something due is missing: in the evening of a
   group's last lesson of the week, and in the week's last evening (Sunday; the last of the extra days) of all their groups; one
   message a teacher and evening, with how many students and groups. The **admins**, once the week is settled on Monday: due,
-  given, missed, the fines, and the branches and groups not counted; or, for a week that isn't, only that and why
+  given, missed, the fines, and the branches and groups not counted; or, for a week that isn't, only that and why. For
+  each mark as a week off that let somebody off, or was taken back too late, it names the branch, who marked it (and took it back)
+  and how many students nobody is fined for, never a student, a teacher or the reason somebody typed; the panel has the same number
+  beside each change
   (`rating_week_reports`).
 - **API, teachers:** `GET /v1/teacher/rating/week?week=` (`on`, `weekly_from`, when it closes, the weeks open now, each group
   with its students, rated, due and missing, and `pays`: a fine would be this teacher's), `GET /v1/teacher/groups/{id}/week-ratings?week=` (each student: due or why
@@ -3940,8 +3943,8 @@ on no list still has their portrait. The panel's Profile (the name at the foot o
 branches; without a photo it says that the office sets it.
 
 ### 44.4 Loading the list
-`makonbook staff load <list.xlsx> [<folder>] [--support]`, on the server (deploy/DEPLOY.md). The list and the photos are
-never in the repository.
+`makonbook staff load <list.xlsx> [<folder>] [--support] [--replace-photos]`, on the server (deploy/DEPLOY.md). The list
+and the photos are never in the repository.
 - **The file:** the first sheet; the columns found by their headings (№, Ism Familiya, Filial, Lavozim, Telefon raqami,
   Izoh, or the same in English or Russian), under any title rows. Rows without a name, and cleaners, are left out.
 - **Again:** a person is found by their № on the list and updated; who they are in HolliHop, a photo and left, once set
@@ -3957,7 +3960,9 @@ never in the repository.
   A phone in common under **another name** is never joined: interns often give their mentor's number. It is reported, as
   are names several people have.
 - **Photos:** a picture in the folder named by the №, `12.jpg` or `12-anything.jpg`, becomes the photo of whoever has
-  none; a teacher's portrait made before stays.
+  none; a teacher's portrait made before stays. With `--replace-photos` the folder's pictures take the place of the
+  photos there, a teacher's portrait too (an office account's as well): the studio portraits that follow the original
+  photos used until they are made. Only the people in the folder change.
 - **`--support`:** each row whose position begins with ACADEMIC SUPPORT (interns too) becomes a support teacher of its
   branch (36.6): a HolliHop teacher through `AddTeacher` (it needs HolliHop's number to sign in with), anyone else as an
   account with the list's mobile number (the surname is the word ending -ov, -ova, -ev, -eva, else -zoda, else the last),

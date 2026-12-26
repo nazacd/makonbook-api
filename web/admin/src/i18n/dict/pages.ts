@@ -517,6 +517,13 @@ export const ru: Dict = {
     other: 'Неделя будет считаться только для статистики: не хватает {n} оценки. Штрафов не будет: пока неделю можно было оценить, преподавателям говорили, что она выходная.',
   },
 
+  'No fine for {n} student who wasn’t rated.': {
+    one: 'Без штрафа за {n} неоценённого ученика.',
+    few: 'Без штрафа за {n} неоценённых учеников.',
+    many: 'Без штрафа за {n} неоценённых учеников.',
+    other: 'Без штрафа за {n} неоценённого ученика.',
+  },
+
   // Missed ratings (RatingMissed.tsx).
   '{amount} soʻm': '{amount} сум',
   'To pay': 'К оплате',
@@ -1208,6 +1215,8 @@ export const uz: Dict = {
     'Jarimasiz: oʻqituvchilarga dam olish haftasi deyilgan edi',
   'The week is then counted for the figures only: {n} rating is missing. Nobody is fined, because the teachers were told it was a week off when they could still rate it.':
     'Hafta faqat koʻrsatkichlar uchun hisoblanadi: {n} ta baho yetishmaydi. Jarima boʻlmaydi: haftani baholash mumkin boʻlgan paytda oʻqituvchilarga dam olish haftasi deyilgan edi.',
+
+  'No fine for {n} student who wasn’t rated.': 'Baholanmagan {n} ta oʻquvchi uchun jarima yoʻq.',
 
   // Missed ratings (RatingMissed.tsx).
   '{amount} soʻm': '{amount} soʻm',
