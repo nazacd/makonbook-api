@@ -142,7 +142,13 @@ type reader struct {
 	again     []string           // each reading once more: page, labels, how many were there
 	away      string             // a step the provider doesn't answer in, until it is ""
 	awayAfter int                // … after so many answers
+	places    []int              // how many things each request for places was about
+	unplaced  int                // so many requests for places give nothing to use
+	unsolved  bool               // no solution can be used
+	noKey     bool               // nor the PDF's answers
 }
+
+var errUnfit = errors.New("the answer can't be used: it had the wrong shape")
 
 func (f *reader) Model() string { return "stand-in" }
 
@@ -244,13 +250,25 @@ func (f *reader) Count(_ context.Context, _ []byte, in examtests.CountInput) ([]
 }
 
 func (f *reader) ReadKey(context.Context, []byte, []examtests.OutlineModule) ([]examtests.KeyAnswer, examtests.Usage, error) {
+	if f.noKey {
+		return nil, examtests.Usage{In: 1000, Out: 50, Cost: 9000}, errUnfit
+	}
 	return f.key, examtests.Usage{In: 1000, Out: 50, Cost: 9000}, nil
 }
 
 func (f *reader) Locate(_ context.Context, _ []byte, w, h int, asks []examtests.FigureAsk) ([]examtests.FigureBox, examtests.Usage, error) {
+	if err := f.failing("pictures"); err != nil {
+		return nil, examtests.Usage{}, err
+	}
 	f.mu.Lock()
 	f.asked = append(f.asked, asks...)
+	f.places = append(f.places, len(asks))
+	f.unplaced--
+	unfit := f.unplaced >= 0
 	f.mu.Unlock()
+	if unfit {
+		return nil, examtests.Usage{In: 1500, Out: 900, Cost: 12_000}, errUnfit
+	}
 	var out []examtests.FigureBox
 	for i, a := range asks {
 		out = append(out, examtests.FigureBox{Name: a.Name, Found: a.Name != "q3", X0: w / 10, Y0: h / 10 * (i + 1), X1: w / 2, Y1: h/10*(i+1) + h/5})
@@ -273,6 +291,9 @@ func (f *reader) Solve(context.Context, examtests.SolveInput) (examtests.SolveOu
 func (f *reader) SolveMany(_ context.Context, in examtests.SolveManyInput) (map[int]examtests.SolveOutput, examtests.Usage, error) {
 	if err := f.failing("solve"); err != nil {
 		return nil, examtests.Usage{}, err
+	}
+	if f.unsolved {
+		return nil, examtests.Usage{In: 200, Out: 400, Cost: 8000}, errUnfit
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()

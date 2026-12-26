@@ -233,7 +233,7 @@ func TestReadCarelessly(t *testing.T) {
 // The provider goes away in the middle: the reading stops, says so, and goes
 // on from there. Nothing is asked for, or paid, twice.
 func TestProviderAway(t *testing.T) {
-	for _, step := range []string{"outline", "read", "count", "solve"} {
+	for _, step := range []string{"outline", "read", "count", "pictures", "solve"} {
 		t.Run(step, func(t *testing.T) {
 			w := newWorld(t)
 			w.reader.sheet = sums(24)
@@ -257,13 +257,95 @@ func TestProviderAway(t *testing.T) {
 			}
 			// Two pages and one asked again, one count, 24 questions twice.
 			if n := value[string](w, `SELECT string_agg(concat_ws(' ', step, cost_micro), ', ' ORDER BY step) FROM homework_costs`); n !=
-				"again 192000, count 5000, outline 3000, pictures 24000, read 90000, solve 192000" {
+				"again 192000, count 5000, outline 3000, pictures 48000, read 90000, solve 192000" {
 				t.Errorf("paid: %s", n)
 			}
 			if n := value[int](w, `SELECT count(*) FROM homework_imports`); n != 1 {
 				t.Errorf("%d imports", n)
 			}
 		})
+	}
+}
+
+// Places the AI gives nothing to use for are asked for once more, half as many
+// at once, and then done without: the page itself is there to look at.
+func TestPlacesNotFound(t *testing.T) {
+	w := newWorld(t)
+	w.reader.sheet = sums(20) // ten questions on each page
+	w.reader.sheet[2] = examtests.ReadQuestion{Label: "3", Type: "mcq", Stem: "The line is shown.\n\n![A line](fig:line)\n\nWhat is its slope?", Choices: four("1", "2", "3", "4"), Page: 1,
+		Figures: []examtests.ReadFigure{{Name: "line", Alt: "A line", Page: 1}}}
+	w.reader.unplaced = 1000
+	set := w.imported()
+	view := w.do(200, "GET", base+"/sets/"+set, w.teacher, nil)
+	if view["state"] != "check" || view["questions"] != 20.0 || view["to_check"] != 1.0 {
+		t.Fatalf("the set: %v", view)
+	}
+	qs := w.questions(set)
+	if why := obj(list(qs[2]["why"])[0])["text"]; why != "A picture couldn't be cut out of the page. Add it, or leave the question out." {
+		t.Errorf("why: %v", why)
+	}
+	for _, q := range qs {
+		if q["cut"] != nil || q["page"] == nil || (q["answer"] == nil) != (q["label"] == "3") {
+			t.Errorf("question %v: cut %v, page %v, answer %v", q["number"], q["cut"], q["page"], q["answer"])
+		}
+	}
+	if img := obj(w.do(200, "GET", base+"/sets/"+set+"/pages/1", w.teacher, nil)["image"]); img["url"] == nil {
+		t.Error("the page isn't there")
+	}
+	// 11 and 10 things: 6 and 5, 6 and 4, each again in halves.
+	slices.Sort(w.reader.places)
+	if !slices.Equal(w.reader.places, []int{2, 2, 2, 3, 3, 3, 3, 3, 4, 5, 6, 6}) {
+		t.Errorf("asked: %v", w.reader.places)
+	}
+}
+
+// One request that can't be used costs nothing but itself.
+func TestPlacesFoundAgain(t *testing.T) {
+	w := newWorld(t)
+	w.reader.sheet = sums(10)
+	w.reader.unplaced = 1
+	set := w.imported()
+	for _, q := range w.questions(set) {
+		if (q["cut"] == nil) != (q["label"] == "3") { // the stand-in never finds that one
+			t.Errorf("question %v: cut %v", q["number"], q["cut"])
+		}
+	}
+}
+
+// A set that stopped at the pictures goes on from there: nothing before them
+// is paid for again.
+func TestStoppedAtPictures(t *testing.T) {
+	w := newWorld(t)
+	w.reader.sheet = sums(10)
+	w.reader.away = "pictures"
+	set := w.imported()
+	// As the version before left it: this error ended the reading then.
+	w.exec(`UPDATE homework_imports SET error = 'claude''s answer had the wrong shape'`)
+	if n := value[string](w, `SELECT string_agg(k, ' ' ORDER BY k) FROM homework_imports, jsonb_object_keys(data) k`); n != "checked got key_read left_out outline read seen" {
+		t.Errorf("kept: %s", n)
+	}
+	w.reader.away, w.reader.unplaced = "", 1000
+	paid := value[int](w, `SELECT sum(cost_micro) FROM homework_costs`)
+	w.do(200, "POST", base+"/sets/"+set+"/retry", w.teacher, nil)
+	w.work()
+	if x := w.do(200, "GET", base+"/sets/"+set, w.teacher, nil); x["state"] != "ready" || x["questions"] != 10.0 {
+		t.Fatalf("went on: %v", x)
+	}
+	if n := value[int](w, `SELECT sum(cost_micro) FROM homework_costs WHERE step NOT IN ('pictures', 'solve', 'again')`); n != paid || w.reader.reads != 2 {
+		t.Errorf("the reading was paid again: %d, then %d; %d readings", paid, n, w.reader.reads)
+	}
+}
+
+// Without the PDF's answers, and without solutions, the set is read all the
+// same.
+func TestKeyAndSolutionsUnusable(t *testing.T) {
+	w := newWorld(t)
+	w.reader.sheet = sums(10)
+	w.reader.outline = &examtests.Outline{Modules: []examtests.OutlineModule{{First: 1, Last: 2, Questions: 10}}, KeyFirst: 2, KeyLast: 2}
+	w.reader.noKey, w.reader.unsolved = true, true
+	set := w.imported()
+	if x := w.do(200, "GET", base+"/sets/"+set, w.teacher, nil); x["state"] != "check" || x["questions"] != 10.0 || x["to_check"] != 10.0 {
+		t.Fatalf("the set: %v", x)
 	}
 }
 

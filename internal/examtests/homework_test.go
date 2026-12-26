@@ -17,13 +17,15 @@ import (
 // text with stop, using 100 tokens sent, 1000 kept, 10000 out of what was
 // kept and 7 written.
 type provider struct {
-	sent []sentRequest
-	text string
-	stop []string // one for each request; end_turn after that
+	sent  []sentRequest
+	text  string
+	texts []string // one for each request; text after that
+	stop  []string // one for each request; end_turn after that
 }
 
 type sentRequest struct {
 	Model        string                  `json:"model"`
+	MaxTokens    int                     `json:"max_tokens"`
 	Fallbacks    any                     `json:"fallbacks"`
 	OutputConfig struct{ Effort string } `json:"output_config"`
 	body         string
@@ -40,7 +42,11 @@ func (p *provider) client(t *testing.T) *Claude {
 			stop, p.stop = p.stop[0], p.stop[1:]
 		}
 		w.Header().Set("Content-Type", "text/event-stream")
-		text, _ := json.Marshal(p.text)
+		says := p.text
+		if len(p.texts) > 0 {
+			says, p.texts = p.texts[0], p.texts[1:]
+		}
+		text, _ := json.Marshal(says)
 		for _, e := range []string{
 			`{"type":"message_start","message":{"id":"m","type":"message","role":"assistant","model":"x","content":[],"usage":{"input_tokens":100,"cache_creation_input_tokens":1000,"cache_read_input_tokens":10000,"output_tokens":1}}}`,
 			`{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}`,
@@ -123,7 +129,7 @@ func TestForHomework(t *testing.T) {
 		{homeworkOutliner, "medium", "no exercises a student could answer"},
 		{HomeworkModel, "low", "with parts a, b and c as three questions"},
 		{HomeworkModel, "low", "counting every lettered"},
-		{HomeworkModel, "low", `\"whole_question\": true`},
+		{HomeworkModel, "low", `100% of`},
 		{HomeworkModel, "low", `### Question 4 (choices)\nA text.\n\nSolve 100% of it.\nA) one\nB) two\n\n### Question 5 (typed)\n(The same text as question 4.)\n\nAnd this.`},
 		{HomeworkModel, "medium", "in 1 or 2 short sentences"},
 		{HomeworkModel, "low", `List in \"listed\" every question`},
@@ -160,18 +166,22 @@ func TestForHomework(t *testing.T) {
 }
 
 func TestSolveMany(t *testing.T) {
-	p := &provider{text: `{"answers": [{"number": 2, "answer": "B", "solution": "So.", "skill": "Linear functions", "difficulty": "easy"}, {"number": 2, "answer": "C", "solution": "", "skill": "", "difficulty": ""}, {"number": 9, "answer": "2; -3", "solution": "", "skill": "", "difficulty": ""}]}`,
+	p := &provider{text: `{"answers": [{"number": 2, "answer": "B", "solution": "So.", "skill": "Linear Functions", "difficulty": "easy"}, {"number": 2, "answer": "C", "solution": "", "skill": "", "difficulty": ""}, {"number": 9, "answer": "2; -3", "solution": "", "skill": null, "difficulty": "Hard"}, {"number": 10, "answer": null, "solution": ""}]}`,
 		stop: []string{stopSchema}}
 	h := p.client(t).ForHomework("")
 	in := SolveManyInput{Subject: "math", Domains: map[string][]string{"Algebra": {"Linear functions"}}, Questions: []NumberedQuestion{{2, SolveInput{Type: "mcq", Stem: "x"}}}}
 	out, u, err := h.SolveMany(t.Context(), in)
-	if err != nil || out[2] != (SolveOutput{Answer: "B", Solution: "So.", Domain: "Algebra", Skill: "Linear functions", Difficulty: "easy"}) || out[9].Answer != "2; -3" {
+	if err != nil || out[2] != (SolveOutput{Answer: "B", Solution: "So.", Domain: "Algebra", Skill: "Linear functions", Difficulty: "easy"}) || out[9] != (SolveOutput{Answer: "2; -3", Difficulty: "hard"}) || len(out) != 2 {
 		t.Fatalf("%+v %v", out, err)
 	}
-	// An answer in the wrong shape is asked for once more, and both are paid.
+	// An answer in the wrong shape is asked for once more, of the second model
+	// and with more room, and both are paid.
 	one := cost(HomeworkModel, 100, 1000, 10000, 7)
 	if len(p.sent) != 2 || u.Cost != 2*one || u.In != 22200 || u.Out != 14 {
 		t.Errorf("%d requests, %+v", len(p.sent), u)
+	}
+	if p.sent[0].Model != HomeworkModel || p.sent[1].Model != SecondModel || p.sent[0].MaxTokens != 64000 || p.sent[1].MaxTokens != 128000 || p.sent[1].Fallbacks == nil {
+		t.Errorf("asked: %+v", p.sent)
 	}
 	// Twice is enough; what it cost is told with the error.
 	p.stop = []string{stopSchema, stopSchema}

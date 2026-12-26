@@ -39,10 +39,6 @@ const (
 // homeworkFallbacks can name their own fallback, besides fallbackModels.
 var homeworkFallbacks = []string{"claude-sonnet-5-6", "claude-opus-5-6"}
 
-// stopSchema: the answer never came out in the shape asked for. Sent again,
-// it can.
-const stopSchema = "schema_enforcement_failed"
-
 // ForHomework reads teachers' own homework (spec 46) with the same requests:
 // any worksheet, not only an SAT test, answers as students type them in the
 // app, and each question found on its page. An empty model is HomeworkModel.
@@ -116,11 +112,13 @@ func (c *Claude) Count(ctx context.Context, pdf []byte, in CountInput) ([]Listed
 		doc.OfDocument.CacheControl = anthropic.NewBetaCacheControlEphemeralParam()
 	}
 	ask := fmt.Sprintf(`These %d pages are from a homework in %s. List in "listed" every question that begins on them, in the order they are printed: go through each page from top to bottom and leave none out. Every place that needs an answer of its own is a question, so an exercise 3 with parts a, b and c is three. `+
-		`For each: the page it begins on (1 is the first of these pages), and its label, which is its number as printed with its letter (5, 3a, 3b; "" if it has none). Explanations, worked examples and lists of answers have no questions: a page of them gives nothing. Copy no texts: "questions" stays an empty list.`, in.Pages, subjectWordsLong[in.Subject])
+		`For each: the page it begins on (1 is the first of these pages), and its label, which is its number as printed with its letter (5, 3a, 3b; null if it has none). Explanations, worked examples and lists of answers have no questions: a page of them gives nothing. Copy no texts: "questions" stays an empty list.
+
+Answer with these keys, for example `+countExample, in.Pages, subjectWordsLong[in.Subject])
 	var out struct {
 		Listed []Listed `json:"listed"`
 	}
-	u, err := r.structured(ctx, r.params(anthropic.BetaOutputConfigEffortLow, 16000, c.reader(), doc, anthropic.NewBetaTextBlock(ask)), homeworkReadSchema, &out)
+	u, err := r.structured(asking(ctx, "count", 0), r.params(anthropic.BetaOutputConfigEffortLow, 32000, c.reader(), doc, anthropic.NewBetaTextBlock(ask)), homeworkReadSchema, &out)
 	return slices.DeleteFunc(out.Listed, func(l Listed) bool { return l.Page < 1 || l.Page > in.Pages }), u, err
 }
 
@@ -194,27 +192,28 @@ func (c *Claude) SolveMany(ctx context.Context, in SolveManyInput) (map[int]Solv
 		}
 	}
 	ask := fmt.Sprintf("Solve each of these %d %s homework questions on its own. ", len(in.Questions), subjectWordsLong[in.Subject])
-	props := map[string]any{"number": integer, "answer": str, "solution": str, "ordered": map[string]any{"type": "string", "enum": []string{"yes", "no", "one value"}}}
-	required := []string{"number", "answer", "ordered", "solution"}
+	fields := []field{{"number", integer}, {"solution", str}, {"answer", orNull("string")}, {"ordered", oneOf("yes", "no", "one value")}}
+	example := solveAgainExample
+	const its = "For every question give its number; "
+	const answer = "its answer (the letter of the right choice, or for a typed one " + typedAnswer + "; null if the question can't be answered as it stands); " + orderedAsk
 	if in.Again {
-		ask += "For every question give its number; its answer (the letter of the right choice, or for a typed one " + typedAnswer + "); " + orderedAsk +
-			`and why, for a student, in simple English, in 1 or 2 short sentences, math as \( \) LaTeX, no dollar signs.` + "\n"
+		ask += its + `why, for a student, in simple English, in 1 or 2 short sentences, math as \( \) LaTeX, no dollar signs; and ` + strings.TrimSuffix(answer, "; ") + ".\n"
 	} else {
 		var skills []string
 		for _, ss := range in.Domains {
 			skills = append(skills, ss...)
 		}
 		sort.Strings(skills)
-		ask += "For every question give its number; its answer (the letter of the right choice, or for a typed one " + typedAnswer + "); " + orderedAsk +
-			`a solution a student can follow, in simple English, 2 to 4 short sentences, math as \( \) LaTeX, no dollar signs; the skill nearest to what it practises; and how hard it is for a student preparing for the SAT.` + "\n"
-		skill := str
+		skill := any(orNull("string"))
 		if len(skills) > 0 {
-			skill = map[string]any{"type": "string", "enum": skills}
+			skill = map[string]any{"anyOf": []any{oneOf(skills...), map[string]any{"type": "null"}}}
 		}
-		props["skill"] = skill
-		props["difficulty"] = map[string]any{"type": "string", "enum": []string{"easy", "medium", "hard"}}
-		required = append(required, "skill", "difficulty")
+		ask += its + `a solution a student can follow, in simple English, 2 to 4 short sentences, math as \( \) LaTeX, no dollar signs; ` + answer +
+			`the skill of this list nearest to what it practises, or null if none is near: "` + strings.Join(skills, `", "`) + `"; and how hard it is for a student preparing for the SAT: "easy", "medium" or "hard".` + "\n"
+		fields = append(fields, field{"skill", skill}, field{"difficulty", oneOf("easy", "medium", "hard")})
+		example = solveExample
 	}
+	ask += "Answer with these keys, one entry for each question, for example " + example + "\n"
 	blocks = append(blocks, anthropic.NewBetaTextBlock(ask+text.String()))
 	// The first thinks little; the second, which has to catch what the first
 	// got wrong, longer.
@@ -228,16 +227,20 @@ func (c *Claude) SolveMany(ctx context.Context, in SolveManyInput) (map[int]Solv
 			SolveOutput
 		} `json:"answers"`
 	}
-	u, err := c.structured(ctx, c.params(effort, 64000, homeworkSolver, blocks...),
-		object(map[string]any{"answers": array(object(props, required...))}, "answers"), &out)
+	u, err := c.structured(asking(ctx, "solve", 0), c.params(effort, 64000, homeworkSolver, blocks...), ordered(field{"answers", array(ordered(fields...))}), &out)
 	if err != nil {
 		return nil, u, err
 	}
 	got := make(map[int]SolveOutput, len(out.Answers))
 	for _, a := range out.Answers {
+		if strings.TrimSpace(a.Answer) == "" {
+			continue // it can't be answered
+		}
+		a.Ordered, a.Difficulty = strings.ToLower(a.Ordered), strings.ToLower(a.Difficulty)
 		for d, ss := range in.Domains {
-			if slices.Contains(ss, a.Skill) {
-				a.Domain = d
+			// Some models write a name with other capitals.
+			if i := slices.IndexFunc(ss, func(s string) bool { return strings.EqualFold(s, a.Skill) }); i >= 0 {
+				a.Domain, a.Skill = d, ss[i]
 			}
 		}
 		if _, twice := got[a.Number]; !twice {
