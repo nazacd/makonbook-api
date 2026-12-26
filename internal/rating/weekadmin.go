@@ -1,6 +1,7 @@
 package rating
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -102,6 +103,9 @@ type WeekOffChange struct {
 	Reason   string    `json:"reason"`
 	By       string    `json:"by"`
 	At       time.Time `json:"at"`
+	// Students not rated whom nobody is fined for because of this mark (and of
+	// taking it back too late); 0 until the week is settled.
+	Students int `json:"students"`
 }
 
 // MarkWeekOff marks the week day is in as off, for a branch or (office nil)
@@ -227,6 +231,66 @@ func stoodInTheEnd(log []ratingdb.WeekOffLogRow, office pgtype.Int4, sp span, un
 	return !from.IsZero() && from.Before(sp.closesAt) && (until.IsZero() || until.After(late))
 }
 
+// offMark is a mark as a week off that stands, or that was taken back too late
+// for its missing ratings to be fined.
+type offMark struct {
+	office   pgtype.Int4
+	name     string
+	by, back string // who marked it, and who took it back ("": it stands)
+	from     time.Time
+	entries  []int          // of the log
+	students map[int32]bool // not rated, whom nobody is fined for because of it
+}
+
+func (m *offMark) whose() string {
+	if !m.office.Valid {
+		return "the whole school"
+	}
+	return m.name
+}
+
+// offMarks are the marks of a week that let somebody off or may, oldest first,
+// with the students whose missing ratings aren't fined because of each. Where
+// two cover a branch it is the older one's.
+func offMarks(ctx context.Context, q *ratingdb.Queries, log []ratingdb.WeekOffLogRow, sp span, sc scope.Offices) ([]*offMark, error) {
+	var out []*offMark
+	stands := map[pgtype.Int4]*offMark{}
+	for i := len(log) - 1; i >= 0; i-- {
+		l, m := log[i], stands[log[i].OfficeID]
+		switch {
+		case l.Off && m == nil:
+			stands[l.OfficeID] = &offMark{office: l.OfficeID, name: l.Office, by: l.ByName, from: l.At.Time, entries: []int{i}, students: map[int32]bool{}}
+		case l.Off: // marked again
+			m.by, m.entries = l.ByName, append(m.entries, i)
+		case m != nil:
+			delete(stands, l.OfficeID)
+			if m.from.Before(sp.closesAt) && l.At.Time.After(sp.closesAt.Add(-TimeToRate)) {
+				m.back, m.entries = l.ByName, append(m.entries, i)
+				out = append(out, m)
+			}
+		}
+	}
+	for _, m := range stands {
+		out = append(out, m)
+	}
+	slices.SortFunc(out, func(a, b *offMark) int {
+		return cmp.Or(a.from.Compare(b.from), cmp.Compare(a.office.Int32, b.office.Int32))
+	})
+	if len(out) == 0 {
+		return nil, nil
+	}
+	rows, err := q.WeekUnfined(ctx, ratingdb.WeekUnfinedParams{Week: date(sp.week), AllOffices: sc.All, OfficeIds: sc.List()})
+	if err != nil {
+		return nil, err
+	}
+	for _, r := range rows {
+		if i := slices.IndexFunc(out, func(m *offMark) bool { return !m.office.Valid || m.office == r.OfficeID }); i >= 0 {
+			out[i].students[r.StudentClientID] = true
+		}
+	}
+	return out, nil
+}
+
 // tellCountsAfterAll tells the teachers of the groups a mark covered that the
 // week counts after all, while it is open: until when they can rate it.
 func (s *Service) tellCountsAfterAll(ctx context.Context, tx pgx.Tx, sp span, office pgtype.Int4, now time.Time) error {
@@ -246,7 +310,7 @@ func (s *Service) tellCountsAfterAll(ctx context.Context, tx pgx.Tx, sp span, of
 	if err := toldOff(ctx, q, sp, groups); err != nil {
 		return err
 	}
-	names, fines := map[int32][]string{}, map[int32]bool{}
+	names, fines, missing := map[int32][]string{}, map[int32]bool{}, map[int32]bool{}
 	for _, g := range groups {
 		if (office.Valid && g.OfficeID != office) || g.notCounted() != nil || len(g.lessons) == 0 {
 			continue
@@ -257,7 +321,9 @@ func (s *Service) tellCountsAfterAll(ctx context.Context, tx pgx.Tx, sp span, of
 		}
 		for _, t := range teachers {
 			names[t] = append(names[t], g.Name)
-			fines[t] = fines[t] || !g.noFines
+			if _, _, n := g.counts(); n > 0 {
+				missing[t], fines[t] = true, fines[t] || !g.noFines
+			}
 		}
 	}
 	for t, of := range names {
@@ -265,11 +331,13 @@ func (s *Service) tellCountsAfterAll(ctx context.Context, tx pgx.Tx, sp span, of
 		if sp.closesOn.Sub(today) >= 7*24*time.Hour {
 			until = sp.closesOn.Format("2 January")
 		}
-		body := fmt.Sprintf("The week of %s is not a week off any more for %s. ", weekWords(sp.week), andList(of))
-		if fines[t] {
-			body += "Please rate your students until " + until + ", 23:59."
-		} else {
-			body += "You can rate your students until " + until + ", 23:59. Nobody is fined for this week."
+		body := fmt.Sprintf("The week of %s is not a week off any more for %s.", weekWords(sp.week), andList(of))
+		switch {
+		case !missing[t]: // nothing to do: just so that they know
+		case fines[t]:
+			body += " Please rate your students until " + until + ", 23:59."
+		default:
+			body += " You can rate your students until " + until + ", 23:59. Nobody is fined for this week."
 		}
 		if _, err := push.Notify(ctx, tx, push.Notice{PersonKind: push.KindTeacher, PersonID: t, Kind: "rating", Link: "/rating",
 			Title: "This week counts after all", Body: body, Expires: sp.closesAt}); err != nil {
@@ -587,8 +655,18 @@ func (s *Service) adminWeekSkip(ctx context.Context, q *ratingdb.Queries, sc sco
 	if err != nil {
 		return err
 	}
-	for _, l := range log {
-		c := WeekOffChange{Office: l.Office, Off: l.Off, Reason: l.Reason, By: l.ByName, At: l.At.Time.UTC()}
+	marks, err := offMarks(ctx, q, log, sp, sc)
+	if err != nil {
+		return err
+	}
+	students := map[int]int{} // by the log's entry
+	for _, m := range marks {
+		for _, i := range m.entries {
+			students[i] = len(m.students)
+		}
+	}
+	for i, l := range log {
+		c := WeekOffChange{Office: l.Office, Off: l.Off, Reason: l.Reason, By: l.ByName, At: l.At.Time.UTC(), Students: students[i]}
 		if l.OfficeID.Valid {
 			if !sc.Has(l.OfficeID.Int32) {
 				continue
