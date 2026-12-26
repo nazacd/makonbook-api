@@ -21,11 +21,13 @@ func TestLessonState(t *testing.T) {
 	byHand := doubt
 	byHand.ByHand = true
 	open := sight{State: "absent", Since: starts, There: 1, Absent: 1}
-	there, away, none := pgtype.Bool{Valid: true}, pgtype.Bool{Valid: true, Bool: true}, pgtype.Bool{}
+	yes := pgtype.Bool{Valid: true, Bool: true}
+	none, there, away := elsewhere{}, elsewhere{pass: pgtype.Bool{Valid: true}}, elsewhere{pass: yes}
+	taken := elsewhere{pass: pgtype.Bool{Valid: true}, taken: true}
 	for name, c := range map[string]struct {
 		after time.Duration // from the start
 		a     sight
-		pass  pgtype.Bool
+		h     elsewhere
 		want  string
 	}{
 		"before":                                   {-time.Hour, sight{}, none, LessonPlanned},
@@ -42,17 +44,20 @@ func TestLessonState(t *testing.T) {
 		"nobody took it, but this one by hand":     {2 * time.Hour, byHand, none, LessonAbsent},
 		"HolliHop repeats what nobody took":        {30 * time.Hour, doubt, away, LessonNotRecorded},
 		"HolliHop alone: absent":                   {30 * time.Hour, sight{}, away, LessonAbsent},
-		"HolliHop alone: there":                    {30 * time.Hour, sight{}, there, LessonPresent},
-		"HolliHop knows no late":                   {30 * time.Hour, took("late", false), there, LessonLate},
-		"set right in HolliHop: there":             {30 * time.Hour, took("absent", true), there, LessonPresent},
-		"set right in HolliHop: absent":            {30 * time.Hour, took("present", false), away, LessonAbsent},
+		"HolliHop alone: not absent":               {30 * time.Hour, sight{}, there, LessonNotRecorded},
+		"HolliHop alone, surely taken":             {30 * time.Hour, sight{}, taken, LessonPresent},
+		"late in the app":                          {30 * time.Hour, took("late", false), there, LessonLate},
+		"absent in the app, not in HolliHop":       {30 * time.Hour, took("absent", true), there, LessonAbsent},
+		"there in the app, absent in HolliHop":     {30 * time.Hour, took("present", false), away, LessonPresent},
 		"absent in both":                           {30 * time.Hour, took("absent", false), away, LessonAbsent},
-		"nobody took it, HolliHop says they came":  {30 * time.Hour, doubt, there, LessonPresent},
+		"nobody took it, not absent in HolliHop":   {30 * time.Hour, doubt, there, LessonNotRecorded},
+		"nobody took it, a person did in HolliHop": {30 * time.Hour, doubt, elsewhere{pass: yes, written: "set_manually"}, LessonAbsent},
+		"the app's own write":                      {30 * time.Hour, doubt, elsewhere{pass: yes, written: "sent"}, LessonNotRecorded},
 		"pending in the app, absent in HolliHop":   {30 * time.Hour, sight{State: "pending"}, away, LessonAbsent},
 		"pending in the app, nothing in HolliHop":  {30 * time.Hour, sight{State: "pending"}, none, LessonNotRecorded},
 		"nobody took it, and it is just being set": {95 * time.Minute, doubt, none, LessonWaiting},
 	} {
-		if got := lessonState(starts.Add(c.after), starts, ends, c.a, c.pass); got != c.want {
+		if got := lessonState(starts.Add(c.after), starts, ends, c.a, c.h); got != c.want {
 			t.Errorf("%s: %s, want %s", name, got, c.want)
 		}
 	}

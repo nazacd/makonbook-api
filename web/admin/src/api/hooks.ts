@@ -583,6 +583,21 @@ export function useSaveParentSettings() {
   });
 }
 
+/** While somebody guesses codes: only phones and networks used before sign in, for some hours; 0: off. */
+export function useParentsKnownOnly() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (hours: number) =>
+      call(
+        api.PUT("/v1/admin/parent-settings/known-only", {
+          params: { header: CSRF },
+          body: { hours },
+        }),
+      ),
+    onSuccess: (now) => qc.setQueryData(["parent-settings"], now),
+  });
+}
+
 export type PracticeReport = Schemas["AdminPracticeReport"];
 
 /** Students' issue reports on questions (spec 9.6): open or resolved, newest first. */
@@ -2369,6 +2384,15 @@ export function useDeleteEmployee() {
       qc.setQueryData<EmployeesListing>(employeesKey, (d) => d && { ...d, employees: d.employees.filter((x) => x.id !== id) });
       afterEmployeeChange(qc);
     },
+  });
+}
+
+/** Takes away the Telegram username a teacher gave for parents. */
+export function useRemoveTeacherTelegram() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: number) => call(api.DELETE("/v1/admin/teachers/{id}/telegram-username", { params: { header: CSRF, path: { id } } })),
+    onSuccess: () => qc.invalidateQueries({ queryKey: employeesKey }),
   });
 }
 

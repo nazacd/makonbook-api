@@ -15,9 +15,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nazacd/makonbook-api/internal/attendance"
 	"github.com/nazacd/makonbook-api/internal/auth"
-	"github.com/nazacd/makonbook-api/internal/lessons"
 	"github.com/nazacd/makonbook-api/internal/people"
 	"github.com/nazacd/makonbook-api/internal/platform/httpx"
 	"github.com/nazacd/makonbook-api/internal/platform/scope"
@@ -77,7 +75,7 @@ func TestParents(t *testing.T) {
 
 	dir := people.NewDirectory(pool)
 	note := &notes{}
-	svc := NewService(pool, dir, attendance.NewService(pool, lessons.NewService(pool, tashkent)), note, "https://admin.test")
+	svc := NewService(pool, dir, note, "https://admin.test")
 
 	// Every student gets a code: 5 digits, all different, never changing.
 	if n, err := svc.EnsureCodes(ctx); err != nil || n != 2 {
@@ -166,9 +164,6 @@ func TestParents(t *testing.T) {
 	if status != 200 || len(groups) != 1 || groups[0].(map[string]any)["name"] != "SAT Math" {
 		t.Fatalf("child: %d %v", status, body)
 	}
-	if status, body := do("GET", "/v1/parent/attendance", parent, nil); status != 200 || body["groups"] == nil {
-		t.Errorf("attendance: %d %v", status, body)
-	}
 
 	// Reports: about the child's class, in Uzbek or Russian.
 	for name, req := range map[string]map[string]any{
@@ -251,25 +246,27 @@ func TestParents(t *testing.T) {
 	}
 }
 
-// Many wrong codes in an hour tell the admins once; so do fewer from one
-// network, which can't reach that number by itself.
+// Many wrong codes in an hour tell the admins at once, with what they can do;
+// so do fewer from one network, which can't reach that number by itself, and
+// that doesn't keep the other from being told.
 func TestAlarm(t *testing.T) {
 	now := time.Date(2026, 10, 24, 10, 5, 0, 0, time.UTC)
-	for name, c := range map[string]struct {
-		networks int
-		says     string
-	}{"many networks": {4, `50 wrong codes this hour.*10\.0\.0\.`}, "one network": {1, `20 wrong codes this hour.*10\.0\.0\.0 \(20\)`}} {
-		note := &notes{}
-		h := NewHandler(&Service{notifier: note}, time.UTC, nil, true, slog.New(slog.DiscardHandler))
-		for i := range alarmWrong + 30 {
-			h.wrongCode(t.Context(), fmt.Sprintf("10.0.0.%d", i%c.networks), now)
-		}
-		if len(note.msgs) != 1 || !regexp.MustCompile(c.says).MatchString(note.msgs[0]) {
-			t.Errorf("%s: %q", name, note.msgs)
-		}
-		h.wrongCode(t.Context(), "10.0.0.9", now.Add(time.Hour))
-		if len(note.msgs) != 1 {
-			t.Errorf("%s: a new hour starts counting again: %q", name, note.msgs)
-		}
+	note := &notes{}
+	h := NewHandler(&Service{notifier: note, adminURL: "https://admin.test"}, time.UTC, nil, true, slog.New(slog.DiscardHandler))
+	for range alarmNetwork + 5 {
+		h.wrongCode(t.Context(), "10.0.0.1", now)
+	}
+	if len(note.msgs) != 1 || !regexp.MustCompile(`20 wrong codes this hour, from 1 networks.*10\.0\.0\.1 \(20\)`).MatchString(note.msgs[0]) {
+		t.Errorf("one network: %q", note.msgs)
+	}
+	for i := range alarmWrong {
+		h.wrongCode(t.Context(), fmt.Sprintf("10.0.1.%d", i), now) // one each
+	}
+	if len(note.msgs) != 2 || !regexp.MustCompile(`(?s)50 wrong codes this hour, from 26 networks.*10\.0\.1\.0 \(1\).*Only phones and networks used before.*admin\.test/parents`).MatchString(note.msgs[1]) {
+		t.Errorf("many networks: %q", note.msgs)
+	}
+	h.wrongCode(t.Context(), "10.0.0.9", now.Add(time.Hour))
+	if len(note.msgs) != 2 {
+		t.Errorf("a new hour starts counting again: %q", note.msgs)
 	}
 }

@@ -315,7 +315,7 @@ export const ru: Dict = {
   '{when}, written in Uzbek': '{when}, на узбекском',
   '{when}, written in Russian': '{when}, на русском',
   'Parents follow their child in the app with the child’s 5-digit parent code: lessons, homework, grades and the teachers’ phone numbers, read only. Students find their code in the app’s Profile.':
-    'Родители следят за ребёнком в приложении по его 5-значному коду для родителей: уроки, домашние задания, оценки и телефоны учителей, только просмотр. Ученики находят код в профиле приложения.',
+    'Родители следят за ребёнком в приложении по его 5-значному коду для родителей: уроки, домашние задания, оценки и телефоны преподавателей, только просмотр. Ученики находят код в профиле приложения.',
   'Show reports': 'Показать обращения',
   'To answer': 'Без ответа',
   Handled: 'Обработано',
@@ -724,14 +724,48 @@ export const ru: Dict = {
   'Couldn’t load the phone': 'Не удалось загрузить телефон',
   'The school’s phone': 'Телефон школы',
   'Parents can call it from the app, on the page with the teachers. Empty: the app shows none.':
-    'Родители могут позвонить по нему из приложения, на странице с учителями. Если поле пустое, приложение его не показывает.',
+    'Родители могут позвонить по нему из приложения, на странице с преподавателями. Если поле пустое, приложение его не показывает.',
   'Save phone': 'Сохранить телефон',
   'Teachers parents can’t call':
-    'Учителя, которым родители не могут позвонить',
-  'Parents see each teacher’s phone number in the app. These teachers have none that is surely their own. Correct it in HolliHop, or put their own number on the Employees page.':
-    'Родители видят в приложении номер телефона каждого учителя. У этих учителей нет номера, который точно принадлежит им. Исправьте его в HolliHop или укажите их собственный номер на странице «Сотрудники».',
+    'Преподаватели, которым родители не могут позвонить',
+  'Parents see each teacher’s phone number in the app. A number that somebody else at the school has too isn’t shown. Correct it in HolliHop, or put their own number on the Employees page.':
+    'Родители видят в приложении номер телефона каждого преподавателя. Номер, который есть ещё у кого-то в школе, не показывается. Исправьте его в HolliHop или укажите их собственный номер на странице «Сотрудники».',
   'Parents can call every teacher.':
-    'Родители могут позвонить каждому учителю.',
+    'Родители могут позвонить каждому преподавателю.',
+
+  'Only phones and networks used before':
+    'Только телефоны и сети, которые уже использовались',
+  'On until {when}':
+    'Включено до {when}',
+  'Switch it on when Telegram says that somebody may be guessing parent codes. Parents who are signed in don’t notice. A new phone can sign in only from a network where parents used the app before, such as the school’s Wi-Fi. It goes off by itself.':
+    'Включите, когда в Telegram придёт сообщение, что кто-то, возможно, подбирает коды для родителей. Родители, которые уже вошли, ничего не заметят. С нового телефона можно войти только из сети, где родители уже пользовались приложением, например из Wi-Fi школы. Выключится само.',
+  'For how long':
+    'На сколько',
+  'Switched on by {name}':
+    'Включил(а): {name}',
+  'the teacher {name}':
+    'преподаватель {name}',
+  'another teacher':
+    'другой преподаватель',
+  'the employee {name}':
+    'сотрудник {name}',
+  'another employee':
+    'другой сотрудник',
+  'the student {name}':
+    'ученик {name}',
+  'a student':
+    'ученик',
+  'a parent of {name}':
+    'родитель ученика {name}',
+  'a parent':
+    'родитель',
+  'the web account of {name}':
+    'веб-аккаунт: {name}',
+  'a web account':
+    'веб-аккаунт',
+  'Somebody else has it too':
+    'Этот номер есть ещё у кого-то',
+  'for {n} hour': { one: 'на {n} час', few: 'на {n} часа', many: 'на {n} часов', other: 'на {n} часа' },
 };
 
 export const uz: Dict = {
@@ -1402,8 +1436,42 @@ export const uz: Dict = {
   'Save phone': 'Telefonni saqlash',
   'Teachers parents can’t call':
     'Ota-onalar qoʻngʻiroq qila olmaydigan oʻqituvchilar',
-  'Parents see each teacher’s phone number in the app. These teachers have none that is surely their own. Correct it in HolliHop, or put their own number on the Employees page.':
-    'Ota-onalar ilovada har bir oʻqituvchining telefon raqamini koʻradi. Bu oʻqituvchilarda aniq oʻziniki boʻlgan raqam yoʻq. HolliHopda toʻgʻrilang yoki «Xodimlar» sahifasida oʻz raqamini kiriting.',
+  'Parents see each teacher’s phone number in the app. A number that somebody else at the school has too isn’t shown. Correct it in HolliHop, or put their own number on the Employees page.':
+    'Ota-onalar ilovada har bir oʻqituvchining telefon raqamini koʻradi. Maktabda boshqa odamda ham bor raqam koʻrsatilmaydi. HolliHopda toʻgʻrilang yoki «Xodimlar» sahifasida oʻz raqamini kiriting.',
   'Parents can call every teacher.':
     'Ota-onalar har bir oʻqituvchiga qoʻngʻiroq qila oladi.',
+
+  'Only phones and networks used before':
+    'Faqat avval ishlatilgan telefon va tarmoqlar',
+  'On until {when}':
+    '{when} gacha yoqilgan',
+  'Switch it on when Telegram says that somebody may be guessing parent codes. Parents who are signed in don’t notice. A new phone can sign in only from a network where parents used the app before, such as the school’s Wi-Fi. It goes off by itself.':
+    'Telegramda kimdir ota-ona kodlarini topishga urinayotgani haqida xabar kelganda yoqing. Ilovaga kirib boʻlgan ota-onalar hech narsani sezmaydi. Yangi telefondan faqat ota-onalar ilovani avval ishlatgan tarmoqda, masalan maktab Wi-Fi tarmogʻida kirish mumkin. Oʻzi oʻchadi.',
+  'For how long':
+    'Qancha vaqtga',
+  'Switched on by {name}':
+    '{name} yoqgan',
+  'the teacher {name}':
+    'oʻqituvchi {name}',
+  'another teacher':
+    'boshqa oʻqituvchi',
+  'the employee {name}':
+    'xodim {name}',
+  'another employee':
+    'boshqa xodim',
+  'the student {name}':
+    'oʻquvchi {name}',
+  'a student':
+    'oʻquvchi',
+  'a parent of {name}':
+    '{name}ning ota-onasi',
+  'a parent':
+    'ota-ona',
+  'the web account of {name}':
+    '{name}ning veb-akkaunti',
+  'a web account':
+    'veb-akkaunt',
+  'Somebody else has it too':
+    'Bu raqam boshqa odamda ham bor',
+  'for {n} hour': '{n} soatga',
 };

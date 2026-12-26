@@ -31,7 +31,7 @@ func validDemoArgs(args []string) bool {
 }
 
 func demoService(cfg config.Config, pool *pgxpool.Pool, log *slog.Logger) *demo.Service {
-	codes := parents.NewService(pool, people.NewDirectory(pool), nil, alert.Log{Logger: log}, "")
+	codes := parents.NewService(pool, people.NewDirectory(pool), alert.Log{Logger: log}, "")
 	// The demo accounts' results earn XP like anyone's (spec 27), so the reviewers see the achievements.
 	xp := gamification.NewService(pool, cfg.Location, log).Hook()
 	return demo.NewService(pool, practice.NewService(pool, nil).WithXP(xp), codes, cfg.Location)

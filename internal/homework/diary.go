@@ -2,6 +2,8 @@ package homework
 
 import (
 	"context"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgtype"
@@ -52,11 +54,47 @@ type ChildLesson struct {
 	Room     string     `json:"room"`
 	State    string     `json:"state"`
 	// Homework is done or not_done; null: not checked, not decided yet, or
-	// the child was absent.
+	// told as an absence.
 	Homework *string `json:"homework"`
 }
 
-// ChildLessons are a child's lessons between two days, by time.
+// sameLesson: places on the schedule with a shorter break between them are one
+// lesson; after a longer one it is another lesson of the day.
+const sameLesson = time.Hour
+
+// line is a lesson of a group's day, as the schedule has it.
+type line struct {
+	starts, ends time.Time
+	room         string
+}
+
+// linesOf are a day's lessons: its places on the schedule (by time), those
+// that follow each other as one.
+func (s *Service) linesOf(r homeworkdb.ChildLessonsRow) []line {
+	var out []line
+	for i := range r.Begins {
+		l := line{s.at(r.Date.Time, r.Begins[i]).UTC(), s.at(r.Date.Time, r.Ends[i]).UTC(), r.Rooms[i]}
+		if n := len(out); n > 0 && l.starts.Before(out[n-1].ends.Add(sameLesson)) {
+			last := &out[n-1]
+			if l.ends.After(last.ends) {
+				last.ends = l.ends
+			}
+			if l.room != "" && !slices.Contains(strings.Split(last.room, ", "), l.room) {
+				last.room = strings.TrimPrefix(last.room+", "+l.room, ", ")
+			}
+			continue
+		}
+		out = append(out, l)
+	}
+	if len(out) == 0 && r.Held {
+		out = append(out, line{starts: r.StartsAt.Time.UTC(), ends: r.EndsAt.Time.UTC()})
+	}
+	return out
+}
+
+// ChildLessons are a child's lessons between two days, by time. The attendance
+// is taken once a day: two lessons of a group on one day have the same state
+// (but for one that hasn't begun), and the homework is on the first.
 func (s *Service) ChildLessons(ctx context.Context, student int32, from, to time.Time) ([]ChildLesson, error) {
 	q := homeworkdb.New(s.pool)
 	rows, err := q.ChildLessons(ctx, homeworkdb.ChildLessonsParams{Student: student, FromDay: date(from), ToDay: date(to), Today: date(s.today())})
@@ -72,69 +110,91 @@ func (s *Service) ChildLessons(ctx context.Context, student int32, from, to time
 				return nil, err
 			}
 		}
-		l := ChildLesson{Group: ChildGroup{r.GroupID, r.GroupName}, Subject: subjects[r.GroupID], Date: dayString(r.Date), Room: r.Room}
-		if r.BeginTime.Valid && r.EndTime.Valid {
-			b, e := s.at(r.Date.Time, r.BeginTime).UTC(), s.at(r.Date.Time, r.EndTime).UTC()
-			l.StartsAt, l.EndsAt = &b, &e
-		} else if r.Held {
-			b, e := r.StartsAt.Time.UTC(), r.EndsAt.Time.UTC()
-			l.StartsAt, l.EndsAt = &b, &e
+		day := ChildLesson{Group: ChildGroup{r.GroupID, r.GroupName}, Subject: subjects[r.GroupID], Date: dayString(r.Date)}
+		a := sight{State: r.State, ByHand: r.ByHand, Finished: r.Finished, ByItself: r.ByItself, Since: r.Since.Time, There: int(r.There), Absent: int(r.Absent)}
+		h := elsewhere{pass: r.Pass, written: r.Written, taken: !r.Held && r.OthersAbsent}
+		var homework *string
+		if r.Done.Valid {
+			// ParentChecks' rule: once it is decided that the child was there.
+			if p := decide(now, r.CheckEndsAt.Time, a); p == wasThere || p == noWord {
+				done := HomeworkNotDone
+				if r.Done.Bool {
+					done = HomeworkDone
+				}
+				homework = &done
+			}
 		}
-		// Without times: from its day's midnight to the next one's.
-		starts := s.at(r.Date.Time, pgtype.Time{Valid: true})
-		ends := starts.AddDate(0, 0, 1)
-		if l.StartsAt != nil {
-			b, e := l.StartsAt.In(s.loc).Format("15:04"), l.EndsAt.In(s.loc).Format("15:04")
-			l.Begin, l.End, starts, ends = &b, &e, *l.StartsAt, *l.EndsAt
+		lines := s.linesOf(r)
+		if len(lines) == 0 { // the schedule has forgotten it: some time of its day
+			midnight := s.at(r.Date.Time, pgtype.Time{Valid: true})
+			day.State, day.Homework = lessonState(now, midnight, midnight.AddDate(0, 0, 1), a, h), homework
+			out = append(out, day)
+			continue
 		}
+		ends := lines[len(lines)-1].ends
 		if r.Held { // what the alerts go by
 			ends = r.EndsAt.Time
 		}
-		a := sight{State: r.State, ByHand: r.ByHand, Finished: r.Finished, ByItself: r.ByItself, Since: r.Since.Time, There: int(r.There), Absent: int(r.Absent)}
-		l.State = lessonState(now, starts, ends, a, r.Pass)
-		if r.Done.Valid && l.State != LessonAbsent {
-			// ParentChecks' rule: once it is decided that the child was there.
-			if p := decide(now, r.CheckEndsAt.Time, a); p == wasThere || p == noWord {
-				h := HomeworkNotDone
-				if r.Done.Bool {
-					h = HomeworkDone
-				}
-				l.Homework = &h
+		for i, li := range lines {
+			l := day
+			b, e := li.starts.In(s.loc).Format("15:04"), li.ends.In(s.loc).Format("15:04")
+			l.StartsAt, l.EndsAt, l.Begin, l.End, l.Room = &li.starts, &li.ends, &b, &e, li.room
+			l.State = lessonState(now, li.starts, ends, a, h)
+			switch {
+			case i == 0:
+				l.Homework = homework
+			case now.Before(li.starts):
+				l.State = LessonPlanned
 			}
+			out = append(out, l)
 		}
-		out = append(out, l)
 	}
+	slices.SortStableFunc(out, func(a, b ChildLesson) int {
+		if c := strings.Compare(a.Date, b.Date); c != 0 || a.StartsAt == nil || b.StartsAt == nil {
+			return c
+		}
+		return a.StartsAt.Compare(*b.StartsAt)
+	})
 	return out, nil
 }
 
-// lessonState is what parents read of a lesson. pass is HolliHop's mark once
-// the day is over (true: absent), null for none. As in the student's table
-// (attendance.StudentTable) HolliHop's mark wins, with one exception: the app
-// writes its own absences there, so one the app itself isn't certain of
-// (presence) isn't made certain by HolliHop's.
-func lessonState(now, starts, ends time.Time, a sight, pass pgtype.Bool) string {
-	p := decide(now, ends, a)
-	if pass.Valid {
-		switch {
-		case !pass.Bool && a.State == attendance.StateLate:
+// elsewhere is what HolliHop says of a student's lesson, once its day is over.
+type elsewhere struct {
+	pass pgtype.Bool // true: absent; null: nothing
+	// written is what became of the app's own last write of it ("": none).
+	written string
+	// taken: the attendance was surely taken in HolliHop, not in the app:
+	// somebody else of the group is absent there.
+	taken bool
+}
+
+// lessonState is what parents read of a lesson: only what is known. The app's
+// attendance, as the alerts have it (decide), counts for good: a parent who was
+// told of an absence never reads that the child came. Where the app isn't
+// certain, HolliHop's mark counts if a person must have set it: "absent" that
+// the app didn't write there, and "not absent" only where the lesson was
+// surely taken there. A lesson nobody marked is "not absent" in HolliHop too.
+func lessonState(now, starts, ends time.Time, a sight, h elsewhere) string {
+	switch decide(now, ends, a) {
+	case wasThere:
+		if a.State == attendance.StateLate {
 			return LessonLate
-		case !pass.Bool:
-			return LessonPresent
-		case a.State != StateAbsent || p == wasAbsent:
-			return LessonAbsent
 		}
-	}
-	switch {
-	case p == wasThere && a.State == attendance.StateLate:
-		return LessonLate
-	case p == wasThere:
 		return LessonPresent
-	case p == wasAbsent:
+	case wasAbsent:
 		return LessonAbsent
-	case now.Before(starts):
-		return LessonPlanned
-	case p == notKnown:
+	case notKnown:
+		if now.Before(starts) {
+			return LessonPlanned
+		}
 		return LessonWaiting
+	}
+	byAPerson := a.State != StateAbsent || h.written == "set_manually" || h.written == "dry_run"
+	switch {
+	case h.pass.Valid && h.pass.Bool && byAPerson:
+		return LessonAbsent
+	case h.pass.Valid && !h.pass.Bool && h.taken:
+		return LessonPresent
 	}
 	return LessonNotRecorded
 }

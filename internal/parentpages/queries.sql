@@ -1,11 +1,12 @@
 -- The parents' pages (spec 12.6): what the other features don't already answer.
 
--- The groups a child is in now or later (people's StudentGroups), with the
--- weekdays they go on (0: all) for whose teachers are theirs.
+-- The groups a child is in now (a renewal that begins later is the same stay:
+-- joined), with the weekdays they go on (0: all) for whose teachers are theirs.
 -- name: ChildGroups :many
 SELECT g.id, g.name, (CASE WHEN bool_or(e.weekdays = 0) THEN 0 ELSE bit_or(e.weekdays) END)::int AS weekdays
 FROM enrollments e JOIN groups g ON g.id = e.group_id AND g.removed_at IS NULL
 WHERE e.student_client_id = @student AND (e.end_date IS NULL OR e.end_date >= @today::date)
+  AND (e.begin_date IS NULL OR least(e.joined, e.begin_date) <= @today::date)
 GROUP BY g.id, g.name
 ORDER BY g.name, g.id;
 
@@ -15,6 +16,18 @@ SELECT group_id, begin_date, end_date, weekdays, teacher_ids
 FROM schedule_items
 WHERE group_id = ANY (@group_ids::int[]) AND (end_date IS NULL OR end_date >= @today::date) AND cardinality(teacher_ids) > 0
 ORDER BY group_id, begin_date NULLS FIRST, id;
+
+-- Who taught these groups' lessons of the last weeks, as the schedule had them
+-- on their own days (the weekly ratings' worker writes it, spec 29.12), else as
+-- who took the attendance; newest first.
+-- name: LessonsTaught :many
+SELECT x.group_id, x.day, x.teacher_ids::int[] AS teacher_ids FROM (
+    SELECT group_id, day, teacher_ids FROM week_lesson_teachers WHERE cardinality(teacher_ids) > 0
+    UNION ALL
+    SELECT s.group_id, s.date, ARRAY[s.teacher_id] FROM attendance_sessions s
+    WHERE NOT EXISTS (SELECT 1 FROM week_lesson_teachers w WHERE w.group_id = s.group_id AND w.day = s.date AND cardinality(w.teacher_ids) > 0)) x
+WHERE x.group_id = ANY (@group_ids::int[]) AND x.day BETWEEN @since::date AND @today::date
+ORDER BY x.group_id, x.day DESC;
 
 -- The support teachers who serve these teachers now: a name and the school's
 -- portrait, never a number.

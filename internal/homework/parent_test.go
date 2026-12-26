@@ -54,7 +54,7 @@ func TestParentChecks(t *testing.T) {
 	w, id := attached(t)
 	w.svc.WithApp(taughtApp{})
 	mux := http.NewServeMux()
-	ph := parents.NewHandler(parents.NewService(w.pool, nil, nil, nil, ""), w.tz, nil, false, slog.New(slog.DiscardHandler))
+	ph := parents.NewHandler(parents.NewService(w.pool, nil, nil, ""), w.tz, nil, false, slog.New(slog.DiscardHandler))
 	NewHandler(w.svc, nil, nil).RegisterParent(mux, func(next func(http.ResponseWriter, *http.Request, int32)) http.HandlerFunc {
 		return ph.Require(func(rw http.ResponseWriter, r *http.Request, s parents.Session) { next(rw, r, s.Student) })
 	})

@@ -7,11 +7,13 @@ import (
 )
 
 // Guessing (spec 12.2). A code has 5 digits, so somebody can find one by
-// trying. Wrong codes are counted, right ones aren't: by network, by phone
-// and for the whole school, each over several stretches of time, so that a
-// parent who mistypes waits for minutes and somebody who goes on trying for
-// hours. While one of them is used up no code is looked at, the right one
-// neither; phones that are signed in don't notice.
+// trying. Wrong codes are counted, right ones aren't: by network and by phone,
+// each over several stretches of time, so that a parent who mistypes waits for
+// minutes and somebody who goes on trying for hours. While one of them is used
+// up no code of theirs is looked at, the right one neither. There is no limit
+// for everybody together: it would let anyone who types wrong codes keep every
+// other parent out. Against somebody with very many networks there are the
+// alert and the office's switch (KnownOnly).
 
 // limit is how many wrong codes are taken in any stretch of time.
 type limit struct {
@@ -22,21 +24,22 @@ type limit struct {
 var (
 	phoneLimits   = []limit{{5, 5 * time.Minute}, {10, time.Hour}, {20, 24 * time.Hour}}
 	networkLimits = []limit{{10, 10 * time.Minute}, {20, time.Hour}, {40, 24 * time.Hour}}
-	schoolLimits  = []limit{{30, 15 * time.Minute}, {60, time.Hour}}
 )
 
 const (
-	// Each child whose parent signed in from a network in the last day, or
-	// at the school in the last hour, gives it more wrong codes: a class of
-	// parents on one Wi-Fi mistypes as a class. (Somebody who guesses finds a
-	// child in 140 tries or so: that gives them nothing.)
+	// Each child whose parent signed in from a network in the last day gives it
+	// more wrong codes: a class of parents on one Wi-Fi mistypes as a class.
+	// (Somebody who guesses finds a child in 140 tries or so: that gives them
+	// nothing.)
 	networkMore = 2
-	schoolMore  = 1
+	// blockTimes: what an IPv6 /48, which one customer of a hosting company
+	// has whole and many of a phone company share, may do more than a /64.
+	blockTimes = 3
 
 	guardKeeps = 24 * time.Hour // the longest stretch
 )
 
-// tally is what one network, phone or the school has tried.
+// tally is what one network or phone has tried.
 type tally struct {
 	wrong    []*time.Time        // oldest first; a code being looked at counts as wrong
 	children map[int32]time.Time // who signed in, and when last
@@ -47,7 +50,6 @@ type guard struct {
 	mu        sync.Mutex
 	networks  map[string]*tally
 	phones    map[string]*tally
-	school    tally
 	nextClean time.Time
 }
 
@@ -59,14 +61,14 @@ func newGuard() *guard {
 type try struct {
 	g    *guard
 	at   *time.Time
-	in   []*tally // the network, the school and the phone
-	kids []*tally // the network and the school
+	in   []*tally // the networks and the phone
+	kids []*tally // the networks
 }
 
 // begin takes a try, or says how long until the next one. It counts as a
 // wrong code until right or undo is called, so that many at once have no more
 // than one after another.
-func (g *guard) begin(network, phone string, now time.Time) (*try, time.Duration) {
+func (g *guard) begin(from []source, phone string, now time.Time) (*try, time.Duration) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.clean(now)
@@ -76,13 +78,17 @@ func (g *guard) begin(network, phone string, now time.Time) (*try, time.Duration
 		}
 		return m[key]
 	}
-	n, p := of(g.networks, network), of(g.phones, phone)
-	wait := max(p.wait(phoneLimits, 0, now), n.wait(networkLimits, networkMore*n.signedIn(now.Add(-24*time.Hour)), now),
-		g.school.wait(schoolLimits, schoolMore*g.school.signedIn(now.Add(-time.Hour)), now))
+	p := of(g.phones, phone)
+	t := &try{g: g, at: &now, in: []*tally{p}}
+	wait := p.wait(phoneLimits, 1, 0, now)
+	for _, f := range from {
+		n := of(g.networks, f.key)
+		t.in, t.kids = append(t.in, n), append(t.kids, n)
+		wait = max(wait, n.wait(networkLimits, f.times, networkMore*n.signedIn(now.Add(-24*time.Hour)), now))
+	}
 	if wait > 0 {
 		return nil, wait
 	}
-	t := &try{g: g, at: &now, in: []*tally{n, p, &g.school}, kids: []*tally{n, &g.school}}
 	for _, x := range t.in {
 		x.wrong = append(x.wrong, t.at)
 	}
@@ -125,11 +131,12 @@ func (t *tally) signedIn(since time.Time) (n int) {
 	return n
 }
 
-// wait is how long until one more wrong code fits every limit; 0: now.
-func (t *tally) wait(limits []limit, more int, now time.Time) (wait time.Duration) {
+// wait is how long until one more wrong code fits every limit, times over and
+// with some more; 0: now.
+func (t *tally) wait(limits []limit, times, more int, now time.Time) (wait time.Duration) {
 	for _, l := range limits {
 		// The one that has to be old enough before another fits.
-		if i := len(t.wrong) - l.wrong - more; i >= 0 {
+		if i := len(t.wrong) - l.wrong*times - more; i >= 0 {
 			wait = max(wait, t.wrong[i].Add(l.in).Sub(now))
 		}
 	}
@@ -161,19 +168,25 @@ func (g *guard) clean(now time.Time) {
 			}
 		}
 	}
-	trim(&g.school)
 }
 
-// network is what a network's tries are counted by: an IPv4 address, or the
-// /64 an IPv6 one is in, which one subscriber has whole.
-func network(ip string) string {
+// source is a network a try comes from: its key, and how many times the limits
+// it may have.
+type source struct {
+	key   string
+	times int
+}
+
+// sources are what a network's tries are counted by, the nearest first: an
+// IPv4 address; or the /64 an IPv6 one is in, which one subscriber has whole,
+// and its /48.
+func sources(ip string) []source {
 	a, err := netip.ParseAddr(ip)
 	if err != nil || a.Unmap().Is4() {
-		return ip
+		return []source{{ip, 1}}
 	}
-	p, err := a.WithZone("").Prefix(64)
-	if err != nil {
-		return ip
-	}
-	return p.String()
+	a = a.WithZone("")
+	near, _ := a.Prefix(64)
+	block, _ := a.Prefix(48)
+	return []source{{near.String(), 1}, {block.String(), blockTimes}}
 }

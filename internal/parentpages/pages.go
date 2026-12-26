@@ -11,12 +11,14 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/nazacd/makonbook-api/internal/attendance"
 	"github.com/nazacd/makonbook-api/internal/exams"
 	"github.com/nazacd/makonbook-api/internal/homework"
 	"github.com/nazacd/makonbook-api/internal/lessons"
@@ -41,6 +43,9 @@ const (
 	// oneTime: a place on the schedule for less than a week is a lesson moved
 	// or a substitute's, not a teacher of the group.
 	oneTime = 7
+	// Who taught a group's last lessons says who its teachers are.
+	taughtDays  = 28
+	lastLessons = 6
 )
 
 const (
@@ -53,28 +58,30 @@ var ErrMonth = errors.New("no such month in the diary")
 
 // Service reads the pages from the features that have them.
 type Service struct {
-	pool     *pgxpool.Pool
-	parents  *parents.Service
-	homework *homework.Service
-	rating   *rating.Service
-	exams    *exams.Service
-	people   *people.Directory
-	push     *push.Service
-	now      func() time.Time
+	pool       *pgxpool.Pool
+	attendance *attendance.Service
+	parents    *parents.Service
+	homework   *homework.Service
+	rating     *rating.Service
+	exams      *exams.Service
+	people     *people.Directory
+	push       *push.Service
+	now        func() time.Time
 }
 
 // Sources are the features the pages are read from.
 type Sources struct {
-	Parents  *parents.Service
-	Homework *homework.Service
-	Rating   *rating.Service
-	Exams    *exams.Service
-	People   *people.Directory
-	Push     *push.Service
+	Attendance *attendance.Service
+	Parents    *parents.Service
+	Homework   *homework.Service
+	Rating     *rating.Service
+	Exams      *exams.Service
+	People     *people.Directory
+	Push       *push.Service
 }
 
 func NewService(pool *pgxpool.Pool, s Sources) *Service {
-	return &Service{pool: pool, parents: s.Parents, homework: s.Homework, rating: s.Rating, exams: s.Exams, people: s.People, push: s.Push, now: time.Now}
+	return &Service{pool: pool, attendance: s.Attendance, parents: s.Parents, homework: s.Homework, rating: s.Rating, exams: s.Exams, people: s.People, push: s.Push, now: time.Now}
 }
 
 // SetClock replaces the clock (tests).
@@ -113,6 +120,8 @@ type Exam struct {
 	Maximum *int                `json:"maximum"`
 	Percent *float64            `json:"percent"`
 	Grade   *float64            `json:"grade"`
+	// Counts: false for the lowest monthly test, when it is left out of the grade.
+	Counts bool `json:"counts"`
 }
 
 // subjects answers a group's subject, asking once a group.
@@ -150,9 +159,9 @@ func (s *Service) weeks(ctx context.Context, child int32, since time.Time, subje
 
 // examOf is a result of the course grade's, as a parent reads it.
 func examOf(r exams.CourseResult, g Group, subject *satresults.Subject) Exam {
-	e := Exam{ExamID: r.ExamID, Kind: r.Kind, Title: r.Title, Date: r.Date, Group: g, Subject: subject, Status: r.Status, Score: r.Score, Maximum: r.Maximum}
+	e := Exam{ExamID: r.ExamID, Kind: r.Kind, Title: r.Title, Date: r.Date, Group: g, Subject: subject, Status: r.Status, Score: r.Score, Maximum: r.Maximum, Counts: !r.Dropped}
 	if r.Score != nil {
-		percent, grade := r.Percent, exams.OutOfFive(r.Percent)
+		percent, grade := r.Percent, r.OutOfFive()
 		e.Percent, e.Grade = &percent, &grade
 	}
 	return e
@@ -200,6 +209,7 @@ func (s *Service) Home(ctx context.Context, sess parents.Session) (Home, error) 
 	if err != nil {
 		return Home{}, err
 	}
+	told := map[string]bool{} // one item a group and day: the attendance is taken once
 	for i := range list {
 		l := &list[i]
 		if l.Date == out.Today {
@@ -208,6 +218,11 @@ func (s *Service) Home(ctx context.Context, sess parents.Session) (Home, error) 
 		if l.State == homework.LessonPlanned && out.NextLesson == nil {
 			out.NextLesson = l
 		}
+		key := fmt.Sprint(l.Date, l.Group.ID)
+		if told[key] {
+			continue
+		}
+		told[key] = true
 		switch l.State {
 		case homework.LessonPresent, homework.LessonLate, homework.LessonAbsent:
 			n := News{Kind: "lesson", Date: l.Date, Lesson: l, Open: push.LinkLesson(l.Group.ID, l.Date)}
@@ -331,7 +346,7 @@ type GradePart struct {
 func courseOf(c exams.MyCourse) CourseGrade {
 	out := CourseGrade{SoFar: c.Course.SoFar, From: c.Course.From, To: c.Course.To, Parts: []GradePart{}}
 	if c.Grade != nil {
-		percent, grade := c.Grade.Percent, exams.OutOfFive(c.Grade.Percent)
+		percent, grade := c.Grade.Percent, c.Grade.OutOfFive()
 		out.Percent, out.Grade = &percent, &grade
 	}
 	for _, p := range []struct {
@@ -339,10 +354,28 @@ func courseOf(c exams.MyCourse) CourseGrade {
 		part *exams.Part
 	}{{"teachers", c.Parts.Rating}, {"monthly", c.Parts.Monthly}, {"midterm", c.Parts.Midterm}, {"final", c.Parts.Final}} {
 		if p.part != nil {
-			out.Parts = append(out.Parts, GradePart{Part: p.name, Grade: exams.OutOfFive(p.part.Percent), Percent: p.part.Percent, Weight: p.part.Weight, Count: p.part.Count})
+			out.Parts = append(out.Parts, GradePart{Part: p.name, Grade: p.part.OutOfFive(), Percent: p.part.Percent, Weight: p.part.Weight, Count: p.part.Count})
 		}
 	}
 	return out
+}
+
+// present is a group's course to show, and the ones before it, newest first: of
+// the courses that have begun, the last with a grade. A final that is only
+// planned ends nothing, and a finished course's grade stays until the next one
+// has its first.
+func present(courses []exams.MyCourse, today string) (CourseGrade, []CourseGrade) {
+	begun := slices.DeleteFunc(slices.Clone(courses), func(c exams.MyCourse) bool { return c.Course.From != nil && *c.Course.From > today })
+	slices.SortFunc(begun, func(a, b exams.MyCourse) int { return cmp.Compare(b.Course.Number, a.Course.Number) })
+	at := slices.IndexFunc(begun, func(c exams.MyCourse) bool { return c.Grade != nil })
+	earlier := []CourseGrade{}
+	if at < 0 {
+		return CourseGrade{SoFar: true, Parts: []GradePart{}}, earlier
+	}
+	for _, c := range begun[at+1:] {
+		earlier = append(earlier, courseOf(c))
+	}
+	return courseOf(begun[at]), earlier
 }
 
 // Grades reads the grades' page.
@@ -364,8 +397,7 @@ func (s *Service) Grades(ctx context.Context, child int32) (Grades, error) {
 			if err != nil {
 				return nil, err
 			}
-			out.Subjects = append(out.Subjects, SubjectGrades{Subject: sub, Group: g, Now: now, Course: CourseGrade{SoFar: true, Parts: []GradePart{}},
-				Weeks: []Week{}, Exams: []Exam{}, Earlier: []CourseGrade{}})
+			out.Subjects = append(out.Subjects, SubjectGrades{Subject: sub, Group: g, Now: now, Weeks: []Week{}, Exams: []Exam{}})
 		}
 		return &out.Subjects[i], nil
 	}
@@ -378,15 +410,12 @@ func (s *Service) Grades(ctx context.Context, child int32) (Grades, error) {
 	if err != nil {
 		return Grades{}, err
 	}
-	for _, c := range grades.Courses { // the current ones first, then the newest first
+	courses := map[int32][]exams.MyCourse{}
+	for _, c := range grades.Courses {
+		courses[c.Group.ID] = append(courses[c.Group.ID], c)
 		e, err := entry(Group(c.Group), false)
 		if err != nil {
 			return Grades{}, err
-		}
-		if c.Course.Current {
-			e.Course = courseOf(c)
-		} else {
-			e.Earlier = append(e.Earlier, courseOf(c))
 		}
 		for _, r := range c.Results {
 			e.Exams = append(e.Exams, examOf(r, e.Group, e.Subject))
@@ -404,6 +433,8 @@ func (s *Service) Grades(ctx context.Context, child int32) (Grades, error) {
 		e.Weeks = append(e.Weeks, w)
 	}
 	for i := range out.Subjects {
+		e := &out.Subjects[i]
+		e.Course, e.Earlier = present(courses[e.Group.ID], out.Today)
 		slices.SortStableFunc(out.Subjects[i].Exams, func(a, b Exam) int { return cmp.Compare(b.Date, a.Date) })
 	}
 	if out.Month, err = s.rating.StudentMonth(ctx, child); err != nil {
@@ -501,4 +532,52 @@ func (s *Summary) add(l Lesson) {
 			s.HomeworkNotDone++
 		}
 	}
+}
+
+// Attendance is the child's attendance for the page of the app's versions
+// before these (GET /v1/parent/attendance, spec 12.3): the student's table,
+// without the days nobody knows, and as the diary has the others.
+func (s *Service) Attendance(ctx context.Context, child int32) ([]attendance.GroupAttendance, error) {
+	today := s.homework.SchoolDay()
+	table, err := s.attendance.StudentTable(ctx, child, today)
+	if err != nil {
+		return nil, err
+	}
+	list, err := s.homework.ChildLessons(ctx, child, today.AddDate(0, 0, -attendance.RecordsBackFull), today)
+	if err != nil {
+		return nil, err
+	}
+	type key struct {
+		group int32
+		date  string
+	}
+	states := map[key]string{}
+	for _, l := range list {
+		if k := (key{l.Group.ID, l.Date}); states[k] == "" {
+			states[k] = l.State
+		}
+	}
+	out := []attendance.GroupAttendance{}
+	for _, g := range table {
+		days := []attendance.RecordDay{}
+		g.Summary = attendance.Summary{}
+		for _, d := range g.Days {
+			switch d.State = states[key{g.GroupID, d.Date}]; d.State {
+			case homework.LessonPresent:
+				g.Summary.Present++
+			case homework.LessonLate:
+				g.Summary.Late++
+			case homework.LessonAbsent:
+				g.Summary.Absent++
+			default:
+				continue
+			}
+			g.Summary.Lessons++
+			days = append(days, d)
+		}
+		if g.Days = days; len(days) > 0 {
+			out = append(out, g)
+		}
+	}
+	return out, nil
 }

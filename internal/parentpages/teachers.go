@@ -86,6 +86,22 @@ func (s *Service) Teachers(ctx context.Context, child int32) (Teachers, error) {
 	if err != nil {
 		return Teachers{}, err
 	}
+	taught, err := q.LessonsTaught(ctx, parentpagesdb.LessonsTaughtParams{GroupIds: ids, Since: pgtype.Date{Time: today.AddDate(0, 0, -taughtDays), Valid: true}, Today: day})
+	if err != nil {
+		return Teachers{}, err
+	}
+	var all []int32
+	for _, r := range slots {
+		all = append(all, r.TeacherIds...)
+	}
+	for _, r := range taught {
+		all = append(all, r.TeacherIds...)
+	}
+	slices.Sort(all)
+	cards, err := s.people.TeacherCards(ctx, slices.Compact(all)) // those who work here
+	if err != nil {
+		return Teachers{}, err
+	}
 	subject := s.subjects(ctx)
 	teaches := map[int32][]GroupSubject{}
 	for _, g := range groups {
@@ -93,15 +109,12 @@ func (s *Service) Teachers(ctx context.Context, child int32) (Teachers, error) {
 		if gs.Subject, err = subject(gs.Group); err != nil {
 			return Teachers{}, err
 		}
-		for _, id := range teachersOf(slots, g.ID, g.Weekdays, today) {
+		works := func(id int32) bool { _, ok := cards[id]; return ok }
+		for _, id := range regulars(teachersOf(slots, g.ID, g.Weekdays, today), lessonsOf(taught, g.ID, g.Weekdays), works, today) {
 			teaches[id] = append(teaches[id], gs)
 		}
 	}
-	all := slices.Sorted(maps.Keys(teaches))
-	cards, err := s.people.TeacherCards(ctx, all)
-	if err != nil {
-		return Teachers{}, err
-	}
+	all = slices.Sorted(maps.Keys(teaches))
 	for _, id := range all {
 		if c, ok := cards[id]; ok {
 			out.Teachers = append(out.Teachers, Teacher{ID: id, Name: c.Name, PhotoURL: photoURL(c.PhotoID), Phone: orNull(c.Phone),
@@ -166,4 +179,70 @@ func teachersOf(slots []parentpagesdb.GroupSlotsRow, group, weekdays int32, toda
 		return now
 	}
 	return next
+}
+
+// taughtLesson is who taught a lesson of a group.
+type taughtLesson struct {
+	day      time.Time
+	teachers []int32
+}
+
+// lessonsOf are a group's lessons of the last weeks on a child's weekdays,
+// newest first.
+func lessonsOf(rows []parentpagesdb.LessonsTaughtRow, group, weekdays int32) (out []taughtLesson) {
+	for _, r := range rows {
+		weekday := (int(r.Day.Time.Weekday()) + 6) % 7 // Monday: 0
+		if r.GroupID == group && (weekdays == 0 || weekdays&(1<<weekday) != 0) {
+			out = append(out, taughtLesson{r.Day.Time, r.TeacherIds})
+		}
+	}
+	return out
+}
+
+// regulars are a group's own teachers among those on its schedule now. The
+// office can put a substitute on the schedule in the teacher's place for a day
+// (spec D12), so who taught the last lessons tells them apart: a teacher of
+// the group has taught at least a third of its last lessons, the first of them
+// a week ago or longer. Somebody who hasn't is a substitute, or new: they
+// aren't shown yet, and the group's teachers who are missing from the schedule
+// stay meanwhile. When none of those works here any more, or nobody wrote down
+// who taught, it is the schedule's.
+func regulars(now []int32, lessons []taughtLesson, works func(int32) bool, today time.Time) []int32 {
+	if len(lessons) == 0 {
+		return now
+	}
+	oldest := lessons[len(lessons)-1].day
+	last := lessons[:min(len(lessons), lastLessons)]
+	taught, first := map[int32]int{}, map[int32]time.Time{}
+	for i, l := range lessons {
+		for _, id := range l.teachers {
+			first[id] = l.day
+			if i < len(last) {
+				taught[id]++
+			}
+		}
+	}
+	regular := func(id int32) bool {
+		return works(id) && taught[id]*3 >= len(last) && taught[id] > 0 && (first[id].Equal(oldest) || !first[id].After(today.AddDate(0, 0, -oneTime)))
+	}
+	var out []int32
+	instead := false // somebody on the schedule isn't the group's own
+	for _, id := range now {
+		if regular(id) {
+			out = append(out, id)
+		} else {
+			instead = true
+		}
+	}
+	if instead {
+		for _, id := range slices.Sorted(maps.Keys(taught)) {
+			if !slices.Contains(now, id) && regular(id) {
+				out = append(out, id)
+			}
+		}
+	}
+	if len(out) == 0 {
+		return now
+	}
+	return out
 }

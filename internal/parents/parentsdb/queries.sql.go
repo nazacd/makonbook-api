@@ -374,6 +374,23 @@ func (q *Queries) SaveSettings(ctx context.Context, arg SaveSettingsParams) erro
 	return err
 }
 
+const sawNetwork = `-- name: SawNetwork :exec
+WITH old AS (DELETE FROM parent_networks o WHERE o.last_seen < $3::timestamptz AND o.network <> $1::bytea)
+INSERT INTO parent_networks (network, first_seen, last_seen) VALUES ($1::bytea, $2::timestamptz, $2::timestamptz)
+ON CONFLICT (network) DO UPDATE SET last_seen = excluded.last_seen
+`
+
+type SawNetworkParams struct {
+	Network []byte
+	Now     pgtype.Timestamptz
+	Forget  pgtype.Timestamptz
+}
+
+func (q *Queries) SawNetwork(ctx context.Context, arg SawNetworkParams) error {
+	_, err := q.db.Exec(ctx, sawNetwork, arg.Network, arg.Now, arg.Forget)
+	return err
+}
+
 const searchCodes = `-- name: SearchCodes :many
 SELECT s.client_id, s.first_name, s.last_name, c.code,
        coalesce((SELECT string_agg(g.name, ', ' ORDER BY g.name) FROM enrollments e JOIN groups g ON g.id = e.group_id
@@ -438,22 +455,49 @@ func (q *Queries) SearchCodes(ctx context.Context, arg SearchCodesParams) ([]Sea
 	return items, nil
 }
 
+const setKnownOnly = `-- name: SetKnownOnly :exec
+UPDATE parent_settings SET known_only_since = CASE WHEN $1::timestamptz IS NOT NULL THEN $2::timestamptz END,
+    known_only_until = $1::timestamptz, known_only_by = $3
+`
+
+type SetKnownOnlyParams struct {
+	Until  pgtype.Timestamptz
+	Now    pgtype.Timestamptz
+	ByName string
+}
+
+// Only phones and networks used before may sign in (12.2), until then.
+func (q *Queries) SetKnownOnly(ctx context.Context, arg SetKnownOnlyParams) error {
+	_, err := q.db.Exec(ctx, setKnownOnly, arg.Until, arg.Now, arg.ByName)
+	return err
+}
+
 const settings = `-- name: Settings :one
 
-SELECT school_phone, updated_by, updated_at FROM parent_settings
+SELECT school_phone, updated_by, updated_at, known_only_since, known_only_until, known_only_by FROM parent_settings
 `
 
 type SettingsRow struct {
-	SchoolPhone string
-	UpdatedBy   string
-	UpdatedAt   pgtype.Timestamptz
+	SchoolPhone    string
+	UpdatedBy      string
+	UpdatedAt      pgtype.Timestamptz
+	KnownOnlySince pgtype.Timestamptz
+	KnownOnlyUntil pgtype.Timestamptz
+	KnownOnlyBy    string
 }
 
 // The office's settings (12.7) ---------------------------------------------------
 func (q *Queries) Settings(ctx context.Context) (SettingsRow, error) {
 	row := q.db.QueryRow(ctx, settings)
 	var i SettingsRow
-	err := row.Scan(&i.SchoolPhone, &i.UpdatedBy, &i.UpdatedAt)
+	err := row.Scan(
+		&i.SchoolPhone,
+		&i.UpdatedBy,
+		&i.UpdatedAt,
+		&i.KnownOnlySince,
+		&i.KnownOnlyUntil,
+		&i.KnownOnlyBy,
+	)
 	return i, err
 }
 
@@ -524,4 +568,26 @@ type TouchSessionParams struct {
 func (q *Queries) TouchSession(ctx context.Context, arg TouchSessionParams) error {
 	_, err := q.db.Exec(ctx, touchSession, arg.ExpiresAt, arg.ID)
 	return err
+}
+
+const usedBefore = `-- name: UsedBefore :one
+SELECT (EXISTS (SELECT 1 FROM parent_networks n WHERE n.network = $1 AND n.first_seen <= $2::timestamptz)
+     OR length($3::text) >= 16 AND (
+        EXISTS (SELECT 1 FROM parent_sessions p WHERE p.device_id = $3 AND p.created_at <= $2::timestamptz)
+        OR EXISTS (SELECT 1 FROM auth_sessions a WHERE a.device_id = $3 AND a.created_at <= $2::timestamptz)))::bool AS used
+`
+
+type UsedBeforeParams struct {
+	Network  []byte
+	Before   pgtype.Timestamptz
+	DeviceID string
+}
+
+// Whether a network, or a phone (a parent's sign-in on it, or a student's or
+// teacher's), was used before a moment.
+func (q *Queries) UsedBefore(ctx context.Context, arg UsedBeforeParams) (bool, error) {
+	row := q.db.QueryRow(ctx, usedBefore, arg.Network, arg.Before, arg.DeviceID)
+	var used bool
+	err := row.Scan(&used)
+	return used, err
 }

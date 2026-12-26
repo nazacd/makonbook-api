@@ -465,7 +465,7 @@ func worker(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 	go writer.Loop(ctx, 30*time.Second)
 	// Every student has a parent code (spec 12): new students get theirs.
 	go func() {
-		svc := parents.NewService(pool, people.NewDirectory(pool), nil, alert.Log{Logger: log}, "")
+		svc := parents.NewService(pool, people.NewDirectory(pool), alert.Log{Logger: log}, "")
 		for {
 			if n, err := svc.EnsureCodes(ctx); err != nil && ctx.Err() == nil {
 				log.Error("parents: codes", "err", err)

@@ -19,6 +19,7 @@ func (h *Handler) registerParents(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/admin/parent-codes", parents(h.parentCodes))
 	mux.HandleFunc("GET /v1/admin/parent-settings", parents(h.parentSettings))
 	mux.HandleFunc("PUT /v1/admin/parent-settings", parents(h.saveParentSettings))
+	mux.HandleFunc("PUT /v1/admin/parent-settings/known-only", parents(h.parentsKnownOnly))
 }
 
 func (h *Handler) parentReports(w http.ResponseWriter, r *http.Request) {
@@ -87,24 +88,45 @@ func (h *Handler) parentSettings(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, r, http.StatusOK, out)
 }
 
-// saveParentSettings: for the whole school, so for who sees every branch.
+// saveParentSettings sets the school's phone.
 func (h *Handler) saveParentSettings(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		SchoolPhone *string `json:"school_phone"`
+	}
+	h.changeParentSettings(w, r, &req, func(p Principal) (parents.Settings, error) {
+		if req.SchoolPhone == nil {
+			return parents.Settings{}, &parents.InvalidError{Reason: "school_phone is needed"}
+		}
+		return h.panel.Parents.SaveSettings(r.Context(), p.Name, *req.SchoolPhone)
+	})
+}
+
+// parentsKnownOnly lets only phones and networks used before sign in with a
+// code for some hours (spec 12.2), or everybody again (0).
+func (h *Handler) parentsKnownOnly(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Hours *int `json:"hours"`
+	}
+	h.changeParentSettings(w, r, &req, func(p Principal) (parents.Settings, error) {
+		if req.Hours == nil {
+			return parents.Settings{}, &parents.InvalidError{Reason: "hours is needed"}
+		}
+		return h.panel.Parents.SetKnownOnly(r.Context(), p.Name, *req.Hours)
+	})
+}
+
+// changeParentSettings: they are for the whole school, so for who sees every
+// branch.
+func (h *Handler) changeParentSettings(w http.ResponseWriter, r *http.Request, req any, change func(Principal) (parents.Settings, error)) {
 	p, _ := PrincipalFrom(r.Context())
 	if !p.Scope().All {
 		httpx.WriteError(w, r, http.StatusForbidden, httpx.CodeForbidden, "only someone who sees every branch changes this")
 		return
 	}
-	var req struct {
-		SchoolPhone *string `json:"school_phone"`
-	}
-	if !httpx.DecodeJSON(w, r, &req) {
+	if !httpx.DecodeJSON(w, r, req) {
 		return
 	}
-	if req.SchoolPhone == nil {
-		httpx.WriteError(w, r, http.StatusBadRequest, httpx.CodeBadRequest, "school_phone is needed")
-		return
-	}
-	out, err := h.panel.Parents.SaveSettings(r.Context(), p.Name, *req.SchoolPhone)
+	out, err := change(p)
 	var bad *parents.InvalidError
 	switch {
 	case errors.As(err, &bad):

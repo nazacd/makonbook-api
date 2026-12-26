@@ -721,28 +721,66 @@ WHERE @teacher_id::int = ANY (s.teacher_ids) AND g.office_id IS NOT NULL
 -- name: SupportOfficeOf :one
 SELECT office_id FROM support_teachers WHERE teacher_id = @teacher_id;
 
--- What parents see of teachers (spec 12.7: the view teacher_cards, 00105) ---------
+-- What parents see of teachers (spec 12.7) -------------------------------------------
 
+-- Working HolliHop teachers, with their numbers as HolliHop and the staff list
+-- have them (cards.go decides which is shown) and the school's portrait
+-- (through merges), never the account's photo.
 -- name: TeacherCards :many
-SELECT teacher_id, first_name, last_name, coalesce(phone, '')::text AS phone, coalesce(telegram_username, '')::text AS telegram_username,
-       coalesce(photo_id, '')::text AS photo_id
-FROM teacher_cards WHERE teacher_id = ANY (@ids::int[]);
+SELECT t.id, t.first_name, t.last_name, t.phone_raw, coalesce(s.phone, '')::text AS staff_phone,
+       coalesce(t.telegram_username, '')::text AS telegram_username, (t.telegram_confirmed_at IS NOT NULL)::bool AS telegram_confirmed,
+       coalesce(p.photo_id, '')::text AS photo_id
+FROM teachers t
+LEFT JOIN staff s ON s.teacher_id = t.id AND s.left_at IS NULL
+LEFT JOIN teacher_portraits p
+       ON p.teacher_id = coalesce((SELECT m.into_id FROM sat_teacher_merges m WHERE m.teacher_id = t.id), t.id)
+WHERE t.id = ANY (@ids::int[]) AND t.source = 'hollihop' AND t.deactivated_at IS NULL AND NOT t.fired AND t.missing_at IS NULL;
 
--- Teachers from HolliHop alone: an account the office made has no card.
--- name: SetTelegramUsername :execrows
-UPDATE teachers SET telegram_username = sqlc.narg('username'), updated_at = now() WHERE id = @id AND source = 'hollihop';
+-- Everybody who has one of these numbers, by its last nine digits however it
+-- is typed: teachers and employees (also those who left), current students and
+-- web accounts, and the students whose parent has it. teacher: whose HolliHop
+-- card an employee is. offices: whose admins may read the name.
+-- name: NumberHolders :many
+SELECT x.kind, x.id, x.teacher, x.name, x.key, x.offices::int[] AS offices FROM (
+    SELECT 'teacher'::text AS kind, t.id::int AS id, t.id::int AS teacher, (t.first_name || ' ' || t.last_name)::text AS name,
+           right(regexp_replace(t.phone_raw, '\D', '', 'g'), 9)::text AS key,
+           ARRAY(SELECT g.office_id FROM schedule_items i JOIN groups g ON g.id = i.group_id AND g.office_id IS NOT NULL WHERE t.id = ANY (i.teacher_ids)
+                 UNION SELECT st.office_id FROM support_teachers st WHERE st.teacher_id = t.id) AS offices
+    FROM teachers t WHERE right(regexp_replace(t.phone_raw, '\D', '', 'g'), 9) = ANY (@keys::text[])
+    UNION ALL
+    SELECT 'employee', s.id, coalesce(s.teacher_id, 0), s.name, right(regexp_replace(s.phone, '\D', '', 'g'), 9), array_remove(ARRAY[s.office_id], NULL)
+    FROM staff s WHERE right(regexp_replace(s.phone, '\D', '', 'g'), 9) = ANY (@keys::text[])
+    UNION ALL
+    SELECT CASE WHEN s.source = 'self' THEN 'account' ELSE 'student' END, s.client_id, 0, s.first_name || ' ' || s.last_name, k.key,
+           s.office_ids || ARRAY(SELECT g.office_id FROM enrollments e JOIN groups g ON g.id = e.group_id AND g.office_id IS NOT NULL WHERE e.student_client_id = s.client_id)
+    FROM students s, LATERAL (SELECT right(regexp_replace(s.phone_raw, '\D', '', 'g'), 9) AS key UNION SELECT right(s.login_phone, 9)) k
+    WHERE s.deactivated_at IS NULL AND k.key = ANY (@keys::text[])
+    UNION ALL
+    SELECT 'parent', s.client_id, 0, s.first_name || ' ' || s.last_name, right(c.phone, 9),
+           s.office_ids || ARRAY(SELECT g.office_id FROM enrollments e JOIN groups g ON g.id = e.group_id AND g.office_id IS NOT NULL WHERE e.student_client_id = s.client_id)
+    FROM parent_contacts c JOIN students s ON s.client_id = c.student_client_id AND s.deactivated_at IS NULL
+    WHERE right(c.phone, 9) = ANY (@keys::text[])) x
+ORDER BY x.kind, x.id;
 
--- The teachers with a group of the branches now whose parents see no phone
--- number, and what is wrong with HolliHop's.
--- name: TeachersWithoutPhone :many
-SELECT c.teacher_id, c.first_name, c.last_name, t.phone_raw,
-       coalesce((SELECT i.kind FROM data_quality_issues i WHERE i.person_kind = 'teacher' AND i.person_id = c.teacher_id
-                 AND i.resolved_at IS NULL AND i.kind <> 'support_account_conflict' ORDER BY i.id LIMIT 1), 'phone_missing')::text AS kind,
-       string_agg(DISTINCT g.name, ', ')::text AS groups
-FROM teacher_cards c
-JOIN teachers t ON t.id = c.teacher_id
-JOIN schedule_items s ON c.teacher_id = ANY (s.teacher_ids) AND (s.end_date IS NULL OR s.end_date >= @today::date)
+-- The teachers of the branches' groups now.
+-- name: TeachingNow :many
+SELECT t.id, string_agg(DISTINCT g.name, ', ')::text AS groups
+FROM teachers t
+JOIN schedule_items s ON t.id = ANY (s.teacher_ids) AND (s.end_date IS NULL OR s.end_date >= @today::date)
 JOIN groups g ON g.id = s.group_id AND g.removed_at IS NULL
-WHERE c.phone IS NULL AND c.teacher_id > 0 AND (@all_offices::bool OR g.office_id = ANY (@office_ids::int[]))
-GROUP BY c.teacher_id, c.first_name, c.last_name, t.phone_raw
-ORDER BY c.last_name, c.first_name, c.teacher_id;
+WHERE t.id > 0 AND (@all_offices::bool OR g.office_id = ANY (@office_ids::int[]))
+GROUP BY t.id;
+
+-- Teachers from HolliHop alone: an account the office made is seen by no
+-- parent. A new name is to be confirmed; the same one again changes nothing.
+-- name: SetTelegramUsername :execrows
+UPDATE teachers SET telegram_username = sqlc.narg('username'),
+    telegram_confirmed_at = CASE WHEN lower(telegram_username) = lower(sqlc.narg('username')) THEN telegram_confirmed_at END, updated_at = now()
+WHERE id = @id AND source = 'hollihop';
+
+-- name: TelegramTaken :one
+SELECT EXISTS (SELECT 1 FROM teachers WHERE lower(telegram_username) = lower(@username::text) AND telegram_confirmed_at IS NOT NULL AND id <> @id::int);
+
+-- name: ConfirmTelegram :execrows
+UPDATE teachers SET telegram_confirmed_at = coalesce(telegram_confirmed_at, now()), updated_at = now()
+WHERE id = @id AND source = 'hollihop' AND lower(telegram_username) = lower(@username::text);

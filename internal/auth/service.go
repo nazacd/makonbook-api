@@ -73,6 +73,7 @@ type People interface {
 	// What parents see of a teacher (spec 12.7).
 	TeacherCards(ctx context.Context, ids []int32) (map[int32]people.TeacherCard, error)
 	SetTelegramUsername(ctx context.Context, teacher int32, name string) error
+	ConfirmTelegramUsername(ctx context.Context, teacher int32, name string) error
 }
 
 // DB is the database (a pool): queries, and transactions for sign-up.

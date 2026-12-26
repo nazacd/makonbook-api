@@ -75,14 +75,22 @@ type Grade struct {
 	Percent float64 `json:"percent"`
 	Letter  string  `json:"letter"`
 	Points  float64 `json:"points"`
+	exact   float64 // the percent not rounded
 }
+
+// OutOfFive is the grade as parents read it.
+func (g Grade) OutOfFive() float64 { return OutOfFive(g.exact) }
 
 // Part is one of a grade's four parts.
 type Part struct {
 	Percent float64 `json:"percent"`
 	Count   int     `json:"count"`  // the ratings, or the results that count
 	Weight  float64 `json:"weight"` // its share of this grade, out of 100, with the missing parts left out
+	exact   float64
 }
+
+// OutOfFive is the part as parents read it.
+func (p Part) OutOfFive() float64 { return OutOfFive(p.exact) }
 
 // Parts are a grade's four; null where the student has nothing yet.
 type Parts struct {
@@ -103,7 +111,11 @@ type CourseResult struct {
 	Maximum *int     `json:"maximum"`
 	Percent float64  `json:"percent"`
 	Dropped bool     `json:"dropped"` // the lowest monthly exam, left out
+	exact   float64
 }
+
+// OutOfFive is the result as parents read it.
+func (r CourseResult) OutOfFive() float64 { return OutOfFive(r.exact) }
 
 // StudentGrade is one student's grade of a course.
 type StudentGrade struct {
@@ -469,7 +481,7 @@ func gradeOf(t *tally, set GradeSettings) StudentGrade {
 			continue
 		}
 		mean := p.sum / float64(p.n)
-		part := &Part{Percent: round1(mean), Count: p.n}
+		part := &Part{Percent: round1(mean), Count: p.n, exact: mean}
 		if total > 0 {
 			part.Weight = round1(float64(p.weight) * 100 / float64(total))
 			sum += float64(p.weight) * mean
@@ -477,12 +489,13 @@ func gradeOf(t *tally, set GradeSettings) StudentGrade {
 		*p.to = part
 	}
 	for i := range out.Results {
+		out.Results[i].exact = out.Results[i].Percent
 		out.Results[i].Percent = round1(out.Results[i].Percent)
 	}
 	if total > 0 {
 		percent := round1(sum / float64(total))
 		letter, points := letterOf(set.Scale, percent)
-		out.Grade = &Grade{Percent: percent, Letter: letter, Points: points}
+		out.Grade = &Grade{Percent: percent, Letter: letter, Points: points, exact: sum / float64(total)}
 	}
 	return out
 }
@@ -620,7 +633,8 @@ func deref(s *string) string {
 }
 
 // OutOfFive is a percent as the 0 to 5 parents read, with one decimal (spec
-// 12.6): the course grade, its parts and each exam's result.
+// 12.6): the course grade, its parts and each exam's result. From the percent
+// as it is worked out, not as it is shown: a figure is rounded once.
 func OutOfFive(percent float64) float64 { return round1(percent / 20) }
 
 // ResultDays is the school's date each of a student's exams' results came out

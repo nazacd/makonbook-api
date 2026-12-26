@@ -28,7 +28,7 @@ const password = "review-me-2026"
 var tashkent = time.FixedZone("Asia/Tashkent", 5*60*60)
 
 func service(pool *pgxpool.Pool) *demo.Service {
-	codes := parents.NewService(pool, people.NewDirectory(pool), nil, alert.Log{}, "")
+	codes := parents.NewService(pool, people.NewDirectory(pool), alert.Log{}, "")
 	return demo.NewService(pool, practice.NewService(pool, nil), codes, tashkent)
 }
 

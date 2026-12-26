@@ -187,7 +187,7 @@ func Handler(d Deps) http.Handler {
 	if d.AdminHost != "" {
 		adminURL = "https://" + d.AdminHost
 	}
-	parentsSvc := parents.NewService(d.Pool, directory, attendanceSvc, notifier, adminURL)
+	parentsSvc := parents.NewService(d.Pool, directory, notifier, adminURL)
 	parentsHandler := parents.NewHandler(parentsSvc, d.Location, authHandler.Require, d.TrustProxy, d.Log).WithActivity(seen.Seen).WithRating(ratingHandler.ForParent)
 	parentsHandler.Register(mux)
 	// Push notifications (spec 37): the phones, what each person switched off, a parent's list.
@@ -286,7 +286,7 @@ func Handler(d Deps) http.Handler {
 		return parentsHandler.Require(func(w http.ResponseWriter, r *http.Request, s parents.Session) { next(w, r, s.Student) })
 	})
 	// The parents' pages in the phone app (spec 12.6), read from what is above.
-	parentpages.NewService(d.Pool, parentpages.Sources{Parents: parentsSvc, Homework: homeworkSvc, Rating: ratingSvc, Exams: examsSvc,
+	parentpages.NewService(d.Pool, parentpages.Sources{Attendance: attendanceSvc, Parents: parentsSvc, Homework: homeworkSvc, Rating: ratingSvc, Exams: examsSvc,
 		People: directory, Push: pushSvc}).Register(mux, parentsHandler.Require)
 	homeworkHandler.RegisterAdmin(mux, adminHandler.Need(admin.RightSupport))
 	seen.RegisterAdmin(mux, adminHandler.Need(admin.RightActivity))

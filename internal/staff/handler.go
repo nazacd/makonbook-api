@@ -41,6 +41,7 @@ func (h *Handler) RegisterAdmin(mux *http.ServeMux, need, signedIn func(http.Han
 	mux.HandleFunc("DELETE /v1/admin/employees/{id}", need(h.delete))
 	mux.HandleFunc("PUT /v1/admin/employees/{id}/photo", need(h.setPhoto))
 	mux.HandleFunc("DELETE /v1/admin/employees/{id}/photo", need(h.removePhoto))
+	mux.HandleFunc("DELETE /v1/admin/teachers/{id}/telegram-username", need(h.removeTelegram))
 	mux.HandleFunc("GET /v1/admin/photos/{id}", signedIn(h.photo))
 }
 
@@ -156,6 +157,18 @@ func (h *Handler) removePhoto(w http.ResponseWriter, r *http.Request) {
 	}
 	out, err := h.svc.RemovePhoto(r.Context(), by(r), id)
 	h.reply(w, r, out, err)
+}
+
+func (h *Handler) removeTelegram(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	if err := h.svc.RemoveTelegram(r.Context(), by(r), id); err != nil {
+		h.reply(w, r, nil, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 // photo serves a photo on the panel's origin: an employee's, a teacher's

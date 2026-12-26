@@ -229,6 +229,7 @@ const listStaff = `-- name: ListStaff :many
 SELECT s.id, s.name, s.office_id, coalesce(btrim(o.name), '')::text AS office_name, s.position, s.phone, s.note, s.list_row,
        s.teacher_id, coalesce(btrim(t.first_name || ' ' || t.last_name), '')::text AS teacher_name, coalesce(t.fired, false)::boolean AS teacher_fired,
        coalesce(t.source = 'office', false)::boolean AS teacher_office,
+       coalesce(t.telegram_username, '')::text AS telegram_username, (t.telegram_confirmed_at IS NOT NULL)::boolean AS telegram_confirmed,
        s.employee_id, s.employee_name, s.employee_position,
        s.account_id, coalesce(a.name, '')::text AS account_name,
        coalesce(tp.photo_id, s.photo_id, '')::text AS photo_id, (tp.photo_id IS NOT NULL)::boolean AS portrait,
@@ -244,28 +245,30 @@ ORDER BY s.left_at IS NOT NULL, s.list_row IS NULL, s.list_row, s.name
 `
 
 type ListStaffRow struct {
-	ID               int32
-	Name             string
-	OfficeID         pgtype.Int4
-	OfficeName       string
-	Position         string
-	Phone            string
-	Note             string
-	ListRow          pgtype.Int4
-	TeacherID        pgtype.Int4
-	TeacherName      string
-	TeacherFired     bool
-	TeacherOffice    bool
-	EmployeeID       pgtype.Int4
-	EmployeeName     string
-	EmployeePosition string
-	AccountID        pgtype.Int4
-	AccountName      string
-	PhotoID          string
-	Portrait         bool
-	LeftAt           pgtype.Timestamptz
-	UpdatedAt        pgtype.Timestamptz
-	UpdatedBy        string
+	ID                int32
+	Name              string
+	OfficeID          pgtype.Int4
+	OfficeName        string
+	Position          string
+	Phone             string
+	Note              string
+	ListRow           pgtype.Int4
+	TeacherID         pgtype.Int4
+	TeacherName       string
+	TeacherFired      bool
+	TeacherOffice     bool
+	TelegramUsername  string
+	TelegramConfirmed bool
+	EmployeeID        pgtype.Int4
+	EmployeeName      string
+	EmployeePosition  string
+	AccountID         pgtype.Int4
+	AccountName       string
+	PhotoID           string
+	Portrait          bool
+	LeftAt            pgtype.Timestamptz
+	UpdatedAt         pgtype.Timestamptz
+	UpdatedBy         string
 }
 
 // The school's employees (spec 44).
@@ -293,6 +296,8 @@ func (q *Queries) ListStaff(ctx context.Context, id pgtype.Int4) ([]ListStaffRow
 			&i.TeacherName,
 			&i.TeacherFired,
 			&i.TeacherOffice,
+			&i.TelegramUsername,
+			&i.TelegramConfirmed,
 			&i.EmployeeID,
 			&i.EmployeeName,
 			&i.EmployeePosition,
@@ -398,6 +403,19 @@ type RefreshEmployeeParams struct {
 func (q *Queries) RefreshEmployee(ctx context.Context, arg RefreshEmployeeParams) error {
 	_, err := q.db.Exec(ctx, refreshEmployee, arg.EmployeeName, arg.EmployeePosition, arg.EmployeeID)
 	return err
+}
+
+const removeTelegram = `-- name: RemoveTelegram :execrows
+UPDATE teachers SET telegram_username = NULL, telegram_confirmed_at = NULL, updated_at = now()
+WHERE id = $1 AND telegram_username IS NOT NULL
+`
+
+func (q *Queries) RemoveTelegram(ctx context.Context, teacherID int32) (int64, error) {
+	result, err := q.db.Exec(ctx, removeTelegram, teacherID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const setStaffPhoto = `-- name: SetStaffPhoto :exec
@@ -519,6 +537,47 @@ func (q *Queries) Teachers(ctx context.Context) ([]TeachersRow, error) {
 			&i.LoginPhone,
 			&i.Fired,
 			&i.Source,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const telegrams = `-- name: Telegrams :many
+SELECT t.id, btrim(t.first_name || ' ' || t.last_name)::text AS name, t.telegram_username::text AS telegram_username,
+       (t.telegram_confirmed_at IS NOT NULL)::boolean AS telegram_confirmed
+FROM teachers t WHERE t.telegram_username IS NOT NULL AND t.id > 0
+ORDER BY name, t.id
+`
+
+type TelegramsRow struct {
+	ID                int32
+	Name              string
+	TelegramUsername  string
+	TelegramConfirmed bool
+}
+
+// The Telegram usernames teachers gave for parents (spec 12.7), also of those
+// who are joined to no employee.
+func (q *Queries) Telegrams(ctx context.Context) ([]TelegramsRow, error) {
+	rows, err := q.db.Query(ctx, telegrams)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []TelegramsRow
+	for rows.Next() {
+		var i TelegramsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Name,
+			&i.TelegramUsername,
+			&i.TelegramConfirmed,
 		); err != nil {
 			return nil, err
 		}

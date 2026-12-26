@@ -7,6 +7,7 @@ import {
   useEmployeePeople,
   useEmployees,
   useRemoveEmployeePhoto,
+  useRemoveTeacherTelegram,
   useSaveEmployee,
   useSetEmployeePhoto,
   type Employee,
@@ -159,6 +160,8 @@ export function EmployeesPage() {
         </ul>
       )}
 
+      {q.data && q.data.telegrams.length > 0 && <Telegrams list={q.data.telegrams} />}
+
       {(editing === 'new' || current) && (
         <Editor
           employee={current ?? null}
@@ -167,6 +170,53 @@ export function EmployeesPage() {
           onSaved={(e) => setEditing(e.id)}
           onClose={() => setEditing(null)}
         />
+      )}
+    </div>
+  );
+}
+
+// The usernames teachers gave for parents (spec 12.7). A teacher sets their
+// own; the office takes one away that isn't theirs.
+function Telegrams({ list }: { list: { teacher_id: number; name: string; username: string; confirmed: boolean }[] }) {
+  return (
+    <details className="card">
+      <summary>
+        {t('Telegram usernames for parents')} <span className="faint tabular">{list.length}</span>
+      </summary>
+      <p className="small muted">{t('Teachers set these in their own profile, and parents of their students see them. Open one to check whose it is.')}</p>
+      <ul className="emp-slots" style={{ listStyle: 'none', margin: 0, padding: 0 }}>
+        {list.map((x) => (
+          <li key={x.teacher_id}>
+            <TelegramRow teacherId={x.teacher_id} name={x.name} username={x.username} confirmed={x.confirmed} />
+          </li>
+        ))}
+      </ul>
+    </details>
+  );
+}
+
+function TelegramRow({ teacherId, name, username, confirmed }: { teacherId: number; name: string; username: string; confirmed: boolean }) {
+  const remove = useRemoveTeacherTelegram();
+  return (
+    <div className="toolbar" style={{ alignItems: 'center' }}>
+      <span>{name}</span>
+      <a href={`https://t.me/${username}`} target="_blank" rel="noreferrer noopener">
+        @{username}
+      </a>
+      <span className={`chip ${confirmed ? 'success' : 'plain'}`}>{confirmed ? t('Parents see it') : t('Not confirmed yet')}</span>
+      <button
+        type="button"
+        className="btn small secondary"
+        disabled={remove.isPending}
+        onClick={() => {
+          if (window.confirm(t('Take away {name}’s Telegram username? Parents stop seeing it at once; the teacher can give another.', { name }))) remove.mutate(teacherId);
+        }}>
+        {t('Take away')}
+      </button>
+      {remove.isError && (
+        <span className="field-error" role="alert">
+          {describe(remove.error)}
+        </span>
       )}
     </div>
   );
@@ -388,6 +438,15 @@ function Editor({
           ))}
         </div>
       </section>
+
+      {employee?.teacher?.telegram && (
+        <section className="emp-section" aria-labelledby="emp-telegram">
+          <h3 id="emp-telegram" className="emp-section-title">
+            {t('Telegram for parents')}
+          </h3>
+          <TelegramRow teacherId={employee.teacher.id} name={name} username={employee.teacher.telegram.username} confirmed={employee.teacher.telegram.confirmed} />
+        </section>
+      )}
 
       {problem && (
         <div className="field-error" role="alert">

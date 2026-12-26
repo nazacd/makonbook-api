@@ -4,7 +4,7 @@ import { Link } from 'react-router';
 import type { Schemas } from '../api/client';
 import { useDataQuality, useMe, useMergeWebAccount } from '../api/hooks';
 import { Empty, ErrorNotice, Loading, Notice, OfficeSelect, useOfficeParam, PageIcon } from '../components/ui';
-import { msg, t, tx } from '../i18n';
+import { andList, msg, t, tx } from '../i18n';
 import { shortDate } from '../lib/dates';
 
 type GroupIssue = Schemas['GroupIssue'];
@@ -14,10 +14,26 @@ const PHONE: Record<string, string> = {
   phone_invalid: msg('Phone number isn’t valid'),
   phone_duplicate: msg('Phone number shared'),
   self_account_conflict: msg('Phone number of a web account'),
+  phone_shared: msg('Somebody else has it too'),
   parent_phone_missing: msg('No parent’s number'),
   parent_phone_shared: msg('One parent’s number on many students'),
   support_account_conflict: msg('Phone number of a support teacher’s account'),
 };
+
+/** Who else has a teacher's number, with the name when this admin may read it. */
+const HOLDER: Record<string, { named: string; unnamed: string }> = {
+  teacher: { named: msg('the teacher {name}'), unnamed: msg('another teacher') },
+  employee: { named: msg('the employee {name}'), unnamed: msg('another employee') },
+  student: { named: msg('the student {name}'), unnamed: msg('a student') },
+  parent: { named: msg('a parent of {name}'), unnamed: msg('a parent') },
+  account: { named: msg('the web account of {name}'), unnamed: msg('a web account') },
+};
+
+function holder(h: { kind: string; name: string | null }): string {
+  const w = HOLDER[h.kind];
+  if (!w) return h.name ?? h.kind;
+  return h.name ? t(w.named, { name: h.name }) : t(w.unnamed);
+}
 
 /** A phone problem in the panel's language; an unknown kind as it is. */
 function phoneProblem(kind: string): string {
@@ -278,7 +294,7 @@ export function IssuesPage() {
                 {t('Teachers parents can’t call')} <span className="faint tabular">{silent.length}</span>
               </h2>
               <p className="small muted" style={{ margin: '4px 0 0' }}>
-                {t('Parents see each teacher’s phone number in the app. These teachers have none that is surely their own. Correct it in HolliHop, or put their own number on the Employees page.')}
+                {t('Parents see each teacher’s phone number in the app. A number that somebody else at the school has too isn’t shown. Correct it in HolliHop, or put their own number on the Employees page.')}
               </p>
             </div>
             <div className="table-wrap">
@@ -295,11 +311,12 @@ export function IssuesPage() {
                   {silent.map((i) => (
                     <tr key={i.id}>
                       <td>
-                        {i.last_name} {i.first_name}
+                        {i.name}
                         <div className="small faint">{t('Teacher, HolliHop id {id}', { id: i.id })}</div>
                       </td>
                       <td>
                         <span className="chip warning">{phoneProblem(i.kind)}</span>
+                        {i.others.length > 0 && <div className="small muted">{andList([...new Set(i.others.map(holder))])}</div>}
                       </td>
                       <td className="tabular">{i.phone || <span className="faint">—</span>}</td>
                       <td className="small muted">{i.groups}</td>

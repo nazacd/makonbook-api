@@ -58,7 +58,7 @@ func (s *Service) PrepareWeeks(ctx context.Context, now time.Time) (int64, error
 		return 0, err
 	}
 	q := ratingdb.New(s.pool)
-	if err := s.writeTeachers(ctx, q, cfg, now); err != nil {
+	if err := s.writeTeachers(ctx, q, now); err != nil {
 		return 0, err
 	}
 	var total int64
@@ -101,12 +101,11 @@ func (s *Service) PrepareWeeks(ctx context.Context, now time.Time) (int64, error
 }
 
 // writeTeachers writes down who teaches today's lessons, of every group: as
-// the schedule has them until the lesson has ended, and then for good.
-func (s *Service) writeTeachers(ctx context.Context, q *ratingdb.Queries, cfg Settings, now time.Time) error {
+// the schedule has them until the lesson has ended, and then for good. Also
+// before weekly ratings begin: the parents' page tells a substitute from a
+// group's own teacher by it (spec 12.7).
+func (s *Service) writeTeachers(ctx context.Context, q *ratingdb.Queries, now time.Time) error {
 	today := s.today(now)
-	if !cfg.weekly(today) {
-		return nil
-	}
 	ids, err := q.GroupsOnDay(ctx, date(today))
 	if err != nil {
 		return err

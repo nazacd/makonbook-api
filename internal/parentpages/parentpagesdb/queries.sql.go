@@ -16,6 +16,7 @@ const childGroups = `-- name: ChildGroups :many
 SELECT g.id, g.name, (CASE WHEN bool_or(e.weekdays = 0) THEN 0 ELSE bit_or(e.weekdays) END)::int AS weekdays
 FROM enrollments e JOIN groups g ON g.id = e.group_id AND g.removed_at IS NULL
 WHERE e.student_client_id = $1 AND (e.end_date IS NULL OR e.end_date >= $2::date)
+  AND (e.begin_date IS NULL OR least(e.joined, e.begin_date) <= $2::date)
 GROUP BY g.id, g.name
 ORDER BY g.name, g.id
 `
@@ -32,8 +33,8 @@ type ChildGroupsRow struct {
 }
 
 // The parents' pages (spec 12.6): what the other features don't already answer.
-// The groups a child is in now or later (people's StudentGroups), with the
-// weekdays they go on (0: all) for whose teachers are theirs.
+// The groups a child is in now (a renewal that begins later is the same stay:
+// joined), with the weekdays they go on (0: all) for whose teachers are theirs.
 func (q *Queries) ChildGroups(ctx context.Context, arg ChildGroupsParams) ([]ChildGroupsRow, error) {
 	rows, err := q.db.Query(ctx, childGroups, arg.Student, arg.Today)
 	if err != nil {
@@ -91,6 +92,51 @@ func (q *Queries) GroupSlots(ctx context.Context, arg GroupSlotsParams) ([]Group
 			&i.Weekdays,
 			&i.TeacherIds,
 		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const lessonsTaught = `-- name: LessonsTaught :many
+SELECT x.group_id, x.day, x.teacher_ids::int[] AS teacher_ids FROM (
+    SELECT group_id, day, teacher_ids FROM week_lesson_teachers WHERE cardinality(teacher_ids) > 0
+    UNION ALL
+    SELECT s.group_id, s.date, ARRAY[s.teacher_id] FROM attendance_sessions s
+    WHERE NOT EXISTS (SELECT 1 FROM week_lesson_teachers w WHERE w.group_id = s.group_id AND w.day = s.date AND cardinality(w.teacher_ids) > 0)) x
+WHERE x.group_id = ANY ($1::int[]) AND x.day BETWEEN $2::date AND $3::date
+ORDER BY x.group_id, x.day DESC
+`
+
+type LessonsTaughtParams struct {
+	GroupIds []int32
+	Since    pgtype.Date
+	Today    pgtype.Date
+}
+
+type LessonsTaughtRow struct {
+	GroupID    int32
+	Day        pgtype.Date
+	TeacherIds []int32
+}
+
+// Who taught these groups' lessons of the last weeks, as the schedule had them
+// on their own days (the weekly ratings' worker writes it, spec 29.12), else as
+// who took the attendance; newest first.
+func (q *Queries) LessonsTaught(ctx context.Context, arg LessonsTaughtParams) ([]LessonsTaughtRow, error) {
+	rows, err := q.db.Query(ctx, lessonsTaught, arg.GroupIds, arg.Since, arg.Today)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []LessonsTaughtRow
+	for rows.Next() {
+		var i LessonsTaughtRow
+		if err := rows.Scan(&i.GroupID, &i.Day, &i.TeacherIds); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

@@ -1,4 +1,4 @@
-import { Users } from "lucide-react";
+import { ShieldCheck, Users } from "lucide-react";
 import { useState } from "react";
 
 import { describe } from "../api/client";
@@ -7,6 +7,7 @@ import {
   useMe,
   useParentCodes,
   useParentReports,
+  useParentsKnownOnly,
   useParentSettings,
   useSaveParentSettings,
   type ParentReport,
@@ -20,7 +21,7 @@ import {
   useOfficeParam,
   PageIcon,
 } from "../components/ui";
-import { msg, t } from "../i18n";
+import { msg, t, tn } from "../i18n";
 import { dateTime } from "../lib/dates";
 
 /** When a report was written, and in which language. */
@@ -85,6 +86,7 @@ export function ParentsPage() {
 
       <CodeLookup officeId={officeId} />
       <SchoolPhone />
+      <KnownOnly />
     </div>
   );
 }
@@ -224,6 +226,89 @@ function SchoolPhoneForm({
         )}
       </div>
     </form>
+  );
+}
+
+// For when the admins' chat says that somebody is guessing codes (spec 12.2):
+// for some hours only phones and networks used before sign in.
+function KnownOnly() {
+  const settings = useParentSettings();
+  const canEdit = !!useMe().data?.all_branches;
+  const save = useParentsKnownOnly();
+  const [hours, setHours] = useState(3);
+  if (!settings.data) return null; // the phone's card says why
+  const until = settings.data.known_only_until;
+  return (
+    <div className="card stack" style={{ gap: 12 }}>
+      <div className="card-head" style={{ margin: 0 }}>
+        <h2>
+          <ShieldCheck
+            size={17}
+            aria-hidden
+            style={{ verticalAlign: -3, marginRight: 6 }}
+          />
+          {t("Only phones and networks used before")}
+        </h2>
+        {until ? (
+          <span className="chip warning">
+            {t("On until {when}", { when: dateTime(until) })}
+          </span>
+        ) : (
+          <span className="chip plain">{t("Off")}</span>
+        )}
+      </div>
+      <p className="small muted" style={{ margin: 0 }}>
+        {t(
+          "Switch it on when Telegram says that somebody may be guessing parent codes. Parents who are signed in don’t notice. A new phone can sign in only from a network where parents used the app before, such as the school’s Wi-Fi. It goes off by itself.",
+        )}
+      </p>
+      {save.isError && (
+        <Notice tone="error" title={t("Couldn’t save")}>
+          {describe(save.error)}
+        </Notice>
+      )}
+      {canEdit &&
+        (until ? (
+          <div>
+            <button
+              className="btn secondary"
+              disabled={save.isPending}
+              onClick={() => save.mutate(0)}
+            >
+              {t("Switch off")}
+            </button>
+          </div>
+        ) : (
+          <div className="toolbar">
+            <label>
+              <span className="visually-hidden">{t("For how long")}</span>
+              <select
+                className="select"
+                value={hours}
+                onChange={(e) => setHours(Number(e.target.value))}
+              >
+                {[1, 3, 6, 12, 24].map((h) => (
+                  <option key={h} value={h}>
+                    {tn(h, "for {n} hour", "for {n} hours")}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <button
+              className="btn secondary"
+              disabled={save.isPending}
+              onClick={() => save.mutate(hours)}
+            >
+              {t("Switch on")}
+            </button>
+          </div>
+        ))}
+      {until && settings.data.known_only_by && (
+        <p className="small faint" style={{ margin: 0 }}>
+          {t("Switched on by {name}", { name: settings.data.known_only_by })}
+        </p>
+      )}
+    </div>
   );
 }
 

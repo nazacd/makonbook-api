@@ -22,7 +22,6 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/nazacd/makonbook-api/internal/attendance"
 	"github.com/nazacd/makonbook-api/internal/parents/parentsdb"
 	"github.com/nazacd/makonbook-api/internal/people"
 	"github.com/nazacd/makonbook-api/internal/platform/alert"
@@ -49,18 +48,17 @@ const SessionTTL = 180 * 24 * time.Hour
 
 // Service is parents' access.
 type Service struct {
-	pool       *pgxpool.Pool
-	people     *people.Directory
-	attendance *attendance.Service
-	notifier   alert.Notifier
-	adminURL   string // the panel's address for links in alerts; "" for none
-	now        func() time.Time
+	pool     *pgxpool.Pool
+	people   *people.Directory
+	notifier alert.Notifier
+	adminURL string // the panel's address for links in alerts; "" for none
+	now      func() time.Time
 }
 
 // NewService: notifier tells the admins about reports (Telegram, or the log);
 // adminURL is the admin panel's address, e.g. https://admin.makonbook.uz.
-func NewService(pool *pgxpool.Pool, dir *people.Directory, att *attendance.Service, notifier alert.Notifier, adminURL string) *Service {
-	return &Service{pool: pool, people: dir, attendance: att, notifier: notifier, adminURL: adminURL, now: time.Now}
+func NewService(pool *pgxpool.Pool, dir *people.Directory, notifier alert.Notifier, adminURL string) *Service {
+	return &Service{pool: pool, people: dir, notifier: notifier, adminURL: adminURL, now: time.Now}
 }
 
 // Codes ----------------------------------------------------------------------
@@ -167,6 +165,8 @@ type Session struct {
 	ID       int64
 	Student  int32
 	DeviceID string
+	// first: its first request in a day or more.
+	first bool
 }
 
 // Authenticate finds the live session of a token. ErrUnauthenticated if none
@@ -183,13 +183,14 @@ func (s *Service) Authenticate(ctx context.Context, token string) (Session, erro
 	if err != nil {
 		return Session{}, err
 	}
-	if s.now().Sub(row.LastSeenAt.Time) > 24*time.Hour {
+	first := s.now().Sub(row.LastSeenAt.Time) > 24*time.Hour
+	if first {
 		if err := q.TouchSession(ctx, parentsdb.TouchSessionParams{ID: row.ID,
 			ExpiresAt: pgtype.Timestamptz{Time: s.now().Add(SessionTTL), Valid: true}}); err != nil {
 			return Session{}, err
 		}
 	}
-	return Session{ID: row.ID, Student: row.StudentClientID, DeviceID: row.DeviceID}, nil
+	return Session{ID: row.ID, Student: row.StudentClientID, DeviceID: row.DeviceID, first: first}, nil
 }
 
 // ChildOf is the session's child.
@@ -223,24 +224,75 @@ func (s *Service) Child(ctx context.Context, sess Session, today time.Time) (Chi
 	return ChildView{Child: c, Groups: groups}, nil
 }
 
-// Attendance is the child's attendance table, as the student sees it.
-func (s *Service) Attendance(ctx context.Context, sess Session, today time.Time) ([]attendance.GroupAttendance, error) {
-	return s.attendance.StudentTable(ctx, sess.Student, today)
-}
-
 // Settings is what the office sets for the parents' part of the app.
 type Settings struct {
 	// SchoolPhone is the number parents can call (E.164); "" for none.
 	SchoolPhone string    `json:"school_phone"`
 	UpdatedBy   string    `json:"updated_by"`
 	UpdatedAt   time.Time `json:"updated_at"`
+	// KnownOnlyUntil: until then only phones and networks used before can
+	// sign in with a code (KnownOnly); null: everybody can.
+	KnownOnlyUntil *time.Time `json:"known_only_until"`
+	KnownOnlyBy    string     `json:"known_only_by"`
 }
 
 // Settings reads them.
 func (s *Service) Settings(ctx context.Context) (Settings, error) {
 	r, err := parentsdb.New(s.pool).Settings(ctx)
-	return Settings{SchoolPhone: r.SchoolPhone, UpdatedBy: r.UpdatedBy, UpdatedAt: r.UpdatedAt.Time.UTC()}, err
+	out := Settings{SchoolPhone: r.SchoolPhone, UpdatedBy: r.UpdatedBy, UpdatedAt: r.UpdatedAt.Time.UTC()}
+	if r.KnownOnlyUntil.Valid && r.KnownOnlyUntil.Time.After(s.now()) {
+		until := r.KnownOnlyUntil.Time.UTC()
+		out.KnownOnlyUntil, out.KnownOnlyBy = &until, r.KnownOnlyBy
+	}
+	return out, err
 }
+
+// MaxKnownOnly is the longest the switch is on, in hours; then it goes off by
+// itself.
+const MaxKnownOnly = 24
+
+// SetKnownOnly lets only phones and networks used before sign in with a code
+// for some hours, while somebody is guessing them (spec 12.2); 0: off now.
+func (s *Service) SetKnownOnly(ctx context.Context, by string, hours int) (Settings, error) {
+	if hours < 0 || hours > MaxKnownOnly {
+		return Settings{}, &InvalidError{fmt.Sprintf("0 to %d hours", MaxKnownOnly)}
+	}
+	now := s.now()
+	err := parentsdb.New(s.pool).SetKnownOnly(ctx, parentsdb.SetKnownOnlyParams{ByName: by, Now: stamp(now),
+		Until: pgtype.Timestamptz{Time: now.Add(time.Duration(hours) * time.Hour), Valid: hours > 0}})
+	if err != nil {
+		return Settings{}, err
+	}
+	return s.Settings(ctx)
+}
+
+// knownSince: a phone or a network counts as used before when it was a day
+// before the switch, so not by a code somebody found just before it.
+const knownSince = 24 * time.Hour
+
+// Paused says until when a phone can't sign in, whatever the code: the switch
+// is on, and neither it nor its network was used before. nil: it can.
+func (s *Service) Paused(ctx context.Context, network, deviceID string) (*time.Time, error) {
+	q := parentsdb.New(s.pool)
+	r, err := q.Settings(ctx)
+	if err != nil || !r.KnownOnlyUntil.Valid || !r.KnownOnlyUntil.Time.After(s.now()) {
+		return nil, err
+	}
+	known, err := q.UsedBefore(ctx, parentsdb.UsedBeforeParams{Network: hash(network), DeviceID: deviceID, Before: stamp(r.KnownOnlySince.Time.Add(-knownSince))})
+	if err != nil || known {
+		return nil, err
+	}
+	until := r.KnownOnlyUntil.Time.UTC()
+	return &until, nil
+}
+
+// sawNetwork remembers that parents use the app from a network.
+func (s *Service) sawNetwork(ctx context.Context, network string) error {
+	now := s.now()
+	return parentsdb.New(s.pool).SawNetwork(ctx, parentsdb.SawNetworkParams{Network: hash(network), Now: stamp(now), Forget: stamp(now.Add(-SessionTTL))})
+}
+
+func stamp(t time.Time) pgtype.Timestamptz { return pgtype.Timestamptz{Time: t, Valid: true} }
 
 // SchoolPhone is the number parents can call; nil for none.
 func (s *Service) SchoolPhone(ctx context.Context) (*string, error) {

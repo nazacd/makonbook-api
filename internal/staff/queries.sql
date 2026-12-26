@@ -6,6 +6,7 @@
 SELECT s.id, s.name, s.office_id, coalesce(btrim(o.name), '')::text AS office_name, s.position, s.phone, s.note, s.list_row,
        s.teacher_id, coalesce(btrim(t.first_name || ' ' || t.last_name), '')::text AS teacher_name, coalesce(t.fired, false)::boolean AS teacher_fired,
        coalesce(t.source = 'office', false)::boolean AS teacher_office,
+       coalesce(t.telegram_username, '')::text AS telegram_username, (t.telegram_confirmed_at IS NOT NULL)::boolean AS telegram_confirmed,
        s.employee_id, s.employee_name, s.employee_position,
        s.account_id, coalesce(a.name, '')::text AS account_name,
        coalesce(tp.photo_id, s.photo_id, '')::text AS photo_id, (tp.photo_id IS NOT NULL)::boolean AS portrait,
@@ -105,3 +106,15 @@ UPDATE staff SET teacher_id = @teacher_id, updated_at = now(), updated_by = @upd
 
 -- name: TeacherLoginPhone :one
 SELECT coalesce(login_phone, '')::text FROM teachers WHERE id = @id;
+
+-- name: Telegrams :many
+-- The Telegram usernames teachers gave for parents (spec 12.7), also of those
+-- who are joined to no employee.
+SELECT t.id, btrim(t.first_name || ' ' || t.last_name)::text AS name, t.telegram_username::text AS telegram_username,
+       (t.telegram_confirmed_at IS NOT NULL)::boolean AS telegram_confirmed
+FROM teachers t WHERE t.telegram_username IS NOT NULL AND t.id > 0
+ORDER BY name, t.id;
+
+-- name: RemoveTelegram :execrows
+UPDATE teachers SET telegram_username = NULL, telegram_confirmed_at = NULL, updated_at = now()
+WHERE id = @teacher_id AND telegram_username IS NOT NULL;
