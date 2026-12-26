@@ -18,9 +18,21 @@ import (
 // kept and 7 written.
 type provider struct {
 	sent  []sentRequest
+	fails []fail // one for each request
 	text  string
 	texts []string // one for each request; text after that
 	stop  []string // one for each request; end_turn after that
+}
+
+// fail is a request the provider refuses: with its status, or in the middle of
+// an answer (200). Status 0: it is answered.
+type fail struct {
+	status int
+	body   string
+}
+
+func refusal(status int, kind, message string) fail {
+	return fail{status, fmt.Sprintf(`{"type": "error", "error": {"type": %q, "message": %q}}`, kind, message)}
 }
 
 type sentRequest struct {
@@ -37,6 +49,20 @@ func (p *provider) client(t *testing.T) *Claude {
 		in := sentRequest{body: string(b)}
 		_ = json.Unmarshal(b, &in)
 		p.sent = append(p.sent, in)
+		w.Header().Set("Request-Id", fmt.Sprintf("req_%d", len(p.sent)))
+		if len(p.fails) > 0 {
+			var f fail
+			if f, p.fails = p.fails[0], p.fails[1:]; f.status == 200 {
+				w.Header().Set("Content-Type", "text/event-stream")
+				_, _ = fmt.Fprintf(w, "event: error\ndata: %s\n\n", f.body)
+				return
+			} else if f.status > 0 {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(f.status)
+				_, _ = io.WriteString(w, f.body)
+				return
+			}
+		}
 		stop := "end_turn"
 		if len(p.stop) > 0 {
 			stop, p.stop = p.stop[0], p.stop[1:]
@@ -63,7 +89,7 @@ func (p *provider) client(t *testing.T) *Claude {
 		}
 	}))
 	t.Cleanup(srv.Close)
-	return NewClaude("k", "", option.WithBaseURL(srv.URL))
+	return NewClaude("k", "", option.WithBaseURL(srv.URL), option.WithMaxRetries(0))
 }
 
 // kept is what a request has to have the same as the one before for its pages
@@ -180,7 +206,7 @@ func TestSolveMany(t *testing.T) {
 	if len(p.sent) != 2 || u.Cost != 2*one || u.In != 22200 || u.Out != 14 {
 		t.Errorf("%d requests, %+v", len(p.sent), u)
 	}
-	if p.sent[0].Model != HomeworkModel || p.sent[1].Model != SecondModel || p.sent[0].MaxTokens != 64000 || p.sent[1].MaxTokens != 128000 || p.sent[1].Fallbacks == nil {
+	if p.sent[0].Model != HomeworkModel || p.sent[1].Model != SecondModel || p.sent[0].MaxTokens != 8000 || p.sent[1].MaxTokens != 16000 || p.sent[1].Fallbacks == nil {
 		t.Errorf("asked: %+v", p.sent)
 	}
 	// Twice is enough; what it cost is told with the error.

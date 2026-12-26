@@ -11,7 +11,8 @@ import (
 )
 
 // twoPages is a PDF of two pages with text and a black box, as a teacher's
-// word processor makes one.
+// word processor makes one. The pages are A6: at the resolution they are cut
+// from they are still wider than a light page, with a quarter of A4's pixels.
 func twoPages() []byte {
 	var out bytes.Buffer
 	var at []int
@@ -24,8 +25,8 @@ func twoPages() []byte {
 	obj("<< /Type /Pages /Count 2 /Kids [4 0 R 6 0 R] >>")
 	obj("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>")
 	for i := range 2 {
-		obj(fmt.Sprintf("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents %d 0 R /Resources << /Font << /F1 3 0 R >> >> >>", 5+2*i))
-		c := fmt.Sprintf("BT /F1 18 Tf 50 760 Td (%d. What is %d + 2?) Tj ET 0 0 0 rg 80 560 200 90 re f", i+1, i)
+		obj(fmt.Sprintf("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 298 421] /Contents %d 0 R /Resources << /Font << /F1 3 0 R >> >> >>", 5+2*i))
+		c := fmt.Sprintf("0.5 0 0 0.5 0 0 cm BT /F1 18 Tf 50 760 Td (%d. What is %d + 2?) Tj ET 0 0 0 rg 80 560 200 90 re f", i+1, i)
 		obj(fmt.Sprintf("<< /Length %d >>\nstream\n%s\nendstream", len(c), c))
 	}
 	start := out.Len()
@@ -40,6 +41,7 @@ func twoPages() []byte {
 // A real PDF read with no typesetter on the server: its pages counted and
 // drawn, the questions and the picture cut out of them.
 func TestImportWithoutTypesetter(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	b := &pdfpages.Builtin{}
 	defer b.Close()

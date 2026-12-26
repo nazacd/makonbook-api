@@ -2,16 +2,12 @@ package examtests
 
 import (
 	"context"
-	"errors"
 	"fmt"
-	"net/http"
-	"net/http/httptest"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
-
-	"github.com/anthropics/anthropic-sdk-go/v2/option"
 )
 
 func TestSameLabel(t *testing.T) {
@@ -53,13 +49,13 @@ func TestGaps(t *testing.T) {
 }
 
 func TestNotRead(t *testing.T) {
-	listed := []Listed{{1, "a"}, {1, "b"}, {2, "a"}, {2, ""}, {2, ""}}
+	listed := []Listed{{Page: 1, Label: "a"}, {Page: 1, Label: "b"}, {Page: 2, Label: "a"}, {Page: 2, Label: ""}, {Page: 2, Label: ""}}
 	read := []ReadQuestion{{Label: "a)", Page: 1, Stem: "x"}, {Label: "a", Page: 2, Stem: "y"}, {Page: 2, Stem: "z"}}
 	lost := notRead(read, listed)
-	if !reflect.DeepEqual(lost, []Listed{{1, "b"}, {2, ""}}) {
+	if !reflect.DeepEqual(lost, []Listed{{Page: 1, Label: "b"}, {Page: 2, Label: ""}}) {
 		t.Errorf("lost: %v", lost)
 	}
-	all, missing := inOrder(read, listed, lost)
+	all, missing := inOrder(read, listed, lost, 0)
 	var got []string
 	for _, r := range all {
 		got = append(got, r.Label+r.Stem)
@@ -163,28 +159,26 @@ func TestAllFigures(t *testing.T) {
 	}
 }
 
-// Who doesn't answer, and what is wrong with the request itself, are told
-// apart.
-func TestAway(t *testing.T) {
-	status := 0
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(status)
-		_, _ = w.Write([]byte(`{"type":"error","error":{"type":"x","message":"no"}}`))
-	}))
-	c := NewClaude("k", "", option.WithBaseURL(srv.URL), option.WithMaxRetries(0)).ForHomework("")
-	ask := func() error {
-		_, _, err := c.SolveMany(t.Context(), SolveManyInput{Subject: "math", Questions: []NumberedQuestion{{1, SolveInput{Type: "grid_in", Stem: "x"}}}})
-		return err
+// A page nobody could read has the numbers missing from the row there, and
+// otherwise one place; what is listed on it needs none.
+func TestOnGone(t *testing.T) {
+	var read []ReadQuestion
+	for _, n := range []int{1, 2, 3, 7, 8, 9, 10, 11, 12} {
+		read = append(read, ReadQuestion{Label: strconv.Itoa(n), Page: 1 + 2*(n/7), Stem: "x"}) // pages 1 and 3
 	}
-	for code, away := range map[int]bool{529: true, 500: true, 429: true, 401: true, 400: false, 413: false} {
-		status = code
-		if err := ask(); err == nil || errors.Is(err, ErrAway) != away {
-			t.Errorf("%d: %v", code, err)
+	for name, c := range map[string]struct {
+		listed []Listed
+		gone   []int
+		want   []Listed
+	}{
+		"in the middle":          {nil, []int{2}, []Listed{{2, "4", true}, {2, "5", true}, {2, "6", true}}},
+		"partly listed":          {[]Listed{{Page: 2, Label: "4"}}, []int{2}, []Listed{{2, "5", true}, {2, "6", true}}},
+		"listed":                 {[]Listed{{Page: 2, Label: "4"}, {Page: 2, Label: "5"}, {Page: 2, Label: "6"}}, []int{2}, nil},
+		"the last":               {nil, []int{4}, []Listed{{4, "", true}}},
+		"the last of all, twice": {[]Listed{{4, "", true}}, []int{4}, nil},
+	} {
+		if got := onGone(read, c.listed, c.gone); !reflect.DeepEqual(got, c.want) {
+			t.Errorf("%s: %v", name, got)
 		}
-	}
-	srv.Close()
-	if err := ask(); !errors.Is(err, ErrAway) {
-		t.Errorf("not there: %v", err)
 	}
 }

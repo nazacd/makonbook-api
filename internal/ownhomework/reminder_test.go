@@ -44,6 +44,7 @@ func (w *world) assign(group int, given, due time.Time) {
 }
 
 func TestReminder(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	none := func(what string, now time.Time) {
 		t.Helper()
@@ -88,6 +89,7 @@ func TestReminder(t *testing.T) {
 }
 
 func TestReminderTimes(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	w.remindersOn()
 	w.exec(`DELETE FROM lesson_days WHERE group_id <> 101`)
@@ -118,6 +120,7 @@ func TestReminderTimes(t *testing.T) {
 }
 
 func TestNoReminder(t *testing.T) {
+	t.Parallel()
 	due, monday := at(11, 16, 45), "2027-01-11"
 	for name, prepare := range map[string]func(w *world){
 		"on paper": func(w *world) {
@@ -218,6 +221,7 @@ func (w *world) course() {
 }
 
 func TestLessonAnswers(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	w.refused(409, CodeNoLesson, "PUT", base+"/lessons/101/2027-01-12", w.teacher, body{"answer": "paper"})
 	w.refused(409, CodeNoLesson, "PUT", base+"/lessons/101/2027-01-13", w.teacher, body{"answer": "paper"}) // still to come

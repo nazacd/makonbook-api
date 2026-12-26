@@ -97,13 +97,32 @@ func (c *Claude) structured(ctx context.Context, p anthropic.BetaMessageNewParam
 	return c.once(ctx, p, schema, out)
 }
 
+// once is one request. A homework's is metered, and its error says what it
+// means.
 func (c *Claude) once(ctx context.Context, p anthropic.BetaMessageNewParams, schema map[string]any, out any) (Usage, error) {
+	if !c.homework {
+		return c.send(ctx, p, schema, out)
+	}
+	u, err := Metered(ctx, c.model, p.MaxTokens, func() (Usage, error) { return c.send(ctx, p, schema, out) })
+	var refused *notAnswered
+	if errors.As(err, &refused) {
+		more, failed := c.requestFailed(ctx, refused.err) // metered by itself
+		u.add(more)
+		return u, failed
+	}
+	return u, err
+}
+
+func (c *Claude) send(ctx context.Context, p anthropic.BetaMessageNewParams, schema map[string]any, out any) (Usage, error) {
 	p.OutputConfig.Format = anthropic.BetaJSONOutputFormatParam{Schema: schema}
 	var resp *http.Response
 	stream := c.client.Beta.Messages.NewStreaming(ctx, p, option.WithResponseInto(&resp))
 	var msg anthropic.BetaMessage
 	for stream.Next() {
 		if err := msg.Accumulate(stream.Current()); err != nil {
+			if c.homework {
+				return Usage{}, &RequestError{Model: c.model, Status: http.StatusOK, Type: "broken_stream", Why: errShape}
+			}
 			return Usage{}, fmt.Errorf("claude: %w", err)
 		}
 	}
@@ -122,15 +141,12 @@ func (c *Claude) once(ctx context.Context, p anthropic.BetaMessageNewParams, sch
 				u.Cost += cost(c.model, 0, 0, 0, n-u.Out)
 				u.Out = n
 			}
-			if away(ctx, err) {
-				return u, fmt.Errorf("%w: %w", ErrAway, apiError(err))
-			}
-			return u, apiError(err)
+			return u, &notAnswered{err}
 		}
 		return Usage{}, apiError(err)
 	}
 	if c.homework {
-		return u, decode(&msg, resp, out)
+		return u, c.decode(&msg, resp, u, out)
 	}
 	switch msg.StopReason {
 	case anthropic.BetaStopReasonRefusal:
@@ -150,23 +166,6 @@ func (c *Claude) once(ctx context.Context, p anthropic.BetaMessageNewParams, sch
 	return u, nil
 }
 
-// away: the provider is too busy or down, or can't be reached. (The client has
-// tried several times by then.) Any other answer is about the request itself.
-func away(ctx context.Context, err error) bool {
-	if ctx.Err() != nil {
-		return false
-	}
-	var apiErr *anthropic.Error
-	if errors.As(err, &apiErr) {
-		switch apiErr.StatusCode {
-		case 0, 401, 403, 408, 409, 429: // 401, 403: the key or the account, not this PDF
-			return true
-		}
-		return apiErr.StatusCode >= 500
-	}
-	return true
-}
-
 func apiError(err error) error {
 	var apiErr *anthropic.Error
 	if errors.As(err, &apiErr) {
@@ -178,12 +177,19 @@ func apiError(err error) error {
 // document is a PDF as a block: inline when small, else through the Files
 // API (done must be called after the request, to delete it).
 func (c *Claude) document(ctx context.Context, pdf []byte) (anthropic.BetaContentBlockParamUnion, func(), error) {
+	if c.homework && bytes.HasPrefix(pdf, pngBegin) {
+		return pngBlock(pdf), func() {}, nil // a page drawn (Importer.readPage)
+	}
 	if len(pdf) <= 16<<20 {
 		return anthropic.NewBetaDocumentBlock(anthropic.BetaBase64PDFSourceParam{Data: base64.StdEncoding.EncodeToString(pdf)}), func() {}, nil
 	}
 	f, err := c.client.Files.Upload(ctx, anthropic.FileUploadParams{File: anthropic.File(bytes.NewReader(pdf), "test.pdf", "application/pdf"),
 		ExpiresInSeconds: anthropic.Int(3600)})
 	if err != nil {
+		if c.homework {
+			_, failed := c.requestFailed(ctx, err)
+			return anthropic.BetaContentBlockParamUnion{}, nil, failed
+		}
 		return anthropic.BetaContentBlockParamUnion{}, nil, apiError(err)
 	}
 	done := func() { _, _ = c.client.Files.Delete(context.WithoutCancel(ctx), f.ID, anthropic.FileDeleteParams{}) }
@@ -240,8 +246,7 @@ func (c *Claude) Outline(ctx context.Context, pdf []byte, pages int, subject str
 	var o Outline
 	r, room, schema := c, int64(16000), outlineSchema
 	if c.homework {
-		r, room, schema = c.outliner(), 32000, homeworkOutlineSchema
-		ctx = asking(ctx, "outline", 0)
+		r, room, schema = c.outliner(), 16000, homeworkOutlineSchema
 	}
 	u, err := r.structured(ctx, r.params(anthropic.BetaOutputConfigEffortMedium, room, c.reader(), doc, anthropic.NewBetaTextBlock(ask)), schema, &o)
 	return o, u, err
@@ -250,7 +255,7 @@ func (c *Claude) Outline(ctx context.Context, pdf []byte, pages int, subject str
 // homeworkOutline: pages, subject, pages, the content format.
 const homeworkOutline = `This PDF of %d pages was uploaded by a teacher as homework in %s. Find the parts of it that hold exercises a student answers (one part if it isn't divided), in order. For each: its title as printed (null if none), its directions as printed (null if none), the first and last page (1 to %d) holding its exercises, and how many questions it has: every place that needs an answer of its own is a question, so an exercise with parts a, b and c counts as three. ` +
 	`Give the numbers printed on its first and last question only when every question has a number of its own, one after another with none repeated and no lettered parts; else null and null. ` +
-	`Leave out covers, explanations, worked examples and answer sheets. If the PDF also has the answers, give their first and last page; else null and null. ` +
+	`Leave out covers, explanations, worked examples and answer sheets; a question called "Example" whose solution isn't printed is an exercise. If the PDF also has the answers, give their first and last page; else null and null. ` +
 	`If it has no exercises a student could answer (a textbook's explanations, notes, a picture of something else), give no parts at all: "modules" is an empty list.
 
 Answer with these keys, for example ` + outlineExample + `
@@ -287,7 +292,9 @@ func (c *Claude) Read(ctx context.Context, pdf []byte, in ReadInput) ([]ReadQues
 		return nil, Usage{}, err
 	}
 	defer done()
-	doc.OfDocument.CacheControl = anthropic.NewBetaCacheControlEphemeralParam()
+	if doc.OfDocument != nil {
+		doc.OfDocument.CacheControl = anthropic.NewBetaCacheControlEphemeralParam()
+	}
 	size := fmt.Sprintf("about %d questions", in.Questions)
 	if in.First > 0 && in.Last >= in.First {
 		size = fmt.Sprintf("questions %d to %d", in.First, in.Last)
@@ -317,11 +324,11 @@ For each question: its number as printed; its type (mcq for one with choices A t
 		Questions []ReadQuestion `json:"questions"`
 	}
 	effort, schema := c.effort(anthropic.BetaOutputConfigEffortHigh, anthropic.BetaOutputConfigEffortLow), readSchema
+	room := int64(48000)
 	if c.homework {
-		schema = homeworkReadSchema
-		ctx = asking(ctx, "read", in.Page)
+		schema, room = homeworkReadSchema, 16000 // one page
 	}
-	u, err := c.structured(ctx, c.params(effort, 48000, c.reader(), doc, anthropic.NewBetaTextBlock(ask)), schema, &out)
+	u, err := c.structured(ctx, c.params(effort, room, c.reader(), doc, anthropic.NewBetaTextBlock(ask)), schema, &out)
 	if c.homework {
 		fillPassages(out.Questions)
 	}
@@ -339,16 +346,20 @@ func (c *Claude) homeworkRead(in ReadInput, starts, what string) string {
 	if in.Title != "" {
 		title = fmt.Sprintf(" (%q)", in.Title)
 	}
-	return fmt.Sprintf(`These %d pages are part %d of a homework in %s%s, about %d questions. %s
+	size := ""
+	if in.Questions > 0 {
+		size = fmt.Sprintf(", about %d questions", in.Questions)
+	}
+	return fmt.Sprintf(`These %d pages are part %d of a homework in %s%s%s. %s
 
 Every place that needs an answer of its own is a question: copy an exercise with parts a, b and c as three questions. Each question must make sense alone, so start its stem with the instruction printed above the exercise ("Solve the equation.") and with what its parts share.
 
-For each question: its label, which is its number as printed with its letter (5, 3a, 3b; null if it has none); its number (null if it has none, or has a letter); its type (mcq for one with choices, grid_in for one the student answers by typing a number, a short mathematical answer, a word or a few words); its passage (the text several questions share, or a reading text; else null; only "=" when it is exactly the passage of the question before it in your answer) and its stem; its choices as A to D in the printed order, whatever letters or numbers are printed (the first four if there are more, "" for a letter it doesn't have, null instead of all of them for a grid_in question); the figures it shows; the page it starts on (1 is the first of these pages); and "unclear". A figure's page is the page it is printed on. `+
+For each question: its label, which is its number as printed with its letter (5, 3a, 3b; null if it has none; the teacher's own number where a pasted question has another inside: #4 above "Example 1" is 4); its number (null if it has none, or has a letter); its type (mcq for one with choices, grid_in for one the student answers by typing a number, a short mathematical answer, a word or a few words); its passage (the text several questions share, or a reading text; else null; only "=" when it is exactly the passage of the question before it in your answer) and its stem; its choices as A to D in the printed order, whatever letters or numbers are printed (the first four if there are more, "" for a letter it doesn't have, null instead of all of them for a grid_in question); the figures it shows; the page it starts on (1 is the first of these pages); and "unclear". A figure's page is the page it is printed on. `+
 		`In "unclear" say, in one short plain sentence for the teacher, what you couldn't read, or why a phone can't mark it: it has more than four choices, asks for a drawing, a proof or a long text, or for matching. Else null. "listed" stays an empty list, and "questions" is one too when there is nothing to copy.
 
 Answer with these keys, for example `+readExample+`
 
-%s`, in.Pages, in.Module, subjectWordsLong[in.Subject], title, in.Questions, what, contentFormat)
+%s`, in.Pages, in.Module, subjectWordsLong[in.Subject], title, size, what, contentFormat)
 }
 
 var keySchema = object(map[string]any{
@@ -385,8 +396,7 @@ Answer with these keys, for example ` + keyExample
 	effort := c.effort(anthropic.BetaOutputConfigEffortMedium, anthropic.BetaOutputConfigEffortLow)
 	schema, room := keySchema, int64(16000)
 	if c.homework {
-		schema, room = homeworkKeySchema, 32000
-		ctx = asking(ctx, "key", 0)
+		schema, room = homeworkKeySchema, 16000
 	}
 	u, err := c.structured(ctx, c.params(effort, room, c.reader(), doc, anthropic.NewBetaTextBlock(ask)), schema, &out)
 	return out.Answers, u, err

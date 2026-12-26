@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"flag"
 	"fmt"
 	"image"
 	"image/color"
@@ -14,6 +15,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -39,15 +41,30 @@ import (
 // The tests use invented people and invented questions, and never the real
 // AI: reader is its stand-in.
 
+// TestMain: each test has a world, with a database copied from one that is
+// migrated once. So they run side by side, three at a time: the other
+// packages' tests run then too, and a small machine has four cores.
+func TestMain(m *testing.M) {
+	flag.Parse()
+	if n, _ := strconv.Atoi(flag.Lookup("test.parallel").Value.String()); n > 3 {
+		_ = flag.Set("test.parallel", "3")
+	}
+	os.Exit(testdb.Main(m))
+}
+
 // bucket is the store, in memory.
 type bucket struct {
 	mu   sync.Mutex
+	down bool
 	objs map[string][]byte
 }
 
 func (b *bucket) GetUpTo(_ context.Context, key string, _ int64) (r2.Object, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	if b.down {
+		return r2.Object{}, errors.New("r2: 503")
+	}
 	o, ok := b.objs[key]
 	if !ok {
 		return r2.Object{}, r2.ErrNotFound
@@ -58,6 +75,9 @@ func (b *bucket) GetUpTo(_ context.Context, key string, _ int64) (r2.Object, err
 func (b *bucket) Put(_ context.Context, key string, body []byte, _ string) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	if b.down {
+		return errors.New("r2: 503")
+	}
 	b.objs[key] = bytes.Clone(body)
 	return nil
 }
@@ -101,19 +121,24 @@ func (t *tools) SVG(context.Context, []byte, int) ([]byte, error) {
 func (t *tools) Render(_ context.Context, _ []byte, pages []int, _ int) (map[int][]byte, error) {
 	out := map[int][]byte{}
 	for _, p := range pages {
-		// As wide as a light page, whatever the dpi: shrinking real ones is
-		// slow under the race detector (TestImportWithoutTypesetter does it).
-		img := image.NewGray(image.Rect(0, 0, 1100, 1512))
-		for i := range img.Pix {
-			img.Pix[i] = 255
-		}
-		img.Set(150, 150, color.Black)
-		var b bytes.Buffer
-		_ = png.Encode(&b, img)
-		out[p] = b.Bytes()
+		out[p] = whitePage()
 	}
 	return out, nil
 }
+
+// whitePage is as wide as a light page, whatever the dpi: shrinking real ones
+// is slow under the race detector (TestImportWithoutTypesetter does it). Drawn
+// once for all tests, and never changed.
+var whitePage = sync.OnceValue(func() []byte {
+	img := image.NewGray(image.Rect(0, 0, 1100, 1512))
+	for i := range img.Pix {
+		img.Pix[i] = 255
+	}
+	img.Set(150, 150, color.Black)
+	var b bytes.Buffer
+	_ = png.Encode(&b, img)
+	return b.Bytes()
+})
 
 // reader is the AI's stand-in: a homework of six questions on two pages.
 //
@@ -134,21 +159,74 @@ type reader struct {
 	onSolve func()
 	// What the sheet has, and what the first reading, the count and the first
 	// look don't see of it.
-	sheet     []examtests.ReadQuestion
-	skips     map[string]int // label → times
-	unseen    []string
-	listed    []examtests.Listed // what the count gives instead
-	elsewhere []examtests.Listed // on pages the outline left out
-	again     []string           // each reading once more: page, labels, how many were there
-	away      string             // a step the provider doesn't answer in, until it is ""
-	awayAfter int                // … after so many answers
-	places    []int              // how many things each request for places was about
-	unplaced  int                // so many requests for places give nothing to use
-	unsolved  bool               // no solution can be used
-	noKey     bool               // nor the PDF's answers
+	sheet      []examtests.ReadQuestion
+	skips      map[string]int // label → times
+	unseen     []string
+	listed     []examtests.Listed // what the count gives instead
+	elsewhere  []examtests.Listed // on pages the outline left out
+	again      []string           // each reading once more: page, labels, how many were there
+	away       string             // a step the provider doesn't answer in, until it is ""
+	awayAfter  int                // … after so many answers
+	places     []int              // how many things each request for places was about
+	unplaced   int                // so many requests for places give nothing to use
+	dear       int64              // what each of those costs more
+	unsolved   bool               // no solution can be used
+	noKey      bool               // nor the PDF's answers
+	noParts    bool               // nor the PDF's parts
+	lost       []int              // pages whose readings give nothing to use
+	uncounted  bool               // nor the count
+	pagesIn    int                // pages of its part
+	looks      []string           // each reading of a lost page
+	unlisted   []int              // pages the count gives nothing for
+	long       bool               // each answer is as long as it may be
+	room       int64              // tokens each request may write
+	refused    *examtests.RequestError
+	secondOnly bool                    // only the second model is away
+	fewer      *examtests.RequestError // the first model of an outline can't be used
 }
 
-var errUnfit = errors.New("the answer can't be used: it had the wrong shape")
+var errUnfit = &examtests.RequestError{Model: "stand-in", Status: 200, Type: "schema_enforcement_failed", RequestID: "req_2", Why: errors.New("it had the wrong shape")}
+
+// metered asks the stand-in as the real one is asked: each request through the
+// import's meter.
+type metered struct{ *reader }
+
+func through[T any](ctx context.Context, room int64, long bool, ask func() (T, examtests.Usage, error)) (out T, u examtests.Usage, err error) {
+	u, err = examtests.Metered(ctx, "stand-in", room, func() (examtests.Usage, error) {
+		if out, u, err = ask(); long && err == nil {
+			u.Cost = room * 50
+		}
+		return u, err
+	})
+	return out, u, err
+}
+
+func (m metered) Outline(ctx context.Context, pdf []byte, pages int, subject string) (examtests.Outline, examtests.Usage, error) {
+	if m.fewer != nil {
+		examtests.TellFailed(ctx, m.fewer)
+	}
+	return through(ctx, m.room, m.long, func() (examtests.Outline, examtests.Usage, error) { return m.reader.Outline(ctx, pdf, pages, subject) })
+}
+
+func (m metered) Read(ctx context.Context, pdf []byte, in examtests.ReadInput) ([]examtests.ReadQuestion, examtests.Usage, error) {
+	return through(ctx, m.room, m.long, func() ([]examtests.ReadQuestion, examtests.Usage, error) { return m.reader.Read(ctx, pdf, in) })
+}
+
+func (m metered) Count(ctx context.Context, pdf []byte, in examtests.CountInput) ([]examtests.Listed, examtests.Usage, error) {
+	return through(ctx, m.room, m.long, func() ([]examtests.Listed, examtests.Usage, error) { return m.reader.Count(ctx, pdf, in) })
+}
+
+func (m metered) ReadKey(ctx context.Context, pdf []byte, parts []examtests.OutlineModule) ([]examtests.KeyAnswer, examtests.Usage, error) {
+	return through(ctx, m.room, m.long, func() ([]examtests.KeyAnswer, examtests.Usage, error) { return m.reader.ReadKey(ctx, pdf, parts) })
+}
+
+func (m metered) Locate(ctx context.Context, page []byte, w, h int, asks []examtests.FigureAsk) ([]examtests.FigureBox, examtests.Usage, error) {
+	return through(ctx, m.room, m.long, func() ([]examtests.FigureBox, examtests.Usage, error) { return m.reader.Locate(ctx, page, w, h, asks) })
+}
+
+func (m metered) SolveMany(ctx context.Context, in examtests.SolveManyInput) (map[int]examtests.SolveOutput, examtests.Usage, error) {
+	return through(ctx, m.room, m.long, func() (map[int]examtests.SolveOutput, examtests.Usage, error) { return m.reader.SolveMany(ctx, in) })
+}
 
 func (f *reader) Model() string { return "stand-in" }
 
@@ -159,7 +237,10 @@ func (f *reader) failing(step string) error {
 		if f.awayAfter--; f.awayAfter >= 0 {
 			return nil
 		}
-		return fmt.Errorf("%w: 529 overloaded", examtests.ErrAway)
+		if f.refused != nil {
+			return f.refused
+		}
+		return &examtests.RequestError{Model: "stand-in", Status: 529, Type: "overloaded_error", RequestID: "req_1", Why: examtests.ErrAway}
 	}
 	if f.fail == step {
 		f.fail = ""
@@ -171,6 +252,9 @@ func (f *reader) failing(step string) error {
 func (f *reader) Outline(context.Context, []byte, int, string) (examtests.Outline, examtests.Usage, error) {
 	if err := f.failing("outline"); err != nil {
 		return examtests.Outline{}, examtests.Usage{}, err
+	}
+	if f.noParts {
+		return examtests.Outline{}, examtests.Usage{In: 900, Out: 40, Cost: 1000}, errUnfit
 	}
 	if f.outline != nil {
 		return *f.outline, examtests.Usage{In: 900, Out: 40, Cost: 1000}, nil
@@ -203,13 +287,23 @@ func sums(n int) []examtests.ReadQuestion {
 	return out
 }
 
-func (f *reader) Read(_ context.Context, _ []byte, in examtests.ReadInput) ([]examtests.ReadQuestion, examtests.Usage, error) {
+func (f *reader) Read(ctx context.Context, pdf []byte, in examtests.ReadInput) ([]examtests.ReadQuestion, examtests.Usage, error) {
 	if err := f.failing("read"); err != nil {
 		return nil, examtests.Usage{}, err
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.reads++
+	if p := examtests.PageAsked(ctx); slices.Contains(f.lost, p) {
+		how := "all"
+		if bytes.HasPrefix(pdf, []byte("\x89PNG")) {
+			how = "picture"
+		} else if in.Pages < f.pagesIn {
+			how = "alone"
+		}
+		f.looks = append(f.looks, fmt.Sprint(p, " ", how))
+		return nil, examtests.Usage{In: 2000, Out: 300, Cost: 30_000}, errUnfit
+	}
 	out := []examtests.ReadQuestion{}
 	for _, q := range f.sheet {
 		if q.Page != in.Page || (len(in.Labels) > 0 && !slices.Contains(in.Labels, q.Label)) {
@@ -237,12 +331,15 @@ func (f *reader) Count(_ context.Context, _ []byte, in examtests.CountInput) ([]
 	if in.Quick {
 		return f.elsewhere, examtests.Usage{In: 500, Out: 20, Cost: 100}, nil
 	}
+	if f.uncounted {
+		return nil, examtests.Usage{In: 2000, Out: 100, Cost: 5000}, errUnfit
+	}
 	if f.listed != nil {
 		return f.listed, examtests.Usage{In: 2000, Out: 100, Cost: 5000}, nil
 	}
 	var out []examtests.Listed
 	for _, q := range f.sheet {
-		if l := (examtests.Listed{Page: q.Page, Label: q.Label}); !slices.Contains(f.unseen, q.Label) && !slices.Contains(out, l) {
+		if l := (examtests.Listed{Page: q.Page, Label: q.Label}); !slices.Contains(f.unseen, q.Label) && !slices.Contains(f.unlisted, q.Page) && !slices.Contains(out, l) {
 			out = append(out, l)
 		}
 	}
@@ -256,8 +353,8 @@ func (f *reader) ReadKey(context.Context, []byte, []examtests.OutlineModule) ([]
 	return f.key, examtests.Usage{In: 1000, Out: 50, Cost: 9000}, nil
 }
 
-func (f *reader) Locate(_ context.Context, _ []byte, w, h int, asks []examtests.FigureAsk) ([]examtests.FigureBox, examtests.Usage, error) {
-	if err := f.failing("pictures"); err != nil {
+func (f *reader) Locate(ctx context.Context, _ []byte, w, h int, asks []examtests.FigureAsk) ([]examtests.FigureBox, examtests.Usage, error) {
+	if err := f.failing("pictures"); err != nil && (!f.secondOnly || !examtests.SecondGivenUp(ctx)) {
 		return nil, examtests.Usage{}, err
 	}
 	f.mu.Lock()
@@ -293,7 +390,7 @@ func (f *reader) SolveMany(_ context.Context, in examtests.SolveManyInput) (map[
 		return nil, examtests.Usage{}, err
 	}
 	if f.unsolved {
-		return nil, examtests.Usage{In: 200, Out: 400, Cost: 8000}, errUnfit
+		return nil, examtests.Usage{In: 200, Out: 400, Cost: 8000 + f.dear}, errUnfit
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -426,7 +523,7 @@ func newWorld(t *testing.T) *world {
 	w.exec(`INSERT INTO teachers (id, first_name, last_name, phone_raw, fired) VALUES (12, 'Support', 'Teacher', '', false)`)
 
 	log := slog.New(slog.DiscardHandler)
-	w.svc = NewService(w.pool, w.store, tashkent, log).WithReader(w.reader, w.tools).WithMarker(fakeMarker(t, &w.down))
+	w.svc = NewService(w.pool, w.store, tashkent, log).WithReader(metered{w.reader}, w.tools).WithMarker(fakeMarker(t, &w.down))
 	w.svc.now = func() time.Time { return w.now }
 	practiceSvc := practice.NewService(w.pool, nil).WithOwn(Bank{S: w.svc})
 	directory := people.NewDirectory(w.pool)
@@ -546,6 +643,13 @@ func (w *world) imported() string {
 	}
 	w.work()
 	return set["id"].(string)
+}
+
+// later goes past the pauses of the readings that wait, and works on.
+func (w *world) later() {
+	w.t.Helper()
+	w.exec(`UPDATE homework_imports SET wait_until = now() WHERE wait_until IS NOT NULL`)
+	w.work()
 }
 
 func (w *world) work() {

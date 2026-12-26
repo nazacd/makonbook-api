@@ -922,6 +922,20 @@ type HomeworkCost struct {
 	CostMicro int64
 }
 
+type HomeworkFailure struct {
+	ID        int64
+	ImportID  int64
+	At        pgtype.Timestamptz
+	Step      string
+	Page      pgtype.Int4
+	Model     string
+	Status    pgtype.Int4
+	Kind      string
+	RequestID string
+	Message   string
+	TokensOut int64
+}
+
 type HomeworkGife struct {
 	TeacherID    int32
 	Key          pgtype.UUID
@@ -947,6 +961,11 @@ type HomeworkImport struct {
 	CreatedAt   pgtype.Timestamptz
 	HeartbeatAt pgtype.Timestamptz
 	FinishedAt  pgtype.Timestamptz
+	Waiting     pgtype.Text
+	BusyWaits   int32
+	OfficeWaits int32
+	OfficeSince pgtype.Timestamptz
+	WaitUntil   pgtype.Timestamptz
 }
 
 type HomeworkLessonAnswer struct {
@@ -964,6 +983,16 @@ type HomeworkMark struct {
 	MarkedBy        int32
 	MarkedAt        pgtype.Timestamptz
 	Seq             int64
+}
+
+type HomeworkOfficeProblem struct {
+	Code    string
+	Model   string
+	Message string
+	Since   pgtype.Timestamptz
+	SeenAt  pgtype.Timestamptz
+	ToldAt  pgtype.Timestamptz
+	OverAt  pgtype.Timestamptz
 }
 
 type HomeworkRemindersOff struct {

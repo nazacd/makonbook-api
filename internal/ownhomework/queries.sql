@@ -215,12 +215,12 @@ WHERE set_id = @set_id AND number = @number;
 -- name: InsertImport :one
 INSERT INTO homework_imports (set_id, teacher_id, pages, model) VALUES (@set_id, @teacher_id, @pages, @model) RETURNING id;
 
--- The next to run: queued, or one whose worker stopped beating.
+-- The next to run: queued, one whose pause is over, or one whose worker stopped beating.
 -- name: ClaimImport :one
-UPDATE homework_imports SET heartbeat_at = now(), attempts = attempts + 1
+UPDATE homework_imports SET heartbeat_at = now(), attempts = attempts + 1, wait_until = NULL
 WHERE id = (SELECT id FROM homework_imports
             WHERE finished_at IS NULL AND set_id IS NOT NULL
-              AND (heartbeat_at IS NULL OR heartbeat_at < now() - interval '3 minutes')
+              AND (heartbeat_at IS NULL OR heartbeat_at < now() - interval '3 minutes') AND (wait_until IS NULL OR wait_until <= now())
             ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED)
 RETURNING *;
 
@@ -241,11 +241,12 @@ SET requests = c.requests + 1, tokens_in = c.tokens_in + EXCLUDED.tokens_in, tok
 -- name: SpentInMonth :one
 SELECT coalesce(sum(cost_micro), 0)::bigint FROM homework_costs WHERE month = @month;
 
--- About what the imports let in and not finished still need.
+-- About what the imports let in and not finished still need; upto: only that
+-- one and those let in before it (0: all).
 -- name: WaitingCost :one
 SELECT coalesce(sum(greatest(0, greatest(@least::bigint, i.pages * @page::bigint)
          - (SELECT coalesce(sum(c.cost_micro), 0) FROM homework_costs c WHERE c.import_id = i.id))), 0)::bigint
-FROM homework_imports i WHERE i.finished_at IS NULL AND i.set_id IS NOT NULL;
+FROM homework_imports i WHERE i.finished_at IS NULL AND i.set_id IS NOT NULL AND (@upto::bigint = 0 OR i.id <= @upto);
 
 -- What a reading cost, for the log.
 -- name: ImportCost :many
@@ -255,16 +256,96 @@ SELECT step, sum(cost_micro)::bigint AS cost_micro FROM homework_costs WHERE imp
 UPDATE homework_imports SET pages = @pages WHERE id = @id;
 
 -- name: FinishImport :exec
-UPDATE homework_imports SET finished_at = now(), heartbeat_at = now(), error = sqlc.narg(error),
+UPDATE homework_imports SET finished_at = now(), heartbeat_at = now(), error = sqlc.narg(error), waiting = NULL, wait_until = NULL,
        questions = (SELECT count(*) FROM homework_set_questions q WHERE q.set_id = homework_imports.set_id)
 WHERE homework_imports.id = @id;
 
 -- name: ReopenImport :exec
-UPDATE homework_imports SET finished_at = NULL, error = NULL, heartbeat_at = NULL, attempts = 0 WHERE id = @id;
+UPDATE homework_imports SET finished_at = NULL, error = NULL, heartbeat_at = NULL, attempts = 0, busy_waits = 0, office_waits = 0, office_since = NULL WHERE id = @id;
+
+-- How often in a row a reading waited for each, and for how many days for the
+-- office.
+-- name: ImportWaits :one
+SELECT waiting, busy_waits, office_waits, coalesce(extract(epoch FROM now() - office_since) / 86400, 0)::int AS office_days FROM homework_imports WHERE id = @id;
+
+-- A pause because nobody answers: the reading goes on by itself after it.
+-- name: WaitBusy :exec
+UPDATE homework_imports SET waiting = 'busy', busy_waits = busy_waits + 1, wait_until = now() + make_interval(secs => @seconds::int), heartbeat_at = NULL, attempts = 0
+WHERE id = @id AND finished_at IS NULL;
+
+-- A pause for the office. Somebody did answer, so the others' count begins anew.
+-- name: WaitOffice :exec
+UPDATE homework_imports SET waiting = @waiting, busy_waits = 0, office_waits = office_waits + 1, office_since = coalesce(office_since, now()),
+       wait_until = now() + make_interval(secs => @seconds::int), heartbeat_at = NULL, attempts = 0
+WHERE id = @id AND finished_at IS NULL;
+
+-- The AI answers again.
+-- name: ImportAnswered :exec
+UPDATE homework_imports SET waiting = NULL, busy_waits = 0, office_waits = 0, office_since = NULL WHERE id = @id AND (waiting IS NOT NULL OR busy_waits + office_waits > 0);
+
+-- Those that wait for one of these go on now.
+-- name: WakeImports :exec
+UPDATE homework_imports SET wait_until = now() WHERE finished_at IS NULL AND wait_until > now() AND waiting = ANY (@waiting::text[]);
+
+-- name: AddFailure :exec
+INSERT INTO homework_failures (import_id, step, page, model, status, kind, request_id, message, tokens_out)
+VALUES (@import_id, @step, sqlc.narg(page), @model, sqlc.narg(status), @kind, @request_id, @message, @tokens_out);
+
+-- name: DropOldFailures :exec
+DELETE FROM homework_failures WHERE at < now() - interval '90 days';
+
+-- The latest readings, for the panel. gone: their set was deleted.
+-- name: PanelImports :many
+SELECT i.id, i.created_at, i.finished_at, i.pages, i.questions, i.step, i.done, i.total, i.error, i.waiting, i.wait_until, i.attempts, (s.id IS NULL)::bool AS gone, s.problem,
+       coalesce(t.first_name_custom, t.first_name)::text AS first_name, coalesce(t.last_name_custom, t.last_name)::text AS last_name,
+       (SELECT coalesce(sum(c.cost_micro), 0) FROM homework_costs c WHERE c.import_id = i.id)::bigint AS cost_micro,
+       (SELECT count(*) FROM homework_failures f WHERE f.import_id = i.id)::int AS failures
+FROM homework_imports i JOIN teachers t ON t.id = i.teacher_id LEFT JOIN homework_sets s ON s.id = i.set_id
+WHERE @before::bigint = 0 OR i.id < @before
+ORDER BY i.id DESC LIMIT @most;
+
+-- One reading's failed requests, the latest first.
+-- name: PanelFailures :many
+SELECT * FROM homework_failures WHERE import_id = @import_id AND (@before::bigint = 0 OR id < @before) ORDER BY id DESC LIMIT @most;
+
+-- name: ImportExists :one
+SELECT EXISTS (SELECT 1 FROM homework_imports WHERE id = @id);
+
+-- A deleted set's reading is over.
+-- name: EndImports :exec
+UPDATE homework_imports SET finished_at = now(), waiting = NULL, wait_until = NULL WHERE set_id = @set_id AND finished_at IS NULL;
+
+-- What only the office can solve ----------------------------------------------------------------
+
+-- It is there (again). since: this time.
+-- name: OfficeProblem :exec
+INSERT INTO homework_office_problems AS p (code, model, message) VALUES (@code, @model, @message)
+ON CONFLICT (code, model) DO UPDATE SET message = EXCLUDED.message, seen_at = now(), since = CASE WHEN p.over_at IS NULL THEN p.since ELSE now() END, over_at = NULL;
+
+-- Whoever changes the row tells the chat: once until it is solved, and when it
+-- comes back, not twice in six hours.
+-- name: ToTellOffice :execrows
+UPDATE homework_office_problems SET told_at = now()
+WHERE code = @code AND model = @model AND over_at IS NULL AND (told_at IS NULL OR (since > told_at AND told_at < now() - interval '6 hours'));
+
+-- name: OfficeNotTold :exec
+UPDATE homework_office_problems SET told_at = NULL WHERE code = @code AND model = @model;
+
+-- name: OfficeOver :exec
+UPDATE homework_office_problems SET over_at = now() WHERE over_at IS NULL AND code = ANY (@codes::text[]);
+
+-- The account may use the model: it answered.
+-- name: ModelAllowed :exec
+UPDATE homework_office_problems SET over_at = now() WHERE over_at IS NULL AND code = 'ai_model' AND model = @model;
+
+-- A model nobody asked for two days isn't one of those used any longer.
+-- name: OfficeProblems :many
+SELECT code, model, message, since FROM homework_office_problems
+WHERE over_at IS NULL AND (code <> 'ai_model' OR seen_at > now() - interval '2 days') ORDER BY since, code, model;
 
 -- Each set's latest reading.
 -- name: LastImports :many
-SELECT DISTINCT ON (set_id) id, set_id, step, done, total, error, finished_at, attempts
+SELECT DISTINCT ON (set_id) id, set_id, step, done, total, error, finished_at, attempts, waiting
 FROM homework_imports WHERE set_id = ANY (@ids::uuid[]) ORDER BY set_id, id DESC;
 
 -- Marking again ------------------------------------------------------------------------------

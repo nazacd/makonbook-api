@@ -9,6 +9,7 @@ import (
 	"image/jpeg"
 	"image/png"
 	"slices"
+	"sync"
 
 	"golang.org/x/image/draw"
 )
@@ -59,6 +60,10 @@ func (s *Importer) lightPages(ctx context.Context, b Book, pdf []byte, pages int
 		}
 		drawn, err := s.Tools.Render(ctx, pdf, []int{page}, lightPageDPI)
 		if err != nil {
+			if ctx.Err() == nil {
+				s.Log.Warn("homework: a page wasn't drawn", "page", page, "err", err)
+				continue
+			}
 			return err
 		}
 		img, err := png.Decode(bytes.NewReader(drawn[page]))
@@ -70,4 +75,53 @@ func (s *Importer) lightPages(ctx context.Context, b Book, pdf []byte, pages int
 		}
 	}
 	return nil
+}
+
+// locate finds things on a page: a test's in one request, whose error ends
+// its import; a homework's a few at a time. Those that weren't found out are
+// asked for once more, half as many at once, and then done without: the page
+// itself is shown instead, and a figure is put in by hand. With an error that
+// ends the reading, what was found is given too.
+func (s *Importer) locate(ctx context.Context, page int, look []byte, width, height int, things []FigureAsk) ([]FigureBox, Usage, error) {
+	if s.Counter == nil {
+		return s.Reader.Locate(ctx, look, width, height, things)
+	}
+	var (
+		mu    sync.Mutex
+		wg    sync.WaitGroup
+		boxes []FigureBox
+		spent Usage
+		ended error
+	)
+	first, note := asked(ctx, fmt.Sprintf("pictures/%d", page), page)
+	find := func(some []FigureAsk, again bool) bool {
+		where := first
+		if again {
+			where = withAsking(ctx, page, true)
+		}
+		got, u, err := s.Reader.Locate(where, look, width, height, some)
+		note(err)
+		mu.Lock()
+		defer mu.Unlock()
+		spent.add(u)
+		switch {
+		case err == nil:
+			boxes = append(boxes, got...)
+		case stops(ctx, err) && ended == nil:
+			ended = err
+		}
+		return err == nil || ended != nil
+	}
+	for some := range slices.Chunk(things, len(boxNames)) {
+		wg.Go(func() {
+			if find(some, false) {
+				return
+			}
+			for half := range slices.Chunk(some, (len(some)+1)/2) {
+				find(half, true)
+			}
+		})
+	}
+	wg.Wait()
+	return boxes, spent, ended
 }

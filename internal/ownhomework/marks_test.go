@@ -35,6 +35,7 @@ func item(work body, question string) body {
 // The question typed back is equal to the answer, but isn't one: the student
 // is told so, kindly. When the teacher takes it all the same, it is right.
 func TestNotWorkedOut(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	set := w.ready()
 	four := w.questions(set)[3]
@@ -59,6 +60,7 @@ func TestNotWorkedOut(t *testing.T) {
 // A correction saved while somebody hands in: the work is marked by the new
 // answer, whichever comes first.
 func TestCorrectedWhileHandedIn(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	set := w.ready()
 	id := w.questions(set)[2]["id"].(string)
@@ -114,6 +116,7 @@ func TestCorrectedWhileHandedIn(t *testing.T) {
 // An answer students are marked by can't be taken away from a question they
 // already have.
 func TestGivenKeepsAnAnswer(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	set := w.ready()
 	id := w.questions(set)[2]["id"].(string)

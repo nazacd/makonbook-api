@@ -13462,6 +13462,64 @@ paths:
           content: { application/json: { schema: { type: object, required: [usage], properties: { usage: { type: array, items: { $ref: "#/components/schemas/HomeworkUsage" } } } } } }
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
+  /v1/admin/homework/imports:
+    get:
+      summary: The latest readings of teachers' PDFs, and what the office has to solve
+      description: |
+        30 at a time. `problems` are those only the office can solve; the readings go on by themselves afterwards (or, for a model that can't be
+        used, with the other one). The `homework_costs` right.
+      operationId: adminHomeworkImports
+      tags: [admin]
+      security: [{ adminCookie: [] }]
+      parameters:
+        - { name: before, in: query, description: "The `id` of the last one shown: those before it", schema: { type: integer, format: int64 } }
+      responses:
+        "200":
+          description: Latest first
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [problems, imports, more]
+                properties:
+                  problems:
+                    type: array
+                    items:
+                      type: object
+                      required: [code, model, message, since]
+                      properties:
+                        code: { type: string, enum: [ai_key, ai_money, ai_model, ai_account, storage, month_limit] }
+                        model: { type: string, description: "Which model can't be used (`ai_model`); else empty" }
+                        message: { type: string, description: The provider's own words; may be empty }
+                        since: { type: string, format: date-time }
+                  imports: { type: array, items: { $ref: "#/components/schemas/HomeworkImport" } }
+                  more: { type: boolean }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+  /v1/admin/homework/imports/{id}/failures:
+    get:
+      summary: The requests of one reading that failed
+      description: 30 at a time, kept for 90 days; never what a page says. The `homework_costs` right.
+      operationId: adminHomeworkFailures
+      tags: [admin]
+      security: [{ adminCookie: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer, format: int64 } }
+        - { name: before, in: query, description: "The `id` of the last one shown: those before it", schema: { type: integer, format: int64 } }
+      responses:
+        "200":
+          description: Latest first
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [failures, more]
+                properties:
+                  failures: { type: array, items: { $ref: "#/components/schemas/HomeworkFailedRequest" } }
+                  more: { type: boolean }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
   /v1/admin/homework/checks:
     get:
       summary: A day's homework checks of the admin's branches
@@ -17577,11 +17635,12 @@ components:
           oneOf:
             - type: "null"
             - type: object
-              required: [step, percent, text]
+              required: [step, percent, text, waiting]
               properties:
                 step: { type: string, enum: [queued, parts, questions, key, pictures, solving] }
                 percent: { type: integer }
-                text: { type: string }
+                text: { type: string, description: "What to show. While it waits: that it takes longer than usual, or that the school has to look at it" }
+                waiting: { type: [string, "null"], enum: [busy, school, null], description: "It can't go on now, and goes on by itself: busy (the AI has much to do, up to two hours), school (the office has to solve something first). The teacher has nothing to do" }
         problem:
           description: Why it couldn't be read
           oneOf:
@@ -17783,6 +17842,38 @@ components:
         tokens_in: { type: integer }
         tokens_out: { type: integer }
         dollars: { type: number, description: "What it cost, to the cent" }
+    HomeworkImport:
+      type: object
+      required: [id, teacher, state, step, waiting, next_try_at, problem, error, pages, questions, dollars, created_at, finished_at, failures]
+      properties:
+        id: { type: integer }
+        teacher: { type: string }
+        state: { type: string, enum: [queued, reading, waiting, read, failed, deleted], description: "deleted: the teacher deleted the set" }
+        step: { type: string }
+        waiting: { type: [string, "null"], description: "What it waits for: busy, or a code of problems" }
+        next_try_at: { type: [string, "null"], format: date-time }
+        problem: { type: [string, "null"], description: "Why it wasn't read, as the set's problem.code" }
+        error: { type: [string, "null"] }
+        pages: { type: integer }
+        questions: { type: integer }
+        dollars: { type: number }
+        created_at: { type: string, format: date-time }
+        finished_at: { type: [string, "null"], format: date-time }
+        failures: { type: integer, description: How many of its requests failed }
+    HomeworkFailedRequest:
+      type: object
+      required: [id, at, step, page, model, status, kind, request_id, message, tokens_out]
+      properties:
+        id: { type: integer }
+        at: { type: string, format: date-time }
+        step: { type: string, enum: [outline, read, count, key, pictures, solve, again] }
+        page: { type: [integer, "null"], description: "Of the PDF; null: more than one" }
+        model: { type: string }
+        status: { type: [integer, "null"], description: "Of the provider's answer; null: none came. 200 with a kind: the answer couldn't be used" }
+        kind: { type: string, description: "The provider's name for the error, why the answer stopped, or ceiling: the PDF used what it may cost" }
+        request_id: { type: string }
+        message: { type: string }
+        tokens_out: { type: integer }
 
     AssignmentQuestion:
       type: object

@@ -28,6 +28,7 @@ func (b *brain) Solve(context.Context, tutor.Question) (string, error) { return 
 // Mako helps with a teacher's own question as in any homework, and only the
 // students who have it.
 func TestMako(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	ctx := t.Context()
 	set := w.ready()
@@ -89,6 +90,7 @@ func TestMako(t *testing.T) {
 // uploaded or sent, also of a reading under way, and Mako leaves their
 // questions alone. Everything else works.
 func TestNoAI(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	set := w.ready()
 	say := func(allowed bool) {

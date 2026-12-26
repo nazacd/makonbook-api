@@ -27,6 +27,13 @@ const (
 
 func aboutImport(pages int) int64 { return max(importLeast, int64(pages)*importPage) }
 
+// pdfMost is the most one PDF may cost, all its tries together: one and a
+// half times what it is let in by, and what solving its questions twice takes.
+// Nothing is asked for past it (allowed.keep).
+func pdfMost(pages, questions int) int64 {
+	return aboutImport(pages)*3/2 + int64(min(questions, maxQuestions))*2*aboutSolve
+}
+
 func dollarsMicro(d int32) int64 { return int64(d) * micro }
 
 // dollars rounds to a cent, as the panel shows it.
@@ -39,11 +46,12 @@ func (s *Service) month() time.Time {
 }
 
 // moneyLeft is what an upload could still use this month.
-func (s *Service) moneyLeft(ctx context.Context, q *ownhomeworkdb.Queries, set ownhomeworkdb.HomeworkSetting) (int64, error) {
+// upto: as one import sees it, with only those let in before it (0: all).
+func (s *Service) moneyLeft(ctx context.Context, q *ownhomeworkdb.Queries, set ownhomeworkdb.HomeworkSetting, upto int64) (int64, error) {
 	spent, err := q.SpentInMonth(ctx, date(s.month()))
 	if err != nil {
 		return 0, err
 	}
-	waiting, err := q.WaitingCost(ctx, ownhomeworkdb.WaitingCostParams{Least: importLeast, Page: importPage})
+	waiting, err := q.WaitingCost(ctx, ownhomeworkdb.WaitingCostParams{Least: importLeast, Page: importPage, Upto: upto})
 	return dollarsMicro(set.MonthDollars) - spent - waiting, err
 }

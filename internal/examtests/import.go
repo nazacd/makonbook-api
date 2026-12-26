@@ -65,6 +65,9 @@ var ErrStop = errors.New("the import was stopped")
 // tried again; its questions aren't left as if nobody could solve them.
 var ErrAway = errors.New("the AI doesn't answer")
 
+// ErrNothing: every page was asked for in every way, and none gave a question.
+var ErrNothing = errors.New("not one page gave a question")
+
 // Options is how an import differs from the exam library's (the zero value).
 type Options struct {
 	// CutsOnly: a figure is shown as it was cut out of its page, never
@@ -135,7 +138,7 @@ type Book interface {
 	// Short: fewer questions were read than the PDF seems to have; missing
 	// are the labels of the others, "" for one without, as far as known.
 	// skipped are numbers its row leaves out, which nobody saw.
-	Short(ctx context.Context, read, seen int, missing, skipped []string) error
+	Short(ctx context.Context, read, seen int, missing, skipped []string, gone []int) error
 }
 
 // Outcome is a question's answer as its solutions and the source's key
@@ -193,6 +196,7 @@ func (m OutlineModule) numbered() bool { return m.FirstNumber > 0 }
 // ReadInput says what to copy out of a module's pages: the questions that
 // start on one page, or the questions with these numbers.
 type ReadInput struct {
+	FirstPage   int // of a homework's part, in the whole PDF
 	Subject     string
 	Module      int // 1-based
 	Title       string
@@ -293,6 +297,8 @@ type importState struct {
 	Got     int       `json:"got,omitempty"`
 	Missing []string  `json:"missing,omitempty"`
 	Skipped []string  `json:"skipped,omitempty"`
+	Gone    []int     `json:"gone,omitempty"`  // pages that couldn't be read
+	Tried   []string  `json:"tried,omitempty"` // what the usual model gave nothing to use for (tries)
 }
 
 const (
@@ -305,12 +311,24 @@ const (
 
 // Run reads the book's PDF into its questions, from where data (the last
 // Progress saved) says an earlier run stopped.
-func (s *Importer) Run(ctx context.Context, b Book, data []byte) error {
+func (s *Importer) Run(ctx context.Context, b Book, data []byte) (ended error) {
 	var st importState
 	_ = json.Unmarshal(data, &st)
+	useless := &tries{keys: st.Tried}
+	var last Progress
 	save := func(step string, done, total int, u Usage) error {
+		st.Tried = useless.list()
 		data, _ := json.Marshal(st)
+		last = Progress{Step: step, Done: done, Total: total}
 		return b.Save(ctx, Progress{Step: step, Done: done, Total: total, Data: data, Usage: u})
+	}
+	if s.Counter != nil {
+		ctx = context.WithValue(ctx, triesKey{}, useless)
+		defer func() {
+			if ended != nil && ctx.Err() == nil && len(useless.list()) > len(st.Tried) {
+				_ = save(last.Step, last.Done, last.Total, Usage{})
+			}
+		}()
 	}
 	var original []byte
 	pdf := func() ([]byte, error) {
@@ -332,12 +350,22 @@ func (s *Importer) Run(ctx context.Context, b Book, data []byte) error {
 		if err != nil {
 			return err
 		}
-		o, u, err := s.Reader.Outline(ctx, body, pages, b.Subject())
+		first, note := asked(ctx, "outline", 0)
+		o, u, err := s.Reader.Outline(first, body, pages, b.Subject())
+		note(err)
+		if s.Counter != nil && err != nil && !stops(ctx, err) {
+			// Without it, all pages are one part.
+			s.Log.Warn("homework: read without its parts", "err", err)
+			o, err = Outline{Modules: []OutlineModule{{First: 1, Last: pages}}}, nil
+		}
 		if err != nil {
 			return err
 		}
 		if s.Counter != nil {
-			o.tidy(pages)
+			parts := len(o.Modules)
+			if o.tidy(pages); parts > 0 && len(o.Modules) == 0 {
+				o.Modules = []OutlineModule{{First: 1, Last: pages}} // on pages there aren't
+			}
 		}
 		if err := checkOutline(&o, pages); err != nil {
 			_ = save("outline", 0, 1, u) // what was spent stays counted
@@ -405,13 +433,16 @@ func (s *Importer) Run(ctx context.Context, b Book, data []byte) error {
 			if st.Part == nil {
 				st.Part = &partRead{}
 			}
-			var missing, skipped []string
-			read, missing, skipped, err = s.readPart(ctx, part, b.Subject(), st.Read, m, st.Part, s.MaxQuestions-st.Got, func(pages int) error {
+			var short shortOf
+			read, short, err = s.readPart(ctx, part, b.Subject(), st.Read, m, st.Part, s.MaxQuestions-st.Got, func(pages int) error {
 				return save("read", pagesBefore+pages, allPages, Usage{})
 			})
 			if err == nil {
-				st.Got += len(read) - len(missing)
-				st.Missing, st.Skipped = append(st.Missing, missing...), append(st.Skipped, skipped...)
+				st.Got += len(read) - len(short.missing) - short.blank
+				st.Missing, st.Skipped = append(st.Missing, short.missing...), append(st.Skipped, short.skipped...)
+				for _, p := range short.gone {
+					st.Gone = append(st.Gone, m.First+p-1)
+				}
 				for i := range read {
 					read[i] = allFigures(read[i])
 				}
@@ -444,6 +475,16 @@ func (s *Importer) Run(ctx context.Context, b Book, data []byte) error {
 		}
 	}
 
+	if s.Counter != nil && st.Got == 0 && !st.Checked {
+		// Not one question was read: a set of empty places helps nobody. Tried
+		// again, all of it is asked for again.
+		st = importState{Outline: st.Outline, LeftOut: st.LeftOut}
+		if err := save("read", 0, allPages, Usage{}); err != nil {
+			return err
+		}
+		return ErrNothing
+	}
+
 	// 3. The answer key, if the PDF has one.
 	if !st.KeyRead {
 		if o.KeyFirst > 0 {
@@ -458,13 +499,14 @@ func (s *Importer) Run(ctx context.Context, b Book, data []byte) error {
 			if err != nil {
 				return err
 			}
-			answers, u, err := s.Reader.ReadKey(ctx, part, o.Modules)
+			first, note := asked(ctx, "key", 0)
+			answers, u, err := s.Reader.ReadKey(first, part, o.Modules)
+			note(err)
+			if s.Counter != nil && err != nil && !stops(ctx, err) {
+				answers, err = s.keyByPage(ctx, part, o)
+			}
 			if err != nil {
-				if s.Counter == nil || stops(ctx, err) {
-					return err
-				}
-				// Without them, every question is solved twice.
-				s.Log.Warn("homework: done without the PDF's answers", "page", o.KeyFirst, "err", err)
+				return err
 			}
 			if s.Counter != nil {
 				err = s.keyByLabel(ctx, b, answers)
@@ -598,8 +640,8 @@ func (s *Importer) Run(ctx context.Context, b Book, data []byte) error {
 		if s.Counter != nil {
 			got, seen = st.Got, st.Got+len(st.Missing)
 		}
-		if got < seen || len(st.Skipped) > 0 {
-			if err := b.Short(ctx, got, seen, st.Missing, st.Skipped); err != nil {
+		if got < seen || len(st.Skipped) > 0 || len(st.Gone) > 0 {
+			if err := b.Short(ctx, got, seen, st.Missing, st.Skipped, st.Gone); err != nil {
 				return err
 			}
 		}
@@ -679,10 +721,10 @@ func (s *Importer) readModule(ctx context.Context, part []byte, subject string, 
 			}
 			return got(read)
 		}
-		if err := s.ask(ctx, part, asks[:1], &total, onPage); err != nil {
+		if err := s.ask(ctx, part, asks[:1], &total, onPage, nil); err != nil {
 			return err
 		}
-		return s.ask(ctx, part, asks[1:], &total, onPage)
+		return s.ask(ctx, part, asks[1:], &total, onPage, nil)
 	}
 	where := fmt.Sprintf("Module %d (%s, pages %d to %d)", index+1, base.Title, m.First, m.Last)
 
@@ -753,7 +795,7 @@ func (s *Importer) readModule(ctx context.Context, part []byte, subject string, 
 		err := s.ask(ctx, part, asks, &total, func(_ ReadInput, read []ReadQuestion) error {
 			byNumber = mergeRead(byNumber, read, m)
 			return keep(pages, sofar())
-		})
+		}, nil)
 		if err != nil {
 			return nil, total, err
 		}
@@ -782,7 +824,7 @@ func (s *Importer) readModule(ctx context.Context, part []byte, subject string, 
 // ask sends reads, solvers at a time, and hands each answer to got, one at
 // a time; the first error stops the reads not yet sent. Each read is logged
 // by its numbers, so a module that won't read leaves a trail.
-func (s *Importer) ask(ctx context.Context, part []byte, asks []ReadInput, total *Usage, got func(ReadInput, []ReadQuestion) error) error {
+func (s *Importer) ask(ctx context.Context, part []byte, asks []ReadInput, total *Usage, got func(ReadInput, []ReadQuestion) error, gone func(ReadInput)) error {
 	var (
 		mu    sync.Mutex
 		first error
@@ -792,10 +834,16 @@ func (s *Importer) ask(ctx context.Context, part []byte, asks []ReadInput, total
 	for range min(solvers, len(asks)) {
 		wg.Go(func() {
 			for in := range ch {
-				read, u, err := s.Reader.Read(ctx, part, in)
+				read, u, err := s.readPage(ctx, part, in)
 				mu.Lock()
 				total.add(u)
 				s.noteRead(in, read, u, err)
+				if errors.Is(err, errNoPage) {
+					read, err = nil, nil
+					if gone != nil {
+						gone(in)
+					}
+				}
 				if err == nil {
 					err = got(in, read)
 				}
@@ -818,6 +866,75 @@ func (s *Importer) ask(ctx context.Context, part []byte, asks []ReadInput, total
 	close(ch)
 	wg.Wait()
 	return first
+}
+
+// readPage is one read. Where a homework's page gives nothing to use, it is
+// asked for alone, with the page its last question may run on to, and then as
+// a picture. After that the page is done without: what is on it is found by
+// the count, and has its places for the teacher (errNoPage).
+func (s *Importer) readPage(ctx context.Context, part []byte, in ReadInput) ([]ReadQuestion, Usage, error) {
+	if s.Counter == nil {
+		return s.Reader.Read(ctx, part, in)
+	}
+	at := in.FirstPage + in.Page - 1 // in the PDF
+	first, note := asked(ctx, fmt.Sprintf("read/%d/%t", at, len(in.Labels) > 0), at)
+	read, spent, err := s.Reader.Read(first, part, in)
+	note(err)
+	if err == nil || stops(ctx, err) {
+		return read, spent, err
+	}
+	if len(in.Labels) > 0 {
+		return nil, spent, errNoPage // it was read before; what is missing has its place
+	}
+	alone := func(pdf []byte, pages int) ([]ReadQuestion, error) {
+		one := in
+		one.Pages, one.Page, one.Questions = pages, 1, 0
+		read, u, err := s.Reader.Read(withAsking(ctx, at, true), pdf, one)
+		spent.add(u)
+		moved := func(p int) int { return min(max(p, 1), pages) + in.Page - 1 }
+		for i := range read {
+			read[i].Page = moved(read[i].Page)
+			for j := range read[i].Figures {
+				read[i].Figures[j].Page = moved(read[i].Figures[j].Page)
+			}
+		}
+		return read, err
+	}
+	last := min(in.Page+1, in.Pages)
+	if in.Pages > 2 {
+		if pdf, err := s.Tools.Extract(ctx, part, in.Page, last); err == nil {
+			if read, err := alone(pdf, last-in.Page+1); err == nil || stops(ctx, err) {
+				return read, spent, err
+			}
+		}
+	}
+	if drawn, err := s.lookAt(ctx, part, in.Page); err == nil {
+		if read, err := alone(drawn, 1); err == nil || stops(ctx, err) {
+			return read, spent, err
+		}
+	}
+	return nil, spent, errNoPage
+}
+
+var errNoPage = errors.New("the page couldn't be read")
+
+// lookAt draws a page as large as the AI looks at it.
+func (s *Importer) lookAt(ctx context.Context, pdf []byte, page int) ([]byte, error) {
+	for dpi := locateDPI; ; {
+		drawn, err := s.Tools.Render(ctx, pdf, []int{page}, dpi)
+		if err != nil {
+			return nil, err
+		}
+		cfg, err := png.DecodeConfig(bytes.NewReader(drawn[page]))
+		if err != nil {
+			return nil, err
+		}
+		fits := fitDPI(cfg.Width, cfg.Height, dpi)
+		if fits >= dpi || dpi < locateDPI {
+			return drawn[page], nil
+		}
+		dpi = fits
+	}
 }
 
 // noteRead logs what a read gave back: the numbers read whole and those
@@ -1120,6 +1237,9 @@ func (s *Importer) cutPage(ctx context.Context, b Book, pdf []byte, page int, nu
 	var u Usage
 	small, err := s.Tools.Render(ctx, pdf, []int{page}, locateDPI)
 	if err != nil {
+		if s.Counter != nil && ctx.Err() == nil {
+			return u, s.notDrawn(ctx, b, page, numbers, err)
+		}
 		return u, err
 	}
 	look := small[page]
@@ -1161,10 +1281,10 @@ func (s *Importer) cutPage(ctx context.Context, b Book, pdf []byte, page int, nu
 	if len(asks) == 0 {
 		return u, nil
 	}
-	boxes, used, err := s.locate(ctx, page, look, cfg.Width, cfg.Height, asks)
+	boxes, used, ended := s.locate(ctx, page, look, cfg.Width, cfg.Height, asks)
 	u.add(used)
-	if err != nil {
-		return u, err
+	if ended != nil && len(boxes) == 0 {
+		return u, ended
 	}
 	big, err := s.Tools.Render(ctx, pdf, []int{page}, cutDPI)
 	if err != nil {
@@ -1200,6 +1320,9 @@ func (s *Importer) cutPage(ctx context.Context, b Book, pdf []byte, page int, nu
 			}
 			want := fmt.Sprintf("q%d-%s", n, f.Name)
 			i0 := slices.IndexFunc(boxes, func(b FigureBox) bool { return b.Name == want && b.Found })
+			if i0 < 0 && ended != nil {
+				continue // asked for when the reading goes on
+			}
 			if i0 < 0 {
 				x.Figures[i].Note = "Not found on page " + fmt.Sprint(page) + ": put it in by hand."
 				x.Flags = addFlag(x.Flags, FlagFigureCut)
@@ -1231,7 +1354,29 @@ func (s *Importer) cutPage(ctx context.Context, b Book, pdf []byte, page int, nu
 			return u, err
 		}
 	}
-	return u, nil
+	return u, ended
+}
+
+// notDrawn: a homework's page that can't be drawn has no pictures. Its
+// questions stay, and the teacher puts in what is missing.
+func (s *Importer) notDrawn(ctx context.Context, b Book, page int, numbers []int, why error) error {
+	s.Log.Warn("homework: a page wasn't drawn", "page", page, "err", why)
+	for _, n := range numbers {
+		x, err := b.Question(ctx, n)
+		if err != nil {
+			return err
+		}
+		for i, f := range x.Figures {
+			if f.Page == page && f.Cut == "" {
+				x.Figures[i].Note = "Page " + fmt.Sprint(page) + " couldn't be drawn: put it in by hand."
+				x.Flags = addFlag(x.Flags, FlagFigureCut)
+			}
+		}
+		if err := b.SetFigures(ctx, x); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // fitDPI is the resolution at which a page drawn w × h at dpi fits the
@@ -1410,7 +1555,11 @@ func unreadQuestion(x Question) bool {
 // solveOne is one solution; a failed one is kept with its error (the
 // question is flagged), only the context's end and ErrStop stop the import.
 func (s *Importer) solveOne(ctx context.Context, subject string, x Question) (Solve, Usage, error) {
-	out, u, err := s.Reader.Solve(ctx, s.solveInput(ctx, subject, x))
+	in, err := s.solveInput(ctx, subject, x)
+	if err != nil {
+		return Solve{Model: s.Reader.Model()}, Usage{}, err
+	}
+	out, u, err := s.Reader.Solve(ctx, in)
 	if err != nil {
 		if ctx.Err() != nil || errors.Is(err, ErrStop) {
 			return Solve{Model: s.Reader.Model()}, u, err
@@ -1421,7 +1570,7 @@ func (s *Importer) solveOne(ctx context.Context, subject string, x Question) (So
 }
 
 // solveInput is a question as it is sent to be solved.
-func (s *Importer) solveInput(ctx context.Context, subject string, x Question) SolveInput {
+func (s *Importer) solveInput(ctx context.Context, subject string, x Question) (SolveInput, error) {
 	in := SolveInput{Subject: subject, Type: x.Type, Stem: x.Stem, Choices: x.Choices, Domains: practice.Taxonomy[subject]}
 	if x.Passage != nil {
 		in.Passage = *x.Passage
@@ -1430,11 +1579,15 @@ func (s *Importer) solveInput(ctx context.Context, subject string, x Question) S
 		if f.Cut == "" {
 			continue
 		}
-		if body, err := s.fileBytes(ctx, f.Cut); err == nil {
+		body, err := s.fileBytes(ctx, f.Cut)
+		if errors.Is(err, ErrOffice) {
+			return in, err // not solved without its picture: the storage is down
+		}
+		if err == nil {
 			in.Figures = append(in.Figures, body)
 		}
 	}
-	return in
+	return in, nil
 }
 
 // solved is an answer as it is kept.

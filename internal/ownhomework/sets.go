@@ -68,6 +68,9 @@ type Progress struct {
 	Step    string `json:"step"`
 	Percent int    `json:"percent"`
 	Text    string `json:"text"`
+	// Waiting: it goes on by itself after a while. busy: the AI has much to
+	// do; school: the office has to look at something first.
+	Waiting *string `json:"waiting"`
 }
 
 // Problem is why a set couldn't be read.
@@ -99,6 +102,37 @@ type SetFile struct {
 	Pages *int   `json:"pages"`
 }
 
+const (
+	problemPages   = "too_many_pages"
+	problemStopped = "stopped"
+)
+
+// waiting is what a teacher is told while a reading waits.
+var waiting = map[string]string{
+	"busy":   "Still reading. It takes longer than usual, and goes on by itself. We tell you when it is done.",
+	"school": "The school has to look at this first. You don't have to do anything: the reading goes on by itself after that, and we tell you when it is done.",
+}
+
+// problemOfSet is why a set couldn't be read, with its numbers.
+func problemOfSet(ctx context.Context, q *ownhomeworkdb.Queries, r ownhomeworkdb.HomeworkSet) (Problem, error) {
+	code := r.Problem.String
+	p, ok := problems[code]
+	if !ok {
+		p, code = problems[problemStopped], problemStopped
+	}
+	p.Code = code
+	if code == problemPages && r.Pages.Valid {
+		set, err := q.Settings(ctx)
+		if err != nil {
+			return p, err
+		}
+		if r.Pages.Int32 > int32(set.MaxPages) {
+			p.Message = fmt.Sprintf("This PDF has %d pages. One homework can have up to %d.", r.Pages.Int32, set.MaxPages)
+		}
+	}
+	return p, nil
+}
+
 // problems by code: what is told, and whether going on from where it
 // stopped can help.
 var problems = map[string]Problem{
@@ -106,7 +140,7 @@ var problems = map[string]Problem{
 		WhatToDo: "Upload the pages with the exercises, not the explanations. A photo should be straight and sharp."},
 	"too_many_questions": {Message: "This PDF has too many exercises for one homework.",
 		WhatToDo: "Upload only the pages you want to give: up to 120 questions."},
-	"too_many_pages": {Message: "The PDF has too many pages.", WhatToDo: "Upload only the pages with the homework."},
+	problemPages: {Message: "The PDF has too many pages.", WhatToDo: "Upload only the pages with the homework."}, // problemOfSet says how many
 	"unreadable": {Message: "The PDF couldn't be opened: it may be damaged or behind a password.",
 		WhatToDo: "Open it on your computer or phone, save it as a new PDF, and upload that one."},
 	"unclear": {Message: "Too many of the questions couldn't be read.", WhatToDo: "Upload a sharper scan or a straight photo of the pages."},
@@ -114,7 +148,7 @@ var problems = map[string]Problem{
 		WhatToDo: "Try again next month, or ask the office. Your saved sets can still be given.", CanRetry: true},
 	permissions.CodeAINotAllowed: {Message: "You chose not to let the AI read what you write, so the reading stopped.",
 		WhatToDo: "You can allow it in your settings, then try again.", CanRetry: true},
-	"stopped": {Message: "Reading stopped before the end. Nothing is wrong with your file.", WhatToDo: "Try again: it goes on from where it stopped.", CanRetry: true},
+	problemStopped: {Message: "Reading stopped before the end. Nothing is wrong with your file.", WhatToDo: "Try again: it goes on from where it stopped.", CanRetry: true},
 }
 
 // steps in the order they run, with what is told and the share of the time
@@ -201,15 +235,21 @@ func (s *Service) views(ctx context.Context, rows []ownhomeworkdb.HomeworkSet) (
 			for _, j := range imports {
 				if j.SetID == r.ID && !j.FinishedAt.Valid {
 					x.Progress = progressOf(j.Step, int(j.Done), int(j.Total))
+					if j.Waiting.Valid {
+						why := "school"
+						if j.Waiting.String == waitBusy {
+							why = waitBusy
+						}
+						x.Progress.Waiting, x.Progress.Text = &why, waiting[why]
+					}
 				}
 			}
 		case r.State == dbFailed:
 			x.State = StateFailed
-			p, ok := problems[r.Problem.String]
-			if !ok {
-				p, r.Problem.String = problems["stopped"], "stopped"
+			p, err := problemOfSet(ctx, q, r)
+			if err != nil {
+				return nil, err
 			}
-			p.Code = r.Problem.String
 			x.Problem = &p
 		case x.ToCheck > 0 || x.Questions == 0:
 			x.State = StateCheck
@@ -332,6 +372,9 @@ func (s *Service) DeleteSet(ctx context.Context, teacher int32, id string) error
 			return err
 		}
 		keys = filesOf(r, qs)
+		if err := q.EndImports(ctx, r.ID); err != nil {
+			return err
+		}
 		return q.DeleteSet(ctx, r.ID)
 	})
 	if err != nil || s.store == nil {

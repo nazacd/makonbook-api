@@ -4194,7 +4194,7 @@ solutions), its steps kept in `homework_imports`, so a restart or **Try again** 
 - figures are shown **as they are printed** (no redraw), and each question is cut out of its page as a light JPEG, as is every page;
 - **cheaper models and fewer requests** (the exam library's stay as they are): the cheapest model finds the parts, a middle one (`HOMEWORK_AI_MODEL`) reads
   and solves, with little thinking; what is missing is asked for once; ten questions are solved in one request, each with its explanation, skill and difficulty;
-  a **second solution**, short and thought over longer, only where the PDF's own answer doesn't confirm the first, all of them in one request. There is no
+  a **second solution**, short and thought over longer, only where the PDF's own answer doesn't confirm the first, twenty in one request. There is no
   third: what still differs is the teacher's to decide;
 - **no question is lost without a word** (`internal/examtests/reading.go`): the first look's numbers aren't trusted. After the pages were read, their questions are listed once more; the pages the first look left out are looked at too. What is on
   a list and wasn't read, or is a gap in a row of numbers, is asked for once more by its label. The two looks may write labels differently (`Q1`, `No 1`, `I.1`, a Cyrillic а): they are compared in a normal form, then without a part's letter, and
@@ -4203,11 +4203,20 @@ solutions), its steps kept in `homework_imports`, so a restart or **Try again** 
   "The PDF seems to have 10 questions, we read 8: 5 and 9 are missing". A question read twice is there once; a picture named only in the text gets its place and a flag;
 - the PDF's own answers go to the questions with the same printed number and letter (`label`), never by counting where one could be missing. A sheet lettered а, б, в, г whose key was read as a, b, c, d goes by the place in the alphabet; where two alphabets don't agree, no answer is taken;
 - at most 120 questions, counted as they are read; 60 % of a part must be read whole. An answer too long to type isn't cut: the question is to check;
-- **an answer that can't be used ends nothing by itself** (`internal/examtests/asking.go`). It may never have fitted the schema (`schema_enforcement_failed`), been cut off, or been declined. The request then goes once to a second
-  model with twice the room to answer, not to the same one in the same way. The places of questions and pictures are asked for at most six at a time, and those not found out once more, half as many at once; then the page itself is shown,
-  and a picture is put in by hand. Without the PDF's answers every question is solved twice; a question without a solution is the teacher's. The prompt names the schema's keys with an example, and what the prompt lets the AI leave open can be null.
-  Each failed request is logged with its step, page, model and request id, never with what the page says;
-- when the provider doesn't answer (after several tries), the reading stops (`stopped`) and **goes on from there** when it is tried again: every answered request is kept, and none is paid for twice.
+- **no single request ends a reading** (`internal/examtests/asking.go`). An answer may never have fitted the schema (`schema_enforcement_failed`), been cut off or declined, or the request itself was refused (400, 413). It then goes once to a second
+  model with twice the room to answer (a page 16,000 tokens and then 32,000), not to the same one in the same way. Next comes a smaller piece, and at last it is done without:
+  the parts → all pages are one part; a page → alone with the page after it, then as a picture, then its questions, as far as the count or the row of numbers knows them, have their places for the teacher, or the page has one place, and the note says "Page 7 couldn't be read". Such a set always has something to check; the count → what was read; the PDF's
+  answers → a page at a time, then every question is solved twice; the places of questions and pictures → six at a time, half as many at once, then the page itself is shown and a picture is put in by hand;
+  solving → half as many questions at once, then they are the teacher's. A page that can't be drawn has no picture. Only when not one page gives a question is it `stopped`, and trying again asks for all of it.
+  The prompts name the schema's keys with an example, and what a prompt lets the AI leave open can be null;
+- **busy or unreachable** (429, 5xx, a broken answer, no answer; the storage for a moment; a job of over 40 minutes): the reading goes on **by itself** from where it stopped, after 1, 2, 5, 10, 15, 20, 30 and 30 minutes. Every answered request is
+  kept, and none is paid for twice. The set stays `reading`, `progress.waiting` is `busy` and its text says that it takes longer than usual; the notification comes when it is done. One answer, usable or not, and the pauses begin again; those for the office are counted apart. What the first model gave nothing to use for goes to the second at once after a pause. After the last pause without any answer it is `stopped`;
+- **what only the office can solve**: the key is refused (401), no money on the account or a spending limit (402, a 429 with that code), a model not allowed (403, 404), everything refused (`ai_account`), the storage down for longer than two pauses, or the month's money. No
+  credit can come as a 400 like any faulty request, in words that may change; so after a 400 the smallest request there is tells whether the account or that one request is at fault (and when it isn't answered, the reading waits). One model not allowed while the other works: told and shown in the same way until that model answers, and the reading goes on: what would go to the missing one goes to the other in a smaller piece, or is done without. The same when only the second model is busy, after three pauses (8 minutes). One message goes to the alerts chat, and a line stands in the panel (46.10) with the provider's words. The teacher reads
+  "The school has to look at this first" (`progress.waiting`: `school`) and has nothing to do. The reading looks again every 2 to 30 minutes, for 40 days at most; the first request that is answered wakes the others, and so does more money for the month;
+- **one PDF has a ceiling**, all its tries together: one and a half times what it is let in by (46.10), and 1.8 cents for each question, and what was running when it was reached, at the usual model's prices (a dearer one's in proportion). So $0.72 + $0.36 for 4 pages with 20 questions, $1.80 + $1.06 for 10 pages with 59; usually it
+  is far below. Past it nothing more is asked, and what isn't done yet is the teacher's;
+- **each failed request** is in the worker's log (`a request failed`) and in the panel's list, with step, page, model, status, kind and request id; never with what the page says.
 
 **What it costs**: an estimate by the list prices of 25 December 2026 (`internal/examtests/prices.go`), for a sheet of 4 pages with 20 questions, 4 of them with a picture.
 Assumed: 5,000 tokens a page of a PDF (the provider says 1,500 to 3,000 for its text, and its picture besides) and 2,835 for a page drawn at 150 dpi; 250 written for a question copied, 170 for a solution, 70 for a
@@ -4224,11 +4233,11 @@ second one; thinking of 300 a page, 350 a question, and 600 the second time.
 | **Together, a PDF without answers** | 13 | | | **$0.46** |
 | **With its own answers** (reading them $0.017; 2 of 20 solved again, $0.017) | 14 | | | **$0.34** |
 
-Twice as much thinking makes it about $0.67. English texts and more questions a page cost more; the first real imports show what is true (`homework_costs`).
+The first real PDF (10 pages, 59 questions, nearly all of them pictures, no answers) cost $0.20 to read and $0.01 to count. With more than six questions and pictures on a page, finding them takes another request ($0.01). Twice as much thinking makes the sheet above about $0.67. English texts and more questions a page cost more; the first real imports show what is true (`homework_costs`).
 
 The teacher gets a notification (kind `homework`, category `teaching`): "Ready to check", "Ready to give", or "Couldn't read" with a plain
-reason and what to do (`problem`: `no_questions`, `too_many_questions`, `too_many_pages`, `unreadable`, `unclear`, `stopped`, `ai_not_allowed`, `month_limit`; the last three can be
-tried again).
+reason and what to do (`problem`: `no_questions`, `too_many_questions`, `too_many_pages`, `unreadable`, `unclear`, `stopped`, `ai_not_allowed`; the last two can be
+tried again, as can a `month_limit` from before 00107). `too_many_pages` says how many the PDF has and how many it may have.
 
 ### 46.4 Checking
 - **To check** are the questions with a flag: two solutions differ, the PDF's own key says otherwise, not solved, part of it unread, a
@@ -4285,11 +4294,13 @@ switches off like any other, 39.5). A pass that comes more than 90 minutes late 
 **Homework** (13.1): *Groups without homework* (`homework`: managers, admins for their branches, the CEO and the IT moderator): the groups with a lesson in the last two weeks that had none, by branch and name, each lesson with what it had; no
 counts by teacher, no ranking; the reminder's switch for a group, and for all (not a branch admin). *Imports* (`homework_costs`: the CEO and the IT moderator): the import's switch (off at first) and limits, and what reading cost by month and teacher, in dollars and tokens.
 **The monthly ceiling** (`month_dollars`, 50 at first; what is used and left is beside it). Each request's tokens and price are written down as it is answered (`homework_costs`), in the month it was made. An upload is let in while about
-what it will cost ($0.12 a page, $0.30 at least) is left, besides what those waiting still need: else `429 import_month_limit` and `why_off: month_limit`. The worker looks again before every request, holding back what the
-requests under way may cost; a reading that comes to the end of the money stops there (`problem.code: month_limit`), keeps what was read, and goes on next month, or once the office raises the sum.
+what it will cost ($0.12 a page, $0.30 at least) is left, besides what those waiting still need: else `429 import_month_limit` and `why_off: month_limit`. The worker looks again before every request, holding back the most
+the requests under way may cost (all their room to answer). One that doesn't fit beside them waits for them, and alone it is sent while there is money at all: the limit is passed by one request at the most; a reading that comes to the end of the money waits (46.3), keeps what was read, and goes on by itself next month, or once the office raises the sum.
 A model without a known price is counted at the dearest one's.
 
-`/v1/admin/homework/settings`, `…/groups`, `…/groups/{id}/reminders`, `…/usage`.
+**The latest imports** (`homework_costs`): 30 at a time, with teacher, state, cost and the requests that failed (kept for 90 days, 30 at a time); above everything, what only the office can solve, with what to do.
+
+`/v1/admin/homework/settings`, `…/groups`, `…/groups/{id}/reminders`, `…/usage`, `…/imports`, `…/imports/{id}/failures`.
 
 ### 46.11 Tables
 ```
@@ -4299,7 +4310,9 @@ homework_sets            (id uuid) teacher_id, title, subject, state reading|fai
                          old_files, archived_at, created_at, updated_at
 homework_set_questions   (id uuid) set_id, number, label, module, type, passage, stem, choices, figures, correct, accepted, explanation, domain, skill,
                          difficulty, source_key, solves, flags, unclear, page, cut, left_out, checked_at, edited_at, version, list_order, list_order_set (00106)
-homework_imports         (id) set_id (null once deleted), teacher_id, pages, questions, step, done, total, data, error, model, attempts, …
+homework_imports         (id) set_id (null once deleted), teacher_id, pages, questions, step, done, total, data, error, model, attempts, waiting, busy_waits, office_waits, office_since, wait_until (00107), …
+homework_failures        (id) import_id, at, step, page, model, status, kind, request_id, message, tokens_out (00107)
+homework_office_problems (code ai_key|ai_money|ai_model|ai_account|storage|month_limit, model) message, since, seen_at, told_at, over_at (00107)
 homework_costs           (import_id, month, step outline|read|count|key|pictures|solve|again) requests, tokens_in, tokens_out, cost_micro (millionths of a dollar)
 homework_uploads         (teacher_id, key) size, name, subject, title, set_id;  homework_upload_parts (upload_id, n) body
 homework_gives           (teacher_id, key, group_id) assignment_id, had_before_at

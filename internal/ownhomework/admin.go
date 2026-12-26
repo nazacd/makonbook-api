@@ -104,7 +104,13 @@ func (s *Service) SaveSettings(ctx context.Context, by string, in SettingsChange
 				x.to(*x.v)
 			}
 		}
-		return q.SaveSettings(ctx, p)
+		if err := q.SaveSettings(ctx, p); err != nil {
+			return err
+		}
+		if p.MonthDollars > r.MonthDollars {
+			return q.WakeImports(ctx, []string{problemMonth}) // there may be money again
+		}
+		return nil
 	})
 	if err != nil {
 		return Settings{}, err

@@ -41,6 +41,38 @@ func (q *Queries) AddCost(ctx context.Context, arg AddCostParams) error {
 	return err
 }
 
+const addFailure = `-- name: AddFailure :exec
+INSERT INTO homework_failures (import_id, step, page, model, status, kind, request_id, message, tokens_out)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+`
+
+type AddFailureParams struct {
+	ImportID  int64
+	Step      string
+	Page      pgtype.Int4
+	Model     string
+	Status    pgtype.Int4
+	Kind      string
+	RequestID string
+	Message   string
+	TokensOut int64
+}
+
+func (q *Queries) AddFailure(ctx context.Context, arg AddFailureParams) error {
+	_, err := q.db.Exec(ctx, addFailure,
+		arg.ImportID,
+		arg.Step,
+		arg.Page,
+		arg.Model,
+		arg.Status,
+		arg.Kind,
+		arg.RequestID,
+		arg.Message,
+		arg.TokensOut,
+	)
+	return err
+}
+
 const addOldFiles = `-- name: AddOldFiles :exec
 UPDATE homework_sets SET old_files = old_files || $1::text[] WHERE id = $2
 `
@@ -80,15 +112,15 @@ func (q *Queries) BeatImport(ctx context.Context, id int64) error {
 }
 
 const claimImport = `-- name: ClaimImport :one
-UPDATE homework_imports SET heartbeat_at = now(), attempts = attempts + 1
+UPDATE homework_imports SET heartbeat_at = now(), attempts = attempts + 1, wait_until = NULL
 WHERE id = (SELECT id FROM homework_imports
             WHERE finished_at IS NULL AND set_id IS NOT NULL
-              AND (heartbeat_at IS NULL OR heartbeat_at < now() - interval '3 minutes')
+              AND (heartbeat_at IS NULL OR heartbeat_at < now() - interval '3 minutes') AND (wait_until IS NULL OR wait_until <= now())
             ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED)
-RETURNING id, set_id, teacher_id, pages, questions, step, done, total, data, error, model, attempts, created_at, heartbeat_at, finished_at
+RETURNING id, set_id, teacher_id, pages, questions, step, done, total, data, error, model, attempts, created_at, heartbeat_at, finished_at, waiting, busy_waits, office_waits, office_since, wait_until
 `
 
-// The next to run: queued, or one whose worker stopped beating.
+// The next to run: queued, one whose pause is over, or one whose worker stopped beating.
 func (q *Queries) ClaimImport(ctx context.Context) (HomeworkImport, error) {
 	row := q.db.QueryRow(ctx, claimImport)
 	var i HomeworkImport
@@ -108,6 +140,11 @@ func (q *Queries) ClaimImport(ctx context.Context) (HomeworkImport, error) {
 		&i.CreatedAt,
 		&i.HeartbeatAt,
 		&i.FinishedAt,
+		&i.Waiting,
+		&i.BusyWaits,
+		&i.OfficeWaits,
+		&i.OfficeSince,
+		&i.WaitUntil,
 	)
 	return i, err
 }
@@ -250,6 +287,15 @@ func (q *Queries) DropModulesAfter(ctx context.Context, arg DropModulesAfterPara
 	return err
 }
 
+const dropOldFailures = `-- name: DropOldFailures :exec
+DELETE FROM homework_failures WHERE at < now() - interval '90 days'
+`
+
+func (q *Queries) DropOldFailures(ctx context.Context) error {
+	_, err := q.db.Exec(ctx, dropOldFailures)
+	return err
+}
+
 const dropOldReminders = `-- name: DropOldReminders :exec
 DELETE FROM notifications WHERE person_kind = 'teacher' AND person_id = $1 AND kind = 'homework' AND collapse_key = 'give-homework'
   AND read_at IS NULL
@@ -306,8 +352,18 @@ func (q *Queries) DropSpareUploads(ctx context.Context, arg DropSpareUploadsPara
 	return err
 }
 
+const endImports = `-- name: EndImports :exec
+UPDATE homework_imports SET finished_at = now(), waiting = NULL, wait_until = NULL WHERE set_id = $1 AND finished_at IS NULL
+`
+
+// A deleted set's reading is over.
+func (q *Queries) EndImports(ctx context.Context, setID pgtype.UUID) error {
+	_, err := q.db.Exec(ctx, endImports, setID)
+	return err
+}
+
 const finishImport = `-- name: FinishImport :exec
-UPDATE homework_imports SET finished_at = now(), heartbeat_at = now(), error = $1,
+UPDATE homework_imports SET finished_at = now(), heartbeat_at = now(), error = $1, waiting = NULL, wait_until = NULL,
        questions = (SELECT count(*) FROM homework_set_questions q WHERE q.set_id = homework_imports.set_id)
 WHERE homework_imports.id = $2
 `
@@ -666,6 +722,16 @@ func (q *Queries) HadSet(ctx context.Context, arg HadSetParams) ([]HadSetRow, er
 	return items, nil
 }
 
+const importAnswered = `-- name: ImportAnswered :exec
+UPDATE homework_imports SET waiting = NULL, busy_waits = 0, office_waits = 0, office_since = NULL WHERE id = $1 AND (waiting IS NOT NULL OR busy_waits + office_waits > 0)
+`
+
+// The AI answers again.
+func (q *Queries) ImportAnswered(ctx context.Context, id int64) error {
+	_, err := q.db.Exec(ctx, importAnswered, id)
+	return err
+}
+
 const importCost = `-- name: ImportCost :many
 SELECT step, sum(cost_micro)::bigint AS cost_micro FROM homework_costs WHERE import_id = $1 GROUP BY step ORDER BY step
 `
@@ -696,6 +762,17 @@ func (q *Queries) ImportCost(ctx context.Context, importID int64) ([]ImportCostR
 	return items, nil
 }
 
+const importExists = `-- name: ImportExists :one
+SELECT EXISTS (SELECT 1 FROM homework_imports WHERE id = $1)
+`
+
+func (q *Queries) ImportExists(ctx context.Context, id int64) (bool, error) {
+	row := q.db.QueryRow(ctx, importExists, id)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
 const importPages = `-- name: ImportPages :exec
 UPDATE homework_imports SET pages = $1 WHERE id = $2
 `
@@ -708,6 +785,31 @@ type ImportPagesParams struct {
 func (q *Queries) ImportPages(ctx context.Context, arg ImportPagesParams) error {
 	_, err := q.db.Exec(ctx, importPages, arg.Pages, arg.ID)
 	return err
+}
+
+const importWaits = `-- name: ImportWaits :one
+SELECT waiting, busy_waits, office_waits, coalesce(extract(epoch FROM now() - office_since) / 86400, 0)::int AS office_days FROM homework_imports WHERE id = $1
+`
+
+type ImportWaitsRow struct {
+	Waiting     pgtype.Text
+	BusyWaits   int32
+	OfficeWaits int32
+	OfficeDays  int32
+}
+
+// How often in a row a reading waited for each, and for how many days for the
+// office.
+func (q *Queries) ImportWaits(ctx context.Context, id int64) (ImportWaitsRow, error) {
+	row := q.db.QueryRow(ctx, importWaits, id)
+	var i ImportWaitsRow
+	err := row.Scan(
+		&i.Waiting,
+		&i.BusyWaits,
+		&i.OfficeWaits,
+		&i.OfficeDays,
+	)
+	return i, err
 }
 
 const importsBy = `-- name: ImportsBy :one
@@ -975,7 +1077,7 @@ func (q *Queries) LastGiven(ctx context.Context, groups []int32) ([]LastGivenRow
 }
 
 const lastImports = `-- name: LastImports :many
-SELECT DISTINCT ON (set_id) id, set_id, step, done, total, error, finished_at, attempts
+SELECT DISTINCT ON (set_id) id, set_id, step, done, total, error, finished_at, attempts, waiting
 FROM homework_imports WHERE set_id = ANY ($1::uuid[]) ORDER BY set_id, id DESC
 `
 
@@ -988,6 +1090,7 @@ type LastImportsRow struct {
 	Error      pgtype.Text
 	FinishedAt pgtype.Timestamptz
 	Attempts   int32
+	Waiting    pgtype.Text
 }
 
 // Each set's latest reading.
@@ -1009,6 +1112,7 @@ func (q *Queries) LastImports(ctx context.Context, ids []pgtype.UUID) ([]LastImp
 			&i.Error,
 			&i.FinishedAt,
 			&i.Attempts,
+			&i.Waiting,
 		); err != nil {
 			return nil, err
 		}
@@ -1281,6 +1385,96 @@ func (q *Queries) LockUpload(ctx context.Context, arg LockUploadParams) (Homewor
 	return i, err
 }
 
+const modelAllowed = `-- name: ModelAllowed :exec
+UPDATE homework_office_problems SET over_at = now() WHERE over_at IS NULL AND code = 'ai_model' AND model = $1
+`
+
+// The account may use the model: it answered.
+func (q *Queries) ModelAllowed(ctx context.Context, model string) error {
+	_, err := q.db.Exec(ctx, modelAllowed, model)
+	return err
+}
+
+const officeNotTold = `-- name: OfficeNotTold :exec
+UPDATE homework_office_problems SET told_at = NULL WHERE code = $1 AND model = $2
+`
+
+type OfficeNotToldParams struct {
+	Code  string
+	Model string
+}
+
+func (q *Queries) OfficeNotTold(ctx context.Context, arg OfficeNotToldParams) error {
+	_, err := q.db.Exec(ctx, officeNotTold, arg.Code, arg.Model)
+	return err
+}
+
+const officeOver = `-- name: OfficeOver :exec
+UPDATE homework_office_problems SET over_at = now() WHERE over_at IS NULL AND code = ANY ($1::text[])
+`
+
+func (q *Queries) OfficeOver(ctx context.Context, codes []string) error {
+	_, err := q.db.Exec(ctx, officeOver, codes)
+	return err
+}
+
+const officeProblem = `-- name: OfficeProblem :exec
+
+INSERT INTO homework_office_problems AS p (code, model, message) VALUES ($1, $2, $3)
+ON CONFLICT (code, model) DO UPDATE SET message = EXCLUDED.message, seen_at = now(), since = CASE WHEN p.over_at IS NULL THEN p.since ELSE now() END, over_at = NULL
+`
+
+type OfficeProblemParams struct {
+	Code    string
+	Model   string
+	Message string
+}
+
+// What only the office can solve ----------------------------------------------------------------
+// It is there (again). since: this time.
+func (q *Queries) OfficeProblem(ctx context.Context, arg OfficeProblemParams) error {
+	_, err := q.db.Exec(ctx, officeProblem, arg.Code, arg.Model, arg.Message)
+	return err
+}
+
+const officeProblems = `-- name: OfficeProblems :many
+SELECT code, model, message, since FROM homework_office_problems
+WHERE over_at IS NULL AND (code <> 'ai_model' OR seen_at > now() - interval '2 days') ORDER BY since, code, model
+`
+
+type OfficeProblemsRow struct {
+	Code    string
+	Model   string
+	Message string
+	Since   pgtype.Timestamptz
+}
+
+// A model nobody asked for two days isn't one of those used any longer.
+func (q *Queries) OfficeProblems(ctx context.Context) ([]OfficeProblemsRow, error) {
+	rows, err := q.db.Query(ctx, officeProblems)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []OfficeProblemsRow
+	for rows.Next() {
+		var i OfficeProblemsRow
+		if err := rows.Scan(
+			&i.Code,
+			&i.Model,
+			&i.Message,
+			&i.Since,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const ownQuestions = `-- name: OwnQuestions :many
 SELECT q.id, q.set_id, q.number, q.label, q.module, q.type, q.passage, q.stem, q.choices, q.figures, q.correct, q.accepted, q.explanation, q.domain, q.skill, q.difficulty, q.source_key, q.solves, q.flags, q.unclear, q.page, q.cut, q.left_out, q.checked_at, q.edited_at, q.version, q.list_order, q.list_order_set, s.subject, ai_refused('teacher', s.teacher_id)::bool AS no_ai FROM homework_set_questions q JOIN homework_sets s ON s.id = q.set_id WHERE q.id = ANY ($1::uuid[])
 `
@@ -1359,6 +1553,125 @@ func (q *Queries) OwnQuestions(ctx context.Context, ids []pgtype.UUID) ([]OwnQue
 			&i.ListOrderSet,
 			&i.Subject,
 			&i.NoAi,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const panelFailures = `-- name: PanelFailures :many
+SELECT id, import_id, at, step, page, model, status, kind, request_id, message, tokens_out FROM homework_failures WHERE import_id = $1 AND ($2::bigint = 0 OR id < $2) ORDER BY id DESC LIMIT $3
+`
+
+type PanelFailuresParams struct {
+	ImportID int64
+	Before   int64
+	Most     int32
+}
+
+// One reading's failed requests, the latest first.
+func (q *Queries) PanelFailures(ctx context.Context, arg PanelFailuresParams) ([]HomeworkFailure, error) {
+	rows, err := q.db.Query(ctx, panelFailures, arg.ImportID, arg.Before, arg.Most)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []HomeworkFailure
+	for rows.Next() {
+		var i HomeworkFailure
+		if err := rows.Scan(
+			&i.ID,
+			&i.ImportID,
+			&i.At,
+			&i.Step,
+			&i.Page,
+			&i.Model,
+			&i.Status,
+			&i.Kind,
+			&i.RequestID,
+			&i.Message,
+			&i.TokensOut,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const panelImports = `-- name: PanelImports :many
+SELECT i.id, i.created_at, i.finished_at, i.pages, i.questions, i.step, i.done, i.total, i.error, i.waiting, i.wait_until, i.attempts, (s.id IS NULL)::bool AS gone, s.problem,
+       coalesce(t.first_name_custom, t.first_name)::text AS first_name, coalesce(t.last_name_custom, t.last_name)::text AS last_name,
+       (SELECT coalesce(sum(c.cost_micro), 0) FROM homework_costs c WHERE c.import_id = i.id)::bigint AS cost_micro,
+       (SELECT count(*) FROM homework_failures f WHERE f.import_id = i.id)::int AS failures
+FROM homework_imports i JOIN teachers t ON t.id = i.teacher_id LEFT JOIN homework_sets s ON s.id = i.set_id
+WHERE $1::bigint = 0 OR i.id < $1
+ORDER BY i.id DESC LIMIT $2
+`
+
+type PanelImportsParams struct {
+	Before int64
+	Most   int32
+}
+
+type PanelImportsRow struct {
+	ID         int64
+	CreatedAt  pgtype.Timestamptz
+	FinishedAt pgtype.Timestamptz
+	Pages      int32
+	Questions  int32
+	Step       string
+	Done       int32
+	Total      int32
+	Error      pgtype.Text
+	Waiting    pgtype.Text
+	WaitUntil  pgtype.Timestamptz
+	Attempts   int32
+	Gone       bool
+	Problem    pgtype.Text
+	FirstName  string
+	LastName   string
+	CostMicro  int64
+	Failures   int32
+}
+
+// The latest readings, for the panel. gone: their set was deleted.
+func (q *Queries) PanelImports(ctx context.Context, arg PanelImportsParams) ([]PanelImportsRow, error) {
+	rows, err := q.db.Query(ctx, panelImports, arg.Before, arg.Most)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []PanelImportsRow
+	for rows.Next() {
+		var i PanelImportsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.CreatedAt,
+			&i.FinishedAt,
+			&i.Pages,
+			&i.Questions,
+			&i.Step,
+			&i.Done,
+			&i.Total,
+			&i.Error,
+			&i.Waiting,
+			&i.WaitUntil,
+			&i.Attempts,
+			&i.Gone,
+			&i.Problem,
+			&i.FirstName,
+			&i.LastName,
+			&i.CostMicro,
+			&i.Failures,
 		); err != nil {
 			return nil, err
 		}
@@ -1649,7 +1962,7 @@ func (q *Queries) ReminderOn(ctx context.Context, groupID int32) error {
 }
 
 const reopenImport = `-- name: ReopenImport :exec
-UPDATE homework_imports SET finished_at = NULL, error = NULL, heartbeat_at = NULL, attempts = 0 WHERE id = $1
+UPDATE homework_imports SET finished_at = NULL, error = NULL, heartbeat_at = NULL, attempts = 0, busy_waits = 0, office_waits = 0, office_since = NULL WHERE id = $1
 `
 
 func (q *Queries) ReopenImport(ctx context.Context, id int64) error {
@@ -2264,6 +2577,26 @@ func (q *Queries) TellOnce(ctx context.Context, arg TellOnceParams) (int64, erro
 	return result.RowsAffected(), nil
 }
 
+const toTellOffice = `-- name: ToTellOffice :execrows
+UPDATE homework_office_problems SET told_at = now()
+WHERE code = $1 AND model = $2 AND over_at IS NULL AND (told_at IS NULL OR (since > told_at AND told_at < now() - interval '6 hours'))
+`
+
+type ToTellOfficeParams struct {
+	Code  string
+	Model string
+}
+
+// Whoever changes the row tells the chat: once until it is solved, and when it
+// comes back, not twice in six hours.
+func (q *Queries) ToTellOffice(ctx context.Context, arg ToTellOfficeParams) (int64, error) {
+	result, err := q.db.Exec(ctx, toTellOffice, arg.Code, arg.Model)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const touchSet = `-- name: TouchSet :exec
 UPDATE homework_sets SET updated_at = now() WHERE id = $1
 `
@@ -2466,21 +2799,67 @@ func (q *Queries) UsageByMonth(ctx context.Context, arg UsageByMonthParams) ([]U
 	return items, nil
 }
 
+const waitBusy = `-- name: WaitBusy :exec
+UPDATE homework_imports SET waiting = 'busy', busy_waits = busy_waits + 1, wait_until = now() + make_interval(secs => $1::int), heartbeat_at = NULL, attempts = 0
+WHERE id = $2 AND finished_at IS NULL
+`
+
+type WaitBusyParams struct {
+	Seconds int32
+	ID      int64
+}
+
+// A pause because nobody answers: the reading goes on by itself after it.
+func (q *Queries) WaitBusy(ctx context.Context, arg WaitBusyParams) error {
+	_, err := q.db.Exec(ctx, waitBusy, arg.Seconds, arg.ID)
+	return err
+}
+
+const waitOffice = `-- name: WaitOffice :exec
+UPDATE homework_imports SET waiting = $1, busy_waits = 0, office_waits = office_waits + 1, office_since = coalesce(office_since, now()),
+       wait_until = now() + make_interval(secs => $2::int), heartbeat_at = NULL, attempts = 0
+WHERE id = $3 AND finished_at IS NULL
+`
+
+type WaitOfficeParams struct {
+	Waiting pgtype.Text
+	Seconds int32
+	ID      int64
+}
+
+// A pause for the office. Somebody did answer, so the others' count begins anew.
+func (q *Queries) WaitOffice(ctx context.Context, arg WaitOfficeParams) error {
+	_, err := q.db.Exec(ctx, waitOffice, arg.Waiting, arg.Seconds, arg.ID)
+	return err
+}
+
 const waitingCost = `-- name: WaitingCost :one
 SELECT coalesce(sum(greatest(0, greatest($1::bigint, i.pages * $2::bigint)
          - (SELECT coalesce(sum(c.cost_micro), 0) FROM homework_costs c WHERE c.import_id = i.id))), 0)::bigint
-FROM homework_imports i WHERE i.finished_at IS NULL AND i.set_id IS NOT NULL
+FROM homework_imports i WHERE i.finished_at IS NULL AND i.set_id IS NOT NULL AND ($3::bigint = 0 OR i.id <= $3)
 `
 
 type WaitingCostParams struct {
 	Least int64
 	Page  int64
+	Upto  int64
 }
 
-// About what the imports let in and not finished still need.
+// About what the imports let in and not finished still need; upto: only that
+// one and those let in before it (0: all).
 func (q *Queries) WaitingCost(ctx context.Context, arg WaitingCostParams) (int64, error) {
-	row := q.db.QueryRow(ctx, waitingCost, arg.Least, arg.Page)
+	row := q.db.QueryRow(ctx, waitingCost, arg.Least, arg.Page, arg.Upto)
 	var column_1 int64
 	err := row.Scan(&column_1)
 	return column_1, err
+}
+
+const wakeImports = `-- name: WakeImports :exec
+UPDATE homework_imports SET wait_until = now() WHERE finished_at IS NULL AND wait_until > now() AND waiting = ANY ($1::text[])
+`
+
+// Those that wait for one of these go on now.
+func (q *Queries) WakeImports(ctx context.Context, waiting []string) error {
+	_, err := q.db.Exec(ctx, wakeImports, waiting)
+	return err
 }

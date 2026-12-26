@@ -166,5 +166,5 @@ func outcomeRow(o Outcome) examtestsdb.SetOutcomeParams {
 
 // The light pictures are homework's (QuestionCuts); a test with a few
 // questions fewer than the PDF seems to have shows it by its count.
-func (b *testBook) SetPage(context.Context, int, string) error                { return nil }
-func (b *testBook) Short(context.Context, int, int, []string, []string) error { return nil }
+func (b *testBook) SetPage(context.Context, int, string) error                       { return nil }
+func (b *testBook) Short(context.Context, int, int, []string, []string, []int) error { return nil }

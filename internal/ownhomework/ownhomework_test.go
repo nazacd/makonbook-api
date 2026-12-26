@@ -16,6 +16,7 @@ import (
 )
 
 func TestUpload(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	home := w.do(200, "GET", base, w.teacher, nil)
 	if l := obj(home["import"]); l["on"] != true || l["max_bytes"] != 20.0*(1<<20) || l["max_pages"] != 40.0 || l["left_today"] != 5.0 {
@@ -128,6 +129,7 @@ func TestUpload(t *testing.T) {
 }
 
 func TestImportAndCheck(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	set := w.imported()
 	view := w.do(200, "GET", base+"/sets/"+set, w.teacher, nil)
@@ -232,6 +234,7 @@ func TestImportAndCheck(t *testing.T) {
 }
 
 func TestImportFails(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	upload := func(n int) string {
 		_, set := w.upload(w.teacher, n, madeUp(1000+n, 7))
@@ -264,14 +267,17 @@ func TestImportFails(t *testing.T) {
 		t.Errorf("damaged: %v", p)
 	}
 	w.tools.err, w.tools.pages = nil, 41
-	if p := problem(upload(4)); p["code"] != "too_many_pages" {
+	if p := problem(upload(4)); p["code"] != "too_many_pages" || p["message"] != "This PDF has 41 pages. One homework can have up to 40." {
 		t.Errorf("too long: %v", p)
 	}
 	w.tools.pages = 2
 
-	// It stops while reading: told, and tried again from where it was.
-	w.reader.fail = "read"
+	// It stopped, as the last thing: told, and tried again from where it was.
+	w.reader.away = "read"
 	set := upload(5)
+	w.exec(`UPDATE homework_imports SET busy_waits = 8 WHERE finished_at IS NULL`)
+	w.later()
+	w.reader.away = ""
 	if p := problem(set); p["code"] != "stopped" || p["can_retry"] != true {
 		t.Fatalf("stopped: %v", p)
 	}
@@ -299,6 +305,7 @@ func TestImportFails(t *testing.T) {
 }
 
 func TestGiveAndResults(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	set := w.imported()
 	e := w.refused(409, CodeSetNotReady, "POST", base+"/give", w.teacher, body{"key": key(1), "set_id": set, "group_ids": []int{100}})
@@ -445,6 +452,7 @@ func TestGiveAndResults(t *testing.T) {
 
 // A teacher's questions never turn up where the bank's do.
 func TestApartFromTheBank(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	set := w.ready()
 	w.do(200, "POST", base+"/give", w.teacher, body{"key": key(1), "set_id": set, "group_ids": []int{100}})
@@ -476,6 +484,7 @@ func TestApartFromTheBank(t *testing.T) {
 }
 
 func TestEditing(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	set := w.imported()
 	two := w.questions(set)[1]

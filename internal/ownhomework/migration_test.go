@@ -10,6 +10,7 @@ import (
 // Down with rows, and up again: the schema is what it was, and other work
 // stays.
 func TestMigrationsWithRows(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	set := w.ready()
 	w.do(200, "POST", base+"/give", w.teacher, body{"key": key(1), "set_id": set, "group_ids": []int{100}})

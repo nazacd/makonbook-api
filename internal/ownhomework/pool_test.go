@@ -10,6 +10,7 @@ import (
 // More taps at once than the pool has connections: none of them waits for a
 // second connection while it holds one.
 func TestManyAtOnce(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	w.exec(`UPDATE homework_settings SET per_day = 100`)
 	n := int(w.pool.Config().MaxConns) * 3

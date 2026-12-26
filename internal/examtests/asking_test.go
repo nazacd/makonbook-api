@@ -1,10 +1,16 @@
 package examtests
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
+
+	"github.com/anthropics/anthropic-sdk-go/v2/option"
 )
 
 // fits checks a value against a schema, as far as ours go.
@@ -170,5 +176,144 @@ func TestSecondModel(t *testing.T) {
 	}
 	if _, _, err := c.ForHomework(SecondModel).Locate(t.Context(), []byte("png"), 10, 10, []FigureAsk{{Name: "q1"}}); err != nil || p.sent[3].Model != HomeworkModel {
 		t.Errorf("the other way round: %v", err)
+	}
+}
+
+// What a refused request means: wait, call the office, or ask in another way.
+func TestRequestFailed(t *testing.T) {
+	const words = "Something about the account"
+	coded := func(status int, kind, code string) fail {
+		return fail{status, `{"type": "error", "error": {"type": "` + kind + `", "message": "x", "details": {"error_code": "` + code + `"}}}`}
+	}
+	for name, x := range map[string]struct {
+		fails  []fail
+		is     error
+		office string
+		sent   int
+	}{
+		"busy":                     {[]fail{refusal(529, "overloaded_error", "x")}, ErrAway, "", 1},
+		"too many requests":        {[]fail{refusal(429, "rate_limit_error", "x")}, ErrAway, "", 1},
+		"down":                     {[]fail{refusal(500, "api_error", "x")}, ErrAway, "", 1},
+		"a proxy's page":           {[]fail{{502, "<html>"}}, ErrAway, "", 1},
+		"busy in the middle":       {[]fail{refusal(200, "overloaded_error", "x")}, ErrAway, "", 1},
+		"the key":                  {[]fail{refusal(401, "authentication_error", "x")}, ErrOffice, OfficeKey, 1},
+		"the bill":                 {[]fail{refusal(402, "billing_error", "x")}, ErrOffice, OfficeMoney, 1},
+		"a spending limit":         {[]fail{coded(429, "rate_limit_error", "enforced_spend_limit_reached")}, ErrOffice, OfficeMoney, 1},
+		"the model":                {[]fail{refusal(404, "not_found_error", "x"), refusal(404, "not_found_error", "x")}, ErrOffice, OfficeModel, 2},
+		"only the first model":     {[]fail{refusal(404, "not_found_error", "x"), {}}, nil, "", 2},
+		"not allowed":              {[]fail{refusal(403, "permission_error", "x"), refusal(529, "overloaded_error", "x")}, ErrAway, "", 2},
+		"no credit":                {[]fail{refusal(400, "invalid_request_error", words), refusal(400, "invalid_request_error", words)}, ErrOffice, OfficeAccount, 2},
+		"no credit, then busy":     {[]fail{refusal(400, "invalid_request_error", words), refusal(529, "overloaded_error", "x")}, ErrAway, "", 2},
+		"no credit, then nobody":   {[]fail{refusal(400, "invalid_request_error", words), {502, "<html>"}}, ErrAway, "", 2},
+		"the second busy":          {[]fail{refusal(413, "request_too_large", "x"), refusal(529, "overloaded_error", "x")}, ErrAway, "", 2},
+		"the credit ends":          {[]fail{refusal(413, "request_too_large", "x"), refusal(402, "billing_error", "x")}, ErrOffice, OfficeMoney, 2},
+		"this request":             {[]fail{refusal(400, "invalid_request_error", "x"), {}, refusal(400, "invalid_request_error", "x"), {}}, errUnusable, "", 4},
+		"this request, first only": {[]fail{refusal(400, "invalid_request_error", "x"), {}, {}}, nil, "", 3},
+		"too large":                {[]fail{refusal(413, "request_too_large", "x"), refusal(413, "request_too_large", "x")}, errUnusable, "", 2},
+		"no second model":          {[]fail{refusal(413, "request_too_large", "x"), refusal(404, "not_found_error", "x")}, errUnusable, OfficeModel, 2},
+	} {
+		p := &provider{text: `{"figures": [], "ok": true}`, fails: x.fails}
+		var told []*RequestError
+		ctx := WithFailed(t.Context(), func(e *RequestError) { told = append(told, e) })
+		_, _, err := p.client(t).ForHomework("").Locate(ctx, []byte("png"), 10, 10, []FigureAsk{{Name: "q1"}})
+		var failed *RequestError
+		if !errors.Is(err, x.is) || len(p.sent) != x.sent || (x.is != nil && (!errors.As(err, &failed) || failed.Office != x.office || failed.RequestID == "" || failed.Status == 0)) {
+			t.Errorf("%s: %v after %d requests", name, err, len(p.sent))
+		}
+		if name == "no credit" && failed.Message != words {
+			t.Errorf("the office is told %q", failed.Message)
+		}
+		if first := x.sent > 1 && !strings.HasPrefix(name, "no credit"); first != (len(told) == 1) {
+			t.Errorf("%s: %d told", name, len(told))
+		}
+	}
+	// Nobody there at all.
+	c := NewClaude("k", "", option.WithBaseURL("http://127.0.0.1:1"), option.WithMaxRetries(0)).ForHomework("")
+	if _, _, err := c.Outline(t.Context(), []byte("%PDF-"), 1, "math"); !errors.Is(err, ErrAway) {
+		t.Errorf("nobody: %v", err)
+	}
+	// An error never quotes what the AI wrote, which is the page's.
+	p := &provider{text: `{"questions": "Secret text of the page`}
+	if _, _, err := p.client(t).ForHomework("").Read(t.Context(), []byte("%PDF-"), ReadInput{Subject: "math", Pages: 1, Page: 1}); err == nil || strings.Contains(err.Error(), "Secret") {
+		t.Errorf("%v", err)
+	}
+}
+
+// Each request is metered by itself: what it may write, what it used, and
+// whether the model answered.
+func TestMetered(t *testing.T) {
+	p := &provider{text: `{"figures": [], "ok": true}`, stop: []string{stopSchema}}
+	h := p.client(t).ForHomework("")
+	var seen []string
+	ctx := WithMeter(t.Context(), func(_ context.Context, model string, room int64) (func(Usage, bool) error, error) {
+		seen = append(seen, fmt.Sprint(model, " ", room))
+		return func(u Usage, answered bool) error { seen = append(seen, fmt.Sprint(u.Out, " ", answered)); return nil }, nil
+	})
+	ask := func(want ...string) {
+		t.Helper()
+		seen = nil
+		if _, _, _ = h.Locate(ctx, []byte("png"), 10, 10, []FigureAsk{{Name: "q1"}}); !slices.Equal(seen, want) {
+			t.Errorf("metered: %q", seen)
+		}
+	}
+	ask(HomeworkModel+" 16000", "7 true", SecondModel+" 32000", "7 true")
+	p.fails = []fail{refusal(529, "overloaded_error", "x")}
+	ask(HomeworkModel+" 16000", "0 false")
+	p.fails = []fail{refusal(400, "invalid_request_error", "x"), {}, {}}
+	ask(HomeworkModel+" 16000", "0 false", HomeworkModel+" 2000", "7 true", SecondModel+" 32000", "7 true")
+	// Nothing is sent that the meter doesn't let through.
+	n, no := len(p.sent), errors.New("no money")
+	ctx = WithMeter(t.Context(), func(context.Context, string, int64) (func(Usage, bool) error, error) { return nil, no })
+	if _, _, err := h.Locate(ctx, []byte("png"), 10, 10, []FigureAsk{{Name: "q1"}}); !errors.Is(err, no) || len(p.sent) != n {
+		t.Errorf("sent without money: %v", err)
+	}
+}
+
+// The second model can't be had: a piece that is asked for alone goes to the
+// usual one, which works, and the office hears of it. One that stays busy is
+// waited for, but not for ever.
+func TestSecondModelNotThere(t *testing.T) {
+	gone, busy := refusal(404, "not_found_error", "x"), refusal(529, "overloaded_error", "x")
+	for name, x := range map[string]struct {
+		again, same, givenUp bool
+		fails                []fail
+		stop                 []string
+		is                   error
+		models               []string
+		told                 int
+	}{
+		"not allowed":              {again: true, fails: []fail{gone}, models: []string{SecondModel, HomeworkModel}, told: 1},
+		"neither is allowed":       {again: true, fails: []fail{gone, gone}, is: ErrOffice, models: []string{SecondModel, HomeworkModel}, told: 1},
+		"nor of use":               {again: true, fails: []fail{gone}, stop: []string{stopSchema}, is: errUnusable, models: []string{SecondModel, HomeworkModel}, told: 1},
+		"the same request again":   {again: true, same: true, fails: []fail{gone}, is: errUnusable, models: []string{SecondModel}},
+		"busy":                     {again: true, fails: []fail{busy}, is: ErrAway, models: []string{SecondModel}},
+		"busy for long":            {again: true, givenUp: true, fails: []fail{busy}, models: []string{SecondModel, HomeworkModel}, told: 1},
+		"both busy for long":       {again: true, givenUp: true, fails: []fail{busy, busy}, is: ErrAway, models: []string{SecondModel, HomeworkModel}, told: 1},
+		"the same, busy for long":  {again: true, same: true, givenUp: true, fails: []fail{busy}, is: errUnusable, models: []string{SecondModel}},
+		"useless, then busy":       {fails: []fail{{}, busy}, stop: []string{stopSchema}, is: ErrAway, models: []string{HomeworkModel, SecondModel}, told: 1},
+		"useless, busy for long":   {givenUp: true, fails: []fail{{}, busy}, stop: []string{stopSchema}, is: errUnusable, models: []string{HomeworkModel, SecondModel}, told: 1},
+		"no first, second is busy": {givenUp: true, fails: []fail{gone, busy}, is: ErrAway, models: []string{HomeworkModel, SecondModel}, told: 1},
+	} {
+		p := &provider{text: `{"figures": []}`, fails: x.fails, stop: x.stop}
+		var told []*RequestError
+		ctx := context.WithValue(t.Context(), askingKey{}, asking{again: x.again, same: x.same})
+		if x.givenUp {
+			ctx = GiveUpSecond(ctx)
+		}
+		ctx = WithFailed(ctx, func(e *RequestError) { told = append(told, e) })
+		_, _, err := p.client(t).ForHomework("").Locate(ctx, []byte("png"), 10, 10, []FigureAsk{{Name: "q1"}})
+		var models []string
+		for _, s := range p.sent {
+			models = append(models, s.Model)
+		}
+		if !errors.Is(err, x.is) || !slices.Equal(models, x.models) || len(told) != x.told {
+			t.Errorf("%s: %v, asked %q, %d told", name, err, models, len(told))
+		}
+		if x.again && !x.same && len(p.sent) == 2 && p.sent[1].MaxTokens != 32000 {
+			t.Errorf("%s: room for %d", name, p.sent[1].MaxTokens)
+		}
+		if strings.HasPrefix(name, "not allowed") && told[0].Office != OfficeModel {
+			t.Errorf("the office isn't told: %+v", told[0])
+		}
 	}
 }

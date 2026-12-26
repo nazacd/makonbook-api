@@ -2350,6 +2350,31 @@ export function useHomeworkReminders() {
   });
 }
 
+export type HomeworkImport = Schemas["HomeworkImport"];
+
+/** The latest readings of teachers' PDFs, and what the office has to solve. */
+export function useHomeworkImports() {
+  return useInfiniteQuery({
+    queryKey: ["homework", "imports"],
+    queryFn: ({ pageParam }) => call(api.GET("/v1/admin/homework/imports", { params: { query: { before: pageParam } } })),
+    initialPageParam: undefined as number | undefined,
+    getNextPageParam: (last) => (last.more ? last.imports.at(-1)?.id : undefined),
+    refetchInterval: 60_000,
+  });
+}
+
+/** The requests of one reading that failed, once they are opened. */
+export function useHomeworkFailures(id: number, open: boolean) {
+  return useInfiniteQuery({
+    queryKey: ["homework", "imports", id, "failures"],
+    queryFn: ({ pageParam }) =>
+      call(api.GET("/v1/admin/homework/imports/{id}/failures", { params: { path: { id }, query: { before: pageParam } } })),
+    initialPageParam: undefined as number | undefined,
+    getNextPageParam: (last) => (last.more ? last.failures.at(-1)?.id : undefined),
+    enabled: open,
+  });
+}
+
 /** What reading teachers' PDFs used, by month and teacher. */
 export function useHomeworkUsage() {
   return useQuery({

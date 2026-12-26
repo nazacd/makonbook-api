@@ -6,9 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"image"
+	"math"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -18,6 +20,7 @@ import (
 	"github.com/nazacd/makonbook-api/internal/ownhomework/ownhomeworkdb"
 	"github.com/nazacd/makonbook-api/internal/permissions"
 	"github.com/nazacd/makonbook-api/internal/platform/pdfpages"
+	"github.com/nazacd/makonbook-api/internal/platform/r2"
 	"github.com/nazacd/makonbook-api/internal/push"
 )
 
@@ -28,7 +31,7 @@ import (
 const (
 	maxAttempts = 4                // claims of one reading before it fails
 	beatEvery   = 30 * time.Second // a reading silent for 3 minutes is taken again
-	jobTime     = 40 * time.Minute // a reading that takes longer stops, and can be tried again
+	jobTime     = 40 * time.Minute // a reading that takes longer makes room for others, and goes on
 	readWhole   = 60               // percent of a part's questions that must be read whole
 )
 
@@ -98,6 +101,11 @@ func (s *Service) RunNext(ctx context.Context) (bool, error) {
 		return true, nil // shutting down: taken again after the restart
 	}
 	if err != nil {
+		if code := waitFor(err); code != "" {
+			if waits, err := s.wait(ctx, job.ID, code, err); waits || err != nil {
+				return true, err
+			}
+		}
 		return true, s.failed(ctx, job.ID, r, err)
 	}
 	return true, s.finished(ctx, job.ID, r)
@@ -120,7 +128,8 @@ func (s *Service) noteCost(ctx context.Context, job int64, set pgtype.UUID) {
 
 // readSet runs the import's steps.
 func (s *Service) readSet(ctx context.Context, q *ownhomeworkdb.Queries, job ownhomeworkdb.HomeworkImport, r ownhomeworkdb.HomeworkSet) error {
-	b := &setBook{s: s, q: q, r: r, job: job.ID}
+	store := watched{s.store}
+	b := &setBook{s: s, store: store, q: q, r: r, job: job.ID}
 	if job.Step == "queued" || job.Step == "count" {
 		// The pages, counted by what will draw them (the upload's look is a
 		// quick one, and may not have told).
@@ -139,19 +148,19 @@ func (s *Service) readSet(ctx context.Context, q *ownhomeworkdb.Queries, job own
 		if err != nil {
 			return err
 		}
-		if pages > int(set.MaxPages) {
-			return &failure{"too_many_pages"}
-		}
-		n := pgtype.Int4{Int32: int32(pages), Valid: true} //nolint:gosec // checked
+		n := pgtype.Int4{Int32: int32(min(pages, math.MaxInt32)), Valid: true} //nolint:gosec // checked
 		if err := q.SetPages(ctx, ownhomeworkdb.SetPagesParams{ID: r.ID, Pages: n}); err != nil {
 			return err
+		}
+		if pages > int(set.MaxPages) {
+			return &failure{problemPages}
 		}
 		if err := q.ImportPages(ctx, ownhomeworkdb.ImportPagesParams{ID: job.ID, Pages: n.Int32}); err != nil {
 			return err
 		}
 		b.r.Pages = n
 		// Let in by a guess at its pages: now they are known.
-		left, err := s.moneyLeft(ctx, q, set)
+		left, err := s.moneyLeft(ctx, q, set, job.ID)
 		if err != nil {
 			return err
 		}
@@ -159,8 +168,18 @@ func (s *Service) readSet(ctx context.Context, q *ownhomeworkdb.Queries, job own
 			return &failure{problemMonth}
 		}
 	}
-	reader := &allowed{Reader: s.reader, many: s.reader, s: s, teacher: r.TeacherID, job: job.ID}
-	imp := &examtests.Importer{Store: s.store, Tools: s.tools, Reader: reader, Many: reader, Counter: reader, Log: s.log, Options: importOptions,
+	reader := &allowed{Reader: s.reader, many: s.reader, s: s, teacher: r.TeacherID, job: job.ID, set: r.ID, pages: b.Pages()}
+	costs, err := q.ImportCost(ctx, job.ID)
+	if err != nil {
+		return err
+	}
+	for _, c := range costs {
+		reader.spent += c.CostMicro
+	}
+	if job.BusyWaits >= secondPauses {
+		ctx = examtests.GiveUpSecond(ctx)
+	}
+	imp := &examtests.Importer{Store: store, Tools: s.tools, Reader: reader, Many: reader, Counter: reader, Log: s.log, Options: importOptions,
 		Same: func(a, b string) bool { return s.equal(ctx, a, b) }}
 	return imp.Run(ctx, b, job.Data)
 }
@@ -193,7 +212,7 @@ func problemOf(err error) string {
 			return "unreadable"
 		}
 	}
-	return "stopped"
+	return problemStopped
 }
 
 // failed ends a reading with what went wrong.
@@ -202,7 +221,7 @@ func (s *Service) failed(ctx context.Context, job int64, r ownhomeworkdb.Homewor
 	// The reader's own words can quote the page: the log says only which
 	// problem it was, unless it is one of ours.
 	msg := code
-	if code == "stopped" {
+	if code == problemStopped {
 		msg = clip(cause.Error(), 300)
 	}
 	s.log.Warn("teachers' homework: a PDF wasn't read", "set", uuidText(r.ID), "problem", code, "err", msg)
@@ -221,7 +240,12 @@ func (s *Service) failed(ctx context.Context, job int64, r ownhomeworkdb.Homewor
 		if err := q.SetState(ctx, ownhomeworkdb.SetStateParams{ID: r.ID, State: dbFailed, Problem: text(code)}); err != nil {
 			return err
 		}
-		return s.tell(ctx, tx, now, job, "Couldn't read "+now.Title, problems[code].Message+" "+problems[code].WhatToDo)
+		now.Problem = text(code)
+		p, err := problemOfSet(ctx, q, now)
+		if err != nil {
+			return err
+		}
+		return s.tell(ctx, tx, now, job, "Couldn't read "+now.Title, p.Message+" "+p.WhatToDo)
 	})
 }
 
@@ -254,7 +278,7 @@ func (s *Service) finished(ctx context.Context, job int64, r ownhomeworkdb.Homew
 		if c.ToCheck > 0 {
 			title, body = "Ready to check: "+now.Title, questionsOf(int(c.Questions))+", "+strconv.Itoa(int(c.ToCheck))+" to look at."
 		}
-		if strings.HasPrefix(now.Note, seemsToHave) && !strings.HasPrefix(now.Note, seemsToHave+"no ") {
+		if now.Note != "" && !strings.HasPrefix(now.Note, onlySkipped) {
 			title, body = "Ready to check: "+now.Title, now.Note
 		}
 		return s.tell(ctx, tx, now, job, title, body)
@@ -278,11 +302,13 @@ func (s *Service) tell(ctx context.Context, tx pgx.Tx, r ownhomeworkdb.HomeworkS
 
 // setBook is a set as an import's Book.
 type setBook struct {
-	s   *Service
-	q   *ownhomeworkdb.Queries
-	r   ownhomeworkdb.HomeworkSet
-	job int64
-	pdf []byte
+	s     *Service
+	store Store
+	q     *ownhomeworkdb.Queries
+	r     ownhomeworkdb.HomeworkSet
+	job   int64
+	pdf   []byte
+	put   sync.Once
 }
 
 func (b *setBook) Subject() string { return b.r.Subject }
@@ -295,7 +321,10 @@ func (b *setBook) Original(ctx context.Context) ([]byte, error) {
 	if !b.r.File.Valid {
 		return nil, &examtests.ImportError{Code: examtests.ImportNoFile, Message: "the PDF is missing"}
 	}
-	obj, err := b.s.store.GetUpTo(ctx, b.r.File.String, 41<<20)
+	obj, err := b.store.GetUpTo(ctx, b.r.File.String, 41<<20)
+	if errors.Is(err, r2.ErrNotFound) {
+		return nil, &examtests.ImportError{Code: examtests.ImportNoFile, Message: "the PDF is missing"}
+	}
 	b.pdf = obj.Body
 	return obj.Body, err
 }
@@ -306,7 +335,15 @@ func (b *setBook) Put(ctx context.Context, name string, body []byte, contentType
 		name = sizedName(name, w, h)
 	}
 	key := fileKey(b.r.ID, name)
-	return key, b.s.store.Put(ctx, key, body, contentType)
+	if err := b.store.Put(ctx, key, body, contentType); err != nil {
+		return key, err
+	}
+	b.put.Do(func() { // the storage works
+		if err := b.q.OfficeOver(ctx, []string{waitStorage}); err != nil {
+			b.s.log.Error("teachers' homework: the storage's end not noted", "err", err)
+		}
+	})
+	return key, nil
 }
 
 // save is an import's progress; what its requests used is kept with each of
@@ -430,16 +467,34 @@ func (b *setBook) orderOf(ctx context.Context, number int, o *examtests.Outcome)
 	return order, nil
 }
 
-func (b *setBook) Short(ctx context.Context, read, seen int, missing, skipped []string) error {
-	note := ""
+func (b *setBook) Short(ctx context.Context, read, seen int, missing, skipped []string, gone []int) error {
+	note := lostNote(gone)
 	if read < seen {
-		note = shortNote(read, seen, missing)
+		note = strings.TrimSpace(note + " " + shortNote(read, seen, missing))
 	}
 	if len(skipped) > 0 {
 		note = strings.TrimSpace(note + " " + skippedNote(skipped))
 	}
 	return b.q.SetNote(ctx, ownhomeworkdb.SetNoteParams{ID: b.r.ID, Note: note})
 }
+
+// lostNote tells which pages couldn't be read at all.
+func lostNote(pages []int) string {
+	if len(pages) == 0 {
+		return ""
+	}
+	named := make([]string, len(pages))
+	for i, p := range pages {
+		named[i] = strconv.Itoa(p)
+	}
+	if len(named) == 1 {
+		return "Page " + named[0] + " couldn't be read. Look at it and copy its questions in."
+	}
+	return "Pages " + strings.Join(named[:len(named)-1], ", ") + " and " + named[len(named)-1] + " couldn't be read. Look at them and copy their questions in."
+}
+
+// onlySkipped: a note after which nothing has to be done.
+const onlySkipped = "The PDF seems to have no "
 
 // skippedNote says which numbers the sheet's row leaves out. Nobody saw them,
 // so they are most likely left out on purpose, and nothing has to be done.
@@ -453,8 +508,7 @@ func skippedNote(labels []string) string {
 	return "The PDF seems to have no questions " + strings.Join(labels[:len(labels)-1], ", ") + " and " + labels[len(labels)-1] + "."
 }
 
-// seemsToHave begins a note about questions that are missing, which the
-// notification repeats.
+// seemsToHave begins a note about questions that are missing.
 const seemsToHave = "The PDF seems to have "
 
 // shortNote tells the teacher which questions weren't read: each has its
