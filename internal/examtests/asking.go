@@ -81,14 +81,14 @@ const stopSchema = "schema_enforcement_failed"
 type askingKey struct{}
 
 // asking says where in the PDF a request looks (0: not at one page), and
-// whether what it asks was asked for before.
+// whether what it asks was asked for before, in another way or (same) just so.
 type asking struct {
-	page  int
-	again bool
+	page        int
+	again, same bool
 }
 
 func withAsking(ctx context.Context, page int, again bool) context.Context {
-	return context.WithValue(ctx, askingKey{}, asking{page, again})
+	return context.WithValue(ctx, askingKey{}, asking{page: page, again: again})
 }
 
 // PageAsked is the PDF's page a request is about; 0: more than one.
@@ -119,7 +119,8 @@ func asked(ctx context.Context, key string, page int) (first context.Context, no
 	if t == nil {
 		return withAsking(ctx, page, false), func(error) {}
 	}
-	return withAsking(ctx, page, slices.Contains(t.list(), key)), func(err error) {
+	before := slices.Contains(t.list(), key)
+	return context.WithValue(ctx, askingKey{}, asking{page: page, again: before, same: before}), func(err error) {
 		var failed *RequestError
 		if errors.As(err, &failed) && failed.Tried {
 			t.mu.Lock()
@@ -184,11 +185,25 @@ func TellFailed(ctx context.Context, e *RequestError) {
 	}
 }
 
+type givenUpKey struct{}
+
+// GiveUpSecond: the second model was busy for long enough. It is still asked,
+// but not waited for.
+func GiveUpSecond(ctx context.Context) context.Context {
+	return context.WithValue(ctx, givenUpKey{}, true)
+}
+
+// SecondGivenUp says so.
+func SecondGivenUp(ctx context.Context) bool { return ctx.Value(givenUpKey{}) != nil }
+
 // twice asks, and when the answer can't be used asks the second model, with
 // more room to answer; also when the account may not use the first. What was
-// asked before goes to the second at once.
+// asked before goes to the second at once. A second that can't be had is no
+// reason to wait while the first answers: a smaller piece goes to the first
+// after all, and the rest is done without.
 func (c *Claude) twice(ctx context.Context, p anthropic.BetaMessageNewParams, schema map[string]any, out any) (Usage, error) {
 	what, _ := ctx.Value(askingKey{}).(asking)
+	usual := p
 	var u Usage
 	var first error
 	if !what.again {
@@ -210,11 +225,23 @@ func (c *Claude) twice(ctx context.Context, p anthropic.BetaMessageNewParams, sc
 	again, err := second.once(ctx, p, schema, out)
 	u.add(again)
 	var failed *RequestError
-	if errors.Is(first, errUnusable) && errors.As(err, &failed) {
-		failed.Tried = true
-		if failed.Office == OfficeModel {
-			failed.Why = errRequest // the first model does answer: no reason to wait
-		}
+	if !errors.As(err, &failed) {
+		return u, err
+	}
+	useless := errors.Is(first, errUnusable)
+	failed.Tried = useless
+	if failed.Office != OfficeModel && (!errors.Is(err, ErrAway) || !SecondGivenUp(ctx)) {
+		return u, err
+	}
+	switch {
+	case useless || what.same:
+		failed.Why = errRequest
+	case what.again:
+		TellFailed(ctx, failed)
+		usual.MaxTokens = p.MaxTokens
+		more, err := c.once(ctx, usual, schema, out)
+		u.add(more)
+		return u, err
 	}
 	return u, err
 }

@@ -24,6 +24,10 @@ const (
 	waitBusy    = "busy"
 	waitStorage = "storage"
 
+	// secondPauses is how often a reading waits for the second model alone:
+	// 8 minutes. After that it goes on without it.
+	secondPauses = 3
+
 	officeDaysMost = 40 // a reading waits no longer for the office: past the next month's money
 )
 

@@ -405,3 +405,18 @@ func TestPanelLists(t *testing.T) {
 		t.Errorf("no such import: %v", err)
 	}
 }
+
+// Only the second model is busy: after a few pauses the reading goes on
+// without it.
+func TestSecondModelBusy(t *testing.T) {
+	w := newWorld(t)
+	w.reader.away, w.reader.secondOnly = "pictures", true
+	set := w.imported()
+	pauses := 1
+	for ; w.view(set)["state"] == "reading" && pauses < 9; pauses++ {
+		w.later()
+	}
+	if x := w.view(set); x["state"] != "check" || pauses != 1+secondPauses {
+		t.Errorf("after %d pauses: %v", pauses-1, x)
+	}
+}

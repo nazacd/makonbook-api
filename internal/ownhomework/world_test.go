@@ -141,29 +141,30 @@ type reader struct {
 	onSolve func()
 	// What the sheet has, and what the first reading, the count and the first
 	// look don't see of it.
-	sheet     []examtests.ReadQuestion
-	skips     map[string]int // label → times
-	unseen    []string
-	listed    []examtests.Listed // what the count gives instead
-	elsewhere []examtests.Listed // on pages the outline left out
-	again     []string           // each reading once more: page, labels, how many were there
-	away      string             // a step the provider doesn't answer in, until it is ""
-	awayAfter int                // … after so many answers
-	places    []int              // how many things each request for places was about
-	unplaced  int                // so many requests for places give nothing to use
-	dear      int64              // what each of those costs more
-	unsolved  bool               // no solution can be used
-	noKey     bool               // nor the PDF's answers
-	noParts   bool               // nor the PDF's parts
-	lost      []int              // pages whose readings give nothing to use
-	uncounted bool               // nor the count
-	pagesIn   int                // pages of its part
-	looks     []string           // each reading of a lost page
-	unlisted  []int              // pages the count gives nothing for
-	long      bool               // each answer is as long as it may be
-	room      int64              // tokens each request may write
-	refused   *examtests.RequestError
-	fewer     *examtests.RequestError // the first model of an outline can't be used
+	sheet      []examtests.ReadQuestion
+	skips      map[string]int // label → times
+	unseen     []string
+	listed     []examtests.Listed // what the count gives instead
+	elsewhere  []examtests.Listed // on pages the outline left out
+	again      []string           // each reading once more: page, labels, how many were there
+	away       string             // a step the provider doesn't answer in, until it is ""
+	awayAfter  int                // … after so many answers
+	places     []int              // how many things each request for places was about
+	unplaced   int                // so many requests for places give nothing to use
+	dear       int64              // what each of those costs more
+	unsolved   bool               // no solution can be used
+	noKey      bool               // nor the PDF's answers
+	noParts    bool               // nor the PDF's parts
+	lost       []int              // pages whose readings give nothing to use
+	uncounted  bool               // nor the count
+	pagesIn    int                // pages of its part
+	looks      []string           // each reading of a lost page
+	unlisted   []int              // pages the count gives nothing for
+	long       bool               // each answer is as long as it may be
+	room       int64              // tokens each request may write
+	refused    *examtests.RequestError
+	secondOnly bool                    // only the second model is away
+	fewer      *examtests.RequestError // the first model of an outline can't be used
 }
 
 var errUnfit = &examtests.RequestError{Model: "stand-in", Status: 200, Type: "schema_enforcement_failed", RequestID: "req_2", Why: errors.New("it had the wrong shape")}
@@ -334,8 +335,8 @@ func (f *reader) ReadKey(context.Context, []byte, []examtests.OutlineModule) ([]
 	return f.key, examtests.Usage{In: 1000, Out: 50, Cost: 9000}, nil
 }
 
-func (f *reader) Locate(_ context.Context, _ []byte, w, h int, asks []examtests.FigureAsk) ([]examtests.FigureBox, examtests.Usage, error) {
-	if err := f.failing("pictures"); err != nil {
+func (f *reader) Locate(ctx context.Context, _ []byte, w, h int, asks []examtests.FigureAsk) ([]examtests.FigureBox, examtests.Usage, error) {
+	if err := f.failing("pictures"); err != nil && (!f.secondOnly || !examtests.SecondGivenUp(ctx)) {
 		return nil, examtests.Usage{}, err
 	}
 	f.mu.Lock()

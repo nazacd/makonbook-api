@@ -176,6 +176,9 @@ func (s *Service) readSet(ctx context.Context, q *ownhomeworkdb.Queries, job own
 	for _, c := range costs {
 		reader.spent += c.CostMicro
 	}
+	if job.BusyWaits >= secondPauses {
+		ctx = examtests.GiveUpSecond(ctx)
+	}
 	imp := &examtests.Importer{Store: store, Tools: s.tools, Reader: reader, Many: reader, Counter: reader, Log: s.log, Options: importOptions,
 		Same: func(a, b string) bool { return s.equal(ctx, a, b) }}
 	return imp.Run(ctx, b, job.Data)

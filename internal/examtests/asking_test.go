@@ -268,3 +268,52 @@ func TestMetered(t *testing.T) {
 		t.Errorf("sent without money: %v", err)
 	}
 }
+
+// The second model can't be had: a piece that is asked for alone goes to the
+// usual one, which works, and the office hears of it. One that stays busy is
+// waited for, but not for ever.
+func TestSecondModelNotThere(t *testing.T) {
+	gone, busy := refusal(404, "not_found_error", "x"), refusal(529, "overloaded_error", "x")
+	for name, x := range map[string]struct {
+		again, same, givenUp bool
+		fails                []fail
+		stop                 []string
+		is                   error
+		models               []string
+		told                 int
+	}{
+		"not allowed":              {again: true, fails: []fail{gone}, models: []string{SecondModel, HomeworkModel}, told: 1},
+		"neither is allowed":       {again: true, fails: []fail{gone, gone}, is: ErrOffice, models: []string{SecondModel, HomeworkModel}, told: 1},
+		"nor of use":               {again: true, fails: []fail{gone}, stop: []string{stopSchema}, is: errUnusable, models: []string{SecondModel, HomeworkModel}, told: 1},
+		"the same request again":   {again: true, same: true, fails: []fail{gone}, is: errUnusable, models: []string{SecondModel}},
+		"busy":                     {again: true, fails: []fail{busy}, is: ErrAway, models: []string{SecondModel}},
+		"busy for long":            {again: true, givenUp: true, fails: []fail{busy}, models: []string{SecondModel, HomeworkModel}, told: 1},
+		"both busy for long":       {again: true, givenUp: true, fails: []fail{busy, busy}, is: ErrAway, models: []string{SecondModel, HomeworkModel}, told: 1},
+		"the same, busy for long":  {again: true, same: true, givenUp: true, fails: []fail{busy}, is: errUnusable, models: []string{SecondModel}},
+		"useless, then busy":       {fails: []fail{{}, busy}, stop: []string{stopSchema}, is: ErrAway, models: []string{HomeworkModel, SecondModel}, told: 1},
+		"useless, busy for long":   {givenUp: true, fails: []fail{{}, busy}, stop: []string{stopSchema}, is: errUnusable, models: []string{HomeworkModel, SecondModel}, told: 1},
+		"no first, second is busy": {givenUp: true, fails: []fail{gone, busy}, is: ErrAway, models: []string{HomeworkModel, SecondModel}, told: 1},
+	} {
+		p := &provider{text: `{"figures": []}`, fails: x.fails, stop: x.stop}
+		var told []*RequestError
+		ctx := context.WithValue(t.Context(), askingKey{}, asking{again: x.again, same: x.same})
+		if x.givenUp {
+			ctx = GiveUpSecond(ctx)
+		}
+		ctx = WithFailed(ctx, func(e *RequestError) { told = append(told, e) })
+		_, _, err := p.client(t).ForHomework("").Locate(ctx, []byte("png"), 10, 10, []FigureAsk{{Name: "q1"}})
+		var models []string
+		for _, s := range p.sent {
+			models = append(models, s.Model)
+		}
+		if !errors.Is(err, x.is) || !slices.Equal(models, x.models) || len(told) != x.told {
+			t.Errorf("%s: %v, asked %q, %d told", name, err, models, len(told))
+		}
+		if x.again && !x.same && len(p.sent) == 2 && p.sent[1].MaxTokens != 32000 {
+			t.Errorf("%s: room for %d", name, p.sent[1].MaxTokens)
+		}
+		if strings.HasPrefix(name, "not allowed") && told[0].Office != OfficeModel {
+			t.Errorf("the office isn't told: %+v", told[0])
+		}
+	}
+}
