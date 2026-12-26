@@ -3165,7 +3165,7 @@ The same pass tells what was added a little while ago, each once:
 | What | To | In the list |
 |---|---|---|
 | "Mid-term exam, Math on 10 December", "10 December at 15:00, Room 4, 70 minutes." | the student of each seat of a sitting more than a day away (its last day has the exams' own reminders, 35) | yes |
-| "New mock test: Day 11" | every student who used the platform in the last 45 days and may open it (a test for the school's students is not told to an account made in the app); only a test's first publication, for a day after it | yes |
+| "New mock test: Day 11", or "100 new mock tests" when several are new | every student who used the platform in the last 45 days and may open it (a test for the school's students is not told to an account made in the app); only a test's first publication, for a day after it. Told once none has been published for 15 minutes, so a batch is one notice | yes |
 | "New competition: Winter Cup" | every student who used the platform in the last 45 days; for a day after it is published | yes |
 
 And what parents are told (39.6), written only for a child whose code some phone holds:

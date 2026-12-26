@@ -324,13 +324,11 @@ VALUES ('00000000-0000-0000-0000-0000000000c5', 'Winter Cup', 'math', 'bank', $1
 	want := []string{
 		"student:-1000001 New competition: Winter Cup",
 		"student:-1000001 New mock test: Day 2", // open to all; Day 11 is for the school's students
+		"student:11 2 new mock tests",           // DAY11 and DAY2 in one notice
 		"student:11 Mid-term exam, Math on 10 December",
 		"student:11 New competition: Winter Cup",
-		"student:11 New mock test: Day 11",
-		"student:11 New mock test: Day 2",
+		"student:12 2 new mock tests",
 		"student:12 New competition: Winter Cup",
-		"student:12 New mock test: Day 11",
-		"student:12 New mock test: Day 2",
 	}
 	if got := titlesFor(all); !slices.Equal(got, want) {
 		t.Fatalf("news:\n got %v\nwant %v", got, want)
@@ -344,8 +342,8 @@ VALUES ('00000000-0000-0000-0000-0000000000c5', 'Winter Cup', 'math', 'bank', $1
 			if x.Body != "10 December at 15:00, Room 4, 70 minutes." || x.Link != "/grades" || x.Kind != "exam" {
 				t.Errorf("%+v", x)
 			}
-		case "New mock test: Day 11":
-			if x.Link != "/practice/test/DAY11" || x.Kind != "practice" {
+		case "2 new mock tests":
+			if x.Link != "/practice" || x.Kind != "practice" || x.Body != "New full Digital SATs are open in Practice." {
 				t.Errorf("%+v", x)
 			}
 		case "New competition: Winter Cup":
@@ -360,6 +358,57 @@ VALUES ('00000000-0000-0000-0000-0000000000c5', 'Winter Cup', 'math', 'bank', $1
 	if testName("DAY11") != "Day 11" || testName("day 3") != "Day 3" || testName("Winter test") != "Winter test" {
 		t.Error("testName")
 	}
+}
+
+func TestNewTestsAreToldTogether(t *testing.T) {
+	rem, r := reminders(t)
+	ctx := t.Context()
+	start := time.Date(2026, 12, 7, 10, 0, 0, 0, tashkent)
+	if _, err := r.pool.Exec(ctx, `UPDATE auth_sessions SET last_seen_at = $1`, start.AddDate(0, 0, -1)); err != nil {
+		t.Fatal(err)
+	}
+	publish := func(code string, at time.Time) {
+		t.Helper()
+		if _, err := r.pool.Exec(ctx, `WITH t AS (INSERT INTO practice_tests (id, code, title, open_to_all) VALUES (gen_random_uuid(), $1, $1, false) RETURNING id)
+INSERT INTO practice_test_versions (test_id, version, bytes, published_at, package, content_hash) SELECT id, 1, 100, $2, '{}', 'h' FROM t`, code, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// pass runs the reminders at a time and says what student 11 has been told of tests.
+	pass := func(at time.Time) []string {
+		t.Helper()
+		r.now = at
+		run(t, rem)
+		var out []string
+		for _, x := range written(t, r.pool) {
+			if x.Person == "student:11" && x.Kind == "practice" {
+				out = append(out, x.Title)
+			}
+		}
+		return out
+	}
+	check := func(at time.Time, want ...string) {
+		t.Helper()
+		if got := pass(at); !slices.Equal(got, want) {
+			t.Fatalf("at %s:\n got %v\nwant %v", at.Format("15:04"), got, want)
+		}
+	}
+	// A batch is loaded a few minutes apart: nothing is told while it goes on.
+	publish("DAY1", start)
+	publish("DAY2", start.Add(10*time.Minute))
+	publish("DAY3", start.Add(20*time.Minute))
+	check(start.Add(21 * time.Minute))
+	check(start.Add(34 * time.Minute))
+	check(start.Add(35*time.Minute), "3 new mock tests")
+	check(start.Add(36*time.Minute), "3 new mock tests")
+	// One more, later: told by its name, without the three again.
+	publish("DAY4", start.Add(time.Hour))
+	check(start.Add(2*time.Hour), "3 new mock tests", "New mock test: Day 4")
+	// Two more: a summary of those two only.
+	publish("DAY5", start.Add(3*time.Hour))
+	publish("DAY6", start.Add(3*time.Hour+time.Minute))
+	check(start.Add(4*time.Hour), "3 new mock tests", "New mock test: Day 4", "2 new mock tests")
+	check(start.Add(5*time.Hour), "3 new mock tests", "New mock test: Day 4", "2 new mock tests")
 }
 
 func TestParentsAreTold(t *testing.T) {
