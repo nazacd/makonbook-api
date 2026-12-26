@@ -46,6 +46,9 @@ const (
 	attendanceAfter, attendanceWithin = 10 * time.Minute, 6 * time.Hour
 	// News (a new test, a competition) is told for this long after it was published, to those who used the platform in the last weeks.
 	newsWithin, activeWithin = 24 * time.Hour, 45 * 24 * time.Hour
+	// New tests are told once none has been published for this long, so that a
+	// batch loaded one test after another is one notice, not one each.
+	testsSettle = 15 * time.Minute
 	// A term exam is told once it is more than a day away (the exams' own reminders take the last day).
 	examAhead = 24 * time.Hour
 	// The streak is told in the evening, before the quiet hours.
@@ -398,16 +401,28 @@ func testName(title string) string {
 	return t
 }
 
+// newTests tells each student of the mock tests new to them in one notice: a
+// single test by its name, several by their number.
 func (r *Reminders) newTests(ctx context.Context, now time.Time) (int, error) {
-	rows, err := pushdb.New(r.Pool).NewTestsToTell(ctx, pushdb.NewTestsToTellParams{SeenAfter: ts(now.Add(-activeWithin)), PublishedAfter: ts(now.Add(-newsWithin)), Now: ts(now)})
+	rows, err := pushdb.New(r.Pool).NewTestsToTell(ctx, pushdb.NewTestsToTellParams{SeenAfter: ts(now.Add(-activeWithin)), PublishedAfter: ts(now.Add(-newsWithin)),
+		SettledBefore: ts(now.Add(-testsSettle)), Now: ts(now)})
 	if err != nil {
 		return 0, err
 	}
 	n := 0
 	for _, t := range rows {
-		wrote, err := Notify(ctx, r.Pool, Notice{PersonKind: KindStudent, PersonID: t.Student, Kind: "practice",
-			Title: "New mock test: " + testName(t.Title), Body: "A new full Digital SAT is open in Practice.", Link: "/practice/test/" + t.Code,
-			Dedup: "test:" + t.Code + ":" + strconv.Itoa(int(t.Student)), Expires: now.Add(newsWithin)})
+		who := strconv.Itoa(int(t.Student))
+		notice := Notice{PersonKind: KindStudent, PersonID: t.Student, Kind: "practice", Expires: now.Add(newsWithin),
+			Title: "New mock test: " + testName(t.Title), Body: "A new full Digital SAT is open in Practice.",
+			Link: "/practice/test/" + t.Code, Dedup: "test:" + t.Code + ":" + who}
+		if t.Tests > 1 {
+			notice.Title = strconv.Itoa(int(t.Tests)) + " new mock tests"
+			notice.Body = "New full Digital SATs are open in Practice."
+			notice.Link = "/practice"
+			// NewTestsToTell reads the time at the end of this key.
+			notice.Dedup = "tests:" + who + ":" + strconv.FormatInt(t.Newest, 10)
+		}
+		wrote, err := Notify(ctx, r.Pool, notice)
 		if err != nil {
 			return n, err
 		}

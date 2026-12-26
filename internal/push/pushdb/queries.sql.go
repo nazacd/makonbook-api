@@ -922,38 +922,67 @@ func (q *Queries) MarkSent(ctx context.Context, arg MarkSentParams) error {
 }
 
 const newTestsToTell = `-- name: NewTestsToTell :many
-SELECT t.code, t.title, a.person_id AS student
-FROM practice_tests t
-JOIN practice_test_versions v ON v.test_id = t.id
-JOIN (SELECT DISTINCT s.person_id FROM auth_sessions s
-      WHERE s.person_kind = 'student' AND s.revoked_at IS NULL AND s.last_seen_at > $1::timestamptz) a ON true
-JOIN students st ON st.client_id = a.person_id AND st.deactivated_at IS NULL
-WHERE NOT t.exam
-  AND v.published_at > $2::timestamptz AND v.published_at <= $3::timestamptz
-  AND NOT EXISTS (SELECT 1 FROM practice_test_versions o WHERE o.test_id = t.id AND o.version < v.version)
-  AND (t.open_to_all OR st.source <> 'self')
-  AND NOT EXISTS (SELECT 1 FROM notifications n WHERE n.dedup_key = 'test:' || t.code || ':' || a.person_id::text)
-ORDER BY t.code, a.person_id
+WITH news AS MATERIALIZED (
+    SELECT t.code, t.title, t.open_to_all, v.published_at,
+           floor(extract(epoch FROM v.published_at))::bigint AS second
+    FROM practice_tests t
+    JOIN practice_test_versions v ON v.test_id = t.id
+    WHERE NOT t.exam
+      AND v.published_at > $2::timestamptz AND v.published_at <= $3::timestamptz
+      AND NOT EXISTS (SELECT 1 FROM practice_test_versions o WHERE o.test_id = t.id AND o.version < v.version)
+), readers AS MATERIALIZED (
+    SELECT a.person_id, st.source,
+           (SELECT max(CASE WHEN n.dedup_key LIKE 'tests:%' THEN split_part(n.dedup_key, ':', 3)::bigint END)
+            FROM notifications n
+            WHERE n.person_kind = 'student' AND n.person_id = a.person_id
+              AND n.created_at > $2::timestamptz) AS summed_up_to
+    FROM (SELECT DISTINCT s.person_id FROM auth_sessions s
+          WHERE s.person_kind = 'student' AND s.revoked_at IS NULL AND s.last_seen_at > $4::timestamptz) a
+    JOIN students st ON st.client_id = a.person_id AND st.deactivated_at IS NULL
+    WHERE EXISTS (SELECT 1 FROM news)
+)
+SELECT r.person_id AS student, count(*)::int AS tests,
+       min(w.code)::text AS code, min(w.title)::text AS title,
+       max(w.second)::bigint AS newest
+FROM readers r
+JOIN news w ON w.open_to_all OR r.source <> 'self'
+WHERE w.second > coalesce(r.summed_up_to, 0)
+  AND NOT EXISTS (SELECT 1 FROM notifications n WHERE n.dedup_key = 'test:' || w.code || ':' || r.person_id::text)
+GROUP BY r.person_id
+HAVING max(w.published_at) <= $1::timestamptz
+ORDER BY r.person_id
 LIMIT 5000
 `
 
 type NewTestsToTellParams struct {
-	SeenAfter      pgtype.Timestamptz
+	SettledBefore  pgtype.Timestamptz
 	PublishedAfter pgtype.Timestamptz
 	Now            pgtype.Timestamptz
+	SeenAfter      pgtype.Timestamptz
 }
 
 type NewTestsToTellRow struct {
+	Student int32
+	Tests   int32
 	Code    string
 	Title   string
-	Student int32
+	Newest  int64
 }
 
-// Mock tests published for the first time a little while ago, for every
-// student who has used the platform lately and may open the test (one for
-// the school's students is not told to an account made in the app).
+// Mock tests published for the first time a little while ago, counted for
+// every student who has used the platform lately and may open them (one for
+// the school's students is not told to an account made in the app). A student
+// waits while their newest one was published after settled_before, so that
+// tests published one after another are told together. A test is told already
+// when a notice bears its own key, or when a summary of several has passed it:
+// the summary's key ends in the second its newest test was published.
 func (q *Queries) NewTestsToTell(ctx context.Context, arg NewTestsToTellParams) ([]NewTestsToTellRow, error) {
-	rows, err := q.db.Query(ctx, newTestsToTell, arg.SeenAfter, arg.PublishedAfter, arg.Now)
+	rows, err := q.db.Query(ctx, newTestsToTell,
+		arg.SettledBefore,
+		arg.PublishedAfter,
+		arg.Now,
+		arg.SeenAfter,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -961,7 +990,13 @@ func (q *Queries) NewTestsToTell(ctx context.Context, arg NewTestsToTellParams) 
 	var items []NewTestsToTellRow
 	for rows.Next() {
 		var i NewTestsToTellRow
-		if err := rows.Scan(&i.Code, &i.Title, &i.Student); err != nil {
+		if err := rows.Scan(
+			&i.Student,
+			&i.Tests,
+			&i.Code,
+			&i.Title,
+			&i.Newest,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
