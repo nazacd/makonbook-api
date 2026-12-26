@@ -265,7 +265,7 @@ func (q prompt) takes(unit string) bool {
 	}
 	base := strings.TrimRight(unit, "²³")
 	others := map[string]bool{}
-	for _, n := range q.named() {
+	for _, n := range (prompt{words: notUnits.ReplaceAllString(q.words, " ")}).named() {
 		if _, known := units[n]; known {
 			others[n] = true
 		}
@@ -281,6 +281,9 @@ func (q prompt) takes(unit string) bool {
 	}
 	return false
 }
+
+// notUnits are words that are a unit's name too, but mostly something else.
+var notUnits = regexp.MustCompile(`\b(?:sums?|second|degrees?|angles?)\b`)
 
 var wantsUnit = regexp.MustCompile(`(?:\b(?:in|to|into|how many|what|necha|nechta)|(?:^|\s)(?:в|сколько)) (?:square |cubic |kvadrat )?([\p{L}/%$°']+)`)
 
@@ -334,14 +337,13 @@ func (q prompt) kindOne(s string) string {
 // them ("" for none).
 func (q prompt) kindOf(accepted []string) string {
 	rank := []string{practice.AnswerNumber, kindExpression, kindEquation, kindList, kindText}
-	best := -1
+	best := ""
 	for _, a := range accepted {
-		best = max(best, slices.Index(rank, q.kindOne(a)))
+		if k := q.kindOne(a); best == "" || slices.Index(rank, k) > slices.Index(rank, best) {
+			best = k
+		}
 	}
-	if best < 0 {
-		return ""
-	}
-	return rank[best]
+	return best
 }
 
 func kindOf(accepted []string) string { return prompt{}.kindOf(accepted) }
@@ -356,7 +358,7 @@ var tasks = []struct {
 	words      *regexp.Regexp
 }{
 	{"expand", "Open all the brackets.", regexp.MustCompile(`open (?:all )?(?:the )?(?:brackets|parenthes)|expand|multiply out|remove (?:the )?(?:brackets|parenthes)|раскр\p{L}* скоб|qavs\p{L}* (?:och|yech)`)},
-	{"factor", "Write it as a product.", regexp.MustCompile(`factori[sz]e|\bfactor\b|разлож\p{L}* .*множител|ko'paytuvchi`)},
+	{"factor", "Write it as a product.", regexp.MustCompile(`factori[sz]e|(?:^|[.:;\n])\s*factor\b|разлож\p{L}* .*множител|ko'paytuvchi`)},
 	{"reduce", "Reduce the fraction.", regexp.MustCompile(`reduce the fraction|сократи\p{L}* дроб|kasr\p{L}* qisqartir`)},
 	{"simplify", "Simplify it.", regexp.MustCompile(`simplif|упрост|soddalashtir|ixcham`)},
 	{"value", "Work it out to the end.", regexp.MustCompile(`calculat|evaluat|work out|compute|find the value|вычисл|найдите значение|hisobla|qiymatini top`)},
@@ -496,6 +498,9 @@ func (s *Service) same(ctx context.Context, q prompt, want, given string) (pract
 		return ok, nil
 	}
 	kind := q.kindOne(w)
+	if (kind == kindExpression || kind == kindEquation) && asLine(w) == asLine(g) {
+		return ok, nil // 2*x is 2x
+	}
 	if kind != kindText && q.typedBack(g) {
 		_, told := q.task()
 		return notFinished(told), nil

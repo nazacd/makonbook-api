@@ -48,6 +48,7 @@ var typedAnswers = []typed{
 	// Units, percents and money.
 	{"", "5 cm", "5", right}, {"", "5 cm", "5cm", right}, {"", "5 cm", "5 CM", right}, {"", "5 cm", "5 m", wrong}, {"", "5 cm", "6 cm", wrong}, {"", "12 cm²", "12 cm^2", right},
 	{"How long is it, in cm?", "5", "5 cm", right}, {"How long is it?", "5", "5 cm", wrong}, {"Change 50 mm to cm.", "5", "5 cm", right}, {"Change 50 mm to cm.", "5", "5 mm", wrong},
+	{"The sum of two sides is 9 cm. How long is the second?", "7", "7 cm", right}, {"What is the scale factor, in simplest form?", "2x", "2*x", right},
 	{"How many apples are left?", "7", "7 apples", right}, {"A side is 5 m long.", "20", "20 m", right}, {`Simplify \(2m + 3m\).`, "5m", "5", wrong}, {`Simplify \(2m + 3m\).`, "5", "5m", wrong},
 	{"", "25%", "25", right}, {"", "25%", "25 %", right}, {"What percent is it?", "25", "25%", right}, {"What is half of 50?", "25", "25%", wrong}, {"Necha foiz?", "25", "25%", right},
 	{"", "$12", "12", right}, {"", "$1,500", "1500", right}, {"What does it cost, in dollars?", "12", "$12", right}, {"", "60°", "60", right}, {`Find \(\angle ABC\).`, "60", "60°", right}, {"", "20 000 so'm", "20000", right},

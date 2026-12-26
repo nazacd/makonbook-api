@@ -354,8 +354,8 @@ var numberAndLetter = regexp.MustCompile(`^(\d+)(\p{L}?)$`)
 // have a 5, 3a and 3c a 3b. A sheet that takes every second exercise of a
 // book has too many for a gap to mean anything.
 func gaps(read []ReadQuestion, listed []Listed) []Listed {
-	at := map[int]int{}              // number → page
-	letters := map[int]map[int]int{} // number → letter → page
+	at := map[int]int{}               // number → page
+	letters := map[int]map[rune]int{} // number → letter → page
 	seen := func(page int, label string) {
 		m := numberAndLetter.FindStringSubmatch(sameLabel(label))
 		if m == nil {
@@ -368,9 +368,9 @@ func gaps(read []ReadQuestion, listed []Listed) []Listed {
 		at[n] = page
 		if m[2] != "" {
 			if letters[n] == nil {
-				letters[n] = map[int]int{}
+				letters[n] = map[rune]int{}
 			}
-			letters[n][int([]rune(m[2])[0])] = page
+			letters[n][[]rune(m[2])[0]] = page
 		}
 	}
 	for _, r := range read {
@@ -410,7 +410,14 @@ func gaps(read []ReadQuestion, listed []Listed) []Listed {
 	}
 	sort.Ints(numbers)
 	for _, n := range numbers {
-		row(letters[n], func(l int) string { return strconv.Itoa(n) + string(rune(l)) })
+		have, names := map[int]int{}, map[int]string{}
+		for l, page := range letters[n] {
+			have[int(l)] = page
+			for d := rune(0); d < 30; d++ {
+				names[int(l+d)] = string(l + d)
+			}
+		}
+		row(have, func(l int) string { return strconv.Itoa(n) + names[l] })
 	}
 	return out
 }

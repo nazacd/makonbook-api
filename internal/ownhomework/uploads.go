@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -305,7 +306,7 @@ func pagesGuess(body []byte) int {
 		}
 		rest = rest[i+len("/Page"):]
 		before := bytes.TrimRight(body[max(0, len(body)-len(rest)-len("/Page")-8):len(body)-len(rest)-len("/Page")], " \r\n\t")
-		if bytes.HasSuffix(before, []byte("/Type")) && (len(rest) == 0 || !(rest[0] >= 'a' && rest[0] <= 'z' || rest[0] >= 'A' && rest[0] <= 'Z')) {
+		if bytes.HasSuffix(before, []byte("/Type")) && (len(rest) == 0 || !unicode.IsLetter(rune(rest[0]))) {
 			n++
 		}
 	}
