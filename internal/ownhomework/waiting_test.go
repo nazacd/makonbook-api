@@ -32,6 +32,7 @@ func (w *world) view(set string) body {
 
 // Nobody answers for two hours: only then has the teacher to do something.
 func TestAwayForLong(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	w.reader.away = "read"
 	set := w.imported()
@@ -72,6 +73,7 @@ func TestAwayForLong(t *testing.T) {
 // What only the office can solve: one message to the chat for everybody's
 // readings, a line in the panel, and the teacher has nothing to do.
 func TestOfficeProblem(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	c := &chat{down: true}
 	w.svc.WithAlerts(c, "https://panel.example")
@@ -123,6 +125,7 @@ func TestOfficeProblem(t *testing.T) {
 }
 
 func TestStorageDown(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	c := &chat{}
 	w.svc.WithAlerts(c, "")
@@ -147,6 +150,7 @@ func TestStorageDown(t *testing.T) {
 
 // More money for the month: those that wait for it go on at once.
 func TestMonthRaised(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	_, s := w.upload(w.teacher, 1, madeUp(1001, 7))
 	w.exec(`UPDATE homework_settings SET month_dollars = 0`)
@@ -167,6 +171,7 @@ func TestMonthRaised(t *testing.T) {
 // Nothing the AI gives can be used at the outline, one page, and the count:
 // the other pages are read, and that one has a place for the teacher.
 func TestPageLost(t *testing.T) {
+	t.Parallel()
 	for _, uncounted := range []bool{false, true} {
 		w := newWorld(t)
 		w.tools.pages = 4
@@ -194,6 +199,7 @@ func TestPageLost(t *testing.T) {
 // Not one page can be read: nobody is given an empty set, and trying again
 // asks for all of it.
 func TestAllPagesLost(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	w.reader.lost, w.reader.pagesIn = []int{1, 2}, 2
 	set := w.imported()
@@ -210,6 +216,7 @@ func TestAllPagesLost(t *testing.T) {
 
 // One PDF costs at most twice what it was let in by, all its tries together.
 func TestCeiling(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	w.reader.sheet = sums(100)
 	w.reader.unsolved = true
@@ -233,6 +240,7 @@ func TestCeiling(t *testing.T) {
 // A model the account may not use, while the other one does the work: the
 // office is told once, and sees it until that model answers.
 func TestOneModelLess(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	c := &chat{}
 	w.svc.WithAlerts(c, "")
@@ -275,6 +283,7 @@ func TestOneModelLess(t *testing.T) {
 
 // Pauses for the office and for a busy provider are counted apart.
 func TestBusyAfterTheOffice(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	w.svc.WithAlerts(&chat{}, "")
 	none := &examtests.RequestError{Office: examtests.OfficeAccount, Status: 400, Why: examtests.ErrOffice}
@@ -309,6 +318,7 @@ func TestBusyAfterTheOffice(t *testing.T) {
 
 // A page that couldn't be read never vanishes, whatever the count says of it.
 func TestLostPageIsTold(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		page, questions, toCheck int
 		note                     string
@@ -355,6 +365,7 @@ func TestLostPageIsTold(t *testing.T) {
 // What the usual model gave nothing to use for isn't paid a second time after
 // a pause.
 func TestTriedIsKept(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	w.reader.away = "read"
 	w.reader.refused = &examtests.RequestError{Status: 529, Tried: true, Why: examtests.ErrAway}
@@ -371,6 +382,7 @@ func TestTriedIsKept(t *testing.T) {
 
 // A deleted set's reading waits for nothing, and the panel's lists end.
 func TestPanelLists(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	w.reader.away = "read"
 	set := w.imported()
@@ -409,6 +421,7 @@ func TestPanelLists(t *testing.T) {
 // Only the second model is busy: after a few pauses the reading goes on
 // without it.
 func TestSecondModelBusy(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	w.reader.away, w.reader.secondOnly = "pictures", true
 	set := w.imported()

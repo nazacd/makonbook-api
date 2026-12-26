@@ -12,6 +12,7 @@ import (
 )
 
 func TestOffice(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	ctx := t.Context()
 	all := scope.Offices{All: true}

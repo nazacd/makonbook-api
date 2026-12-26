@@ -19,6 +19,7 @@ func (w *world) told() string {
 // The page's questions are counted again after they are read: what was
 // overlooked is read once more.
 func TestOverlookedIsReadAgain(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	w.reader.sheet = sums(10)
 	w.reader.outline = &examtests.Outline{Modules: []examtests.OutlineModule{{First: 1, Last: 2, Questions: 8, FirstNumber: 1, LastNumber: 8}}} // it says 8 of 10
@@ -41,6 +42,7 @@ func TestOverlookedIsReadAgain(t *testing.T) {
 // What still isn't there is told, in the set and the notification, and has
 // its place among the questions, so that nothing is given without it.
 func TestMissingIsTold(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	w.reader.sheet = sums(10)
 	w.reader.skips = map[string]int{"5": 9, "9": 9}
@@ -86,6 +88,7 @@ func TestShortNote(t *testing.T) {
 // The list of a page written another way than its questions were read: nothing
 // is missing, nothing is refused, and nothing is paid for again.
 func TestListedInAnotherWay(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	w.reader.sheet = sums(10)
 	for i := range 10 {
@@ -103,6 +106,7 @@ func TestListedInAnotherWay(t *testing.T) {
 
 // Numbers the sheet leaves out are told, and make no empty places.
 func TestSkippedNumbers(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	w.reader.sheet = slices.DeleteFunc(sums(10), func(q examtests.ReadQuestion) bool { return q.Label == "3" || q.Label == "6" })
 	set := w.imported()
@@ -117,6 +121,7 @@ func TestSkippedNumbers(t *testing.T) {
 
 // A PDF that was read to its end and can't be used isn't read, and paid, again.
 func TestUnclearIsNotReadAgain(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	w.reader.sheet = sums(4)
 	for i := range w.reader.sheet {
@@ -132,6 +137,7 @@ func TestUnclearIsNotReadAgain(t *testing.T) {
 // Whether the order of a list counts is decided when it is read, shown, asked
 // where it isn't sure, and changed with one call, for finished work too.
 func TestListOrder(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	q := func(label, stem string) examtests.ReadQuestion {
 		return examtests.ReadQuestion{Label: label, Type: "grid_in", Stem: stem, Page: 1}
@@ -191,6 +197,7 @@ func TestListOrder(t *testing.T) {
 
 // Pages the first look left out are looked at too.
 func TestPagesLeftOut(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	w.reader.sheet = sums(10)
 	w.reader.outline = &examtests.Outline{Modules: []examtests.OutlineModule{{First: 1, Last: 1, Questions: 5}}}
@@ -205,6 +212,7 @@ func TestPagesLeftOut(t *testing.T) {
 // its place, an answer too long to type isn't cut, and 120 is the most
 // whatever the first look says.
 func TestReadCarelessly(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	q := func(label, stem string) examtests.ReadQuestion {
 		return examtests.ReadQuestion{Label: label, Type: "grid_in", Stem: stem, Page: 1}
@@ -233,6 +241,7 @@ func TestReadCarelessly(t *testing.T) {
 // The provider goes away in the middle: the reading stops, says so, and goes
 // on from there. Nothing is asked for, or paid, twice.
 func TestProviderAway(t *testing.T) {
+	t.Parallel()
 	for _, step := range []string{"outline", "read", "count", "pictures", "solve"} {
 		t.Run(step, func(t *testing.T) {
 			w := newWorld(t)
@@ -276,6 +285,7 @@ func TestProviderAway(t *testing.T) {
 // Places the AI gives nothing to use for are asked for once more, half as many
 // at once, and then done without: the page itself is there to look at.
 func TestPlacesNotFound(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	w.reader.sheet = sums(20) // ten questions on each page
 	w.reader.sheet[2] = examtests.ReadQuestion{Label: "3", Type: "mcq", Stem: "The line is shown.\n\n![A line](fig:line)\n\nWhat is its slope?", Choices: four("1", "2", "3", "4"), Page: 1,
@@ -307,6 +317,7 @@ func TestPlacesNotFound(t *testing.T) {
 
 // One request that can't be used costs nothing but itself.
 func TestPlacesFoundAgain(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	w.reader.sheet = sums(10)
 	w.reader.unplaced = 1
@@ -321,6 +332,7 @@ func TestPlacesFoundAgain(t *testing.T) {
 // A set that stopped at the pictures goes on from there: nothing before them
 // is paid for again.
 func TestStoppedAtPictures(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	w.reader.sheet = sums(10)
 	w.reader.away = "pictures"
@@ -346,6 +358,7 @@ func TestStoppedAtPictures(t *testing.T) {
 // Without the PDF's answers, and without solutions, the set is read all the
 // same.
 func TestKeyAndSolutionsUnusable(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	w.reader.sheet = sums(10)
 	w.reader.outline = &examtests.Outline{Modules: []examtests.OutlineModule{{First: 1, Last: 2, Questions: 10}}, KeyFirst: 2, KeyLast: 2}

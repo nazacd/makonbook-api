@@ -16,6 +16,7 @@ import (
 )
 
 func TestUpload(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	home := w.do(200, "GET", base, w.teacher, nil)
 	if l := obj(home["import"]); l["on"] != true || l["max_bytes"] != 20.0*(1<<20) || l["max_pages"] != 40.0 || l["left_today"] != 5.0 {
@@ -128,6 +129,7 @@ func TestUpload(t *testing.T) {
 }
 
 func TestImportAndCheck(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	set := w.imported()
 	view := w.do(200, "GET", base+"/sets/"+set, w.teacher, nil)
@@ -232,6 +234,7 @@ func TestImportAndCheck(t *testing.T) {
 }
 
 func TestImportFails(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	upload := func(n int) string {
 		_, set := w.upload(w.teacher, n, madeUp(1000+n, 7))
@@ -302,6 +305,7 @@ func TestImportFails(t *testing.T) {
 }
 
 func TestGiveAndResults(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	set := w.imported()
 	e := w.refused(409, CodeSetNotReady, "POST", base+"/give", w.teacher, body{"key": key(1), "set_id": set, "group_ids": []int{100}})
@@ -448,6 +452,7 @@ func TestGiveAndResults(t *testing.T) {
 
 // A teacher's questions never turn up where the bank's do.
 func TestApartFromTheBank(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	set := w.ready()
 	w.do(200, "POST", base+"/give", w.teacher, body{"key": key(1), "set_id": set, "group_ids": []int{100}})
@@ -479,6 +484,7 @@ func TestApartFromTheBank(t *testing.T) {
 }
 
 func TestEditing(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	set := w.imported()
 	two := w.questions(set)[1]

@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"flag"
 	"fmt"
 	"image"
 	"image/color"
@@ -14,6 +15,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -38,6 +40,17 @@ import (
 
 // The tests use invented people and invented questions, and never the real
 // AI: reader is its stand-in.
+
+// TestMain: each test has a world, with a database copied from one that is
+// migrated once. So they run side by side, three at a time: the other
+// packages' tests run then too, and a small machine has four cores.
+func TestMain(m *testing.M) {
+	flag.Parse()
+	if n, _ := strconv.Atoi(flag.Lookup("test.parallel").Value.String()); n > 3 {
+		_ = flag.Set("test.parallel", "3")
+	}
+	os.Exit(testdb.Main(m))
+}
 
 // bucket is the store, in memory.
 type bucket struct {
@@ -108,19 +121,24 @@ func (t *tools) SVG(context.Context, []byte, int) ([]byte, error) {
 func (t *tools) Render(_ context.Context, _ []byte, pages []int, _ int) (map[int][]byte, error) {
 	out := map[int][]byte{}
 	for _, p := range pages {
-		// As wide as a light page, whatever the dpi: shrinking real ones is
-		// slow under the race detector (TestImportWithoutTypesetter does it).
-		img := image.NewGray(image.Rect(0, 0, 1100, 1512))
-		for i := range img.Pix {
-			img.Pix[i] = 255
-		}
-		img.Set(150, 150, color.Black)
-		var b bytes.Buffer
-		_ = png.Encode(&b, img)
-		out[p] = b.Bytes()
+		out[p] = whitePage()
 	}
 	return out, nil
 }
+
+// whitePage is as wide as a light page, whatever the dpi: shrinking real ones
+// is slow under the race detector (TestImportWithoutTypesetter does it). Drawn
+// once for all tests, and never changed.
+var whitePage = sync.OnceValue(func() []byte {
+	img := image.NewGray(image.Rect(0, 0, 1100, 1512))
+	for i := range img.Pix {
+		img.Pix[i] = 255
+	}
+	img.Set(150, 150, color.Black)
+	var b bytes.Buffer
+	_ = png.Encode(&b, img)
+	return b.Bytes()
+})
 
 // reader is the AI's stand-in: a homework of six questions on two pages.
 //
