@@ -4203,6 +4203,10 @@ solutions), its steps kept in `homework_imports`, so a restart or **Try again** 
   "The PDF seems to have 10 questions, we read 8: 5 and 9 are missing". A question read twice is there once; a picture named only in the text gets its place and a flag;
 - the PDF's own answers go to the questions with the same printed number and letter (`label`), never by counting where one could be missing. A sheet lettered а, б, в, г whose key was read as a, b, c, d goes by the place in the alphabet; where two alphabets don't agree, no answer is taken;
 - at most 120 questions, counted as they are read; 60 % of a part must be read whole. An answer too long to type isn't cut: the question is to check;
+- **an answer that can't be used ends nothing by itself** (`internal/examtests/asking.go`). It may never have fitted the schema (`schema_enforcement_failed`), been cut off, or been declined. The request then goes once to a second
+  model with twice the room to answer, not to the same one in the same way. The places of questions and pictures are asked for at most six at a time, and those not found out once more, half as many at once; then the page itself is shown,
+  and a picture is put in by hand. Without the PDF's answers every question is solved twice; a question without a solution is the teacher's. The prompt names the schema's keys with an example, and what the prompt lets the AI leave open can be null.
+  Each failed request is logged with its step, page, model and request id, never with what the page says;
 - when the provider doesn't answer (after several tries), the reading stops (`stopped`) and **goes on from there** when it is tried again: every answered request is kept, and none is paid for twice.
 
 **What it costs**: an estimate by the list prices of 25 December 2026 (`internal/examtests/prices.go`), for a sheet of 4 pages with 20 questions, 4 of them with a picture.

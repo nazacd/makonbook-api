@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"net/http"
 	"slices"
 	"sort"
 	"strings"
@@ -90,21 +91,16 @@ func (c *Claude) params(effort anthropic.BetaOutputConfigEffort, maxTokens int64
 // structured streams a request (long ones would time out otherwise) whose
 // answer is JSON in a schema, and decodes it.
 func (c *Claude) structured(ctx context.Context, p anthropic.BetaMessageNewParams, schema map[string]any, out any) (Usage, error) {
-	u, err := c.once(ctx, p, schema, out)
-	if errors.Is(err, errShape) {
-		again, err := c.once(ctx, p, schema, out)
-		u.add(again)
-		return u, err
+	if c.homework {
+		return c.twice(ctx, p, schema, out)
 	}
-	return u, err
+	return c.once(ctx, p, schema, out)
 }
-
-// errShape: the answer wasn't in the schema's shape.
-var errShape = errors.New("claude's answer had the wrong shape")
 
 func (c *Claude) once(ctx context.Context, p anthropic.BetaMessageNewParams, schema map[string]any, out any) (Usage, error) {
 	p.OutputConfig.Format = anthropic.BetaJSONOutputFormatParam{Schema: schema}
-	stream := c.client.Beta.Messages.NewStreaming(ctx, p)
+	var resp *http.Response
+	stream := c.client.Beta.Messages.NewStreaming(ctx, p, option.WithResponseInto(&resp))
 	var msg anthropic.BetaMessage
 	for stream.Next() {
 		if err := msg.Accumulate(stream.Current()); err != nil {
@@ -133,11 +129,10 @@ func (c *Claude) once(ctx context.Context, p anthropic.BetaMessageNewParams, sch
 		}
 		return Usage{}, apiError(err)
 	}
+	if c.homework {
+		return u, decode(&msg, resp, out)
+	}
 	switch msg.StopReason {
-	case stopSchema:
-		if c.homework {
-			return u, errShape
-		}
 	case anthropic.BetaStopReasonRefusal:
 		return u, errors.New("claude declined it")
 	case anthropic.BetaStopReasonMaxTokens:
@@ -243,16 +238,22 @@ func (c *Claude) Outline(ctx context.Context, pdf []byte, pages int, subject str
 		ask = fmt.Sprintf(homeworkOutline, pages, subjectWordsLong[subject], pages, contentFormat)
 	}
 	var o Outline
-	r := c.outliner()
-	u, err := r.structured(ctx, r.params(anthropic.BetaOutputConfigEffortMedium, 16000, c.reader(), doc, anthropic.NewBetaTextBlock(ask)), outlineSchema, &o)
+	r, room, schema := c, int64(16000), outlineSchema
+	if c.homework {
+		r, room, schema = c.outliner(), 32000, homeworkOutlineSchema
+		ctx = asking(ctx, "outline", 0)
+	}
+	u, err := r.structured(ctx, r.params(anthropic.BetaOutputConfigEffortMedium, room, c.reader(), doc, anthropic.NewBetaTextBlock(ask)), schema, &o)
 	return o, u, err
 }
 
 // homeworkOutline: pages, subject, pages, the content format.
-const homeworkOutline = `This PDF of %d pages was uploaded by a teacher as homework in %s. Find the parts of it that hold exercises a student answers (one part if it isn't divided), in order. For each: its title as printed ("" if none), 0 as its minutes, its directions as printed, the first and last page (1 to %d) holding its exercises, and how many questions it has: every place that needs an answer of its own is a question, so an exercise with parts a, b and c counts as three. ` +
-	`Give the numbers printed on its first and last question only when every question has a number of its own, one after another with none repeated and no lettered parts; else 0 and 0. ` +
-	`Leave out covers, explanations, worked examples and answer sheets. If the PDF also has the answers, give their first and last page; else 0 and 0. ` +
-	`If it has no exercises a student could answer (a textbook's explanations, notes, a picture of something else), give no parts at all.
+const homeworkOutline = `This PDF of %d pages was uploaded by a teacher as homework in %s. Find the parts of it that hold exercises a student answers (one part if it isn't divided), in order. For each: its title as printed (null if none), its directions as printed (null if none), the first and last page (1 to %d) holding its exercises, and how many questions it has: every place that needs an answer of its own is a question, so an exercise with parts a, b and c counts as three. ` +
+	`Give the numbers printed on its first and last question only when every question has a number of its own, one after another with none repeated and no lettered parts; else null and null. ` +
+	`Leave out covers, explanations, worked examples and answer sheets. If the PDF also has the answers, give their first and last page; else null and null. ` +
+	`If it has no exercises a student could answer (a textbook's explanations, notes, a picture of something else), give no parts at all: "modules" is an empty list.
+
+Answer with these keys, for example ` + outlineExample + `
 
 %s`
 
@@ -261,13 +262,6 @@ const homeworkOutline = `This PDF of %d pages was uploaded by a teacher as homew
 var readSchema = object(map[string]any{
 	"questions": array(object(readFields(nil), readNames...)),
 }, "questions")
-
-// homeworkReadSchema is the same with each question's label, and the list a
-// count gives: one schema for both, so that the pages stay kept between them.
-var homeworkReadSchema = object(map[string]any{
-	"questions": array(object(readFields(map[string]any{"label": str}), append([]string{"label"}, readNames...)...)),
-	"listed":    array(object(map[string]any{"page": integer, "label": str}, "page", "label")),
-}, "questions", "listed")
 
 var readNames = []string{"number", "type", "passage", "stem", "choices", "figures", "page", "unclear"}
 
@@ -325,6 +319,7 @@ For each question: its number as printed; its type (mcq for one with choices A t
 	effort, schema := c.effort(anthropic.BetaOutputConfigEffortHigh, anthropic.BetaOutputConfigEffortLow), readSchema
 	if c.homework {
 		schema = homeworkReadSchema
+		ctx = asking(ctx, "read", in.Page)
 	}
 	u, err := c.structured(ctx, c.params(effort, 48000, c.reader(), doc, anthropic.NewBetaTextBlock(ask)), schema, &out)
 	if c.homework {
@@ -348,18 +343,16 @@ func (c *Claude) homeworkRead(in ReadInput, starts, what string) string {
 
 Every place that needs an answer of its own is a question: copy an exercise with parts a, b and c as three questions. Each question must make sense alone, so start its stem with the instruction printed above the exercise ("Solve the equation.") and with what its parts share.
 
-For each question: its label, which is its number as printed with its letter (5, 3a, 3b; "" if it has none); its number (0 if it has none, or has a letter); its type (mcq for one with choices, grid_in for one the student answers by typing a number, a short mathematical answer, a word or a few words); its passage (the text several questions share, or a reading text; else empty; only "=" when it is exactly the passage of the question before it in your answer) and its stem; its choices as A to D in the printed order, whatever letters or numbers are printed (each "" for a grid_in question); the figures it shows; the page it starts on (1 is the first of these pages); and "unclear". A figure's page is the page it is printed on. `+
-		`In "unclear" say, in one short plain sentence for the teacher, what you couldn't read, or why a phone can't mark it: it has more than four choices, asks for a drawing, a proof or a long text, or for matching. Else "". "listed" stays an empty list.
+For each question: its label, which is its number as printed with its letter (5, 3a, 3b; null if it has none); its number (null if it has none, or has a letter); its type (mcq for one with choices, grid_in for one the student answers by typing a number, a short mathematical answer, a word or a few words); its passage (the text several questions share, or a reading text; else null; only "=" when it is exactly the passage of the question before it in your answer) and its stem; its choices as A to D in the printed order, whatever letters or numbers are printed (the first four if there are more, "" for a letter it doesn't have, null instead of all of them for a grid_in question); the figures it shows; the page it starts on (1 is the first of these pages); and "unclear". A figure's page is the page it is printed on. `+
+		`In "unclear" say, in one short plain sentence for the teacher, what you couldn't read, or why a phone can't mark it: it has more than four choices, asks for a drawing, a proof or a long text, or for matching. Else null. "listed" stays an empty list, and "questions" is one too when there is nothing to copy.
+
+Answer with these keys, for example `+readExample+`
 
 %s`, in.Pages, in.Module, subjectWordsLong[in.Subject], title, in.Questions, what, contentFormat)
 }
 
 var keySchema = object(map[string]any{
 	"answers": array(object(map[string]any{"module": integer, "number": integer, "answer": str}, "module", "number", "answer")),
-}, "answers")
-
-var homeworkKeySchema = object(map[string]any{
-	"answers": array(object(map[string]any{"module": integer, "label": str, "number": integer, "answer": str}, "module", "label", "number", "answer")),
 }, "answers")
 
 func (c *Claude) ReadKey(ctx context.Context, pdf []byte, modules []OutlineModule) ([]KeyAnswer, Usage, error) {
@@ -382,17 +375,20 @@ Copy every answer: the module's number in this list, the question's number as pr
 	if c.homework {
 		ask = `These pages have the answers of a homework with these parts:
 ` + list.String() + `
-Copy every answer, in order, counting every lettered or separate answer as one: the part's number in this list (1 if you can't tell); the question's label, which is its number as printed with its letter (5, 3a, 3b; "" if it has none); its number (0 if it has none, or has a letter); and the answer as a student would type it on one line (a letter, 3/4, x^2 - 9, 2; -3, or a word). Leave out an answer you can't place.`
+Copy every answer, in order, counting every lettered or separate answer as one: the part's number in this list (1 if you can't tell); the question's label, which is its number as printed with its letter (5, 3a, 3b; null if it has none); its number (null if it has none, or has a letter); and the answer as a student would type it on one line (a letter, 3/4, x^2 - 9, 2; -3, or a word). Leave out an answer you can't place.
+
+Answer with these keys, for example ` + keyExample
 	}
 	var out struct {
 		Answers []KeyAnswer `json:"answers"`
 	}
 	effort := c.effort(anthropic.BetaOutputConfigEffortMedium, anthropic.BetaOutputConfigEffortLow)
-	schema := keySchema
+	schema, room := keySchema, int64(16000)
 	if c.homework {
-		schema = homeworkKeySchema
+		schema, room = homeworkKeySchema, 32000
+		ctx = asking(ctx, "key", 0)
 	}
-	u, err := c.structured(ctx, c.params(effort, 16000, c.reader(), doc, anthropic.NewBetaTextBlock(ask)), schema, &out)
+	u, err := c.structured(ctx, c.params(effort, room, c.reader(), doc, anthropic.NewBetaTextBlock(ask)), schema, &out)
 	return out.Answers, u, err
 }
 
@@ -404,24 +400,17 @@ var locateSchema = object(map[string]any{
 }, "figures")
 
 func (c *Claude) Locate(ctx context.Context, page []byte, width, height int, figures []FigureAsk) ([]FigureBox, Usage, error) {
+	if c.homework {
+		return c.locateHomework(ctx, page, width, height, figures)
+	}
 	asks, _ := json.MarshalIndent(figures, "", "  ")
 	ask := fmt.Sprintf(`This picture of a test page is %d pixels wide and %d high; (0, 0) is its top left corner. Find each of these figures on it and give the smallest box that holds the whole figure with its labels, axis numbers and title, but none of the question's text or answer choices: x0, y0 is the box's top left corner and x1, y1 its bottom right, in this picture's pixels. "found" is false for a figure that isn't on this page.
 
 %s`, width, height, asks)
-	if c.homework {
-		ask = fmt.Sprintf(`This picture of a homework page is %d pixels wide and %d high; (0, 0) is its top left corner. Find each of these on it and give the smallest box that holds it: x0, y0 is the box's top left corner and x1, y1 its bottom right, in this picture's pixels.
-- One with "whole_question": the whole question that begins with the words in "near": its number, the instruction above it if that is right above, its text, its figure and all its choices, and nothing of the questions beside it.
-- Any other is a figure: the whole figure with its labels, axis numbers and title, but none of the question's text or answer choices.
-"found" is false for one that isn't on this page.
-
-%%s`, width, height)
-		ask = fmt.Sprintf(ask, asks)
-	}
 	var out struct {
 		Figures []FigureBox `json:"figures"`
 	}
-	effort := c.effort(anthropic.BetaOutputConfigEffortMedium, anthropic.BetaOutputConfigEffortLow)
-	u, err := c.structured(ctx, c.params(effort, 8000, c.reader(), pngBlock(page), anthropic.NewBetaTextBlock(ask)), locateSchema, &out)
+	u, err := c.structured(ctx, c.params(anthropic.BetaOutputConfigEffortMedium, 8000, c.reader(), pngBlock(page), anthropic.NewBetaTextBlock(ask)), locateSchema, &out)
 	return out.Figures, u, err
 }
 

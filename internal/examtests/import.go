@@ -460,7 +460,11 @@ func (s *Importer) Run(ctx context.Context, b Book, data []byte) error {
 			}
 			answers, u, err := s.Reader.ReadKey(ctx, part, o.Modules)
 			if err != nil {
-				return err
+				if s.Counter == nil || stops(ctx, err) {
+					return err
+				}
+				// Without them, every question is solved twice.
+				s.Log.Warn("homework: done without the PDF's answers", "page", o.KeyFirst, "err", err)
 			}
 			if s.Counter != nil {
 				err = s.keyByLabel(ctx, b, answers)
@@ -1157,7 +1161,7 @@ func (s *Importer) cutPage(ctx context.Context, b Book, pdf []byte, page int, nu
 	if len(asks) == 0 {
 		return u, nil
 	}
-	boxes, used, err := s.Reader.Locate(ctx, look, cfg.Width, cfg.Height, asks)
+	boxes, used, err := s.locate(ctx, page, look, cfg.Width, cfg.Height, asks)
 	u.add(used)
 	if err != nil {
 		return u, err
