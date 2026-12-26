@@ -86,7 +86,7 @@ func TestForHomework(t *testing.T) {
 		return p.sent
 	}
 	h := exam.ForHomework("")
-	sent := all(h)
+	all(h)
 	many := SolveManyInput{Subject: "math", Domains: map[string][]string{"Algebra": {"Linear functions"}, "Advanced Math": {"Nonlinear functions"}}, Questions: []NumberedQuestion{
 		{4, SolveInput{Type: "mcq", Passage: "A text.", Stem: "Solve 100% of it.", Choices: map[string]string{"B": "two", "A": "one"}}},
 		{5, SolveInput{Type: "grid_in", Passage: "A text.", Stem: "And this.", Figures: [][]byte{[]byte("png")}}},
@@ -97,7 +97,7 @@ func TestForHomework(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	sent = p.sent
+	sent := p.sent
 	for i, want := range []struct{ model, effort, words string }{
 		{homeworkOutliner, "medium", "no exercises a student could answer"},
 		{HomeworkModel, "low", "with parts a, b and c as three questions"},

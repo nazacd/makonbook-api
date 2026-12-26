@@ -37,15 +37,15 @@ func ask[T any](ctx context.Context, a *allowed, step string, about int64, reque
 	var none T
 	no, err := refusedAI(ctx, a.s.pool, a.teacher)
 	if err != nil {
-		return none, examtests.Usage{}, err
+		return none, examtests.Usage{}, stop(err)
 	}
 	if no {
-		return none, examtests.Usage{}, fmt.Errorf("%w: %w", examtests.ErrStop, permissions.ErrAIRefused)
+		return none, examtests.Usage{}, stop(permissions.ErrAIRefused)
 	}
 	// A dearer model holds back more.
 	about = int64(float64(about) * max(1, examtests.PriceOf(a.Model(), 0).Out/10))
 	if err := a.s.hold(ctx, about); err != nil {
-		return none, examtests.Usage{}, err
+		return none, examtests.Usage{}, stop(err)
 	}
 	defer a.s.release(about)
 	out, u, err := request()
@@ -53,12 +53,16 @@ func ask[T any](ctx context.Context, a *allowed, step string, about int64, reque
 		// Written down also when the worker is stopping: it is paid for.
 		e := ownhomeworkdb.New(a.s.pool).AddCost(context.WithoutCancel(ctx), ownhomeworkdb.AddCostParams{ImportID: a.job, Month: date(a.s.month()), Step: step,
 			TokensIn: u.In, TokensOut: u.Out, CostMicro: u.Cost})
-		if err == nil && e != nil {
-			err = e
+		if e != nil {
+			return none, u, stop(e) // no request without its cost written down
 		}
 	}
 	return out, u, err
 }
+
+// stop ends the reading there, to be tried again, where a failed request
+// would only leave its questions to the teacher.
+func stop(err error) error { return fmt.Errorf("%w: %w", examtests.ErrStop, err) }
 
 // hold keeps back what a request may cost, or says that the month's money is
 // used up. One worker reads all the PDFs, so what its requests hold is kept
@@ -76,7 +80,7 @@ func (s *Service) hold(ctx context.Context, about int64) error {
 		return err
 	}
 	if spent+s.held+about > dollarsMicro(set.MonthDollars) {
-		return fmt.Errorf("%w: %w", examtests.ErrStop, &failure{problemMonth})
+		return &failure{problemMonth}
 	}
 	s.held += about
 	return nil
