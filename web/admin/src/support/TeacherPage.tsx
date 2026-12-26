@@ -18,7 +18,7 @@ import { useNow } from '../lib/now';
 import { quoted } from '../school/charts';
 import { AttachedTeachers } from './Attached';
 import { AccountPanel, DeletedNotice, SupportLog, SwitchPanel } from './Account';
-import { AboutFields, BranchAndSubjects, HoursEditor, recordInput, SessionChip, sessionWhen, Stars, STUDENT_STATUS, SUBJECT, type SupportRecord } from './common';
+import { AboutFields, BookedBy, BranchAndSubjects, HoursEditor, recordInput, SessionChip, sessionWhen, Stars, STUDENT_STATUS, SUBJECT, type SupportRecord } from './common';
 
 // A support teacher (spec 36.2): the record the office keeps, the weekly
 // hours, what is planned and waiting, what was held and the reviews.
@@ -324,6 +324,7 @@ export function Sessions({ title, list, now, empty, teacher }: { title: string; 
                             : tn(s.capacity, '{taken} of {n} seat, closed to new students', '{taken} of {n} seats, closed to new students', { taken: s.taken })
                         }`}
                     </div>
+                    <BookedBy s={s} />
                   </td>
                   <td className="small">
                     {s.room || (s.meeting_link ? t('Online') : <span className="faint">{t('Not set')}</span>)}
@@ -342,7 +343,13 @@ export function Sessions({ title, list, now, empty, teacher }: { title: string; 
                       ))
                     )}
                     {s.status === 'cancelled' && (
-                      <div className="faint">{s.cancel_reason ? t('Why cancelled: {reason}', { reason: s.cancel_reason }) : t('Cancelled; its students went back to waiting.')}</div>
+                      <div className="faint">
+                        {s.cancel_reason
+                          ? t('Why cancelled: {reason}', { reason: s.cancel_reason })
+                          : s.students.some((x) => x.booked_by)
+                            ? t('Cancelled; the teacher who booked it was told.')
+                            : t('Cancelled; its students went back to waiting.')}
+                      </div>
                     )}
                   </td>
                   <td className="nowrap">
@@ -353,7 +360,11 @@ export function Sessions({ title, list, now, empty, teacher }: { title: string; 
                         style={{ marginLeft: 10 }}
                         disabled={cancel.isPending}
                         onClick={() => {
-                          const reason = window.prompt(t('Cancel this session? Its students go back to waiting. Why (they read it):'));
+                          const reason = window.prompt(
+                            s.bookings.length > 0
+                              ? t('Cancel this session? Its students are told, and the teacher who booked can choose another time. Why (they read it):')
+                              : t('Cancel this session? Its students go back to waiting. Why (they read it):'),
+                          );
                           if (reason !== null) cancel.mutate({ id: s.id, reason: reason.trim() });
                         }}>
                         {t('Cancel')}

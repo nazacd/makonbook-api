@@ -5,8 +5,8 @@ import type { Dict } from '../types';
 export const ru: Dict = {
   // Lessons (LessonsPage).
   'Support lessons': 'Уроки поддержки',
-  'The sessions support teachers planned in your branches, and the students still waiting for one.':
-    'Занятия, которые преподаватели поддержки запланировали в ваших филиалах, и ученики, которые ещё ждут занятия.',
+  'The sessions planned in your branches by support teachers or booked by teachers, and the students still waiting for one.':
+    'Занятия в ваших филиалах, которые запланировали преподаватели поддержки или на которые записали учителя, и ученики, которые ещё ждут занятия.',
   to: 'до',
   'Support teacher': 'Преподаватель поддержки',
   'Every support teacher': 'Все преподаватели поддержки',
@@ -73,6 +73,17 @@ export const ru: Dict = {
   },
   'and online': 'и онлайн',
   'Why cancelled: {reason}': 'Причина отмены: {reason}',
+  'The support teacher is off': 'Преподаватель поддержки отключён',
+  'A student may have a lesson then': 'У ученика в это время, возможно, урок',
+  'A student has a lesson then': 'У ученика в это время урок',
+  'The support teacher teaches then': 'Преподаватель поддержки сам ведёт урок в это время',
+  'The support teacher checks homework then': 'Преподаватель поддержки в это время проверяет домашнее задание',
+  'Outside the weekly hours': 'Вне часов преподавателя',
+  'No longer the support teacher of who booked': 'Больше не помогает учителю, который записал',
+  'Booked by {name}': 'Записал(а) учитель: {name}',
+  'For the support teacher: {note}': 'Для преподавателя поддержки: {note}',
+  'Cancelled; the teacher who booked it was told.': 'Отменено, учитель, который записал учеников, получил сообщение.',
+  'Cancel this session? Its students are told, and the teacher who booked can choose another time. Why (they read it):': 'Отменить занятие? Ученики получат сообщение, а учитель, который их записал, сможет выбрать другое время. Причина (они её увидят):',
   'Cancelled; its students went back to waiting.': 'Отменено, его ученики снова ждут.',
   'Cancel this session? Its students go back to waiting. Why (they read it):': 'Отменить занятие? Его ученики снова будут ждать. Причина (ученики её увидят):',
 
@@ -289,8 +300,8 @@ export const ru: Dict = {
 
 export const uz: Dict = {
   'Support lessons': 'Qoʻshimcha yordam darslari',
-  'The sessions support teachers planned in your branches, and the students still waiting for one.':
-    'Qoʻshimcha yordam oʻqituvchilari filiallaringizda rejalashtirgan mashgʻulotlar va hali navbat kutayotgan oʻquvchilar.',
+  'The sessions planned in your branches by support teachers or booked by teachers, and the students still waiting for one.':
+    'Filiallaringizda qoʻshimcha yordam oʻqituvchilari rejalashtirgan yoki oʻqituvchilar yozgan mashgʻulotlar va hali navbat kutayotgan oʻquvchilar.',
   to: '–',
   'Support teacher': 'Qoʻshimcha yordam oʻqituvchisi',
   'Every support teacher': 'Barcha qoʻshimcha yordam oʻqituvchilari',
@@ -350,6 +361,17 @@ export const uz: Dict = {
   '{taken} of {n} seat, closed to new students': '{n} ta oʻrindan {taken} tasi band, yangi oʻquvchilar uchun yopiq',
   'and online': 'va onlayn',
   'Why cancelled: {reason}': 'Bekor qilish sababi: {reason}',
+  'The support teacher is off': 'Qoʻshimcha yordam oʻqituvchisi oʻchirilgan',
+  'A student may have a lesson then': 'Bu vaqtda oʻquvchining darsi boʻlishi mumkin',
+  'A student has a lesson then': 'Bu vaqtda oʻquvchining darsi bor',
+  'The support teacher teaches then': 'Bu vaqtda qoʻshimcha yordam oʻqituvchisining oʻz darsi bor',
+  'The support teacher checks homework then': 'Bu vaqtda qoʻshimcha yordam oʻqituvchisi uy vazifasini tekshiradi',
+  'Outside the weekly hours': 'Haftalik soatlardan tashqarida',
+  'No longer the support teacher of who booked': 'Endi yozgan oʻqituvchiga biriktirilmagan',
+  'Booked by {name}': 'Yozgan oʻqituvchi: {name}',
+  'For the support teacher: {note}': 'Qoʻshimcha yordam oʻqituvchisi uchun: {note}',
+  'Cancelled; the teacher who booked it was told.': 'Bekor qilindi, yozgan oʻqituvchiga xabar berildi.',
+  'Cancel this session? Its students are told, and the teacher who booked can choose another time. Why (they read it):': 'Mashgʻulot bekor qilinsinmi? Oʻquvchilarga xabar boradi, yozgan oʻqituvchi esa boshqa vaqt tanlay oladi. Sababi (ular buni oʻqiydi):',
   'Cancelled; its students went back to waiting.': 'Bekor qilindi, oʻquvchilari yana navbatga qaytdi.',
   'Cancel this session? Its students go back to waiting. Why (they read it):': 'Mashgʻulot bekor qilinsinmi? Oʻquvchilari yana navbatga qaytadi. Sababi (ular buni oʻqiydi):',
 

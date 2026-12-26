@@ -4911,7 +4911,8 @@ paths:
         Spec 36.3. The support teachers of the student's branches (HolliHop's
         and their groups' now), with their weekly hours and the planned
         sessions a new request would join now; the topics; the student's
-        requests, newest first. A session nobody closed is closed as done a
+        requests, newest first. The support teachers attached to the student's
+        own teachers come first (`yours`), also from another branch. A session nobody closed is closed as done a
         day after it ends. Enrolled students only: 403 `enrolled_only`.
       operationId: mySupport
       tags: [support]
@@ -5123,6 +5124,236 @@ paths:
           content: { application/json: { schema: { $ref: "#/components/schemas/SupportPlanner" } } }
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
+  /v1/teacher/support-bookings:
+    get:
+      summary: The teacher's bookings of support sessions
+      description: |
+        Spec 36.7. Every one to come (and those the support teacher or the office cancelled, whose time hasn't passed: they can be
+        booked again in one step), and a page of the others with who came. Any teacher; `support_teacher` is the one attached to them.
+        422 `invalid_support` for a page that can't be.
+      operationId: supportBookings
+      tags: [support]
+      security: [{ bearer: [] }]
+      parameters:
+        - { name: offset, in: query, schema: { type: integer, minimum: 0, default: 0 }, description: Of `past` }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 20 }, description: Of `past` }
+      responses:
+        "200":
+          description: The bookings
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/SupportBookWith"
+                  - type: object
+                    required: [coming, past, past_total]
+                    properties:
+                      coming: { type: array, items: { $ref: "#/components/schemas/SupportBooking" }, description: "By time, all of them on every page" }
+                      past: { type: array, items: { $ref: "#/components/schemas/SupportBooking" }, description: "Latest first, a page" }
+                      past_total: { type: integer, description: How many past ones there are, on every page }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+    post:
+      summary: Book a support session for the teacher's own students
+      description: |
+        Spec 36.7. With the support teacher attached to the teacher, at one of their free times (`starts_at` and a topic), or in a
+        planned session of theirs (`session_id`). It stands at once; the students and the support teacher are told. The same `key`
+        again answers the same booking (200). 409 `support_slot_taken` (somebody was faster) and `support_students_busy` (`clashes`) carry
+        the `nearest` free times that suit the students; `support_full` the `places` left; `no_support_teacher`, `support_not_available`.
+        422 `invalid_support`: not the teacher's own student, sooner than the support teacher's notice, over 14 days ahead, no topic.
+      operationId: bookSupport
+      tags: [support]
+      security: [{ bearer: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [key, student_ids]
+              properties:
+                key: { type: string, format: uuid, description: "Made by the app when the sheet opens: sending again books once" }
+                student_ids: { type: array, minItems: 1, maxItems: 50, items: { type: integer } }
+                starts_at: { type: string, format: date-time }
+                topic_id: { type: integer, format: int64 }
+                topic_text: { type: string, minLength: 3, maxLength: 80, description: "In place of `topic_id`: the teacher's own words, which the students see. The session is `own_words_minutes` long (60)" }
+                subject: { type: string, enum: [english, math], description: "With `topic_text`, when the options' `subject` is null" }
+                session_id: { type: string, format: uuid, description: "Join this planned session, in place of `starts_at` and the topic" }
+                note: { type: string, maxLength: 500, description: "For the support teacher; the students never see it" }
+                only_mine: { type: boolean, description: "Nobody else joins the session. False: students waiting for the topic, and later ones, join it while there are places" }
+      responses:
+        "200":
+          description: The booking this key made before
+          content: { application/json: { schema: { $ref: "#/components/schemas/SupportBooking" } } }
+        "201":
+          description: The booking
+          content: { application/json: { schema: { $ref: "#/components/schemas/SupportBooking" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "409":
+          description: "`support_slot_taken`, `support_students_busy`, `support_full`, `no_support_teacher`, `support_not_available`, `support_closed`"
+          content: { application/json: { schema: { $ref: "#/components/schemas/SupportSlotError" } } }
+        "422": { $ref: "#/components/responses/Error" }
+  /v1/teacher/support-bookings/options:
+    get:
+      summary: Everything to book a support session with, in one call
+      description: |
+        Spec 36.7. The support teacher (or why there is no booking now, `why_not`), the topics, the students with what they have in the
+        next 14 days, the free times (those that suit all the chosen students first, then those with the fewest busy) and the planned
+        sessions with places left. A slot's `busy` names every busy student of `students`, so ticking students needs no new call.
+        422 `invalid_support` for a student who isn't in the teacher's groups; 404 for a booking that isn't theirs.
+      operationId: supportBookingOptions
+      tags: [support]
+      security: [{ bearer: [] }]
+      parameters:
+        - { name: group_id, in: query, schema: { type: integer }, description: The group the teacher came from; all its students are listed }
+        - { name: students, in: query, schema: { type: string, example: "11,12" }, description: The chosen students' ids }
+        - { name: topic_id, in: query, schema: { type: integer, format: int64 }, description: The times are for its length }
+        - { name: own_words, in: query, schema: { type: boolean }, description: "The topic will be in the teacher's own words: the times are for `own_words_minutes`, whatever `topic_id` says" }
+        - { name: booking_id, in: query, schema: { type: string, format: uuid }, description: "To move this booking: its students and topic; its own place counts as free" }
+      responses:
+        "200":
+          description: The options
+          content: { application/json: { schema: { $ref: "#/components/schemas/SupportBookOptions" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /v1/teacher/support-bookings/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      summary: One of the teacher's bookings
+      operationId: supportBooking
+      tags: [support]
+      security: [{ bearer: [] }]
+      responses:
+        "200":
+          description: The booking
+          content: { application/json: { schema: { $ref: "#/components/schemas/SupportBooking" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+    put:
+      summary: Move or change a booking
+      description: |
+        Spec 36.7. Only what is sent changes. `starts_at` or `session_id` moves it, to the support teacher the teacher has now; a booking the support
+        teacher or the office cancelled is booked again so, for the same students. When other people's students are in the session, they
+        stay and only this booking moves. Everybody it concerns is told. Errors as when booking; 409 `support_closed` once the lesson
+        has begun, or for a booking the teacher or its last student cancelled.
+      operationId: changeSupportBooking
+      tags: [support]
+      security: [{ bearer: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                starts_at: { type: string, format: date-time }
+                session_id: { type: string, format: uuid }
+                topic_id: { type: integer, format: int64 }
+                topic_text: { type: string, minLength: 3, maxLength: 80 }
+                subject: { type: string, enum: [english, math] }
+                student_ids: { type: array, minItems: 1, maxItems: 50, items: { type: integer }, description: The whole list }
+                note: { type: string, maxLength: 500 }
+                only_mine: { type: boolean, description: "Whether others may join. Closing leaves those in it; 422 `invalid_support` while another teacher's booking is in the session, or the support teacher planned it (send `starts_at` too, to have a session of one's own). Without effect with `session_id`" }
+                reason: { type: string, maxLength: 300, description: Told to the students left out }
+      responses:
+        "200":
+          description: The booking
+          content: { application/json: { schema: { $ref: "#/components/schemas/SupportBooking" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409":
+          description: "`support_slot_taken`, `support_students_busy`, `support_full`, `no_support_teacher`, `support_not_available`, `support_closed`"
+          content: { application/json: { schema: { $ref: "#/components/schemas/SupportSlotError" } } }
+        "422": { $ref: "#/components/responses/Error" }
+  /v1/teacher/support-bookings/{id}/cancel:
+    post:
+      summary: Cancel a booking
+      description: The teacher who booked; a reason is needed (422 `invalid_support`), and the students and the support teacher read it. 409 `support_closed` once the lesson has begun or is cancelled.
+      operationId: cancelSupportBooking
+      tags: [support]
+      security: [{ bearer: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reason]
+              properties:
+                reason: { type: string, minLength: 1, maxLength: 300 }
+      responses:
+        "200":
+          description: The booking
+          content: { application/json: { schema: { $ref: "#/components/schemas/SupportBooking" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /v1/teacher/support/sessions/{id}/slots:
+    get:
+      summary: The free times to move a planned session to
+      description: Spec 36.7. The support teacher's own session, in the next 14 days; those that suit everybody in it first. 409 `support_closed` once it has begun or is cancelled.
+      operationId: supportSessionSlots
+      tags: [support]
+      security: [{ bearer: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200":
+          description: The times
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [minutes, until, students, slots]
+                properties:
+                  minutes: { type: integer }
+                  until: { type: string, format: date }
+                  students: { type: array, items: { $ref: "#/components/schemas/SupportBookStudent" } }
+                  slots: { type: array, items: { $ref: "#/components/schemas/SupportFreeSlot" } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+  /v1/teacher/support/sessions/{id}/move:
+    post:
+      summary: Move a planned session to another time
+      description: Spec 36.7. With everybody in it; they and the teachers who booked are told. Inside the weekly hours, not over anything else of the support teacher's or the students' (409 `support_slot_taken`, `support_students_busy`).
+      operationId: moveSupportSession
+      tags: [support]
+      security: [{ bearer: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [starts_at]
+              properties:
+                starts_at: { type: string, format: date-time }
+      responses:
+        "200":
+          description: The planner
+          content: { application/json: { schema: { $ref: "#/components/schemas/SupportPlanner" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409":
+          description: "`support_slot_taken`, `support_students_busy`, `support_full`, `no_support_teacher`, `support_not_available`, `support_closed`"
+          content: { application/json: { schema: { $ref: "#/components/schemas/SupportSlotError" } } }
+        "422": { $ref: "#/components/responses/Error" }
   /v1/teacher/support/profile:
     put:
       summary: Change what students read about the support teacher
@@ -5253,7 +5484,7 @@ paths:
   /v1/teacher/support/sessions/{id}/cancel:
     post:
       summary: Cancel a planned session
-      description: Its booked requests wait for a new time again (or are cancelled, when the student asked again meanwhile); the students are told, with the reason.
+      description: Its booked requests wait for a new time again (or are cancelled, when the student asked again meanwhile, or a teacher booked them); the students are told, with the reason, and so are the teachers who booked, who can choose another time in one step (36.7).
       operationId: cancelSupportSession
       tags: [support]
       security: [{ bearer: [] }]
@@ -14023,7 +14254,7 @@ components:
 
     SupportTeacherCard:
       type: object
-      required: [id, name, photo_url, office, headline, bio, subjects, languages, room, notice_hours, lessons_done, hours, sessions]
+      required: [id, name, photo_url, office, headline, bio, subjects, languages, room, notice_hours, lessons_done, yours, yours_with, hours, sessions]
       properties:
         id: { type: integer }
         name: { type: string }
@@ -14036,6 +14267,8 @@ components:
         room: { type: string, description: Where their lessons usually are }
         notice_hours: { type: integer, description: Cancelling online and joining a session close this long before it starts }
         lessons_done: { type: integer }
+        yours: { type: boolean, description: The support teacher of one of the student's own teachers (they come first) }
+        yours_with: { type: array, items: { $ref: "#/components/schemas/SupportPerson" }, description: Those teachers }
         hours: { type: array, items: { $ref: "#/components/schemas/SupportWindow" } }
         sessions:
           type: array
@@ -14052,7 +14285,7 @@ components:
 
     SupportRequest:
       type: object
-      required: [id, status, teacher, topic, note, created_at, session, can_cancel, cancel_until, cancelled_by, cancel_reason, rating, feedback, can_rate]
+      required: [id, status, teacher, topic, note, created_at, session, can_cancel, cancel_until, cancelled_by, cancelled_by_who, booked_by, cancel_reason, rating, feedback, can_rate]
       properties:
         id: { type: string, format: uuid }
         status:
@@ -14078,7 +14311,13 @@ components:
                 status: { type: string, enum: [scheduled, done, cancelled] }
         can_cancel: { type: boolean }
         cancel_until: { type: [string, "null"], format: date-time, description: "Booked: cancelled online until then" }
-        cancelled_by: { type: [string, "null"], enum: [student, teacher, admin, null] }
+        cancelled_by: { type: [string, "null"], enum: [student, teacher, admin, null], description: "teacher: the support teacher, or the teacher who booked" }
+        cancelled_by_who: { type: [string, "null"], enum: [student, support_teacher, teacher, office, null], description: "As cancelled_by, but tells the two teachers apart" }
+        booked_by:
+          description: The teacher who booked it for the student (null, they asked themselves)
+          oneOf:
+            - type: "null"
+            - $ref: "#/components/schemas/SupportPerson"
         cancel_reason: { type: string }
         rating: { type: [integer, "null"] }
         feedback: { type: string }
@@ -14130,7 +14369,7 @@ components:
 
     SupportSession:
       type: object
-      required: [id, topic, starts_at, ends_at, capacity, taken, room, meeting_link, note, open, status, cancel_reason, students]
+      required: [id, topic, starts_at, ends_at, capacity, taken, room, meeting_link, note, open, status, cancel_reason, students, bookings]
       properties:
         id: { type: string, format: uuid }
         topic: { $ref: "#/components/schemas/SupportTopic" }
@@ -14148,13 +14387,193 @@ components:
           type: array
           items:
             type: object
-            required: [request_id, student, status, note, cancelled_by]
+            required: [request_id, student, status, note, cancelled_by, booked_by]
             properties:
               request_id: { type: string, format: uuid }
               student: { $ref: "#/components/schemas/SupportPerson" }
               status: { type: string, enum: [booked, done, missed, cancelled] }
               note: { type: string }
               cancelled_by: { type: [string, "null"], enum: [student, teacher, admin, null] }
+              booked_by:
+                description: The teacher who booked them (null, they asked themselves)
+                oneOf:
+                  - type: "null"
+                  - $ref: "#/components/schemas/SupportPerson"
+        bookings:
+          type: array
+          description: Teachers' bookings that stand in it (spec 36.7)
+          items:
+            type: object
+            required: [id, teacher, note, problem]
+            properties:
+              id: { type: string, format: uuid }
+              teacher: { $ref: "#/components/schemas/SupportPerson" }
+              note: { type: string, description: "For the support teacher, never the students" }
+              problem:
+                oneOf:
+                  - type: "null"
+                  - $ref: "#/components/schemas/SupportProblem"
+
+    SupportProblem:
+      type: object
+      description: "Something changed under a booking. The lesson still stands until somebody moves or cancels it."
+      required: [code, message, students, sure]
+      properties:
+        code:
+          type: string
+          enum: [support_off, lesson, support_lesson, homework_check, hours, detached]
+          description: "support_off: the support teacher is off or gone; lesson: a student has a lesson then; support_lesson, homework_check: the support teacher has one then; hours: outside their weekly hours; detached: no longer this teacher's support teacher"
+        message: { type: string }
+        students: { type: array, items: { $ref: "#/components/schemas/SupportPerson" }, description: "lesson: who" }
+        sure: { type: boolean, description: "lesson: false when they may have it (an extra lesson of their group)" }
+
+    SupportBookWith:
+      type: object
+      required: [support_teacher, why_not, message]
+      properties:
+        support_teacher:
+          description: The support teacher attached to the teacher
+          oneOf:
+            - type: "null"
+            - type: object
+              required: [id, name, photo_url, headline, subjects, languages, room, online, notice_hours]
+              properties:
+                id: { type: integer }
+                name: { type: string }
+                photo_url: { type: [string, "null"] }
+                headline: { type: string }
+                subjects: { type: array, items: { type: string, enum: [english, math] }, description: "Empty: both" }
+                languages: { type: string }
+                room: { type: string }
+                online: { type: boolean }
+                notice_hours: { type: integer, description: A booking starts later than this from now }
+        why_not: { type: [string, "null"], enum: [no_support_teacher, support_off, no_hours, no_free_time, null], description: "Why there is no booking now. The list gives only the first two" }
+        message: { type: [string, "null"], description: "why_not in words" }
+
+    SupportBusy:
+      type: object
+      required: [kind, name, starts_at, ends_at, sure]
+      properties:
+        kind: { type: string, enum: [lesson, support] }
+        name: { type: string, description: "The group's, or the support session's topic" }
+        starts_at: { type: string, format: date-time }
+        ends_at: { type: string, format: date-time }
+        sure: { type: boolean, description: "False: a lesson of the student's group on a day that isn't one of theirs in HolliHop. They may have it" }
+
+    SupportBookStudent:
+      type: object
+      required: [id, name, photo_url, chosen, busy]
+      properties:
+        id: { type: integer }
+        name: { type: string }
+        photo_url: { type: [string, "null"] }
+        chosen: { type: boolean }
+        busy: { type: array, items: { $ref: "#/components/schemas/SupportBusy" }, description: "What they have at the times offered, and their support sessions" }
+
+    SupportFreeSlot:
+      type: object
+      required: [starts_at, ends_at, suits, busy, maybe]
+      properties:
+        starts_at: { type: string, format: date-time }
+        ends_at: { type: string, format: date-time }
+        suits: { type: boolean, description: "None of the chosen students is busy or may be (none chosen, none of all)" }
+        busy: { type: array, items: { type: integer }, description: The listed students who are busy then }
+        maybe: { type: array, items: { type: integer }, description: "Those who may have a lesson then: the teacher decides" }
+
+    SupportBookOptions:
+      allOf:
+        - $ref: "#/components/schemas/SupportBookWith"
+        - type: object
+          required: [subject, topics, recent, topic, minutes, own_words_minutes, until, students, slots, join]
+          properties:
+            subject: { type: [string, "null"], enum: [english, math, null], description: "What the group's name says, or the support teacher's only one" }
+            topics: { type: array, items: { $ref: "#/components/schemas/SupportTopic" }, description: "Those the support teacher gives, the subject's first" }
+            recent: { type: array, items: { $ref: "#/components/schemas/SupportTopic" }, description: "The three the teacher booked last, own words too" }
+            topic: { type: [integer, "null"], format: int64, description: The one asked for, or proposed }
+            minutes: { type: integer, description: The slots' length }
+            own_words_minutes: { type: integer, description: "How long a session with `topic_text` is (60), also when the office has a topic of that name" }
+            until: { type: string, format: date, description: The last day to choose }
+            students: { type: array, items: { $ref: "#/components/schemas/SupportBookStudent" } }
+            slots: { type: array, items: { $ref: "#/components/schemas/SupportFreeSlot" }, description: "Best first" }
+            join:
+              type: array
+              description: Planned sessions of the support teacher with places left, the same topic first
+              items:
+                type: object
+                required: [session_id, topic, starts_at, ends_at, room, places, taken, same_topic, suits, busy, maybe]
+                properties:
+                  session_id: { type: string, format: uuid }
+                  topic: { $ref: "#/components/schemas/SupportTopicRef" }
+                  starts_at: { type: string, format: date-time }
+                  ends_at: { type: string, format: date-time }
+                  room: { type: string }
+                  places: { type: integer, description: Left }
+                  taken: { type: integer }
+                  same_topic: { type: boolean }
+                  suits: { type: boolean }
+                  busy: { type: array, items: { type: integer } }
+                  maybe: { type: array, items: { type: integer } }
+
+    SupportBooking:
+      type: object
+      required: [id, status, session_id, starts_at, ends_at, topic, support_teacher, room, meeting_link, note, session_note, only_mine, students, others, can_change, can_cancel, problem, cancelled_by, cancel_reason, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        status: { type: string, enum: [booked, held, cancelled] }
+        session_id: { type: string, format: uuid }
+        starts_at: { type: string, format: date-time }
+        ends_at: { type: string, format: date-time }
+        topic: { $ref: "#/components/schemas/SupportTopicRef" }
+        support_teacher: { $ref: "#/components/schemas/SupportPerson" }
+        room: { type: string }
+        meeting_link: { type: string }
+        note: { type: string, description: For the support teacher only }
+        session_note: { type: string, description: "The support teacher's, for the students" }
+        only_mine: { type: boolean }
+        students:
+          type: array
+          items:
+            type: object
+            required: [id, name, status, cancelled_by, cancel_reason]
+            properties:
+              id: { type: integer }
+              name: { type: string }
+              status: { type: string, enum: [booked, done, missed, cancelled], description: "done: they came; missed: they didn't" }
+              cancelled_by: { type: [string, "null"], enum: [student, support_teacher, teacher, office, null] }
+              cancel_reason: { type: string }
+        others: { type: integer, description: Students of other people in the same session }
+        can_change: { type: boolean, description: "Also of a booking the support teacher or the office cancelled: choosing another time books it again" }
+        can_cancel: { type: boolean }
+        problem:
+          oneOf:
+            - type: "null"
+            - $ref: "#/components/schemas/SupportProblem"
+        cancelled_by: { type: [string, "null"], enum: [student, support_teacher, teacher, office, null], description: "student: the last one left" }
+        cancel_reason: { type: string }
+        created_at: { type: string, format: date-time }
+
+    SupportSlotError:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code: { type: string }
+            message: { type: string }
+            request_id: { type: string }
+            nearest: { type: array, items: { $ref: "#/components/schemas/SupportFreeSlot" }, description: "support_slot_taken, support_students_busy: the 3 nearest free times that suit the students" }
+            clashes:
+              type: array
+              description: "support_students_busy: who has what"
+              items:
+                type: object
+                required: [student, busy]
+                properties:
+                  student: { $ref: "#/components/schemas/SupportPerson" }
+                  busy: { $ref: "#/components/schemas/SupportBusy" }
+            places: { type: integer, description: "support_full: the places left" }
 
     SupportPlanner:
       type: object

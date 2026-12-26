@@ -3357,7 +3357,8 @@ export interface paths {
          * @description Spec 36.3. The support teachers of the student's branches (HolliHop's
          *     and their groups' now), with their weekly hours and the planned
          *     sessions a new request would join now; the topics; the student's
-         *     requests, newest first. A session nobody closed is closed as done a
+         *     requests, newest first. The support teachers attached to the student's
+         *     own teachers come first (`yours`), also from another branch. A session nobody closed is closed as done a
          *     day after it ends. Enrolled students only: 403 `enrolled_only`.
          */
         get: operations["mySupport"];
@@ -3528,6 +3529,145 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/teacher/support-bookings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The teacher's bookings of support sessions
+         * @description Spec 36.7. Every one to come (and those the support teacher or the office cancelled, whose time hasn't passed: they can be
+         *     booked again in one step), and a page of the others with who came. Any teacher; `support_teacher` is the one attached to them.
+         *     422 `invalid_support` for a page that can't be.
+         */
+        get: operations["supportBookings"];
+        put?: never;
+        /**
+         * Book a support session for the teacher's own students
+         * @description Spec 36.7. With the support teacher attached to the teacher, at one of their free times (`starts_at` and a topic), or in a
+         *     planned session of theirs (`session_id`). It stands at once; the students and the support teacher are told. The same `key`
+         *     again answers the same booking (200). 409 `support_slot_taken` (somebody was faster) and `support_students_busy` (`clashes`) carry
+         *     the `nearest` free times that suit the students; `support_full` the `places` left; `no_support_teacher`, `support_not_available`.
+         *     422 `invalid_support`: not the teacher's own student, sooner than the support teacher's notice, over 14 days ahead, no topic.
+         */
+        post: operations["bookSupport"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/teacher/support-bookings/options": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Everything to book a support session with, in one call
+         * @description Spec 36.7. The support teacher (or why there is no booking now, `why_not`), the topics, the students with what they have in the
+         *     next 14 days, the free times (those that suit all the chosen students first, then those with the fewest busy) and the planned
+         *     sessions with places left. A slot's `busy` names every busy student of `students`, so ticking students needs no new call.
+         *     422 `invalid_support` for a student who isn't in the teacher's groups; 404 for a booking that isn't theirs.
+         */
+        get: operations["supportBookingOptions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/teacher/support-bookings/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        /** One of the teacher's bookings */
+        get: operations["supportBooking"];
+        /**
+         * Move or change a booking
+         * @description Spec 36.7. Only what is sent changes. `starts_at` or `session_id` moves it, to the support teacher the teacher has now; a booking the support
+         *     teacher or the office cancelled is booked again so, for the same students. When other people's students are in the session, they
+         *     stay and only this booking moves. Everybody it concerns is told. Errors as when booking; 409 `support_closed` once the lesson
+         *     has begun, or for a booking the teacher or its last student cancelled.
+         */
+        put: operations["changeSupportBooking"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/teacher/support-bookings/{id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Cancel a booking
+         * @description The teacher who booked; a reason is needed (422 `invalid_support`), and the students and the support teacher read it. 409 `support_closed` once the lesson has begun or is cancelled.
+         */
+        post: operations["cancelSupportBooking"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/teacher/support/sessions/{id}/slots": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The free times to move a planned session to
+         * @description Spec 36.7. The support teacher's own session, in the next 14 days; those that suit everybody in it first. 409 `support_closed` once it has begun or is cancelled.
+         */
+        get: operations["supportSessionSlots"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/teacher/support/sessions/{id}/move": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Move a planned session to another time
+         * @description Spec 36.7. With everybody in it; they and the teachers who booked are told. Inside the weekly hours, not over anything else of the support teacher's or the students' (409 `support_slot_taken`, `support_students_busy`).
+         */
+        post: operations["moveSupportSession"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/teacher/support/profile": {
         parameters: {
             query?: never;
@@ -3641,7 +3781,7 @@ export interface paths {
         put?: never;
         /**
          * Cancel a planned session
-         * @description Its booked requests wait for a new time again (or are cancelled, when the student asked again meanwhile); the students are told, with the reason.
+         * @description Its booked requests wait for a new time again (or are cancelled, when the student asked again meanwhile, or a teacher booked them); the students are told, with the reason, and so are the teachers who booked, who can choose another time in one step (36.7).
          */
         post: operations["cancelSupportSession"];
         delete?: never;
@@ -10754,6 +10894,10 @@ export interface components {
             /** @description Cancelling online and joining a session close this long before it starts */
             notice_hours: number;
             lessons_done: number;
+            /** @description The support teacher of one of the student's own teachers (they come first) */
+            yours: boolean;
+            /** @description Those teachers */
+            yours_with: components["schemas"]["SupportPerson"][];
             hours: components["schemas"]["SupportWindow"][];
             /** @description Planned sessions a new request for their topic would join now */
             sessions: {
@@ -10801,8 +10945,18 @@ export interface components {
              * @description Booked: cancelled online until then
              */
             cancel_until: string | null;
-            /** @enum {string|null} */
+            /**
+             * @description teacher: the support teacher, or the teacher who booked
+             * @enum {string|null}
+             */
             cancelled_by: "student" | "teacher" | "admin" | null;
+            /**
+             * @description As cancelled_by, but tells the two teachers apart
+             * @enum {string|null}
+             */
+            cancelled_by_who: "student" | "support_teacher" | "teacher" | "office" | null;
+            /** @description The teacher who booked it for the student (null, they asked themselves) */
+            booked_by: null | components["schemas"]["SupportPerson"];
             cancel_reason: string;
             rating: number | null;
             feedback: string;
@@ -10873,7 +11027,195 @@ export interface components {
                 note: string;
                 /** @enum {string|null} */
                 cancelled_by: "student" | "teacher" | "admin" | null;
+                /** @description The teacher who booked them (null, they asked themselves) */
+                booked_by: null | components["schemas"]["SupportPerson"];
             }[];
+            /** @description Teachers' bookings that stand in it (spec 36.7) */
+            bookings: {
+                /** Format: uuid */
+                id: string;
+                teacher: components["schemas"]["SupportPerson"];
+                /** @description For the support teacher, never the students */
+                note: string;
+                problem: null | components["schemas"]["SupportProblem"];
+            }[];
+        };
+        /** @description Something changed under a booking. The lesson still stands until somebody moves or cancels it. */
+        SupportProblem: {
+            /**
+             * @description support_off: the support teacher is off or gone; lesson: a student has a lesson then; support_lesson, homework_check: the support teacher has one then; hours: outside their weekly hours; detached: no longer this teacher's support teacher
+             * @enum {string}
+             */
+            code: "support_off" | "lesson" | "support_lesson" | "homework_check" | "hours" | "detached";
+            message: string;
+            /** @description lesson: who */
+            students: components["schemas"]["SupportPerson"][];
+            /** @description lesson: false when they may have it (an extra lesson of their group) */
+            sure: boolean;
+        };
+        SupportBookWith: {
+            /** @description The support teacher attached to the teacher */
+            support_teacher: null | {
+                id: number;
+                name: string;
+                photo_url: string | null;
+                headline: string;
+                /** @description Empty: both */
+                subjects: ("english" | "math")[];
+                languages: string;
+                room: string;
+                online: boolean;
+                /** @description A booking starts later than this from now */
+                notice_hours: number;
+            };
+            /**
+             * @description Why there is no booking now. The list gives only the first two
+             * @enum {string|null}
+             */
+            why_not: "no_support_teacher" | "support_off" | "no_hours" | "no_free_time" | null;
+            /** @description why_not in words */
+            message: string | null;
+        };
+        SupportBusy: {
+            /** @enum {string} */
+            kind: "lesson" | "support";
+            /** @description The group's, or the support session's topic */
+            name: string;
+            /** Format: date-time */
+            starts_at: string;
+            /** Format: date-time */
+            ends_at: string;
+            /** @description False: a lesson of the student's group on a day that isn't one of theirs in HolliHop. They may have it */
+            sure: boolean;
+        };
+        SupportBookStudent: {
+            id: number;
+            name: string;
+            photo_url: string | null;
+            chosen: boolean;
+            /** @description What they have at the times offered, and their support sessions */
+            busy: components["schemas"]["SupportBusy"][];
+        };
+        SupportFreeSlot: {
+            /** Format: date-time */
+            starts_at: string;
+            /** Format: date-time */
+            ends_at: string;
+            /** @description None of the chosen students is busy or may be (none chosen, none of all) */
+            suits: boolean;
+            /** @description The listed students who are busy then */
+            busy: number[];
+            /** @description Those who may have a lesson then: the teacher decides */
+            maybe: number[];
+        };
+        SupportBookOptions: components["schemas"]["SupportBookWith"] & {
+            /**
+             * @description What the group's name says, or the support teacher's only one
+             * @enum {string|null}
+             */
+            subject: "english" | "math" | null;
+            /** @description Those the support teacher gives, the subject's first */
+            topics: components["schemas"]["SupportTopic"][];
+            /** @description The three the teacher booked last, own words too */
+            recent: components["schemas"]["SupportTopic"][];
+            /**
+             * Format: int64
+             * @description The one asked for
+             */
+            topic: number | null;
+            /** @description The slots' length */
+            minutes: number;
+            /** @description How long a session with `topic_text` is (60), also when the office has a topic of that name */
+            own_words_minutes: number;
+            /**
+             * Format: date
+             * @description The last day to choose
+             */
+            until: string;
+            students: components["schemas"]["SupportBookStudent"][];
+            /** @description Best first */
+            slots: components["schemas"]["SupportFreeSlot"][];
+            /** @description Planned sessions of the support teacher with places left, the same topic first */
+            join: {
+                /** Format: uuid */
+                session_id: string;
+                topic: components["schemas"]["SupportTopicRef"];
+                /** Format: date-time */
+                starts_at: string;
+                /** Format: date-time */
+                ends_at: string;
+                room: string;
+                /** @description Left */
+                places: number;
+                taken: number;
+                same_topic: boolean;
+                suits: boolean;
+                busy: number[];
+                maybe: number[];
+            }[];
+        };
+        SupportBooking: {
+            /** Format: uuid */
+            id: string;
+            /** @enum {string} */
+            status: "booked" | "held" | "cancelled";
+            /** Format: uuid */
+            session_id: string;
+            /** Format: date-time */
+            starts_at: string;
+            /** Format: date-time */
+            ends_at: string;
+            topic: components["schemas"]["SupportTopicRef"];
+            support_teacher: components["schemas"]["SupportPerson"];
+            room: string;
+            meeting_link: string;
+            /** @description For the support teacher only */
+            note: string;
+            /** @description The support teacher's, for the students */
+            session_note: string;
+            only_mine: boolean;
+            students: {
+                id: number;
+                name: string;
+                /**
+                 * @description done: they came; missed: they didn't
+                 * @enum {string}
+                 */
+                status: "booked" | "done" | "missed" | "cancelled";
+                /** @enum {string|null} */
+                cancelled_by: "student" | "support_teacher" | "teacher" | "office" | null;
+                cancel_reason: string;
+            }[];
+            /** @description Students of other people in the same session */
+            others: number;
+            /** @description Also of a booking the support teacher or the office cancelled: choosing another time books it again */
+            can_change: boolean;
+            can_cancel: boolean;
+            problem: null | components["schemas"]["SupportProblem"];
+            /**
+             * @description student: the last one left
+             * @enum {string|null}
+             */
+            cancelled_by: "student" | "support_teacher" | "teacher" | "office" | null;
+            cancel_reason: string;
+            /** Format: date-time */
+            created_at: string;
+        };
+        SupportSlotError: {
+            error: {
+                code: string;
+                message: string;
+                request_id?: string;
+                /** @description support_slot_taken, support_students_busy: the 3 nearest free times that suit the students */
+                nearest?: components["schemas"]["SupportFreeSlot"][];
+                /** @description support_students_busy: who has what */
+                clashes?: {
+                    student: components["schemas"]["SupportPerson"];
+                    busy: components["schemas"]["SupportBusy"];
+                }[];
+                /** @description support_full: the places left */
+                places?: number;
+            };
         };
         SupportPlanner: {
             profile: components["schemas"]["SupportProfile"];
@@ -25037,6 +25379,336 @@ export interface operations {
             };
             401: components["responses"]["Error"];
             403: components["responses"]["Error"];
+        };
+    };
+    supportBookings: {
+        parameters: {
+            query?: {
+                /** @description Of `past` */
+                offset?: number;
+                /** @description Of `past` */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The bookings */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SupportBookWith"] & {
+                        /** @description By time, all of them on every page */
+                        coming: components["schemas"]["SupportBooking"][];
+                        /** @description Latest first, a page */
+                        past: components["schemas"]["SupportBooking"][];
+                        /** @description How many past ones there are */
+                        past_total: number;
+                    };
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            422: components["responses"]["Error"];
+        };
+    };
+    bookSupport: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /**
+                     * Format: uuid
+                     * @description Made by the app when the sheet opens: sending again books once
+                     */
+                    key: string;
+                    student_ids: number[];
+                    /** Format: date-time */
+                    starts_at?: string;
+                    /** Format: int64 */
+                    topic_id?: number;
+                    /** @description In place of `topic_id`: the teacher's own words, which the students see. The session is `own_words_minutes` long (60) */
+                    topic_text?: string;
+                    /**
+                     * @description With `topic_text`, when the options' `subject` is null
+                     * @enum {string}
+                     */
+                    subject?: "english" | "math";
+                    /**
+                     * Format: uuid
+                     * @description Join this planned session, in place of `starts_at` and the topic
+                     */
+                    session_id?: string;
+                    /** @description For the support teacher; the students never see it */
+                    note?: string;
+                    /** @description Nobody else joins the session. False: students waiting for the topic, and later ones, join it while there are places */
+                    only_mine?: boolean;
+                };
+            };
+        };
+        responses: {
+            /** @description The booking this key made before */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SupportBooking"];
+                };
+            };
+            /** @description The booking */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SupportBooking"];
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            /** @description `support_slot_taken`, `support_students_busy`, `support_full`, `no_support_teacher`, `support_not_available`, `support_closed` */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SupportSlotError"];
+                };
+            };
+            422: components["responses"]["Error"];
+        };
+    };
+    supportBookingOptions: {
+        parameters: {
+            query?: {
+                /** @description The group the teacher came from; all its students are listed */
+                group_id?: number;
+                /** @description The chosen students' ids */
+                students?: string;
+                /** @description The times are for its length */
+                topic_id?: number;
+                /** @description The topic will be in the teacher's own words: the times are for `own_words_minutes`, whatever `topic_id` says */
+                own_words?: boolean;
+                /** @description To move this booking: its students and topic; its own place counts as free */
+                booking_id?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The options */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SupportBookOptions"];
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            422: components["responses"]["Error"];
+        };
+    };
+    supportBooking: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The booking */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SupportBooking"];
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    changeSupportBooking: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** Format: date-time */
+                    starts_at?: string;
+                    /** Format: uuid */
+                    session_id?: string;
+                    /** Format: int64 */
+                    topic_id?: number;
+                    topic_text?: string;
+                    /** @enum {string} */
+                    subject?: "english" | "math";
+                    /** @description The whole list */
+                    student_ids?: number[];
+                    note?: string;
+                    /** @description Whether others may join. Closing leaves those in it; 422 `invalid_support` while another teacher's booking is in the session, or the support teacher planned it (send `starts_at` too, to have a session of one's own). Without effect with `session_id` */
+                    only_mine?: boolean;
+                    /** @description Told to the students left out */
+                    reason?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description The booking */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SupportBooking"];
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            /** @description `support_slot_taken`, `support_students_busy`, `support_full`, `no_support_teacher`, `support_not_available`, `support_closed` */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SupportSlotError"];
+                };
+            };
+            422: components["responses"]["Error"];
+        };
+    };
+    cancelSupportBooking: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    reason: string;
+                };
+            };
+        };
+        responses: {
+            /** @description The booking */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SupportBooking"];
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+            422: components["responses"]["Error"];
+        };
+    };
+    supportSessionSlots: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The times */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        minutes: number;
+                        /** Format: date */
+                        until: string;
+                        students: components["schemas"]["SupportBookStudent"][];
+                        slots: components["schemas"]["SupportFreeSlot"][];
+                    };
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
+        };
+    };
+    moveSupportSession: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** Format: date-time */
+                    starts_at: string;
+                };
+            };
+        };
+        responses: {
+            /** @description The planner */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SupportPlanner"];
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            /** @description `support_slot_taken`, `support_students_busy`, `support_full`, `no_support_teacher`, `support_not_available`, `support_closed` */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SupportSlotError"];
+                };
+            };
+            422: components["responses"]["Error"];
         };
     };
     saveSupportProfile: {
