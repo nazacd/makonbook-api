@@ -26,7 +26,7 @@ func TestMigrationsWithRows(t *testing.T) {
 		UNION ALL SELECT indexdef FROM pg_indexes WHERE schemaname = 'public'
 		UNION ALL SELECT pg_get_triggerdef(oid) FROM pg_trigger WHERE NOT tgisinternal) s`
 	before := value[string](w, shape)
-	for range 2 { // 00101, 00100
+	for value[int](w, `SELECT count(*) FROM information_schema.tables WHERE table_name LIKE 'homework_set%'`) > 0 { // later migrations may be there
 		if err := migrate.Down(t.Context(), w.pool, io.Discard); err != nil {
 			t.Fatal(err)
 		}

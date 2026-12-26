@@ -785,17 +785,18 @@ func (q *Queries) InsertImport(ctx context.Context, arg InsertImportParams) (int
 }
 
 const insertQuestion = `-- name: InsertQuestion :one
-INSERT INTO homework_set_questions (set_id, number, module, type, passage, stem, choices, figures, correct, accepted, explanation,
+INSERT INTO homework_set_questions (set_id, number, label, module, type, passage, stem, choices, figures, correct, accepted, explanation,
                                     domain, skill, difficulty, flags, unclear, page, checked_at, edited_at)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9,
-        $10, $11, $12, $13, $14, $15, $16, $17,
-        $18, $19)
-RETURNING id, set_id, number, module, type, passage, stem, choices, figures, correct, accepted, explanation, domain, skill, difficulty, source_key, solves, flags, unclear, page, cut, left_out, checked_at, edited_at, version
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10,
+        $11, $12, $13, $14, $15, $16, $17, $18,
+        $19, $20)
+RETURNING id, set_id, number, label, module, type, passage, stem, choices, figures, correct, accepted, explanation, domain, skill, difficulty, source_key, solves, flags, unclear, page, cut, left_out, checked_at, edited_at, version
 `
 
 type InsertQuestionParams struct {
 	SetID       pgtype.UUID
 	Number      int16
+	Label       string
 	Module      int16
 	Type        string
 	Passage     pgtype.Text
@@ -819,6 +820,7 @@ func (q *Queries) InsertQuestion(ctx context.Context, arg InsertQuestionParams) 
 	row := q.db.QueryRow(ctx, insertQuestion,
 		arg.SetID,
 		arg.Number,
+		arg.Label,
 		arg.Module,
 		arg.Type,
 		arg.Passage,
@@ -842,6 +844,7 @@ func (q *Queries) InsertQuestion(ctx context.Context, arg InsertQuestionParams) 
 		&i.ID,
 		&i.SetID,
 		&i.Number,
+		&i.Label,
 		&i.Module,
 		&i.Type,
 		&i.Passage,
@@ -1273,13 +1276,14 @@ func (q *Queries) LockUpload(ctx context.Context, arg LockUploadParams) (Homewor
 }
 
 const ownQuestions = `-- name: OwnQuestions :many
-SELECT q.id, q.set_id, q.number, q.module, q.type, q.passage, q.stem, q.choices, q.figures, q.correct, q.accepted, q.explanation, q.domain, q.skill, q.difficulty, q.source_key, q.solves, q.flags, q.unclear, q.page, q.cut, q.left_out, q.checked_at, q.edited_at, q.version, s.subject, ai_refused('teacher', s.teacher_id)::bool AS no_ai FROM homework_set_questions q JOIN homework_sets s ON s.id = q.set_id WHERE q.id = ANY ($1::uuid[])
+SELECT q.id, q.set_id, q.number, q.label, q.module, q.type, q.passage, q.stem, q.choices, q.figures, q.correct, q.accepted, q.explanation, q.domain, q.skill, q.difficulty, q.source_key, q.solves, q.flags, q.unclear, q.page, q.cut, q.left_out, q.checked_at, q.edited_at, q.version, s.subject, ai_refused('teacher', s.teacher_id)::bool AS no_ai FROM homework_set_questions q JOIN homework_sets s ON s.id = q.set_id WHERE q.id = ANY ($1::uuid[])
 `
 
 type OwnQuestionsRow struct {
 	ID          pgtype.UUID
 	SetID       pgtype.UUID
 	Number      int16
+	Label       string
 	Module      int16
 	Type        string
 	Passage     pgtype.Text
@@ -1320,6 +1324,7 @@ func (q *Queries) OwnQuestions(ctx context.Context, ids []pgtype.UUID) ([]OwnQue
 			&i.ID,
 			&i.SetID,
 			&i.Number,
+			&i.Label,
 			&i.Module,
 			&i.Type,
 			&i.Passage,
@@ -1396,7 +1401,7 @@ func (q *Queries) PutPart(ctx context.Context, arg PutPartParams) error {
 }
 
 const questionByID = `-- name: QuestionByID :one
-SELECT id, set_id, number, module, type, passage, stem, choices, figures, correct, accepted, explanation, domain, skill, difficulty, source_key, solves, flags, unclear, page, cut, left_out, checked_at, edited_at, version FROM homework_set_questions WHERE set_id = $1 AND id = $2
+SELECT id, set_id, number, label, module, type, passage, stem, choices, figures, correct, accepted, explanation, domain, skill, difficulty, source_key, solves, flags, unclear, page, cut, left_out, checked_at, edited_at, version FROM homework_set_questions WHERE set_id = $1 AND id = $2
 `
 
 type QuestionByIDParams struct {
@@ -1411,6 +1416,7 @@ func (q *Queries) QuestionByID(ctx context.Context, arg QuestionByIDParams) (Hom
 		&i.ID,
 		&i.SetID,
 		&i.Number,
+		&i.Label,
 		&i.Module,
 		&i.Type,
 		&i.Passage,
@@ -1438,7 +1444,7 @@ func (q *Queries) QuestionByID(ctx context.Context, arg QuestionByIDParams) (Hom
 }
 
 const questionByNumber = `-- name: QuestionByNumber :one
-SELECT id, set_id, number, module, type, passage, stem, choices, figures, correct, accepted, explanation, domain, skill, difficulty, source_key, solves, flags, unclear, page, cut, left_out, checked_at, edited_at, version FROM homework_set_questions WHERE set_id = $1 AND number = $2
+SELECT id, set_id, number, label, module, type, passage, stem, choices, figures, correct, accepted, explanation, domain, skill, difficulty, source_key, solves, flags, unclear, page, cut, left_out, checked_at, edited_at, version FROM homework_set_questions WHERE set_id = $1 AND number = $2
 `
 
 type QuestionByNumberParams struct {
@@ -1453,6 +1459,7 @@ func (q *Queries) QuestionByNumber(ctx context.Context, arg QuestionByNumberPara
 		&i.ID,
 		&i.SetID,
 		&i.Number,
+		&i.Label,
 		&i.Module,
 		&i.Type,
 		&i.Passage,
@@ -1498,7 +1505,7 @@ func (q *Queries) QuestionGiven(ctx context.Context, arg QuestionGivenParams) (b
 
 const questions = `-- name: Questions :many
 
-SELECT id, set_id, number, module, type, passage, stem, choices, figures, correct, accepted, explanation, domain, skill, difficulty, source_key, solves, flags, unclear, page, cut, left_out, checked_at, edited_at, version FROM homework_set_questions WHERE set_id = $1 ORDER BY number
+SELECT id, set_id, number, label, module, type, passage, stem, choices, figures, correct, accepted, explanation, domain, skill, difficulty, source_key, solves, flags, unclear, page, cut, left_out, checked_at, edited_at, version FROM homework_set_questions WHERE set_id = $1 ORDER BY number
 `
 
 // Questions ---------------------------------------------------------------------------
@@ -1515,6 +1522,7 @@ func (q *Queries) Questions(ctx context.Context, setID pgtype.UUID) ([]HomeworkS
 			&i.ID,
 			&i.SetID,
 			&i.Number,
+			&i.Label,
 			&i.Module,
 			&i.Type,
 			&i.Passage,
@@ -2255,7 +2263,7 @@ SET type = $1, passage = $2, stem = $3, choices = $4, figures = $5,
     edited_at = CASE WHEN $12::bool THEN now() ELSE edited_at END,
     version = version + CASE WHEN $12::bool THEN 1 ELSE 0 END
 WHERE id = $13
-RETURNING id, set_id, number, module, type, passage, stem, choices, figures, correct, accepted, explanation, domain, skill, difficulty, source_key, solves, flags, unclear, page, cut, left_out, checked_at, edited_at, version
+RETURNING id, set_id, number, label, module, type, passage, stem, choices, figures, correct, accepted, explanation, domain, skill, difficulty, source_key, solves, flags, unclear, page, cut, left_out, checked_at, edited_at, version
 `
 
 type UpdateQuestionParams struct {
@@ -2296,6 +2304,7 @@ func (q *Queries) UpdateQuestion(ctx context.Context, arg UpdateQuestionParams) 
 		&i.ID,
 		&i.SetID,
 		&i.Number,
+		&i.Label,
 		&i.Module,
 		&i.Type,
 		&i.Passage,

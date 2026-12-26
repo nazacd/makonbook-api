@@ -160,9 +160,9 @@ SELECT * FROM homework_set_questions WHERE set_id = @set_id AND number = @number
 SELECT * FROM homework_set_questions WHERE set_id = @set_id AND id = @id;
 
 -- name: InsertQuestion :one
-INSERT INTO homework_set_questions (set_id, number, module, type, passage, stem, choices, figures, correct, accepted, explanation,
+INSERT INTO homework_set_questions (set_id, number, label, module, type, passage, stem, choices, figures, correct, accepted, explanation,
                                     domain, skill, difficulty, flags, unclear, page, checked_at, edited_at)
-VALUES (@set_id, @number, @module, @type, sqlc.narg(passage), @stem, sqlc.narg(choices), @figures, sqlc.narg(correct),
+VALUES (@set_id, @number, @label, @module, @type, sqlc.narg(passage), @stem, sqlc.narg(choices), @figures, sqlc.narg(correct),
         sqlc.narg(accepted), @explanation, @domain, @skill, sqlc.narg(difficulty), @flags, @unclear, sqlc.narg(page),
         sqlc.narg(checked_at), sqlc.narg(edited_at))
 RETURNING *;

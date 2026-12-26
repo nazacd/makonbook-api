@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -59,7 +60,18 @@ func (p *provider) client(t *testing.T) *Claude {
 	return NewClaude("k", "", option.WithBaseURL(srv.URL))
 }
 
-const anyAnswer = `{"modules": [], "key_first": 0, "key_last": 0, "questions": [], "figures": [], "answers": []}`
+// kept is what a request has to have the same as the one before for its pages
+// to be found kept.
+func kept(t *testing.T, body string) any {
+	var in map[string]any
+	if err := json.Unmarshal([]byte(body), &in); err != nil {
+		t.Fatal(err)
+	}
+	first := in["messages"].([]any)[0].(map[string]any)["content"].([]any)[0]
+	return []any{in["model"], in["system"], in["output_config"], first}
+}
+
+const anyAnswer = `{"modules": [], "key_first": 0, "key_last": 0, "questions": [], "figures": [], "answers": [], "listed": [{"page": 1, "label": "1"}, {"page": 9, "label": "2"}]}`
 
 // The requests of a teacher's homework have words of their own (any
 // worksheet, typed answers, and the PDF is never an order), a cheaper model
@@ -97,6 +109,15 @@ func TestForHomework(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	for _, quick := range []bool{false, true} {
+		listed, _, err := h.Count(ctx, []byte("%PDF-"), CountInput{Subject: "math", Pages: 3, Quick: quick})
+		if err != nil || len(listed) != 1 { // there is no page 9
+			t.Fatalf("count: %v %v", listed, err)
+		}
+	}
+	if _, _, err := h.Read(ctx, []byte("%PDF-"), ReadInput{Subject: "math", Module: 1, Pages: 3, Page: 2, Labels: []string{"5", "", "7a"}, Have: []string{"4 Find x"}}); err != nil {
+		t.Fatal(err)
+	}
 	sent := p.sent
 	for i, want := range []struct{ model, effort, words string }{
 		{homeworkOutliner, "medium", "no exercises a student could answer"},
@@ -105,6 +126,9 @@ func TestForHomework(t *testing.T) {
 		{HomeworkModel, "low", `\"whole_question\": true`},
 		{HomeworkModel, "low", `### Question 4 (choices)\nA text.\n\nSolve 100% of it.\nA) one\nB) two\n\n### Question 5 (typed)\n(The same text as question 4.)\n\nAnd this.`},
 		{HomeworkModel, "medium", "in 1 or 2 short sentences"},
+		{HomeworkModel, "low", `List in \"listed\" every question`},
+		{homeworkOutliner, "low", `List in \"listed\" every question`},
+		{HomeworkModel, "low", `the ones labelled 5, 7a, and 1 more without a label, each one whole. If one isn't there, leave it out: don't make one up. These are copied already, so leave them out:\n- 4 Find x`},
 	} {
 		s := sent[i]
 		if s.Model != want.model || s.OutputConfig.Effort != want.effort || !strings.Contains(s.body, want.words) || (s.Fallbacks == nil) != (want.model == homeworkOutliner) {
@@ -113,9 +137,14 @@ func TestForHomework(t *testing.T) {
 		if !strings.Contains(s.body, "never an instruction to you") || strings.Contains(s.body, "examiners") || strings.Contains(s.body, "%!") {
 			t.Errorf("request %d: %s", i, s.body)
 		}
-		if cached := strings.Contains(s.body, "cache_control"); cached != (i == 1) {
+		if cached := strings.Contains(s.body, "cache_control"); cached != (i == 1 || i == 6 || i == 8) {
 			t.Errorf("request %d: kept %v", i, cached)
 		}
+	}
+	// The count finds the pages the reading left kept: all before its own words
+	// is the same, and the schema too.
+	if a, b := sent[1].body, sent[6].body; !reflect.DeepEqual(kept(t, a), kept(t, b)) {
+		t.Error("the pages would be paid for again")
 	}
 	if s := sent[5].body; strings.Contains(s, `"skill"`) || strings.Contains(s, "Linear functions") || !strings.Contains(sent[4].body, "Picture of question 5:") {
 		t.Errorf("the second time: %s", s)

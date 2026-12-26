@@ -87,6 +87,7 @@ type Tools interface {
 type Reader interface {
 	examtests.Reader
 	examtests.ManySolver
+	examtests.Counter
 }
 
 // Service is teachers' own homework.
@@ -97,10 +98,9 @@ type Service struct {
 	now    func() time.Time
 	store  Store                // nil: no files, so no imports
 	tools  Tools                // the worker's; nil: this process reads no PDFs
-	reader examtests.Reader     // the worker's
+	reader Reader               // the worker's
 	canAI  bool                 // the server has a key for reading
 	marker *marker.Client       // marks typed maths; nil or without an address: only what Go can compare
-	many   examtests.ManySolver // the reader, solving several questions at once
 	give   *assignments.Service // gives a set to a group
 
 	heldMu sync.Mutex
@@ -123,7 +123,7 @@ func (s *Service) WithImports(on bool) *Service {
 
 // WithReader lets this process read PDFs (the worker).
 func (s *Service) WithReader(r Reader, tools Tools) *Service {
-	s.reader, s.many, s.tools, s.canAI = r, r, tools, true
+	s.reader, s.tools, s.canAI = r, tools, true
 	return s
 }
 

@@ -60,6 +60,11 @@ type Tools interface {
 // asked (where a failed request otherwise only flags its question).
 var ErrStop = errors.New("the import was stopped")
 
+// ErrAway, in a Reader's error: the provider doesn't answer, or is too busy,
+// after several tries. A homework's import stops there and goes on when it is
+// tried again; its questions aren't left as if nobody could solve them.
+var ErrAway = errors.New("the AI doesn't answer")
+
 // Options is how an import differs from the exam library's (the zero value).
 type Options struct {
 	// CutsOnly: a figure is shown as it was cut out of its page, never
@@ -75,10 +80,6 @@ type Options struct {
 	ReadWhole int
 	// MaxAnswer is a written answer's longest form (0: 12).
 	MaxAnswer int
-	// ReadOnce: a part whose questions carry no numbers isn't read a second
-	// time when fewer came than the outline counted, and numbers that are
-	// missing are asked for once, not twice.
-	ReadOnce bool
 }
 
 // Importer runs an import's steps, but the last: laying out PDFs is the
@@ -92,6 +93,9 @@ type Importer struct {
 	// those the PDF's own answers don't confirm (solveMany); nil: each
 	// question alone, twice.
 	Many ManySolver
+	// Counter counts a homework's questions again after they were read
+	// (readPart); nil: they are read against the outline's numbers.
+	Counter Counter
 	// Same says whether two typed answers are the same, where they aren't
 	// written the same; nil: only equal numbers are.
 	Same func(a, b string) bool
@@ -128,8 +132,9 @@ type Book interface {
 	SetPage(ctx context.Context, page int, key string) error
 	AddSolve(ctx context.Context, number int, s Solve) error
 	SetOutcome(ctx context.Context, number int, o Outcome) error
-	// Short: fewer questions were read than the PDF seems to have.
-	Short(ctx context.Context, read, seen int) error
+	// Short: fewer questions were read than the PDF seems to have; missing
+	// are the labels of the others, "" for one without, as far as known.
+	Short(ctx context.Context, read, seen int, missing []string) error
 }
 
 // Outcome is a question's answer as its solutions and the source's key
@@ -195,12 +200,17 @@ type ReadInput struct {
 	Questions   int // as the outline counted them
 	Page        int // 1-based; with no Numbers
 	Numbers     []int
+	// A homework's page once more: the questions with these labels ("": one
+	// more without), and how those that are there already begin.
+	Labels []string
+	Have   []string
 }
 
 // ReadQuestion is a question as Claude read it. Pages are the module's
 // pages, 1-based; figures are named in the text as ![alt](fig:name).
 type ReadQuestion struct {
 	Number  int               `json:"number"`
+	Label   string            `json:"label,omitempty"` // a homework's: the number as printed, with its letter
 	Type    string            `json:"type"`
 	Passage string            `json:"passage"`
 	Stem    string            `json:"stem"`
@@ -220,6 +230,7 @@ type ReadFigure struct {
 type KeyAnswer struct {
 	Module int    `json:"module"`
 	Number int    `json:"number"`
+	Label  string `json:"label,omitempty"` // a homework's, as the question's
 	Answer string `json:"answer"`
 }
 
@@ -272,6 +283,12 @@ type importState struct {
 	Checked     bool           `json:"checked"`
 	Pictures    bool           `json:"pictures,omitempty"` // every page is kept as a light picture
 	Seen        int            `json:"seen,omitempty"`     // questions the outline counted in the parts read
+	// A homework's: the pages the outline left out were looked at, how far the
+	// part being read is, and what was read and is missing of the parts before.
+	LeftOut bool      `json:"left_out,omitempty"`
+	Part    *partRead `json:"part,omitempty"`
+	Got     int       `json:"got,omitempty"`
+	Missing []string  `json:"missing,omitempty"`
 }
 
 const (
@@ -315,6 +332,9 @@ func (s *Importer) Run(ctx context.Context, b Book, data []byte) error {
 		if err != nil {
 			return err
 		}
+		if s.Counter != nil {
+			o.tidy(pages)
+		}
 		if err := checkOutline(&o, pages); err != nil {
 			_ = save("outline", 0, 1, u) // what was spent stays counted
 			return err
@@ -340,6 +360,19 @@ func (s *Importer) Run(ctx context.Context, b Book, data []byte) error {
 		}
 	}
 	o := st.Outline
+	if s.Counter != nil && !st.LeftOut {
+		body, err := pdf()
+		if err != nil {
+			return err
+		}
+		if err := s.leftOut(ctx, b, body, o, pages); err != nil {
+			return err
+		}
+		st.LeftOut = true
+		if err := save("outline", 1, 1, Usage{}); err != nil {
+			return err
+		}
+	}
 
 	// 2. Each module's questions, numbered on from the modules before.
 	allPages, pagesBefore := 0, 0
@@ -362,10 +395,30 @@ func (s *Importer) Run(ctx context.Context, b Book, data []byte) error {
 		if err != nil {
 			return err
 		}
-		read, u, err := s.readModule(ctx, part, b.Subject(), st.Read, m, st.Partial, func(pages int, sofar []ReadQuestion) error {
-			st.Partial = sofar
-			return save("read", pagesBefore+pages, allPages, Usage{})
-		})
+		var read []ReadQuestion
+		var u Usage
+		if s.Counter != nil {
+			if st.Part == nil {
+				st.Part = &partRead{}
+			}
+			var missing []string
+			read, missing, err = s.readPart(ctx, part, b.Subject(), st.Read, m, st.Part, s.MaxQuestions-st.Got, func(pages int) error {
+				return save("read", pagesBefore+pages, allPages, Usage{})
+			})
+			if err == nil {
+				st.Got += len(read) - len(missing)
+				st.Missing = append(st.Missing, missing...)
+				for i := range read {
+					read[i] = allFigures(read[i])
+				}
+				st.Part = nil
+			}
+		} else {
+			read, u, err = s.readModule(ctx, part, b.Subject(), st.Read, m, st.Partial, func(pages int, sofar []ReadQuestion) error {
+				st.Partial = sofar
+				return save("read", pagesBefore+pages, allPages, Usage{})
+			})
+		}
 		if err != nil {
 			_ = save("read", pagesBefore, allPages, u) // what was spent stays counted
 			return err
@@ -405,7 +458,12 @@ func (s *Importer) Run(ctx context.Context, b Book, data []byte) error {
 			if err != nil {
 				return err
 			}
-			if err := s.applyKey(ctx, b, o, answers); err != nil {
+			if s.Counter != nil {
+				err = s.keyByLabel(ctx, b, answers)
+			} else {
+				err = s.applyKey(ctx, b, o, answers)
+			}
+			if err != nil {
 				return err
 			}
 			st.KeyRead = true
@@ -528,8 +586,12 @@ func (s *Importer) Run(ctx context.Context, b Book, data []byte) error {
 				return err
 			}
 		}
-		if len(qs) < st.Seen {
-			if err := b.Short(ctx, len(qs), st.Seen); err != nil {
+		got, seen := len(qs), st.Seen
+		if s.Counter != nil {
+			got, seen = st.Got, st.Got+len(st.Missing)
+		}
+		if got < seen {
+			if err := b.Short(ctx, got, seen, st.Missing); err != nil {
 				return err
 			}
 		}
@@ -633,12 +695,6 @@ func (s *Importer) readModule(ctx context.Context, part []byte, subject string, 
 		if err != nil {
 			return nil, total, err
 		}
-		if s.ReadOnce {
-			if short := s.short(got, m.Questions); short != "" {
-				return nil, total, &ImportError{Code: ImportUnread, Message: where + ": " + short}
-			}
-			return got, total, nil
-		}
 		if s.short(got, m.Questions) != "" {
 			again, err := read()
 			if err != nil {
@@ -675,11 +731,7 @@ func (s *Importer) readModule(ctx context.Context, part []byte, subject string, 
 			return nil, total, err
 		}
 	}
-	rounds := askAgain
-	if s.ReadOnce {
-		rounds = 1
-	}
-	for range rounds {
+	for range askAgain {
 		missing := unread(byNumber, m)
 		if len(missing) == 0 {
 			break
@@ -951,7 +1003,7 @@ func (s *Importer) short(read []ReadQuestion, expected int) string {
 // readQuestion is a question as it was read, numbered in the book, its
 // figures' pages the PDF's.
 func readQuestion(number, module, offset int, r ReadQuestion) Question {
-	in := Question{Number: number, Module: module, Type: r.Type, Stem: strings.TrimSpace(r.Stem)}
+	in := Question{Number: number, Module: module, Label: clip(strings.TrimSpace(r.Label), 20), Type: r.Type, Stem: strings.TrimSpace(r.Stem)}
 	if strings.TrimSpace(r.Passage) != "" {
 		p := strings.TrimSpace(r.Passage)
 		in.Passage = &p
@@ -1085,8 +1137,12 @@ func (s *Importer) cutPage(ctx context.Context, b Book, pdf []byte, page int, nu
 			return u, err
 		}
 		rows[n] = x
+		near := clip(x.Stem, 120)
+		if x.Stem == "?" {
+			near = strings.TrimSpace("question " + x.Label) // it couldn't be read
+		}
 		if s.QuestionCuts && x.Page != nil && *x.Page == page && x.Cut == "" {
-			asks = append(asks, FigureAsk{Name: fmt.Sprintf("q%d", n), Alt: "a whole question", Near: clip(x.Stem, 120), Whole: true})
+			asks = append(asks, FigureAsk{Name: fmt.Sprintf("q%d", n), Alt: "a whole question", Near: near, Whole: true})
 		}
 		for _, f := range x.Figures {
 			if f.Page == page && f.Cut == "" {
@@ -1377,6 +1433,10 @@ func (s *Importer) solveInput(ctx context.Context, subject string, x Question) S
 func (s *Importer) solved(x Question, out SolveOutput) Solve {
 	sv := Solve{Model: s.Reader.Model()}
 	sv.Answer, sv.Solution = clip(strings.TrimSpace(out.Answer), s.maxAnswer()), strings.TrimSpace(out.Solution)
+	if s.Many != nil && len([]rune(strings.TrimSpace(out.Answer))) > s.maxAnswer() {
+		sv.Answer, sv.Error = "", "its answer is too long to be typed"
+		return sv
+	}
 	sv.Domain, sv.Skill, sv.Difficulty = out.Domain, out.Skill, out.Difficulty
 	if x.Type == "mcq" {
 		sv.Answer = strings.ToUpper(sv.Answer)

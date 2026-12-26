@@ -84,4 +84,6 @@ type Question struct {
 	// Cut is the question's picture out of its page (Options.QuestionCuts;
 	// never for the exam library).
 	Cut string `json:"-"`
+	// Label is the number printed on a homework's question, with its letter.
+	Label string `json:"-"`
 }

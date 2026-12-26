@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"image"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -27,13 +28,14 @@ import (
 const (
 	maxAttempts = 4                // claims of one reading before it fails
 	beatEvery   = 30 * time.Second // a reading silent for 3 minutes is taken again
+	jobTime     = 40 * time.Minute // a reading that takes longer stops, and can be tried again
 	readWhole   = 60               // percent of a part's questions that must be read whole
 )
 
 // Options of a homework's import: figures as they were cut (a redraw costs
 // three more requests and adds nothing on a phone), each question cut out of
 // its page, answers as long as an expression.
-var importOptions = examtests.Options{CutsOnly: true, QuestionCuts: true, MaxQuestions: maxQuestions, ReadWhole: readWhole, MaxAnswer: maxTyped, ReadOnce: true}
+var importOptions = examtests.Options{CutsOnly: true, QuestionCuts: true, MaxQuestions: maxQuestions, ReadWhole: readWhole, MaxAnswer: maxTyped}
 
 // ImportLoop reads what is uploaded until ctx ends.
 func (s *Service) ImportLoop(ctx context.Context) {
@@ -75,7 +77,8 @@ func (s *Service) RunNext(ctx context.Context) (bool, error) {
 	if job.Attempts > maxAttempts {
 		return true, s.failed(ctx, job.ID, r, errors.New("stopped several times"))
 	}
-	jctx, cancel := context.WithCancel(ctx)
+	// Whatever is in a file, it costs one job and no more than this.
+	jctx, cancel := context.WithTimeout(ctx, jobTime)
 	defer cancel()
 	go func() {
 		t := time.NewTicker(beatEvery)
@@ -147,9 +150,17 @@ func (s *Service) readSet(ctx context.Context, q *ownhomeworkdb.Queries, job own
 			return err
 		}
 		b.r.Pages = n
+		// Let in by a guess at its pages: now they are known.
+		left, err := s.moneyLeft(ctx, q, set)
+		if err != nil {
+			return err
+		}
+		if left < 0 {
+			return &failure{problemMonth}
+		}
 	}
-	reader := &allowed{Reader: s.reader, many: s.many, s: s, teacher: r.TeacherID, job: job.ID}
-	imp := &examtests.Importer{Store: s.store, Tools: s.tools, Reader: reader, Many: reader, Log: s.log, Options: importOptions,
+	reader := &allowed{Reader: s.reader, many: s.reader, s: s, teacher: r.TeacherID, job: job.ID}
+	imp := &examtests.Importer{Store: s.store, Tools: s.tools, Reader: reader, Many: reader, Counter: reader, Log: s.log, Options: importOptions,
 		Same: func(a, b string) bool { return s.equal(ctx, a, b) }}
 	return imp.Run(ctx, b, job.Data)
 }
@@ -243,6 +254,9 @@ func (s *Service) finished(ctx context.Context, job int64, r ownhomeworkdb.Homew
 		if c.ToCheck > 0 {
 			title, body = "Ready to check: "+now.Title, questionsOf(int(c.Questions))+", "+strconv.Itoa(int(c.ToCheck))+" to look at."
 		}
+		if now.Note != "" {
+			title, body = "Ready to check: "+now.Title, now.Note
+		}
 		return s.tell(ctx, tx, now, job, title, body)
 	})
 }
@@ -320,7 +334,7 @@ func (b *setBook) AddModule(ctx context.Context, before int, numbered func(first
 			return err
 		}
 		for _, x := range numbered(int(last) + 1) {
-			row := ownhomeworkdb.InsertQuestionParams{SetID: b.r.ID, Number: int16(x.Number), Module: int16(x.Module), Type: x.Type, //nolint:gosec // small
+			row := ownhomeworkdb.InsertQuestionParams{SetID: b.r.ID, Number: int16(x.Number), Label: x.Label, Module: int16(x.Module), Type: x.Type, //nolint:gosec // small
 				Passage: textArg(x.Passage), Stem: x.Stem, Figures: mustJSON(x.Figures), Accepted: x.Accepted, Flags: x.Flags,
 				Unclear: strings.TrimPrefix(x.Explanation, examtests.UnclearNote)}
 			if x.Type == "mcq" {
@@ -339,7 +353,7 @@ func (b *setBook) AddModule(ctx context.Context, before int, numbered func(first
 
 func question(r ownhomeworkdb.HomeworkSetQuestion) examtests.Question {
 	x := read(r)
-	out := examtests.Question{Number: int(r.Number), Module: int(r.Module), Type: r.Type, Passage: textPtr(r.Passage), Stem: r.Stem,
+	out := examtests.Question{Number: int(r.Number), Label: r.Label, Module: int(r.Module), Type: r.Type, Passage: textPtr(r.Passage), Stem: r.Stem,
 		Choices: x.choices, Figures: x.figures, Correct: textPtr(r.Correct), Accepted: r.Accepted, Explanation: r.Explanation, Domain: r.Domain,
 		Skill: r.Skill, Difficulty: textPtr(r.Difficulty), SourceKey: textPtr(r.SourceKey), Solves: x.solves, Flags: r.Flags, Cut: r.Cut.String}
 	if r.Page.Valid {
@@ -391,9 +405,38 @@ func (b *setBook) SetOutcome(ctx context.Context, number int, o examtests.Outcom
 		Explanation: o.Explanation, Domain: o.Domain, Skill: o.Skill, Difficulty: textArg(o.Difficulty), Flags: o.Flags})
 }
 
-func (b *setBook) Short(ctx context.Context, read, seen int) error {
-	return b.q.SetNote(ctx, ownhomeworkdb.SetNoteParams{ID: b.r.ID,
-		Note: fmt.Sprintf("We read %s; the PDF seems to have %d. Look through the pages, and add what is missing.", questionsOf(read), seen)})
+func (b *setBook) Short(ctx context.Context, read, seen int, missing []string) error {
+	return b.q.SetNote(ctx, ownhomeworkdb.SetNoteParams{ID: b.r.ID, Note: shortNote(read, seen, missing)})
+}
+
+// shortNote tells the teacher which questions weren't read: each has its
+// place in the set, to be copied in or left out.
+func shortNote(read, seen int, missing []string) string {
+	const most = 8
+	var named []string
+	for _, l := range missing {
+		if l != "" && !slices.Contains(named, l) {
+			named = append(named, l)
+		}
+	}
+	other := max(0, len(missing)-len(named))
+	if len(named) > most {
+		named, other = named[:most], other+len(named)-most
+	}
+	which := ""
+	switch {
+	case len(named) > 0 && other > 0:
+		which = strings.Join(named, ", ") + " and " + strconv.Itoa(other) + " more are missing"
+	case len(named) == 1:
+		which = named[0] + " is missing"
+	case len(named) > 1:
+		which = strings.Join(named[:len(named)-1], ", ") + " and " + named[len(named)-1] + " are missing"
+	case seen-read == 1:
+		return fmt.Sprintf("The PDF seems to have %s, we read %d. Look at the pages and copy the other one in, or leave it out.", questionsOf(seen), read)
+	default:
+		return fmt.Sprintf("The PDF seems to have %s, we read %d. Look at the pages and copy the others in, or leave them out.", questionsOf(seen), read)
+	}
+	return fmt.Sprintf("The PDF seems to have %s, we read %d: %s. Look at the pages and copy them in, or leave them out.", questionsOf(seen), read, which)
 }
 
 func pictureSize(body []byte) (w, h int) {

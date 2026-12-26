@@ -139,9 +139,10 @@ func TestImportAndCheck(t *testing.T) {
 		t.Errorf("told: %s", n)
 	}
 	// What it cost, step by step; one request for the solutions and one for
-	// the second answers (nothing in the PDF confirms the first).
+	// the second answers (nothing in the PDF confirms the first); the page with
+	// the question that couldn't be read is asked for it once more.
 	if n := value[string](w, `SELECT string_agg(concat_ws(' ', step, requests, tokens_in + tokens_out, cost_micro), ', ' ORDER BY step) FROM homework_costs WHERE month = '2027-01-01'`); n !=
-		"again 1 3000 40000, outline 1 1100 3000, pictures 2 3160 24000, read 2 4600 60000, solve 1 3000 40000" {
+		"again 1 3000 40000, count 1 2100 5000, outline 1 1100 3000, pictures 2 3160 24000, read 3 6900 90000, solve 1 3000 40000" {
 		t.Errorf("costs: %s", n)
 	}
 	if !slices.Equal(w.reader.solved, []string{"1 [1 2 3 4 5]", "2 [1 2 3 4 5]"}) {
@@ -284,12 +285,7 @@ func TestImportFails(t *testing.T) {
 	if x := w.do(200, "GET", base+"/sets/"+set, w.teacher, nil); x["state"] != "check" || x["questions"] != 6.0 {
 		t.Fatalf("read: %v", x)
 	}
-	// Fewer than the PDF seems to have, but most of them.
-	w.reader.outline = &examtests.Outline{Modules: []examtests.OutlineModule{{First: 1, Last: 2, Questions: 8}}}
-	short := upload(6)
-	if x := w.do(200, "GET", base+"/sets/"+short, w.teacher, nil); x["note"] == nil || !strings.Contains(x["note"].(string), "We read 6 questions; the PDF seems to have 8.") {
-		t.Errorf("short: %v", x)
-	}
+	upload(6)
 	// A set deleted while it waits is nobody's work; its files go.
 	_, gone := w.upload(w.teacher, 7, madeUp(1007, 7))
 	w.do(204, "DELETE", base+"/sets/"+gone["id"].(string), w.teacher, nil)

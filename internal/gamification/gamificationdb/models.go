@@ -995,6 +995,7 @@ type HomeworkSetQuestion struct {
 	ID          pgtype.UUID
 	SetID       pgtype.UUID
 	Number      int16
+	Label       string
 	Module      int16
 	Type        string
 	Passage     pgtype.Text

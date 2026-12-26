@@ -45,6 +45,7 @@ var letters = []string{"A", "B", "C", "D"}
 type Question struct {
 	ID          string              `json:"id"`
 	Number      int                 `json:"number"`
+	Label       *string             `json:"label"` // its number in the PDF, with its letter
 	State       string              `json:"state"` // to_check | ok | left_out
 	Type        string              `json:"type"`
 	AnswerKind  string              `json:"answer_kind"`
@@ -306,6 +307,9 @@ func (s *Service) view(x own) Question {
 	if x.Page.Valid {
 		n := int(x.Page.Int32)
 		q.Page = &n
+	}
+	if x.Label != "" {
+		q.Label = &x.Label
 	}
 	if x.Type != "mcq" {
 		q.Counts = countsOf(x.asks(), x.Accepted)

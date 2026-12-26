@@ -132,6 +132,15 @@ type reader struct {
 	key     []examtests.KeyAnswer
 	asked   []examtests.FigureAsk
 	onSolve func()
+	// What the sheet has, and what the first reading, the count and the first
+	// look don't see of it.
+	sheet     []examtests.ReadQuestion
+	skips     map[string]int // label → times
+	unseen    []string
+	elsewhere []examtests.Listed // on pages the outline left out
+	again     []string           // each reading once more: page, labels, how many were there
+	away      string             // a step the provider doesn't answer in, until it is ""
+	awayAfter int                // … after so many answers
 }
 
 func (f *reader) Model() string { return "stand-in" }
@@ -139,6 +148,12 @@ func (f *reader) Model() string { return "stand-in" }
 func (f *reader) failing(step string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.away == step {
+		if f.awayAfter--; f.awayAfter >= 0 {
+			return nil
+		}
+		return fmt.Errorf("%w: 529 overloaded", examtests.ErrAway)
+	}
 	if f.fail == step {
 		f.fail = ""
 		return errors.New("529 overloaded")
@@ -156,32 +171,72 @@ func (f *reader) Outline(context.Context, []byte, int, string) (examtests.Outlin
 	return examtests.Outline{Modules: []examtests.OutlineModule{{Title: "Exercises", First: 1, Last: 2, Questions: 6}}}, examtests.Usage{In: 1000, Out: 100, Cost: 3000}, nil
 }
 
+func four(a, b, c, d string) map[string]string {
+	return map[string]string{"A": a, "B": b, "C": c, "D": d}
+}
+
+func theSix() []examtests.ReadQuestion {
+	return []examtests.ReadQuestion{
+		{Label: "1", Type: "mcq", Stem: `What is \(2 + 2\)?`, Choices: four("3", "4", "5", "6"), Page: 1},
+		{Label: "2", Type: "mcq", Stem: "The line is shown.\n\n![A line](fig:line)\n\nWhat is its slope?", Choices: four("1", "2", "3", "4"), Page: 1,
+			Figures: []examtests.ReadFigure{{Name: "line", Alt: "A line", Page: 1}}},
+		{Label: "3", Type: "grid_in", Stem: "What is half of 1?", Page: 1},
+		{Label: "4", Type: "grid_in", Stem: `Open the brackets: \((x-3)(x+3)\).`, Page: 2},
+		{Label: "5", Type: "mcq", Stem: "Which is odd?", Choices: four("1", "2", "4", "7"), Page: 2},
+		{Label: "6", Type: "mcq", Stem: "", Choices: four("", "", "", ""), Page: 2, Unclear: "The scan is dark here."},
+	}
+}
+
+// sums is a sheet of n sums, half on each of two pages.
+func sums(n int) []examtests.ReadQuestion {
+	var out []examtests.ReadQuestion
+	for i := 1; i <= n; i++ {
+		out = append(out, examtests.ReadQuestion{Label: strconv.Itoa(i), Type: "mcq", Stem: fmt.Sprintf(`What is \(2 + 2\), %d?`, i), Choices: four("3", "4", "5", "6"), Page: 1 + (2*i-1)/(n+1)})
+	}
+	return out
+}
+
 func (f *reader) Read(_ context.Context, _ []byte, in examtests.ReadInput) ([]examtests.ReadQuestion, examtests.Usage, error) {
 	if err := f.failing("read"); err != nil {
 		return nil, examtests.Usage{}, err
 	}
 	f.mu.Lock()
+	defer f.mu.Unlock()
 	f.reads++
-	f.mu.Unlock()
-	four := func(a, b, c, d string) map[string]string {
-		return map[string]string{"A": a, "B": b, "C": c, "D": d}
-	}
-	all := []examtests.ReadQuestion{
-		{Number: 1, Type: "mcq", Stem: `What is \(2 + 2\)?`, Choices: four("3", "4", "5", "6"), Page: 1},
-		{Number: 2, Type: "mcq", Stem: "The line is shown.\n\n![A line](fig:line)\n\nWhat is its slope?", Choices: four("1", "2", "3", "4"), Page: 1,
-			Figures: []examtests.ReadFigure{{Name: "line", Alt: "A line", Page: 1}}},
-		{Number: 3, Type: "grid_in", Stem: "What is half of 1?", Page: 1},
-		{Number: 4, Type: "grid_in", Stem: `Open the brackets: \((x-3)(x+3)\).`, Page: 2},
-		{Number: 5, Type: "mcq", Stem: "Which is odd?", Choices: four("1", "2", "4", "7"), Page: 2},
-		{Number: 6, Type: "mcq", Stem: "", Choices: four("", "", "", ""), Page: 2, Unclear: "The scan is dark here."},
-	}
 	out := []examtests.ReadQuestion{}
-	for _, q := range all {
-		if q.Page == in.Page {
-			out = append(out, q)
+	for _, q := range f.sheet {
+		if q.Page != in.Page || (len(in.Labels) > 0 && !slices.Contains(in.Labels, q.Label)) {
+			continue
 		}
+		if f.skips[q.Label] > 0 {
+			f.skips[q.Label]-- // overlooked
+			continue
+		}
+		out = append(out, q)
+	}
+	if len(in.Labels) > 0 {
+		f.again = append(f.again, fmt.Sprint(in.Page, in.Labels, len(in.Have)))
 	}
 	return out, examtests.Usage{In: 2000, Out: 300, Cost: 30_000}, nil
+}
+
+// Count sees the whole sheet, but what is unseen.
+func (f *reader) Count(_ context.Context, _ []byte, in examtests.CountInput) ([]examtests.Listed, examtests.Usage, error) {
+	if err := f.failing("count"); err != nil {
+		return nil, examtests.Usage{}, err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if in.Quick {
+		return f.elsewhere, examtests.Usage{In: 500, Out: 20, Cost: 100}, nil
+	}
+	var out []examtests.Listed
+	for _, q := range f.sheet {
+		if l := (examtests.Listed{Page: q.Page, Label: q.Label}); !slices.Contains(f.unseen, q.Label) && !slices.Contains(out, l) {
+			out = append(out, l)
+		}
+	}
+	return out, examtests.Usage{In: 2000, Out: 100, Cost: 5000}, nil
 }
 
 func (f *reader) ReadKey(context.Context, []byte, []examtests.OutlineModule) ([]examtests.KeyAnswer, examtests.Usage, error) {
@@ -231,6 +286,8 @@ func (f *reader) SolveMany(_ context.Context, in examtests.SolveManyInput) (map[
 		switch {
 		case strings.Contains(q.Stem, "2 + 2"):
 			out.Answer = "B"
+		case strings.Contains(q.Stem, "at length"):
+			out.Answer = strings.Repeat("9", maxTyped+1)
 		case strings.Contains(q.Stem, "slope"):
 			if out.Answer = "C"; len(q.Figures) != 1 {
 				out.Answer = "no picture"
@@ -309,7 +366,7 @@ var tashkent = time.FixedZone("Asia/Tashkent", 5*60*60)
 // 1 and 2 are in 100, 3 in 101 and 102. Now is Monday 11 January 2027, 16:45.
 func newWorld(t *testing.T) *world {
 	t.Helper()
-	w := &world{t: t, pool: testdb.New(t), store: &bucket{objs: map[string][]byte{}}, reader: &reader{}, tools: &tools{pages: 2},
+	w := &world{t: t, pool: testdb.New(t), store: &bucket{objs: map[string][]byte{}}, reader: &reader{sheet: theSix()}, tools: &tools{pages: 2},
 		now: time.Date(2027, 1, 11, 16, 45, 0, 0, tashkent)}
 	today := time.Date(2027, 1, 11, 0, 0, 0, 0, time.UTC)
 	item := func(id int32, teachers ...int32) []people.ScheduleItem {

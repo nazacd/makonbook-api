@@ -2,6 +2,7 @@ package pdfpages
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"image/png"
@@ -9,6 +10,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/tetratelabs/wazero"
 
@@ -102,6 +104,51 @@ func TestBuiltin(t *testing.T) {
 	}
 	if _, err := b.Render(ctx, pdf, []int{9}, 150); !errors.Is(err, ErrBadPDF) {
 		t.Fatalf("no such page: %v", err)
+	}
+}
+
+// Broken and hostile files end soon, one way or another, and the next file is
+// read as if they had never been.
+func TestBrokenFiles(t *testing.T) {
+	b := &Builtin{cache: cache}
+	defer b.Close()
+	good := string(samplePDF(2, 612, 792))
+	xref := strings.Index(good, "xref\n")
+	for name, file := range map[string]string{
+		"a table that goes on in itself": strings.Replace(good, "/Size", fmt.Sprintf("/Prev %d /Size", xref), 1),
+		"pages inside themselves":        strings.Replace(good, "/Kids [4 0 R", "/Kids [2 0 R", 1),
+		"a page's parent is itself":      strings.Replace(good, "/Parent 2 0 R", "/Parent 4 0 R", 1),
+		"a false count":                  strings.Replace(good, "/Count 2", "/Count 2000000000", 1),
+		"below nothing":                  strings.Replace(good, "/Count 2", "/Count -5", 1),
+		"half of it":                     good[:len(good)/2],
+		"no table":                       good[:xref],
+		"a table far away":               strings.Replace(good, "startxref\n", "startxref\n99999999999", 1),
+		"open brackets":                  "%PDF-1.7\n1 0 obj\n" + strings.Repeat("<<[", 200_000),
+		"a long stream":                  strings.Replace(good, "/Length", "/Length 2147483647 /X", 1),
+		"noise":                          "%PDF-1.7\n" + strings.Repeat("\x00\xff\x13obj stream", 50_000),
+	} {
+		ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
+		n, err := b.Pages(ctx, []byte(file))
+		if err == nil && n > 0 {
+			_, err = b.Render(ctx, []byte(file), []int{1}, 72)
+		}
+		if ctx.Err() != nil {
+			t.Errorf("%s: still at it after a minute", name)
+		}
+		if err != nil && !errors.Is(err, ErrBadPDF) {
+			t.Errorf("%s: %v", name, err)
+		}
+		cancel()
+	}
+	if n, err := b.Pages(t.Context(), []byte(good)); err != nil || n != 2 {
+		t.Errorf("the next file: %d %v", n, err)
+	}
+	// One that keeps it busy is stopped with its time.
+	ctx, cancel := context.WithTimeout(t.Context(), time.Millisecond)
+	defer cancel()
+	began := time.Now()
+	if _, err := b.Render(ctx, samplePDF(1, 14400, 14400), []int{1}, 300); err == nil || time.Since(began) > 30*time.Second {
+		t.Errorf("out of time: %v after %s", err, time.Since(began))
 	}
 }
 

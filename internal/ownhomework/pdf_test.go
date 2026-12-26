@@ -45,12 +45,12 @@ func TestImportWithoutTypesetter(t *testing.T) {
 	defer b.Close()
 	w.svc.WithReader(w.reader, &pdfpages.Tools{Builtin: b})
 	status, set := w.upload(w.teacher, 1, twoPages())
-	if status != 201 || obj(set["file"])["pages"] != 2.0 {
+	if status != 201 {
 		t.Fatalf("uploaded: %d %v", status, set)
 	}
 	w.work()
 	id := set["id"].(string)
-	if x := w.do(200, "GET", base+"/sets/"+id, w.teacher, nil); x["state"] != "check" || x["questions"] != 6.0 {
+	if x := w.do(200, "GET", base+"/sets/"+id, w.teacher, nil); x["state"] != "check" || x["questions"] != 6.0 || obj(x["file"])["pages"] != 2.0 {
 		t.Fatalf("read: %v", x)
 	}
 	if x := w.do(200, "GET", base+"/sets/"+id+"/pages/1", w.teacher, nil); obj(x["image"])["width"] != 1100.0 {
