@@ -8,7 +8,7 @@ SELECT * FROM homework_settings;
 -- reminders_since moves only when the reminders are switched on.
 -- name: SaveSettings :exec
 UPDATE homework_settings
-SET import_on = @import_on, max_mb = @max_mb, max_pages = @max_pages, per_day = @per_day, per_month = @per_month,
+SET import_on = @import_on, max_mb = @max_mb, max_pages = @max_pages, per_day = @per_day, month_dollars = @month_dollars,
     reminders_since = CASE WHEN @reminders_on::bool AND NOT reminders_on THEN @now::timestamptz ELSE reminders_since END,
     reminders_on = @reminders_on, updated_by = @updated_by, updated_at = @now::timestamptz;
 
@@ -224,9 +224,28 @@ RETURNING *;
 UPDATE homework_imports SET heartbeat_at = now() WHERE id = @id;
 
 -- name: SaveImport :exec
-UPDATE homework_imports SET step = @step, done = @done, total = @total, data = @data, heartbeat_at = now(),
-                            tokens_in = tokens_in + @tokens_in::bigint, tokens_out = tokens_out + @tokens_out::bigint
-WHERE id = @id;
+UPDATE homework_imports SET step = @step, done = @done, total = @total, data = @data, heartbeat_at = now() WHERE id = @id;
+
+-- A request answered, with what it used.
+-- name: AddCost :exec
+INSERT INTO homework_costs AS c (import_id, month, step, requests, tokens_in, tokens_out, cost_micro)
+VALUES (@import_id, @month, @step, 1, @tokens_in, @tokens_out, @cost_micro)
+ON CONFLICT (import_id, month, step) DO UPDATE
+SET requests = c.requests + 1, tokens_in = c.tokens_in + EXCLUDED.tokens_in, tokens_out = c.tokens_out + EXCLUDED.tokens_out,
+    cost_micro = c.cost_micro + EXCLUDED.cost_micro;
+
+-- name: SpentInMonth :one
+SELECT coalesce(sum(cost_micro), 0)::bigint FROM homework_costs WHERE month = @month;
+
+-- About what the imports let in and not finished still need.
+-- name: WaitingCost :one
+SELECT coalesce(sum(greatest(0, greatest(@least::bigint, i.pages * @page::bigint)
+         - (SELECT coalesce(sum(c.cost_micro), 0) FROM homework_costs c WHERE c.import_id = i.id))), 0)::bigint
+FROM homework_imports i WHERE i.finished_at IS NULL AND i.set_id IS NOT NULL;
+
+-- What a reading cost, for the log.
+-- name: ImportCost :many
+SELECT step, sum(cost_micro)::bigint AS cost_micro FROM homework_costs WHERE import_id = @import_id GROUP BY step ORDER BY step;
 
 -- name: ImportPages :exec
 UPDATE homework_imports SET pages = @pages WHERE id = @id;
@@ -394,13 +413,22 @@ SELECT coalesce(office_id, 0)::int FROM groups WHERE id = @id AND removed_at IS 
 SELECT id, coalesce(first_name_custom, first_name)::text AS first_name, coalesce(last_name_custom, last_name)::text AS last_name
 FROM teachers WHERE id = ANY (@ids::int[]);
 
--- What reading PDFs used, by month and teacher.
--- name: TokensByMonth :many
-SELECT date_trunc('month', i.created_at AT TIME ZONE @zone::text)::date AS month, i.teacher_id,
+-- What reading PDFs used, by month and teacher: the imports of the month,
+-- and the money spent in it.
+-- name: UsageByMonth :many
+WITH i AS (
+    SELECT date_trunc('month', m.created_at AT TIME ZONE @zone::text)::date AS month, m.teacher_id, count(*)::int AS imports,
+           (count(*) FILTER (WHERE m.error IS NOT NULL))::int AS failed, sum(m.pages)::int AS pages, sum(m.questions)::int AS questions
+    FROM homework_imports m WHERE m.created_at >= @since GROUP BY 1, 2
+), c AS (
+    SELECT x.month, h.teacher_id, sum(x.tokens_in)::bigint AS tokens_in, sum(x.tokens_out)::bigint AS tokens_out, sum(x.cost_micro)::bigint AS cost_micro
+    FROM homework_costs x JOIN homework_imports h ON h.id = x.import_id
+    WHERE x.month >= @since_month::date GROUP BY 1, 2
+)
+SELECT coalesce(i.month, c.month)::date AS month, t.id AS teacher_id,
        coalesce(t.first_name_custom, t.first_name)::text AS first_name, coalesce(t.last_name_custom, t.last_name)::text AS last_name,
-       count(*)::int AS imports, (count(*) FILTER (WHERE i.error IS NOT NULL))::int AS failed,
-       sum(i.pages)::int AS pages, sum(i.questions)::int AS questions,
-       sum(i.tokens_in)::bigint AS tokens_in, sum(i.tokens_out)::bigint AS tokens_out
-FROM homework_imports i JOIN teachers t ON t.id = i.teacher_id
-WHERE i.created_at >= @since
-GROUP BY 1, 2, 3, 4 ORDER BY 1 DESC, sum(i.tokens_in) + sum(i.tokens_out) DESC, 2;
+       coalesce(i.imports, 0)::int AS imports, coalesce(i.failed, 0)::int AS failed, coalesce(i.pages, 0)::int AS pages, coalesce(i.questions, 0)::int AS questions,
+       coalesce(c.tokens_in, 0)::bigint AS tokens_in, coalesce(c.tokens_out, 0)::bigint AS tokens_out, coalesce(c.cost_micro, 0)::bigint AS cost_micro
+FROM i FULL JOIN c ON c.month = i.month AND c.teacher_id = i.teacher_id
+JOIN teachers t ON t.id = coalesce(i.teacher_id, c.teacher_id)
+ORDER BY 1 DESC, 11 DESC, 2;

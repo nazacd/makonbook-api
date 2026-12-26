@@ -5,11 +5,11 @@
 -- What the office sets (one row).
 CREATE TABLE homework_settings (
     one             boolean PRIMARY KEY DEFAULT true CHECK (one),
-    import_on       boolean NOT NULL DEFAULT true,
+    import_on       boolean NOT NULL DEFAULT false, -- until the apps are out
     max_mb          smallint NOT NULL DEFAULT 20 CHECK (max_mb BETWEEN 1 AND 40),
     max_pages       smallint NOT NULL DEFAULT 40 CHECK (max_pages BETWEEN 1 AND 100),
     per_day         smallint NOT NULL DEFAULT 5 CHECK (per_day BETWEEN 0 AND 100),    -- imports a teacher
-    per_month       integer NOT NULL DEFAULT 100 CHECK (per_month BETWEEN 0 AND 100000), -- imports, the school's together
+    month_dollars   integer NOT NULL DEFAULT 50 CHECK (month_dollars BETWEEN 0 AND 1000), -- what reading may cost a month, the school's together
     reminders_on    boolean NOT NULL DEFAULT false,
     reminders_since timestamptz,                    -- when they were last switched on: earlier lessons are never asked for
     updated_by      text,
@@ -85,7 +85,7 @@ CREATE TABLE homework_set_questions (
 );
 
 -- Each reading of a PDF, with what it used. Kept when its set is deleted:
--- the limits and the tokens by month and teacher are counted from here.
+-- the limits and the costs by month and teacher are counted from here.
 CREATE TABLE homework_imports (
     id           bigserial PRIMARY KEY,
     set_id       uuid REFERENCES homework_sets ON DELETE SET NULL,
@@ -98,8 +98,6 @@ CREATE TABLE homework_imports (
     data         jsonb NOT NULL DEFAULT '{}',
     error        text,
     model        text NOT NULL DEFAULT '',
-    tokens_in    bigint NOT NULL DEFAULT 0,
-    tokens_out   bigint NOT NULL DEFAULT 0,
     attempts     integer NOT NULL DEFAULT 0,
     created_at   timestamptz NOT NULL DEFAULT now(),
     heartbeat_at timestamptz,
@@ -108,6 +106,21 @@ CREATE TABLE homework_imports (
 CREATE UNIQUE INDEX homework_imports_open ON homework_imports (set_id) WHERE finished_at IS NULL;
 CREATE INDEX homework_imports_teacher ON homework_imports (teacher_id, created_at);
 CREATE INDEX homework_imports_month ON homework_imports (created_at);
+
+-- What its requests used, by step and by the month they were made in (a
+-- reading tried again next month is that month's cost). cost_micro:
+-- millionths of a dollar, at the prices of the day it was asked.
+CREATE TABLE homework_costs (
+    import_id  bigint NOT NULL REFERENCES homework_imports ON DELETE CASCADE,
+    month      date NOT NULL CHECK (extract(day FROM month) = 1),
+    step       text NOT NULL CHECK (step IN ('outline', 'read', 'key', 'pictures', 'solve', 'again')),
+    requests   integer NOT NULL DEFAULT 0,
+    tokens_in  bigint NOT NULL DEFAULT 0,
+    tokens_out bigint NOT NULL DEFAULT 0,
+    cost_micro bigint NOT NULL DEFAULT 0,
+    PRIMARY KEY (import_id, month, step)
+);
+CREATE INDEX homework_costs_month ON homework_costs (month);
 
 -- An upload in parts, under the key the app made: sent again, it goes on
 -- from the parts that are here, and it makes one set at most. The worker
@@ -172,6 +185,7 @@ DROP TABLE homework_lesson_answers;
 DROP TABLE homework_gives;
 DROP TABLE homework_upload_parts;
 DROP TABLE homework_uploads;
+DROP TABLE homework_costs;
 DROP TABLE homework_imports;
 DROP TABLE homework_set_questions;
 DROP TABLE homework_sets;

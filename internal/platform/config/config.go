@@ -191,9 +191,10 @@ type Config struct {
 	// ExamImportModel reads, redraws and solves the exam tests the examiners
 	// import (spec 40.5), with ANTHROPIC_API_KEY; empty is examtests.DefaultModel.
 	ExamImportModel string
-	// HomeworkImportModel reads and solves the PDFs teachers upload as
-	// homework (spec 46); empty: as ExamImportModel.
-	HomeworkImportModel string
+	// HomeworkAIModel reads and solves the PDFs teachers upload as
+	// homework (spec 46); empty is examtests.HomeworkModel, a cheaper one
+	// than the exams'.
+	HomeworkAIModel string
 
 	// Mako the tutor (spec 34), on with ANTHROPIC_API_KEY unless TUTOR=off:
 	// TutorEasyModel answers easy and medium questions (default
@@ -405,9 +406,9 @@ func Load(getenv func(string) string) (Config, error) {
 	if cfg.ReportFixModel != "" && !strings.HasPrefix(cfg.ReportFixModel, "claude-") {
 		errs = append(errs, errors.New("REPORT_FIX_MODEL: want a Claude model id, e.g. claude-opus-5-5"))
 	}
-	cfg.HomeworkImportModel = withDefault(strings.TrimSpace(getenv("HOMEWORK_IMPORT_MODEL")), strings.TrimSpace(getenv("EXAM_IMPORT_MODEL")))
-	if cfg.HomeworkImportModel != "" && !strings.HasPrefix(cfg.HomeworkImportModel, "claude-") {
-		errs = append(errs, errors.New("HOMEWORK_IMPORT_MODEL: not a model's name"))
+	cfg.HomeworkAIModel = strings.TrimSpace(getenv("HOMEWORK_AI_MODEL"))
+	if cfg.HomeworkAIModel != "" && !strings.HasPrefix(cfg.HomeworkAIModel, "claude-") {
+		errs = append(errs, errors.New("HOMEWORK_AI_MODEL: want a Claude model id (claude-…)"))
 	}
 	cfg.ExamImportModel = strings.TrimSpace(getenv("EXAM_IMPORT_MODEL"))
 	if cfg.ExamImportModel != "" && !strings.HasPrefix(cfg.ExamImportModel, "claude-") {

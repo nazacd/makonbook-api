@@ -219,6 +219,9 @@ func (s *Service) FinishUpload(ctx context.Context, teacher int32, key string, a
 		if pages > l.MaxPages {
 			return tooManyPages(pages, l.MaxPages)
 		}
+		if err := l.room(pages); err != nil {
+			return err
+		}
 		id = pgtype.UUID{Bytes: uuid.New(), Valid: true}
 		file = fileKey(id, "original.pdf")
 		if err := s.store.Put(ctx, file, body, "application/pdf"); err != nil {
@@ -232,7 +235,7 @@ func (s *Service) FinishUpload(ctx context.Context, teacher int32, key string, a
 		if l, err = s.limits(ctx, tx, teacher); err != nil {
 			return err
 		}
-		if err := l.refusal(); err != nil {
+		if err := l.room(pages); err != nil {
 			return err
 		}
 		if _, err := q.InsertSet(ctx, ownhomeworkdb.InsertSetParams{ID: id, TeacherID: teacher, Title: up.Title, Subject: up.Subject, File: text(file), FileName: up.Name,

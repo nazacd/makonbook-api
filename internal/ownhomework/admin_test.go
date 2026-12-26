@@ -59,7 +59,7 @@ func TestOffice(t *testing.T) {
 	// The switches and limits.
 	on, pages, bad := true, 25, 41
 	set, err := w.svc.SaveSettings(ctx, "Manager", SettingsChange{RemindersOn: &on})
-	if err != nil || !set.RemindersOn || set.MaxPages != 40 || *set.UpdatedBy != "Manager" || !set.ImportReady {
+	if err != nil || !set.RemindersOn || set.MaxPages != 40 || set.MonthDollars != 50 || set.LeftDollars != 50 || *set.UpdatedBy != "Manager" || !set.ImportReady {
 		t.Fatalf("on: %+v %v", set, err)
 	}
 	since := value[time.Time](w, `SELECT reminders_since FROM homework_settings`)
@@ -78,11 +78,18 @@ func TestOffice(t *testing.T) {
 	}
 
 	// What reading used, by month and teacher.
-	w.exec(`INSERT INTO homework_imports (teacher_id, created_at, pages, questions, tokens_in, tokens_out, error) VALUES
-		(10, '2027-01-02', 4, 20, 100000, 30000, NULL), (10, '2027-01-03', 2, 0, 2000, 100, 'no_questions'), (11, '2026-12-31 20:00Z', 3, 10, 50000, 10000, NULL)`)
+	w.exec(`INSERT INTO homework_imports (id, teacher_id, created_at, pages, questions, error) VALUES
+		(1, 10, '2027-01-02', 4, 20, NULL), (2, 10, '2027-01-03', 2, 0, 'no_questions'), (3, 11, '2026-12-31 20:00Z', 3, 10, NULL), (4, 11, '2026-12-20', 3, 10, NULL)`)
+	// The fourth was tried again in January: that part is January's cost.
+	w.exec(`INSERT INTO homework_costs (import_id, month, step, tokens_in, tokens_out, cost_micro) VALUES (1, '2027-01-01', 'read', 90000, 20000, 200000), (1, '2027-01-01', 'solve', 10000, 10000, 254999),
+		(2, '2027-01-01', 'outline', 2000, 100, 1000), (3, '2027-01-01', 'read', 50000, 10000, 100000), (4, '2026-12-01', 'read', 1000, 1000, 70000), (4, '2027-01-01', 'solve', 500, 500, 30000)`)
 	use, err := w.svc.Usage(ctx)
-	if err != nil || len(use) != 2 || use[0] != (Usage{Month: "2027-01", TeacherID: 10, Teacher: "Test Teacher", Imports: 2, Failed: 1, Pages: 6, Questions: 20, TokensIn: 102000, TokensOut: 30100}) || use[1].Month != "2027-01" {
+	if err != nil || len(use) != 3 || use[0] != (Usage{Month: "2027-01", TeacherID: 10, Teacher: "Test Teacher", Imports: 2, Failed: 1, Pages: 6, Questions: 20, TokensIn: 102000, TokensOut: 30100, Dollars: 0.46}) ||
+		use[1] != (Usage{Month: "2027-01", TeacherID: 11, Teacher: "Other Teacher", Imports: 1, Pages: 3, Questions: 10, TokensIn: 50500, TokensOut: 10500, Dollars: 0.13}) || use[2].Month != "2026-12" || use[2].Dollars != 0.07 {
 		t.Errorf("usage: %+v %v", use, err) // 20:00 UTC on the 31st is January in Tashkent
+	}
+	if set, err := w.svc.Settings(ctx); err != nil || set.UsedDollars != 0.59 || set.LeftDollars != 49.41 || set.UsedMonth != 3 {
+		t.Errorf("the month: %+v %v", set, err)
 	}
 }
 

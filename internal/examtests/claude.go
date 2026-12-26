@@ -38,15 +38,6 @@ func NewClaude(apiKey, model string, opts ...option.RequestOption) *Claude {
 
 func (c *Claude) Model() string { return c.model }
 
-// ForHomework reads teachers' own homework (spec 46) with the same requests:
-// any worksheet, not only an SAT test, answers as students type them in the
-// app, and each question found on its page.
-func (c *Claude) ForHomework() *Claude {
-	h := *c
-	h.homework = true
-	return &h
-}
-
 // Models that can name their own fallback when a safety classifier declines.
 var fallbackModels = []string{"claude-opus-5-5", "claude-opus-5", "claude-sonnet-5-5", "claude-fable-5-2", "claude-fable-5-1"}
 
@@ -88,7 +79,7 @@ func (c *Claude) params(effort anthropic.BetaOutputConfigEffort, maxTokens int64
 		Messages:     []anthropic.BetaMessageParam{anthropic.NewBetaUserMessage(blocks...)},
 		OutputConfig: anthropic.BetaOutputConfigParam{Effort: effort},
 	}
-	if slices.Contains(fallbackModels, c.model) {
+	if slices.Contains(fallbackModels, c.model) || (c.homework && slices.Contains(homeworkFallbacks, c.model)) {
 		p.Betas = []anthropic.AnthropicBeta{anthropic.AnthropicBetaServerSideFallback2026_07_01}
 		p.Fallbacks = anthropic.BetaFallbacksParamOfDefault()
 	}
@@ -98,6 +89,19 @@ func (c *Claude) params(effort anthropic.BetaOutputConfigEffort, maxTokens int64
 // structured streams a request (long ones would time out otherwise) whose
 // answer is JSON in a schema, and decodes it.
 func (c *Claude) structured(ctx context.Context, p anthropic.BetaMessageNewParams, schema map[string]any, out any) (Usage, error) {
+	u, err := c.once(ctx, p, schema, out)
+	if errors.Is(err, errShape) {
+		again, err := c.once(ctx, p, schema, out)
+		u.add(again)
+		return u, err
+	}
+	return u, err
+}
+
+// errShape: the answer wasn't in the schema's shape.
+var errShape = errors.New("claude's answer had the wrong shape")
+
+func (c *Claude) once(ctx context.Context, p anthropic.BetaMessageNewParams, schema map[string]any, out any) (Usage, error) {
 	p.OutputConfig.Format = anthropic.BetaJSONOutputFormatParam{Schema: schema}
 	stream := c.client.Beta.Messages.NewStreaming(ctx, p)
 	var msg anthropic.BetaMessage
@@ -106,11 +110,19 @@ func (c *Claude) structured(ctx context.Context, p anthropic.BetaMessageNewParam
 			return Usage{}, fmt.Errorf("claude: %w", err)
 		}
 	}
+	u := Usage{In: msg.Usage.InputTokens + msg.Usage.CacheReadInputTokens + msg.Usage.CacheCreationInputTokens, Out: msg.Usage.OutputTokens}
+	u.Cost = cost(c.model, msg.Usage.InputTokens, msg.Usage.CacheCreationInputTokens, msg.Usage.CacheReadInputTokens, msg.Usage.OutputTokens)
 	if err := stream.Err(); err != nil {
+		if c.homework {
+			return u, apiError(err) // what was begun is paid for
+		}
 		return Usage{}, apiError(err)
 	}
-	u := Usage{In: msg.Usage.InputTokens + msg.Usage.CacheReadInputTokens + msg.Usage.CacheCreationInputTokens, Out: msg.Usage.OutputTokens}
 	switch msg.StopReason {
+	case stopSchema:
+		if c.homework {
+			return u, errShape
+		}
 	case anthropic.BetaStopReasonRefusal:
 		return u, errors.New("claude declined it")
 	case anthropic.BetaStopReasonMaxTokens:
@@ -199,7 +211,8 @@ func (c *Claude) Outline(ctx context.Context, pdf []byte, pages int, subject str
 		ask = fmt.Sprintf(homeworkOutline, pages, subjectWordsLong[subject], pages, contentFormat)
 	}
 	var o Outline
-	u, err := c.structured(ctx, c.params(anthropic.BetaOutputConfigEffortMedium, 16000, c.reader(), doc, anthropic.NewBetaTextBlock(ask)), outlineSchema, &o)
+	r := c.outliner()
+	u, err := r.structured(ctx, r.params(anthropic.BetaOutputConfigEffortMedium, 16000, c.reader(), doc, anthropic.NewBetaTextBlock(ask)), outlineSchema, &o)
 	return o, u, err
 }
 
@@ -233,7 +246,9 @@ func (c *Claude) Read(ctx context.Context, pdf []byte, in ReadInput) ([]ReadQues
 		return nil, Usage{}, err
 	}
 	defer done()
-	doc.OfDocument.CacheControl = anthropic.NewBetaCacheControlEphemeralParam()
+	if !c.homework || in.Pages > 1 { // a single page is read once
+		doc.OfDocument.CacheControl = anthropic.NewBetaCacheControlEphemeralParam()
+	}
 	size := fmt.Sprintf("about %d questions", in.Questions)
 	if in.First > 0 && in.Last >= in.First {
 		size = fmt.Sprintf("questions %d to %d", in.First, in.Last)
@@ -262,7 +277,11 @@ For each question: its number as printed; its type (mcq for one with choices A t
 	var out struct {
 		Questions []ReadQuestion `json:"questions"`
 	}
-	u, err := c.structured(ctx, c.params(anthropic.BetaOutputConfigEffortHigh, 48000, c.reader(), doc, anthropic.NewBetaTextBlock(ask)), readSchema, &out)
+	effort := c.effort(anthropic.BetaOutputConfigEffortHigh, anthropic.BetaOutputConfigEffortLow)
+	u, err := c.structured(ctx, c.params(effort, 48000, c.reader(), doc, anthropic.NewBetaTextBlock(ask)), readSchema, &out)
+	if c.homework {
+		fillPassages(out.Questions)
+	}
 	return out.Questions, u, err
 }
 
@@ -278,7 +297,7 @@ func (c *Claude) homeworkRead(in ReadInput, starts, what string) string {
 
 Every place that needs an answer of its own is a question: copy an exercise with parts a, b and c as three questions. Each question must make sense alone, so start its stem with the instruction printed above the exercise ("Solve the equation.") and with what its parts share.
 
-For each question: its number as printed (0 if it has none, or has a letter); its type (mcq for one with choices, grid_in for one the student answers by typing a number, a short mathematical answer, a word or a few words); its passage (the text several questions share, or a reading text; else empty) and its stem; its choices as A to D in the printed order, whatever letters or numbers are printed (each "" for a grid_in question); the figures it shows; the page it starts on (1 is the first of these pages); and "unclear". A figure's page is the page it is printed on. `+
+For each question: its number as printed (0 if it has none, or has a letter); its type (mcq for one with choices, grid_in for one the student answers by typing a number, a short mathematical answer, a word or a few words); its passage (the text several questions share, or a reading text; else empty; only "=" when it is exactly the passage of the question before it in your answer) and its stem; its choices as A to D in the printed order, whatever letters or numbers are printed (each "" for a grid_in question); the figures it shows; the page it starts on (1 is the first of these pages); and "unclear". A figure's page is the page it is printed on. `+
 		`In "unclear" say, in one short plain sentence for the teacher, what you couldn't read, or why a phone can't mark it: it has more than four choices, asks for a drawing, a proof or a long text, or for matching. Else "".
 
 %s`, in.Pages, in.Module, subjectWordsLong[in.Subject], title, in.Questions, what, contentFormat)
@@ -313,7 +332,8 @@ Copy every answer: the part's number in this list; the question's number as prin
 	var out struct {
 		Answers []KeyAnswer `json:"answers"`
 	}
-	u, err := c.structured(ctx, c.params(anthropic.BetaOutputConfigEffortMedium, 16000, c.reader(), doc, anthropic.NewBetaTextBlock(ask)), keySchema, &out)
+	effort := c.effort(anthropic.BetaOutputConfigEffortMedium, anthropic.BetaOutputConfigEffortLow)
+	u, err := c.structured(ctx, c.params(effort, 16000, c.reader(), doc, anthropic.NewBetaTextBlock(ask)), keySchema, &out)
 	return out.Answers, u, err
 }
 
@@ -341,7 +361,8 @@ func (c *Claude) Locate(ctx context.Context, page []byte, width, height int, fig
 	var out struct {
 		Figures []FigureBox `json:"figures"`
 	}
-	u, err := c.structured(ctx, c.params(anthropic.BetaOutputConfigEffortMedium, 8000, c.reader(), pngBlock(page), anthropic.NewBetaTextBlock(ask)), locateSchema, &out)
+	effort := c.effort(anthropic.BetaOutputConfigEffortMedium, anthropic.BetaOutputConfigEffortLow)
+	u, err := c.structured(ctx, c.params(effort, 8000, c.reader(), pngBlock(page), anthropic.NewBetaTextBlock(ask)), locateSchema, &out)
 	return out.Figures, u, err
 }
 
@@ -417,23 +438,6 @@ and its difficulty as the SAT would rate it.
 The question:
 
 %s`, subjectWordsLong[in.Subject], answer, "math as \\( \\) LaTeX, no dollar signs", list.String(), text.String())
-	system, effort := solver, anthropic.BetaOutputConfigEffortHigh
-	if c.homework {
-		// Class exercises are easier than a test's, and solved twice all the
-		// same: less thinking, a good part of the cost.
-		system, effort = homeworkSolver, anthropic.BetaOutputConfigEffortMedium
-		answer := "the letter of the right choice"
-		if in.Type == "grid_in" {
-			answer = "the answer as a student types it on one line of a phone, as short as it can be: a number (12, -0.5, 3/4), an expression in simplest form (x^2 - 9, 2sqrt(3)), several values with ; between them (2; -3), an equation (y = 2x + 3), or the word or words asked for; no units, no LaTeX, no full stop"
-		}
-		ask = fmt.Sprintf(`Solve this %s homework question on your own. Then give the answer (%s), a solution a student can follow, in simple English (%s), the domain and skill nearest to what it practises, from this list:
-%s
-and how hard it is for a student preparing for the SAT.
-
-The question:
-
-%s`, subjectWordsLong[in.Subject], answer, "math as \\( \\) LaTeX, no dollar signs", list.String(), text.String())
-	}
 	props := map[string]any{"answer": str, "solution": str,
 		"difficulty": map[string]any{"type": "string", "enum": []string{"easy", "medium", "hard"}}}
 	if len(domains) > 0 {
@@ -448,7 +452,7 @@ The question:
 	}
 	blocks = append(blocks, anthropic.NewBetaTextBlock(ask))
 	var out SolveOutput
-	u, err := c.structured(ctx, c.params(effort, 48000, system, blocks...),
+	u, err := c.structured(ctx, c.params(anthropic.BetaOutputConfigEffortHigh, 48000, solver, blocks...),
 		object(props, "answer", "solution", "domain", "skill", "difficulty"), &out)
 	return out, u, err
 }

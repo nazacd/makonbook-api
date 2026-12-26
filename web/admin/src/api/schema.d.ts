@@ -13648,7 +13648,7 @@ export interface components {
             /** @description Why it couldn't be read */
             problem: null | {
                 /** @enum {string} */
-                code: "no_questions" | "too_many_questions" | "too_many_pages" | "unreadable" | "unclear" | "stopped" | "ai_not_allowed";
+                code: "no_questions" | "too_many_questions" | "too_many_pages" | "unreadable" | "unclear" | "stopped" | "ai_not_allowed" | "month_limit";
                 message: string;
                 what_to_do: string;
                 can_retry: boolean;
@@ -13812,14 +13812,19 @@ export interface components {
             max_pages: number;
             /** @description Imports a teacher */
             per_day: number;
-            /** @description Imports, everyone's together */
-            per_month: number;
+            /** @description What reading PDFs may cost a month, everyone's together */
+            month_dollars: number;
             updated_by: string | null;
             /** Format: date-time */
             updated_at: string;
             /** @description The server has what reading needs */
             import_ready: boolean;
+            /** @description Imports this month */
             used_month: number;
+            /** @description What reading cost this month, to the cent */
+            used_dollars: number;
+            /** @description Of month_dollars */
+            left_dollars: number;
         };
         HomeworkOfficeGroup: {
             id: number;
@@ -13851,6 +13856,8 @@ export interface components {
             questions: number;
             tokens_in: number;
             tokens_out: number;
+            /** @description What it cost, to the cent */
+            dollars: number;
         };
         /** @description A question as the teacher sees it, whole */
         AssignmentQuestion: {
@@ -36559,7 +36566,7 @@ export interface operations {
                     max_mb?: number;
                     max_pages?: number;
                     per_day?: number;
-                    per_month?: number;
+                    month_dollars?: number;
                 };
             };
         };

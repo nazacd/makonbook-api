@@ -116,9 +116,9 @@ func TestUpload(t *testing.T) {
 	}
 	w.exec(`UPDATE homework_imports SET created_at = created_at - interval '1 day'`)
 	w.do(200, "POST", base+"/uploads", w.teacher, body{"key": key(5), "size": 10, "subject": "math"})
-	w.exec(`UPDATE homework_settings SET per_month = 6`)
+	w.exec(`UPDATE homework_settings SET month_dollars = 0`)
 	w.refused(429, CodeMonthLimit, "POST", base+"/uploads", w.other, body{"key": key(5), "size": 10, "subject": "math"})
-	w.exec(`UPDATE homework_settings SET per_month = 100, import_on = false`)
+	w.exec(`UPDATE homework_settings SET month_dollars = 50, import_on = false`)
 	w.refused(409, CodeImportOff, "POST", base+"/uploads", w.other, body{"key": key(5), "size": 10, "subject": "math"})
 
 	// What was never finished goes.
@@ -139,8 +139,14 @@ func TestImportAndCheck(t *testing.T) {
 		"Ready to check: Ratios 2|6 questions, 3 to look at.|/homework?set="+set+"|teaching" {
 		t.Errorf("told: %s", n)
 	}
-	if n := value[int](w, `SELECT tokens_in + tokens_out FROM homework_imports`); n != 1100+2*2300+2*1580+10*1200 {
-		t.Errorf("tokens: %d", n)
+	// What it cost, step by step; one request for the solutions and one for
+	// the second answers (nothing in the PDF confirms the first).
+	if n := value[string](w, `SELECT string_agg(concat_ws(' ', step, requests, tokens_in + tokens_out, cost_micro), ', ' ORDER BY step) FROM homework_costs WHERE month = '2027-01-01'`); n !=
+		"again 1 3000 40000, outline 1 1100 3000, pictures 2 3160 24000, read 2 4600 60000, solve 1 3000 40000" {
+		t.Errorf("costs: %s", n)
+	}
+	if !slices.Equal(w.reader.solved, []string{"1 [1 2 3 4 5]", "2 [1 2 3 4 5]"}) {
+		t.Errorf("solved: %q", w.reader.solved)
 	}
 	// Nothing of it is anybody else's.
 	for _, path := range []string{"", "/questions", "/check", "/file", "/pages/1", "/preview"} {

@@ -690,7 +690,7 @@ func ownHomework(cfg config.Config, pool *pgxpool.Pool, log *slog.Logger) *ownho
 	if cfg.TypesetterURL != "" {
 		tools.Typesetter = &typeset.Client{URL: cfg.TypesetterURL}
 	}
-	return svc.WithReader(examtests.NewClaude(cfg.AnthropicAPIKey, cfg.HomeworkImportModel).ForHomework(), tools)
+	return svc.WithReader(examtests.NewClaude(cfg.AnthropicAPIKey, "").ForHomework(cfg.HomeworkAIModel), tools)
 }
 
 func syncOnce(ctx context.Context, cfg config.Config, log *slog.Logger, mode hhsync.Mode, allowMassChange bool, stdout io.Writer) error {

@@ -13067,7 +13067,7 @@ paths:
         - { $ref: "#/components/parameters/AdminCSRF" }
       requestBody:
         required: true
-        content: { application/json: { schema: { type: object, properties: { reminders_on: { type: boolean }, import_on: { type: boolean }, max_mb: { type: integer, minimum: 1, maximum: 40 }, max_pages: { type: integer, minimum: 1, maximum: 100 }, per_day: { type: integer, minimum: 0, maximum: 100 }, per_month: { type: integer, minimum: 0, maximum: 100000 } } } } }
+        content: { application/json: { schema: { type: object, properties: { reminders_on: { type: boolean }, import_on: { type: boolean }, max_mb: { type: integer, minimum: 1, maximum: 40 }, max_pages: { type: integer, minimum: 1, maximum: 100 }, per_day: { type: integer, minimum: 0, maximum: 100 }, month_dollars: { type: integer, minimum: 0, maximum: 1000 } } } } }
       responses:
         "200":
           description: The settings
@@ -17053,7 +17053,7 @@ components:
             - type: object
               required: [code, message, what_to_do, can_retry]
               properties:
-                code: { type: string, enum: [no_questions, too_many_questions, too_many_pages, unreadable, unclear, stopped, ai_not_allowed] }
+                code: { type: string, enum: [no_questions, too_many_questions, too_many_pages, unreadable, unclear, stopped, ai_not_allowed, month_limit] }
                 message: { type: string }
                 what_to_do: { type: string }
                 can_retry: { type: boolean }
@@ -17185,18 +17185,20 @@ components:
         message: { type: [string, "null"] }
     HomeworkSettings:
       type: object
-      required: [reminders_on, import_on, max_mb, max_pages, per_day, per_month, updated_by, updated_at, import_ready, used_month]
+      required: [reminders_on, import_on, max_mb, max_pages, per_day, month_dollars, updated_by, updated_at, import_ready, used_month, used_dollars, left_dollars]
       properties:
         reminders_on: { type: boolean }
         import_on: { type: boolean }
         max_mb: { type: integer }
         max_pages: { type: integer }
         per_day: { type: integer, description: Imports a teacher }
-        per_month: { type: integer, description: "Imports, everyone's together" }
+        month_dollars: { type: integer, description: "What reading PDFs may cost a month, everyone's together" }
         updated_by: { type: [string, "null"] }
         updated_at: { type: string, format: date-time }
         import_ready: { type: boolean, description: The server has what reading needs }
-        used_month: { type: integer }
+        used_month: { type: integer, description: Imports this month }
+        used_dollars: { type: number, description: "What reading cost this month, to the cent" }
+        left_dollars: { type: number, description: "Of month_dollars" }
     HomeworkOfficeGroup:
       type: object
       required: [id, name, office_id, office_name, teachers, lessons, without, reminders]
@@ -17218,7 +17220,7 @@ components:
         reminders: { type: boolean }
     HomeworkUsage:
       type: object
-      required: [month, teacher_id, teacher, imports, failed, pages, questions, tokens_in, tokens_out]
+      required: [month, teacher_id, teacher, imports, failed, pages, questions, tokens_in, tokens_out, dollars]
       properties:
         month: { type: string, description: 2027-01 }
         teacher_id: { type: integer }
@@ -17229,6 +17231,7 @@ components:
         questions: { type: integer }
         tokens_in: { type: integer }
         tokens_out: { type: integer }
+        dollars: { type: number, description: "What it cost, to the cent" }
 
     AssignmentQuestion:
       type: object

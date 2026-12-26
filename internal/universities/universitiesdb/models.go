@@ -912,6 +912,16 @@ type HomeworkCheck struct {
 	CreatedAt        pgtype.Timestamptz
 }
 
+type HomeworkCost struct {
+	ImportID  int64
+	Month     pgtype.Date
+	Step      string
+	Requests  int32
+	TokensIn  int64
+	TokensOut int64
+	CostMicro int64
+}
+
 type HomeworkGife struct {
 	TeacherID    int32
 	Key          pgtype.UUID
@@ -933,8 +943,6 @@ type HomeworkImport struct {
 	Data        []byte
 	Error       pgtype.Text
 	Model       string
-	TokensIn    int64
-	TokensOut   int64
 	Attempts    int32
 	CreatedAt   pgtype.Timestamptz
 	HeartbeatAt pgtype.Timestamptz
@@ -1017,7 +1025,7 @@ type HomeworkSetting struct {
 	MaxMb          int16
 	MaxPages       int16
 	PerDay         int16
-	PerMonth       int32
+	MonthDollars   int32
 	RemindersOn    bool
 	RemindersSince pgtype.Timestamptz
 	UpdatedBy      pgtype.Text

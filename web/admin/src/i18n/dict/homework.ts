@@ -35,8 +35,8 @@ export const ru: Dict = {
 
   // Imports (ImportsPage).
   'Homework from PDFs': 'Домашние задания из PDF',
-  'Teachers upload a PDF; its questions are read, solved twice and checked by the teacher, then given to their groups. Reading costs money, so it has limits.':
-    'Преподаватель загружает PDF; вопросы считываются, решаются дважды, преподаватель их проверяет и даёт группам. Считывание стоит денег, поэтому есть ограничения.',
+  'Teachers upload a PDF; an AI reads and solves its questions, the teacher checks what is unsure and gives them to their groups. Reading costs money, so it has limits.':
+    'Преподаватель загружает PDF; ИИ считывает и решает вопросы, преподаватель проверяет сомнительные и даёт их группам. Считывание стоит денег, поэтому есть ограничения.',
   'Largest file': 'Наибольший файл',
   'A scan with photos is large; a PDF made on a computer rarely is.': 'Скан с фотографиями большой, а PDF, сделанный на компьютере, обычно маленький.',
   MB: 'МБ',
@@ -46,13 +46,20 @@ export const ru: Dict = {
   'Imports a teacher a day': 'Импортов в день на преподавателя',
   'Saved homework given again doesn’t count.': 'Повторно заданные сохранённые задания не считаются.',
   imports: 'импортов',
-  'Imports a month, all teachers together': 'Импортов в месяц у всех преподавателей вместе',
-  'Once they are used up, nobody imports until the next month. Saved homework can still be given.':
-    'Когда они закончатся, до следующего месяца никто не сможет импортировать. Сохранённые задания можно давать и дальше.',
+  'Money a month, all teachers together': 'Денег в месяц на всех преподавателей вместе',
+  'A file that would go over it isn’t read until the next month. Saved homework can still be given.':
+    'Файл, который превысит эту сумму, не будет считан до следующего месяца. Сохранённые задания можно давать и дальше.',
   'This server can’t read PDFs yet: it needs the key and the storage in its settings.':
     'Этот сервер пока не может считывать PDF: в его настройках нужны ключ и хранилище.',
   'Teachers can import': 'Преподаватели могут импортировать',
-  'Used this month: {used} of {all} imports.': 'В этом месяце использовано импортов: {used} из {all}.',
+  'This month: {used} of {all} for {n} import, {left} left.': {
+    one: 'В этом месяце: {used} из {all} за {n} импорт, осталось {left}.',
+    few: 'В этом месяце: {used} из {all} за {n} импорта, осталось {left}.',
+    many: 'В этом месяце: {used} из {all} за {n} импортов, осталось {left}.',
+    other: 'В этом месяце: {used} из {all} за {n} импорта, осталось {left}.',
+  },
+  dollars: 'долларов',
+  'Cost|homework': 'Стоимость',
   'Nobody has imported a PDF yet.': 'Пока никто не импортировал PDF.',
   Imports: 'Импорты',
   'Not read': 'Не прочитано',
@@ -93,8 +100,8 @@ export const uz: Dict = {
 
   // Imports (ImportsPage).
   'Homework from PDFs': 'PDF dan uy vazifalari',
-  'Teachers upload a PDF; its questions are read, solved twice and checked by the teacher, then given to their groups. Reading costs money, so it has limits.':
-    'Oʻqituvchi PDF yuklaydi; savollar oʻqiladi, ikki marta yechiladi, oʻqituvchi ularni tekshiradi va guruhlariga beradi. Oʻqish pul turadi, shuning uchun cheklovlar bor.',
+  'Teachers upload a PDF; an AI reads and solves its questions, the teacher checks what is unsure and gives them to their groups. Reading costs money, so it has limits.':
+    'Oʻqituvchi PDF yuklaydi; sunʼiy intellekt savollarni oʻqiydi va yechadi, oʻqituvchi shubhalilarini tekshirib, guruhlariga beradi. Oʻqish pul turadi, shuning uchun cheklovlar bor.',
   'Largest file': 'Eng katta fayl',
   'A scan with photos is large; a PDF made on a computer rarely is.': 'Suratli skan katta boʻladi, kompyuterda tayyorlangan PDF esa odatda kichik.',
   MB: 'MB',
@@ -104,13 +111,15 @@ export const uz: Dict = {
   'Imports a teacher a day': 'Bir oʻqituvchiga kuniga import',
   'Saved homework given again doesn’t count.': 'Saqlangan vazifani qayta berish hisoblanmaydi.',
   imports: 'import',
-  'Imports a month, all teachers together': 'Barcha oʻqituvchilarga oyiga import',
-  'Once they are used up, nobody imports until the next month. Saved homework can still be given.':
-    'Ular tugagach, keyingi oygacha hech kim import qila olmaydi. Saqlangan vazifalarni berish mumkin.',
+  'Money a month, all teachers together': 'Barcha oʻqituvchilarga oyiga pul',
+  'A file that would go over it isn’t read until the next month. Saved homework can still be given.':
+    'Bu summadan oshadigan fayl keyingi oygacha oʻqilmaydi. Saqlangan vazifalarni berish mumkin.',
   'This server can’t read PDFs yet: it needs the key and the storage in its settings.':
     'Bu server hali PDF oʻqiy olmaydi: sozlamalarida kalit va xotira kerak.',
   'Teachers can import': 'Oʻqituvchilar import qila oladi',
-  'Used this month: {used} of {all} imports.': 'Bu oy ishlatilgan importlar: {all} tadan {used} tasi.',
+  'This month: {used} of {all} for {n} import, {left} left.': 'Bu oy {n} ta import uchun {all} dan {used} sarflandi, {left} qoldi.',
+  dollars: 'dollar',
+  'Cost|homework': 'Narxi',
   'Nobody has imported a PDF yet.': 'Hali hech kim PDF import qilmagan.',
   Imports: 'Importlar',
   'Not read': 'Oʻqilmagan',

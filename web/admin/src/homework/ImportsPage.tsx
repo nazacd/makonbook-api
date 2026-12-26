@@ -4,25 +4,27 @@ import { useState } from 'react';
 import { describe } from '../api/client';
 import { useHomeworkSettings, useHomeworkUsage, useSaveHomeworkSettings, type HomeworkSettings, type HomeworkUsage } from '../api/hooks';
 import { Empty, ErrorNotice, Loading, Notice, PageIcon } from '../components/ui';
-import { msg, num, t } from '../i18n';
+import { msg, num, t, tn } from '../i18n';
 import { cap, dateTime, monthYear } from '../lib/dates';
 
 // What reading teachers' PDFs costs (spec 46.10): the switch, the limits,
-// and the tokens used by month and teacher. The CEO and the IT moderator.
+// and what it cost by month and teacher. The CEO and the IT moderator.
 
-type Field = { key: 'max_mb' | 'max_pages' | 'per_day' | 'per_month'; label: string; help: string; min: number; max: number; unit: string };
+const usd = (n: number) => '$' + num(n, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+type Field = { key: 'max_mb' | 'max_pages' | 'per_day' | 'month_dollars'; label: string; help: string; min: number; max: number; unit: string };
 
 const FIELDS: Field[] = [
   { key: 'max_mb', label: msg('Largest file'), help: msg('A scan with photos is large; a PDF made on a computer rarely is.'), min: 1, max: 40, unit: msg('MB') },
   { key: 'max_pages', label: msg('Pages in one file'), help: msg('A homework has a few pages. A higher limit lets whole books in.'), min: 1, max: 100, unit: msg('pages') },
   { key: 'per_day', label: msg('Imports a teacher a day'), help: msg('Saved homework given again doesn’t count.'), min: 0, max: 100, unit: msg('imports') },
   {
-    key: 'per_month',
-    label: msg('Imports a month, all teachers together'),
-    help: msg('Once they are used up, nobody imports until the next month. Saved homework can still be given.'),
+    key: 'month_dollars',
+    label: msg('Money a month, all teachers together'),
+    help: msg('A file that would go over it isn’t read until the next month. Saved homework can still be given.'),
     min: 0,
-    max: 100_000,
-    unit: msg('imports'),
+    max: 1000,
+    unit: msg('dollars'),
   },
 ];
 
@@ -36,7 +38,7 @@ export function HomeworkImportsPage() {
             <PageIcon icon={FileInput} />
             {t('Homework from PDFs')}
           </h1>
-          <p className="muted">{t('Teachers upload a PDF; its questions are read, solved twice and checked by the teacher, then given to their groups. Reading costs money, so it has limits.')}</p>
+          <p className="muted">{t('Teachers upload a PDF; an AI reads and solves its questions, the teacher checks what is unsure and gives them to their groups. Reading costs money, so it has limits.')}</p>
         </div>
       </div>
       {settings.isPending ? (
@@ -61,14 +63,18 @@ function Limits({ saved }: { saved: HomeworkSettings }) {
       style={{ gap: 14 }}
       onSubmit={(e) => {
         e.preventDefault();
-        save.mutate({ import_on: draft.import_on, max_mb: draft.max_mb, max_pages: draft.max_pages, per_day: draft.per_day, per_month: draft.per_month });
+        save.mutate({ import_on: draft.import_on, max_mb: draft.max_mb, max_pages: draft.max_pages, per_day: draft.per_day, month_dollars: draft.month_dollars });
       }}>
       {!saved.import_ready && <Notice tone="warning">{t('This server can’t read PDFs yet: it needs the key and the storage in its settings.')}</Notice>}
       <div className="setting">
         <span>
           <strong>{t('Teachers can import')}</strong>
           <span className="small muted" style={{ display: 'block' }}>
-            {t('Used this month: {used} of {all} imports.', { used: num(saved.used_month), all: num(saved.per_month) })}
+            {tn(saved.used_month, 'This month: {used} of {all} for {n} import, {left} left.', 'This month: {used} of {all} for {n} imports, {left} left.', {
+              used: usd(saved.used_dollars),
+              all: usd(saved.month_dollars),
+              left: usd(saved.left_dollars),
+            })}
           </span>
         </span>
         <button
@@ -138,6 +144,7 @@ function Usage() {
 
 function Month({ month, rows }: { month: string; rows: HomeworkUsage[] }) {
   const sum = (key: 'imports' | 'failed' | 'pages' | 'questions' | 'tokens_in' | 'tokens_out') => num(rows.reduce((n, r) => n + r[key], 0));
+  const cost = rows.reduce((n, r) => n + r.dollars, 0);
   return (
     <section className="panel stack" style={{ gap: 12 }}>
       <h2 style={{ margin: 0 }}>{cap(monthYear(`${month}-01`))}</h2>
@@ -150,6 +157,7 @@ function Month({ month, rows }: { month: string; rows: HomeworkUsage[] }) {
               <th className="num">{t('Not read')}</th>
               <th className="num">{t('Pages')}</th>
               <th className="num">{t('Questions')}</th>
+              <th className="num">{t('Cost|homework')}</th>
               <th className="num">{t('Tokens read')}</th>
               <th className="num">{t('Tokens written')}</th>
             </tr>
@@ -162,6 +170,7 @@ function Month({ month, rows }: { month: string; rows: HomeworkUsage[] }) {
                 <td className="num tabular">{num(r.failed)}</td>
                 <td className="num tabular">{num(r.pages)}</td>
                 <td className="num tabular">{num(r.questions)}</td>
+                <td className="num tabular">{usd(r.dollars)}</td>
                 <td className="num tabular">{num(r.tokens_in)}</td>
                 <td className="num tabular">{num(r.tokens_out)}</td>
               </tr>
@@ -175,6 +184,9 @@ function Month({ month, rows }: { month: string; rows: HomeworkUsage[] }) {
                 <td className="num tabular">{sum('failed')}</td>
                 <td className="num tabular">{sum('pages')}</td>
                 <td className="num tabular">{sum('questions')}</td>
+                <td className="num tabular">
+                  <strong>{usd(cost)}</strong>
+                </td>
                 <td className="num tabular">{sum('tokens_in')}</td>
                 <td className="num tabular">{sum('tokens_out')}</td>
               </tr>

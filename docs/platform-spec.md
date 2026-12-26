@@ -100,7 +100,7 @@ enrol).
 | D75 | **Employees** (section 44): the school's employees, from the office's staff list (an Excel file), are a page of the admin panel for the CEO and the managers (the `staff` right): each with a photo, name, position and branch, and **who they are in HolliHop** (a teacher, an employee, or both) when the names agree; a phone in common counts only with the name, never alone. A teacher's photo **is** their teacher portrait (37), so the results board shows the same; the portraits made before stay. Whoever signs in to the panel finds their own photo and details on their **profile**. Cleaners are left off. The list's academic support staff, interns too, were made **support teachers** of their branches once, from the list: only those with a phone to sign in with (36.6). The photos are redrawn as studio portraits like the teachers'; neither they nor the list are kept in the repository. | 2026-12-25, the product owner. |
 | D76 | **What the app stores ask for** (section 45): a person says **once whether what they write may go to the AI company** behind Mako and the check of chat, and may change it. Not asked is as before; a no means **nothing of theirs is sent**: Mako and writing in the Arena's chats answer `403 ai_not_allowed`, homework goes on without Mako, and names, cup names and shared decks **wait for a person in the panel**. Students **report an answer of Mako**; the edition of the chat's rules they accepted is kept; the app's configuration names a contact address and the privacy policy; deleting an account **revokes Sign in with Apple** at Apple. | 2026-12-25, the product owner, for the release of the phone app. |
 | D77 | **Weekly ratings** (29.12): a teacher rates each student of a group **once a week, by Sunday 23:59**, 0 to 5, instead of lesson by lesson; each student missed is one fine of **5,000 UZS** a week, in the groups the office switched on. The five scores stay; a rating of a single lesson counts for its week. **Only the main teacher pays** (26 December): the one with the most of the group's lessons that week. It begins on a **Monday the office sets**, so the API can go live before the apps, and nothing is ever fined by both rules. | 2026-12-24 to 2026-12-26, the product owner; how a week is counted, who is due, the 12 hours for ratings on their way and the month a week belongs to: worked out while building it. |
-| D78 | **Teachers' own homework and the reminder to give it** (section 46): a teacher **imports their own PDF** as homework, on the phone first; it is read, solved and cut into questions as the exam library's import does, with **no booklet**, and the teacher checks what is unsure with one tap a question. The questions stay in the teacher's **saved sets**, private to them, given to any of their groups at any time as an **ordinary assignment**, and are **never in the bank** nor anything drawn from it. Limits and a monthly ceiling are set in the panel, with the tokens shown to the CEO and the IT moderator. A group whose lesson has **no homework** an hour after it: a kind reminder to its teachers, once more the next noon; **"given on paper"** and **"no homework this time"** are one tap each; no fine, no ranking. Off until the office switches it on. | 2026-12-26, the owner. |
+| D78 | **Teachers' own homework and the reminder to give it** (section 46): a teacher **imports their own PDF** as homework, on the phone first; it is read, solved and cut into questions as the exam library's import does, with **no booklet**, and the teacher checks what is unsure with one tap a question. The questions stay in the teacher's **saved sets**, private to them, given to any of their groups at any time as an **ordinary assignment**, and are **never in the bank** nor anything drawn from it. Reading costs well under a dollar a sheet; limits and a **monthly ceiling in dollars** are set in the panel, with the costs shown to the CEO and the IT moderator. A group whose lesson has **no homework** an hour after it: a kind reminder to its teachers, once more the next noon; **"given on paper"** and **"no homework this time"** are one tap each; no fine, no ranking. Importing and reminders are off until the office switches them on. | 2026-12-26, the owner. |
 | D79 | **Teachers book support sessions** (36.7): a teacher **books** (not asks for) a session with **their attached support teacher** for one or more of their own students; it stands at once. The student and the support teacher can cancel it. In the students' app the support teacher of their own teacher comes first; the others can still be asked. The time is **a free one inside the support teacher's weekly hours**, never over a student's own lessons, the support teacher's homework checks or other sessions; **the teacher who booked can change and cancel it too**; **students waiting for the same topic may join** a booked session with free places, unless the teacher chose "only my students". | 2026-12-24 to 26, the product owner; that a booking starts after the support teacher's notice, possible clashes with extra lessons, and what happens when something changes under it: worked out while building it. |
 | D44 | **Competitions** (section 26): editors make them in the admin panel from bank topics or reserved questions; strict (one attempt, the server's clock, answers hidden until the end); open to free accounts; prizes only as a line of text for now. | 2026-11-14. |
 | D43 | **The question bank** (section 22.8): every answer to a bank question is kept (`question_answers`) for solved counts and analytics; practice sets as a timed rush or at one's own pace with each question checked; analytics and the bank open to every student with a phone, no paid tier. | 2026-11-13. |
@@ -4075,11 +4075,12 @@ this teacher: `409 same_file` with that set, unless `again`.
 A teacher who doesn't want what they write to go to the AI (45.1) imports nothing (`403 ai_not_allowed`); one who wasn't asked
 may, and the import's screen says in a sentence that an AI reads the PDF.
 
-**Limits** (`homework_settings`, 46.10): 20 MB, 40 pages, 5 imports a teacher a day, 100 a month for the school, by the
-school's days and months; an upload is counted when it is finished, under one lock.
+**Limits** (`homework_settings`, 46.10): 20 MB, 40 pages, 5 imports a teacher a day, and what reading may cost a month for the
+whole school (50 dollars), by the school's days and months; an upload is counted when it is finished, under one lock. Importing
+is **off at first** (`import_on`).
 
 ### 46.3 Reading
-The worker reads two PDFs at a time with the exam library's `Importer` (40.5: outline, page by page, the key, figures, two
+The worker reads two PDFs at a time with the exam library's `Importer` (40.5: outline, page by page, the key, figures,
 solutions), its steps kept in `homework_imports`, so a restart or **Try again** goes on from where it was. What differs
 (`examtests.Options`, and the reader's `ForHomework` prompts):
 - any worksheet, not an SAT test: each lettered part is a question of its own, with the instruction above it; a typed answer may be an
@@ -4088,14 +4089,34 @@ solutions), its steps kept in `homework_imports`, so a restart or **Try again** 
   in the worker itself (`internal/platform/pdfpages`: PDFium in a WebAssembly sandbox with no files, no network, 400 MB and 90 seconds
   a page at most);
 - figures are shown **as they are printed** (no redraw), and each question is cut out of its page as a light JPEG, as is every page;
+- **cheaper models and fewer requests** (the exam library's stay as they are): the cheapest model finds the parts, a middle one (`HOMEWORK_AI_MODEL`) reads
+  and solves, with little thinking; what is missing is asked for once; ten questions are solved in one request, each with its explanation, skill and difficulty;
+  a **second solution**, short and thought over longer, only where the PDF's own answer doesn't confirm the first, all of them in one request. There is no
+  third: what still differs is the teacher's to decide;
 - at most 120 questions; 60 % of a part must be read whole, and fewer than the PDF seems to have is told on the set (`note`).
 
+**What it costs**: an estimate by the list prices of 25 December 2026 (`internal/examtests/prices.go`), for a sheet of 4 pages with 20 questions, 4 of them with a picture.
+Assumed: 5,000 tokens a page of a PDF (the provider says 1,500 to 3,000 for its text, and its picture besides) and 2,835 for a page drawn at 150 dpi; 250 written for a question copied, 170 for a solution, 70 for a
+second one; thinking of 300 a page, 350 a question, and 600 the second time.
+
+| Step | Requests | Sent | Written | Cost |
+|---|---|---|---|---|
+| Finding the parts (the cheapest model) | 1 | 21,000 | 1,000 | $0.003 |
+| Reading, a page at a time, the pages kept between requests | 4 | 20,400 kept, 61,200 out of what is kept, 3,600 more | 6,200 | $0.126 |
+| Finding the questions and pictures on the pages | 4 | 15,300 | 2,100 | $0.052 |
+| Solving, ten questions at a time, little thinking | 2 | 8,800 | 10,400 | $0.122 |
+| The second, shorter solution, all in one request | 1 | 7,900 | 13,400 | $0.150 |
+| **Together, a PDF without answers** | 12 | | | **$0.45** |
+| **With its own answers** (reading them $0.017; 2 of 20 solved again, $0.017) | 13 | | | **$0.34** |
+
+Twice as much thinking makes it about $0.67. English texts and more questions a page cost more; the first real imports show what is true (`homework_costs`).
+
 The teacher gets a notification (kind `homework`, category `teaching`): "Ready to check", "Ready to give", or "Couldn't read" with a plain
-reason and what to do (`problem`: `no_questions`, `too_many_questions`, `too_many_pages`, `unreadable`, `unclear`, `stopped`, `ai_not_allowed`; the last three can be
+reason and what to do (`problem`: `no_questions`, `too_many_questions`, `too_many_pages`, `unreadable`, `unclear`, `stopped`, `ai_not_allowed`, `month_limit`; the last four can be
 tried again).
 
 ### 46.4 Checking
-- **To check** are the questions with a flag: the two solutions differ, the PDF's own key says otherwise, not solved, part of it unread, a
+- **To check** are the questions with a flag: two solutions differ, the PDF's own key says otherwise, not solved, part of it unread, a
   picture. The others may be given as they are. A set is **ready** by itself when nothing is left to check.
 - `GET …/sets/{id}/check` gives one question with its cut-out, why, and the answers somebody gave; `POST …/questions/{id}/check {do}` saves one tap
   (`ok`, `answer`, `leave_out`, `undo`) and answers the next one. A new answer takes the explanation of the solution that gives it, or none.
@@ -4137,18 +4158,24 @@ switches off like any other, 39.5). A pass that comes more than 90 minutes late 
 
 ### 46.10 The panel
 **Homework** (13.1): *Groups without homework* (`homework`: managers, admins for their branches, the CEO and the IT moderator): the groups with a lesson in the last two weeks that had none, by branch and name, each lesson with what it had; no
-counts by teacher, no ranking; the reminder's switch for a group, and for all (not a branch admin). *Imports* (`homework_costs`: the CEO and the IT moderator): the import's switch and limits, and the tokens used by month and teacher.
+counts by teacher, no ranking; the reminder's switch for a group, and for all (not a branch admin). *Imports* (`homework_costs`: the CEO and the IT moderator): the import's switch (off at first) and limits, and what reading cost by month and teacher, in dollars and tokens.
+**The monthly ceiling** (`month_dollars`, 50 at first; what is used and left is beside it). Each request's tokens and price are written down as it is answered (`homework_costs`), in the month it was made. An upload is let in while about
+what it will cost ($0.12 a page, $0.30 at least) is left, besides what those waiting still need: else `429 import_month_limit` and `why_off: month_limit`. The worker looks again before every request, holding back what the
+requests under way may cost; a reading that comes to the end of the money stops there (`problem.code: month_limit`), keeps what was read, and goes on next month, or once the office raises the sum.
+A model without a known price is counted at the dearest one's.
+
 `/v1/admin/homework/settings`, `…/groups`, `…/groups/{id}/reminders`, `…/usage`.
 
 ### 46.11 Tables
 ```
-homework_settings        one row: import_on, max_mb, max_pages, per_day, per_month, reminders_on, reminders_since, updated_by, updated_at
+homework_settings        one row: import_on, max_mb, max_pages, per_day, month_dollars, reminders_on, reminders_since, updated_by, updated_at
 homework_reminders_off   (group_id → groups) by, created_at
 homework_sets            (id uuid) teacher_id, title, subject, state reading|failed|read, problem, note, file, file_name, file_sha, pages, page_files,
                          old_files, archived_at, created_at, updated_at
 homework_set_questions   (id uuid) set_id, number, module, type, passage, stem, choices, figures, correct, accepted, explanation, domain, skill,
                          difficulty, source_key, solves, flags, unclear, page, cut, left_out, checked_at, edited_at, version
-homework_imports         (id) set_id (null once deleted), teacher_id, pages, questions, step, done, total, data, error, tokens_in, tokens_out, attempts, …
+homework_imports         (id) set_id (null once deleted), teacher_id, pages, questions, step, done, total, data, error, model, attempts, …
+homework_costs           (import_id, month, step outline|read|key|pictures|solve|again) requests, tokens_in, tokens_out, cost_micro (millionths of a dollar)
 homework_uploads         (teacher_id, key) size, name, subject, title, set_id;  homework_upload_parts (upload_id, n) body
 homework_gives           (teacher_id, key, group_id) assignment_id, had_before_at
 homework_lesson_answers  (group_id, day) answer paper|skipped, teacher_id
