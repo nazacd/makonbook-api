@@ -350,6 +350,14 @@ WHERE st.group_id = ANY (@group_ids::int[]) AND (@student::int = 0 OR st.student
   AND s.published_at IS NOT NULL AND st.status IN ('absent', 'late', 'annulled')
 ORDER BY s.starts_at, st.id;
 
+-- The day the results of each of a student's exams came out last (a retake's
+-- after its exam's).
+-- name: ResultDays :many
+SELECT s.exam_id, max(s.published_at)::timestamptz AS published_at
+FROM exam_seats st JOIN exam_sessions s ON s.id = st.session_id
+WHERE st.student_client_id = @student AND s.published_at IS NOT NULL AND st.status <> 'pending'
+GROUP BY s.exam_id;
+
 -- Ratings in these groups (spec 29): the five in halves add up to a percent.
 -- One a lesson, and one a week from the switch to weekly ratings on (29.12),
 -- on the week's Monday.

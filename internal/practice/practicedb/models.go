@@ -1248,6 +1248,13 @@ type ParentInboxRead struct {
 	ReadUpto        int64
 }
 
+type ParentNetwork struct {
+	Network   []byte
+	Trusted   bool
+	FirstSeen pgtype.Timestamptz
+	LastSeen  pgtype.Timestamptz
+}
+
 type ParentNumberDrop struct {
 	ID      int64
 	At      pgtype.Timestamptz
@@ -1281,6 +1288,16 @@ type ParentSession struct {
 	LastSeenAt      pgtype.Timestamptz
 	ExpiresAt       pgtype.Timestamptz
 	RevokedAt       pgtype.Timestamptz
+}
+
+type ParentSetting struct {
+	One            bool
+	SchoolPhone    string
+	UpdatedBy      string
+	UpdatedAt      pgtype.Timestamptz
+	KnownOnlySince pgtype.Timestamptz
+	KnownOnlyUntil pgtype.Timestamptz
+	KnownOnlyBy    string
 }
 
 type ParkedQuestion struct {
@@ -2069,20 +2086,26 @@ type SyncRun struct {
 }
 
 type Teacher struct {
-	ID              int32
-	FirstName       string
-	LastName        string
-	PhoneRaw        string
-	LoginPhone      pgtype.Text
-	Fired           bool
-	DeactivatedAt   pgtype.Timestamptz
-	CreatedAt       pgtype.Timestamptz
-	UpdatedAt       pgtype.Timestamptz
-	ActivatedAt     pgtype.Timestamptz
-	FirstNameCustom pgtype.Text
-	LastNameCustom  pgtype.Text
-	Source          string
-	MissingAt       pgtype.Timestamptz
+	ID                  int32
+	FirstName           string
+	LastName            string
+	PhoneRaw            string
+	LoginPhone          pgtype.Text
+	Fired               bool
+	DeactivatedAt       pgtype.Timestamptz
+	CreatedAt           pgtype.Timestamptz
+	UpdatedAt           pgtype.Timestamptz
+	ActivatedAt         pgtype.Timestamptz
+	FirstNameCustom     pgtype.Text
+	LastNameCustom      pgtype.Text
+	Source              string
+	MissingAt           pgtype.Timestamptz
+	TelegramUsername    pgtype.Text
+	TelegramConfirmedAt pgtype.Timestamptz
+	PhoneSaid           pgtype.Text
+	PhoneSaidTheirs     pgtype.Bool
+	PhoneSaidBy         pgtype.Text
+	PhoneSaidAt         pgtype.Timestamptz
 }
 
 type TeacherPortrait struct {

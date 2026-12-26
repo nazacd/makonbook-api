@@ -28,7 +28,7 @@ VALUES (@token_hash, @student_client_id, @device_id, @expires_at);
 
 -- A live session of an active student.
 -- name: LiveSession :one
-SELECT p.id, p.student_client_id, p.device_id, p.last_seen_at
+SELECT p.id, p.student_client_id, p.device_id, p.last_seen_at, p.created_at
 FROM parent_sessions p JOIN students s ON s.client_id = p.student_client_id
 WHERE p.token_hash = @token_hash AND p.revoked_at IS NULL AND p.expires_at > now() AND s.deactivated_at IS NULL;
 
@@ -40,6 +40,34 @@ UPDATE parent_sessions SET revoked_at = now() WHERE id = @id AND revoked_at IS N
 
 -- name: Child :one
 SELECT client_id, first_name, last_name FROM students WHERE client_id = @client_id;
+
+-- The office's settings (12.7) ---------------------------------------------------
+
+-- name: Settings :one
+SELECT school_phone, updated_by, updated_at, known_only_since, known_only_until, known_only_by FROM parent_settings;
+
+-- Only phones and networks used before may sign in (12.2), until then.
+-- name: SetKnownOnly :exec
+UPDATE parent_settings SET known_only_since = CASE WHEN sqlc.narg('until')::timestamptz IS NOT NULL THEN @now::timestamptz END,
+    known_only_until = sqlc.narg('until')::timestamptz, known_only_by = @by_name;
+
+-- Whether a network, or a phone (a parent's sign-in on it, or a student's or
+-- teacher's), was used before. A network a parent signed in from today counts
+-- unless it is suspect.
+-- name: UsedBefore :one
+SELECT (EXISTS (SELECT 1 FROM parent_networks n WHERE n.network = @network AND n.last_seen > @since::timestamptz
+                AND (n.trusted OR n.first_seen <= @before::timestamptz OR NOT @suspect::bool))
+     OR length(@device_id::text) >= 16 AND (
+        EXISTS (SELECT 1 FROM parent_sessions p WHERE p.device_id = @device_id AND p.created_at <= @before::timestamptz)
+        OR EXISTS (SELECT 1 FROM auth_sessions a WHERE a.device_id = @device_id AND a.created_at <= @before::timestamptz)))::bool AS used;
+
+-- name: SawNetwork :exec
+WITH old AS (DELETE FROM parent_networks o WHERE o.last_seen < @forget::timestamptz AND o.network <> @network::bytea)
+INSERT INTO parent_networks (network, trusted, first_seen, last_seen) VALUES (@network::bytea, @trusted::bool, @now::timestamptz, @now::timestamptz)
+ON CONFLICT (network) DO UPDATE SET last_seen = excluded.last_seen, trusted = parent_networks.trusted OR excluded.trusted;
+
+-- name: SaveSettings :exec
+UPDATE parent_settings SET school_phone = @school_phone, updated_by = @updated_by, updated_at = now();
 
 -- Reports ----------------------------------------------------------------------
 

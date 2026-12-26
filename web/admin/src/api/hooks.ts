@@ -559,6 +559,45 @@ export function useParentCodes(q: string, officeId: number | undefined) {
   });
 }
 
+export type ParentSettings = Schemas["ParentSettings"];
+
+/** The parents' part of the app: the school's phone (spec 12.7). */
+export function useParentSettings() {
+  return useQuery({
+    queryKey: ["parent-settings"],
+    queryFn: () => call(api.GET("/v1/admin/parent-settings")),
+  });
+}
+
+export function useSaveParentSettings() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: { school_phone: string }) =>
+      call(
+        api.PUT("/v1/admin/parent-settings", {
+          params: { header: CSRF },
+          body,
+        }),
+      ),
+    onSuccess: (now) => qc.setQueryData(["parent-settings"], now),
+  });
+}
+
+/** While somebody guesses codes: only phones and networks used before sign in, for some hours; 0: off. */
+export function useParentsKnownOnly() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (hours: number) =>
+      call(
+        api.PUT("/v1/admin/parent-settings/known-only", {
+          params: { header: CSRF },
+          body: { hours },
+        }),
+      ),
+    onSuccess: (now) => qc.setQueryData(["parent-settings"], now),
+  });
+}
+
 export type PracticeReport = Schemas["AdminPracticeReport"];
 
 /** Students' issue reports on questions (spec 9.6): open or resolved, newest first. */
@@ -2393,6 +2432,31 @@ export function useDeleteEmployee() {
       qc.setQueryData<EmployeesListing>(employeesKey, (d) => d && { ...d, employees: d.employees.filter((x) => x.id !== id) });
       afterEmployeeChange(qc);
     },
+  });
+}
+
+/** The office says of a number somebody else has too that it is the teacher's, or isn't (theirs null: takes that back). */
+export function useSayTeacherPhone() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, phone, theirs }: { id: number; phone: string; theirs: boolean | null }) => {
+      const params = { header: CSRF, path: { id } };
+      return call(
+        theirs === null
+          ? api.DELETE("/v1/admin/teachers/{id}/phone-said", { params })
+          : api.PUT("/v1/admin/teachers/{id}/phone-said", { params, body: { phone, theirs } }),
+      );
+    },
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["data-quality"] }),
+  });
+}
+
+/** Takes away the Telegram username a teacher gave for parents. */
+export function useRemoveTeacherTelegram() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: number) => call(api.DELETE("/v1/admin/teachers/{id}/telegram-username", { params: { header: CSRF, path: { id } } })),
+    onSuccess: () => qc.invalidateQueries({ queryKey: employeesKey }),
   });
 }
 

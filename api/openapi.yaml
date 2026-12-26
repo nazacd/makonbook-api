@@ -965,6 +965,70 @@ paths:
           description: "`invalid_profile`, `name_not_allowed`"
           content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
 
+  /v1/me/telegram-username:
+    put:
+      summary: Save the Telegram username parents write to (teachers)
+      description: |
+        Spec 12.7. **All parents of the teacher's students see it, once the teacher has confirmed it** (`…/confirm`). With or
+        without @, or a t.me link; null or empty takes it away. It isn't the Telegram sign-in. For teachers from
+        HolliHop (`403` for anyone else).
+      operationId: setTelegramUsername
+      tags: [accounts]
+      security: [{ bearer: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                username: { type: [string, "null"], example: "@kamola_math" }
+      responses:
+        "200":
+          description: The profile, with it in `parent_card.telegram_to_confirm`
+          content: { application/json: { schema: { $ref: "#/components/schemas/Profile" } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "409":
+          description: "`telegram_username_taken`: another teacher has confirmed it"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "422":
+          description: "`invalid_telegram_username`"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+
+  /v1/me/telegram-username/confirm:
+    post:
+      summary: Say that the saved Telegram username is yours (teachers)
+      description: |
+        Spec 12.7. The app offers it only after the teacher has opened `https://t.me/<username>` and seen whose page it is.
+        From then on parents see it.
+      operationId: confirmTelegramUsername
+      tags: [accounts]
+      security: [{ bearer: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [username]
+              properties:
+                username: { type: string, example: "kamola_math" }
+      responses:
+        "200":
+          description: The profile, with it in `parent_card.telegram_username`
+          content: { application/json: { schema: { $ref: "#/components/schemas/Profile" } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "409":
+          description: "`telegram_username_changed`: another one is saved now; `telegram_username_taken`: another teacher has confirmed it"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "422":
+          description: "`invalid_telegram_username`"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+
   /v1/me/ai-permission:
     put:
       summary: Say whether the AI may read what you write
@@ -6976,9 +7040,12 @@ paths:
       description: |
         No parent accounts: the code is the child's (`/v1/me/parent-code`). The
         token opens only `/v1/parent/*`, read-only, for that child; a parent of
-        several children signs in once per child. Tries are limited (10 per
-        network and 5 per phone in 15 minutes: `429 rate_limited`), and many
-        wrong codes in an hour alert the admins.
+        several children signs in once per child. Wrong codes are limited, by
+        phone and by network (spec 12.2): `429
+        rate_limited`, with how long to wait in Retry-After, usually minutes.
+        Phones already signed in don't notice. Many wrong codes in an hour
+        alert the admins, who can then let only phones and networks used
+        before sign in for some hours.
       operationId: parentLogin
       tags: [parents]
       requestBody:
@@ -7006,6 +7073,9 @@ paths:
         "401":
           description: "`invalid_parent_code`: no current student has this code"
           content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "403":
+          description: "`parent_sign_in_paused`: the office lets only phones and networks used before sign in, until `error.until` (spec 12.2), whatever the code. `error.school.phone`: the number to call, or null"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
         "429": { $ref: "#/components/responses/Error" }
 
   /v1/parent/logout:
@@ -7016,6 +7086,75 @@ paths:
       security: [{ parent: [] }]
       responses:
         "204": { description: Signed out }
+        "401": { $ref: "#/components/responses/Error" }
+
+  /v1/parent/home:
+    get:
+      summary: The child's home page (spec 12.6)
+      description: |
+        Today's lessons, the next one, and the last days' news in the order to show: what needs attention
+        first (an absence, homework not done, a grade below 3, an exam missed), then the newest; 20 at most.
+        Lessons and weekly grades of 7 days, exams whose result came out in 14. Codes and facts only: the app
+        writes the sentences.
+      operationId: parentHome
+      tags: [parents]
+      security: [{ parent: [] }]
+      responses:
+        "200":
+          description: The page
+          content: { application/json: { schema: { $ref: "#/components/schemas/ParentHome" } } }
+        "401": { $ref: "#/components/responses/Error" }
+
+  /v1/parent/grades:
+    get:
+      summary: The child's grades, 0 to 5 (spec 12.6)
+      description: |
+        A group the child is in or was: the course grade and what it is made of, the weekly grades of 26 weeks,
+        the exams, the courses before. The course grade is spec 40.2's percent as 0 to 5. Null is "nothing yet",
+        never 0.
+      operationId: parentGrades
+      tags: [parents]
+      security: [{ parent: [] }]
+      responses:
+        "200":
+          description: The page
+          content: { application/json: { schema: { $ref: "#/components/schemas/ParentGrades" } } }
+        "401": { $ref: "#/components/responses/Error" }
+
+  /v1/parent/diary:
+    get:
+      summary: The child's month, day by day (spec 12.6)
+      description: |
+        Each lesson with came, late or absent and the homework, by the rule the parents' messages go by (43.4),
+        so that they never disagree.
+      operationId: parentDiary
+      tags: [parents]
+      security: [{ parent: [] }]
+      parameters:
+        - { name: month, in: query, required: false, schema: { type: string, pattern: "^\\d{4}-\\d{2}$" }, description: "YYYY-MM, one of the last six; this month without it" }
+      responses:
+        "200":
+          description: The page
+          content: { application/json: { schema: { $ref: "#/components/schemas/ParentDiary" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "422":
+          description: "`invalid_date`: not one of the last six months"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+
+  /v1/parent/teachers:
+    get:
+      summary: The child's teachers and how to reach them (spec 12.7)
+      description: |
+        Those on the groups' schedule now, not one-time substitutes: the school's portrait, the phone (HolliHop's,
+        or the staff list's; none when it isn't surely theirs) and the Telegram username they set themselves. The
+        support teachers by name only.
+      operationId: parentTeachers
+      tags: [parents]
+      security: [{ parent: [] }]
+      responses:
+        "200":
+          description: The page
+          content: { application/json: { schema: { $ref: "#/components/schemas/ParentTeachers" } } }
         "401": { $ref: "#/components/responses/Error" }
 
   /v1/parent/child:
@@ -9191,6 +9330,77 @@ paths:
                         code: { type: string }
         "401": { $ref: "#/components/responses/Error" }
 
+  /v1/admin/parent-settings:
+    get:
+      summary: The parents' part of the app, as the office set it
+      operationId: adminParentSettings
+      tags: [admin]
+      security: [{ adminCookie: [] }]
+      responses:
+        "200":
+          description: The settings
+          content: { application/json: { schema: { $ref: "#/components/schemas/ParentSettings" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+    put:
+      summary: Set the school's phone, which parents can call
+      description: For the whole school, so only for someone who sees every branch.
+      operationId: saveAdminParentSettings
+      tags: [admin]
+      security: [{ adminCookie: [] }]
+      parameters:
+        - $ref: "#/components/parameters/AdminCSRF"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [school_phone]
+              properties:
+                school_phone: { type: string, description: "Empty: none" }
+      responses:
+        "200":
+          description: The settings now
+          content: { application/json: { schema: { $ref: "#/components/schemas/ParentSettings" } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "422":
+          description: "`invalid_parent_settings`: the phone isn't one"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+
+  /v1/admin/parent-settings/known-only:
+    put:
+      summary: While somebody guesses parent codes, let only phones and networks used before sign in
+      description: |
+        Spec 12.2. For some hours; then it goes off by itself. Phones already signed in don't notice. Used before: a phone that signed in
+        a day earlier; a network a teacher or the office is on, or a parent signed in from in the last 60 days. For someone who sees every branch.
+      operationId: setParentsKnownOnly
+      tags: [admin]
+      security: [{ adminCookie: [] }]
+      parameters:
+        - $ref: "#/components/parameters/AdminCSRF"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [hours]
+              properties:
+                hours: { type: integer, minimum: 0, maximum: 24, description: "0: off now" }
+      responses:
+        "200":
+          description: The settings now
+          content: { application/json: { schema: { $ref: "#/components/schemas/ParentSettings" } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "422":
+          description: "`invalid_parent_settings`"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+
   /v1/admin/login:
     post:
       summary: Admin sign-in, with HolliHop credentials or a SATMAKON account
@@ -9513,10 +9723,82 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [groups, issues, parent_numbers]
+                required: [groups, issues, parent_numbers, teachers_without_phone, said_phones, family_phones, without_attendance]
                 properties:
                   groups: { type: array, items: { $ref: "#/components/schemas/GroupIssue" } }
                   issues: { type: array, items: { $ref: "#/components/schemas/DataQualityIssue" } }
+                  teachers_without_phone:
+                    type: array
+                    description: "Teachers of the branches' groups whose students' parents see no number to call (spec 12.7)"
+                    items:
+                      type: object
+                      required: [id, name, phone, kind, others, groups, numbers]
+                      properties:
+                        id: { type: integer }
+                        name: { type: string }
+                        phone: { type: string, description: "As typed in HolliHop" }
+                        kind: { type: string, enum: [phone_missing, phone_invalid, phone_shared, phone_refused], description: "phone_shared: somebody else at the school has the number too; phone_refused: the office said it isn't theirs" }
+                        others:
+                          type: array
+                          description: Who else has it
+                          items:
+                            type: object
+                            required: [kind, name]
+                            properties:
+                              kind: { type: string, enum: [teacher, employee, student, parent, account] }
+                              name: { type: [string, "null"], description: "A parent's: their child's; null for somebody the admin may not see" }
+                        groups: { type: string }
+                        numbers: { type: array, items: { type: string }, description: "The teacher's numbers (HolliHop's, the employees' list's), E.164: the office can say one is theirs (`PUT /v1/admin/teachers/{id}/phone-said`)" }
+                  family_phones:
+                    type: array
+                    description: "Numbers parents see though a student with the teacher's surname, or that student's parent, has them too: most likely the teacher's; the office can say that one isn't"
+                    items:
+                      type: object
+                      required: [id, name, phone, others]
+                      properties:
+                        id: { type: integer }
+                        name: { type: string }
+                        phone: { type: string }
+                        others:
+                          type: array
+                          items:
+                            type: object
+                            required: [kind, name]
+                            properties:
+                              kind: { type: string, enum: [student, parent] }
+                              name: { type: [string, "null"], description: "A parent's: their child's; null for somebody the admin may not see" }
+                  said_phones:
+                    type: array
+                    description: What the office said of numbers somebody else has too
+                    items:
+                      type: object
+                      required: [id, name, phone, theirs, by, at]
+                      properties:
+                        id: { type: integer }
+                        name: { type: string }
+                        phone: { type: string }
+                        theirs: { type: boolean, description: "The teacher's, or not (then parents never see it)" }
+                        by: { type: string }
+                        at: { type: string, format: date-time }
+                  without_attendance:
+                    type: object
+                    description: "Groups with lessons in the last `days` days and no attendance in the app: their parents read only HolliHop's absences (spec 12.6)"
+                    required: [days, of, groups]
+                    properties:
+                      days: { type: integer }
+                      of: { type: integer, description: "Groups that had lessons; 0 when the list is empty" }
+                      groups:
+                        type: array
+                        items:
+                          type: object
+                          required: [id, name, office, online, lessons, absences]
+                          properties:
+                            id: { type: integer }
+                            name: { type: string }
+                            office: { type: string }
+                            online: { type: boolean }
+                            lessons: { type: integer }
+                            absences: { type: integer, description: "In HolliHop" }
                   parent_numbers:
                     type: object
                     required: [allowed, not_allowed, not_said]
@@ -11757,6 +12039,57 @@ paths:
         "403": { $ref: "#/components/responses/Error" }
         "422": { $ref: "#/components/responses/Error" }
         "503": { $ref: "#/components/responses/Error" }
+  /v1/admin/teachers/{id}/phone-said:
+    put:
+      summary: Say that a number somebody else has too is the teacher's, or isn't (the hollihop right)
+      description: Spec 12.7. One of the teacher's numbers now; parents see it from then on, or no more. Kept with who said it and when. Another number later is another question. Teachers of the admin's branches.
+      operationId: adminSayTeacherPhone
+      tags: [admin]
+      security: [{ adminCookie: [] }]
+      parameters:
+        - $ref: "#/components/parameters/AdminCSRF"
+        - { name: id, in: path, required: true, description: The teacher's HolliHop id, schema: { type: integer } }
+      requestBody:
+        required: true
+        content: { application/json: { schema: { type: object, required: [phone, theirs], properties: { phone: { type: string }, theirs: { type: boolean } } } } }
+      responses:
+        "204": { description: Kept }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "422":
+          description: "`not_their_number`: the teacher has another one by now"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+    delete:
+      summary: Take that word back
+      operationId: adminTakeBackTeacherPhone
+      tags: [admin]
+      security: [{ adminCookie: [] }]
+      parameters:
+        - $ref: "#/components/parameters/AdminCSRF"
+        - { name: id, in: path, required: true, description: The teacher's HolliHop id, schema: { type: integer } }
+      responses:
+        "204": { description: Taken back }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+
+  /v1/admin/teachers/{id}/telegram-username:
+    delete:
+      summary: Take away the Telegram username a teacher gave for parents (the staff right)
+      description: Spec 12.7. When it isn't theirs, or they asked. The teacher can give another.
+      operationId: adminRemoveTeacherTelegram
+      tags: [admin]
+      security: [{ adminCookie: [] }]
+      parameters:
+        - $ref: "#/components/parameters/AdminCSRF"
+        - { name: id, in: path, required: true, description: The teacher's HolliHop id, schema: { type: integer } }
+      responses:
+        "204": { description: Removed }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+
   /v1/admin/employees:
     get:
       summary: The school's employees (the staff right)
@@ -13422,6 +13755,208 @@ components:
                   last_name: { type: string }
                   mark: { oneOf: [{ $ref: "#/components/schemas/HomeworkMark" }, { type: "null" }] }
                   attendance: { type: [string, "null"], enum: [present, late, absent, null], description: "What the lesson's attendance says, as on the support teacher's card (null: nothing); an absent student needs no mark" }
+    ParentSettings:
+      type: object
+      required: [school_phone, updated_by, updated_at, known_only_until, known_only_by]
+      properties:
+        school_phone: { type: string, description: "The number parents can call, E.164; empty: none" }
+        updated_by: { type: string }
+        updated_at: { type: string, format: date-time }
+        known_only_until: { type: [string, "null"], format: date-time, description: "Until then only phones and networks used before can sign in with a code; null: everybody can" }
+        known_only_by: { type: string }
+    ParentGroup:
+      type: object
+      required: [id, name]
+      properties:
+        id: { type: integer }
+        name: { type: string }
+    ParentGroupSubject:
+      type: object
+      required: [id, name, subject]
+      properties:
+        id: { type: integer }
+        name: { type: string }
+        subject: { $ref: "#/components/schemas/ParentSubject" }
+    ParentSubject:
+      type: [string, "null"]
+      enum: [math, english, null]
+      description: As the parents' messages name it; null when the group says neither
+    ParentLesson:
+      type: object
+      required: [group, subject, date, begin, end, starts_at, ends_at, room, state, homework]
+      properties:
+        group: { $ref: "#/components/schemas/ParentGroup" }
+        subject: { $ref: "#/components/schemas/ParentSubject" }
+        date: { type: string, format: date }
+        begin: { type: [string, "null"], example: "14:00", description: "The school's clock; the times are null for an old lesson the schedule has forgotten" }
+        end: { type: [string, "null"] }
+        starts_at: { type: [string, "null"], format: date-time }
+        ends_at: { type: [string, "null"], format: date-time }
+        room: { type: string }
+        state:
+          type: string
+          enum: [planned, waiting, present, late, absent, not_recorded]
+          description: "waiting: begun, or just over, and not certain yet; not_recorded: over, and nobody wrote it down for certain (not an absence). Two lessons of a group on one day have the same state, but for one that hasn't begun"
+        homework: { type: [string, "null"], enum: [done, not_done, null], description: "The support teacher's mark; null: not checked, not decided yet, or told as an absence. Of two lessons of a group on one day, on the first" }
+    ParentWeek:
+      description: A weekly grade, 0 to 5
+      allOf:
+        - $ref: "#/components/schemas/WeekScores"
+        - type: object
+          required: [week, until, given_on, group, subject, grade, from, comment, teacher_name]
+          properties:
+            week: { type: string, format: date, description: Its Monday }
+            until: { type: string, format: date, description: Its Sunday }
+            given_on: { type: string, format: date }
+            group: { $ref: "#/components/schemas/ParentGroup" }
+            subject: { $ref: "#/components/schemas/ParentSubject" }
+            grade: { type: number }
+            from: { type: string, enum: [week, lessons], description: "lessons: worked out from grades of single lessons" }
+            comment: { type: [string, "null"] }
+            teacher_name: { type: [string, "null"] }
+    ParentExam:
+      type: object
+      required: [exam_id, kind, title, date, group, subject, status, score, maximum, percent, grade, counts]
+      properties:
+        exam_id: { type: [string, "null"], format: uuid, description: "Null: entered by the office" }
+        kind: { type: string, enum: [monthly, midterm, final] }
+        title: { type: string }
+        date: { type: string, format: date }
+        group: { $ref: "#/components/schemas/ParentGroup" }
+        subject: { $ref: "#/components/schemas/ParentSubject" }
+        status: { type: string, enum: [checked, by_hand, absent, late, annulled], description: "absent, late, annulled: no figures; it counts 0 until a retake" }
+        score: { type: [number, "null"] }
+        maximum: { type: [integer, "null"] }
+        percent: { type: [number, "null"] }
+        grade: { type: [number, "null"], description: "0 to 5" }
+        counts: { type: boolean, description: "False for the lowest monthly test, when the office leaves it out of the course grade" }
+    ParentNews:
+      type: object
+      required: [kind, attention, date, open, lesson, week, exam]
+      properties:
+        kind: { type: string, enum: [lesson, week, exam] }
+        attention: { type: boolean }
+        date: { type: string, format: date }
+        open: { type: string, description: "Where it opens, as a notification's link", example: "/parent/attendance/7?day=2026-12-23" }
+        lesson: { oneOf: [{ $ref: "#/components/schemas/ParentLesson" }, { type: "null" }] }
+        week: { oneOf: [{ $ref: "#/components/schemas/ParentWeek" }, { type: "null" }] }
+        exam: { oneOf: [{ $ref: "#/components/schemas/ParentExam" }, { type: "null" }] }
+    ParentHome:
+      type: object
+      required: [child, today, now, lessons_today, next_lesson, unread, news]
+      properties:
+        child: { $ref: "#/components/schemas/ParentChild" }
+        today: { type: string, format: date }
+        now: { type: string, format: date-time }
+        lessons_today: { type: array, items: { $ref: "#/components/schemas/ParentLesson" } }
+        next_lesson: { oneOf: [{ $ref: "#/components/schemas/ParentLesson" }, { type: "null" }] }
+        unread: { type: integer }
+        news: { type: array, items: { $ref: "#/components/schemas/ParentNews" } }
+    ParentCourseGrade:
+      type: object
+      required: [grade, percent, so_far, from, to, parts]
+      properties:
+        grade: { type: [number, "null"], description: "0 to 5; null: nothing counts yet" }
+        percent: { type: [number, "null"] }
+        so_far: { type: boolean, description: "Its final isn't in yet" }
+        from: { type: [string, "null"], format: date }
+        to: { type: [string, "null"], format: date }
+        parts:
+          type: array
+          items:
+            type: object
+            required: [part, grade, percent, weight, count]
+            properties:
+              part: { type: string, enum: [teachers, monthly, midterm, final] }
+              grade: { type: number }
+              percent: { type: number }
+              weight: { type: number, description: "Its share of this grade, out of 100" }
+              count: { type: integer }
+    ParentGrades:
+      type: object
+      required: [today, subjects, month]
+      properties:
+        today: { type: string, format: date }
+        subjects:
+          type: array
+          description: "The groups the child is in (`now`), then those they left with something in them"
+          items:
+            type: object
+            required: [subject, group, now, course, weeks, exams, earlier]
+            properties:
+              subject: { $ref: "#/components/schemas/ParentSubject" }
+              group: { $ref: "#/components/schemas/ParentGroup" }
+              now: { type: boolean }
+              course: { $ref: "#/components/schemas/ParentCourseGrade" }
+              weeks: { type: array, items: { $ref: "#/components/schemas/ParentWeek" } }
+              exams: { type: array, items: { $ref: "#/components/schemas/ParentExam" } }
+              earlier: { type: array, items: { $ref: "#/components/schemas/ParentCourseGrade" } }
+        month:
+          type: [object, "null"]
+          description: "The school's rating of the month; null without a rating"
+          required: [month, grade, place, of]
+          properties:
+            month: { type: string }
+            grade: { type: number }
+            place: { type: [integer, "null"] }
+            of: { type: integer }
+    ParentDay:
+      type: object
+      required: [date, lessons]
+      properties:
+        date: { type: string, format: date }
+        lessons: { type: array, items: { $ref: "#/components/schemas/ParentLesson" } }
+    ParentDiary:
+      type: object
+      required: [month, months, today, summary, days, coming]
+      properties:
+        month: { type: string }
+        months: { type: array, items: { type: string }, description: "Those with something to show, newest first, always this one" }
+        today: { type: string, format: date }
+        summary:
+          type: object
+          required: [lessons, came, late, absent, absent_hollihop, homework_done, homework_not_done]
+          properties:
+            lessons: { type: integer, description: "Those whose attendance is certain in the app; 0: say nothing of \"X of Y\"" }
+            came: { type: integer, description: With the late ones }
+            late: { type: integer }
+            absent: { type: integer }
+            absent_hollihop: { type: integer, description: "Absences HolliHop has of the other lessons, where the app took no attendance. Never to be counted with `lessons`: HolliHop can't say that a child came" }
+            homework_done: { type: integer }
+            homework_not_done: { type: integer }
+        days: { type: array, items: { $ref: "#/components/schemas/ParentDay" }, description: "Up to today, newest first" }
+        coming: { type: array, items: { $ref: "#/components/schemas/ParentDay" }, description: "After today, soonest first" }
+    ParentTeachers:
+      type: object
+      required: [teachers, support_teachers, school]
+      properties:
+        teachers:
+          type: array
+          items:
+            type: object
+            required: [id, name, photo_url, phone, telegram, groups]
+            properties:
+              id: { type: integer }
+              name: { type: string }
+              photo_url: { type: [string, "null"] }
+              phone: { type: [string, "null"], description: E.164 }
+              telegram: { type: [string, "null"], description: Without @ }
+              groups: { type: array, items: { $ref: "#/components/schemas/ParentGroupSubject" } }
+        support_teachers:
+          type: array
+          items:
+            type: object
+            required: [id, name, photo_url, groups]
+            properties:
+              id: { type: integer }
+              name: { type: string }
+              photo_url: { type: [string, "null"] }
+              groups: { type: array, items: { $ref: "#/components/schemas/ParentGroupSubject" } }
+        school:
+          type: object
+          required: [phone]
+          properties:
+            phone: { type: [string, "null"] }
     ParentHomeworkCheck:
       type: object
       required: [id, day, group, subject, done, lessons]
@@ -19155,10 +19690,21 @@ components:
 
     EmployeesListing:
       type: object
-      required: [employees, offices]
+      required: [employees, offices, telegrams]
       properties:
         employees: { type: array, items: { $ref: "#/components/schemas/Employee" } }
         offices: { type: array, items: { $ref: "#/components/schemas/Office" } }
+        telegrams:
+          type: array
+          description: Every teacher who gave a Telegram username for parents, on the employees' list or not
+          items:
+            allOf:
+              - $ref: "#/components/schemas/TeacherTelegram"
+              - type: object
+                required: [teacher_id, name]
+                properties:
+                  teacher_id: { type: integer, format: int32 }
+                  name: { type: string }
 
     EmployeeLink:
       type: object
@@ -19169,6 +19715,14 @@ components:
         position: { type: string, description: "A HolliHop employee's position" }
         fired: { type: boolean, description: "A HolliHop teacher who no longer teaches here" }
         office: { type: boolean, description: "A teacher who is an account made in the panel (spec 36.6), not a HolliHop card" }
+        telegram: { $ref: "#/components/schemas/TeacherTelegram" }
+    TeacherTelegram:
+      type: object
+      description: The username a teacher gave for parents (spec 12.7)
+      required: [username, confirmed]
+      properties:
+        username: { type: string, description: Without @ }
+        confirmed: { type: boolean, description: "The teacher opened its page and said it is theirs: only then parents see it" }
 
     Employee:
       type: object
@@ -19310,6 +19864,15 @@ components:
           properties:
             version: { type: [integer, "null"] }
             accepted_at: { type: [string, "null"], format: date-time }
+        parent_card:
+          type: [object, "null"]
+          description: "A teacher from HolliHop: exactly what the parents of their students see of them (spec 12.7). Null for everybody else"
+          required: [phone, telegram_username, photo_url, telegram_to_confirm]
+          properties:
+            phone: { type: [string, "null"], description: "The office's to set: HolliHop's, or the staff list's" }
+            telegram_username: { type: [string, "null"], description: "Their own (`PUT /v1/me/telegram-username`), without @, once they have confirmed it" }
+            photo_url: { type: [string, "null"], description: "The school's portrait" }
+            telegram_to_confirm: { type: [string, "null"], description: "Saved and not confirmed: parents don't see it yet" }
         names_waiting:
           type: object
           description: "New names a person reads before they show, for someone who said no to the AI (spec 45.2); null: none"
@@ -19671,6 +20234,12 @@ components:
                 - extra_stop_not_here
                 - nothing_to_undo
                 - flow_changed
+                - parent_sign_in_paused
+                - invalid_parent_settings
+                - invalid_telegram_username
+                - telegram_username_taken
+                - telegram_username_changed
+                - not_their_number
                 - position_retired
                 - reason_required
             message:
@@ -19680,6 +20249,13 @@ components:
               type: object
               additionalProperties: { type: string }
               description: "For a rejected form (`invalid_question`): what is wrong, per field (e.g. `stem`, `choices.B`). For `lesson_locked` and `enrolled_only` (the courses, spec 42.3): `lock`, why it is locked: `enrolled_only`, `not_started` (the group's teacher has not started it nor done the place before) or `previous_lesson`."
+            until: { type: string, format: date-time, description: "`parent_sign_in_paused`: until when" }
+            school:
+              type: object
+              description: "`parent_sign_in_paused`: how to reach the school"
+              required: [phone]
+              properties:
+                phone: { type: [string, "null"], description: E.164 }
             next_at: { type: string, format: date-time, description: "`tutor_limit` on a homework mistake: when the student can go on" }
             unmarked: { type: integer, description: "`students_unmarked`: how many" }
             missing: { type: array, items: { type: integer }, description: "`parts_missing`: which" }

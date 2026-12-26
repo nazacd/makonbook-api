@@ -2,15 +2,18 @@ package parents
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"log/slog"
+	"math/rand/v2"
 	"net/http"
 	"net/http/httptest"
 	"regexp"
+	"slices"
 	gosync "sync"
 	"testing"
 	"time"
@@ -166,6 +169,7 @@ func TestParents(t *testing.T) {
 	if status != 200 || len(groups) != 1 || groups[0].(map[string]any)["name"] != "SAT Math" {
 		t.Fatalf("child: %d %v", status, body)
 	}
+
 	if status, body := do("GET", "/v1/parent/attendance", parent, nil); status != 200 || body["groups"] == nil {
 		t.Errorf("attendance: %d %v", status, body)
 	}
@@ -251,29 +255,110 @@ func TestParents(t *testing.T) {
 	}
 }
 
-// Tries are limited per phone and per network; many wrong codes in an hour
-// tell the admins once.
-func TestGuessing(t *testing.T) {
-	note := &notes{}
-	h := NewHandler(&Service{notifier: note}, time.UTC, nil, true, slog.New(slog.NewTextHandler(io.Discard, nil)))
+// Somebody who guesses from several networks is told of within a dozen codes;
+// one network at 20; and all together at 50 in an hour.
+func TestAlarm(t *testing.T) {
 	now := time.Date(2026, 10, 24, 10, 5, 0, 0, time.UTC)
-	allowed := 0
-	for range 20 {
-		if h.byDevice.Allow("phone", now) {
-			allowed++
+	alarm := func() (*Handler, *notes) {
+		note := &notes{}
+		return NewHandler(&Service{notifier: note, adminURL: "https://admin.test"}, time.UTC, nil, true, slog.New(slog.DiscardHandler)), note
+	}
+	told := func(note *notes, want string) {
+		t.Helper()
+		if len(note.msgs) == 0 || !regexp.MustCompile(want).MatchString(note.msgs[len(note.msgs)-1]) {
+			t.Errorf("want %q: %q", want, note.msgs)
 		}
 	}
-	if allowed != triesPerDevice {
-		t.Errorf("per phone: %d allowed", allowed)
+	h, note := alarm()
+	for i := range alarmQuick {
+		if len(note.msgs) != 0 {
+			t.Fatalf("told after %d: %q", i, note.msgs)
+		}
+		h.wrongCode(t.Context(), fmt.Sprintf("10.0.%d.1", i%5), fmt.Sprint("phone", i), now.Add(time.Duration(i)*time.Second))
 	}
-	for i := range alarmWrong + 30 {
-		h.wrongCode(t.Context(), fmt.Sprintf("10.0.0.%d", i%3), now)
+	// First how to tell, then what the switch does to new parents.
+	told(note, `(?s)12 wrong codes in 10 minutes from 5 networks.*10\.0\.0\.1 \(3\).*many parents are signing in just now.*wait.*Only phones and networks used before.*New parents.*admin\.test/parents`)
+	for i := range 60 { // it is told once an hour
+		h.wrongCode(t.Context(), fmt.Sprintf("10.0.%d.1", i), fmt.Sprint("p", i), now.Add(time.Minute))
 	}
-	if len(note.msgs) != 1 || !regexp.MustCompile(`50 wrong codes this hour.*10\.0\.0\.`).MatchString(note.msgs[0]) {
-		t.Errorf("alarm: %q", note.msgs)
-	}
-	h.wrongCode(t.Context(), "10.0.0.9", now.Add(time.Hour))
 	if len(note.msgs) != 1 {
-		t.Errorf("a new hour starts counting again: %q", note.msgs)
+		t.Errorf("told again: %q", note.msgs)
+	}
+
+	// One known code again and again doesn't make a busy day.
+	h, note = alarm()
+	for range 100 {
+		h.rightCode("known", 1, now)
+	}
+	for i := range alarmQuick {
+		h.wrongCode(t.Context(), fmt.Sprintf("10.0.%d.1", i%5), fmt.Sprint("phone", i), now)
+	}
+	told(note, `12 wrong codes in 10 minutes`)
+
+	// One network: nobody else's alarm, and it doesn't keep the other away.
+	h, note = alarm()
+	for i := range alarmNetwork + 5 {
+		h.wrongCode(t.Context(), "10.0.0.1", fmt.Sprint("p", i), now)
+	}
+	told(note, `20 wrong codes this hour from one network, 10\.0\.0\.1`)
+	for i := range alarmQuick {
+		h.wrongCode(t.Context(), fmt.Sprintf("10.0.1.%d", i), fmt.Sprint("q", i), now)
+	}
+	if len(note.msgs) != 2 {
+		t.Errorf("many networks after one: %q", note.msgs)
+	}
+
+	// Fifteen addresses, one after another, each as many as it is let: told
+	// before the third has begun in earnest.
+	h, note = alarm()
+	for i := range 21 {
+		h.wrongCode(t.Context(), fmt.Sprintf("10.3.%d.1", i/10), fmt.Sprint("g", i), now.Add(time.Duration(i)*time.Second))
+	}
+	told(note, `21 wrong codes in 10 minutes from 3 networks`)
+
+	// Slowly, from very many networks: the hour's count.
+	h, note = alarm()
+	base := time.Date(2026, 10, 24, 11, 0, 0, 0, time.UTC)
+	for i := range alarmWrong {
+		h.wrongCode(t.Context(), fmt.Sprintf("10.2.%d.1", i), fmt.Sprint("p", i), base.Add(time.Duration(i)*70*time.Second))
+	}
+	told(note, `50 wrong codes this hour from 50 networks`)
+}
+
+// The first day (U1): 200 parents within half an hour, a third of all tries
+// mistyped, on every other day most of them on the school's Wi-Fi. They try again
+// after some seconds until they are in. Nobody is told anything, on any of 300 days.
+func TestNoAlarmOnTheFirstDay(t *testing.T) {
+	type tryAt struct {
+		at    time.Duration
+		phone int
+	}
+	for day := range 300 {
+		rnd := rand.New(rand.NewPCG(uint64(day), 7))
+		note := &notes{}
+		h := NewHandler(&Service{notifier: note}, time.UTC, nil, true, slog.New(slog.DiscardHandler))
+		wifi := day%2 == 0
+		var tries []tryAt
+		for p := range 200 {
+			tries = append(tries, tryAt{time.Duration(rnd.IntN(1800)) * time.Second, p})
+		}
+		for len(tries) > 0 { // the earliest first
+			slices.SortFunc(tries, func(a, b tryAt) int { return cmp.Compare(a.at, b.at) })
+			x := tries[0]
+			tries = tries[1:]
+			ip := fmt.Sprintf("10.0.%d.1", x.phone)
+			if wifi && x.phone%4 != 0 {
+				ip = "10.9.9.9"
+			}
+			if rnd.Float64() < 1.0/3 {
+				h.wrongCode(t.Context(), ip, fmt.Sprint("p", x.phone), start.Add(x.at))
+				tries = append(tries, tryAt{x.at + time.Duration(10+rnd.IntN(40))*time.Second, x.phone})
+			} else {
+				h.rightCode(fmt.Sprint("p", x.phone), int32(x.phone), start.Add(x.at))
+			}
+		}
+		if len(note.msgs) != 0 {
+			t.Fatalf("day %d (Wi-Fi %v): %q", day, wifi, note.msgs)
+		}
 	}
 }

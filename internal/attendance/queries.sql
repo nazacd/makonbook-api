@@ -264,3 +264,20 @@ WHERE o.id = @id AND o.status = 'failed' AND g.id = o.group_id
   AND (@all_offices::bool OR g.office_id = ANY (@office_ids::int[]))
   AND NOT EXISTS (SELECT 1 FROM hollihop_outbox n
                   WHERE n.session_id = o.session_id AND n.student_client_id = o.student_client_id AND n.id > o.id);
+
+-- Groups that had lessons in a span and no attendance in the app at all, with
+-- current students; of how many groups with lessons. absences: HolliHop's.
+-- name: GroupsWithoutAttendance :many
+WITH had AS (
+    SELECT g.id, g.name, g.learning_type, coalesce(o.name, '')::text AS office, count(*)::int AS lessons
+    FROM lesson_days d JOIN groups g ON g.id = d.group_id AND g.removed_at IS NULL LEFT JOIN offices o ON o.id = g.office_id
+    WHERE d.date BETWEEN @from_day::date AND @to_day::date AND g.id > 0 AND (@all_offices::bool OR g.office_id = ANY (@office_ids::int[]))
+      AND EXISTS (SELECT 1 FROM enrollments e JOIN students s ON s.client_id = e.student_client_id AND s.deactivated_at IS NULL
+                  WHERE e.group_id = g.id AND (e.begin_date IS NULL OR e.begin_date <= @to_day::date) AND (e.end_date IS NULL OR e.end_date >= @to_day::date))
+    GROUP BY g.id, o.name
+)
+SELECT h.id, h.name, h.learning_type, h.office, h.lessons, (SELECT count(*) FROM had)::int AS groups,
+       (SELECT count(*) FROM attendance_records r WHERE r.group_id = h.id AND r.pass AND r.date BETWEEN @from_day::date AND @to_day::date)::int AS absences
+FROM had h
+WHERE NOT EXISTS (SELECT 1 FROM attendance_sessions a WHERE a.group_id = h.id AND a.date BETWEEN @from_day::date AND @to_day::date)
+ORDER BY h.office, h.name, h.id;

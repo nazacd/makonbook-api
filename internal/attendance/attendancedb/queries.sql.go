@@ -494,6 +494,74 @@ func (q *Queries) GroupNames(ctx context.Context, ids []int32) ([]GroupNamesRow,
 	return items, nil
 }
 
+const groupsWithoutAttendance = `-- name: GroupsWithoutAttendance :many
+WITH had AS (
+    SELECT g.id, g.name, g.learning_type, coalesce(o.name, '')::text AS office, count(*)::int AS lessons
+    FROM lesson_days d JOIN groups g ON g.id = d.group_id AND g.removed_at IS NULL LEFT JOIN offices o ON o.id = g.office_id
+    WHERE d.date BETWEEN $1::date AND $2::date AND g.id > 0 AND ($3::bool OR g.office_id = ANY ($4::int[]))
+      AND EXISTS (SELECT 1 FROM enrollments e JOIN students s ON s.client_id = e.student_client_id AND s.deactivated_at IS NULL
+                  WHERE e.group_id = g.id AND (e.begin_date IS NULL OR e.begin_date <= $2::date) AND (e.end_date IS NULL OR e.end_date >= $2::date))
+    GROUP BY g.id, o.name
+)
+SELECT h.id, h.name, h.learning_type, h.office, h.lessons, (SELECT count(*) FROM had)::int AS groups,
+       (SELECT count(*) FROM attendance_records r WHERE r.group_id = h.id AND r.pass AND r.date BETWEEN $1::date AND $2::date)::int AS absences
+FROM had h
+WHERE NOT EXISTS (SELECT 1 FROM attendance_sessions a WHERE a.group_id = h.id AND a.date BETWEEN $1::date AND $2::date)
+ORDER BY h.office, h.name, h.id
+`
+
+type GroupsWithoutAttendanceParams struct {
+	FromDay    pgtype.Date
+	ToDay      pgtype.Date
+	AllOffices bool
+	OfficeIds  []int32
+}
+
+type GroupsWithoutAttendanceRow struct {
+	ID           int32
+	Name         string
+	LearningType string
+	Office       string
+	Lessons      int32
+	Groups       int32
+	Absences     int32
+}
+
+// Groups that had lessons in a span and no attendance in the app at all, with
+// current students; of how many groups with lessons. absences: HolliHop's.
+func (q *Queries) GroupsWithoutAttendance(ctx context.Context, arg GroupsWithoutAttendanceParams) ([]GroupsWithoutAttendanceRow, error) {
+	rows, err := q.db.Query(ctx, groupsWithoutAttendance,
+		arg.FromDay,
+		arg.ToDay,
+		arg.AllOffices,
+		arg.OfficeIds,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []GroupsWithoutAttendanceRow
+	for rows.Next() {
+		var i GroupsWithoutAttendanceRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Name,
+			&i.LearningType,
+			&i.Office,
+			&i.Lessons,
+			&i.Groups,
+			&i.Absences,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const insertAbsentAudit = `-- name: InsertAbsentAudit :exec
 INSERT INTO attendance_audit (session_id, student_client_id, actor_kind, from_state, to_state, at)
 SELECT $1::uuid, unnest($2::int[]), 'system', 'pending', 'absent', $3::timestamptz

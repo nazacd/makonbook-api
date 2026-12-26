@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/nazacd/makonbook-api/internal/attendance/attendancedb"
+	"github.com/nazacd/makonbook-api/internal/lessons"
 	"github.com/nazacd/makonbook-api/internal/platform/scope"
 )
 
@@ -265,4 +266,40 @@ func text(t pgtype.Text) *string {
 		return nil
 	}
 	return &t.String
+}
+
+// WithoutDays is how far back Without looks.
+const WithoutDays = 28
+
+// Without are the groups whose attendance nobody takes in the app: their
+// parents read HolliHop's absences and never that a child came (spec 12.6).
+type Without struct {
+	Days   int            `json:"days"`
+	Of     int            `json:"of"` // groups that had lessons; 0 when Groups is empty
+	Groups []WithoutGroup `json:"groups"`
+}
+
+type WithoutGroup struct {
+	ID       int32  `json:"id"`
+	Name     string `json:"name"`
+	Office   string `json:"office"`
+	Online   bool   `json:"online"`
+	Lessons  int    `json:"lessons"`
+	Absences int    `json:"absences"` // in HolliHop
+}
+
+// Without lists the branches' groups with lessons in the last WithoutDays days
+// before today and no attendance in the app.
+func (s *Service) Without(ctx context.Context, sc scope.Offices, today time.Time) (Without, error) {
+	rows, err := attendancedb.New(s.pool).GroupsWithoutAttendance(ctx, attendancedb.GroupsWithoutAttendanceParams{
+		FromDay: date(today.AddDate(0, 0, -WithoutDays)), ToDay: date(today.AddDate(0, 0, -1)), AllOffices: sc.All, OfficeIds: sc.List()})
+	if err != nil {
+		return Without{}, fmt.Errorf("groups without attendance: %w", err)
+	}
+	out := Without{Days: WithoutDays, Groups: make([]WithoutGroup, 0, len(rows))}
+	for _, r := range rows {
+		out.Of = int(r.Groups)
+		out.Groups = append(out.Groups, WithoutGroup{ID: r.ID, Name: r.Name, Office: r.Office, Online: lessons.Online(r.LearningType, r.Office), Lessons: int(r.Lessons), Absences: int(r.Absences)})
+	}
+	return out, nil
 }

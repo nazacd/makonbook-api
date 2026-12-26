@@ -1079,7 +1079,17 @@ Parents have no accounts. Every student has a permanent **5-digit parent code**
 (the worker gives codes to new students every hour; a student sees theirs in the
 app's Profile). In the app, **Ota-onalar uchun** on the first
 screen takes the code and shows that child read only, in Uzbek or Russian:
-classes, schedule, attendance. A parent can add several children.
+lessons, attendance, homework, grades, and the teachers with their phone numbers. A parent can add several children.
+
+**The new pages (migration 00105; spec 12.6, 12.7).** Nothing new in `.env`: `docker compose pull && docker compose run --rm api migrate up &&
+docker compose up -d`. 00105 adds six columns to `teachers`; it waits at most 5 seconds for a lock and then gives up with "canceling statement due to
+lock timeout" (nothing of it is applied: run it again a minute later). The old API and worker work on beside the new schema. Then, before the phone app is out:
+1. Panel → HolliHop → Issues → *Teachers parents can't call*: it says why (no number, or who else has it). Give each a number of their own, in HolliHop or on the Employees page.
+   Where the number is the teacher's all the same, press *It is the teacher's*. Look through the numbers a student of the same surname has too: one can be the other parent's. Below it, *Groups without attendance in the app*: their parents can't be told that a child came.
+2. Panel → Parents → *The school's phone*.
+3. Tell the teachers that parents see their phone number, and that they can add a Telegram username in their profile. Employees → *Telegram usernames for parents* shows them all.
+
+To go back: the image before works with the new schema. `migrate down` drops the usernames teachers set, what the office said of numbers, the school's phone and the known networks.
 
 **Reports.** "Report a problem" in the app goes to the admin panel
 (**Parents**, for the admins of the student's branches: answer, then *Mark
@@ -1091,11 +1101,14 @@ link to the panel. Without those two settings reports are only in the panel.
 parent code* (by the student's name). Give it only to the student's own parent:
 it shows where the child is and when.
 
-**Guessing.** Five digits can be guessed, so tries are limited: 10 per network
-and 5 per phone in 15 minutes, and 50 wrong codes in an hour from anywhere sends
-one alert to the Telegram chat with the networks they came from. If that alert
-comes, look at `docker compose logs api | grep parent/login`. A code can't be
-changed yet; ask for that if a code leaks.
+**Guessing.** Five digits can be guessed, so wrong codes are limited (right ones aren't): 5 in 5 minutes on a phone, 10 in 10
+minutes and 40 a day from a network. There is no limit for everybody together, so nobody can keep other parents out; somebody
+with very many networks is stopped by the office (what guessing takes: spec 12.2). An alert comes to the Telegram chat
+within the first dozens of tries when they come from several networks (or at 20 in an hour from one, 50 from anywhere). Who mistypes and gets in isn't counted, so a release day alone sets nothing off.
+**When it comes** and no crowd of parents is signing in just now: press Panel → Parents →
+*Only phones and networks used before*, for some hours: parents who are signed in don't notice, new phones can sign in at the school and wherever teachers or parents used the app
+before, also right after a release. It goes off by itself. `docker compose
+logs api | grep parent/login` shows the requests. Restarting the API begins the counts anew. A code can't be changed yet; ask for that if a code leaks.
 
 ## Homework checks and parent alerts (migrations 00085 to 00092; spec 43)
 

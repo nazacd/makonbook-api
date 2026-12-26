@@ -619,6 +619,49 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/me/telegram-username": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Save the Telegram username parents write to (teachers)
+         * @description Spec 12.7. **All parents of the teacher's students see it, once the teacher has confirmed it** (`…/confirm`). With or
+         *     without @, or a t.me link; null or empty takes it away. It isn't the Telegram sign-in. For teachers from
+         *     HolliHop (`403` for anyone else).
+         */
+        put: operations["setTelegramUsername"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/me/telegram-username/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Say that the saved Telegram username is yours (teachers)
+         * @description Spec 12.7. The app offers it only after the teacher has opened `https://t.me/<username>` and seen whose page it is.
+         *     From then on parents see it.
+         */
+        post: operations["confirmTelegramUsername"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/me/ai-permission": {
         parameters: {
             query?: never;
@@ -4970,9 +5013,12 @@ export interface paths {
          * A parent signs in with a child's code
          * @description No parent accounts: the code is the child's (`/v1/me/parent-code`). The
          *     token opens only `/v1/parent/*`, read-only, for that child; a parent of
-         *     several children signs in once per child. Tries are limited (10 per
-         *     network and 5 per phone in 15 minutes: `429 rate_limited`), and many
-         *     wrong codes in an hour alert the admins.
+         *     several children signs in once per child. Wrong codes are limited, by
+         *     phone and by network (spec 12.2): `429
+         *     rate_limited`, with how long to wait in Retry-After, usually minutes.
+         *     Phones already signed in don't notice. Many wrong codes in an hour
+         *     alert the admins, who can then let only phones and networks used
+         *     before sign in for some hours.
          */
         post: operations["parentLogin"];
         delete?: never;
@@ -4992,6 +5038,94 @@ export interface paths {
         put?: never;
         /** Sign this phone out of a child */
         post: operations["parentLogout"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/parent/home": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The child's home page (spec 12.6)
+         * @description Today's lessons, the next one, and the last days' news in the order to show: what needs attention
+         *     first (an absence, homework not done, a grade below 3, an exam missed), then the newest; 20 at most.
+         *     Lessons and weekly grades of 7 days, exams whose result came out in 14. Codes and facts only: the app
+         *     writes the sentences.
+         */
+        get: operations["parentHome"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/parent/grades": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The child's grades, 0 to 5 (spec 12.6)
+         * @description A group the child is in or was: the course grade and what it is made of, the weekly grades of 26 weeks,
+         *     the exams, the courses before. The course grade is spec 40.2's percent as 0 to 5. Null is "nothing yet",
+         *     never 0.
+         */
+        get: operations["parentGrades"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/parent/diary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The child's month, day by day (spec 12.6)
+         * @description Each lesson with came, late or absent and the homework, by the rule the parents' messages go by (43.4),
+         *     so that they never disagree.
+         */
+        get: operations["parentDiary"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/parent/teachers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The child's teachers and how to reach them (spec 12.7)
+         * @description Those on the groups' schedule now, not one-time substitutes: the school's portrait, the phone (HolliHop's,
+         *     or the staff list's; none when it isn't surely theirs) and the Telegram username they set themselves. The
+         *     support teachers by name only.
+         */
+        get: operations["parentTeachers"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -6608,6 +6742,48 @@ export interface paths {
         /** Find a student's parent code (for a parent who asks the office) */
         get: operations["adminParentCodes"];
         put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/parent-settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The parents' part of the app, as the office set it */
+        get: operations["adminParentSettings"];
+        /**
+         * Set the school's phone, which parents can call
+         * @description For the whole school, so only for someone who sees every branch.
+         */
+        put: operations["saveAdminParentSettings"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/parent-settings/known-only": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * While somebody guesses parent codes, let only phones and networks used before sign in
+         * @description Spec 12.2. For some hours; then it goes off by itself. Phones already signed in don't notice. Used before: a phone that signed in
+         *     a day earlier; a network a teacher or the office is on, or a parent signed in from in the last 60 days. For someone who sees every branch.
+         */
+        put: operations["setParentsKnownOnly"];
         post?: never;
         delete?: never;
         options?: never;
@@ -8618,6 +8794,47 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/admin/teachers/{id}/phone-said": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Say that a number somebody else has too is the teacher's, or isn't (the hollihop right)
+         * @description Spec 12.7. One of the teacher's numbers now; parents see it from then on, or no more. Kept with who said it and when. Another number later is another question. Teachers of the admin's branches.
+         */
+        put: operations["adminSayTeacherPhone"];
+        post?: never;
+        /** Take that word back */
+        delete: operations["adminTakeBackTeacherPhone"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/teachers/{id}/telegram-username": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Take away the Telegram username a teacher gave for parents (the staff right)
+         * @description Spec 12.7. When it isn't theirs, or they asked. The teacher can give another.
+         */
+        delete: operations["adminRemoveTeacherTelegram"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/admin/employees": {
         parameters: {
             query?: never;
@@ -10014,6 +10231,227 @@ export interface components {
                  */
                 attendance: "present" | "late" | "absent" | null;
             }[];
+        };
+        ParentSettings: {
+            /** @description The number parents can call, E.164; empty: none */
+            school_phone: string;
+            updated_by: string;
+            /** Format: date-time */
+            updated_at: string;
+            /**
+             * Format: date-time
+             * @description Until then only phones and networks used before can sign in with a code; null: everybody can
+             */
+            known_only_until: string | null;
+            known_only_by: string;
+        };
+        ParentGroup: {
+            id: number;
+            name: string;
+        };
+        ParentGroupSubject: {
+            id: number;
+            name: string;
+            subject: components["schemas"]["ParentSubject"];
+        };
+        /**
+         * @description As the parents' messages name it; null when the group says neither
+         * @enum {string|null}
+         */
+        ParentSubject: "math" | "english" | null;
+        ParentLesson: {
+            group: components["schemas"]["ParentGroup"];
+            subject: components["schemas"]["ParentSubject"];
+            /** Format: date */
+            date: string;
+            /**
+             * @description The school's clock; the times are null for an old lesson the schedule has forgotten
+             * @example 14:00
+             */
+            begin: string | null;
+            end: string | null;
+            /** Format: date-time */
+            starts_at: string | null;
+            /** Format: date-time */
+            ends_at: string | null;
+            room: string;
+            /**
+             * @description waiting: begun, or just over, and not certain yet; not_recorded: over, and nobody wrote it down for certain (not an absence). Two lessons of a group on one day have the same state, but for one that hasn't begun
+             * @enum {string}
+             */
+            state: "planned" | "waiting" | "present" | "late" | "absent" | "not_recorded";
+            /**
+             * @description The support teacher's mark; null: not checked, not decided yet, or told as an absence. Of two lessons of a group on one day, on the first
+             * @enum {string|null}
+             */
+            homework: "done" | "not_done" | null;
+        };
+        /** @description A weekly grade, 0 to 5 */
+        ParentWeek: components["schemas"]["WeekScores"] & {
+            /**
+             * Format: date
+             * @description Its Monday
+             */
+            week: string;
+            /**
+             * Format: date
+             * @description Its Sunday
+             */
+            until: string;
+            /** Format: date */
+            given_on: string;
+            group: components["schemas"]["ParentGroup"];
+            subject: components["schemas"]["ParentSubject"];
+            grade: number;
+            /**
+             * @description lessons: worked out from grades of single lessons
+             * @enum {string}
+             */
+            from: "week" | "lessons";
+            comment: string | null;
+            teacher_name: string | null;
+        };
+        ParentExam: {
+            /**
+             * Format: uuid
+             * @description Null: entered by the office
+             */
+            exam_id: string | null;
+            /** @enum {string} */
+            kind: "monthly" | "midterm" | "final";
+            title: string;
+            /** Format: date */
+            date: string;
+            group: components["schemas"]["ParentGroup"];
+            subject: components["schemas"]["ParentSubject"];
+            /**
+             * @description absent, late, annulled: no figures; it counts 0 until a retake
+             * @enum {string}
+             */
+            status: "checked" | "by_hand" | "absent" | "late" | "annulled";
+            score: number | null;
+            maximum: number | null;
+            percent: number | null;
+            /** @description 0 to 5 */
+            grade: number | null;
+            /** @description False for the lowest monthly test, when the office leaves it out of the course grade */
+            counts: boolean;
+        };
+        ParentNews: {
+            /** @enum {string} */
+            kind: "lesson" | "week" | "exam";
+            attention: boolean;
+            /** Format: date */
+            date: string;
+            /**
+             * @description Where it opens, as a notification's link
+             * @example /parent/attendance/7?day=2026-12-23
+             */
+            open: string;
+            lesson: components["schemas"]["ParentLesson"] | null;
+            week: components["schemas"]["ParentWeek"] | null;
+            exam: components["schemas"]["ParentExam"] | null;
+        };
+        ParentHome: {
+            child: components["schemas"]["ParentChild"];
+            /** Format: date */
+            today: string;
+            /** Format: date-time */
+            now: string;
+            lessons_today: components["schemas"]["ParentLesson"][];
+            next_lesson: components["schemas"]["ParentLesson"] | null;
+            unread: number;
+            news: components["schemas"]["ParentNews"][];
+        };
+        ParentCourseGrade: {
+            /** @description 0 to 5; null: nothing counts yet */
+            grade: number | null;
+            percent: number | null;
+            /** @description Its final isn't in yet */
+            so_far: boolean;
+            /** Format: date */
+            from: string | null;
+            /** Format: date */
+            to: string | null;
+            parts: {
+                /** @enum {string} */
+                part: "teachers" | "monthly" | "midterm" | "final";
+                grade: number;
+                percent: number;
+                /** @description Its share of this grade, out of 100 */
+                weight: number;
+                count: number;
+            }[];
+        };
+        ParentGrades: {
+            /** Format: date */
+            today: string;
+            /** @description The groups the child is in (`now`), then those they left with something in them */
+            subjects: {
+                subject: components["schemas"]["ParentSubject"];
+                group: components["schemas"]["ParentGroup"];
+                now: boolean;
+                course: components["schemas"]["ParentCourseGrade"];
+                weeks: components["schemas"]["ParentWeek"][];
+                exams: components["schemas"]["ParentExam"][];
+                earlier: components["schemas"]["ParentCourseGrade"][];
+            }[];
+            /** @description The school's rating of the month; null without a rating */
+            month: {
+                month: string;
+                grade: number;
+                place: number | null;
+                of: number;
+            } | null;
+        };
+        ParentDay: {
+            /** Format: date */
+            date: string;
+            lessons: components["schemas"]["ParentLesson"][];
+        };
+        ParentDiary: {
+            month: string;
+            /** @description Those with something to show, newest first, always this one */
+            months: string[];
+            /** Format: date */
+            today: string;
+            summary: {
+                /** @description Those whose attendance is certain in the app; 0: say nothing of "X of Y" */
+                lessons: number;
+                /** @description With the late ones */
+                came: number;
+                late: number;
+                absent: number;
+                /** @description Absences HolliHop has of the other lessons, where the app took no attendance. Never to be counted with `lessons`: HolliHop can't say that a child came */
+                absent_hollihop: number;
+                homework_done: number;
+                homework_not_done: number;
+            };
+            /** @description Up to today, newest first */
+            days: components["schemas"]["ParentDay"][];
+            /** @description After today, soonest first */
+            coming: components["schemas"]["ParentDay"][];
+        };
+        ParentTeachers: {
+            teachers: {
+                id: number;
+                name: string;
+                photo_url: string | null;
+                /** @description E.164 */
+                phone: string | null;
+                /** @description Without @ */
+                telegram: string | null;
+                groups: components["schemas"]["ParentGroupSubject"][];
+            }[];
+            support_teachers: {
+                id: number;
+                name: string;
+                photo_url: string | null;
+                groups: components["schemas"]["ParentGroupSubject"][];
+            }[];
+            school: {
+                phone: string | null;
+            };
         };
         ParentHomeworkCheck: {
             /** Format: uuid */
@@ -15805,6 +16243,12 @@ export interface components {
         EmployeesListing: {
             employees: components["schemas"]["Employee"][];
             offices: components["schemas"]["Office"][];
+            /** @description Every teacher who gave a Telegram username for parents, on the employees' list or not */
+            telegrams: (components["schemas"]["TeacherTelegram"] & {
+                /** Format: int32 */
+                teacher_id: number;
+                name: string;
+            })[];
         };
         EmployeeLink: {
             /** Format: int32 */
@@ -15816,6 +16260,14 @@ export interface components {
             fired?: boolean;
             /** @description A teacher who is an account made in the panel (spec 36.6), not a HolliHop card */
             office?: boolean;
+            telegram?: components["schemas"]["TeacherTelegram"];
+        };
+        /** @description The username a teacher gave for parents (spec 12.7) */
+        TeacherTelegram: {
+            /** @description Without @ */
+            username: string;
+            /** @description The teacher opened its page and said it is theirs: only then parents see it */
+            confirmed: boolean;
         };
         /** @description Spec 44. One of the school's people. */
         Employee: {
@@ -15969,6 +16421,17 @@ export interface components {
                 /** Format: date-time */
                 accepted_at: string | null;
             };
+            /** @description A teacher from HolliHop: exactly what the parents of their students see of them (spec 12.7). Null for everybody else */
+            parent_card?: {
+                /** @description The office's to set: HolliHop's, or the staff list's */
+                phone: string | null;
+                /** @description Their own (`PUT /v1/me/telegram-username`), without @, once they have confirmed it */
+                telegram_username: string | null;
+                /** @description The school's portrait */
+                photo_url: string | null;
+                /** @description Saved and not confirmed: parents don't see it yet */
+                telegram_to_confirm: string | null;
+            } | null;
             /** @description New names a person reads before they show, for someone who said no to the AI (spec 45.2); null: none */
             names_waiting?: {
                 username: string | null;
@@ -16174,12 +16637,22 @@ export interface components {
                  * @description Stable machine-readable code.
                  * @enum {string}
                  */
-                code: "not_found" | "internal" | "unavailable" | "bad_request" | "unauthorized" | "forbidden" | "rate_limited" | "invalid_credentials" | "account_locked" | "password_change_required" | "wrong_password" | "weak_password" | "invalid_username" | "username_taken" | "attendance_disabled" | "too_early" | "lesson_over" | "session_closed" | "invalid_code" | "code_expired" | "not_in_roster" | "device_already_used" | "marked_absent" | "edit_window_closed" | "not_admin" | "set_by_admin" | "role_protected" | "own_access" | "fired" | "version_conflict" | "invalid_question" | "invalid_attempt" | "attempt_id_taken" | "invalid_reviews" | "invalid_parent_code" | "invalid_report" | "test_not_found" | "invalid_parked" | "report_id_taken" | "invalid_goals" | "sms_unavailable" | "invalid_phone" | "too_many_tries" | "invalid_ticket" | "invalid_profile" | "no_account" | "google_taken" | "invalid_email" | "email_taken" | "email_unavailable" | "telegram_unavailable" | "telegram_no_phone" | "phone_already_set" | "phone_required" | "photo_too_large" | "invalid_photo" | "google_unavailable" | "apple_unavailable" | "school_account" | "enrolled_only" | "invalid_onboarding" | "not_needed" | "lesson_locked" | "no_questions" | "finished" | "invalid_answers" | "invalid_assessment" | "invalid_assignment" | "assignment_closed" | "not_open" | "not_an_assessment" | "has_work" | "invalid_page" | "invalid_games" | "invalid_deck" | "too_many_decks" | "deck_too_small" | "own_deck" | "invalid_practice" | "practice_open" | "already_checked" | "not_mergeable" | "competition_locked" | "invalid_competition" | "time_up" | "already_attempted" | "not_live" | "not_checkable" | "in_match" | "invalid_arena" | "not_your_match" | "match_over" | "question_closed" | "already_answered" | "invalid_choice" | "match_not_over" | "blocked" | "not_friends" | "not_accepting" | "no_room" | "slow_down" | "yourself" | "no_cup" | "cup_full" | "cup_started" | "wrong_password" | "not_cup_creator" | "too_few_players" | "too_many_cups" | "muted" | "name_not_allowed" | "tutor_off" | "tutor_limit" | "tutor_busy" | "tutor_unavailable" | "not_remixable" | "similar_done" | "similar_open" | "support_attached" | "support_not_available" | "phone_hollihop_teacher" | "phone_support_teacher" | "phone_switched_off" | "phone_taken" | "support_confirm" | "support_off" | "support_on" | "support_not_joinable" | "support_ask_manager" | "lesson_clash" | "check_not_open" | "check_closed" | "mark_changed" | "nothing_to_take_back" | "invalid_homework" | "import_off" | "import_day_limit" | "import_month_limit" | "parts_missing" | "same_file" | "set_state" | "set_used" | "set_not_ready" | "no_lesson" | "students_unmarked" | "invalid_homework_check" | "not_support_teacher" | "remix_failed" | "remix_limit" | "invalid_tutor" | "ai_not_allowed" | "not_possible" | "invalid_push_token" | "invalid_push" | "no_course" | "marker_unavailable" | "not_markable" | "no_items" | "no_extra_practice" | "attempt_finished" | "not_own_pace" | "not_a_test" | "item_final" | "self_item" | "not_self_item" | "invalid_answer" | "students_only" | "not_foundation_group" | "not_course_group" | "place_not_ready" | "place_not_learning" | "extra_stop_not_here" | "nothing_to_undo" | "flow_changed" | "position_retired" | "reason_required";
+                code: "not_found" | "internal" | "unavailable" | "bad_request" | "unauthorized" | "forbidden" | "rate_limited" | "invalid_credentials" | "account_locked" | "password_change_required" | "wrong_password" | "weak_password" | "invalid_username" | "username_taken" | "attendance_disabled" | "too_early" | "lesson_over" | "session_closed" | "invalid_code" | "code_expired" | "not_in_roster" | "device_already_used" | "marked_absent" | "edit_window_closed" | "not_admin" | "set_by_admin" | "role_protected" | "own_access" | "fired" | "version_conflict" | "invalid_question" | "invalid_attempt" | "attempt_id_taken" | "invalid_reviews" | "invalid_parent_code" | "invalid_report" | "test_not_found" | "invalid_parked" | "report_id_taken" | "invalid_goals" | "sms_unavailable" | "invalid_phone" | "too_many_tries" | "invalid_ticket" | "invalid_profile" | "no_account" | "google_taken" | "invalid_email" | "email_taken" | "email_unavailable" | "telegram_unavailable" | "telegram_no_phone" | "phone_already_set" | "phone_required" | "photo_too_large" | "invalid_photo" | "google_unavailable" | "apple_unavailable" | "school_account" | "enrolled_only" | "invalid_onboarding" | "not_needed" | "lesson_locked" | "no_questions" | "finished" | "invalid_answers" | "invalid_assessment" | "invalid_assignment" | "assignment_closed" | "not_open" | "not_an_assessment" | "has_work" | "invalid_page" | "invalid_games" | "invalid_deck" | "too_many_decks" | "deck_too_small" | "own_deck" | "invalid_practice" | "practice_open" | "already_checked" | "not_mergeable" | "competition_locked" | "invalid_competition" | "time_up" | "already_attempted" | "not_live" | "not_checkable" | "in_match" | "invalid_arena" | "not_your_match" | "match_over" | "question_closed" | "already_answered" | "invalid_choice" | "match_not_over" | "blocked" | "not_friends" | "not_accepting" | "no_room" | "slow_down" | "yourself" | "no_cup" | "cup_full" | "cup_started" | "wrong_password" | "not_cup_creator" | "too_few_players" | "too_many_cups" | "muted" | "name_not_allowed" | "tutor_off" | "tutor_limit" | "tutor_busy" | "tutor_unavailable" | "not_remixable" | "similar_done" | "similar_open" | "support_attached" | "support_not_available" | "phone_hollihop_teacher" | "phone_support_teacher" | "phone_switched_off" | "phone_taken" | "support_confirm" | "support_off" | "support_on" | "support_not_joinable" | "support_ask_manager" | "lesson_clash" | "check_not_open" | "check_closed" | "mark_changed" | "nothing_to_take_back" | "invalid_homework" | "import_off" | "import_day_limit" | "import_month_limit" | "parts_missing" | "same_file" | "set_state" | "set_used" | "set_not_ready" | "no_lesson" | "students_unmarked" | "invalid_homework_check" | "not_support_teacher" | "remix_failed" | "remix_limit" | "invalid_tutor" | "ai_not_allowed" | "not_possible" | "invalid_push_token" | "invalid_push" | "no_course" | "marker_unavailable" | "not_markable" | "no_items" | "no_extra_practice" | "attempt_finished" | "not_own_pace" | "not_a_test" | "item_final" | "self_item" | "not_self_item" | "invalid_answer" | "students_only" | "not_foundation_group" | "not_course_group" | "place_not_ready" | "place_not_learning" | "extra_stop_not_here" | "nothing_to_undo" | "flow_changed" | "parent_sign_in_paused" | "invalid_parent_settings" | "invalid_telegram_username" | "telegram_username_taken" | "telegram_username_changed" | "not_their_number" | "position_retired" | "reason_required";
                 /** @description Human-readable explanation; may change. */
                 message: string;
                 /** @description For a rejected form (`invalid_question`): what is wrong, per field (e.g. `stem`, `choices.B`). For `lesson_locked` and `enrolled_only` (the courses, spec 42.3): `lock`, why it is locked: `enrolled_only`, `not_started` (the group's teacher has not started it nor done the place before) or `previous_lesson`. */
                 fields?: {
                     [key: string]: string;
+                };
+                /**
+                 * Format: date-time
+                 * @description `parent_sign_in_paused`: until when
+                 */
+                until?: string;
+                /** @description `parent_sign_in_paused`: how to reach the school */
+                school?: {
+                    /** @description E.164 */
+                    phone: string | null;
                 };
                 /**
                  * Format: date-time
@@ -19123,6 +19596,102 @@ export interface operations {
             401: components["responses"]["Error"];
             403: components["responses"]["Error"];
             /** @description `invalid_profile`, `name_not_allowed` */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    setTelegramUsername: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @example @kamola_math */
+                    username?: string | null;
+                };
+            };
+        };
+        responses: {
+            /** @description The profile, with it in `parent_card.telegram_to_confirm` */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Profile"];
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            /** @description `telegram_username_taken`: another teacher has confirmed it */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description `invalid_telegram_username` */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    confirmTelegramUsername: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @example kamola_math */
+                    username: string;
+                };
+            };
+        };
+        responses: {
+            /** @description The profile, with it in `parent_card.telegram_username` */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Profile"];
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            /** @description `telegram_username_changed`: another one is saved now; `telegram_username_taken`: another teacher has confirmed it */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description `invalid_telegram_username` */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -28069,6 +28638,15 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
+            /** @description `parent_sign_in_paused`: the office lets only phones and networks used before sign in, until `error.until` (spec 12.2), whatever the code. `error.school.phone`: the number to call, or null */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             429: components["responses"]["Error"];
         };
     };
@@ -28087,6 +28665,102 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            401: components["responses"]["Error"];
+        };
+    };
+    parentHome: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The page */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ParentHome"];
+                };
+            };
+            401: components["responses"]["Error"];
+        };
+    };
+    parentGrades: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The page */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ParentGrades"];
+                };
+            };
+            401: components["responses"]["Error"];
+        };
+    };
+    parentDiary: {
+        parameters: {
+            query?: {
+                /** @description YYYY-MM, one of the last six; this month without it */
+                month?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The page */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ParentDiary"];
+                };
+            };
+            401: components["responses"]["Error"];
+            /** @description `invalid_date`: not one of the last six months */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    parentTeachers: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The page */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ParentTeachers"];
+                };
             };
             401: components["responses"]["Error"];
         };
@@ -31050,6 +31724,112 @@ export interface operations {
             401: components["responses"]["Error"];
         };
     };
+    adminParentSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The settings */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ParentSettings"];
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+        };
+    };
+    saveAdminParentSettings: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Any value. Proves the request comes from the admin panel's own page. */
+                "X-MakonBook-Admin": components["parameters"]["AdminCSRF"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @description Empty: none */
+                    school_phone: string;
+                };
+            };
+        };
+        responses: {
+            /** @description The settings now */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ParentSettings"];
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            /** @description `invalid_parent_settings`: the phone isn't one */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    setParentsKnownOnly: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Any value. Proves the request comes from the admin panel's own page. */
+                "X-MakonBook-Admin": components["parameters"]["AdminCSRF"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @description 0: off now */
+                    hours: number;
+                };
+            };
+        };
+        responses: {
+            /** @description The settings now */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ParentSettings"];
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            /** @description `invalid_parent_settings` */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
     adminLogin: {
         parameters: {
             query?: never;
@@ -31463,6 +32243,66 @@ export interface operations {
                     "application/json": {
                         groups: components["schemas"]["GroupIssue"][];
                         issues: components["schemas"]["DataQualityIssue"][];
+                        /** @description Teachers of the branches' groups whose students' parents see no number to call (spec 12.7) */
+                        teachers_without_phone: {
+                            id: number;
+                            name: string;
+                            /** @description As typed in HolliHop */
+                            phone: string;
+                            /**
+                             * @description phone_shared: somebody else at the school has the number too; phone_refused: the office said it isn't theirs
+                             * @enum {string}
+                             */
+                            kind: "phone_missing" | "phone_invalid" | "phone_shared" | "phone_refused";
+                            /** @description Who else has it */
+                            others: {
+                                /** @enum {string} */
+                                kind: "teacher" | "employee" | "student" | "parent" | "account";
+                                /** @description A parent's: their child's; null for somebody the admin may not see */
+                                name: string | null;
+                            }[];
+                            groups: string;
+                            /** @description The teacher's numbers (HolliHop's, the employees' list's), E.164: the office can say one is theirs (`PUT /v1/admin/teachers/{id}/phone-said`) */
+                            numbers: string[];
+                        }[];
+                        /** @description Numbers parents see though a student with the teacher's surname, or that student's parent, has them too: most likely the teacher's; the office can say that one isn't */
+                        family_phones: {
+                            id: number;
+                            name: string;
+                            phone: string;
+                            others: {
+                                /** @enum {string} */
+                                kind: "student" | "parent";
+                                /** @description A parent's: their child's; null for somebody the admin may not see */
+                                name: string | null;
+                            }[];
+                        }[];
+                        /** @description What the office said of numbers somebody else has too */
+                        said_phones: {
+                            id: number;
+                            name: string;
+                            phone: string;
+                            /** @description The teacher's, or not (then parents never see it) */
+                            theirs: boolean;
+                            by: string;
+                            /** Format: date-time */
+                            at: string;
+                        }[];
+                        /** @description Groups with lessons in the last `days` days and no attendance in the app: their parents read only HolliHop's absences (spec 12.6) */
+                        without_attendance: {
+                            days: number;
+                            /** @description Groups that had lessons; 0 when the list is empty */
+                            of: number;
+                            groups: {
+                                id: number;
+                                name: string;
+                                office: string;
+                                online: boolean;
+                                lessons: number;
+                                /** @description In HolliHop */
+                                absences: number;
+                            }[];
+                        };
                         parent_numbers: {
                             allowed: number;
                             /** @description Not allowed on any of the number's students */
@@ -34441,6 +35281,103 @@ export interface operations {
             403: components["responses"]["Error"];
             422: components["responses"]["Error"];
             503: components["responses"]["Error"];
+        };
+    };
+    adminSayTeacherPhone: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Any value. Proves the request comes from the admin panel's own page. */
+                "X-MakonBook-Admin": components["parameters"]["AdminCSRF"];
+            };
+            path: {
+                /** @description The teacher's HolliHop id */
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    phone: string;
+                    theirs: boolean;
+                };
+            };
+        };
+        responses: {
+            /** @description Kept */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            /** @description `not_their_number`: the teacher has another one by now */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    adminTakeBackTeacherPhone: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Any value. Proves the request comes from the admin panel's own page. */
+                "X-MakonBook-Admin": components["parameters"]["AdminCSRF"];
+            };
+            path: {
+                /** @description The teacher's HolliHop id */
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Taken back */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
+    adminRemoveTeacherTelegram: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Any value. Proves the request comes from the admin panel's own page. */
+                "X-MakonBook-Admin": components["parameters"]["AdminCSRF"];
+            };
+            path: {
+                /** @description The teacher's HolliHop id */
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Removed */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
         };
     };
     adminEmployees: {

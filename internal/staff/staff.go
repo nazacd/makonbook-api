@@ -12,6 +12,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 	"time"
 	"unicode"
@@ -82,6 +83,21 @@ type Linked struct {
 	// Office: a teacher who is an account made in the panel (spec 36.6), not
 	// a HolliHop card.
 	Office bool `json:"office,omitempty"`
+	// Telegram is the username a teacher gave for parents (spec 12.7).
+	Telegram *Telegram `json:"telegram,omitempty"`
+}
+
+// Telegram is a username parents see once the teacher has confirmed it.
+type Telegram struct {
+	Username  string `json:"username"`
+	Confirmed bool   `json:"confirmed"`
+}
+
+// TeacherTelegram is a teacher with theirs.
+type TeacherTelegram struct {
+	TeacherID int32  `json:"teacher_id"`
+	Name      string `json:"name"`
+	Telegram
 }
 
 // Employee is one of the school's people.
@@ -112,6 +128,8 @@ type Employee struct {
 type Listing struct {
 	Employees []Employee `json:"employees"`
 	Offices   []Office   `json:"offices"`
+	// Telegrams: every teacher who gave a Telegram username, on the list or not.
+	Telegrams []TeacherTelegram `json:"telegrams"`
 }
 
 // photoPath is where the panel reads a photo.
@@ -137,6 +155,9 @@ func employee(r db.ListStaffRow) Employee {
 	}
 	if r.TeacherID.Valid {
 		e.Teacher = &Linked{ID: r.TeacherID.Int32, Name: oneSpace(r.TeacherName), Fired: r.TeacherFired, Office: r.TeacherOffice}
+		if r.TelegramUsername != "" {
+			e.Teacher.Telegram = &Telegram{r.TelegramUsername, r.TelegramConfirmed}
+		}
 	}
 	if r.EmployeeID.Valid {
 		e.HolliHop = &Linked{ID: r.EmployeeID.Int32, Name: r.EmployeeName, Position: r.EmployeePosition}
@@ -158,7 +179,7 @@ func (s *Service) List(ctx context.Context) (Listing, error) {
 	if err != nil {
 		return Listing{}, err
 	}
-	out := Listing{Employees: make([]Employee, 0, len(rows)), Offices: []Office{}}
+	out := Listing{Employees: make([]Employee, 0, len(rows)), Offices: []Office{}, Telegrams: []TeacherTelegram{}}
 	for _, r := range rows {
 		out.Employees = append(out.Employees, employee(r))
 	}
@@ -169,7 +190,28 @@ func (s *Service) List(ctx context.Context) (Listing, error) {
 	for _, o := range offices {
 		out.Offices = append(out.Offices, Office{o.ID, o.Name})
 	}
+	telegrams, err := q.Telegrams(ctx)
+	if err != nil {
+		return Listing{}, err
+	}
+	for _, t := range telegrams {
+		out.Telegrams = append(out.Telegrams, TeacherTelegram{t.ID, oneSpace(t.Name), Telegram{t.TelegramUsername, t.TelegramConfirmed}})
+	}
 	return out, nil
+}
+
+// RemoveTelegram takes away the username a teacher gave for parents: it isn't
+// theirs, or they asked. They can give another.
+func (s *Service) RemoveTelegram(ctx context.Context, by string, teacher int32) error {
+	n, err := db.New(s.pool).RemoveTelegram(ctx, teacher)
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return ErrNotFound
+	}
+	slog.InfoContext(ctx, "staff: a teacher's Telegram username removed", "teacher", teacher, "by", by)
+	return nil
 }
 
 // Get is one employee.

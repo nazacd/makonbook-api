@@ -171,6 +171,24 @@ func (q *Queries) ClearTeacherLoginPhones(ctx context.Context, arg ClearTeacherL
 	return err
 }
 
+const confirmTelegram = `-- name: ConfirmTelegram :execrows
+UPDATE teachers SET telegram_confirmed_at = coalesce(telegram_confirmed_at, now()), updated_at = now()
+WHERE id = $1 AND source = 'hollihop' AND lower(telegram_username) = lower($2::text)
+`
+
+type ConfirmTelegramParams struct {
+	ID       int32
+	Username string
+}
+
+func (q *Queries) ConfirmTelegram(ctx context.Context, arg ConfirmTelegramParams) (int64, error) {
+	result, err := q.db.Exec(ctx, confirmTelegram, arg.ID, arg.Username)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const copyStudentLibrary = `-- name: CopyStudentLibrary :exec
 INSERT INTO library_progress AS t (person_kind, person_id, book_id, page, opened_at, updated_at)
 SELECT 'student', $1::int, f.book_id, f.page, f.opened_at, f.updated_at
@@ -1422,6 +1440,72 @@ func (q *Queries) MoveStudentXP(ctx context.Context, arg MoveStudentXPParams) er
 	return err
 }
 
+const numberHolders = `-- name: NumberHolders :many
+SELECT x.kind, x.id, x.teacher, x.name, x.surname, x.key, x.offices::int[] AS offices FROM (
+    SELECT 'teacher'::text AS kind, t.id::int AS id, t.id::int AS teacher, (t.first_name || ' ' || t.last_name)::text AS name, ''::text AS surname,
+           right(regexp_replace(t.phone_raw, '\D', '', 'g'), 9)::text AS key,
+           ARRAY(SELECT g.office_id FROM schedule_items i JOIN groups g ON g.id = i.group_id AND g.office_id IS NOT NULL WHERE t.id = ANY (i.teacher_ids)
+                 UNION SELECT st.office_id FROM support_teachers st WHERE st.teacher_id = t.id) AS offices
+    FROM teachers t WHERE right(regexp_replace(t.phone_raw, '\D', '', 'g'), 9) = ANY ($1::text[])
+      AND t.deactivated_at IS NULL AND NOT t.fired AND t.missing_at IS NULL
+    UNION ALL
+    SELECT 'employee', s.id, coalesce(s.teacher_id, 0), s.name, '', right(regexp_replace(s.phone, '\D', '', 'g'), 9), array_remove(ARRAY[s.office_id], NULL)
+    FROM staff s WHERE right(regexp_replace(s.phone, '\D', '', 'g'), 9) = ANY ($1::text[]) AND s.left_at IS NULL
+    UNION ALL
+    SELECT CASE WHEN s.source = 'self' THEN 'account' ELSE 'student' END, s.client_id, 0, s.first_name || ' ' || s.last_name, s.last_name, k.key,
+           s.office_ids || ARRAY(SELECT g.office_id FROM enrollments e JOIN groups g ON g.id = e.group_id AND g.office_id IS NOT NULL WHERE e.student_client_id = s.client_id)
+    FROM students s, LATERAL (SELECT right(regexp_replace(s.phone_raw, '\D', '', 'g'), 9) AS key UNION SELECT right(s.login_phone, 9)) k
+    WHERE s.deactivated_at IS NULL AND k.key = ANY ($1::text[])
+    UNION ALL
+    SELECT 'parent', s.client_id, 0, s.first_name || ' ' || s.last_name, s.last_name, right(c.phone, 9),
+           s.office_ids || ARRAY(SELECT g.office_id FROM enrollments e JOIN groups g ON g.id = e.group_id AND g.office_id IS NOT NULL WHERE e.student_client_id = s.client_id)
+    FROM parent_contacts c JOIN students s ON s.client_id = c.student_client_id AND s.deactivated_at IS NULL
+    WHERE right(c.phone, 9) = ANY ($1::text[])) x
+ORDER BY x.kind, x.id
+`
+
+type NumberHoldersRow struct {
+	Kind    string
+	ID      int32
+	Teacher int32
+	Name    string
+	Surname string
+	Key     string
+	Offices []int32
+}
+
+// Everybody who has one of these numbers, by its last nine digits however it
+// is typed: teachers, employees and students of today, web accounts, and the
+// students whose parent has it. teacher: whose HolliHop card an employee is.
+// surname: a student's. offices: whose admins may read the name.
+func (q *Queries) NumberHolders(ctx context.Context, keys []string) ([]NumberHoldersRow, error) {
+	rows, err := q.db.Query(ctx, numberHolders, keys)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []NumberHoldersRow
+	for rows.Next() {
+		var i NumberHoldersRow
+		if err := rows.Scan(
+			&i.Kind,
+			&i.ID,
+			&i.Teacher,
+			&i.Name,
+			&i.Surname,
+			&i.Key,
+			&i.Offices,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const officeTeachers = `-- name: OfficeTeachers :many
 SELECT t.id, t.first_name, t.last_name, t.phone_raw, (t.deactivated_at IS NULL)::bool AS active, coalesce(o.name, '')::text AS office,
        coalesce(st.office_id, 0)::int AS office_id, coalesce(st.vouched_type, '')::text AS vouched_type,
@@ -1743,6 +1827,30 @@ func (q *Queries) ResolveIssuesExcept(ctx context.Context, arg ResolveIssuesExce
 	return result.RowsAffected(), nil
 }
 
+const sayPhone = `-- name: SayPhone :exec
+UPDATE teachers SET phone_said = $1, phone_said_theirs = $2, phone_said_by = $3,
+    phone_said_at = CASE WHEN $1::text IS NOT NULL THEN now() END, updated_at = now()
+WHERE id = $4
+`
+
+type SayPhoneParams struct {
+	Phone  pgtype.Text
+	Theirs pgtype.Bool
+	ByName pgtype.Text
+	ID     int32
+}
+
+// What the office says of a number; without one: its word is taken back.
+func (q *Queries) SayPhone(ctx context.Context, arg SayPhoneParams) error {
+	_, err := q.db.Exec(ctx, sayPhone,
+		arg.Phone,
+		arg.Theirs,
+		arg.ByName,
+		arg.ID,
+	)
+	return err
+}
+
 const selfStudentByPhone = `-- name: SelfStudentByPhone :one
 SELECT client_id FROM students
 WHERE source = 'self' AND login_phone = $1 AND deactivated_at IS NULL
@@ -1949,6 +2057,27 @@ type SetTeacherNamesParams struct {
 
 func (q *Queries) SetTeacherNames(ctx context.Context, arg SetTeacherNamesParams) (int64, error) {
 	result, err := q.db.Exec(ctx, setTeacherNames, arg.FirstName, arg.LastName, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const setTelegramUsername = `-- name: SetTelegramUsername :execrows
+UPDATE teachers SET telegram_username = $1,
+    telegram_confirmed_at = CASE WHEN lower(telegram_username) = lower($1) THEN telegram_confirmed_at END, updated_at = now()
+WHERE id = $2 AND source = 'hollihop'
+`
+
+type SetTelegramUsernameParams struct {
+	Username pgtype.Text
+	ID       int32
+}
+
+// Teachers from HolliHop alone: an account the office made is seen by no
+// parent. A new name is to be confirmed; the same one again changes nothing.
+func (q *Queries) SetTelegramUsername(ctx context.Context, arg SetTelegramUsernameParams) (int64, error) {
+	result, err := q.db.Exec(ctx, setTelegramUsername, arg.Username, arg.ID)
 	if err != nil {
 		return 0, err
 	}
@@ -2174,6 +2303,71 @@ func (q *Queries) SystemNumberCounts(ctx context.Context, arg SystemNumberCounts
 	return i, err
 }
 
+const teacherCards = `-- name: TeacherCards :many
+
+SELECT t.id, t.first_name, t.last_name, t.phone_raw, coalesce(s.phone, '')::text AS staff_phone,
+       coalesce(t.telegram_username, '')::text AS telegram_username, (t.telegram_confirmed_at IS NOT NULL)::bool AS telegram_confirmed,
+       coalesce(t.phone_said, '')::text AS phone_said, coalesce(t.phone_said_theirs, false)::bool AS phone_said_theirs, coalesce(t.phone_said_by, '')::text AS phone_said_by, t.phone_said_at,
+       coalesce(p.photo_id, '')::text AS photo_id
+FROM teachers t
+LEFT JOIN staff s ON s.teacher_id = t.id AND s.left_at IS NULL
+LEFT JOIN teacher_portraits p
+       ON p.teacher_id = coalesce((SELECT m.into_id FROM sat_teacher_merges m WHERE m.teacher_id = t.id), t.id)
+WHERE t.id = ANY ($1::int[]) AND t.source = 'hollihop' AND t.deactivated_at IS NULL AND NOT t.fired AND t.missing_at IS NULL
+`
+
+type TeacherCardsRow struct {
+	ID                int32
+	FirstName         string
+	LastName          string
+	PhoneRaw          string
+	StaffPhone        string
+	TelegramUsername  string
+	TelegramConfirmed bool
+	PhoneSaid         string
+	PhoneSaidTheirs   bool
+	PhoneSaidBy       string
+	PhoneSaidAt       pgtype.Timestamptz
+	PhotoID           string
+}
+
+// What parents see of teachers (spec 12.7) -------------------------------------------
+// Working HolliHop teachers, with their numbers as HolliHop and the staff list
+// have them (cards.go decides which is shown) and the school's portrait
+// (through merges), never the account's photo.
+func (q *Queries) TeacherCards(ctx context.Context, ids []int32) ([]TeacherCardsRow, error) {
+	rows, err := q.db.Query(ctx, teacherCards, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []TeacherCardsRow
+	for rows.Next() {
+		var i TeacherCardsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.FirstName,
+			&i.LastName,
+			&i.PhoneRaw,
+			&i.StaffPhone,
+			&i.TelegramUsername,
+			&i.TelegramConfirmed,
+			&i.PhoneSaid,
+			&i.PhoneSaidTheirs,
+			&i.PhoneSaidBy,
+			&i.PhoneSaidAt,
+			&i.PhotoID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const teacherGroups = `-- name: TeacherGroups :many
 SELECT g.id, g.name, g.discipline, g.level, g.learning_type, coalesce(o.name, '')::text AS office
 FROM groups g
@@ -2256,6 +2450,63 @@ func (q *Queries) TeacherNames(ctx context.Context, ids []int32) ([]TeacherNames
 		return nil, err
 	}
 	return items, nil
+}
+
+const teachingNow = `-- name: TeachingNow :many
+SELECT t.id, string_agg(DISTINCT g.name, ', ')::text AS groups
+FROM teachers t
+JOIN schedule_items s ON t.id = ANY (s.teacher_ids) AND (s.end_date IS NULL OR s.end_date >= $1::date)
+JOIN groups g ON g.id = s.group_id AND g.removed_at IS NULL
+WHERE t.id > 0 AND ($2::bool OR g.office_id = ANY ($3::int[]))
+GROUP BY t.id
+`
+
+type TeachingNowParams struct {
+	Today      pgtype.Date
+	AllOffices bool
+	OfficeIds  []int32
+}
+
+type TeachingNowRow struct {
+	ID     int32
+	Groups string
+}
+
+// The teachers of the branches' groups now.
+func (q *Queries) TeachingNow(ctx context.Context, arg TeachingNowParams) ([]TeachingNowRow, error) {
+	rows, err := q.db.Query(ctx, teachingNow, arg.Today, arg.AllOffices, arg.OfficeIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []TeachingNowRow
+	for rows.Next() {
+		var i TeachingNowRow
+		if err := rows.Scan(&i.ID, &i.Groups); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const telegramTaken = `-- name: TelegramTaken :one
+SELECT EXISTS (SELECT 1 FROM teachers WHERE lower(telegram_username) = lower($1::text) AND telegram_confirmed_at IS NOT NULL AND id <> $2::int)
+`
+
+type TelegramTakenParams struct {
+	Username string
+	ID       int32
+}
+
+func (q *Queries) TelegramTaken(ctx context.Context, arg TelegramTakenParams) (bool, error) {
+	row := q.db.QueryRow(ctx, telegramTaken, arg.Username, arg.ID)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
 }
 
 const tryLockPhones = `-- name: TryLockPhones :one

@@ -1445,6 +1445,40 @@ func (q *Queries) ResolveAppeal(ctx context.Context, arg ResolveAppealParams) er
 	return err
 }
 
+const resultDays = `-- name: ResultDays :many
+SELECT s.exam_id, max(s.published_at)::timestamptz AS published_at
+FROM exam_seats st JOIN exam_sessions s ON s.id = st.session_id
+WHERE st.student_client_id = $1 AND s.published_at IS NOT NULL AND st.status <> 'pending'
+GROUP BY s.exam_id
+`
+
+type ResultDaysRow struct {
+	ExamID      pgtype.UUID
+	PublishedAt pgtype.Timestamptz
+}
+
+// The day the results of each of a student's exams came out last (a retake's
+// after its exam's).
+func (q *Queries) ResultDays(ctx context.Context, student int32) ([]ResultDaysRow, error) {
+	rows, err := q.db.Query(ctx, resultDays, student)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ResultDaysRow
+	for rows.Next() {
+		var i ResultDaysRow
+		if err := rows.Scan(&i.ExamID, &i.PublishedAt); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const saveGradeSettings = `-- name: SaveGradeSettings :exec
 UPDATE grade_settings SET rating_weight = $1, monthly_weight = $2, midterm_weight = $3,
     final_weight = $4, drop_lowest_monthly = $5, scale = $6, updated_by = $7,
