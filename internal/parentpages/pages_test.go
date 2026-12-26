@@ -621,7 +621,11 @@ UPDATE teachers SET phone_raw = '90 000 00 06', first_name = 'Gone', last_name =
 			"+998900000003", "", ""},
 		"their own child's parent": {`INSERT INTO students (client_id, hh_student_id, first_name, last_name, phone_raw, office_ids) VALUES (50, 50, 'Aziz', 'Karimov', '', '{1}');
 			INSERT INTO parent_contacts (student_client_id, phone, position) VALUES (50, '+998900000003', 1)`, "+998900000003", "", ""},
-		"their own web account": {`INSERT INTO students (client_id, hh_student_id, first_name, last_name, phone_raw, login_phone, office_ids, source) VALUES (-1000009, -1000009, 'sarvar', 'k', '+998900000003', '+998900000003', '{}', 'self')`,
+		"a web account with the same first name": {`INSERT INTO students (client_id, hh_student_id, first_name, last_name, phone_raw, login_phone, office_ids, source) VALUES (-1000009, -1000009, 'Sarvar', 'K', '+998900000003', '+998900000003', '{}', 'self')`,
+			"", "phone_shared", "account Sarvar K"},
+		"a web account with the same surname": {`INSERT INTO students (client_id, hh_student_id, first_name, last_name, phone_raw, login_phone, office_ids, source) VALUES (-1000009, -1000009, 'Laziz', 'Karimov', '+998900000003', '+998900000003', '{}', 'self')`,
+			"", "phone_shared", "account Laziz Karimov"},
+		"their own web account": {`INSERT INTO students (client_id, hh_student_id, first_name, last_name, phone_raw, login_phone, office_ids, source) VALUES (-1000009, -1000009, 'karimov', 'sarvar', '+998900000003', '+998900000003', '{}', 'self')`,
 			"+998900000003", "", ""},
 		"their own card from before": {`UPDATE teachers SET phone_raw = '998900000003', first_name = 'KARIMOV', last_name = 'Sarvar' WHERE id = 6`, "+998900000003", "", ""},
 		"a student's": {`INSERT INTO students (client_id, hh_student_id, first_name, last_name, phone_raw, office_ids) VALUES (50, 50, 'Sonia', 'Umarova', '+998 90 000 00 03', '{1}')`,
@@ -660,15 +664,15 @@ UPDATE teachers SET phone_raw = '90 000 00 06', first_name = 'Gone', last_name =
 		phone string
 		err   error
 	}{"another branch's admin": {scope.Offices{IDs: []int32{9}}, "+998900000003", people.ErrNotFound}, "a number that isn't theirs": {novza, "+998900000005", people.ErrNotTheirNumber}} {
-		if err := f.people.ConfirmPhone(t.Context(), c.sc, "Admin", 3, c.phone, mustDay("2026-12-24")); !errors.Is(err, c.err) {
+		if err := f.people.SayPhone(t.Context(), c.sc, "Admin", 3, c.phone, true, mustDay("2026-12-24")); !errors.Is(err, c.err) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
-	if err := f.people.ConfirmPhone(t.Context(), novza, "Nodira", 3, "90 000 00 03", mustDay("2026-12-24")); err != nil || shown(3) != "+998900000003" {
+	if err := f.people.SayPhone(t.Context(), novza, "Nodira", 3, "90 000 00 03", true, mustDay("2026-12-24")); err != nil || shown(3) != "+998900000003" {
 		t.Errorf("confirmed: %v, shown %q", err, shown(3))
 	}
-	said, err := f.people.ConfirmedPhones(t.Context(), novza, mustDay("2026-12-24"))
-	if err != nil || len(said) != 1 || said[0].By != "Nodira" || said[0].Phone != "+998900000003" || said[0].Name != "Sarvar Karimov" || time.Since(said[0].At) > time.Minute {
+	said, err := f.people.SaidPhones(t.Context(), novza, mustDay("2026-12-24"))
+	if err != nil || len(said) != 1 || said[0].By != "Nodira" || !said[0].Theirs || said[0].Phone != "+998900000003" || said[0].Name != "Sarvar Karimov" || time.Since(said[0].At) > time.Minute {
 		t.Errorf("who said it: %s %v", text(t, said), err)
 	}
 	// Another number in HolliHop is another question.
@@ -678,6 +682,27 @@ UPDATE teachers SET phone_raw = '90 000 00 06', first_name = 'Gone', last_name =
 	}
 	f.exec(t, `UPDATE teachers SET phone_raw = '90 000 00 03' WHERE id = 3`)
 	if err := f.people.TakeBackPhone(t.Context(), novza, 3, mustDay("2026-12-24")); err != nil || shown(3) != "" {
+		t.Errorf("taken back: %v, shown %q", err, shown(3))
+	}
+	f.exec(t, undo)
+	// A child of the same surname is family, and the number may be the mother's
+	// (U2): the office sees which are shown so, and can say it isn't theirs.
+	f.exec(t, `INSERT INTO students (client_id, hh_student_id, first_name, last_name, phone_raw, office_ids) VALUES (50, 50, 'Aziz', 'Karimov', '', '{1}');
+INSERT INTO parent_contacts (student_client_id, phone, position) VALUES (50, '+998900000003', 1)`)
+	family, err := f.people.FamilyPhones(t.Context(), novza, mustDay("2026-12-24"))
+	if err != nil || len(family) != 1 || family[0].ID != 3 || family[0].Phone != "+998900000003" || len(family[0].Others) != 1 || *family[0].Others[0].Name != "Aziz Karimov" {
+		t.Errorf("shown as family: %s %v", text(t, family), err)
+	}
+	if err := f.people.SayPhone(t.Context(), novza, "Nodira", 3, "+998900000003", false, mustDay("2026-12-24")); err != nil || shown(3) != "" {
+		t.Errorf("not theirs: %v, shown %q", err, shown(3))
+	}
+	if kind, _ := why(novza); kind != "phone_refused" {
+		t.Errorf("the office's list: %q", kind)
+	}
+	if family, _ := f.people.FamilyPhones(t.Context(), novza, mustDay("2026-12-24")); len(family) != 0 {
+		t.Errorf("still shown as family: %s", text(t, family))
+	}
+	if err := f.people.TakeBackPhone(t.Context(), novza, 3, mustDay("2026-12-24")); err != nil || shown(3) != "+998900000003" {
 		t.Errorf("taken back: %v, shown %q", err, shown(3))
 	}
 	f.exec(t, undo)

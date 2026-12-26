@@ -2,15 +2,18 @@ package parents
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"log/slog"
+	"math/rand/v2"
 	"net/http"
 	"net/http/httptest"
 	"regexp"
+	"slices"
 	gosync "sync"
 	"testing"
 	"time"
@@ -273,13 +276,24 @@ func TestAlarm(t *testing.T) {
 		}
 		h.wrongCode(t.Context(), fmt.Sprintf("10.0.%d.1", i%5), fmt.Sprint("phone", i), now.Add(time.Duration(i)*time.Second))
 	}
-	told(note, `(?s)12 wrong codes in 10 minutes from 5 networks.*10\.0\.0\.1 \(3\).*Only phones and networks used before.*admin\.test/parents`)
+	// First how to tell, then what the switch does to new parents.
+	told(note, `(?s)12 wrong codes in 10 minutes from 5 networks.*10\.0\.0\.1 \(3\).*many parents are signing in just now.*wait.*Only phones and networks used before.*New parents.*admin\.test/parents`)
 	for i := range 60 { // it is told once an hour
 		h.wrongCode(t.Context(), fmt.Sprintf("10.0.%d.1", i), fmt.Sprint("p", i), now.Add(time.Minute))
 	}
 	if len(note.msgs) != 1 {
 		t.Errorf("told again: %q", note.msgs)
 	}
+
+	// One known code again and again doesn't make a busy day.
+	h, note = alarm()
+	for range 100 {
+		h.rightCode("known", 1, now)
+	}
+	for i := range alarmQuick {
+		h.wrongCode(t.Context(), fmt.Sprintf("10.0.%d.1", i%5), fmt.Sprint("phone", i), now)
+	}
+	told(note, `12 wrong codes in 10 minutes`)
 
 	// One network: nobody else's alarm, and it doesn't keep the other away.
 	h, note = alarm()
@@ -294,21 +308,14 @@ func TestAlarm(t *testing.T) {
 		t.Errorf("many networks after one: %q", note.msgs)
 	}
 
-	// The day of the release: 200 parents in an hour, every third mistypes once
-	// or twice and then gets in. Nobody is told anything.
+	// Fifteen addresses, one after another, each as many as it is let: told
+	// before the third has begun in earnest.
 	h, note = alarm()
-	for i := range 200 {
-		at, phone, ip := now.Add(time.Duration(i)*18*time.Second), fmt.Sprint("parent", i), fmt.Sprintf("10.1.%d.1", i%150)
-		for range map[int]int{0: 1, 3: 2}[i%6] {
-			h.wrongCode(t.Context(), ip, phone, at)
-		}
-		h.rightCode(phone)
+	for i := range 21 {
+		h.wrongCode(t.Context(), fmt.Sprintf("10.3.%d.1", i/10), fmt.Sprint("g", i), now.Add(time.Duration(i)*time.Second))
 	}
-	for _, m := range note.msgs {
-		if !regexp.MustCompile(`this hour from`).MatchString(m) { // the hour's count alone may
-			t.Errorf("a false alarm: %q", m)
-		}
-	}
+	told(note, `21 wrong codes in 10 minutes from 3 networks`)
+
 	// Slowly, from very many networks: the hour's count.
 	h, note = alarm()
 	base := time.Date(2026, 10, 24, 11, 0, 0, 0, time.UTC)
@@ -316,4 +323,42 @@ func TestAlarm(t *testing.T) {
 		h.wrongCode(t.Context(), fmt.Sprintf("10.2.%d.1", i), fmt.Sprint("p", i), base.Add(time.Duration(i)*70*time.Second))
 	}
 	told(note, `50 wrong codes this hour from 50 networks`)
+}
+
+// The first day (U1): 200 parents within half an hour, a third of all tries
+// mistyped, on every other day most of them on the school's Wi-Fi. They try again
+// after some seconds until they are in. Nobody is told anything, on any of 300 days.
+func TestNoAlarmOnTheFirstDay(t *testing.T) {
+	type tryAt struct {
+		at    time.Duration
+		phone int
+	}
+	for day := range 300 {
+		rnd := rand.New(rand.NewPCG(uint64(day), 7))
+		note := &notes{}
+		h := NewHandler(&Service{notifier: note}, time.UTC, nil, true, slog.New(slog.DiscardHandler))
+		wifi := day%2 == 0
+		var tries []tryAt
+		for p := range 200 {
+			tries = append(tries, tryAt{time.Duration(rnd.IntN(1800)) * time.Second, p})
+		}
+		for len(tries) > 0 { // the earliest first
+			slices.SortFunc(tries, func(a, b tryAt) int { return cmp.Compare(a.at, b.at) })
+			x := tries[0]
+			tries = tries[1:]
+			ip := fmt.Sprintf("10.0.%d.1", x.phone)
+			if wifi && x.phone%4 != 0 {
+				ip = "10.9.9.9"
+			}
+			if rnd.Float64() < 1.0/3 {
+				h.wrongCode(t.Context(), ip, fmt.Sprint("p", x.phone), start.Add(x.at))
+				tries = append(tries, tryAt{x.at + time.Duration(10+rnd.IntN(40))*time.Second, x.phone})
+			} else {
+				h.rightCode(fmt.Sprint("p", x.phone), int32(x.phone), start.Add(x.at))
+			}
+		}
+		if len(note.msgs) != 0 {
+			t.Fatalf("day %d (Wi-Fi %v): %q", day, wifi, note.msgs)
+		}
+	}
 }

@@ -619,8 +619,9 @@ the rest of the app stays English.
   A parent who mistypes five times waits five minutes. Phones already signed in never notice. Asking again meanwhile makes the wait no longer. **There is no limit for
   everybody together**: whoever types wrong codes on purpose could keep every other parent out with it. The counts are in the API's memory (one instance);
   a restart begins them anew.
-- **Told**, at once, in the admins' Telegram chat, with the networks and the one thing to press: **12 wrong codes in 10 minutes from 3 networks or more** that weren't followed by a right one from the same phone (who
-  mistypes signs in a moment later, so an ordinary day, or the day of a release, leaves none over); 50 in an hour from anywhere; 20 in an hour from one network. Once an hour each for one network and for several.
+- **Told**, at once, in the admins' Telegram chat, with the networks and the one thing to press: **12 wrong codes in 10 minutes from 3 networks or more**, 50 in an hour from anywhere, or 20 in an hour from one network. **In every count** a phone's mistypes are forgotten when its right code follows, and every
+  two children whose parents just signed in raise the number by one: 200 parents in half an hour who mistype a third of their tries set nothing off (a test tries 300 such days), 15 addresses used one after another on an ordinary day are told of at the 21st code. The
+  message says first how to tell a busy day from an attack, then what the switch does to new parents. Once an hour each for one network and for several.
 - **The office's switch** (Parents → *Only phones and networks used before*, for somebody who sees every branch; `PUT /v1/admin/parent-settings/known-only {hours}`, 1 to 24, 0 off): until it
   goes off by itself, a sign-in is taken only from a phone or a network that is known. Others get `403 parent_sign_in_paused` with `error.until` and the school's phone (`error.school.phone`, null when none) before their code is looked at. Known are:
   - a phone (`device_id`) with a parent's, student's or teacher's sign-in of a day before the switch or longer;
@@ -722,10 +723,11 @@ It decides nothing that is decided elsewhere. Every grade is **0 to 5 with one d
 - **What is seen of a teacher** is decided in one place (`internal/people/cards.go`), for the parents, the teacher's own profile and the office's list. Only working HolliHop teachers:
   - the **photo**: the school's portrait (37.10), never the account's;
   - the **phone**, always, but only a number **nobody else at the school has**: no other teacher, employee or student of today, parent (12.5) or web account, in HolliHop or on the staff list, however it is typed (compared by the
-    last nine digits). HolliHop's comes first, then the staff list's (44.1). **Not somebody else:** the teacher's own row on the list, an entry under the same name (in any order, with or without a patronymic), their own web account (a word of the name
-    in common), their child (the same surname, also as Karimov and Karimova), and people who left. For every other case the office can say **"it is the teacher's"** (`PUT /v1/admin/teachers/{id}/phone-confirmed {phone}`, `DELETE` takes it back; the
-    `hollihop` right, teachers of the admin's branches), kept with who and when; it is of that number: another one later is another question. Teachers without a number are listed in HolliHop → Issues
-    (`teachers_without_phone`, `confirmed_phones` of `GET /v1/admin/data-quality`, by branch) with the reason and who else has it (a name only where the admin may see that person);
+    last nine digits). HolliHop's comes first, then the staff list's (44.1). **Not somebody else:** the teacher's own row on the list, an entry under the same name (in any order, with or without a patronymic), their own web account (first and last name
+    both the same), and people who left. **Family:** a current student with the teacher's surname (also as Karimov and Karimova), or that student's parent in HolliHop, doesn't hide it either; it may be the other parent's, so these are listed for the office
+    (`family_phones`). In every case the office can say that a number **is the teacher's, or isn't** (`PUT /v1/admin/teachers/{id}/phone-said {phone, theirs}`, `DELETE` takes it back; the `hollihop` right, teachers of the admin's branches), kept with who and when
+    (`said_phones`); it is of that number: another one later is another question. Teachers without a number are listed in HolliHop → Issues
+    (`teachers_without_phone` of `GET /v1/admin/data-quality`, by branch) with the reason and who else has it (a name only where the admin may see that person);
   - the **Telegram username** the teacher set and **confirmed**: `PUT /v1/me/telegram-username {username}` saves it (with or without @, or a t.me link; null takes it away), and after opening its page the teacher says it is theirs
     (`POST …/confirm {username}`). Only then parents see it. Another teacher's is refused (`409 telegram_username_taken`). The office sees them on the Employees page (in the record, and all of them below) and can take one
     away (`DELETE /v1/admin/teachers/{id}/telegram-username`, the `staff` right). It has nothing to do with the Telegram sign-in (21.3).
@@ -735,7 +737,7 @@ It decides nothing that is decided elsewhere. Every grade is **0 to 5 with one d
 - The answers are `Cache-Control: no-store`; no name or number is in the log.
 
 ```
-teachers         + phone_confirmed, phone_confirmed_by, phone_confirmed_at, telegram_username, telegram_confirmed_at;  UNIQUE lower(telegram_username) while confirmed
+teachers         + phone_said, phone_said_theirs, phone_said_by, phone_said_at, telegram_username, telegram_confirmed_at;  UNIQUE lower(telegram_username) while confirmed
 parent_settings  (one row) school_phone, updated_by, updated_at, known_only_since, known_only_until, known_only_by
 parent_networks  (network: a hash) trusted, first_seen, last_seen
 ```

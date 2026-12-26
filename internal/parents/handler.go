@@ -29,9 +29,11 @@ const (
 )
 
 // When the admins are told of wrong codes (the limits: guard.go). Who only
-// mistyped signs in a moment later, and theirs are forgotten (rightCode): a
-// dozen left over in ten minutes, from several networks, is somebody who
-// guesses. The others are for who does it slowly, or from one network.
+// mistyped signs in a moment later, and theirs are forgotten in every count
+// (rightCode): a dozen left over in ten minutes, from several networks, is
+// somebody who guesses. The others are for who does it slowly, or from one
+// network. On a busy day more parents are between a mistype and their next
+// try, so every two children whose parents just signed in raise each by one.
 const (
 	alarmQuick    = 12 // not followed by a right one from the same phone,
 	alarmIn       = 10 * time.Minute
@@ -41,7 +43,7 @@ const (
 	alarmLists    = 10 // networks named in the alert
 )
 
-// wrongTry is a wrong code of the last minutes.
+// wrongTry is a wrong code of the last hour.
 type wrongTry struct {
 	at        time.Time
 	ip, phone string
@@ -62,17 +64,17 @@ type Handler struct {
 	rating func(w http.ResponseWriter, r *http.Request, student int32)
 
 	mu        gosync.Mutex
-	wrongHour time.Time      // the hour wrong codes are counted in
-	wrong     map[string]int // wrong codes per network this hour
-	recent    []wrongTry     // the last minutes
-	alarmed   int            // what the admins were told this hour: 1 of one network, 2 of many wrong codes
+	wrong     []wrongTry          // the last hour's, but those a right one followed
+	right     map[int32]time.Time // the children whose parents signed in in the last hour
+	alarmed   int                 // what the admins were told last: 1 of one network, 2 of several
+	alarmedAt time.Time
 }
 
 // NewHandler: requireMe is auth's Require (for a student's own code).
 func NewHandler(svc *Service, location *time.Location, requireMe func(http.HandlerFunc) http.HandlerFunc, trustProxy bool, log *slog.Logger) *Handler {
 	return &Handler{
 		svc: svc, location: location, requireMe: requireMe, trustProxy: trustProxy, log: log,
-		guard: newGuard(), networks: NewNetworks(svc, trustProxy, log), wrong: map[string]int{},
+		guard: newGuard(), right: map[int32]time.Time{}, networks: NewNetworks(svc, trustProxy, log),
 	}
 }
 
@@ -194,17 +196,19 @@ func (h *Handler) login(w http.ResponseWriter, r *http.Request) {
 		h.internal(w, r, "login", err)
 	default:
 		try.right(child.ClientID)
-		h.rightCode(req.DeviceID)
+		h.rightCode(req.DeviceID, child.ClientID, now)
 		h.networks.saw(r.Context(), ip, false)
 		httpx.WriteJSON(w, r, http.StatusOK, map[string]any{"token": token, "child": child})
 	}
 }
 
-// rightCode forgets what a phone mistyped before.
-func (h *Handler) rightCode(phone string) {
+// rightCode forgets what a phone mistyped before, now that it got in for a child.
+func (h *Handler) rightCode(phone string, child int32, now time.Time) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	h.recent = slices.DeleteFunc(h.recent, func(w wrongTry) bool { return w.phone == phone })
+	h.wrong = slices.DeleteFunc(h.wrong, func(w wrongTry) bool { return w.phone == phone })
+	maps.DeleteFunc(h.right, func(_ int32, at time.Time) bool { return !at.After(now.Add(-time.Hour)) })
+	h.right[child] = now
 }
 
 // wrongCode counts a wrong code, and tells the admins as soon as somebody seems
@@ -212,39 +216,49 @@ func (h *Handler) rightCode(phone string) {
 // of several.
 func (h *Handler) wrongCode(ctx context.Context, ip, phone string, now time.Time) {
 	h.mu.Lock()
-	if hour := now.Truncate(time.Hour); !hour.Equal(h.wrongHour) {
-		h.wrongHour, h.wrong, h.alarmed = hour, map[string]int{}, 0
+	h.wrong = append(slices.DeleteFunc(h.wrong, func(w wrongTry) bool { return !w.at.After(now.Add(-time.Hour)) }), wrongTry{now, ip, phone})
+	hour, quick, minutes := map[string]int{}, map[string]int{}, 0
+	for _, w := range h.wrong {
+		hour[w.ip]++
+		if w.at.After(now.Add(-alarmIn)) {
+			quick[w.ip]++
+			minutes++
+		}
 	}
-	h.wrong[ip]++
-	total := 0
-	for _, n := range h.wrong {
-		total += n
+	busyHour, busyNow := 0, 0 // children whose parents signed in, half of them
+	for _, at := range h.right {
+		if at.After(now.Add(-time.Hour)) {
+			busyHour++
+		}
+		if at.After(now.Add(-alarmIn)) {
+			busyNow++
+		}
 	}
-	h.recent = append(slices.DeleteFunc(h.recent, func(w wrongTry) bool { return !w.at.After(now.Add(-alarmIn)) }), wrongTry{now, ip, phone})
-	quick := map[string]int{}
-	for _, w := range h.recent {
-		quick[w.ip]++
-	}
+	busyHour, busyNow = busyHour/2, busyNow/2
 	level, what := 0, ""
 	switch {
-	case len(h.recent) >= alarmQuick && len(quick) >= alarmNetworks:
-		level, what = 2, fmt.Sprintf("%d wrong codes in %d minutes from %d networks (most: %s)", len(h.recent), int(alarmIn.Minutes()), len(quick), most(quick))
-	case total >= alarmWrong:
-		level, what = 2, fmt.Sprintf("%d wrong codes this hour from %d networks (most: %s)", total, len(h.wrong), most(h.wrong))
-	case h.wrong[ip] >= alarmNetwork:
-		level, what = 1, fmt.Sprintf("%d wrong codes this hour from one network, %s", h.wrong[ip], ip)
+	case minutes >= alarmQuick+busyNow && len(quick) >= alarmNetworks:
+		level, what = 2, fmt.Sprintf("%d wrong codes in %d minutes from %d networks (most: %s)", minutes, int(alarmIn.Minutes()), len(quick), most(quick))
+	case len(h.wrong) >= alarmWrong+busyHour:
+		level, what = 2, fmt.Sprintf("%d wrong codes this hour from %d networks (most: %s)", len(h.wrong), len(hour), most(hour))
+	case hour[ip] >= alarmNetwork+busyHour:
+		level, what = 1, fmt.Sprintf("%d wrong codes this hour from one network, %s", hour[ip], ip)
+	}
+	if now.Sub(h.alarmedAt) >= time.Hour {
+		h.alarmed = 0
 	}
 	tell := level > h.alarmed
 	if tell {
-		h.alarmed = level
+		h.alarmed, h.alarmedAt = level, now
 	}
 	h.mu.Unlock()
 	if !tell {
 		return
 	}
-	h.log.Warn("parents: many wrong codes", "level", level, "hour", total)
-	msg := "⚠️ Parent codes: " + what + ". Somebody may be guessing the children's codes.\n\n" +
-		"To stop it, press “Only phones and networks used before” in the admin panel → Parents: parents who are signed in don't notice, and it goes off by itself."
+	h.log.Warn("parents: many wrong codes", "level", level)
+	msg := "⚠️ Parent codes: " + what + ".\n\n" +
+		"Is it a busy day? If many parents are signing in just now (a new version of the app, a parents' meeting), wait: they mistype, get in, and are no longer counted. If not, somebody is probably guessing the children's codes.\n\n" +
+		"Then press “Only phones and networks used before” in the admin panel → Parents. Parents who are signed in don't notice. New parents can then sign in only at the school or where parents used the app before; the others wait until it goes off by itself."
 	if h.svc.adminURL != "" {
 		msg += "\n" + strings.TrimRight(h.svc.adminURL, "/") + "/parents"
 	}

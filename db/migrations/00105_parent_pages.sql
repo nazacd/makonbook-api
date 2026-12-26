@@ -14,11 +14,13 @@ ALTER TABLE teachers
     ADD COLUMN telegram_username text
         CONSTRAINT teachers_telegram_username_check CHECK (telegram_username ~ '^[A-Za-z][A-Za-z0-9_]{2,30}[A-Za-z0-9]$'),
     ADD COLUMN telegram_confirmed_at timestamptz,
-    -- A number the office says is the teacher's though somebody else has it too.
-    ADD COLUMN phone_confirmed text,
-    ADD COLUMN phone_confirmed_by text,
-    ADD COLUMN phone_confirmed_at timestamptz,
-    ADD CONSTRAINT teachers_phone_confirmed_check CHECK ((phone_confirmed IS NULL) = (phone_confirmed_by IS NULL) AND (phone_confirmed IS NULL) = (phone_confirmed_at IS NULL)),
+    -- What the office said of a number (E.164) somebody else has too: that it is
+    -- the teacher's, or that it isn't.
+    ADD COLUMN phone_said text,
+    ADD COLUMN phone_said_theirs boolean,
+    ADD COLUMN phone_said_by text,
+    ADD COLUMN phone_said_at timestamptz,
+    ADD CONSTRAINT teachers_phone_said_check CHECK (num_nulls(phone_said, phone_said_theirs, phone_said_by, phone_said_at) IN (0, 4)),
     ADD CONSTRAINT teachers_telegram_confirmed_check CHECK (telegram_confirmed_at IS NULL OR telegram_username IS NOT NULL);
 CREATE UNIQUE INDEX teachers_telegram_username_key ON teachers (lower(telegram_username)) WHERE telegram_confirmed_at IS NOT NULL;
 
@@ -50,4 +52,4 @@ CREATE TABLE parent_networks (
 DROP TABLE parent_networks;
 DROP TABLE parent_settings;
 DROP INDEX teachers_telegram_username_key;
-ALTER TABLE teachers DROP COLUMN phone_confirmed_at, DROP COLUMN phone_confirmed_by, DROP COLUMN phone_confirmed, DROP COLUMN telegram_confirmed_at, DROP COLUMN telegram_username;
+ALTER TABLE teachers DROP COLUMN phone_said_at, DROP COLUMN phone_said_by, DROP COLUMN phone_said_theirs, DROP COLUMN phone_said, DROP COLUMN telegram_confirmed_at, DROP COLUMN telegram_username;

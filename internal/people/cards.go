@@ -34,9 +34,11 @@ type TeacherCard struct {
 	// number as typed, and who else has the numbers when none is shown.
 	ToConfirm string
 	raw       string
-	numbers   []string // E.164
-	others    []peopledb.NumberHoldersRow
-	said      ConfirmedPhone
+	numbers   []string                    // E.164
+	others    []peopledb.NumberHoldersRow // why none is shown
+	family    []peopledb.NumberHoldersRow // who has the one shown too
+	refused   bool                        // the office said that one isn't theirs
+	said      SaidPhone
 }
 
 // key is what numbers are compared by: the last nine digits, which are an
@@ -92,16 +94,17 @@ func sameFamily(a, b string) bool {
 	return len(stem(a)) >= 3 && stem(a) == stem(b)
 }
 
-// own: who has a teacher's number is the teacher themselves, or their child.
-func own(h peopledb.NumberHoldersRow, id int32, first, last string) bool {
-	name := first + " " + last
-	switch h.Kind {
-	case "student", "parent": // a child of theirs, or they study here too
-		return sameFamily(h.Surname, last) || h.Kind == "student" && samePerson(h.Name, name)
-	case "account": // people sign up under a shorter name
-		return shared(words(h.Name), words(name)) > 0
-	}
-	return h.Teacher == id || samePerson(h.Name, name)
+// own: who has a teacher's number is the teacher themselves: their row on the
+// staff list, or an entry under the same first and last name.
+func own(h peopledb.NumberHoldersRow, id int32, name string) bool {
+	return h.Teacher == id || h.Kind != "parent" && samePerson(h.Name, name)
+}
+
+// family: a student of the school with the teacher's surname has the number, or
+// their parent in HolliHop has it. Most likely it is the teacher's; it may be
+// the other parent's, so the office sees it and can say so.
+func family(h peopledb.NumberHoldersRow, last string) bool {
+	return (h.Kind == "student" || h.Kind == "parent") && sameFamily(h.Surname, last)
 }
 
 // TeacherCards are the cards of those of the teachers who have one, by id.
@@ -109,7 +112,8 @@ func own(h peopledb.NumberHoldersRow, id int32, first, last string) bool {
 // A number is shown only when nobody else at the school has it, or the office
 // said that it is the teacher's: people have given a colleague's or a
 // relative's. HolliHop's comes first, then the staff list's. The teacher's own
-// other entries, their child's and those of people who left don't count (own).
+// other entries (own), their child's (family) and those of people who left don't
+// count. One the office said isn't the teacher's is never shown.
 func (d *Directory) TeacherCards(ctx context.Context, ids []int32) (map[int32]TeacherCard, error) {
 	rows, err := d.q.TeacherCards(ctx, ids)
 	if err != nil {
@@ -143,14 +147,32 @@ func (d *Directory) TeacherCards(ctx context.Context, ids []int32) (map[int32]Te
 		} else {
 			c.ToConfirm = r.TelegramUsername
 		}
-		c.numbers, c.said = numbers[r.ID], ConfirmedPhone{ID: r.ID, Name: c.Name, Phone: r.PhoneConfirmed, By: r.PhoneConfirmedBy, At: r.PhoneConfirmedAt.Time.UTC()}
-		for _, n := range numbers[r.ID] {
-			others := slices.DeleteFunc(slices.Clone(holders[key(n)]), func(h peopledb.NumberHoldersRow) bool { return own(h, r.ID, r.FirstName, r.LastName) })
-			if len(others) == 0 || n == r.PhoneConfirmed {
-				c.Phone, c.others = n, nil
-				break
+		c.numbers = numbers[r.ID]
+		c.said = SaidPhone{ID: r.ID, Name: c.Name, Phone: r.PhoneSaid, Theirs: r.PhoneSaidTheirs, By: r.PhoneSaidBy, At: r.PhoneSaidAt.Time.UTC()}
+		for _, n := range c.numbers {
+			said := n == r.PhoneSaid
+			var others, relatives []peopledb.NumberHoldersRow
+			for _, h := range holders[key(n)] {
+				switch {
+				case own(h, r.ID, c.Name):
+				case family(h, r.LastName):
+					relatives = append(relatives, h)
+				default:
+					others = append(others, h)
+				}
 			}
-			c.others = append(c.others, others...)
+			switch {
+			case said && !r.PhoneSaidTheirs:
+				c.refused, c.others = true, slices.Concat(c.others, others, relatives)
+				continue
+			case !said && len(others) > 0:
+				c.others = append(c.others, others...)
+				continue
+			case !said:
+				c.family = relatives
+			}
+			c.Phone, c.refused, c.others = n, false, nil
+			break
 		}
 		out[r.ID] = c
 	}
@@ -230,6 +252,9 @@ func telegramResult(n int64, err, none error) error {
 // IssuePhoneShared: somebody else has the number too (TeacherWithoutPhone).
 const IssuePhoneShared = "phone_shared"
 
+// IssuePhoneRefused: the office said that the number isn't the teacher's.
+const IssuePhoneRefused = "phone_refused"
+
 // NumberHolder is somebody else who has a teacher's number.
 type NumberHolder struct {
 	Kind string  `json:"kind"` // teacher, employee, student, parent, account
@@ -241,21 +266,31 @@ type TeacherWithoutPhone struct {
 	ID     int32          `json:"id"`
 	Name   string         `json:"name"`
 	Phone  string         `json:"phone"` // as typed in HolliHop
-	Kind   string         `json:"kind"`  // why: phone_missing, phone_invalid, phone_shared
+	Kind   string         `json:"kind"`  // why: phone_missing, phone_invalid, phone_shared, phone_refused
 	Others []NumberHolder `json:"others"`
 	Groups string         `json:"groups"`
 	// Numbers are the ones the office can say are the teacher's, E.164.
 	Numbers []string `json:"numbers"`
 }
 
-// ConfirmedPhone is a number the office said is the teacher's, though somebody
-// else has it too.
-type ConfirmedPhone struct {
-	ID    int32     `json:"id"`
-	Name  string    `json:"name"`
-	Phone string    `json:"phone"`
-	By    string    `json:"by"`
-	At    time.Time `json:"at"`
+// SaidPhone is what the office said of a teacher's number that somebody else
+// has too: that it is the teacher's, or that it isn't.
+type SaidPhone struct {
+	ID     int32     `json:"id"`
+	Name   string    `json:"name"`
+	Phone  string    `json:"phone"`
+	Theirs bool      `json:"theirs"`
+	By     string    `json:"by"`
+	At     time.Time `json:"at"`
+}
+
+// FamilyPhone is a number parents see though a student of the same surname, or
+// their parent, has it too.
+type FamilyPhone struct {
+	ID     int32          `json:"id"`
+	Name   string         `json:"name"`
+	Phone  string         `json:"phone"`
+	Others []NumberHolder `json:"others"`
 }
 
 // ErrNotTheirNumber: neither HolliHop nor the staff list has it for the teacher.
@@ -289,9 +324,9 @@ func (d *Directory) cardsOf(ctx context.Context, offices scope.Offices, today ti
 	return cards, groups, err
 }
 
-// ConfirmPhone: the office says that one of the teacher's numbers is theirs,
-// whoever else has it.
-func (d *Directory) ConfirmPhone(ctx context.Context, offices scope.Offices, by string, teacher int32, phone string, today time.Time) error {
+// SayPhone: the office says that one of the teacher's numbers is theirs,
+// whoever else has it, or that it isn't.
+func (d *Directory) SayPhone(ctx context.Context, offices scope.Offices, by string, teacher int32, phone string, theirs bool, today time.Time) error {
 	c, err := d.cardOf(ctx, offices, teacher, today)
 	if err != nil {
 		return err
@@ -300,7 +335,7 @@ func (d *Directory) ConfirmPhone(ctx context.Context, offices scope.Offices, by 
 	if !ok || !slices.Contains(c.numbers, n) {
 		return ErrNotTheirNumber
 	}
-	return d.q.ConfirmPhone(ctx, peopledb.ConfirmPhoneParams{ID: teacher, Phone: text(&n), ByName: text(&by)})
+	return d.q.SayPhone(ctx, peopledb.SayPhoneParams{ID: teacher, Phone: text(&n), Theirs: pgtype.Bool{Bool: theirs, Valid: true}, ByName: text(&by)})
 }
 
 // TakeBackPhone takes the office's word back.
@@ -312,23 +347,54 @@ func (d *Directory) TakeBackPhone(ctx context.Context, offices scope.Offices, te
 	if c.said.Phone == "" {
 		return ErrNotFound
 	}
-	return d.q.ConfirmPhone(ctx, peopledb.ConfirmPhoneParams{ID: teacher})
+	return d.q.SayPhone(ctx, peopledb.SayPhoneParams{ID: teacher})
 }
 
-// ConfirmedPhones are the numbers the office said are the teachers', of the
-// given branches, by name.
-func (d *Directory) ConfirmedPhones(ctx context.Context, offices scope.Offices, today time.Time) ([]ConfirmedPhone, error) {
+// holdersFor are who else has a number, with the names these branches may read.
+func holdersFor(rows []peopledb.NumberHoldersRow, offices scope.Offices) []NumberHolder {
+	out := []NumberHolder{}
+	for _, h := range rows {
+		o := NumberHolder{Kind: h.Kind}
+		if offices.All || slices.ContainsFunc(h.Offices, func(id int32) bool { return slices.Contains(offices.List(), id) }) {
+			name := strings.TrimSpace(h.Name)
+			o.Name = &name
+		}
+		out = append(out, o)
+	}
+	return out
+}
+
+// FamilyPhones are the numbers shown because only the teacher's family has them
+// too, of the given branches, by name: for the office to look at.
+func (d *Directory) FamilyPhones(ctx context.Context, offices scope.Offices, today time.Time) ([]FamilyPhone, error) {
 	cards, _, err := d.cardsOf(ctx, offices, today)
 	if err != nil {
 		return nil, err
 	}
-	out := []ConfirmedPhone{}
+	out := []FamilyPhone{}
+	for _, c := range cards {
+		if c.Phone != "" && len(c.family) > 0 {
+			out = append(out, FamilyPhone{ID: c.ID, Name: c.Name, Phone: c.Phone, Others: holdersFor(c.family, offices)})
+		}
+	}
+	slices.SortFunc(out, func(a, b FamilyPhone) int { return strings.Compare(a.Name, b.Name) })
+	return out, nil
+}
+
+// SaidPhones are the numbers the office said something of, of the given
+// branches, by name.
+func (d *Directory) SaidPhones(ctx context.Context, offices scope.Offices, today time.Time) ([]SaidPhone, error) {
+	cards, _, err := d.cardsOf(ctx, offices, today)
+	if err != nil {
+		return nil, err
+	}
+	out := []SaidPhone{}
 	for _, c := range cards {
 		if c.said.Phone != "" {
 			out = append(out, c.said)
 		}
 	}
-	slices.SortFunc(out, func(a, b ConfirmedPhone) int { return strings.Compare(a.Name, b.Name) })
+	slices.SortFunc(out, func(a, b SaidPhone) int { return strings.Compare(a.Name, b.Name) })
 	return out, nil
 }
 
@@ -343,22 +409,16 @@ func (d *Directory) TeachersWithoutPhone(ctx context.Context, offices scope.Offi
 		if c.Phone != "" {
 			continue
 		}
-		t := TeacherWithoutPhone{ID: id, Name: c.Name, Phone: c.raw, Groups: groups[id], Others: []NumberHolder{}, Numbers: slices.Concat([]string{}, c.numbers)}
+		t := TeacherWithoutPhone{ID: id, Name: c.Name, Phone: c.raw, Groups: groups[id], Others: holdersFor(c.others, offices), Numbers: slices.Concat([]string{}, c.numbers)}
 		switch {
+		case c.refused:
+			t.Kind = IssuePhoneRefused
 		case len(c.others) > 0:
 			t.Kind = IssuePhoneShared
 		case strings.TrimSpace(c.raw) == "":
 			t.Kind = IssuePhoneMissing
 		default:
 			t.Kind = IssuePhoneInvalid
-		}
-		for _, h := range c.others {
-			o := NumberHolder{Kind: h.Kind}
-			if offices.All || slices.ContainsFunc(h.Offices, func(id int32) bool { return slices.Contains(offices.List(), id) }) {
-				name := strings.TrimSpace(h.Name)
-				o.Name = &name
-			}
-			t.Others = append(t.Others, o)
 		}
 		out = append(out, t)
 	}

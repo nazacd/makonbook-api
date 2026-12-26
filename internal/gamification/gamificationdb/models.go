@@ -1940,9 +1940,10 @@ type Teacher struct {
 	MissingAt           pgtype.Timestamptz
 	TelegramUsername    pgtype.Text
 	TelegramConfirmedAt pgtype.Timestamptz
-	PhoneConfirmed      pgtype.Text
-	PhoneConfirmedBy    pgtype.Text
-	PhoneConfirmedAt    pgtype.Timestamptz
+	PhoneSaid           pgtype.Text
+	PhoneSaidTheirs     pgtype.Bool
+	PhoneSaidBy         pgtype.Text
+	PhoneSaidAt         pgtype.Timestamptz
 }
 
 type TeacherPortrait struct {

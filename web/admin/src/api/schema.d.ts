@@ -8652,7 +8652,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/v1/admin/teachers/{id}/phone-confirmed": {
+    "/v1/admin/teachers/{id}/phone-said": {
         parameters: {
             query?: never;
             header?: never;
@@ -8661,10 +8661,10 @@ export interface paths {
         };
         get?: never;
         /**
-         * Say that a number is the teacher's, though somebody else has it too (the hollihop right)
-         * @description Spec 12.7. One of the teacher's numbers now; parents see it at once. Kept with who said it and when. Another number later is another question. Teachers of the admin's branches.
+         * Say that a number somebody else has too is the teacher's, or isn't (the hollihop right)
+         * @description Spec 12.7. One of the teacher's numbers now; parents see it from then on, or no more. Kept with who said it and when. Another number later is another question. Teachers of the admin's branches.
          */
-        put: operations["adminConfirmTeacherPhone"];
+        put: operations["adminSayTeacherPhone"];
         post?: never;
         /** Take that word back */
         delete: operations["adminTakeBackTeacherPhone"];
@@ -30771,10 +30771,10 @@ export interface operations {
                             /** @description As typed in HolliHop */
                             phone: string;
                             /**
-                             * @description phone_shared: somebody else at the school has the number too
+                             * @description phone_shared: somebody else at the school has the number too; phone_refused: the office said it isn't theirs
                              * @enum {string}
                              */
-                            kind: "phone_missing" | "phone_invalid" | "phone_shared";
+                            kind: "phone_missing" | "phone_invalid" | "phone_shared" | "phone_refused";
                             /** @description Who else has it */
                             others: {
                                 /** @enum {string} */
@@ -30783,14 +30783,28 @@ export interface operations {
                                 name: string | null;
                             }[];
                             groups: string;
-                            /** @description The teacher's numbers (HolliHop's, the employees' list's), E.164: the office can say one is theirs (`PUT /v1/admin/teachers/{id}/phone-confirmed`) */
+                            /** @description The teacher's numbers (HolliHop's, the employees' list's), E.164: the office can say one is theirs (`PUT /v1/admin/teachers/{id}/phone-said`) */
                             numbers: string[];
                         }[];
-                        /** @description Numbers the office said are the teacher's, though somebody else has them too */
-                        confirmed_phones: {
+                        /** @description Numbers parents see though a student with the teacher's surname, or that student's parent, has them too: most likely the teacher's; the office can say that one isn't */
+                        family_phones: {
                             id: number;
                             name: string;
                             phone: string;
+                            others: {
+                                /** @enum {string} */
+                                kind: "student" | "parent";
+                                /** @description A parent's: their child's; null for somebody the admin may not see */
+                                name: string | null;
+                            }[];
+                        }[];
+                        /** @description What the office said of numbers somebody else has too */
+                        said_phones: {
+                            id: number;
+                            name: string;
+                            phone: string;
+                            /** @description The teacher's, or not (then parents never see it) */
+                            theirs: boolean;
                             by: string;
                             /** Format: date-time */
                             at: string;
@@ -33790,7 +33804,7 @@ export interface operations {
             503: components["responses"]["Error"];
         };
     };
-    adminConfirmTeacherPhone: {
+    adminSayTeacherPhone: {
         parameters: {
             query?: never;
             header: {
@@ -33807,6 +33821,7 @@ export interface operations {
             content: {
                 "application/json": {
                     phone: string;
+                    theirs: boolean;
                 };
             };
         };

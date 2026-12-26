@@ -2,7 +2,7 @@ import { CircleAlert } from 'lucide-react';
 import { Link } from 'react-router';
 
 import type { Schemas } from '../api/client';
-import { useConfirmTeacherPhone, useDataQuality, useMe, useMergeWebAccount } from '../api/hooks';
+import { useDataQuality, useMe, useMergeWebAccount, useSayTeacherPhone } from '../api/hooks';
 import { Empty, ErrorNotice, Loading, Notice, OfficeSelect, useOfficeParam, PageIcon } from '../components/ui';
 import { andList, msg, t, tx } from '../i18n';
 import { dateTime, shortDate } from '../lib/dates';
@@ -15,6 +15,7 @@ const PHONE: Record<string, string> = {
   phone_duplicate: msg('Phone number shared'),
   self_account_conflict: msg('Phone number of a web account'),
   phone_shared: msg('Somebody else has it too'),
+  phone_refused: msg('The office said it isn’t theirs'),
   parent_phone_missing: msg('No parent’s number'),
   parent_phone_shared: msg('One parent’s number on many students'),
   support_account_conflict: msg('Phone number of a support teacher’s account'),
@@ -77,9 +78,10 @@ export function IssuesPage() {
   const parents = all.filter((i) => i.kind.startsWith('parent_phone'));
   const numbers = data.data?.parent_numbers;
   const silent = data.data?.teachers_without_phone ?? [];
-  const said = data.data?.confirmed_phones ?? [];
+  const said = data.data?.said_phones ?? [];
+  const family = data.data?.family_phones ?? [];
   const without = data.data?.without_attendance;
-  const confirm = useConfirmTeacherPhone();
+  const confirm = useSayTeacherPhone();
   const canMerge = !!useMe().data?.rights.includes('merge_accounts');
   const merge = useMergeWebAccount();
   type Issue = (typeof people)[number];
@@ -331,7 +333,7 @@ export function IssuesPage() {
                                 className="btn small secondary"
                                 disabled={confirm.isPending}
                                 onClick={() => {
-                                  if (window.confirm(t('Is {phone} really {name}’s own number? All parents of their students will see it.', { phone: n, name: i.name }))) confirm.mutate({ id: i.id, phone: n });
+                                  if (window.confirm(t('Is {phone} really {name}’s own number? All parents of their students will see it.', { phone: n, name: i.name }))) confirm.mutate({ id: i.id, phone: n, theirs: true });
                                 }}>
                                 {t('It is the teacher’s')}
                               </button>
@@ -352,18 +354,37 @@ export function IssuesPage() {
               </table>
             </div>
             {confirm.isError && <ErrorNotice error={confirm.error} title={t('Couldn’t save')} />}
+            {family.length > 0 && (
+              <div className="stack" style={{ gap: 6 }}>
+                <p className="small muted" style={{ margin: 0 }}>
+                  {t('Parents see these, though a student with the teacher’s surname, or that student’s parent, has the number too. Look whether one is really somebody else’s, such as the other parent’s:')}
+                </p>
+                {family.map((x) => (
+                  <div key={x.id} className="toolbar small" style={{ alignItems: 'center' }}>
+                    <span>
+                      {x.name}, <span className="tabular">{x.phone}</span>
+                    </span>
+                    <span className="faint">{andList([...new Set(x.others.map(holder))])}</span>
+                    <button className="btn small secondary" disabled={confirm.isPending} onClick={() => confirm.mutate({ id: x.id, phone: x.phone, theirs: false })}>
+                      {t('It isn’t the teacher’s')}
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
             {said.length > 0 && (
               <div className="stack" style={{ gap: 6 }}>
                 <p className="small muted" style={{ margin: 0 }}>
-                  {t('Numbers the office said are the teacher’s:')}
+                  {t('What the office said of numbers:')}
                 </p>
                 {said.map((x) => (
                   <div key={x.id} className="toolbar small" style={{ alignItems: 'center' }}>
                     <span>
                       {x.name}, <span className="tabular">{x.phone}</span>
                     </span>
+                    <span className={`chip ${x.theirs ? 'success' : 'plain'}`}>{x.theirs ? t('The teacher’s') : t('Not the teacher’s')}</span>
                     <span className="faint">{t('{name}, {when}', { name: x.by, when: dateTime(x.at) })}</span>
-                    <button className="btn small secondary" disabled={confirm.isPending} onClick={() => confirm.mutate({ id: x.id, phone: null })}>
+                    <button className="btn small secondary" disabled={confirm.isPending} onClick={() => confirm.mutate({ id: x.id, phone: x.phone, theirs: null })}>
                       {t('Take back')}
                     </button>
                   </div>

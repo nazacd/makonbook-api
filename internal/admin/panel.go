@@ -63,8 +63,8 @@ func (h *Handler) registerPanel(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/admin/hollihop/writes", hh(h.writes))
 	mux.HandleFunc("POST /v1/admin/hollihop/writes/{id}/retry", hh(h.retryWrite))
 	mux.HandleFunc("GET /v1/admin/data-quality", hh(h.dataQuality))
-	mux.HandleFunc("PUT /v1/admin/teachers/{id}/phone-confirmed", hh(h.confirmPhone))
-	mux.HandleFunc("DELETE /v1/admin/teachers/{id}/phone-confirmed", hh(h.takeBackPhone))
+	mux.HandleFunc("PUT /v1/admin/teachers/{id}/phone-said", hh(h.sayPhone))
+	mux.HandleFunc("DELETE /v1/admin/teachers/{id}/phone-said", hh(h.takeBackPhone))
 	mux.HandleFunc("POST /v1/admin/data-quality/issues/{id}/merge", h.Need(RightMergeAccounts)(h.mergeWebAccount))
 
 	access := h.Need(RightAccess)
@@ -262,8 +262,10 @@ type dataQualityResponse struct {
 	// TeachersWithoutPhone: teachers whose students' parents see no number to
 	// call (spec 12.7).
 	TeachersWithoutPhone []people.TeacherWithoutPhone `json:"teachers_without_phone"`
-	// ConfirmedPhones: numbers the office said are the teachers'.
-	ConfirmedPhones []people.ConfirmedPhone `json:"confirmed_phones"`
+	// SaidPhones: numbers the office said are the teachers', or aren't.
+	// FamilyPhones: shown though a student of the same surname has them too.
+	SaidPhones   []people.SaidPhone   `json:"said_phones"`
+	FamilyPhones []people.FamilyPhone `json:"family_phones"`
 	// WithoutAttendance: groups whose attendance nobody takes in the app.
 	WithoutAttendance attendance.Without `json:"without_attendance"`
 }
@@ -297,9 +299,14 @@ func (h *Handler) dataQuality(w http.ResponseWriter, r *http.Request) {
 		h.internal(w, r, "teachers without a phone", err)
 		return
 	}
-	said, err := h.panel.People.ConfirmedPhones(r.Context(), sc, today)
+	said, err := h.panel.People.SaidPhones(r.Context(), sc, today)
 	if err != nil {
-		h.internal(w, r, "teachers' confirmed phones", err)
+		h.internal(w, r, "what was said of teachers' phones", err)
+		return
+	}
+	family, err := h.panel.People.FamilyPhones(r.Context(), sc, today)
+	if err != nil {
+		h.internal(w, r, "teachers' family phones", err)
 		return
 	}
 	without, err := h.panel.Attendance.Without(r.Context(), sc, today)
@@ -308,15 +315,16 @@ func (h *Handler) dataQuality(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	httpx.WriteJSON(w, r, http.StatusOK, dataQualityResponse{Groups: groups, Issues: issues, ParentNumbers: numbers, TeachersWithoutPhone: silent,
-		ConfirmedPhones: said, WithoutAttendance: without})
+		SaidPhones: said, FamilyPhones: family, WithoutAttendance: without})
 }
 
-// confirmPhone: the office says that a number is the teacher's, though somebody
-// else has it too (spec 12.7).
-func (h *Handler) confirmPhone(w http.ResponseWriter, r *http.Request) {
+// sayPhone: the office says of a number somebody else has too that it is the
+// teacher's, or that it isn't (spec 12.7).
+func (h *Handler) sayPhone(w http.ResponseWriter, r *http.Request) {
 	p, _ := PrincipalFrom(r.Context())
 	var req struct {
-		Phone string `json:"phone"`
+		Phone  string `json:"phone"`
+		Theirs *bool  `json:"theirs"`
 	}
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 32)
 	if err != nil {
@@ -326,8 +334,12 @@ func (h *Handler) confirmPhone(w http.ResponseWriter, r *http.Request) {
 	if !httpx.DecodeJSON(w, r, &req) {
 		return
 	}
+	if req.Theirs == nil {
+		httpx.WriteError(w, r, http.StatusBadRequest, httpx.CodeBadRequest, "theirs: true or false")
+		return
+	}
 	today, _ := h.day("")
-	h.phoneSaid(w, r, h.panel.People.ConfirmPhone(r.Context(), p.Scope(), p.Name, int32(id), req.Phone, today))
+	h.phoneSaid(w, r, h.panel.People.SayPhone(r.Context(), p.Scope(), p.Name, int32(id), req.Phone, *req.Theirs, today))
 }
 
 // takeBackPhone takes that word back.

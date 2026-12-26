@@ -178,14 +178,14 @@ UPDATE teachers SET telegram_username = 'dilnoza_a', telegram_confirmed_at = now
 		phone string
 		want  int
 	}{"examiner": {"+998900000003", 403}, "buxoro": {"+998900000003", 404}, "novza": {"+998900000004", 422}, "manager": {"+998900000003", 204}} {
-		if s, b := p.do("PUT", "/v1/admin/teachers/3/phone-confirmed", who, "", map[string]any{"phone": c.phone}); s != c.want {
+		if s, b := p.do("PUT", "/v1/admin/teachers/3/phone-said", who, "", map[string]any{"phone": c.phone, "theirs": true}); s != c.want {
 			t.Errorf("%s says %s is teacher 3's: %d %v", who, c.phone, s, b)
 		}
 	}
-	if s, b := p.do("GET", "/v1/admin/data-quality", "novza", "", nil); s != 200 || len(b["confirmed_phones"].([]any)) != 1 || at(b["confirmed_phones"].([]any)[0].(map[string]any), "by") != "Manager M" {
-		t.Errorf("who said it: %v", b["confirmed_phones"])
+	if s, b := p.do("GET", "/v1/admin/data-quality", "novza", "", nil); s != 200 || len(b["said_phones"].([]any)) != 1 || at(b["said_phones"].([]any)[0].(map[string]any), "by") != "Manager M" {
+		t.Errorf("who said it: %v", b["said_phones"])
 	}
-	if s, _ := p.do("DELETE", "/v1/admin/teachers/3/phone-confirmed", "novza", "", nil); s != 204 {
+	if s, _ := p.do("DELETE", "/v1/admin/teachers/3/phone-said", "novza", "", nil); s != 204 {
 		t.Errorf("taken back: %d", s)
 	}
 	// Groups whose attendance nobody takes in the app.

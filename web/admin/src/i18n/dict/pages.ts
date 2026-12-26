@@ -770,8 +770,7 @@ export const ru: Dict = {
   'Is {phone} really {name}’s own number? All parents of their students will see it.':
     '{phone} действительно собственный номер преподавателя {name}? Его увидят все родители учеников.',
   'It is the teacher’s': 'Это его номер',
-  'Numbers the office said are the teacher’s:':
-    'Номера, про которые администрация сказала, что они преподавателя:',
+  'What the office said of numbers:': 'Что администрация сказала о номерах:',
   'Take back':
     'Отменить',
   'Groups without attendance in the app':
@@ -784,6 +783,17 @@ export const ru: Dict = {
     'Пропуски в HolliHop',
   'Every group with lessons has attendance in the app.':
     'У всех групп с уроками есть посещаемость в приложении.',
+
+  'Not the teacher’s':
+    'Не преподавателя',
+  'The teacher’s':
+    'Преподавателя',
+  'It isn’t the teacher’s':
+    'Это не его номер',
+  'The office said it isn’t theirs':
+    'Администрация сказала, что это не его номер',
+  'Parents see these, though a student with the teacher’s surname, or that student’s parent, has the number too. Look whether one is really somebody else’s, such as the other parent’s:':
+    'Родители видят эти номера, хотя такой же есть у ученика с фамилией преподавателя или у его родителя. Проверьте, не чужой ли это номер, например второго родителя:',
 };
 
 export const uz: Dict = {
@@ -1496,8 +1506,7 @@ export const uz: Dict = {
   'Is {phone} really {name}’s own number? All parents of their students will see it.':
     '{phone} haqiqatan ham {name}ning oʻz raqamimi? Uni oʻquvchilarining barcha ota-onalari koʻradi.',
   'It is the teacher’s': 'Oʻzining raqami',
-  'Numbers the office said are the teacher’s:':
-    'Maʼmuriyat oʻqituvchiniki deb tasdiqlagan raqamlar:',
+  'What the office said of numbers:': 'Maʼmuriyat raqamlar haqida aytgani:',
   'Take back':
     'Bekor qilish',
   'Groups without attendance in the app':
@@ -1510,4 +1519,15 @@ export const uz: Dict = {
     'HolliHopda qoldirilgan darslar',
   'Every group with lessons has attendance in the app.':
     'Darslari bor barcha guruhlarning ilovada davomati bor.',
+
+  'Not the teacher’s':
+    'Oʻqituvchiniki emas',
+  'The teacher’s':
+    'Oʻqituvchiniki',
+  'It isn’t the teacher’s':
+    'Oʻzining raqami emas',
+  'The office said it isn’t theirs':
+    'Maʼmuriyat bu uning raqami emas degan',
+  'Parents see these, though a student with the teacher’s surname, or that student’s parent, has the number too. Look whether one is really somebody else’s, such as the other parent’s:':
+    'Ota-onalar bu raqamlarni koʻradi, lekin oʻqituvchi familiyasidagi oʻquvchida yoki uning ota-onasida ham shu raqam bor. Boshqa odamniki, masalan ikkinchi ota-onaniki emasligini tekshiring:',
 };

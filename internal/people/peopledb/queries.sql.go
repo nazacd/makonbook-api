@@ -171,23 +171,6 @@ func (q *Queries) ClearTeacherLoginPhones(ctx context.Context, arg ClearTeacherL
 	return err
 }
 
-const confirmPhone = `-- name: ConfirmPhone :exec
-UPDATE teachers SET phone_confirmed = $1, phone_confirmed_by = $2,
-    phone_confirmed_at = CASE WHEN $1::text IS NOT NULL THEN now() END, updated_at = now()
-WHERE id = $3
-`
-
-type ConfirmPhoneParams struct {
-	Phone  pgtype.Text
-	ByName pgtype.Text
-	ID     int32
-}
-
-func (q *Queries) ConfirmPhone(ctx context.Context, arg ConfirmPhoneParams) error {
-	_, err := q.db.Exec(ctx, confirmPhone, arg.Phone, arg.ByName, arg.ID)
-	return err
-}
-
 const confirmTelegram = `-- name: ConfirmTelegram :execrows
 UPDATE teachers SET telegram_confirmed_at = coalesce(telegram_confirmed_at, now()), updated_at = now()
 WHERE id = $1 AND source = 'hollihop' AND lower(telegram_username) = lower($2::text)
@@ -1844,6 +1827,30 @@ func (q *Queries) ResolveIssuesExcept(ctx context.Context, arg ResolveIssuesExce
 	return result.RowsAffected(), nil
 }
 
+const sayPhone = `-- name: SayPhone :exec
+UPDATE teachers SET phone_said = $1, phone_said_theirs = $2, phone_said_by = $3,
+    phone_said_at = CASE WHEN $1::text IS NOT NULL THEN now() END, updated_at = now()
+WHERE id = $4
+`
+
+type SayPhoneParams struct {
+	Phone  pgtype.Text
+	Theirs pgtype.Bool
+	ByName pgtype.Text
+	ID     int32
+}
+
+// What the office says of a number; without one: its word is taken back.
+func (q *Queries) SayPhone(ctx context.Context, arg SayPhoneParams) error {
+	_, err := q.db.Exec(ctx, sayPhone,
+		arg.Phone,
+		arg.Theirs,
+		arg.ByName,
+		arg.ID,
+	)
+	return err
+}
+
 const selfStudentByPhone = `-- name: SelfStudentByPhone :one
 SELECT client_id FROM students
 WHERE source = 'self' AND login_phone = $1 AND deactivated_at IS NULL
@@ -2300,7 +2307,7 @@ const teacherCards = `-- name: TeacherCards :many
 
 SELECT t.id, t.first_name, t.last_name, t.phone_raw, coalesce(s.phone, '')::text AS staff_phone,
        coalesce(t.telegram_username, '')::text AS telegram_username, (t.telegram_confirmed_at IS NOT NULL)::bool AS telegram_confirmed,
-       coalesce(t.phone_confirmed, '')::text AS phone_confirmed, coalesce(t.phone_confirmed_by, '')::text AS phone_confirmed_by, t.phone_confirmed_at,
+       coalesce(t.phone_said, '')::text AS phone_said, coalesce(t.phone_said_theirs, false)::bool AS phone_said_theirs, coalesce(t.phone_said_by, '')::text AS phone_said_by, t.phone_said_at,
        coalesce(p.photo_id, '')::text AS photo_id
 FROM teachers t
 LEFT JOIN staff s ON s.teacher_id = t.id AND s.left_at IS NULL
@@ -2317,9 +2324,10 @@ type TeacherCardsRow struct {
 	StaffPhone        string
 	TelegramUsername  string
 	TelegramConfirmed bool
-	PhoneConfirmed    string
-	PhoneConfirmedBy  string
-	PhoneConfirmedAt  pgtype.Timestamptz
+	PhoneSaid         string
+	PhoneSaidTheirs   bool
+	PhoneSaidBy       string
+	PhoneSaidAt       pgtype.Timestamptz
 	PhotoID           string
 }
 
@@ -2344,9 +2352,10 @@ func (q *Queries) TeacherCards(ctx context.Context, ids []int32) ([]TeacherCards
 			&i.StaffPhone,
 			&i.TelegramUsername,
 			&i.TelegramConfirmed,
-			&i.PhoneConfirmed,
-			&i.PhoneConfirmedBy,
-			&i.PhoneConfirmedAt,
+			&i.PhoneSaid,
+			&i.PhoneSaidTheirs,
+			&i.PhoneSaidBy,
+			&i.PhoneSaidAt,
 			&i.PhotoID,
 		); err != nil {
 			return nil, err

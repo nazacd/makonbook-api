@@ -729,7 +729,7 @@ SELECT office_id FROM support_teachers WHERE teacher_id = @teacher_id;
 -- name: TeacherCards :many
 SELECT t.id, t.first_name, t.last_name, t.phone_raw, coalesce(s.phone, '')::text AS staff_phone,
        coalesce(t.telegram_username, '')::text AS telegram_username, (t.telegram_confirmed_at IS NOT NULL)::bool AS telegram_confirmed,
-       coalesce(t.phone_confirmed, '')::text AS phone_confirmed, coalesce(t.phone_confirmed_by, '')::text AS phone_confirmed_by, t.phone_confirmed_at,
+       coalesce(t.phone_said, '')::text AS phone_said, coalesce(t.phone_said_theirs, false)::bool AS phone_said_theirs, coalesce(t.phone_said_by, '')::text AS phone_said_by, t.phone_said_at,
        coalesce(p.photo_id, '')::text AS photo_id
 FROM teachers t
 LEFT JOIN staff s ON s.teacher_id = t.id AND s.left_at IS NULL
@@ -787,7 +787,8 @@ SELECT EXISTS (SELECT 1 FROM teachers WHERE lower(telegram_username) = lower(@us
 UPDATE teachers SET telegram_confirmed_at = coalesce(telegram_confirmed_at, now()), updated_at = now()
 WHERE id = @id AND source = 'hollihop' AND lower(telegram_username) = lower(@username::text);
 
--- name: ConfirmPhone :exec
-UPDATE teachers SET phone_confirmed = sqlc.narg('phone'), phone_confirmed_by = sqlc.narg('by_name'),
-    phone_confirmed_at = CASE WHEN sqlc.narg('phone')::text IS NOT NULL THEN now() END, updated_at = now()
+-- What the office says of a number; without one: its word is taken back.
+-- name: SayPhone :exec
+UPDATE teachers SET phone_said = sqlc.narg('phone'), phone_said_theirs = sqlc.narg('theirs'), phone_said_by = sqlc.narg('by_name'),
+    phone_said_at = CASE WHEN sqlc.narg('phone')::text IS NOT NULL THEN now() END, updated_at = now()
 WHERE id = @id;

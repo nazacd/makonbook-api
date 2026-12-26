@@ -2387,16 +2387,16 @@ export function useDeleteEmployee() {
   });
 }
 
-/** The office says that a number is the teacher's, though somebody else has it too (phone null: takes that back). */
-export function useConfirmTeacherPhone() {
+/** The office says of a number somebody else has too that it is the teacher's, or isn't (theirs null: takes that back). */
+export function useSayTeacherPhone() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: ({ id, phone }: { id: number; phone: string | null }) => {
+    mutationFn: ({ id, phone, theirs }: { id: number; phone: string; theirs: boolean | null }) => {
       const params = { header: CSRF, path: { id } };
       return call(
-        phone === null
-          ? api.DELETE("/v1/admin/teachers/{id}/phone-confirmed", { params })
-          : api.PUT("/v1/admin/teachers/{id}/phone-confirmed", { params, body: { phone } }),
+        theirs === null
+          ? api.DELETE("/v1/admin/teachers/{id}/phone-said", { params })
+          : api.PUT("/v1/admin/teachers/{id}/phone-said", { params, body: { phone, theirs } }),
       );
     },
     onSuccess: () => qc.invalidateQueries({ queryKey: ["data-quality"] }),
