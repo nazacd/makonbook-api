@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/anthropics/anthropic-sdk-go/v2"
 )
@@ -58,6 +59,8 @@ type RequestError struct {
 	RequestID string
 	Message   string // the provider's words about the request
 	TokensOut int64
+	// Tried: the usual model gave nothing to use before this one failed.
+	Tried bool
 
 	Why error // ErrAway, ErrOffice or another
 }
@@ -94,6 +97,77 @@ func PageAsked(ctx context.Context) int {
 	return a.page
 }
 
+// tries are the things the usual model gave nothing to use for, kept while a
+// reading waits: they go to the second model at once, and aren't paid twice.
+type tries struct {
+	mu   sync.Mutex
+	keys []string
+}
+
+type triesKey struct{}
+
+func (t *tries) list() []string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return slices.Clone(t.keys)
+}
+
+// asked is the context of a first request, by a key of what it asks; note is
+// told how it ended.
+func asked(ctx context.Context, key string, page int) (first context.Context, note func(error)) {
+	t, _ := ctx.Value(triesKey{}).(*tries)
+	if t == nil {
+		return withAsking(ctx, page, false), func(error) {}
+	}
+	return withAsking(ctx, page, slices.Contains(t.list(), key)), func(err error) {
+		var failed *RequestError
+		if errors.As(err, &failed) && failed.Tried {
+			t.mu.Lock()
+			defer t.mu.Unlock()
+			if !slices.Contains(t.keys, key) {
+				t.keys = append(t.keys, key)
+			}
+		}
+	}
+}
+
+// Meter is asked before each request whether it may be sent, with the model
+// and the room for its answer, and told afterwards what it used and whether
+// the model answered, usably or not.
+type Meter func(ctx context.Context, model string, room int64) (done func(u Usage, answered bool) error, err error)
+
+type meterKey struct{}
+
+// WithMeter meters every request of a homework's reader.
+func WithMeter(ctx context.Context, m Meter) context.Context {
+	return context.WithValue(ctx, meterKey{}, m)
+}
+
+// Metered sends one request through the context's meter.
+func Metered(ctx context.Context, model string, room int64, send func() (Usage, error)) (Usage, error) {
+	meter, ok := ctx.Value(meterKey{}).(Meter)
+	if !ok {
+		return send()
+	}
+	done, err := meter(ctx, model, room)
+	if err != nil {
+		return Usage{}, err
+	}
+	u, err := send()
+	var failed *RequestError
+	answered := err == nil || (errors.As(err, &failed) && failed.Status == http.StatusOK && !errors.Is(err, ErrAway) && !errors.Is(err, ErrOffice))
+	if e := done(u, answered); e != nil {
+		return u, e
+	}
+	return u, err
+}
+
+// notAnswered is a homework's request the provider refused or left
+// unanswered, before it is known what that means (requestFailed).
+type notAnswered struct{ err error }
+
+func (e *notAnswered) Error() string { return e.err.Error() }
+
 type failedKey struct{}
 
 // WithFailed has told told of each request that failed inside another: the
@@ -101,6 +175,13 @@ type failedKey struct{}
 // isn't told.)
 func WithFailed(ctx context.Context, told func(*RequestError)) context.Context {
 	return context.WithValue(ctx, failedKey{}, told)
+}
+
+// TellFailed tells of such a request.
+func TellFailed(ctx context.Context, e *RequestError) {
+	if told, ok := ctx.Value(failedKey{}).(func(*RequestError)); ok {
+		told(e)
+	}
 }
 
 // twice asks, and when the answer can't be used asks the second model, with
@@ -116,8 +197,8 @@ func (c *Claude) twice(ctx context.Context, p anthropic.BetaMessageNewParams, sc
 		if errors.As(first, &failed); !errors.Is(first, errUnusable) && (failed == nil || failed.Office != OfficeModel) {
 			return u, first
 		}
-		if told, ok := ctx.Value(failedKey{}).(func(*RequestError)); ok && failed != nil {
-			told(failed)
+		if failed != nil {
+			TellFailed(ctx, failed)
 		}
 	}
 	second := c.with(SecondModel)
@@ -128,14 +209,11 @@ func (c *Claude) twice(ctx context.Context, p anthropic.BetaMessageNewParams, sc
 	p.Model, p.MaxTokens, p.Betas, p.Fallbacks = like.Model, like.MaxTokens, like.Betas, like.Fallbacks
 	again, err := second.once(ctx, p, schema, out)
 	u.add(again)
-	if errors.Is(first, errUnusable) && ctx.Err() == nil && (errors.Is(err, ErrOffice) || errors.Is(err, ErrAway)) {
-		// The first model did answer: a second that can't be had is no reason
-		// to wait.
-		var failed *RequestError
-		if errors.As(err, &failed) {
-			failed.Why = errRequest
-		} else {
-			err = fmt.Errorf("%w: %w", errRequest, err)
+	var failed *RequestError
+	if errors.Is(first, errUnusable) && errors.As(err, &failed) {
+		failed.Tried = true
+		if failed.Office == OfficeModel {
+			failed.Why = errRequest // the first model does answer: no reason to wait
 		}
 	}
 	return u, err
@@ -205,18 +283,28 @@ func (c *Claude) requestFailed(ctx context.Context, err error) (Usage, error) {
 		office(OfficeModel)
 	case strings.Contains(code, "on_hold"):
 		office(OfficeAccount)
+	case ctx.Value(probingKey{}) != nil && (api.StatusCode == http.StatusBadRequest || kind == "invalid_request_error"):
+		e.Why = errRequest // the smallest request itself
 	case api.StatusCode == http.StatusBadRequest, kind == "invalid_request_error":
 		// No credit is told like this too, in words that may change. So the
 		// smallest request there is tells whether the fault is this one's.
 		u, probe := c.probe(ctx)
 		var refused *RequestError
-		if errors.As(probe, &refused) && refused.Status >= 400 && refused.Status < 500 && !errors.Is(refused, ErrAway) {
+		switch {
+		case probe == nil:
+			e.Why = errRequest
+		case !errors.As(probe, &refused):
+			return u, probe // the meter, or the reading was stopped
+		case refused.Status == http.StatusOK && !errors.Is(refused, ErrAway) && !errors.Is(refused, ErrOffice):
+			e.Why = errRequest // the smallest request is answered, somehow
+		case errors.Is(refused, ErrAway):
+			e.Why = ErrAway // it isn't known: asked again later
+		default:
 			if refused.Why = ErrOffice; refused.Office == "" {
 				refused.Office = OfficeAccount
 			}
 			return u, refused
 		}
-		e.Why = errRequest
 		return u, e
 	case api.StatusCode >= 400 && api.StatusCode < 500 && api.StatusCode != http.StatusRequestTimeout && api.StatusCode != http.StatusConflict && api.StatusCode != http.StatusTooManyRequests:
 		e.Why = errRequest
@@ -230,9 +318,6 @@ type probingKey struct{}
 
 // probe asks next to nothing in the way the other requests are asked.
 func (c *Claude) probe(ctx context.Context) (Usage, error) {
-	if ctx.Value(probingKey{}) != nil {
-		return Usage{}, errRequest
-	}
 	var out struct{ OK bool }
 	u, err := c.once(context.WithValue(ctx, probingKey{}, true), c.params(anthropic.BetaOutputConfigEffortLow, 2000, homeworkReader, anthropic.NewBetaTextBlock(`Answer {"ok": true}.`)),
 		ordered(field{"ok", boolean}), &out)

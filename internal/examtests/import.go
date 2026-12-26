@@ -138,7 +138,7 @@ type Book interface {
 	// Short: fewer questions were read than the PDF seems to have; missing
 	// are the labels of the others, "" for one without, as far as known.
 	// skipped are numbers its row leaves out, which nobody saw.
-	Short(ctx context.Context, read, seen int, missing, skipped []string) error
+	Short(ctx context.Context, read, seen int, missing, skipped []string, gone []int) error
 }
 
 // Outcome is a question's answer as its solutions and the source's key
@@ -297,6 +297,8 @@ type importState struct {
 	Got     int       `json:"got,omitempty"`
 	Missing []string  `json:"missing,omitempty"`
 	Skipped []string  `json:"skipped,omitempty"`
+	Gone    []int     `json:"gone,omitempty"`  // pages that couldn't be read
+	Tried   []string  `json:"tried,omitempty"` // what the usual model gave nothing to use for (tries)
 }
 
 const (
@@ -309,12 +311,24 @@ const (
 
 // Run reads the book's PDF into its questions, from where data (the last
 // Progress saved) says an earlier run stopped.
-func (s *Importer) Run(ctx context.Context, b Book, data []byte) error {
+func (s *Importer) Run(ctx context.Context, b Book, data []byte) (ended error) {
 	var st importState
 	_ = json.Unmarshal(data, &st)
+	useless := &tries{keys: st.Tried}
+	var last Progress
 	save := func(step string, done, total int, u Usage) error {
+		st.Tried = useless.list()
 		data, _ := json.Marshal(st)
+		last = Progress{Step: step, Done: done, Total: total}
 		return b.Save(ctx, Progress{Step: step, Done: done, Total: total, Data: data, Usage: u})
+	}
+	if s.Counter != nil {
+		ctx = context.WithValue(ctx, triesKey{}, useless)
+		defer func() {
+			if ended != nil && ctx.Err() == nil && len(useless.list()) > len(st.Tried) {
+				_ = save(last.Step, last.Done, last.Total, Usage{})
+			}
+		}()
 	}
 	var original []byte
 	pdf := func() ([]byte, error) {
@@ -336,7 +350,9 @@ func (s *Importer) Run(ctx context.Context, b Book, data []byte) error {
 		if err != nil {
 			return err
 		}
-		o, u, err := s.Reader.Outline(ctx, body, pages, b.Subject())
+		first, note := asked(ctx, "outline", 0)
+		o, u, err := s.Reader.Outline(first, body, pages, b.Subject())
+		note(err)
 		if s.Counter != nil && err != nil && !stops(ctx, err) {
 			// Without it, all pages are one part.
 			s.Log.Warn("homework: read without its parts", "err", err)
@@ -417,13 +433,16 @@ func (s *Importer) Run(ctx context.Context, b Book, data []byte) error {
 			if st.Part == nil {
 				st.Part = &partRead{}
 			}
-			var missing, skipped []string
-			read, missing, skipped, err = s.readPart(ctx, part, b.Subject(), st.Read, m, st.Part, s.MaxQuestions-st.Got, func(pages int) error {
+			var short shortOf
+			read, short, err = s.readPart(ctx, part, b.Subject(), st.Read, m, st.Part, s.MaxQuestions-st.Got, func(pages int) error {
 				return save("read", pagesBefore+pages, allPages, Usage{})
 			})
 			if err == nil {
-				st.Got += len(read) - len(missing)
-				st.Missing, st.Skipped = append(st.Missing, missing...), append(st.Skipped, skipped...)
+				st.Got += len(read) - len(short.missing) - short.blank
+				st.Missing, st.Skipped = append(st.Missing, short.missing...), append(st.Skipped, short.skipped...)
+				for _, p := range short.gone {
+					st.Gone = append(st.Gone, m.First+p-1)
+				}
 				for i := range read {
 					read[i] = allFigures(read[i])
 				}
@@ -480,7 +499,9 @@ func (s *Importer) Run(ctx context.Context, b Book, data []byte) error {
 			if err != nil {
 				return err
 			}
-			answers, u, err := s.Reader.ReadKey(ctx, part, o.Modules)
+			first, note := asked(ctx, "key", 0)
+			answers, u, err := s.Reader.ReadKey(first, part, o.Modules)
+			note(err)
 			if s.Counter != nil && err != nil && !stops(ctx, err) {
 				answers, err = s.keyByPage(ctx, part, o)
 			}
@@ -619,8 +640,8 @@ func (s *Importer) Run(ctx context.Context, b Book, data []byte) error {
 		if s.Counter != nil {
 			got, seen = st.Got, st.Got+len(st.Missing)
 		}
-		if got < seen || len(st.Skipped) > 0 {
-			if err := b.Short(ctx, got, seen, st.Missing, st.Skipped); err != nil {
+		if got < seen || len(st.Skipped) > 0 || len(st.Gone) > 0 {
+			if err := b.Short(ctx, got, seen, st.Missing, st.Skipped, st.Gone); err != nil {
 				return err
 			}
 		}
@@ -856,7 +877,9 @@ func (s *Importer) readPage(ctx context.Context, part []byte, in ReadInput) ([]R
 		return s.Reader.Read(ctx, part, in)
 	}
 	at := in.FirstPage + in.Page - 1 // in the PDF
-	read, spent, err := s.Reader.Read(withAsking(ctx, at, false), part, in)
+	first, note := asked(ctx, fmt.Sprintf("read/%d/%t", at, len(in.Labels) > 0), at)
+	read, spent, err := s.Reader.Read(first, part, in)
+	note(err)
 	if err == nil || stops(ctx, err) {
 		return read, spent, err
 	}

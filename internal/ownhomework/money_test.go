@@ -1,10 +1,13 @@
 package ownhomework
 
 import (
+	"context"
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/nazacd/makonbook-api/internal/examtests"
 )
@@ -85,7 +88,7 @@ func TestMonthsMoney(t *testing.T) {
 
 	// The money goes faster than was thought: the reading stops before its next
 	// request, and the second before its first, and both say so kindly.
-	w.reader.onSolve = func() { spent(800_000) }
+	w.reader.onSolve = func() { spent(900_000) }
 	w.work()
 	x := w.do(200, "GET", base+"/sets/"+one["id"].(string), w.teacher, nil)
 	if p := obj(x["progress"]); x["state"] != "reading" || p["waiting"] != "school" || !strings.Contains(p["text"].(string), "The school has to look at this") {
@@ -94,7 +97,7 @@ func TestMonthsMoney(t *testing.T) {
 	if n := value[string](w, `SELECT string_agg(code || ' ' || (told_at IS NOT NULL), ',') FROM homework_office_problems WHERE over_at IS NULL`); n != "month_limit true" {
 		t.Errorf("the office: %s", n)
 	}
-	if n := value[int64](w, `SELECT sum(cost_micro)::bigint FROM homework_costs`); n > 1_000_000 {
+	if n := value[int64](w, `SELECT sum(cost_micro)::bigint FROM homework_costs`); n > 1_100_000 {
 		t.Errorf("spent %d", n)
 	}
 
@@ -128,7 +131,9 @@ func TestCostNotWritten(t *testing.T) {
 	}
 }
 
-// What the requests running now may cost is held back from the others.
+// What the requests running now may cost at the most is held back: one that
+// doesn't fit beside them waits for them, and alone it goes while there is
+// money at all. So the limit is passed by one request at the most.
 func TestHold(t *testing.T) {
 	w := newWorld(t)
 	w.exec(`UPDATE homework_settings SET month_dollars = 1`)
@@ -136,11 +141,56 @@ func TestHold(t *testing.T) {
 	if err := w.svc.hold(ctx, 600_000); err != nil {
 		t.Fatal(err)
 	}
-	if err := w.svc.hold(ctx, 600_000); problemOf(err) != "month_limit" {
-		t.Errorf("both at once: %v", err)
+	next := make(chan error)
+	go func() { next <- w.svc.hold(ctx, 600_000) }()
+	select {
+	case err := <-next:
+		t.Fatalf("both at once: %v", err)
+	case <-time.After(200 * time.Millisecond):
+	}
+	if err := w.svc.hold(ctx, 300_000); err != nil {
+		t.Errorf("a small one beside it: %v", err)
 	}
 	w.svc.release(600_000)
-	if err := w.svc.hold(ctx, 600_000); err != nil {
+	if err := <-next; err != nil {
 		t.Errorf("afterwards: %v", err)
+	}
+	w.svc.release(600_000)
+	w.svc.release(300_000)
+	if err := w.svc.hold(ctx, 5_000_000); err != nil {
+		t.Errorf("a large one alone: %v", err)
+	}
+	stopped, cancel := context.WithCancel(ctx)
+	cancel()
+	if err := w.svc.hold(stopped, 600_000); err == nil {
+		t.Error("held for a reading that was stopped")
+	}
+	w.svc.release(5_000_000)
+	w.exec(`INSERT INTO homework_imports (id, teacher_id) VALUES (900, 10)`)
+	w.exec(`INSERT INTO homework_costs (import_id, month, step, cost_micro) VALUES (900, '2027-01-01', 'read', 1000000)`)
+	if err := w.svc.hold(ctx, 1); problemOf(err) != "month_limit" {
+		t.Errorf("nothing left: %v", err)
+	}
+}
+
+// Two readings at once whose answers run on to the end of their room: the
+// month's limit is passed by one request at the most.
+func TestMonthNeverFarPassed(t *testing.T) {
+	w := newWorld(t)
+	w.exec(`UPDATE homework_settings SET month_dollars = 2`)
+	w.reader.room, w.reader.long = 16_000, true // $0.80 at the stand-in's price
+	w.upload(w.teacher, 1, madeUp(1001, 7))
+	w.upload(w.other, 2, madeUp(1002, 8))
+	var both sync.WaitGroup
+	for range 2 {
+		both.Go(func() { _, _ = w.svc.RunNext(t.Context()) })
+	}
+	both.Wait()
+	w.work()
+	if n := value[int64](w, `SELECT sum(cost_micro)::bigint FROM homework_costs`); n > 2_000_000+800_000 {
+		t.Errorf("spent %d of 2000000", n)
+	}
+	if n := value[int](w, `SELECT count(*) FROM homework_imports WHERE waiting = 'month_limit'`); n == 0 {
+		t.Error("none waits for money")
 	}
 }

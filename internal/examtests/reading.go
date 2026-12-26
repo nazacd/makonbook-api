@@ -25,6 +25,9 @@ import (
 type Listed struct {
 	Page  int    `json:"page"`
 	Label string `json:"label"`
+	// Lost: nobody listed it. Its page couldn't be read, and this is where to
+	// look (onGone).
+	Lost bool `json:"lost,omitempty"`
 }
 
 // CountInput asks for the questions on pages. Quick: by the cheapest model,
@@ -99,7 +102,13 @@ func (s *Importer) leftOut(ctx context.Context, b Book, pdf []byte, o *Outline, 
 			if stops(ctx, err) {
 				return err
 			}
+			// Nobody knows what is on them: they are read like the others.
 			s.Log.Warn("homework: pages not looked at again", "first", first, "last", last, "err", err)
+			for p := first; p <= last; p++ {
+				if p < o.KeyFirst || p > o.KeyLast {
+					found = append(found, Listed{Page: p - first + 1})
+				}
+			}
 		}
 		for _, l := range found {
 			if p := first + l.Page - 1; p >= first && p <= last {
@@ -121,11 +130,20 @@ func stops(ctx context.Context, err error) bool {
 	return ctx.Err() != nil || errors.Is(err, ErrStop) || errors.Is(err, ErrAway) || errors.Is(err, ErrOffice)
 }
 
+// shortOf is what a part's reading leaves to the teacher: the labels of what
+// was listed and isn't there, each with its place among the questions; the
+// pages that couldn't be read, with a place too, blank where nothing is known
+// of what is on it; and the numbers the sheet's own row leaves out and nobody
+// saw, which are told and are no question.
+type shortOf struct {
+	missing, skipped []string
+	gone             []int
+	blank            int
+}
+
 // readPart reads a part of a homework: page by page, then what a second count
-// says is missing. missing are the labels of what still isn't there; each has
-// its place among the questions, for the teacher to copy in. skipped are numbers
-// the sheet's own row leaves out and nobody saw: told, but no question.
-func (s *Importer) readPart(ctx context.Context, part []byte, subject string, index int, m OutlineModule, st *partRead, room int, keep func(pages int) error) (read []ReadQuestion, missing, skipped []string, err error) {
+// says is missing.
+func (s *Importer) readPart(ctx context.Context, part []byte, subject string, index int, m OutlineModule, st *partRead, room int, keep func(pages int) error) (read []ReadQuestion, short shortOf, err error) {
 	pages := m.Last - m.First + 1
 	base := ReadInput{Subject: subject, Module: index + 1, Title: strings.TrimSpace(m.Title), Pages: pages, FirstPage: m.First, Questions: m.Questions}
 	var spent Usage // each request is written down where it is made
@@ -151,30 +169,32 @@ func (s *Importer) readPart(ctx context.Context, part []byte, subject string, in
 	// The first page alone, so that the others find the PDF kept.
 	if len(asks) > 0 {
 		if err := s.ask(ctx, part, asks[:1], &spent, onPage, gone); err != nil {
-			return nil, nil, nil, err
+			return nil, short, err
 		}
 		if err := s.ask(ctx, part, asks[1:], &spent, onPage, gone); err != nil {
-			return nil, nil, nil, err
+			return nil, short, err
 		}
 	}
 	sort.SliceStable(st.Read, func(i, j int) bool { return st.Read[i].Page < st.Read[j].Page })
 	st.Read = noDoubles(st.Read)
 	if s.MaxQuestions > 0 && len(st.Read) > room {
-		return nil, nil, nil, &ImportError{Code: ImportTooMany, Message: fmt.Sprintf("the PDF has more than %d questions", s.MaxQuestions)}
+		return nil, short, &ImportError{Code: ImportTooMany, Message: fmt.Sprintf("the PDF has more than %d questions", s.MaxQuestions)}
 	}
 
 	if !st.Counted {
-		listed, _, err := s.Counter.Count(ctx, part, CountInput{Subject: subject, Pages: pages})
+		first, note := asked(ctx, fmt.Sprintf("count/%d", m.First), 0)
+		listed, _, err := s.Counter.Count(first, part, CountInput{Subject: subject, Pages: pages})
+		note(err)
 		if err != nil {
 			if stops(ctx, err) {
-				return nil, nil, nil, err
+				return nil, short, err
 			}
 			s.Log.Warn("homework: not counted again", "part", index+1, "err", err)
-			listed = onGone(st.Read, st.Gone)
+			listed = nil
 		}
 		st.Counted, st.Listed = true, listed
 		if err := keep(pages); err != nil {
-			return nil, nil, nil, err
+			return nil, short, err
 		}
 	}
 
@@ -191,6 +211,10 @@ func (s *Importer) readPart(ctx context.Context, part []byte, subject string, in
 		st.Listed[i].Label = labels[i]
 	}
 	st.Listed = questionsOnly(st.Read, st.Listed)
+	if lost := onGone(st.Read, st.Listed, st.Gone); len(lost) > 0 {
+		st.Listed = append(st.Listed, lost...)
+		sort.SliceStable(st.Listed, func(i, j int) bool { return st.Listed[i].Page < st.Listed[j].Page })
+	}
 
 	// What is missing, or was read only in part, once more.
 	want := append(notRead(st.Read, st.Listed), gaps(st.Read, st.Listed)...)
@@ -228,43 +252,57 @@ func (s *Importer) readPart(ctx context.Context, part []byte, subject string, in
 		st.Again = append(st.Again, in.Page)
 		return keep(pages)
 	}, nil); err != nil {
-		return nil, nil, nil, err
+		return nil, short, err
 	}
 
 	// Only what was read says whether the sheet can be read: a list that
 	// doesn't agree with it is no reason to refuse it.
 	if got := wholeCount(st.Read); (got == 0 && len(st.Gone) == 0) || got*100 < len(st.Read)*s.readWhole() {
-		return nil, nil, nil, &ImportError{Code: ImportUnread, Message: fmt.Sprintf("Pages %d to %d: %s", m.First, m.Last, s.short(st.Read, len(st.Read)))}
+		return nil, short, &ImportError{Code: ImportUnread, Message: fmt.Sprintf("Pages %d to %d: %s", m.First, m.Last, s.short(st.Read, len(st.Read)))}
 	}
-	read, missing = inOrder(st.Read, st.Listed, notRead(st.Read, st.Listed))
+	lost := notRead(st.Read, st.Listed)
+	read, short.missing = inOrder(st.Read, st.Listed, lost, m.First-1)
+	short.gone = slices.Sorted(slices.Values(st.Gone))
+	for _, l := range lost {
+		if l.Lost && l.Label == "" {
+			short.blank++
+		}
+	}
 	for _, l := range gaps(st.Read, st.Listed) {
-		skipped = append(skipped, l.Label) // nobody saw it, asked for twice
+		short.skipped = append(short.skipped, l.Label) // nobody saw it, asked for twice
 	}
-	return read, missing, skipped, nil
+	return read, short, nil
 }
 
-// onGone is what pages nobody could read must have, as far as the other pages
-// tell: the numbers missing from their row, or else one place, to look at the
-// page.
-func onGone(read []ReadQuestion, gone []int) []Listed {
+// onGone is what the pages nobody could read must have besides what is listed
+// there: the numbers missing from the row at that place, or else one place, to
+// look at the page. It adds nothing a second time.
+func onGone(read []ReadQuestion, listed []Listed, gone []int) []Listed {
 	var out []Listed
-	left := gaps(read, nil)
+	left := gaps(read, listed)
 	for _, p := range slices.Sorted(slices.Values(gone)) {
-		before := 0 // the last page read before it
+		before := 0 // the last page before it with a question
+		known := false
 		for _, r := range read {
 			if r.Page < p {
 				before = max(before, r.Page)
 			}
 		}
-		n := len(out)
-		left = slices.DeleteFunc(left, func(l Listed) bool {
-			if l.Page == before {
-				out = append(out, Listed{Page: p, Label: l.Label})
+		for _, l := range listed {
+			if l.Page < p {
+				before = max(before, l.Page)
 			}
-			return l.Page == before
+			known = known || l.Page == p
+		}
+		left = slices.DeleteFunc(left, func(l Listed) bool {
+			here := l.Page == before || l.Page == p
+			if here {
+				out, known = append(out, Listed{Page: p, Label: l.Label, Lost: true}), true
+			}
+			return here
 		})
-		if len(out) == n {
-			out = append(out, Listed{Page: p})
+		if !known {
+			out = append(out, Listed{Page: p, Lost: true})
 		}
 	}
 	return out
@@ -623,11 +661,13 @@ func gaps(read []ReadQuestion, listed []Listed) []Listed {
 
 // inOrder puts the questions in the order they are listed in, with a place
 // for each that is missing, and gives the labels of those in that order.
-func inOrder(read []ReadQuestion, listed, lost []Listed) (all []ReadQuestion, missing []string) {
+// before: the PDF's pages before the part.
+func inOrder(read []ReadQuestion, listed, lost []Listed, before int) (all []ReadQuestion, missing []string) {
 	type placed struct {
 		at   float64
 		q    ReadQuestion
 		lost bool
+		page bool // the whole page is lost: no question of its own is missing
 	}
 	index := map[int]int{} // read → listed
 	for i, j := range matched(read, listed) {
@@ -649,6 +689,9 @@ func inOrder(read []ReadQuestion, listed, lost []Listed) (all []ReadQuestion, mi
 	}
 	for n, l := range lost {
 		q := ReadQuestion{Type: "grid_in", Label: l.Label, Page: max(l.Page, 1), Unclear: "There seems to be one more question on this page. Copy it in, or leave it out."}
+		if l.Lost && l.Label == "" {
+			q.Unclear = fmt.Sprintf("Page %d couldn't be read. Copy its questions in, or leave this place out if it has none.", before+l.Page)
+		}
 		if l.Label != "" {
 			q.Unclear = "Question " + l.Label + " couldn't be read. Copy it from the page, or leave it out."
 		}
@@ -668,12 +711,12 @@ func inOrder(read []ReadQuestion, listed, lost []Listed) (all []ReadQuestion, mi
 			at = before + 0.0005
 		}
 		byLabel[sameLabel(l.Label)] = at
-		places = append(places, placed{at, q, true})
+		places = append(places, placed{at, q, true, l.Lost && l.Label == ""})
 	}
 	sort.SliceStable(places, func(i, j int) bool { return places[i].at < places[j].at })
 	for _, p := range places {
 		all = append(all, p.q)
-		if p.lost {
+		if p.lost && !p.page {
 			missing = append(missing, p.q.Label)
 		}
 	}

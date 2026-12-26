@@ -962,8 +962,9 @@ type HomeworkImport struct {
 	HeartbeatAt pgtype.Timestamptz
 	FinishedAt  pgtype.Timestamptz
 	Waiting     pgtype.Text
-	Waits       int32
-	WaitsSince  pgtype.Timestamptz
+	BusyWaits   int32
+	OfficeWaits int32
+	OfficeSince pgtype.Timestamptz
 	WaitUntil   pgtype.Timestamptz
 }
 
@@ -986,8 +987,10 @@ type HomeworkMark struct {
 
 type HomeworkOfficeProblem struct {
 	Code    string
+	Model   string
 	Message string
 	Since   pgtype.Timestamptz
+	SeenAt  pgtype.Timestamptz
 	ToldAt  pgtype.Timestamptz
 	OverAt  pgtype.Timestamptz
 }

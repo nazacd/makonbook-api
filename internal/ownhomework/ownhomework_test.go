@@ -272,7 +272,7 @@ func TestImportFails(t *testing.T) {
 	// It stopped, as the last thing: told, and tried again from where it was.
 	w.reader.away = "read"
 	set := upload(5)
-	w.exec(`UPDATE homework_imports SET waits = 8 WHERE finished_at IS NULL`)
+	w.exec(`UPDATE homework_imports SET busy_waits = 8 WHERE finished_at IS NULL`)
 	w.later()
 	w.reader.away = ""
 	if p := problem(set); p["code"] != "stopped" || p["can_retry"] != true {

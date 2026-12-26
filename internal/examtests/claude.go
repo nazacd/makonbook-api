@@ -97,7 +97,23 @@ func (c *Claude) structured(ctx context.Context, p anthropic.BetaMessageNewParam
 	return c.once(ctx, p, schema, out)
 }
 
+// once is one request. A homework's is metered, and its error says what it
+// means.
 func (c *Claude) once(ctx context.Context, p anthropic.BetaMessageNewParams, schema map[string]any, out any) (Usage, error) {
+	if !c.homework {
+		return c.send(ctx, p, schema, out)
+	}
+	u, err := Metered(ctx, c.model, p.MaxTokens, func() (Usage, error) { return c.send(ctx, p, schema, out) })
+	var refused *notAnswered
+	if errors.As(err, &refused) {
+		more, failed := c.requestFailed(ctx, refused.err) // metered by itself
+		u.add(more)
+		return u, failed
+	}
+	return u, err
+}
+
+func (c *Claude) send(ctx context.Context, p anthropic.BetaMessageNewParams, schema map[string]any, out any) (Usage, error) {
 	p.OutputConfig.Format = anthropic.BetaJSONOutputFormatParam{Schema: schema}
 	var resp *http.Response
 	stream := c.client.Beta.Messages.NewStreaming(ctx, p, option.WithResponseInto(&resp))
@@ -125,9 +141,7 @@ func (c *Claude) once(ctx context.Context, p anthropic.BetaMessageNewParams, sch
 				u.Cost += cost(c.model, 0, 0, 0, n-u.Out)
 				u.Out = n
 			}
-			more, failed := c.requestFailed(ctx, err)
-			u.add(more)
-			return u, failed
+			return u, &notAnswered{err}
 		}
 		return Usage{}, apiError(err)
 	}
@@ -232,7 +246,7 @@ func (c *Claude) Outline(ctx context.Context, pdf []byte, pages int, subject str
 	var o Outline
 	r, room, schema := c, int64(16000), outlineSchema
 	if c.homework {
-		r, room, schema = c.outliner(), 32000, homeworkOutlineSchema
+		r, room, schema = c.outliner(), 16000, homeworkOutlineSchema
 	}
 	u, err := r.structured(ctx, r.params(anthropic.BetaOutputConfigEffortMedium, room, c.reader(), doc, anthropic.NewBetaTextBlock(ask)), schema, &o)
 	return o, u, err
@@ -310,10 +324,11 @@ For each question: its number as printed; its type (mcq for one with choices A t
 		Questions []ReadQuestion `json:"questions"`
 	}
 	effort, schema := c.effort(anthropic.BetaOutputConfigEffortHigh, anthropic.BetaOutputConfigEffortLow), readSchema
+	room := int64(48000)
 	if c.homework {
-		schema = homeworkReadSchema
+		schema, room = homeworkReadSchema, 16000 // one page
 	}
-	u, err := c.structured(ctx, c.params(effort, 48000, c.reader(), doc, anthropic.NewBetaTextBlock(ask)), schema, &out)
+	u, err := c.structured(ctx, c.params(effort, room, c.reader(), doc, anthropic.NewBetaTextBlock(ask)), schema, &out)
 	if c.homework {
 		fillPassages(out.Questions)
 	}
@@ -381,7 +396,7 @@ Answer with these keys, for example ` + keyExample
 	effort := c.effort(anthropic.BetaOutputConfigEffortMedium, anthropic.BetaOutputConfigEffortLow)
 	schema, room := keySchema, int64(16000)
 	if c.homework {
-		schema, room = homeworkKeySchema, 32000
+		schema, room = homeworkKeySchema, 16000
 	}
 	u, err := c.structured(ctx, c.params(effort, room, c.reader(), doc, anthropic.NewBetaTextBlock(ask)), schema, &out)
 	return out.Answers, u, err

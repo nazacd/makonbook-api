@@ -372,6 +372,9 @@ func (s *Service) DeleteSet(ctx context.Context, teacher int32, id string) error
 			return err
 		}
 		keys = filesOf(r, qs)
+		if err := q.EndImports(ctx, r.ID); err != nil {
+			return err
+		}
 		return q.DeleteSet(ctx, r.ID)
 	})
 	if err != nil || s.store == nil {

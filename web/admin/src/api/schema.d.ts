@@ -9912,11 +9912,31 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * The latest readings of teachers' PDFs, and what stops them all
-         * @description The last 50, each with the requests that failed (kept for 90 days; never what a page says). `problems` are those only the office can
-         *     solve. The readings wait and go on by themselves afterwards. The `homework_costs` right.
+         * The latest readings of teachers' PDFs, and what the office has to solve
+         * @description 30 at a time. `problems` are those only the office can solve; the readings go on by themselves afterwards (or, for a model that can't be
+         *     used, with the other one). The `homework_costs` right.
          */
         get: operations["adminHomeworkImports"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/admin/homework/imports/{id}/failures": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The requests of one reading that failed
+         * @description 30 at a time, kept for 90 days; never what a page says. The `homework_costs` right.
+         */
+        get: operations["adminHomeworkFailures"];
         put?: never;
         post?: never;
         delete?: never;
@@ -14350,8 +14370,11 @@ export interface components {
         HomeworkImport: {
             id: number;
             teacher: string;
-            /** @enum {string} */
-            state: "queued" | "reading" | "waiting" | "read" | "failed";
+            /**
+             * @description deleted: the teacher deleted the set
+             * @enum {string}
+             */
+            state: "queued" | "reading" | "waiting" | "read" | "failed" | "deleted";
             step: string;
             /** @description What it waits for: busy, or a code of problems */
             waiting: string | null;
@@ -14367,23 +14390,25 @@ export interface components {
             created_at: string;
             /** Format: date-time */
             finished_at: string | null;
-            /** @description Its requests that failed, first to last */
-            failures: {
-                /** Format: date-time */
-                at: string;
-                /** @enum {string} */
-                step: "outline" | "read" | "count" | "key" | "pictures" | "solve" | "again";
-                /** @description Of the PDF; null: more than one */
-                page: number | null;
-                model: string;
-                /** @description Of the provider's answer; null: none came. 200 with a kind: the answer couldn't be used */
-                status: number | null;
-                /** @description The provider's name for the error, why the answer stopped, or ceiling: the PDF used what it may cost */
-                kind: string;
-                request_id: string;
-                message: string;
-                tokens_out: number;
-            }[];
+            /** @description How many of its requests failed */
+            failures: number;
+        };
+        HomeworkFailedRequest: {
+            id: number;
+            /** Format: date-time */
+            at: string;
+            /** @enum {string} */
+            step: "outline" | "read" | "count" | "key" | "pictures" | "solve" | "again";
+            /** @description Of the PDF; null: more than one */
+            page: number | null;
+            model: string;
+            /** @description Of the provider's answer; null: none came. 200 with a kind: the answer couldn't be used */
+            status: number | null;
+            /** @description The provider's name for the error, why the answer stopped, or ceiling: the PDF used what it may cost */
+            kind: string;
+            request_id: string;
+            message: string;
+            tokens_out: number;
         };
         /** @description A question as the teacher sees it, whole */
         AssignmentQuestion: {
@@ -37709,7 +37734,10 @@ export interface operations {
     };
     adminHomeworkImports: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description The `id` of the last one shown: those before it */
+                before?: number;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -37726,17 +37754,51 @@ export interface operations {
                         problems: {
                             /** @enum {string} */
                             code: "ai_key" | "ai_money" | "ai_model" | "ai_account" | "storage" | "month_limit";
+                            /** @description Which model can't be used (`ai_model`); else empty */
+                            model: string;
                             /** @description The provider's own words; may be empty */
                             message: string;
                             /** Format: date-time */
                             since: string;
                         }[];
                         imports: components["schemas"]["HomeworkImport"][];
+                        more: boolean;
                     };
                 };
             };
             401: components["responses"]["Error"];
             403: components["responses"]["Error"];
+        };
+    };
+    adminHomeworkFailures: {
+        parameters: {
+            query?: {
+                /** @description The `id` of the last one shown: those before it */
+                before?: number;
+            };
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Latest first */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        failures: components["schemas"]["HomeworkFailedRequest"][];
+                        more: boolean;
+                    };
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
         };
     };
     adminHomeworkChecks: {

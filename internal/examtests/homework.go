@@ -33,8 +33,17 @@ const (
 	homeworkOutliner = "claude-haiku-5-5"
 
 	solveAtOnce = 10 // questions in one request, with their solutions
-	againAtOnce = 40 // and the second time, shorter
+	againAtOnce = 20 // and the second time, shorter
 )
+
+// solveRoom is what a request for n solutions may write, thinking and all:
+// about twice what it is expected to.
+func solveRoom(n int, again bool) int64 {
+	if again {
+		return max(8000, 4000+1500*int64(n))
+	}
+	return max(8000, 2000+1400*int64(n))
+}
 
 // homeworkFallbacks can name their own fallback, besides fallbackModels.
 var homeworkFallbacks = []string{"claude-sonnet-5-6", "claude-opus-5-6"}
@@ -118,7 +127,7 @@ Answer with these keys, for example `+countExample, in.Pages, subjectWordsLong[i
 	var out struct {
 		Listed []Listed `json:"listed"`
 	}
-	u, err := r.structured(ctx, r.params(anthropic.BetaOutputConfigEffortLow, 32000, c.reader(), doc, anthropic.NewBetaTextBlock(ask)), homeworkReadSchema, &out)
+	u, err := r.structured(ctx, r.params(anthropic.BetaOutputConfigEffortLow, 16000, c.reader(), doc, anthropic.NewBetaTextBlock(ask)), homeworkReadSchema, &out)
 	return slices.DeleteFunc(out.Listed, func(l Listed) bool { return l.Page < 1 || l.Page > in.Pages }), u, err
 }
 
@@ -227,7 +236,7 @@ func (c *Claude) SolveMany(ctx context.Context, in SolveManyInput) (map[int]Solv
 			SolveOutput
 		} `json:"answers"`
 	}
-	u, err := c.structured(ctx, c.params(effort, 64000, homeworkSolver, blocks...), ordered(field{"answers", array(ordered(fields...))}), &out)
+	u, err := c.structured(ctx, c.params(effort, solveRoom(len(in.Questions), in.Again), homeworkSolver, blocks...), ordered(field{"answers", array(ordered(fields...))}), &out)
 	if err != nil {
 		return nil, u, err
 	}
@@ -362,7 +371,9 @@ func (s *Importer) solveChunk(ctx context.Context, subject string, qs []Question
 			}
 		}
 	}
-	got, spent, err := s.Many.SolveMany(ctx, in)
+	first, note := asked(ctx, fmt.Sprintf("solve/%d/%t", qs[0].Number, again), 0)
+	got, spent, err := s.Many.SolveMany(first, in)
+	note(err)
 	if err == nil || stops(ctx, err) || len(qs) == 1 {
 		if err != nil && stops(ctx, err) {
 			return nil, spent, err

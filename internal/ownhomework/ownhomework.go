@@ -108,7 +108,8 @@ type Service struct {
 	panel  string         // the panel's address, for them
 
 	heldMu sync.Mutex
-	held   int64 // what the requests running now may cost (hold)
+	held   int64         // the most the requests running now may cost (hold)
+	freed  chan struct{} // closed when one of them ends; nil: nobody waits for it
 }
 
 // NewService: store may be nil (nothing can be imported).

@@ -275,7 +275,7 @@ func (s *Service) finished(ctx context.Context, job int64, r ownhomeworkdb.Homew
 		if c.ToCheck > 0 {
 			title, body = "Ready to check: "+now.Title, questionsOf(int(c.Questions))+", "+strconv.Itoa(int(c.ToCheck))+" to look at."
 		}
-		if strings.HasPrefix(now.Note, seemsToHave) && !strings.HasPrefix(now.Note, seemsToHave+"no ") {
+		if now.Note != "" && !strings.HasPrefix(now.Note, onlySkipped) {
 			title, body = "Ready to check: "+now.Title, now.Note
 		}
 		return s.tell(ctx, tx, now, job, title, body)
@@ -464,16 +464,34 @@ func (b *setBook) orderOf(ctx context.Context, number int, o *examtests.Outcome)
 	return order, nil
 }
 
-func (b *setBook) Short(ctx context.Context, read, seen int, missing, skipped []string) error {
-	note := ""
+func (b *setBook) Short(ctx context.Context, read, seen int, missing, skipped []string, gone []int) error {
+	note := lostNote(gone)
 	if read < seen {
-		note = shortNote(read, seen, missing)
+		note = strings.TrimSpace(note + " " + shortNote(read, seen, missing))
 	}
 	if len(skipped) > 0 {
 		note = strings.TrimSpace(note + " " + skippedNote(skipped))
 	}
 	return b.q.SetNote(ctx, ownhomeworkdb.SetNoteParams{ID: b.r.ID, Note: note})
 }
+
+// lostNote tells which pages couldn't be read at all.
+func lostNote(pages []int) string {
+	if len(pages) == 0 {
+		return ""
+	}
+	named := make([]string, len(pages))
+	for i, p := range pages {
+		named[i] = strconv.Itoa(p)
+	}
+	if len(named) == 1 {
+		return "Page " + named[0] + " couldn't be read. Look at it and copy its questions in."
+	}
+	return "Pages " + strings.Join(named[:len(named)-1], ", ") + " and " + named[len(named)-1] + " couldn't be read. Look at them and copy their questions in."
+}
+
+// onlySkipped: a note after which nothing has to be done.
+const onlySkipped = "The PDF seems to have no "
 
 // skippedNote says which numbers the sheet's row leaves out. Nobody saw them,
 // so they are most likely left out on purpose, and nothing has to be done.
@@ -487,8 +505,7 @@ func skippedNote(labels []string) string {
 	return "The PDF seems to have no questions " + strings.Join(labels[:len(labels)-1], ", ") + " and " + labels[len(labels)-1] + "."
 }
 
-// seemsToHave begins a note about questions that are missing, which the
-// notification repeats.
+// seemsToHave begins a note about questions that are missing.
 const seemsToHave = "The PDF seems to have "
 
 // shortNote tells the teacher which questions weren't read: each has its

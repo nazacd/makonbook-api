@@ -32,6 +32,7 @@ type allowed struct {
 	spent int64
 
 	answered sync.Once
+	models   sync.Map // those that answered
 	enough   atomic.Bool
 }
 
@@ -57,15 +58,15 @@ func (a *allowed) keep(ctx context.Context, about int64) error {
 // dearer is how much more the model costs than the usual one.
 func (a *allowed) dearer() float64 { return max(1, examtests.PriceOf(a.Model(), 0).Out/10) }
 
-func (a *allowed) paid(about, cost int64) {
+func (a *allowed) paid(cost int64) {
 	a.mu.Lock()
-	a.spent += cost - about
+	a.spent += cost
 	a.mu.Unlock()
 }
 
-// About what a request costs at the default model's prices, in millionths of
-// a dollar: held back while it runs, so that several at once don't pass the
-// ceiling together. docs/platform-spec.md 46.3 has the sums behind them.
+// About what a step costs at the default model's prices, in millionths of a
+// dollar: what the PDF's own ceiling counts for it while it runs.
+// docs/platform-spec.md 46.3 has the sums behind them.
 const (
 	aboutPage   = 14_000 // a page sent for the first time
 	aboutRead   = 25_000 // the questions of one page
@@ -73,8 +74,45 @@ const (
 	aboutSolve  = 9_000 // a question, with its solution or again
 )
 
+// The most tokens that are sent, for what a request may cost (hold).
+const (
+	sentAlways   = 3_000 // the words around
+	sentPage     = 6_000 // a page of a PDF
+	sentPicture  = 5_000
+	sentQuestion = 1_500
+	sentKey      = 40_000 // the PDF's answers, however many pages
+)
+
+// meter lets each request through while the month's money lasts, and writes
+// down what it cost as soon as it is answered.
+func (a *allowed) meter(step string, sent int64) examtests.Meter {
+	return func(ctx context.Context, model string, room int64) (func(examtests.Usage, bool) error, error) {
+		p := examtests.PriceOf(model, sent)
+		most := int64(float64(sent)*max(p.In, p.Write) + float64(room)*p.Out)
+		if err := a.s.hold(ctx, most); err != nil {
+			return nil, stop(err)
+		}
+		return func(u examtests.Usage, answered bool) error {
+			defer a.s.release(most)
+			if u != (examtests.Usage{}) {
+				// Written down also when the worker is stopping: it is paid for.
+				a.paid(u.Cost)
+				err := ownhomeworkdb.New(a.s.pool).AddCost(context.WithoutCancel(ctx), ownhomeworkdb.AddCostParams{ImportID: a.job, Month: date(a.s.month()), Step: step,
+					TokensIn: u.In, TokensOut: u.Out, CostMicro: u.Cost})
+				if err != nil {
+					return stop(err) // no request without its cost written down
+				}
+			}
+			if answered {
+				a.answers(ctx, model)
+			}
+			return nil
+		}, nil
+	}
+}
+
 // ask runs a request unless the teacher said no or the money is used up.
-func ask[T any](ctx context.Context, a *allowed, step string, about int64, request func(ctx context.Context) (T, examtests.Usage, error)) (T, examtests.Usage, error) {
+func ask[T any](ctx context.Context, a *allowed, step string, about, sent int64, request func(ctx context.Context) (T, examtests.Usage, error)) (T, examtests.Usage, error) {
 	var none T
 	no, err := refusedAI(ctx, a.s.pool, a.teacher)
 	if err != nil {
@@ -91,27 +129,10 @@ func ask[T any](ctx context.Context, a *allowed, step string, about int64, reque
 		}
 		return none, examtests.Usage{}, err
 	}
-	cost := int64(0)
-	defer func() { a.paid(about, cost) }()
-	if err := a.s.hold(ctx, about); err != nil {
-		return none, examtests.Usage{}, stop(err)
-	}
-	defer a.s.release(about)
-	out, u, err := request(examtests.WithFailed(ctx, func(e *examtests.RequestError) { a.failed(ctx, step, e, true) }))
-	cost = u.Cost
-	if u != (examtests.Usage{}) {
-		// Written down also when the worker is stopping: it is paid for.
-		e := ownhomeworkdb.New(a.s.pool).AddCost(context.WithoutCancel(ctx), ownhomeworkdb.AddCostParams{ImportID: a.job, Month: date(a.s.month()), Step: step,
-			TokensIn: u.In, TokensOut: u.Out, CostMicro: u.Cost})
-		if e != nil {
-			return none, u, stop(e) // no request without its cost written down
-		}
-	}
-	if err != nil && ctx.Err() == nil {
+	defer a.paid(-about)
+	out, u, err := request(examtests.WithMeter(examtests.WithFailed(ctx, func(e *examtests.RequestError) { a.failed(ctx, step, e, true) }), a.meter(step, sent)))
+	if err != nil && ctx.Err() == nil && !errors.Is(err, examtests.ErrStop) {
 		a.failed(ctx, step, err, !errors.Is(err, examtests.ErrOffice))
-	}
-	if err == nil {
-		a.answers(ctx)
 	}
 	return out, u, err
 }
@@ -120,36 +141,64 @@ func ask[T any](ctx context.Context, a *allowed, step string, about int64, reque
 // would only leave its questions to the teacher.
 func stop(err error) error { return fmt.Errorf("%w: %w", examtests.ErrStop, err) }
 
-// hold keeps back what a request may cost, or says that the month's money is
-// used up. One worker reads all the PDFs, so what its requests hold is kept
-// here.
-func (s *Service) hold(ctx context.Context, about int64) error {
+// hold keeps back the most a request may cost, or says that the month's money
+// is used up. One that doesn't fit waits for those running to end; alone it is
+// sent while there is money at all. So the month's limit can be passed by one
+// request, never by several. One worker reads all the PDFs, so what its
+// requests hold is kept here.
+func (s *Service) hold(ctx context.Context, most int64) error {
+	for {
+		freed, err := s.tryHold(ctx, most)
+		if err != nil || freed == nil {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-freed:
+		}
+	}
+}
+
+// tryHold gives what to wait for when it doesn't fit now.
+func (s *Service) tryHold(ctx context.Context, most int64) (<-chan struct{}, error) {
 	s.heldMu.Lock()
 	defer s.heldMu.Unlock()
 	q := s.q()
 	set, err := q.Settings(ctx)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	spent, err := q.SpentInMonth(ctx, date(s.month()))
 	if err != nil {
-		return err
+		return nil, err
 	}
-	if spent+s.held+about > dollarsMicro(set.MonthDollars) {
-		return &failure{problemMonth}
+	left := dollarsMicro(set.MonthDollars) - spent
+	switch {
+	case left <= 0:
+		return nil, &failure{problemMonth}
+	case s.held > 0 && s.held+most > left:
+		if s.freed == nil {
+			s.freed = make(chan struct{})
+		}
+		return s.freed, nil
 	}
-	s.held += about
-	return nil
+	s.held += most
+	return nil, nil
 }
 
-func (s *Service) release(about int64) {
+func (s *Service) release(most int64) {
 	s.heldMu.Lock()
-	s.held -= about
-	s.heldMu.Unlock()
+	defer s.heldMu.Unlock()
+	s.held -= most
+	if s.freed != nil {
+		close(s.freed)
+		s.freed = nil
+	}
 }
 
 func (a *allowed) Outline(ctx context.Context, pdf []byte, pages int, subject string) (examtests.Outline, examtests.Usage, error) {
-	return ask(ctx, a, "outline", int64(pages)*aboutPage/5, func(ctx context.Context) (examtests.Outline, examtests.Usage, error) {
+	return ask(ctx, a, "outline", int64(pages)*aboutPage/5, sentAlways+int64(pages)*sentPage, func(ctx context.Context) (examtests.Outline, examtests.Usage, error) {
 		return a.Reader.Outline(ctx, pdf, pages, subject)
 	})
 }
@@ -159,7 +208,7 @@ func (a *allowed) Read(ctx context.Context, pdf []byte, in examtests.ReadInput) 
 	if in.Page == 1 && len(in.Numbers) == 0 {
 		about += int64(in.Pages) * aboutPage
 	}
-	return ask(ctx, a, "read", about, func(ctx context.Context) ([]examtests.ReadQuestion, examtests.Usage, error) {
+	return ask(ctx, a, "read", about, 2*sentAlways+int64(in.Pages)*sentPage, func(ctx context.Context) ([]examtests.ReadQuestion, examtests.Usage, error) {
 		return a.Reader.Read(ctx, pdf, in)
 	})
 }
@@ -169,19 +218,19 @@ func (a *allowed) Count(ctx context.Context, pdf []byte, in examtests.CountInput
 	if in.Quick {
 		step, about = "outline", int64(in.Pages)*aboutPage/5
 	}
-	return ask(ctx, a, step, about, func(ctx context.Context) ([]examtests.Listed, examtests.Usage, error) {
+	return ask(ctx, a, step, about, sentAlways+int64(in.Pages)*sentPage, func(ctx context.Context) ([]examtests.Listed, examtests.Usage, error) {
 		return a.many.Count(ctx, pdf, in)
 	})
 }
 
 func (a *allowed) ReadKey(ctx context.Context, pdf []byte, modules []examtests.OutlineModule) ([]examtests.KeyAnswer, examtests.Usage, error) {
-	return ask(ctx, a, "key", aboutRead, func(ctx context.Context) ([]examtests.KeyAnswer, examtests.Usage, error) {
+	return ask(ctx, a, "key", aboutRead, sentKey, func(ctx context.Context) ([]examtests.KeyAnswer, examtests.Usage, error) {
 		return a.Reader.ReadKey(ctx, pdf, modules)
 	})
 }
 
 func (a *allowed) Locate(ctx context.Context, page []byte, width, height int, figures []examtests.FigureAsk) ([]examtests.FigureBox, examtests.Usage, error) {
-	return ask(ctx, a, "pictures", aboutLocate, func(ctx context.Context) ([]examtests.FigureBox, examtests.Usage, error) {
+	return ask(ctx, a, "pictures", aboutLocate, sentAlways+sentPicture, func(ctx context.Context) ([]examtests.FigureBox, examtests.Usage, error) {
 		return a.Reader.Locate(ctx, page, width, height, figures)
 	})
 }
@@ -191,7 +240,11 @@ func (a *allowed) SolveMany(ctx context.Context, in examtests.SolveManyInput) (m
 	if in.Again {
 		step = "again"
 	}
-	return ask(ctx, a, step, int64(len(in.Questions))*aboutSolve, func(ctx context.Context) (map[int]examtests.SolveOutput, examtests.Usage, error) {
+	sent := int64(sentAlways)
+	for _, q := range in.Questions {
+		sent += sentQuestion + int64(len(q.Figures))*sentPicture
+	}
+	return ask(ctx, a, step, int64(len(in.Questions))*aboutSolve, sent, func(ctx context.Context) (map[int]examtests.SolveOutput, examtests.Usage, error) {
 		return a.many.SolveMany(ctx, in)
 	})
 }

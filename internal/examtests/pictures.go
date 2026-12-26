@@ -93,8 +93,14 @@ func (s *Importer) locate(ctx context.Context, page int, look []byte, width, hei
 		spent Usage
 		ended error
 	)
+	first, note := asked(ctx, fmt.Sprintf("pictures/%d", page), page)
 	find := func(some []FigureAsk, again bool) bool {
-		got, u, err := s.Reader.Locate(withAsking(ctx, page, again), look, width, height, some)
+		where := first
+		if again {
+			where = withAsking(ctx, page, true)
+		}
+		got, u, err := s.Reader.Locate(where, look, width, height, some)
+		note(err)
 		mu.Lock()
 		defer mu.Unlock()
 		spent.add(u)

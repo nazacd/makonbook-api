@@ -3,6 +3,7 @@ import { useState } from 'react';
 
 import { describe } from '../api/client';
 import {
+  useHomeworkFailures,
   useHomeworkImports,
   useHomeworkSettings,
   useHomeworkUsage,
@@ -152,10 +153,13 @@ function Problems() {
   const list = useHomeworkImports();
   return (
     <>
-      {(list.data?.problems ?? []).map((p) => (
-        <Notice key={p.code} tone="error" title={t(PROBLEMS[p.code].title)}>
+      {(list.data?.pages[0]?.problems ?? []).map((p) => (
+        <Notice key={p.code + p.model} tone={p.code === 'ai_model' ? 'warning' : 'error'} title={p.model ? `${t(PROBLEMS[p.code].title)}: ${p.model}` : t(PROBLEMS[p.code].title)}>
           <span>
-            {t(PROBLEMS[p.code].todo)} {t('PDFs wait since {when}. They are read by themselves afterwards.', { when: dateTime(p.since) })}
+            {t(PROBLEMS[p.code].todo)}{' '}
+            {p.code === 'ai_model'
+              ? t('Since {when}. PDFs are read with the other model if it can be used.', { when: dateTime(p.since) })
+              : t('PDFs wait since {when}. They are read by themselves afterwards.', { when: dateTime(p.since) })}
           </span>
           {p.message && <span className="small muted" style={{ display: 'block' }}>{p.message}</span>}
         </Notice>
@@ -170,6 +174,7 @@ const STATES: Record<HomeworkImport['state'], string> = {
   waiting: msg('Waits|homework'),
   read: msg('Read|homework'),
   failed: msg('Not read|homework'),
+  deleted: msg('Deleted|homework'),
 };
 
 const WHY: Record<string, string> = {
@@ -198,7 +203,8 @@ function Readings() {
   const list = useHomeworkImports();
   if (list.isPending) return <Loading />;
   if (list.isError) return <ErrorNotice error={list.error} />;
-  if (list.data.imports.length === 0) return null;
+  const imports = list.data.pages.flatMap((p) => p.imports);
+  if (imports.length === 0) return null;
   return (
     <section className="panel stack" style={{ gap: 12 }}>
       <h2 style={{ margin: 0 }}>{t('Latest imports')}</h2>
@@ -216,13 +222,22 @@ function Readings() {
             </tr>
           </thead>
           <tbody>
-            {list.data.imports.map((r) => (
+            {imports.map((r) => (
               <Reading key={r.id} r={r} />
             ))}
           </tbody>
         </table>
       </div>
+      {list.hasNextPage && <Earlier busy={list.isFetchingNextPage} onClick={() => void list.fetchNextPage()} />}
     </section>
+  );
+}
+
+function Earlier({ busy, onClick }: { busy: boolean; onClick: () => void }) {
+  return (
+    <button type="button" className="btn secondary small" style={{ alignSelf: 'flex-start' }} disabled={busy} onClick={onClick}>
+      {busy ? t('Loading…') : t('Show earlier ones')}
+    </button>
   );
 }
 
@@ -244,30 +259,38 @@ function Reading({ r }: { r: HomeworkImport }) {
       <td className="num tabular">{num(r.questions)}</td>
       <td className="num tabular">{usd(r.dollars)}</td>
       <td>
-        {r.failures.length === 0 ? (
-          <span className="faint">{t('None|requests')}</span>
-        ) : (
-          <details>
-            <summary>{num(r.failures.length)}</summary>
-            <ul className="small" style={{ margin: '6px 0 0', paddingLeft: 16 }}>
-              {r.failures.map((f, i) => (
-                <li key={i} style={{ overflowWrap: 'anywhere' }}>
-                  {dateTime(f.at)}: {t(STEPS[f.step] ?? f.step)}
-                  {f.page != null && <>, {t('page {n}', { n: num(f.page) })}</>}
-                  {'. '}
-                  {f.kind === 'ceiling' ? (
-                    t('The PDF used what one PDF may cost: the rest is left to the teacher.')
-                  ) : (
-                    <code>{[f.status, f.kind, f.request_id, f.model].filter(Boolean).join(' · ')}</code>
-                  )}
-                  {f.message && <span className="muted"> {f.message}</span>}
-                </li>
-              ))}
-            </ul>
-          </details>
-        )}
+        {r.failures === 0 ? <span className="faint">{t('None|requests')}</span> : <Failures id={r.id} n={r.failures} />}
       </td>
     </tr>
+  );
+}
+
+function Failures({ id, n }: { id: number; n: number }) {
+  const [open, setOpen] = useState(false);
+  const list = useHomeworkFailures(id, open);
+  return (
+    <details onToggle={(e) => setOpen(e.currentTarget.open)}>
+      <summary>{num(n)}</summary>
+      {list.isError && <ErrorNotice error={list.error} />}
+      <ul className="small" style={{ margin: '6px 0', paddingLeft: 16 }}>
+        {(list.data?.pages ?? [])
+          .flatMap((p) => p.failures)
+          .map((f) => (
+            <li key={f.id} style={{ overflowWrap: 'anywhere' }}>
+              {dateTime(f.at)}: {t(STEPS[f.step] ?? f.step)}
+              {f.page != null && <>, {t('page {n}', { n: num(f.page) })}</>}
+              {'. '}
+              {f.kind === 'ceiling' ? (
+                t('The PDF used what one PDF may cost: the rest is left to the teacher.')
+              ) : (
+                <code>{[f.status, f.kind, f.request_id, f.model].filter(Boolean).join(' · ')}</code>
+              )}
+              {f.message && <span className="muted"> {f.message}</span>}
+            </li>
+          ))}
+      </ul>
+      {list.hasNextPage && <Earlier busy={list.isFetchingNextPage} onClick={() => void list.fetchNextPage()} />}
+    </details>
   );
 }
 

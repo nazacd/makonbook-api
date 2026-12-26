@@ -159,10 +159,55 @@ type reader struct {
 	uncounted bool               // nor the count
 	pagesIn   int                // pages of its part
 	looks     []string           // each reading of a lost page
+	unlisted  []int              // pages the count gives nothing for
+	long      bool               // each answer is as long as it may be
+	room      int64              // tokens each request may write
 	refused   *examtests.RequestError
+	fewer     *examtests.RequestError // the first model of an outline can't be used
 }
 
-var errUnfit = errors.New("the answer can't be used: it had the wrong shape")
+var errUnfit = &examtests.RequestError{Model: "stand-in", Status: 200, Type: "schema_enforcement_failed", RequestID: "req_2", Why: errors.New("it had the wrong shape")}
+
+// metered asks the stand-in as the real one is asked: each request through the
+// import's meter.
+type metered struct{ *reader }
+
+func through[T any](ctx context.Context, room int64, long bool, ask func() (T, examtests.Usage, error)) (out T, u examtests.Usage, err error) {
+	u, err = examtests.Metered(ctx, "stand-in", room, func() (examtests.Usage, error) {
+		if out, u, err = ask(); long && err == nil {
+			u.Cost = room * 50
+		}
+		return u, err
+	})
+	return out, u, err
+}
+
+func (m metered) Outline(ctx context.Context, pdf []byte, pages int, subject string) (examtests.Outline, examtests.Usage, error) {
+	if m.fewer != nil {
+		examtests.TellFailed(ctx, m.fewer)
+	}
+	return through(ctx, m.room, m.long, func() (examtests.Outline, examtests.Usage, error) { return m.reader.Outline(ctx, pdf, pages, subject) })
+}
+
+func (m metered) Read(ctx context.Context, pdf []byte, in examtests.ReadInput) ([]examtests.ReadQuestion, examtests.Usage, error) {
+	return through(ctx, m.room, m.long, func() ([]examtests.ReadQuestion, examtests.Usage, error) { return m.reader.Read(ctx, pdf, in) })
+}
+
+func (m metered) Count(ctx context.Context, pdf []byte, in examtests.CountInput) ([]examtests.Listed, examtests.Usage, error) {
+	return through(ctx, m.room, m.long, func() ([]examtests.Listed, examtests.Usage, error) { return m.reader.Count(ctx, pdf, in) })
+}
+
+func (m metered) ReadKey(ctx context.Context, pdf []byte, parts []examtests.OutlineModule) ([]examtests.KeyAnswer, examtests.Usage, error) {
+	return through(ctx, m.room, m.long, func() ([]examtests.KeyAnswer, examtests.Usage, error) { return m.reader.ReadKey(ctx, pdf, parts) })
+}
+
+func (m metered) Locate(ctx context.Context, page []byte, w, h int, asks []examtests.FigureAsk) ([]examtests.FigureBox, examtests.Usage, error) {
+	return through(ctx, m.room, m.long, func() ([]examtests.FigureBox, examtests.Usage, error) { return m.reader.Locate(ctx, page, w, h, asks) })
+}
+
+func (m metered) SolveMany(ctx context.Context, in examtests.SolveManyInput) (map[int]examtests.SolveOutput, examtests.Usage, error) {
+	return through(ctx, m.room, m.long, func() (map[int]examtests.SolveOutput, examtests.Usage, error) { return m.reader.SolveMany(ctx, in) })
+}
 
 func (f *reader) Model() string { return "stand-in" }
 
@@ -275,7 +320,7 @@ func (f *reader) Count(_ context.Context, _ []byte, in examtests.CountInput) ([]
 	}
 	var out []examtests.Listed
 	for _, q := range f.sheet {
-		if l := (examtests.Listed{Page: q.Page, Label: q.Label}); !slices.Contains(f.unseen, q.Label) && !slices.Contains(out, l) {
+		if l := (examtests.Listed{Page: q.Page, Label: q.Label}); !slices.Contains(f.unseen, q.Label) && !slices.Contains(f.unlisted, q.Page) && !slices.Contains(out, l) {
 			out = append(out, l)
 		}
 	}
@@ -459,7 +504,7 @@ func newWorld(t *testing.T) *world {
 	w.exec(`INSERT INTO teachers (id, first_name, last_name, phone_raw, fired) VALUES (12, 'Support', 'Teacher', '', false)`)
 
 	log := slog.New(slog.DiscardHandler)
-	w.svc = NewService(w.pool, w.store, tashkent, log).WithReader(w.reader, w.tools).WithMarker(fakeMarker(t, &w.down))
+	w.svc = NewService(w.pool, w.store, tashkent, log).WithReader(metered{w.reader}, w.tools).WithMarker(fakeMarker(t, &w.down))
 	w.svc.now = func() time.Time { return w.now }
 	practiceSvc := practice.NewService(w.pool, nil).WithOwn(Bank{S: w.svc})
 	directory := people.NewDirectory(w.pool)

@@ -206,7 +206,7 @@ func TestSolveMany(t *testing.T) {
 	if len(p.sent) != 2 || u.Cost != 2*one || u.In != 22200 || u.Out != 14 {
 		t.Errorf("%d requests, %+v", len(p.sent), u)
 	}
-	if p.sent[0].Model != HomeworkModel || p.sent[1].Model != SecondModel || p.sent[0].MaxTokens != 64000 || p.sent[1].MaxTokens != 128000 || p.sent[1].Fallbacks == nil {
+	if p.sent[0].Model != HomeworkModel || p.sent[1].Model != SecondModel || p.sent[0].MaxTokens != 8000 || p.sent[1].MaxTokens != 16000 || p.sent[1].Fallbacks == nil {
 		t.Errorf("asked: %+v", p.sent)
 	}
 	// Twice is enough; what it cost is told with the error.

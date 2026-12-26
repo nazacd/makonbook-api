@@ -261,21 +261,27 @@ UPDATE homework_imports SET finished_at = now(), heartbeat_at = now(), error = s
 WHERE homework_imports.id = @id;
 
 -- name: ReopenImport :exec
-UPDATE homework_imports SET finished_at = NULL, error = NULL, heartbeat_at = NULL, attempts = 0, waits = 0, waits_since = NULL WHERE id = @id;
+UPDATE homework_imports SET finished_at = NULL, error = NULL, heartbeat_at = NULL, attempts = 0, busy_waits = 0, office_waits = 0, office_since = NULL WHERE id = @id;
 
--- How often in a row a reading waited, and for how many days.
+-- How often in a row a reading waited for each, and for how many days for the
+-- office.
 -- name: ImportWaits :one
-SELECT waits, coalesce(extract(epoch FROM now() - waits_since) / 86400, 0)::int AS days FROM homework_imports WHERE id = @id;
+SELECT waiting, busy_waits, office_waits, coalesce(extract(epoch FROM now() - office_since) / 86400, 0)::int AS office_days FROM homework_imports WHERE id = @id;
 
--- A pause: the reading goes on by itself after it.
--- name: WaitImport :exec
-UPDATE homework_imports SET waiting = @waiting, waits = waits + 1, waits_since = coalesce(waits_since, now()), wait_until = now() + make_interval(secs => @seconds::int),
-       heartbeat_at = NULL, attempts = 0
+-- A pause because nobody answers: the reading goes on by itself after it.
+-- name: WaitBusy :exec
+UPDATE homework_imports SET waiting = 'busy', busy_waits = busy_waits + 1, wait_until = now() + make_interval(secs => @seconds::int), heartbeat_at = NULL, attempts = 0
+WHERE id = @id AND finished_at IS NULL;
+
+-- A pause for the office. Somebody did answer, so the others' count begins anew.
+-- name: WaitOffice :exec
+UPDATE homework_imports SET waiting = @waiting, busy_waits = 0, office_waits = office_waits + 1, office_since = coalesce(office_since, now()),
+       wait_until = now() + make_interval(secs => @seconds::int), heartbeat_at = NULL, attempts = 0
 WHERE id = @id AND finished_at IS NULL;
 
 -- The AI answers again.
 -- name: ImportAnswered :exec
-UPDATE homework_imports SET waiting = NULL, waits = 0, waits_since = NULL WHERE id = @id AND (waiting IS NOT NULL OR waits > 0);
+UPDATE homework_imports SET waiting = NULL, busy_waits = 0, office_waits = 0, office_since = NULL WHERE id = @id AND (waiting IS NOT NULL OR busy_waits + office_waits > 0);
 
 -- Those that wait for one of these go on now.
 -- name: WakeImports :exec
@@ -288,38 +294,54 @@ VALUES (@import_id, @step, sqlc.narg(page), @model, sqlc.narg(status), @kind, @r
 -- name: DropOldFailures :exec
 DELETE FROM homework_failures WHERE at < now() - interval '90 days';
 
--- The latest readings, for the panel.
+-- The latest readings, for the panel. gone: their set was deleted.
 -- name: PanelImports :many
-SELECT i.id, i.created_at, i.finished_at, i.pages, i.questions, i.step, i.done, i.total, i.error, i.waiting, i.wait_until, i.attempts, s.state, s.problem,
+SELECT i.id, i.created_at, i.finished_at, i.pages, i.questions, i.step, i.done, i.total, i.error, i.waiting, i.wait_until, i.attempts, (s.id IS NULL)::bool AS gone, s.problem,
        coalesce(t.first_name_custom, t.first_name)::text AS first_name, coalesce(t.last_name_custom, t.last_name)::text AS last_name,
-       (SELECT coalesce(sum(c.cost_micro), 0) FROM homework_costs c WHERE c.import_id = i.id)::bigint AS cost_micro
+       (SELECT coalesce(sum(c.cost_micro), 0) FROM homework_costs c WHERE c.import_id = i.id)::bigint AS cost_micro,
+       (SELECT count(*) FROM homework_failures f WHERE f.import_id = i.id)::int AS failures
 FROM homework_imports i JOIN teachers t ON t.id = i.teacher_id LEFT JOIN homework_sets s ON s.id = i.set_id
-ORDER BY i.id DESC LIMIT 50;
+WHERE @before::bigint = 0 OR i.id < @before
+ORDER BY i.id DESC LIMIT @most;
 
+-- One reading's failed requests, the latest first.
 -- name: PanelFailures :many
-SELECT * FROM homework_failures WHERE import_id = ANY (@imports::bigint[]) ORDER BY id;
+SELECT * FROM homework_failures WHERE import_id = @import_id AND (@before::bigint = 0 OR id < @before) ORDER BY id DESC LIMIT @most;
+
+-- name: ImportExists :one
+SELECT EXISTS (SELECT 1 FROM homework_imports WHERE id = @id);
+
+-- A deleted set's reading is over.
+-- name: EndImports :exec
+UPDATE homework_imports SET finished_at = now(), waiting = NULL, wait_until = NULL WHERE set_id = @set_id AND finished_at IS NULL;
 
 -- What only the office can solve ----------------------------------------------------------------
 
 -- It is there (again). since: this time.
 -- name: OfficeProblem :exec
-INSERT INTO homework_office_problems AS p (code, message) VALUES (@code, @message)
-ON CONFLICT (code) DO UPDATE SET message = EXCLUDED.message, since = CASE WHEN p.over_at IS NULL THEN p.since ELSE now() END, over_at = NULL;
+INSERT INTO homework_office_problems AS p (code, model, message) VALUES (@code, @model, @message)
+ON CONFLICT (code, model) DO UPDATE SET message = EXCLUDED.message, seen_at = now(), since = CASE WHEN p.over_at IS NULL THEN p.since ELSE now() END, over_at = NULL;
 
--- Whoever changes the row tells the chat: once each time it comes back, and
--- not twice in six hours.
+-- Whoever changes the row tells the chat: once until it is solved, and when it
+-- comes back, not twice in six hours.
 -- name: ToTellOffice :execrows
 UPDATE homework_office_problems SET told_at = now()
-WHERE code = @code AND over_at IS NULL AND (told_at IS NULL OR (since > told_at AND told_at < now() - interval '6 hours'));
+WHERE code = @code AND model = @model AND over_at IS NULL AND (told_at IS NULL OR (since > told_at AND told_at < now() - interval '6 hours'));
 
 -- name: OfficeNotTold :exec
-UPDATE homework_office_problems SET told_at = NULL WHERE code = @code;
+UPDATE homework_office_problems SET told_at = NULL WHERE code = @code AND model = @model;
 
 -- name: OfficeOver :exec
 UPDATE homework_office_problems SET over_at = now() WHERE over_at IS NULL AND code = ANY (@codes::text[]);
 
+-- The account may use the model: it answered.
+-- name: ModelAllowed :exec
+UPDATE homework_office_problems SET over_at = now() WHERE over_at IS NULL AND code = 'ai_model' AND model = @model;
+
+-- A model nobody asked for two days isn't one of those used any longer.
 -- name: OfficeProblems :many
-SELECT code, message, since FROM homework_office_problems WHERE over_at IS NULL ORDER BY since, code;
+SELECT code, model, message, since FROM homework_office_problems
+WHERE over_at IS NULL AND (code <> 'ai_model' OR seen_at > now() - interval '2 days') ORDER BY since, code, model;
 
 -- Each set's latest reading.
 -- name: LastImports :many

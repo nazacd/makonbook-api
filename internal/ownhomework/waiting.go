@@ -39,7 +39,7 @@ var (
 var officeTold = map[string]string{
 	examtests.OfficeKey:     "The AI's provider doesn't accept the server's key. Put a valid key into the server's settings.",
 	examtests.OfficeMoney:   "The account at the AI's provider has no money left, or reached its spending limit. Add credit or raise the limit there.",
-	examtests.OfficeModel:   "The account at the AI's provider may not use one of the models that read homework. Allow it there, or name another one in the server's settings.",
+	examtests.OfficeModel:   "The account at the AI's provider may not use it. Allow it there, or name another one in the server's settings.",
 	examtests.OfficeAccount: "The AI's provider refuses every request, even the smallest. Look at the account there: most often it has no credit left.",
 	waitStorage:             "The file storage doesn't answer or refuses the server.",
 	problemMonth:            "The month's money for reading PDFs is used up. Raise it in the panel, or wait for the next month.",
@@ -94,31 +94,38 @@ func (s *Service) wait(ctx context.Context, job int64, code string, cause error)
 	if err != nil {
 		return false, err
 	}
-	if code == waitStorage && w.Waits < 2 {
+	if code == waitStorage && w.BusyWaits < 2 && w.Waiting.String != waitStorage {
 		code = waitBusy // a moment without it is no reason to call anybody
 	}
-	pause := officePauses[min(int(w.Waits), len(officePauses)-1)]
+	var pause time.Duration
 	if code == waitBusy {
-		if int(w.Waits) >= len(busyPauses) {
+		if int(w.BusyWaits) >= len(busyPauses) {
 			return false, nil
 		}
-		pause = busyPauses[w.Waits]
-	} else if w.Days >= officeDaysMost {
-		return false, nil
+		pause = busyPauses[w.BusyWaits]
+		err = q.WaitBusy(ctx, ownhomeworkdb.WaitBusyParams{ID: job, Seconds: int32(pause.Seconds())})
+	} else {
+		if w.OfficeDays >= officeDaysMost {
+			return false, nil
+		}
+		pause = officePauses[min(int(w.OfficeWaits), len(officePauses)-1)]
+		err = q.WaitOffice(ctx, ownhomeworkdb.WaitOfficeParams{ID: job, Waiting: text(code), Seconds: int32(pause.Seconds())})
 	}
-	s.log.Warn("teachers' homework: a reading waits", "import", job, "for", code, "minutes", pause.Minutes(), "time", w.Waits+1, "err", clip(cause.Error(), 400))
-	if err := q.WaitImport(ctx, ownhomeworkdb.WaitImportParams{ID: job, Waiting: text(code), Seconds: int32(pause.Seconds())}); err != nil {
+	if err != nil {
 		return false, err
 	}
+	s.log.Warn("teachers' homework: a reading waits", "import", job, "for", code, "minutes", pause.Minutes(), "err", clip(cause.Error(), 400))
 	if code != waitBusy {
-		words := ""
+		words, model := "", ""
 		var refused *examtests.RequestError
 		if errors.As(cause, &refused) {
-			words = refused.Message
+			if words = refused.Message; code == examtests.OfficeModel {
+				model = refused.Model
+			}
 		} else if code == waitStorage {
 			words = clip(cause.Error(), 200)
 		}
-		s.officeProblem(ctx, code, words)
+		s.officeProblem(ctx, code, model, words)
 	}
 	return true, nil
 }
@@ -130,45 +137,53 @@ func (s *Service) WithAlerts(n alert.Notifier, panel string) *Service {
 }
 
 // officeProblem notes what only the office can solve, and tells the chat once.
-func (s *Service) officeProblem(ctx context.Context, code, words string) {
+// The reading waits for it, but for one model while another does the work.
+func (s *Service) officeProblem(ctx context.Context, code, model, words string) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 	defer cancel()
 	q := s.q()
-	if err := q.OfficeProblem(ctx, ownhomeworkdb.OfficeProblemParams{Code: code, Message: words}); err != nil {
+	if err := q.OfficeProblem(ctx, ownhomeworkdb.OfficeProblemParams{Code: code, Model: model, Message: words}); err != nil {
 		s.log.Error("teachers' homework: an office problem not noted", "code", code, "err", err)
 		return
 	}
-	if n, err := q.ToTellOffice(ctx, code); err != nil || n == 0 || s.alerts == nil {
+	if n, err := q.ToTellOffice(ctx, ownhomeworkdb.ToTellOfficeParams{Code: code, Model: model}); err != nil || n == 0 || s.alerts == nil {
 		return
 	}
-	msg := "Homework from PDFs: the reading waits. " + officeTold[code]
+	msg, after := "Homework from PDFs: the reading waits. "+officeTold[code], "the reading goes on by itself afterwards."
+	if code == examtests.OfficeModel {
+		msg, after = "Homework from PDFs: the model "+model+" can't be used. "+officeTold[code], "the reading goes on with the other model, or by itself afterwards."
+	}
 	if words != "" {
 		msg += "\nWhat the answer says: " + words
 	}
-	msg += "\nTeachers don't have to do anything: the reading goes on by itself afterwards."
+	msg += "\nTeachers don't have to do anything: " + after
 	if s.panel != "" {
 		msg += "\n" + s.panel + "/homework/imports"
 	}
 	if err := s.alerts.Notify(ctx, msg); err != nil {
 		s.log.Error("teachers' homework: the alerts chat wasn't told", "code", code, "err", err)
-		_ = q.OfficeNotTold(ctx, code)
+		_ = q.OfficeNotTold(ctx, ownhomeworkdb.OfficeNotToldParams{Code: code, Model: model})
 	}
 }
 
-// answers notes, once in a run, that the AI answers: nothing waits for it.
-func (a *allowed) answers(ctx context.Context) {
-	a.answered.Do(func() {
-		q := a.s.q()
-		for _, err := range []error{
-			q.ImportAnswered(ctx, a.job),
-			q.OfficeOver(ctx, append([]string{problemMonth}, aiProblems...)),
-			q.WakeImports(ctx, append([]string{waitBusy}, aiProblems...)),
-		} {
-			if err != nil {
-				a.s.log.Error("teachers' homework: an answer not noted", "err", err)
-			}
+// answers notes that the AI answers, once in a run: nothing waits for it. And
+// which model does: the account may use that one.
+func (a *allowed) answers(ctx context.Context, model string) {
+	ctx = context.WithoutCancel(ctx)
+	q := a.s.q()
+	note := func(err error) {
+		if err != nil {
+			a.s.log.Error("teachers' homework: an answer not noted", "err", err)
 		}
+	}
+	a.answered.Do(func() {
+		note(q.ImportAnswered(ctx, a.job))
+		note(q.OfficeOver(ctx, []string{problemMonth, examtests.OfficeKey, examtests.OfficeMoney, examtests.OfficeAccount}))
+		note(q.WakeImports(ctx, append([]string{waitBusy}, aiProblems...)))
 	})
+	if _, before := a.models.LoadOrStore(model, true); !before {
+		note(q.ModelAllowed(ctx, model))
+	}
 }
 
 // failed keeps a request that failed: what the office needs to see the cause,
@@ -199,40 +214,41 @@ func (a *allowed) failed(ctx context.Context, step string, err error, passed boo
 		a.s.log.Error("teachers' homework: a failed request not noted", "err", err)
 	}
 	if passed && r != nil && r.Office != "" {
-		a.s.officeProblem(ctx, r.Office, r.Message) // told all the same; a reading that waits tells it itself
+		a.s.officeProblem(ctx, r.Office, r.Model, r.Message) // told all the same; a reading that waits tells it itself
 	}
 }
 
 // panel: what the office sees ---------------------------------------------------------
 
-// OfficeProblem is what stops the reading of PDFs until the office does
-// something.
+// OfficeProblem is what the reading of PDFs needs the office for.
 type OfficeProblem struct {
-	Code    string    `json:"code"` // ai_key | ai_money | ai_model | ai_account | storage | month_limit
+	Code    string    `json:"code"`  // ai_key | ai_money | ai_model | ai_account | storage | month_limit
+	Model   string    `json:"model"` // ai_model's
 	Message string    `json:"message"`
 	Since   time.Time `json:"since"`
 }
 
 // PanelImport is one of the latest readings.
 type PanelImport struct {
-	ID         int64           `json:"id"`
-	Teacher    string          `json:"teacher"`
-	State      string          `json:"state"` // queued | reading | waiting | read | failed
-	Step       string          `json:"step"`
-	Waiting    *string         `json:"waiting"` // busy, or an office problem's code
-	NextTryAt  *time.Time      `json:"next_try_at"`
-	Problem    *string         `json:"problem"` // of one that wasn't read
-	Error      *string         `json:"error"`
-	Pages      int             `json:"pages"`
-	Questions  int             `json:"questions"`
-	Dollars    float64         `json:"dollars"`
-	CreatedAt  time.Time       `json:"created_at"`
-	FinishedAt *time.Time      `json:"finished_at"`
-	Failures   []FailedRequest `json:"failures"`
+	ID         int64      `json:"id"`
+	Teacher    string     `json:"teacher"`
+	State      string     `json:"state"` // queued | reading | waiting | read | failed | deleted
+	Step       string     `json:"step"`
+	Waiting    *string    `json:"waiting"` // busy, or an office problem's code
+	NextTryAt  *time.Time `json:"next_try_at"`
+	Problem    *string    `json:"problem"` // of one that wasn't read
+	Error      *string    `json:"error"`
+	Pages      int        `json:"pages"`
+	Questions  int        `json:"questions"`
+	Dollars    float64    `json:"dollars"`
+	CreatedAt  time.Time  `json:"created_at"`
+	FinishedAt *time.Time `json:"finished_at"`
+	Failures   int        `json:"failures"` // how many of its requests failed
 }
 
 // FailedRequest is a request of a reading that failed.
 type FailedRequest struct {
+	ID        int64     `json:"id"`
 	At        time.Time `json:"at"`
 	Step      string    `json:"step"` // outline | read | count | key | pictures | solve | again
 	Page      *int      `json:"page"`
@@ -244,51 +260,73 @@ type FailedRequest struct {
 	TokensOut int64     `json:"tokens_out"`
 }
 
-// Imports lists the latest readings, and what stops them all.
-func (s *Service) Imports(ctx context.Context) ([]OfficeProblem, []PanelImport, error) {
-	q := s.q()
-	ps, err := q.OfficeProblems(ctx)
+const panelPage = 30 // imports, and failed requests, in one list
+
+// OfficeProblems lists what the office has to solve now.
+func (s *Service) OfficeProblems(ctx context.Context) ([]OfficeProblem, error) {
+	rows, err := s.q().OfficeProblems(ctx)
+	out := make([]OfficeProblem, 0, len(rows))
+	for _, p := range rows {
+		out = append(out, OfficeProblem{Code: p.Code, Model: p.Model, Message: p.Message, Since: p.Since.Time.UTC()})
+	}
+	return out, err
+}
+
+// Imports lists the latest readings, those before one when before isn't 0;
+// more: there are others.
+func (s *Service) Imports(ctx context.Context, before int64) (out []PanelImport, more bool, err error) {
+	rows, err := s.q().PanelImports(ctx, ownhomeworkdb.PanelImportsParams{Before: before, Most: panelPage + 1})
 	if err != nil {
-		return nil, nil, err
+		return nil, false, err
 	}
-	problems := make([]OfficeProblem, 0, len(ps))
-	for _, p := range ps {
-		problems = append(problems, OfficeProblem{Code: p.Code, Message: p.Message, Since: p.Since.Time.UTC()})
+	if more = len(rows) > panelPage; more {
+		rows = rows[:panelPage]
 	}
-	rows, err := q.PanelImports(ctx)
-	if err != nil {
-		return nil, nil, err
-	}
-	ids := make([]int64, len(rows))
-	at := map[int64]int{}
-	out := make([]PanelImport, len(rows))
+	out = make([]PanelImport, len(rows))
 	for i, r := range rows {
-		ids[i], at[r.ID] = r.ID, i
-		x := PanelImport{ID: r.ID, Teacher: strings.TrimSpace(r.FirstName + " " + r.LastName), State: "reading", Step: r.Step, Waiting: textPtr(r.Waiting), NextTryAt: timePtr(r.WaitUntil),
-			Error: textPtr(r.Error), Pages: int(r.Pages), Questions: int(r.Questions), Dollars: dollars(r.CostMicro), CreatedAt: r.CreatedAt.Time.UTC(),
-			FinishedAt: timePtr(r.FinishedAt), Failures: []FailedRequest{}}
+		x := PanelImport{ID: r.ID, Teacher: strings.TrimSpace(r.FirstName + " " + r.LastName), State: "reading", Step: r.Step, Pages: int(r.Pages), Questions: int(r.Questions),
+			Dollars: dollars(r.CostMicro), CreatedAt: r.CreatedAt.Time.UTC(), FinishedAt: timePtr(r.FinishedAt), Error: textPtr(r.Error), Failures: int(r.Failures)}
 		switch {
+		case r.Gone:
+			x.State = "deleted"
 		case r.FinishedAt.Valid && r.Error.Valid:
 			x.State, x.Problem = "failed", textPtr(r.Problem)
 		case r.FinishedAt.Valid:
 			x.State = "read"
 		case r.WaitUntil.Valid:
-			x.State = "waiting"
+			x.State, x.Waiting, x.NextTryAt = "waiting", textPtr(r.Waiting), timePtr(r.WaitUntil)
 		case r.Step == "queued" && r.Attempts == 0:
 			x.State = "queued"
 		}
 		out[i] = x
 	}
-	failures, err := q.PanelFailures(ctx, ids)
+	return out, more, nil
+}
+
+// Failures lists a reading's failed requests, the latest first, those before
+// one when before isn't 0.
+func (s *Service) Failures(ctx context.Context, job, before int64) (out []FailedRequest, more bool, err error) {
+	q := s.q()
+	there, err := q.ImportExists(ctx, job)
 	if err != nil {
-		return nil, nil, err
+		return nil, false, err
 	}
-	for _, f := range failures {
-		x := &out[at[f.ImportID]]
-		x.Failures = append(x.Failures, FailedRequest{At: f.At.Time.UTC(), Step: f.Step, Page: intPtr(f.Page), Model: f.Model, Status: intPtr(f.Status), Kind: f.Kind,
+	if !there {
+		return nil, false, ErrNotFound
+	}
+	rows, err := q.PanelFailures(ctx, ownhomeworkdb.PanelFailuresParams{ImportID: job, Before: before, Most: panelPage + 1})
+	if err != nil {
+		return nil, false, err
+	}
+	if more = len(rows) > panelPage; more {
+		rows = rows[:panelPage]
+	}
+	out = make([]FailedRequest, 0, len(rows))
+	for _, f := range rows {
+		out = append(out, FailedRequest{ID: f.ID, At: f.At.Time.UTC(), Step: f.Step, Page: intPtr(f.Page), Model: f.Model, Status: intPtr(f.Status), Kind: f.Kind,
 			RequestID: f.RequestID, Message: f.Message, TokensOut: f.TokensOut})
 	}
-	return problems, out, nil
+	return out, more, nil
 }
 
 func intPtr(n pgtype.Int4) *int {

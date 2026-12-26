@@ -253,7 +253,7 @@ func TestProviderAway(t *testing.T) {
 				t.Errorf("%d told while it waits", n)
 			}
 			w.work() // nothing before its time
-			if n := value[int](w, `SELECT waits FROM homework_imports`); n != 1 {
+			if n := value[int](w, `SELECT busy_waits FROM homework_imports`); n != 1 {
 				t.Errorf("%d pauses", n)
 			}
 			w.reader.away = ""
@@ -326,7 +326,7 @@ func TestStoppedAtPictures(t *testing.T) {
 	w.reader.away = "pictures"
 	set := w.imported()
 	// As the version before left it: this error ended the reading then.
-	w.exec(`UPDATE homework_imports SET error = 'claude''s answer had the wrong shape', finished_at = now(), waiting = NULL, waits = 0, waits_since = NULL, wait_until = NULL`)
+	w.exec(`UPDATE homework_imports SET error = 'claude''s answer had the wrong shape', finished_at = now(), waiting = NULL, busy_waits = 0, wait_until = NULL`)
 	w.exec(`UPDATE homework_sets SET state = 'failed', problem = 'stopped'`)
 	if n := value[string](w, `SELECT string_agg(k, ' ' ORDER BY k) FROM homework_imports, jsonb_object_keys(data) k`); n != "checked got key_read left_out outline read seen" {
 		t.Errorf("kept: %s", n)

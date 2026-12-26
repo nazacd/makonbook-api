@@ -1,9 +1,12 @@
 package examtests
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -200,6 +203,10 @@ func TestRequestFailed(t *testing.T) {
 		"only the first model":     {[]fail{refusal(404, "not_found_error", "x"), {}}, nil, "", 2},
 		"not allowed":              {[]fail{refusal(403, "permission_error", "x"), refusal(529, "overloaded_error", "x")}, ErrAway, "", 2},
 		"no credit":                {[]fail{refusal(400, "invalid_request_error", words), refusal(400, "invalid_request_error", words)}, ErrOffice, OfficeAccount, 2},
+		"no credit, then busy":     {[]fail{refusal(400, "invalid_request_error", words), refusal(529, "overloaded_error", "x")}, ErrAway, "", 2},
+		"no credit, then nobody":   {[]fail{refusal(400, "invalid_request_error", words), {502, "<html>"}}, ErrAway, "", 2},
+		"the second busy":          {[]fail{refusal(413, "request_too_large", "x"), refusal(529, "overloaded_error", "x")}, ErrAway, "", 2},
+		"the credit ends":          {[]fail{refusal(413, "request_too_large", "x"), refusal(402, "billing_error", "x")}, ErrOffice, OfficeMoney, 2},
 		"this request":             {[]fail{refusal(400, "invalid_request_error", "x"), {}, refusal(400, "invalid_request_error", "x"), {}}, errUnusable, "", 4},
 		"this request, first only": {[]fail{refusal(400, "invalid_request_error", "x"), {}, {}}, nil, "", 3},
 		"too large":                {[]fail{refusal(413, "request_too_large", "x"), refusal(413, "request_too_large", "x")}, errUnusable, "", 2},
@@ -216,7 +223,7 @@ func TestRequestFailed(t *testing.T) {
 		if name == "no credit" && failed.Message != words {
 			t.Errorf("the office is told %q", failed.Message)
 		}
-		if first := x.sent > 1 && name != "no credit"; first != (len(told) == 1) {
+		if first := x.sent > 1 && !strings.HasPrefix(name, "no credit"); first != (len(told) == 1) {
 			t.Errorf("%s: %d told", name, len(told))
 		}
 	}
@@ -229,5 +236,35 @@ func TestRequestFailed(t *testing.T) {
 	p := &provider{text: `{"questions": "Secret text of the page`}
 	if _, _, err := p.client(t).ForHomework("").Read(t.Context(), []byte("%PDF-"), ReadInput{Subject: "math", Pages: 1, Page: 1}); err == nil || strings.Contains(err.Error(), "Secret") {
 		t.Errorf("%v", err)
+	}
+}
+
+// Each request is metered by itself: what it may write, what it used, and
+// whether the model answered.
+func TestMetered(t *testing.T) {
+	p := &provider{text: `{"figures": [], "ok": true}`, stop: []string{stopSchema}}
+	h := p.client(t).ForHomework("")
+	var seen []string
+	ctx := WithMeter(t.Context(), func(_ context.Context, model string, room int64) (func(Usage, bool) error, error) {
+		seen = append(seen, fmt.Sprint(model, " ", room))
+		return func(u Usage, answered bool) error { seen = append(seen, fmt.Sprint(u.Out, " ", answered)); return nil }, nil
+	})
+	ask := func(want ...string) {
+		t.Helper()
+		seen = nil
+		if _, _, _ = h.Locate(ctx, []byte("png"), 10, 10, []FigureAsk{{Name: "q1"}}); !slices.Equal(seen, want) {
+			t.Errorf("metered: %q", seen)
+		}
+	}
+	ask(HomeworkModel+" 16000", "7 true", SecondModel+" 32000", "7 true")
+	p.fails = []fail{refusal(529, "overloaded_error", "x")}
+	ask(HomeworkModel+" 16000", "0 false")
+	p.fails = []fail{refusal(400, "invalid_request_error", "x"), {}, {}}
+	ask(HomeworkModel+" 16000", "0 false", HomeworkModel+" 2000", "7 true", SecondModel+" 32000", "7 true")
+	// Nothing is sent that the meter doesn't let through.
+	n, no := len(p.sent), errors.New("no money")
+	ctx = WithMeter(t.Context(), func(context.Context, string, int64) (func(Usage, bool) error, error) { return nil, no })
+	if _, _, err := h.Locate(ctx, []byte("png"), 10, 10, []FigureAsk{{Name: "q1"}}); !errors.Is(err, no) || len(p.sent) != n {
+		t.Errorf("sent without money: %v", err)
 	}
 }

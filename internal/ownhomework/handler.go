@@ -68,6 +68,7 @@ func (h *Handler) RegisterAdmin(mux *http.ServeMux, homework, costs func(http.Ha
 	mux.HandleFunc("PUT /v1/admin/homework/groups/{id}/reminders", homework(h.adminReminders))
 	mux.HandleFunc("GET /v1/admin/homework/usage", costs(h.adminUsage))
 	mux.HandleFunc("GET /v1/admin/homework/imports", costs(h.adminImports))
+	mux.HandleFunc("GET /v1/admin/homework/imports/{id}/failures", costs(h.adminFailures))
 }
 
 // teacher lets through teachers who teach a group.
@@ -411,9 +412,26 @@ func (h *Handler) adminReminders(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// before is the id a list goes on before; 0: from the latest.
+func before(r *http.Request) int64 {
+	n, _ := strconv.ParseInt(r.URL.Query().Get("before"), 10, 64)
+	return max(n, 0)
+}
+
 func (h *Handler) adminImports(w http.ResponseWriter, r *http.Request) {
-	problems, imports, err := h.svc.Imports(r.Context())
-	answer(h, w, r, http.StatusOK, "imports", map[string]any{"problems": problems, "imports": imports}, err)
+	problems, err := h.svc.OfficeProblems(r.Context())
+	if err != nil {
+		h.fail(w, r, "imports", err)
+		return
+	}
+	imports, more, err := h.svc.Imports(r.Context(), before(r))
+	answer(h, w, r, http.StatusOK, "imports", map[string]any{"problems": problems, "imports": imports, "more": more}, err)
+}
+
+func (h *Handler) adminFailures(w http.ResponseWriter, r *http.Request) {
+	id, _ := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	failures, more, err := h.svc.Failures(r.Context(), id, before(r))
+	answer(h, w, r, http.StatusOK, "failed requests", map[string]any{"failures": failures, "more": more}, err)
 }
 
 func (h *Handler) adminUsage(w http.ResponseWriter, r *http.Request) {
