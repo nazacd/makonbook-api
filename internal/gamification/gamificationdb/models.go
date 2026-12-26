@@ -1683,6 +1683,7 @@ type RoadmapAssessment struct {
 	Practice        []byte
 	CompetitionID   pgtype.UUID
 	Marks           []byte
+	MarkNotes       []byte
 }
 
 type RoadmapChoice struct {

@@ -43,7 +43,7 @@ type Bank interface {
 	// QuestionsByID are the bank's and teachers' own (spec 46): what an
 	// assessment's ids name. Grade marks an answer to one.
 	QuestionsByID(ctx context.Context, ids []string) (map[string]practice.PackageQuestion, error)
-	Grade(ctx context.Context, q practice.PackageQuestion, answer string) (bool, error)
+	Grade(ctx context.Context, q practice.PackageQuestion, answer string) (practice.Mark, error)
 	FigureLinks(ctx context.Context, keys []string) (map[string]practice.ImageLink, error)
 	Held(ctx context.Context, ids []string) (map[string]bool, error)
 	SetGoals(ctx context.Context, student int32, in practice.GoalsInput, today time.Time) (practice.Goals, error)

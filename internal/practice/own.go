@@ -26,13 +26,21 @@ const (
 // doesn't answer now.
 var ErrMarkerUnavailable = errors.New("the marker is not available")
 
+// Mark is how an answer was marked. Note is what the student is told of one
+// that is equal to the right answer, but not worked out as the question asks:
+// it isn't right.
+type Mark struct {
+	Right bool
+	Note  string
+}
+
 // Own is the teachers' sets.
 type Own interface {
 	// Questions are those of ids that are a teacher's, whole (Own set).
 	Questions(ctx context.Context, ids []string) (map[string]PackageQuestion, error)
-	// Grade says whether an answer to one is right (ErrMarkerUnavailable
-	// when that can't be told now).
-	Grade(ctx context.Context, q PackageQuestion, answer string) (bool, error)
+	// Grade marks an answer to one (ErrMarkerUnavailable when that can't be
+	// told now).
+	Grade(ctx context.Context, q PackageQuestion, answer string) (Mark, error)
 	// FigureLinks links their figures, by key (OwnFigures…).
 	FigureLinks(ctx context.Context, keys []string) (map[string]ImageLink, error)
 }
@@ -69,12 +77,12 @@ func (s *Service) QuestionsByID(ctx context.Context, ids []string) (map[string]P
 	return out, nil
 }
 
-// Grade says whether an answer is right.
-func (s *Service) Grade(ctx context.Context, q PackageQuestion, answer string) (bool, error) {
+// Grade marks an answer.
+func (s *Service) Grade(ctx context.Context, q PackageQuestion, answer string) (Mark, error) {
 	if q.Own && s.own != nil {
 		return s.own.Grade(ctx, q, answer)
 	}
-	return q.Correct(answer), nil
+	return Mark{Right: q.Correct(answer)}, nil
 }
 
 // HowAnswered is how a student answers the question: choice, number, or what

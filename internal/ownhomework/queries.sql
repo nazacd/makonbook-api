@@ -178,6 +178,10 @@ SET type = @type, passage = sqlc.narg(passage), stem = @stem, choices = sqlc.nar
 WHERE id = @id
 RETURNING *;
 
+-- Whether a homework already given has the question.
+-- name: QuestionGiven :one
+SELECT EXISTS (SELECT 1 FROM assignments WHERE set_id = @set_id AND @question_id::uuid = ANY (question_ids));
+
 -- name: ShiftQuestions :exec
 UPDATE homework_set_questions SET number = number + 1 WHERE set_id = @set_id AND number > @after;
 
@@ -267,13 +271,13 @@ FROM homework_imports WHERE set_id = ANY (@ids::uuid[]) ORDER BY set_id, id DESC
 
 -- Finished work with a question of a set, given from it.
 -- name: FinishedWith :many
-SELECT r.id, r.question_ids, r.answers, r.marks
+SELECT r.id, r.question_ids, r.answers, r.marks, r.mark_notes
 FROM roadmap_assessments r JOIN assignments a ON a.id = r.assignment_id
 WHERE a.set_id = @set_id AND r.finished_at IS NOT NULL AND @question_id::uuid = ANY (r.question_ids)
 ORDER BY r.id FOR UPDATE OF r;
 
 -- name: SaveMarks :exec
-UPDATE roadmap_assessments SET marks = @marks, correct = @correct, percent = @percent WHERE id = @id;
+UPDATE roadmap_assessments SET marks = @marks, mark_notes = sqlc.narg(mark_notes), correct = @correct, percent = @percent WHERE id = @id;
 
 -- Giving -----------------------------------------------------------------------------------------
 

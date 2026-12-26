@@ -12,6 +12,9 @@ CREATE INDEX assignments_set ON assignments (set_id) WHERE set_id IS NOT NULL;
 -- bool}: typed maths is marked once, when the work is handed in (or the
 -- answer corrected), not each time it is shown.
 ALTER TABLE roadmap_assessments ADD COLUMN marks jsonb;
+-- What the student is told of an answer equal to the right one, but not
+-- worked out: {question id: text}.
+ALTER TABLE roadmap_assessments ADD COLUMN mark_notes jsonb;
 
 -- Mako's guides and remixes are kept for a teacher's own question as for one
 -- of the bank's, so their question_id names either: the foreign keys go, and
@@ -42,5 +45,6 @@ DELETE FROM tutor_guides g WHERE NOT EXISTS (SELECT 1 FROM questions q WHERE q.i
 DELETE FROM tutor_remixes r WHERE NOT EXISTS (SELECT 1 FROM questions q WHERE q.id = r.question_id);
 ALTER TABLE tutor_remixes ADD CONSTRAINT tutor_remixes_question_id_fkey FOREIGN KEY (question_id) REFERENCES questions ON DELETE CASCADE;
 ALTER TABLE tutor_guides ADD CONSTRAINT tutor_guides_question_id_fkey FOREIGN KEY (question_id) REFERENCES questions ON DELETE CASCADE;
+ALTER TABLE roadmap_assessments DROP COLUMN mark_notes;
 ALTER TABLE roadmap_assessments DROP COLUMN marks;
 ALTER TABLE assignments DROP COLUMN set_id;

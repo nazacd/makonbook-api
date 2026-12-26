@@ -55,6 +55,7 @@ type Question struct {
 	Correct     *string             `json:"correct"`
 	Accepted    []string            `json:"accepted"`
 	Answer      *string             `json:"answer"` // the letter, or the first accepted
+	Counts      *Counts             `json:"counts"` // a typed answer: which forms of it are right
 	Explanation string              `json:"explanation"`
 	Domain      string              `json:"domain"`
 	Skill       string              `json:"skill"`
@@ -182,11 +183,14 @@ func (x own) state() string {
 	return questionOK
 }
 
+// asks is the question's text, what its answers are read by.
+func (x own) asks() string { return x.Passage.String + "\n" + x.Stem }
+
 func (x own) answerKind() string {
 	if x.Type == "mcq" {
 		return practice.AnswerChoice
 	}
-	if k := kindOf(x.Accepted); k != "" {
+	if k := askedBy(x.asks()).kindOf(x.Accepted); k != "" {
 		return k
 	}
 	return practice.AnswerNumber
@@ -241,9 +245,10 @@ func alike(a, b string) bool {
 	if tight(a) == tight(b) {
 		return true
 	}
-	x, okX := number(a)
-	y, okY := number(b)
-	return okX && okY && x.Cmp(y) == 0
+	x, unitX := prompt{}.split(a)
+	y, unitY := prompt{}.split(b)
+	n, ok := number(x)
+	return ok && (unitX == unitY || unitX == "" || unitY == "") && sameNumber(n, y)
 }
 
 func (x own) why() []Why {
@@ -301,6 +306,9 @@ func (s *Service) view(x own) Question {
 	if x.Page.Valid {
 		n := int(x.Page.Int32)
 		q.Page = &n
+	}
+	if x.Type != "mcq" {
+		q.Counts = countsOf(x.asks(), x.Accepted)
 	}
 	return q
 }
@@ -537,6 +545,13 @@ func (s *Service) edit(ctx context.Context, teacher int32, set, id string, fn fu
 		if err != nil {
 			return err
 		}
+		if was.complete() && !x.complete() {
+			if given, err := q.QuestionGiven(ctx, ownhomeworkdb.QuestionGivenParams{SetID: r.ID, QuestionID: u}); err != nil {
+				return err
+			} else if given {
+				return &InputError{"Students already have this question, so it needs an answer. Give the right one."}
+			}
+		}
 		if *out, err = s.save(ctx, q, x, content); err != nil {
 			return err
 		}
@@ -591,7 +606,7 @@ func (s *Service) markAgain(ctx context.Context, q *ownhomeworkdb.Queries, r own
 	changed := 0
 	for _, w := range works {
 		answers := map[string]*string{}
-		marks := map[string]bool{}
+		marks, notes := map[string]bool{}, map[string]string{}
 		if err := json.Unmarshal(w.Answers, &answers); err != nil {
 			return 0, err
 		}
@@ -600,28 +615,42 @@ func (s *Service) markAgain(ctx context.Context, q *ownhomeworkdb.Queries, r own
 				return 0, err
 			}
 		}
-		right := false
-		if a := answers[pq.ID]; a != nil {
-			if right, err = s.Grade(ctx, pq, *a); err != nil {
+		if len(w.MarkNotes) > 0 {
+			if err := json.Unmarshal(w.MarkNotes, &notes); err != nil {
 				return 0, err
 			}
 		}
-		if marks[pq.ID] == right {
+		var m practice.Mark
+		if a := answers[pq.ID]; a != nil {
+			if m, err = s.Grade(ctx, pq, *a); err != nil {
+				return 0, err
+			}
+		}
+		other := marks[pq.ID] != m.Right
+		if !other && notes[pq.ID] == m.Note {
 			continue
 		}
-		marks[pq.ID] = right
+		marks[pq.ID] = m.Right
+		if delete(notes, pq.ID); m.Note != "" {
+			notes[pq.ID] = m.Note
+		}
 		correct := 0
 		for _, id := range w.QuestionIds {
 			if marks[uuidText(id)] {
 				correct++
 			}
 		}
-		body, _ := json.Marshal(marks)
-		if err := q.SaveMarks(ctx, ownhomeworkdb.SaveMarksParams{ID: w.ID, Marks: body, Correct: small(correct),
+		var told []byte
+		if len(notes) > 0 {
+			told = mustJSON(notes)
+		}
+		if err := q.SaveMarks(ctx, ownhomeworkdb.SaveMarksParams{ID: w.ID, Marks: mustJSON(marks), MarkNotes: told, Correct: small(correct),
 			Percent: small(correct * 100 / len(w.QuestionIds))}); err != nil {
 			return 0, err
 		}
-		changed++
+		if other {
+			changed++
+		}
 	}
 	return changed, nil
 }
@@ -672,7 +701,7 @@ func (b Bank) Questions(ctx context.Context, ids []string) (map[string]practice.
 	return b.S.ownQuestions(ctx, ids)
 }
 
-func (b Bank) Grade(ctx context.Context, q practice.PackageQuestion, answer string) (bool, error) {
+func (b Bank) Grade(ctx context.Context, q practice.PackageQuestion, answer string) (practice.Mark, error) {
 	return b.S.Grade(ctx, q, answer)
 }
 

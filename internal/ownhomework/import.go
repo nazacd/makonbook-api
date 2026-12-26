@@ -150,10 +150,7 @@ func (s *Service) readSet(ctx context.Context, q *ownhomeworkdb.Queries, job own
 	}
 	reader := &allowed{Reader: s.reader, many: s.many, s: s, teacher: r.TeacherID, job: job.ID}
 	imp := &examtests.Importer{Store: s.store, Tools: s.tools, Reader: reader, Many: reader, Log: s.log, Options: importOptions,
-		Same: func(a, b string) bool {
-			same, err := s.same(ctx, a, b)
-			return err == nil && same
-		}}
+		Same: func(a, b string) bool { return s.equal(ctx, a, b) }}
 	return imp.Run(ctx, b, job.Data)
 }
 

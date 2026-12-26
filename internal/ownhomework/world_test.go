@@ -254,7 +254,7 @@ func (f *reader) SolveMany(_ context.Context, in examtests.SolveManyInput) (map[
 	return got, examtests.Usage{In: 200 * count, Out: 400 * count, Cost: 8000 * count}, nil
 }
 
-// fakeMarker knows x^2 - 9 in two forms; down makes it stop answering.
+// fakeMarker knows x^2 - 9 in two forms, and two sums; down makes it stop answering.
 func fakeMarker(t *testing.T, down *bool) *marker.Client {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if *down {
@@ -273,13 +273,16 @@ func fakeMarker(t *testing.T, down *bool) *marker.Client {
 		}
 		same := func(s string) string {
 			s = strings.ReplaceAll(s, " ", "")
-			return map[string]string{"(x+3)(x-3)": "x^2-9", "(x-3)(x+3)": "x^2-9", "2x-y+3=0": "y=2x+3"}[s] + map[bool]string{true: s}[map[string]bool{"x^2-9": true, "y=2x+3": true}[s]]
+			return map[string]string{"(x+3)(x-3)": "x^2-9", "(x-3)(x+3)": "x^2-9", "2x-y+3=0": "y=2x+3", "-9+x^2": "x^2-9", "4+1": "5", "37*43": "1591", "43*37": "1591"}[s] + map[bool]string{true: s}[map[string]bool{"x^2-9": true, "y=2x+3": true, "5": true, "1591": true}[s]]
 		}
-		result := "wrong"
+		result, message := "wrong", ""
 		if a := same(in.Sym["answer"]); a != "" && a == same(in.Parts[0]) {
 			result = "right"
+			if in.Form == "expand" && strings.Contains(in.Parts[0], "(") {
+				result, message = "form", "Open all the brackets."
+			}
 		}
-		_ = json.NewEncoder(w).Encode(map[string]any{"result": result, "parts": []any{map[string]any{"result": result, "read": "x"}}})
+		_ = json.NewEncoder(w).Encode(map[string]any{"result": result, "parts": []any{map[string]any{"result": result, "read": "x", "message": message}}})
 	}))
 	t.Cleanup(srv.Close)
 	return marker.New(srv.URL, 0)
