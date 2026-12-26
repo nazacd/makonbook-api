@@ -10,11 +10,11 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
-	"github.com/ledongthuc/pdf"
 
 	"github.com/nazacd/makonbook-api/internal/ownhomework/ownhomeworkdb"
 	"github.com/nazacd/makonbook-api/internal/permissions"
@@ -212,13 +212,7 @@ func (s *Service) FinishUpload(ctx context.Context, teacher int32, key string, a
 		if err := l.refusal(); err != nil {
 			return err
 		}
-		pages, err := countPages(body)
-		if err != nil {
-			return err
-		}
-		if pages > l.MaxPages {
-			return tooManyPages(pages, l.MaxPages)
-		}
+		pages := min(pagesGuess(body), l.MaxPages)
 		if err := l.room(pages); err != nil {
 			return err
 		}
@@ -239,7 +233,7 @@ func (s *Service) FinishUpload(ctx context.Context, teacher int32, key string, a
 			return err
 		}
 		if _, err := q.InsertSet(ctx, ownhomeworkdb.InsertSetParams{ID: id, TeacherID: teacher, Title: up.Title, Subject: up.Subject, File: text(file), FileName: up.Name,
-			FileSha: sum[:], Pages: pgtype.Int4{Int32: int32(pages), Valid: pages > 0}}); err != nil { //nolint:gosec // small
+			FileSha: sum[:]}); err != nil {
 			return err
 		}
 		if _, err := q.InsertImport(ctx, ownhomeworkdb.InsertImportParams{SetID: id, TeacherID: teacher, Pages: int32(pages)}); err != nil { //nolint:gosec // small
@@ -273,10 +267,6 @@ var errSameFile = errors.New("imported before")
 // lockLimits is the advisory lock the imports are counted under.
 const lockLimits = 4400
 
-func tooManyPages(pages, limit int) error {
-	return &InputError{fmt.Sprintf("The PDF has %d pages: %d is the most. Upload only the pages with the homework.", pages, limit)}
-}
-
 func wholeFile(ctx context.Context, q *ownhomeworkdb.Queries, up ownhomeworkdb.HomeworkUpload) ([]byte, error) {
 	have, err := q.UploadParts(ctx, up.ID)
 	if err != nil {
@@ -302,23 +292,28 @@ func wholeFile(ctx context.Context, q *ownhomeworkdb.Queries, up ownhomeworkdb.H
 	return body, nil
 }
 
-// countPages is a PDF's pages, or 0 when this quick look can't tell (the
-// worker counts then). A password is told at once.
-func countPages(body []byte) (n int, err error) {
-	defer func() {
-		if recover() != nil { // the library panics on some damaged files
-			n, err = 0, nil
+// pagesGuess is about how many pages a PDF has, from its bytes alone, for the
+// money it will need (0: can't tell; at most maxGuess). Nothing here opens the
+// file: a broken or hostile one could keep the reader busy for ever, so that
+// is the worker's, with a limit on time and memory. It counts the pages, and
+// says what is wrong with a file.
+func pagesGuess(body []byte) int {
+	n := 0
+	for rest := body; n < maxGuess; {
+		i := bytes.Index(rest, []byte("/Page"))
+		if i < 0 {
+			break
 		}
-	}()
-	r, err := pdf.NewReader(bytes.NewReader(body), int64(len(body)))
-	if errors.Is(err, pdf.ErrInvalidPassword) {
-		return 0, &InputError{"This PDF is behind a password. Save a copy without one."}
+		rest = rest[i+len("/Page"):]
+		before := bytes.TrimRight(body[max(0, len(body)-len(rest)-len("/Page")-8):len(body)-len(rest)-len("/Page")], " \r\n\t")
+		if bytes.HasSuffix(before, []byte("/Type")) && (len(rest) == 0 || !unicode.IsLetter(rune(rest[0]))) {
+			n++
+		}
 	}
-	if err != nil {
-		return 0, nil //nolint:nilerr // the worker reads it with a better tool
-	}
-	return max(0, r.NumPage()), nil
+	return n
 }
+
+const maxGuess = 100
 
 // CleanUploads clears what was never finished.
 func (s *Service) CleanUploads(ctx context.Context) (int64, error) {

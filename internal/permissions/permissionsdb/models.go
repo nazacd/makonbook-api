@@ -995,6 +995,7 @@ type HomeworkSetQuestion struct {
 	ID          pgtype.UUID
 	SetID       pgtype.UUID
 	Number      int16
+	Label       string
 	Module      int16
 	Type        string
 	Passage     pgtype.Text
@@ -1683,6 +1684,7 @@ type RoadmapAssessment struct {
 	Practice        []byte
 	CompetitionID   pgtype.UUID
 	Marks           []byte
+	MarkNotes       []byte
 }
 
 type RoadmapChoice struct {

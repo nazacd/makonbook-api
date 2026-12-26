@@ -2,7 +2,6 @@ package examtests
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"slices"
 	"sort"
@@ -18,8 +17,8 @@ import (
 // of the money (46.3), because the teacher looks at what is unsure anyway:
 //
 //   - a cheaper model reads and solves, the cheapest finds the parts;
-//   - the pages are read with little thinking, and what is missing is asked
-//     for once (Options.ReadOnce);
+//   - the pages are read with little thinking, and counted again: what is
+//     missing is asked for once (readPart);
 //   - several questions are solved in one request (Importer.Many), with
 //     little thinking, the solution, skill and difficulty together;
 //   - a second solution, short and thought over longer, only for a question
@@ -72,6 +71,57 @@ func (c *Claude) effort(test, homework anthropic.BetaOutputConfigEffort) anthrop
 		return homework
 	}
 	return test
+}
+
+// onceMore asks for what is missing on a page.
+func (c *Claude) onceMore(in ReadInput) string {
+	var labels []string
+	more := 0
+	for _, l := range in.Labels {
+		if l == "" {
+			more++
+		} else {
+			labels = append(labels, l)
+		}
+	}
+	var out strings.Builder
+	fmt.Fprintf(&out, "Some questions of page %d of these pages were overlooked. Look at that page again from top to bottom and copy ", in.Page)
+	switch {
+	case len(labels) > 0 && more > 0:
+		fmt.Fprintf(&out, "the ones labelled %s, and %d more without a label", strings.Join(labels, ", "), more)
+	case len(labels) > 0:
+		fmt.Fprintf(&out, "the ones labelled %s", strings.Join(labels, ", "))
+	default:
+		fmt.Fprintf(&out, "%d more", more)
+	}
+	out.WriteString(", each one whole. If one isn't there, leave it out: don't make one up.")
+	if len(in.Have) > 0 {
+		out.WriteString(" These are copied already, so leave them out:\n- " + strings.Join(in.Have, "\n- "))
+	}
+	return out.String()
+}
+
+// Count lists the questions on the pages. It sends what Read does before the
+// pages, so that they are found kept.
+func (c *Claude) Count(ctx context.Context, pdf []byte, in CountInput) ([]Listed, Usage, error) {
+	doc, done, err := c.document(ctx, pdf)
+	if err != nil {
+		return nil, Usage{}, err
+	}
+	defer done()
+	r := c
+	if in.Quick {
+		r = c.outliner()
+	} else {
+		doc.OfDocument.CacheControl = anthropic.NewBetaCacheControlEphemeralParam()
+	}
+	ask := fmt.Sprintf(`These %d pages are from a homework in %s. List in "listed" every question that begins on them, in the order they are printed: go through each page from top to bottom and leave none out. Every place that needs an answer of its own is a question, so an exercise 3 with parts a, b and c is three. `+
+		`For each: the page it begins on (1 is the first of these pages), and its label, which is its number as printed with its letter (5, 3a, 3b; "" if it has none). Explanations, worked examples and lists of answers have no questions: a page of them gives nothing. Copy no texts: "questions" stays an empty list.`, in.Pages, subjectWordsLong[in.Subject])
+	var out struct {
+		Listed []Listed `json:"listed"`
+	}
+	u, err := r.structured(ctx, r.params(anthropic.BetaOutputConfigEffortLow, 16000, c.reader(), doc, anthropic.NewBetaTextBlock(ask)), homeworkReadSchema, &out)
+	return slices.DeleteFunc(out.Listed, func(l Listed) bool { return l.Page < 1 || l.Page > in.Pages }), u, err
 }
 
 // samePassage is what a homework's reader writes for a text it has just
@@ -278,16 +328,16 @@ func (s *Importer) solveChunks(ctx context.Context, b Book, qs []Question, size 
 	return done, first
 }
 
-// solveChunk is one request. When it fails, each of its questions keeps the
-// error, for the teacher to answer; only the context's end and ErrStop stop
-// the import.
+// solveChunk is one request. When the AI can't do it, each of its questions
+// keeps the error, for the teacher to answer; when nobody answers the import
+// stops, and goes on from here when it is tried again.
 func (s *Importer) solveChunk(ctx context.Context, subject string, qs []Question, again bool) (map[int]Solve, Usage, error) {
 	in := SolveManyInput{Subject: subject, Domains: practice.Taxonomy[subject], Again: again}
 	for _, x := range qs {
 		in.Questions = append(in.Questions, NumberedQuestion{Number: x.Number, SolveInput: s.solveInput(ctx, subject, x)})
 	}
 	got, u, err := s.Many.SolveMany(ctx, in)
-	if err != nil && (ctx.Err() != nil || errors.Is(err, ErrStop)) {
+	if err != nil && stops(ctx, err) {
 		return nil, u, err
 	}
 	out := make(map[int]Solve, len(qs))

@@ -1476,7 +1476,7 @@ when a group has no homework after a lesson.
    and left.
 5. **Homework → Groups without homework**: switch the reminder on, also once they are out. Older apps show the message, and its link opens their homework page.
 
-**What it costs** (an estimate by the prices of 25 December 2026; spec 46.3 has the sums, step by step): about **45 cents** for 4 pages with 20 questions, **34 cents** when
+**What it costs** (an estimate by the prices of 25 December 2026; spec 46.3 has the sums, step by step): about **46 cents** for 4 pages with 20 questions, **34 cents** when
 the PDF has its own answers, 70 cents if the model thinks twice as long as assumed. 50 dollars are about 100 such sheets. A PDF that turns out to be no homework costs less than
 a cent, a book of 40 pages about 10 cents. The page shows what it really was; the worker's log has it for each PDF, step by step
 (`docker compose logs worker | grep "what a reading cost"`). With `HOMEWORK_AI_MODEL=claude-haiku-5-5` a sheet costs about 3 cents, but more is misread and more is left for the teacher to check;

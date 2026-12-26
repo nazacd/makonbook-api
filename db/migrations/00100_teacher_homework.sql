@@ -57,6 +57,7 @@ CREATE TABLE homework_set_questions (
     id          uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     set_id      uuid NOT NULL REFERENCES homework_sets ON DELETE CASCADE,
     number      smallint NOT NULL CHECK (number > 0),
+    label       text NOT NULL DEFAULT '',           -- its number as printed, with its letter (5, 3a)
     module      smallint NOT NULL DEFAULT 1,
     type        text NOT NULL CHECK (type IN ('mcq', 'grid_in')),
     passage     text,
@@ -113,7 +114,7 @@ CREATE INDEX homework_imports_month ON homework_imports (created_at);
 CREATE TABLE homework_costs (
     import_id  bigint NOT NULL REFERENCES homework_imports ON DELETE CASCADE,
     month      date NOT NULL CHECK (extract(day FROM month) = 1),
-    step       text NOT NULL CHECK (step IN ('outline', 'read', 'key', 'pictures', 'solve', 'again')),
+    step       text NOT NULL CHECK (step IN ('outline', 'read', 'count', 'key', 'pictures', 'solve', 'again')),
     requests   integer NOT NULL DEFAULT 0,
     tokens_in  bigint NOT NULL DEFAULT 0,
     tokens_out bigint NOT NULL DEFAULT 0,

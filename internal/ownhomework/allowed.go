@@ -16,7 +16,7 @@ import (
 // request cost is written down as soon as it is answered.
 type allowed struct {
 	examtests.Reader
-	many    examtests.ManySolver
+	many    Reader
 	s       *Service
 	teacher int32
 	job     int64
@@ -104,6 +104,14 @@ func (a *allowed) Read(ctx context.Context, pdf []byte, in examtests.ReadInput) 
 		about += int64(in.Pages) * aboutPage
 	}
 	return ask(ctx, a, "read", about, func() ([]examtests.ReadQuestion, examtests.Usage, error) { return a.Reader.Read(ctx, pdf, in) })
+}
+
+func (a *allowed) Count(ctx context.Context, pdf []byte, in examtests.CountInput) ([]examtests.Listed, examtests.Usage, error) {
+	step, about := "count", int64(aboutLocate)
+	if in.Quick {
+		step, about = "outline", int64(in.Pages)*aboutPage/5
+	}
+	return ask(ctx, a, step, about, func() ([]examtests.Listed, examtests.Usage, error) { return a.many.Count(ctx, pdf, in) })
 }
 
 func (a *allowed) ReadKey(ctx context.Context, pdf []byte, modules []examtests.OutlineModule) ([]examtests.KeyAnswer, examtests.Usage, error) {

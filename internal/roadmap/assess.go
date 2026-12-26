@@ -137,6 +137,9 @@ type ResultItem struct {
 	Correct       bool    `json:"correct"`
 	CorrectAnswer string  `json:"correct_answer"` // the letter, or the first accepted form
 	Explanation   string  `json:"explanation"`
+	// Note: a typed answer equal to the right one, but not worked out as the
+	// question asks, isn't right, and this says so to the student.
+	Note *string `json:"note"`
 }
 
 // Start returns the person's open level check or homework set of a lesson,
@@ -502,7 +505,7 @@ func (s *Service) submit(ctx context.Context, who Who, id string, in Answers) (A
 			return err
 		}
 		correct, total := 0, 0
-		marks := map[string]bool{}
+		marks, notes := map[string]bool{}, map[string]string{}
 		var rights []bool
 		for _, qid := range idStrings(row.QuestionIds) {
 			pq, ok := questions[qid]
@@ -512,8 +515,12 @@ func (s *Service) submit(ctx context.Context, who Who, id string, in Answers) (A
 			total++
 			a := merged[qid]
 			if ok = a != nil; ok {
-				if ok, err = grade(ctx, pq, *a); err != nil {
+				m, err := grade(ctx, pq, *a)
+				if err != nil {
 					return err
+				}
+				if ok = m.Right; m.Note != "" {
+					notes[qid] = m.Note
 				}
 			}
 			if pq.Own {
@@ -535,7 +542,7 @@ func (s *Service) submit(ctx context.Context, who Who, id string, in Answers) (A
 		}
 		err = q.FinishAssessment(ctx, roadmapdb.FinishAssessmentParams{
 			ID: row.ID, Answers: body, Times: times, Correct: int2(correct), Total: int2(total), Percent: int2(percent),
-			Marks: marksJSON(marks),
+			Marks: marksJSON(marks), MarkNotes: marksJSON(notes),
 		})
 		if err != nil {
 			return err
@@ -560,22 +567,22 @@ func (s *Service) submit(ctx context.Context, who Who, id string, in Answers) (A
 // grader marks answers. An answer to a teacher's own question may need the
 // marker: those are marked here, before the assessment is locked, and
 // remembered.
-func (s *Service) grader(ctx context.Context, row roadmapdb.RoadmapAssessment, in Answers, questions map[string]practice.PackageQuestion) (func(context.Context, practice.PackageQuestion, string) (bool, error), error) {
+func (s *Service) grader(ctx context.Context, row roadmapdb.RoadmapAssessment, in Answers, questions map[string]practice.PackageQuestion) (func(context.Context, practice.PackageQuestion, string) (practice.Mark, error), error) {
 	type key struct{ id, answer string }
-	known := map[key]bool{}
-	grade := func(ctx context.Context, q practice.PackageQuestion, answer string) (bool, error) {
+	known := map[key]practice.Mark{}
+	grade := func(ctx context.Context, q practice.PackageQuestion, answer string) (practice.Mark, error) {
 		if !q.Own {
-			return q.Correct(answer), nil
+			return practice.Mark{Right: q.Correct(answer)}, nil
 		}
 		k := key{q.ID, answer}
-		if right, ok := known[k]; ok {
-			return right, nil
+		if m, ok := known[k]; ok {
+			return m, nil
 		}
-		right, err := s.bank.Grade(ctx, q, answer)
+		m, err := s.bank.Grade(ctx, q, answer)
 		if err == nil {
-			known[k] = right
+			known[k] = m
 		}
-		return right, err
+		return m, err
 	}
 	if row.FinishedAt.Valid || !row.AssignmentID.Valid {
 		return grade, nil
@@ -619,9 +626,9 @@ func sameQuestions(ctx context.Context, q *roadmapdb.Queries, questions map[stri
 	return nil
 }
 
-// marksJSON keeps whether each answer to a teacher's own question was right;
-// nil when the work has none.
-func marksJSON(marks map[string]bool) []byte {
+// marksJSON keeps whether each answer to a teacher's own question was right
+// (or what is told of it); nil when the work has none.
+func marksJSON[T any](marks map[string]T) []byte {
 	if len(marks) == 0 {
 		return nil
 	}
@@ -740,10 +747,15 @@ func (s *Service) view(ctx context.Context, row roadmapdb.RoadmapAssessment, c *
 	if err != nil {
 		return Assessment{}, err
 	}
-	marks := map[string]bool{}
+	marks, notes := map[string]bool{}, map[string]string{}
 	if len(row.Marks) > 0 {
 		if err := json.Unmarshal(row.Marks, &marks); err != nil {
 			return Assessment{}, fmt.Errorf("stored marks: %w", err)
+		}
+	}
+	if len(row.MarkNotes) > 0 {
+		if err := json.Unmarshal(row.MarkNotes, &notes); err != nil {
+			return Assessment{}, fmt.Errorf("stored notes: %w", err)
 		}
 	}
 	saved := map[string]*string{}
@@ -860,6 +872,9 @@ func (s *Service) view(ctx context.Context, row roadmapdb.RoadmapAssessment, c *
 			item := ResultItem{QuestionID: qid, Given: saved[qid], Explanation: pq.Explanation}
 			if right, marked := marks[qid]; marked {
 				item.Correct = right
+				if n := notes[qid]; n != "" && !right {
+					item.Note = &n
+				}
 			} else {
 				item.Correct = saved[qid] != nil && pq.Correct(*saved[qid])
 			}

@@ -30,7 +30,7 @@ func TestOffAtFirst(t *testing.T) {
 func TestKeyConfirms(t *testing.T) {
 	w := newWorld(t)
 	w.reader.outline = &examtests.Outline{Modules: []examtests.OutlineModule{{Title: "Exercises", First: 1, Last: 2, Questions: 6}}, KeyFirst: 2, KeyLast: 2}
-	w.reader.key = []examtests.KeyAnswer{{Module: 1, Number: 1, Answer: "b"}, {Module: 1, Number: 2, Answer: "D"}, {Module: 1, Number: 3, Answer: "x = 0.5"}, {Module: 1, Number: 5, Answer: "D"}}
+	w.reader.key = []examtests.KeyAnswer{{Module: 1, Label: "1.", Answer: "b"}, {Module: 1, Label: "2", Answer: "D"}, {Module: 1, Label: "3)", Answer: "x = 0.5"}, {Module: 1, Label: "5", Answer: "D"}}
 	set := w.imported()
 	if !slices.Equal(w.reader.solved, []string{"1 [1 2 3 4 5]", "2 [2 4 5]"}) { // 4 has no answer in the PDF
 		t.Errorf("solved: %q", w.reader.solved)
@@ -83,9 +83,9 @@ func TestMonthsMoney(t *testing.T) {
 	}
 	w.refused(429, CodeMonthLimit, "POST", base+"/uploads", w.other, body{"key": key(3), "size": 10, "subject": "math"})
 
-	// The money is gone before the second is read: it stops before the next
-	// request, whatever is running, and says so kindly.
-	spent(900_000)
+	// The money goes faster than was thought: the reading stops before its next
+	// request, and the second before its first, and both say so kindly.
+	w.reader.onSolve = func() { spent(800_000) }
 	w.work()
 	x := w.do(200, "GET", base+"/sets/"+one["id"].(string), w.teacher, nil)
 	p := obj(x["problem"])
@@ -105,7 +105,7 @@ func TestMonthsMoney(t *testing.T) {
 	if x := w.do(200, "GET", base+"/sets/"+one["id"].(string), w.teacher, nil); x["state"] != "check" || x["questions"] != 6.0 {
 		t.Fatalf("went on: %v", x)
 	}
-	if n := value[int](w, `SELECT count(DISTINCT month) FROM homework_costs WHERE import_id <> 900`); n != 2 || w.reader.reads-reads > 2 {
+	if n := value[int](w, `SELECT count(DISTINCT month) FROM homework_costs WHERE import_id <> 900`); n != 2 || w.reader.reads != reads {
 		t.Errorf("%d months, %d reads", n, w.reader.reads-reads)
 	}
 }

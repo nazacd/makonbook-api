@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"sort"
 	"strings"
@@ -114,7 +115,21 @@ func (c *Claude) once(ctx context.Context, p anthropic.BetaMessageNewParams, sch
 	u.Cost = cost(c.model, msg.Usage.InputTokens, msg.Usage.CacheCreationInputTokens, msg.Usage.CacheReadInputTokens, msg.Usage.OutputTokens)
 	if err := stream.Err(); err != nil {
 		if c.homework {
-			return u, apiError(err) // what was begun is paid for
+			// What was begun is paid for, as far as it can be told.
+			written := 0
+			for _, block := range msg.Content {
+				if t, ok := block.AsAny().(anthropic.BetaTextBlock); ok {
+					written += len(t.Text)
+				}
+			}
+			if n := int64(written / 3); n > u.Out {
+				u.Cost += cost(c.model, 0, 0, 0, n-u.Out)
+				u.Out = n
+			}
+			if away(ctx, err) {
+				return u, fmt.Errorf("%w: %w", ErrAway, apiError(err))
+			}
+			return u, apiError(err)
 		}
 		return Usage{}, apiError(err)
 	}
@@ -138,6 +153,23 @@ func (c *Claude) once(ctx context.Context, p anthropic.BetaMessageNewParams, sch
 		return u, fmt.Errorf("claude: answer: %w", err)
 	}
 	return u, nil
+}
+
+// away: the provider is too busy or down, or can't be reached. (The client has
+// tried several times by then.) Any other answer is about the request itself.
+func away(ctx context.Context, err error) bool {
+	if ctx.Err() != nil {
+		return false
+	}
+	var apiErr *anthropic.Error
+	if errors.As(err, &apiErr) {
+		switch apiErr.StatusCode {
+		case 0, 401, 403, 408, 409, 429: // 401, 403: the key or the account, not this PDF
+			return true
+		}
+		return apiErr.StatusCode >= 500
+	}
+	return true
 }
 
 func apiError(err error) error {
@@ -227,15 +259,30 @@ const homeworkOutline = `This PDF of %d pages was uploaded by a teacher as homew
 // Reading -------------------------------------------------------------------------
 
 var readSchema = object(map[string]any{
-	"questions": array(object(map[string]any{
+	"questions": array(object(readFields(nil), readNames...)),
+}, "questions")
+
+// homeworkReadSchema is the same with each question's label, and the list a
+// count gives: one schema for both, so that the pages stay kept between them.
+var homeworkReadSchema = object(map[string]any{
+	"questions": array(object(readFields(map[string]any{"label": str}), append([]string{"label"}, readNames...)...)),
+	"listed":    array(object(map[string]any{"page": integer, "label": str}, "page", "label")),
+}, "questions", "listed")
+
+var readNames = []string{"number", "type", "passage", "stem", "choices", "figures", "page", "unclear"}
+
+func readFields(more map[string]any) map[string]any {
+	out := map[string]any{
 		"number":  integer,
 		"type":    map[string]any{"type": "string", "enum": []string{"mcq", "grid_in"}},
 		"passage": str, "stem": str,
 		"choices": object(map[string]any{"A": str, "B": str, "C": str, "D": str}, "A", "B", "C", "D"),
 		"figures": array(object(map[string]any{"name": str, "alt": str, "page": integer}, "name", "alt", "page")),
 		"page":    integer, "unclear": str,
-	}, "number", "type", "passage", "stem", "choices", "figures", "page", "unclear")),
-}, "questions")
+	}
+	maps.Copy(out, more)
+	return out
+}
 
 // Read copies questions out of a module's pages. The pages go first and are
 // cached, so the module's requests after the first pay a fraction of the
@@ -246,9 +293,7 @@ func (c *Claude) Read(ctx context.Context, pdf []byte, in ReadInput) ([]ReadQues
 		return nil, Usage{}, err
 	}
 	defer done()
-	if !c.homework || in.Pages > 1 { // a single page is read once
-		doc.OfDocument.CacheControl = anthropic.NewBetaCacheControlEphemeralParam()
-	}
+	doc.OfDocument.CacheControl = anthropic.NewBetaCacheControlEphemeralParam()
 	size := fmt.Sprintf("about %d questions", in.Questions)
 	if in.First > 0 && in.Last >= in.First {
 		size = fmt.Sprintf("questions %d to %d", in.First, in.Last)
@@ -277,8 +322,11 @@ For each question: its number as printed; its type (mcq for one with choices A t
 	var out struct {
 		Questions []ReadQuestion `json:"questions"`
 	}
-	effort := c.effort(anthropic.BetaOutputConfigEffortHigh, anthropic.BetaOutputConfigEffortLow)
-	u, err := c.structured(ctx, c.params(effort, 48000, c.reader(), doc, anthropic.NewBetaTextBlock(ask)), readSchema, &out)
+	effort, schema := c.effort(anthropic.BetaOutputConfigEffortHigh, anthropic.BetaOutputConfigEffortLow), readSchema
+	if c.homework {
+		schema = homeworkReadSchema
+	}
+	u, err := c.structured(ctx, c.params(effort, 48000, c.reader(), doc, anthropic.NewBetaTextBlock(ask)), schema, &out)
 	if c.homework {
 		fillPassages(out.Questions)
 	}
@@ -289,6 +337,9 @@ func (c *Claude) homeworkRead(in ReadInput, starts, what string) string {
 	if len(in.Numbers) == 0 {
 		what = fmt.Sprintf(`Copy every question %s on page %d of these pages, whole: with its text or table even if that is printed on an earlier page, and all of it if it runs on to the next page. Leave out the questions that start on other pages: they are copied on their own.`, starts, in.Page)
 	}
+	if len(in.Labels) > 0 {
+		what = c.onceMore(in)
+	}
 	title := ""
 	if in.Title != "" {
 		title = fmt.Sprintf(" (%q)", in.Title)
@@ -297,14 +348,18 @@ func (c *Claude) homeworkRead(in ReadInput, starts, what string) string {
 
 Every place that needs an answer of its own is a question: copy an exercise with parts a, b and c as three questions. Each question must make sense alone, so start its stem with the instruction printed above the exercise ("Solve the equation.") and with what its parts share.
 
-For each question: its number as printed (0 if it has none, or has a letter); its type (mcq for one with choices, grid_in for one the student answers by typing a number, a short mathematical answer, a word or a few words); its passage (the text several questions share, or a reading text; else empty; only "=" when it is exactly the passage of the question before it in your answer) and its stem; its choices as A to D in the printed order, whatever letters or numbers are printed (each "" for a grid_in question); the figures it shows; the page it starts on (1 is the first of these pages); and "unclear". A figure's page is the page it is printed on. `+
-		`In "unclear" say, in one short plain sentence for the teacher, what you couldn't read, or why a phone can't mark it: it has more than four choices, asks for a drawing, a proof or a long text, or for matching. Else "".
+For each question: its label, which is its number as printed with its letter (5, 3a, 3b; "" if it has none); its number (0 if it has none, or has a letter); its type (mcq for one with choices, grid_in for one the student answers by typing a number, a short mathematical answer, a word or a few words); its passage (the text several questions share, or a reading text; else empty; only "=" when it is exactly the passage of the question before it in your answer) and its stem; its choices as A to D in the printed order, whatever letters or numbers are printed (each "" for a grid_in question); the figures it shows; the page it starts on (1 is the first of these pages); and "unclear". A figure's page is the page it is printed on. `+
+		`In "unclear" say, in one short plain sentence for the teacher, what you couldn't read, or why a phone can't mark it: it has more than four choices, asks for a drawing, a proof or a long text, or for matching. Else "". "listed" stays an empty list.
 
 %s`, in.Pages, in.Module, subjectWordsLong[in.Subject], title, in.Questions, what, contentFormat)
 }
 
 var keySchema = object(map[string]any{
 	"answers": array(object(map[string]any{"module": integer, "number": integer, "answer": str}, "module", "number", "answer")),
+}, "answers")
+
+var homeworkKeySchema = object(map[string]any{
+	"answers": array(object(map[string]any{"module": integer, "label": str, "number": integer, "answer": str}, "module", "label", "number", "answer")),
 }, "answers")
 
 func (c *Claude) ReadKey(ctx context.Context, pdf []byte, modules []OutlineModule) ([]KeyAnswer, Usage, error) {
@@ -327,13 +382,17 @@ Copy every answer: the module's number in this list, the question's number as pr
 	if c.homework {
 		ask = `These pages have the answers of a homework with these parts:
 ` + list.String() + `
-Copy every answer: the part's number in this list; the question's number as printed for a part listed with its first and last number, else its place in the part (1, 2, 3...), counting every lettered or separate answer as one; and the answer as a student would type it on one line (a letter, 3/4, x^2 - 9, 2; -3, or a word). Leave out an answer you can't place.`
+Copy every answer, in order, counting every lettered or separate answer as one: the part's number in this list (1 if you can't tell); the question's label, which is its number as printed with its letter (5, 3a, 3b; "" if it has none); its number (0 if it has none, or has a letter); and the answer as a student would type it on one line (a letter, 3/4, x^2 - 9, 2; -3, or a word). Leave out an answer you can't place.`
 	}
 	var out struct {
 		Answers []KeyAnswer `json:"answers"`
 	}
 	effort := c.effort(anthropic.BetaOutputConfigEffortMedium, anthropic.BetaOutputConfigEffortLow)
-	u, err := c.structured(ctx, c.params(effort, 16000, c.reader(), doc, anthropic.NewBetaTextBlock(ask)), keySchema, &out)
+	schema := keySchema
+	if c.homework {
+		schema = homeworkKeySchema
+	}
+	u, err := c.structured(ctx, c.params(effort, 16000, c.reader(), doc, anthropic.NewBetaTextBlock(ask)), schema, &out)
 	return out.Answers, u, err
 }
 
