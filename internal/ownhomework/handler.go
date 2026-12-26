@@ -67,6 +67,7 @@ func (h *Handler) RegisterAdmin(mux *http.ServeMux, homework, costs func(http.Ha
 	mux.HandleFunc("GET /v1/admin/homework/groups", homework(h.adminGroups))
 	mux.HandleFunc("PUT /v1/admin/homework/groups/{id}/reminders", homework(h.adminReminders))
 	mux.HandleFunc("GET /v1/admin/homework/usage", costs(h.adminUsage))
+	mux.HandleFunc("GET /v1/admin/homework/imports", costs(h.adminImports))
 }
 
 // teacher lets through teachers who teach a group.
@@ -408,6 +409,11 @@ func (h *Handler) adminReminders(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+func (h *Handler) adminImports(w http.ResponseWriter, r *http.Request) {
+	problems, imports, err := h.svc.Imports(r.Context())
+	answer(h, w, r, http.StatusOK, "imports", map[string]any{"problems": problems, "imports": imports}, err)
 }
 
 func (h *Handler) adminUsage(w http.ResponseWriter, r *http.Request) {

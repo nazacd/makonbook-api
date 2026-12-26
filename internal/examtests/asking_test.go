@@ -2,9 +2,12 @@ package examtests
 
 import (
 	"encoding/json"
+	"errors"
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/anthropics/anthropic-sdk-go/v2/option"
 )
 
 // fits checks a value against a schema, as far as ours go.
@@ -170,5 +173,61 @@ func TestSecondModel(t *testing.T) {
 	}
 	if _, _, err := c.ForHomework(SecondModel).Locate(t.Context(), []byte("png"), 10, 10, []FigureAsk{{Name: "q1"}}); err != nil || p.sent[3].Model != HomeworkModel {
 		t.Errorf("the other way round: %v", err)
+	}
+}
+
+// What a refused request means: wait, call the office, or ask in another way.
+func TestRequestFailed(t *testing.T) {
+	const words = "Something about the account"
+	coded := func(status int, kind, code string) fail {
+		return fail{status, `{"type": "error", "error": {"type": "` + kind + `", "message": "x", "details": {"error_code": "` + code + `"}}}`}
+	}
+	for name, x := range map[string]struct {
+		fails  []fail
+		is     error
+		office string
+		sent   int
+	}{
+		"busy":                     {[]fail{refusal(529, "overloaded_error", "x")}, ErrAway, "", 1},
+		"too many requests":        {[]fail{refusal(429, "rate_limit_error", "x")}, ErrAway, "", 1},
+		"down":                     {[]fail{refusal(500, "api_error", "x")}, ErrAway, "", 1},
+		"a proxy's page":           {[]fail{{502, "<html>"}}, ErrAway, "", 1},
+		"busy in the middle":       {[]fail{refusal(200, "overloaded_error", "x")}, ErrAway, "", 1},
+		"the key":                  {[]fail{refusal(401, "authentication_error", "x")}, ErrOffice, OfficeKey, 1},
+		"the bill":                 {[]fail{refusal(402, "billing_error", "x")}, ErrOffice, OfficeMoney, 1},
+		"a spending limit":         {[]fail{coded(429, "rate_limit_error", "enforced_spend_limit_reached")}, ErrOffice, OfficeMoney, 1},
+		"the model":                {[]fail{refusal(404, "not_found_error", "x"), refusal(404, "not_found_error", "x")}, ErrOffice, OfficeModel, 2},
+		"only the first model":     {[]fail{refusal(404, "not_found_error", "x"), {}}, nil, "", 2},
+		"not allowed":              {[]fail{refusal(403, "permission_error", "x"), refusal(529, "overloaded_error", "x")}, ErrAway, "", 2},
+		"no credit":                {[]fail{refusal(400, "invalid_request_error", words), refusal(400, "invalid_request_error", words)}, ErrOffice, OfficeAccount, 2},
+		"this request":             {[]fail{refusal(400, "invalid_request_error", "x"), {}, refusal(400, "invalid_request_error", "x"), {}}, errUnusable, "", 4},
+		"this request, first only": {[]fail{refusal(400, "invalid_request_error", "x"), {}, {}}, nil, "", 3},
+		"too large":                {[]fail{refusal(413, "request_too_large", "x"), refusal(413, "request_too_large", "x")}, errUnusable, "", 2},
+		"no second model":          {[]fail{refusal(413, "request_too_large", "x"), refusal(404, "not_found_error", "x")}, errUnusable, OfficeModel, 2},
+	} {
+		p := &provider{text: `{"figures": [], "ok": true}`, fails: x.fails}
+		var told []*RequestError
+		ctx := WithFailed(t.Context(), func(e *RequestError) { told = append(told, e) })
+		_, _, err := p.client(t).ForHomework("").Locate(ctx, []byte("png"), 10, 10, []FigureAsk{{Name: "q1"}})
+		var failed *RequestError
+		if !errors.Is(err, x.is) || len(p.sent) != x.sent || (x.is != nil && (!errors.As(err, &failed) || failed.Office != x.office || failed.RequestID == "" || failed.Status == 0)) {
+			t.Errorf("%s: %v after %d requests", name, err, len(p.sent))
+		}
+		if name == "no credit" && failed.Message != words {
+			t.Errorf("the office is told %q", failed.Message)
+		}
+		if first := x.sent > 1 && name != "no credit"; first != (len(told) == 1) {
+			t.Errorf("%s: %d told", name, len(told))
+		}
+	}
+	// Nobody there at all.
+	c := NewClaude("k", "", option.WithBaseURL("http://127.0.0.1:1"), option.WithMaxRetries(0)).ForHomework("")
+	if _, _, err := c.Outline(t.Context(), []byte("%PDF-"), 1, "math"); !errors.Is(err, ErrAway) {
+		t.Errorf("nobody: %v", err)
+	}
+	// An error never quotes what the AI wrote, which is the page's.
+	p := &provider{text: `{"questions": "Secret text of the page`}
+	if _, _, err := p.client(t).ForHomework("").Read(t.Context(), []byte("%PDF-"), ReadInput{Subject: "math", Pages: 1, Page: 1}); err == nil || strings.Contains(err.Error(), "Secret") {
+		t.Errorf("%v", err)
 	}
 }

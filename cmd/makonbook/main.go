@@ -542,10 +542,18 @@ func worker(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 	go exams.NewService(pool, cfg.Location, log).Loop(ctx, 5*time.Minute, log)
 	// The test library's imports and PDFs (spec 40.5).
 	go examTests(cfg, pool, log).Loop(ctx)
+	var notifier alert.Notifier = alert.Log{Logger: log}
+	if cfg.TelegramBotToken != "" {
+		notifier = alert.NewTelegram(cfg.TelegramBotToken, cfg.TelegramAlertChatID)
+	}
+	adminURL := ""
+	if cfg.AdminHost != "" {
+		adminURL = "https://" + cfg.AdminHost
+	}
 	// The PDFs teachers upload as homework, and the reminder to give homework
 	// (spec 46).
 	{
-		own := ownHomework(cfg, pool, log)
+		own := ownHomework(cfg, pool, log).WithAlerts(notifier, adminURL)
 		go own.ImportLoop(ctx) // two at a time, so one long PDF doesn't hold up the rest
 		go own.ImportLoop(ctx)
 		go own.RemindLoop(ctx, time.Minute)
@@ -553,14 +561,6 @@ func worker(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 	// The rating's day (spec 29.7 on) and week (29.12): what is due, the fines
 	// for what closed, the admins' summary and the teachers' evening reminder.
 	{
-		var notifier alert.Notifier = alert.Log{Logger: log}
-		if cfg.TelegramBotToken != "" {
-			notifier = alert.NewTelegram(cfg.TelegramBotToken, cfg.TelegramAlertChatID)
-		}
-		adminURL := ""
-		if cfg.AdminHost != "" {
-			adminURL = "https://" + cfg.AdminHost
-		}
 		go rating.NewService(pool).WithLocation(cfg.Location).OpsLoop(ctx, 10*time.Minute, cfg.Location, notifier, adminURL, log)
 	}
 	// What the notifications table holds goes to people's phones (spec 37).

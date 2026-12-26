@@ -88,25 +88,27 @@ func TestMonthsMoney(t *testing.T) {
 	w.reader.onSolve = func() { spent(800_000) }
 	w.work()
 	x := w.do(200, "GET", base+"/sets/"+one["id"].(string), w.teacher, nil)
-	p := obj(x["problem"])
-	if p["code"] != "month_limit" || p["can_retry"] != true || !strings.Contains(p["what_to_do"].(string), "next month") {
-		t.Fatalf("stopped: %v", x)
+	if p := obj(x["progress"]); x["state"] != "reading" || p["waiting"] != "school" || !strings.Contains(p["text"].(string), "The school has to look at this") {
+		t.Fatalf("waits: %v", x)
+	}
+	if n := value[string](w, `SELECT string_agg(code || ' ' || (told_at IS NOT NULL), ',') FROM homework_office_problems WHERE over_at IS NULL`); n != "month_limit true" {
+		t.Errorf("the office: %s", n)
 	}
 	if n := value[int64](w, `SELECT sum(cost_micro)::bigint FROM homework_costs`); n > 1_000_000 {
 		t.Errorf("spent %d", n)
 	}
-	w.refused(429, CodeMonthLimit, "POST", base+"/sets/"+one["id"].(string)+"/retry", w.teacher, nil)
 
 	// Next month it goes on from where it was, as that month's cost.
-	reads := w.reader.reads
 	w.now = w.now.AddDate(0, 1, 0)
-	w.do(200, "POST", base+"/sets/"+one["id"].(string)+"/retry", w.teacher, nil)
-	w.work()
+	w.later()
 	if x := w.do(200, "GET", base+"/sets/"+one["id"].(string), w.teacher, nil); x["state"] != "check" || x["questions"] != 6.0 {
 		t.Fatalf("went on: %v", x)
 	}
-	if n := value[int](w, `SELECT count(DISTINCT month) FROM homework_costs WHERE import_id <> 900`); n != 2 || w.reader.reads != reads {
-		t.Errorf("%d months, %d reads", n, w.reader.reads-reads)
+	if n := value[int](w, `SELECT count(DISTINCT month) FROM homework_costs WHERE import_id <> 900`); n != 2 {
+		t.Errorf("%d months", n)
+	}
+	if n := value[int](w, `SELECT sum(requests) FROM homework_costs WHERE step = 'read' AND import_id = (SELECT min(id) FROM homework_imports WHERE id <> 900)`); n != 3 {
+		t.Errorf("read %d times", n)
 	}
 }
 
@@ -116,12 +118,11 @@ func TestCostNotWritten(t *testing.T) {
 	w := newWorld(t)
 	w.exec(`ALTER TABLE homework_costs ADD CONSTRAINT broken CHECK (step <> 'solve')`)
 	set := w.imported()
-	if p := obj(w.do(200, "GET", base+"/sets/"+set, w.teacher, nil)["problem"]); p["code"] != "stopped" || p["can_retry"] != true {
-		t.Fatalf("stopped: %v", p)
+	if x := w.do(200, "GET", base+"/sets/"+set, w.teacher, nil); x["state"] != "reading" || obj(x["progress"])["waiting"] != "busy" {
+		t.Fatalf("waits: %v", x)
 	}
 	w.exec(`ALTER TABLE homework_costs DROP CONSTRAINT broken`)
-	w.do(200, "POST", base+"/sets/"+set+"/retry", w.teacher, nil)
-	w.work()
+	w.later()
 	if x := w.do(200, "GET", base+"/sets/"+set, w.teacher, nil); x["state"] != "check" || x["to_check"] != 3.0 {
 		t.Errorf("went on: %v", x)
 	}

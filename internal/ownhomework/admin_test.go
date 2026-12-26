@@ -106,7 +106,7 @@ func TestAdminGuards(t *testing.T) {
 	NewHandler(NewService(nil, nil, time.UTC, nil), nil).RegisterAdmin(mux, refuse("homework"), refuse("homework_costs"))
 	for path, want := range map[string]string{
 		"GET /v1/admin/homework/settings": "homework", "PUT /v1/admin/homework/settings": "homework", "GET /v1/admin/homework/groups": "homework",
-		"PUT /v1/admin/homework/groups/7/reminders": "homework", "GET /v1/admin/homework/usage": "homework_costs",
+		"PUT /v1/admin/homework/groups/7/reminders": "homework", "GET /v1/admin/homework/usage": "homework_costs", "GET /v1/admin/homework/imports": "homework_costs",
 	} {
 		method, url, _ := strings.Cut(path, " ")
 		w := httptest.NewRecorder()

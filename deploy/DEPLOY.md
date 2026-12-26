@@ -1465,7 +1465,7 @@ reminders. "a week isn't counted" has the reason: `days_unknown` (the sync didn'
 over, and the week waited for it until Tuesday 12:00: look at the sync's log on Monday; a run blocked by the mass-change guard counts as not read), `worker_down` (it was down on Sunday evening) or `week_off` (the office's mark). Nobody is fined for
 that week, and the summary in the admins' chat and the panel say so. Fewer *extra days to rate* count from the next week on.
 
-## Teachers' own homework (migrations 00100, 00101 and 00106; spec 46)
+## Teachers' own homework (migrations 00100, 00101, 00106 and 00107; spec 46)
 
 Teachers upload a PDF, its questions are read into a saved set, and they give it to their groups. And teachers are reminded
 when a group has no homework after a lesson.
@@ -1493,6 +1493,10 @@ when a group has no homework after a lesson.
    *Teachers can import* on. The limits are there too: the size, the pages, the imports a teacher a day, and the money a month (50 dollars at first), with what is used
    and left.
 5. **Homework → Groups without homework**: switch the reminder on, also once they are out. Older apps show the message, and its link opens their homework page.
+
+**When a PDF isn't read.** Most troubles pass by themselves: the reading waits and goes on. What only the office can solve comes once to the alerts chat (`TELEGRAM_ALERT_CHAT_ID`) and stands at the top of **Homework → Imports**
+with what to do: the AI provider's key, its account's money, a model, the storage, or the month's money. After it is solved nothing has to be pressed; the PDFs that wait are read within half an hour. *Latest imports* on the same page lists each request
+that failed with its status and request id, as does `docker compose logs worker | grep "a request failed"`. That line is what to send when something has to be repaired. Sets that stopped before this version go on with *Try again* in the app.
 
 **What it costs** (an estimate by the prices of 25 December 2026; spec 46.3 has the sums, step by step): about **46 cents** for 4 pages with 20 questions, **34 cents** when
 the PDF has its own answers, 70 cents if the model thinks twice as long as assumed. 50 dollars are about 100 such sheets. A PDF that turns out to be no homework costs less than

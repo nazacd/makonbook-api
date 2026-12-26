@@ -2,16 +2,11 @@ package examtests
 
 import (
 	"context"
-	"errors"
 	"fmt"
-	"net/http"
-	"net/http/httptest"
 	"reflect"
 	"slices"
 	"strings"
 	"testing"
-
-	"github.com/anthropics/anthropic-sdk-go/v2/option"
 )
 
 func TestSameLabel(t *testing.T) {
@@ -160,31 +155,5 @@ func TestAllFigures(t *testing.T) {
 	r := allFigures(ReadQuestion{Stem: "See ![A plan](fig:the plan).", Page: 3, Choices: map[string]string{"A": "![](fig:a)"}, Figures: []ReadFigure{{Name: "graph 1", Alt: "A [small] graph", Page: 2}}})
 	if r.Stem != "See ![A plan](fig:the-plan).\n\n![A small graph](fig:graph-1)" || len(r.Figures) != 3 || r.Figures[1] != (ReadFigure{Name: "the-plan", Alt: "A plan", Page: 3}) {
 		t.Errorf("%+v", r)
-	}
-}
-
-// Who doesn't answer, and what is wrong with the request itself, are told
-// apart.
-func TestAway(t *testing.T) {
-	status := 0
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(status)
-		_, _ = w.Write([]byte(`{"type":"error","error":{"type":"x","message":"no"}}`))
-	}))
-	c := NewClaude("k", "", option.WithBaseURL(srv.URL), option.WithMaxRetries(0)).ForHomework("")
-	ask := func() error {
-		_, _, err := c.SolveMany(t.Context(), SolveManyInput{Subject: "math", Questions: []NumberedQuestion{{1, SolveInput{Type: "grid_in", Stem: "x"}}}})
-		return err
-	}
-	for code, away := range map[int]bool{529: true, 500: true, 429: true, 401: true, 400: false, 413: false} {
-		status = code
-		if err := ask(); err == nil || errors.Is(err, ErrAway) != away {
-			t.Errorf("%d: %v", code, err)
-		}
-	}
-	srv.Close()
-	if err := ask(); !errors.Is(err, ErrAway) {
-		t.Errorf("not there: %v", err)
 	}
 }

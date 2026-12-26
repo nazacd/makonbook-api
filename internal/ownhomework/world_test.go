@@ -42,12 +42,16 @@ import (
 // bucket is the store, in memory.
 type bucket struct {
 	mu   sync.Mutex
+	down bool
 	objs map[string][]byte
 }
 
 func (b *bucket) GetUpTo(_ context.Context, key string, _ int64) (r2.Object, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	if b.down {
+		return r2.Object{}, errors.New("r2: 503")
+	}
 	o, ok := b.objs[key]
 	if !ok {
 		return r2.Object{}, r2.ErrNotFound
@@ -58,6 +62,9 @@ func (b *bucket) GetUpTo(_ context.Context, key string, _ int64) (r2.Object, err
 func (b *bucket) Put(_ context.Context, key string, body []byte, _ string) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	if b.down {
+		return errors.New("r2: 503")
+	}
 	b.objs[key] = bytes.Clone(body)
 	return nil
 }
@@ -144,8 +151,15 @@ type reader struct {
 	awayAfter int                // … after so many answers
 	places    []int              // how many things each request for places was about
 	unplaced  int                // so many requests for places give nothing to use
+	dear      int64              // what each of those costs more
 	unsolved  bool               // no solution can be used
 	noKey     bool               // nor the PDF's answers
+	noParts   bool               // nor the PDF's parts
+	lost      []int              // pages whose readings give nothing to use
+	uncounted bool               // nor the count
+	pagesIn   int                // pages of its part
+	looks     []string           // each reading of a lost page
+	refused   *examtests.RequestError
 }
 
 var errUnfit = errors.New("the answer can't be used: it had the wrong shape")
@@ -159,7 +173,10 @@ func (f *reader) failing(step string) error {
 		if f.awayAfter--; f.awayAfter >= 0 {
 			return nil
 		}
-		return fmt.Errorf("%w: 529 overloaded", examtests.ErrAway)
+		if f.refused != nil {
+			return f.refused
+		}
+		return &examtests.RequestError{Model: "stand-in", Status: 529, Type: "overloaded_error", RequestID: "req_1", Why: examtests.ErrAway}
 	}
 	if f.fail == step {
 		f.fail = ""
@@ -171,6 +188,9 @@ func (f *reader) failing(step string) error {
 func (f *reader) Outline(context.Context, []byte, int, string) (examtests.Outline, examtests.Usage, error) {
 	if err := f.failing("outline"); err != nil {
 		return examtests.Outline{}, examtests.Usage{}, err
+	}
+	if f.noParts {
+		return examtests.Outline{}, examtests.Usage{In: 900, Out: 40, Cost: 1000}, errUnfit
 	}
 	if f.outline != nil {
 		return *f.outline, examtests.Usage{In: 900, Out: 40, Cost: 1000}, nil
@@ -203,13 +223,23 @@ func sums(n int) []examtests.ReadQuestion {
 	return out
 }
 
-func (f *reader) Read(_ context.Context, _ []byte, in examtests.ReadInput) ([]examtests.ReadQuestion, examtests.Usage, error) {
+func (f *reader) Read(ctx context.Context, pdf []byte, in examtests.ReadInput) ([]examtests.ReadQuestion, examtests.Usage, error) {
 	if err := f.failing("read"); err != nil {
 		return nil, examtests.Usage{}, err
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.reads++
+	if p := examtests.PageAsked(ctx); slices.Contains(f.lost, p) {
+		how := "all"
+		if bytes.HasPrefix(pdf, []byte("\x89PNG")) {
+			how = "picture"
+		} else if in.Pages < f.pagesIn {
+			how = "alone"
+		}
+		f.looks = append(f.looks, fmt.Sprint(p, " ", how))
+		return nil, examtests.Usage{In: 2000, Out: 300, Cost: 30_000}, errUnfit
+	}
 	out := []examtests.ReadQuestion{}
 	for _, q := range f.sheet {
 		if q.Page != in.Page || (len(in.Labels) > 0 && !slices.Contains(in.Labels, q.Label)) {
@@ -236,6 +266,9 @@ func (f *reader) Count(_ context.Context, _ []byte, in examtests.CountInput) ([]
 	defer f.mu.Unlock()
 	if in.Quick {
 		return f.elsewhere, examtests.Usage{In: 500, Out: 20, Cost: 100}, nil
+	}
+	if f.uncounted {
+		return nil, examtests.Usage{In: 2000, Out: 100, Cost: 5000}, errUnfit
 	}
 	if f.listed != nil {
 		return f.listed, examtests.Usage{In: 2000, Out: 100, Cost: 5000}, nil
@@ -293,7 +326,7 @@ func (f *reader) SolveMany(_ context.Context, in examtests.SolveManyInput) (map[
 		return nil, examtests.Usage{}, err
 	}
 	if f.unsolved {
-		return nil, examtests.Usage{In: 200, Out: 400, Cost: 8000}, errUnfit
+		return nil, examtests.Usage{In: 200, Out: 400, Cost: 8000 + f.dear}, errUnfit
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -546,6 +579,13 @@ func (w *world) imported() string {
 	}
 	w.work()
 	return set["id"].(string)
+}
+
+// later goes past the pauses of the readings that wait, and works on.
+func (w *world) later() {
+	w.t.Helper()
+	w.exec(`UPDATE homework_imports SET wait_until = now() WHERE wait_until IS NOT NULL`)
+	w.work()
 }
 
 func (w *world) work() {

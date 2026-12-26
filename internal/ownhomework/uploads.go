@@ -315,9 +315,13 @@ func pagesGuess(body []byte) int {
 
 const maxGuess = 100
 
-// CleanUploads clears what was never finished.
+// CleanUploads clears what was never finished, and requests that failed long
+// ago.
 func (s *Service) CleanUploads(ctx context.Context) (int64, error) {
 	now := s.now()
+	if err := s.q().DropOldFailures(ctx); err != nil {
+		return 0, err
+	}
 	return s.q().DropOldUploads(ctx, ownhomeworkdb.DropOldUploadsParams{Unfinished: stamp(now.Add(-uploadKept)), Finished: stamp(now.AddDate(0, 0, -30))})
 }
 

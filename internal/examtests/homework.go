@@ -112,13 +112,13 @@ func (c *Claude) Count(ctx context.Context, pdf []byte, in CountInput) ([]Listed
 		doc.OfDocument.CacheControl = anthropic.NewBetaCacheControlEphemeralParam()
 	}
 	ask := fmt.Sprintf(`These %d pages are from a homework in %s. List in "listed" every question that begins on them, in the order they are printed: go through each page from top to bottom and leave none out. Every place that needs an answer of its own is a question, so an exercise 3 with parts a, b and c is three. `+
-		`For each: the page it begins on (1 is the first of these pages), and its label, which is its number as printed with its letter (5, 3a, 3b; null if it has none). Explanations, worked examples and lists of answers have no questions: a page of them gives nothing. Copy no texts: "questions" stays an empty list.
+		`For each: the page it begins on (1 is the first of these pages), and its label, which is its number as printed with its letter (5, 3a, 3b; null if it has none; the teacher's own number where a pasted question has another inside: #4 above "Example 1" is 4). Explanations, worked examples and lists of answers have no questions: a page of them gives nothing. A question called "Example" whose solution isn't printed is one. Copy no texts: "questions" stays an empty list.
 
 Answer with these keys, for example `+countExample, in.Pages, subjectWordsLong[in.Subject])
 	var out struct {
 		Listed []Listed `json:"listed"`
 	}
-	u, err := r.structured(asking(ctx, "count", 0), r.params(anthropic.BetaOutputConfigEffortLow, 32000, c.reader(), doc, anthropic.NewBetaTextBlock(ask)), homeworkReadSchema, &out)
+	u, err := r.structured(ctx, r.params(anthropic.BetaOutputConfigEffortLow, 32000, c.reader(), doc, anthropic.NewBetaTextBlock(ask)), homeworkReadSchema, &out)
 	return slices.DeleteFunc(out.Listed, func(l Listed) bool { return l.Page < 1 || l.Page > in.Pages }), u, err
 }
 
@@ -227,7 +227,7 @@ func (c *Claude) SolveMany(ctx context.Context, in SolveManyInput) (map[int]Solv
 			SolveOutput
 		} `json:"answers"`
 	}
-	u, err := c.structured(asking(ctx, "solve", 0), c.params(effort, 64000, homeworkSolver, blocks...), ordered(field{"answers", array(ordered(fields...))}), &out)
+	u, err := c.structured(ctx, c.params(effort, 64000, homeworkSolver, blocks...), ordered(field{"answers", array(ordered(fields...))}), &out)
 	if err != nil {
 		return nil, u, err
 	}
@@ -308,11 +308,13 @@ func (s *Importer) solveChunks(ctx context.Context, b Book, qs []Question, size 
 				out, u, err := s.solveChunk(ctx, b.Subject(), chunk, again)
 				mu.Lock()
 				fail(err)
-				if err == nil {
-					for _, x := range chunk {
-						fail(b.AddSolve(ctx, x.Number, out[x.Number]))
+				for _, x := range chunk {
+					if sv, ok := out[x.Number]; ok {
+						fail(b.AddSolve(ctx, x.Number, sv))
+						done++
 					}
-					done += len(chunk)
+				}
+				if err == nil {
 					fail(save("solve", done, total, u))
 				}
 				mu.Unlock()
@@ -333,31 +335,53 @@ func (s *Importer) solveChunks(ctx context.Context, b Book, qs []Question, size 
 	return done, first
 }
 
-// solveChunk is one request. When the AI can't do it, each of its questions
-// keeps the error, for the teacher to answer; when nobody answers the import
-// stops, and goes on from here when it is tried again.
+// solveChunk is one request. Where the AI gives nothing to use, its questions
+// are asked for once more, half as many at once; then each keeps the error,
+// for the teacher to answer. When nobody answers the import stops, and goes on
+// from here.
 func (s *Importer) solveChunk(ctx context.Context, subject string, qs []Question, again bool) (map[int]Solve, Usage, error) {
 	in := SolveManyInput{Subject: subject, Domains: practice.Taxonomy[subject], Again: again}
 	for _, x := range qs {
-		in.Questions = append(in.Questions, NumberedQuestion{Number: x.Number, SolveInput: s.solveInput(ctx, subject, x)})
-	}
-	got, u, err := s.Many.SolveMany(ctx, in)
-	if err != nil && stops(ctx, err) {
-		return nil, u, err
+		one, err := s.solveInput(ctx, subject, x)
+		if err != nil {
+			return nil, Usage{}, err
+		}
+		in.Questions = append(in.Questions, NumberedQuestion{Number: x.Number, SolveInput: one})
 	}
 	out := make(map[int]Solve, len(qs))
-	for _, x := range qs {
-		a, ok := got[x.Number]
-		switch {
-		case err != nil:
-			out[x.Number] = Solve{Model: s.Reader.Model(), Error: clip(err.Error(), 300)}
-		case !ok:
-			out[x.Number] = Solve{Model: s.Reader.Model(), Error: "gave no answer"}
-		default:
-			out[x.Number] = s.solved(x, a)
+	keep := func(qs []Question, got map[int]SolveOutput, err error) {
+		for _, x := range qs {
+			a, ok := got[x.Number]
+			switch {
+			case err != nil:
+				out[x.Number] = Solve{Model: s.Reader.Model(), Error: clip(err.Error(), 300)}
+			case !ok:
+				out[x.Number] = Solve{Model: s.Reader.Model(), Error: "gave no answer"}
+			default:
+				out[x.Number] = s.solved(x, a)
+			}
 		}
 	}
-	return out, u, nil
+	got, spent, err := s.Many.SolveMany(ctx, in)
+	if err == nil || stops(ctx, err) || len(qs) == 1 {
+		if err != nil && stops(ctx, err) {
+			return nil, spent, err
+		}
+		keep(qs, got, err)
+		return out, spent, nil
+	}
+	half := (len(qs) + 1) / 2
+	for i, part := range [][]NumberedQuestion{in.Questions[:half], in.Questions[half:]} {
+		in := in
+		in.Questions = part
+		got, u, err := s.Many.SolveMany(withAsking(ctx, 0, true), in)
+		spent.add(u)
+		if err != nil && stops(ctx, err) {
+			return out, spent, err // the first half is there
+		}
+		keep([][]Question{qs[:half], qs[half:]}[i], got, err)
+	}
+	return out, spent, nil
 }
 
 // confirmed: the PDF's own answer and the one solution there is agree, so

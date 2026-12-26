@@ -264,14 +264,17 @@ func TestImportFails(t *testing.T) {
 		t.Errorf("damaged: %v", p)
 	}
 	w.tools.err, w.tools.pages = nil, 41
-	if p := problem(upload(4)); p["code"] != "too_many_pages" {
+	if p := problem(upload(4)); p["code"] != "too_many_pages" || p["message"] != "This PDF has 41 pages. One homework can have up to 40." {
 		t.Errorf("too long: %v", p)
 	}
 	w.tools.pages = 2
 
-	// It stops while reading: told, and tried again from where it was.
-	w.reader.fail = "read"
+	// It stopped, as the last thing: told, and tried again from where it was.
+	w.reader.away = "read"
 	set := upload(5)
+	w.exec(`UPDATE homework_imports SET waits = 8 WHERE finished_at IS NULL`)
+	w.later()
+	w.reader.away = ""
 	if p := problem(set); p["code"] != "stopped" || p["can_retry"] != true {
 		t.Fatalf("stopped: %v", p)
 	}

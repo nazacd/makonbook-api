@@ -245,13 +245,19 @@ func TestProviderAway(t *testing.T) {
 				w.reader.awayAfter = 1
 			}
 			set := w.imported()
-			p := obj(w.do(200, "GET", base+"/sets/"+set, w.teacher, nil)["problem"])
-			if p["code"] != "stopped" || p["can_retry"] != true {
-				t.Fatalf("stopped: %v", p)
+			view := w.do(200, "GET", base+"/sets/"+set, w.teacher, nil)
+			if p := obj(view["progress"]); view["state"] != "reading" || p["waiting"] != "busy" || !strings.Contains(p["text"].(string), "longer than usual") {
+				t.Fatalf("waits: %v", view)
+			}
+			if n := value[int](w, `SELECT count(*) FROM notifications`); n != 0 {
+				t.Errorf("%d told while it waits", n)
+			}
+			w.work() // nothing before its time
+			if n := value[int](w, `SELECT waits FROM homework_imports`); n != 1 {
+				t.Errorf("%d pauses", n)
 			}
 			w.reader.away = ""
-			w.do(200, "POST", base+"/sets/"+set+"/retry", w.teacher, nil)
-			w.work()
+			w.later()
 			if x := w.do(200, "GET", base+"/sets/"+set, w.teacher, nil); x["state"] != "ready" || x["questions"] != 24.0 {
 				t.Fatalf("went on: %v", x)
 			}
@@ -320,7 +326,8 @@ func TestStoppedAtPictures(t *testing.T) {
 	w.reader.away = "pictures"
 	set := w.imported()
 	// As the version before left it: this error ended the reading then.
-	w.exec(`UPDATE homework_imports SET error = 'claude''s answer had the wrong shape'`)
+	w.exec(`UPDATE homework_imports SET error = 'claude''s answer had the wrong shape', finished_at = now(), waiting = NULL, waits = 0, waits_since = NULL, wait_until = NULL`)
+	w.exec(`UPDATE homework_sets SET state = 'failed', problem = 'stopped'`)
 	if n := value[string](w, `SELECT string_agg(k, ' ' ORDER BY k) FROM homework_imports, jsonb_object_keys(data) k`); n != "checked got key_read left_out outline read seen" {
 		t.Errorf("kept: %s", n)
 	}

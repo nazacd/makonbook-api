@@ -2350,6 +2350,17 @@ export function useHomeworkReminders() {
   });
 }
 
+export type HomeworkImport = Schemas["HomeworkImport"];
+
+/** The latest readings of teachers' PDFs, and what stops them all. */
+export function useHomeworkImports() {
+  return useQuery({
+    queryKey: ["homework", "imports"],
+    queryFn: () => call(api.GET("/v1/admin/homework/imports")),
+    refetchInterval: 60_000,
+  });
+}
+
 /** What reading teachers' PDFs used, by month and teacher. */
 export function useHomeworkUsage() {
   return useQuery({

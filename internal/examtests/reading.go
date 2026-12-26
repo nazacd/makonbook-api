@@ -48,6 +48,7 @@ type partRead struct {
 	Counted bool           `json:"counted"`
 	Listed  []Listed       `json:"listed,omitempty"`
 	Again   []int          `json:"again,omitempty"` // pages asked again
+	Gone    []int          `json:"gone,omitempty"`  // pages that couldn't be read
 }
 
 // tidy makes an outline's parts the page ranges that hold questions, in
@@ -117,7 +118,7 @@ func (s *Importer) leftOut(ctx context.Context, b Book, pdf []byte, o *Outline, 
 // stops says whether an error ends the import: nothing more may be asked, or
 // nobody answers. Any other request that failed is done without.
 func stops(ctx context.Context, err error) bool {
-	return ctx.Err() != nil || errors.Is(err, ErrStop) || errors.Is(err, ErrAway)
+	return ctx.Err() != nil || errors.Is(err, ErrStop) || errors.Is(err, ErrAway) || errors.Is(err, ErrOffice)
 }
 
 // readPart reads a part of a homework: page by page, then what a second count
@@ -126,7 +127,7 @@ func stops(ctx context.Context, err error) bool {
 // the sheet's own row leaves out and nobody saw: told, but no question.
 func (s *Importer) readPart(ctx context.Context, part []byte, subject string, index int, m OutlineModule, st *partRead, room int, keep func(pages int) error) (read []ReadQuestion, missing, skipped []string, err error) {
 	pages := m.Last - m.First + 1
-	base := ReadInput{Subject: subject, Module: index + 1, Title: strings.TrimSpace(m.Title), Pages: pages, Questions: m.Questions}
+	base := ReadInput{Subject: subject, Module: index + 1, Title: strings.TrimSpace(m.Title), Pages: pages, FirstPage: m.First, Questions: m.Questions}
 	var spent Usage // each request is written down where it is made
 	var asks []ReadInput
 	for p := 1; p <= pages; p++ {
@@ -146,12 +147,13 @@ func (s *Importer) readPart(ctx context.Context, part []byte, subject string, in
 		st.Pages = append(st.Pages, in.Page)
 		return keep(len(st.Pages))
 	}
+	gone := func(in ReadInput) { st.Gone = append(st.Gone, in.Page) }
 	// The first page alone, so that the others find the PDF kept.
 	if len(asks) > 0 {
-		if err := s.ask(ctx, part, asks[:1], &spent, onPage); err != nil {
+		if err := s.ask(ctx, part, asks[:1], &spent, onPage, gone); err != nil {
 			return nil, nil, nil, err
 		}
-		if err := s.ask(ctx, part, asks[1:], &spent, onPage); err != nil {
+		if err := s.ask(ctx, part, asks[1:], &spent, onPage, gone); err != nil {
 			return nil, nil, nil, err
 		}
 	}
@@ -168,6 +170,7 @@ func (s *Importer) readPart(ctx context.Context, part []byte, subject string, in
 				return nil, nil, nil, err
 			}
 			s.Log.Warn("homework: not counted again", "part", index+1, "err", err)
+			listed = onGone(st.Read, st.Gone)
 		}
 		st.Counted, st.Listed = true, listed
 		if err := keep(pages); err != nil {
@@ -205,7 +208,7 @@ func (s *Importer) readPart(ctx context.Context, part []byte, subject string, in
 				in.Labels = append(in.Labels, l.Label)
 			}
 		}
-		if len(in.Labels) == 0 || slices.Contains(st.Again, p) {
+		if len(in.Labels) == 0 || slices.Contains(st.Again, p) || slices.Contains(st.Gone, p) {
 			continue
 		}
 		for _, r := range st.Read {
@@ -224,13 +227,13 @@ func (s *Importer) readPart(ctx context.Context, part []byte, subject string, in
 		}
 		st.Again = append(st.Again, in.Page)
 		return keep(pages)
-	}); err != nil {
+	}, nil); err != nil {
 		return nil, nil, nil, err
 	}
 
 	// Only what was read says whether the sheet can be read: a list that
 	// doesn't agree with it is no reason to refuse it.
-	if got := wholeCount(st.Read); got == 0 || got*100 < len(st.Read)*s.readWhole() {
+	if got := wholeCount(st.Read); (got == 0 && len(st.Gone) == 0) || got*100 < len(st.Read)*s.readWhole() {
 		return nil, nil, nil, &ImportError{Code: ImportUnread, Message: fmt.Sprintf("Pages %d to %d: %s", m.First, m.Last, s.short(st.Read, len(st.Read)))}
 	}
 	read, missing = inOrder(st.Read, st.Listed, notRead(st.Read, st.Listed))
@@ -238,6 +241,33 @@ func (s *Importer) readPart(ctx context.Context, part []byte, subject string, in
 		skipped = append(skipped, l.Label) // nobody saw it, asked for twice
 	}
 	return read, missing, skipped, nil
+}
+
+// onGone is what pages nobody could read must have, as far as the other pages
+// tell: the numbers missing from their row, or else one place, to look at the
+// page.
+func onGone(read []ReadQuestion, gone []int) []Listed {
+	var out []Listed
+	left := gaps(read, nil)
+	for _, p := range slices.Sorted(slices.Values(gone)) {
+		before := 0 // the last page read before it
+		for _, r := range read {
+			if r.Page < p {
+				before = max(before, r.Page)
+			}
+		}
+		n := len(out)
+		left = slices.DeleteFunc(left, func(l Listed) bool {
+			if l.Page == before {
+				out = append(out, Listed{Page: p, Label: l.Label})
+			}
+			return l.Page == before
+		})
+		if len(out) == n {
+			out = append(out, Listed{Page: p})
+		}
+	}
+	return out
 }
 
 func abs(n int) int { return max(n, -n) }
@@ -623,7 +653,16 @@ func inOrder(read []ReadQuestion, listed, lost []Listed) (all []ReadQuestion, mi
 			q.Unclear = "Question " + l.Label + " couldn't be read. Copy it from the page, or leave it out."
 		}
 		at := float64(len(listed) + n)
-		if i := slices.Index(listed, l); i >= 0 {
+		if len(index) == 0 {
+			// The list is only of what is missing: after the pages before.
+			at = -1
+			for _, p := range places {
+				if !p.lost && p.q.Page < l.Page {
+					at = max(at, p.at)
+				}
+			}
+			at += 0.0005 + float64(n)*1e-6
+		} else if i := slices.Index(listed, l); i >= 0 {
 			at = float64(i)
 		} else if before, ok := byLabel[beforeLabel(l.Label)]; ok {
 			at = before + 0.0005
@@ -696,6 +735,29 @@ func allFigures(r ReadQuestion) ReadQuestion {
 		}
 	}
 	return r
+}
+
+// keyByPage reads the PDF's answers a page at a time, where all of them at
+// once gave nothing to use. A page that doesn't either is done without: those
+// questions are solved twice.
+func (s *Importer) keyByPage(ctx context.Context, part []byte, o *Outline) ([]KeyAnswer, error) {
+	var all []KeyAnswer
+	pages := o.KeyLast - o.KeyFirst + 1
+	for p := 1; p <= pages && pages > 1; p++ {
+		one, err := s.Tools.Extract(ctx, part, p, p)
+		if err != nil {
+			return nil, err
+		}
+		answers, _, err := s.Reader.ReadKey(withAsking(ctx, o.KeyFirst+p-1, true), one, o.Modules)
+		if err != nil && stops(ctx, err) {
+			return nil, err
+		}
+		if err != nil {
+			s.Log.Warn("homework: done without a page of answers", "page", o.KeyFirst+p-1, "err", err)
+		}
+		all = append(all, answers...)
+	}
+	return all, nil
 }
 
 // The PDF's own answers -------------------------------------------------------------------

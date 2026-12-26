@@ -4,6 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sync"
+	"sync/atomic"
+
+	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/nazacd/makonbook-api/internal/examtests"
 	"github.com/nazacd/makonbook-api/internal/ownhomework/ownhomeworkdb"
@@ -20,6 +24,43 @@ type allowed struct {
 	s       *Service
 	teacher int32
 	job     int64
+
+	// What the PDF may cost, all its tries together, and what it did (pdfMost).
+	set   pgtype.UUID
+	pages int
+	mu    sync.Mutex
+	spent int64
+
+	answered sync.Once
+	enough   atomic.Bool
+}
+
+// errEnough: the PDF used what it may cost. What isn't done yet is done
+// without, and the teacher sees what is missing.
+var errEnough = errors.New("this PDF used what it may cost")
+
+// keep adds to what the PDF costs, unless that passes its ceiling.
+func (a *allowed) keep(ctx context.Context, about int64) error {
+	questions, err := a.s.q().LastNumber(ctx, a.set)
+	if err != nil {
+		return stop(err)
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.spent+about > int64(float64(pdfMost(a.pages, int(questions)))*a.dearer()) {
+		return errEnough
+	}
+	a.spent += about
+	return nil
+}
+
+// dearer is how much more the model costs than the usual one.
+func (a *allowed) dearer() float64 { return max(1, examtests.PriceOf(a.Model(), 0).Out/10) }
+
+func (a *allowed) paid(about, cost int64) {
+	a.mu.Lock()
+	a.spent += cost - about
+	a.mu.Unlock()
 }
 
 // About what a request costs at the default model's prices, in millionths of
@@ -33,7 +74,7 @@ const (
 )
 
 // ask runs a request unless the teacher said no or the money is used up.
-func ask[T any](ctx context.Context, a *allowed, step string, about int64, request func() (T, examtests.Usage, error)) (T, examtests.Usage, error) {
+func ask[T any](ctx context.Context, a *allowed, step string, about int64, request func(ctx context.Context) (T, examtests.Usage, error)) (T, examtests.Usage, error) {
 	var none T
 	no, err := refusedAI(ctx, a.s.pool, a.teacher)
 	if err != nil {
@@ -43,12 +84,21 @@ func ask[T any](ctx context.Context, a *allowed, step string, about int64, reque
 		return none, examtests.Usage{}, stop(permissions.ErrAIRefused)
 	}
 	// A dearer model holds back more.
-	about = int64(float64(about) * max(1, examtests.PriceOf(a.Model(), 0).Out/10))
+	about = int64(float64(about) * a.dearer())
+	if err := a.keep(ctx, about); err != nil {
+		if errors.Is(err, errEnough) {
+			a.failed(ctx, step, err, true)
+		}
+		return none, examtests.Usage{}, err
+	}
+	cost := int64(0)
+	defer func() { a.paid(about, cost) }()
 	if err := a.s.hold(ctx, about); err != nil {
 		return none, examtests.Usage{}, stop(err)
 	}
 	defer a.s.release(about)
-	out, u, err := request()
+	out, u, err := request(examtests.WithFailed(ctx, func(e *examtests.RequestError) { a.failed(ctx, step, e, true) }))
+	cost = u.Cost
 	if u != (examtests.Usage{}) {
 		// Written down also when the worker is stopping: it is paid for.
 		e := ownhomeworkdb.New(a.s.pool).AddCost(context.WithoutCancel(ctx), ownhomeworkdb.AddCostParams{ImportID: a.job, Month: date(a.s.month()), Step: step,
@@ -56,6 +106,12 @@ func ask[T any](ctx context.Context, a *allowed, step string, about int64, reque
 		if e != nil {
 			return none, u, stop(e) // no request without its cost written down
 		}
+	}
+	if err != nil && ctx.Err() == nil {
+		a.failed(ctx, step, err, !errors.Is(err, examtests.ErrOffice))
+	}
+	if err == nil {
+		a.answers(ctx)
 	}
 	return out, u, err
 }
@@ -93,7 +149,7 @@ func (s *Service) release(about int64) {
 }
 
 func (a *allowed) Outline(ctx context.Context, pdf []byte, pages int, subject string) (examtests.Outline, examtests.Usage, error) {
-	return ask(ctx, a, "outline", int64(pages)*aboutPage/5, func() (examtests.Outline, examtests.Usage, error) {
+	return ask(ctx, a, "outline", int64(pages)*aboutPage/5, func(ctx context.Context) (examtests.Outline, examtests.Usage, error) {
 		return a.Reader.Outline(ctx, pdf, pages, subject)
 	})
 }
@@ -103,7 +159,9 @@ func (a *allowed) Read(ctx context.Context, pdf []byte, in examtests.ReadInput) 
 	if in.Page == 1 && len(in.Numbers) == 0 {
 		about += int64(in.Pages) * aboutPage
 	}
-	return ask(ctx, a, "read", about, func() ([]examtests.ReadQuestion, examtests.Usage, error) { return a.Reader.Read(ctx, pdf, in) })
+	return ask(ctx, a, "read", about, func(ctx context.Context) ([]examtests.ReadQuestion, examtests.Usage, error) {
+		return a.Reader.Read(ctx, pdf, in)
+	})
 }
 
 func (a *allowed) Count(ctx context.Context, pdf []byte, in examtests.CountInput) ([]examtests.Listed, examtests.Usage, error) {
@@ -111,15 +169,19 @@ func (a *allowed) Count(ctx context.Context, pdf []byte, in examtests.CountInput
 	if in.Quick {
 		step, about = "outline", int64(in.Pages)*aboutPage/5
 	}
-	return ask(ctx, a, step, about, func() ([]examtests.Listed, examtests.Usage, error) { return a.many.Count(ctx, pdf, in) })
+	return ask(ctx, a, step, about, func(ctx context.Context) ([]examtests.Listed, examtests.Usage, error) {
+		return a.many.Count(ctx, pdf, in)
+	})
 }
 
 func (a *allowed) ReadKey(ctx context.Context, pdf []byte, modules []examtests.OutlineModule) ([]examtests.KeyAnswer, examtests.Usage, error) {
-	return ask(ctx, a, "key", aboutRead, func() ([]examtests.KeyAnswer, examtests.Usage, error) { return a.Reader.ReadKey(ctx, pdf, modules) })
+	return ask(ctx, a, "key", aboutRead, func(ctx context.Context) ([]examtests.KeyAnswer, examtests.Usage, error) {
+		return a.Reader.ReadKey(ctx, pdf, modules)
+	})
 }
 
 func (a *allowed) Locate(ctx context.Context, page []byte, width, height int, figures []examtests.FigureAsk) ([]examtests.FigureBox, examtests.Usage, error) {
-	return ask(ctx, a, "pictures", aboutLocate, func() ([]examtests.FigureBox, examtests.Usage, error) {
+	return ask(ctx, a, "pictures", aboutLocate, func(ctx context.Context) ([]examtests.FigureBox, examtests.Usage, error) {
 		return a.Reader.Locate(ctx, page, width, height, figures)
 	})
 }
@@ -129,7 +191,9 @@ func (a *allowed) SolveMany(ctx context.Context, in examtests.SolveManyInput) (m
 	if in.Again {
 		step = "again"
 	}
-	return ask(ctx, a, step, int64(len(in.Questions))*aboutSolve, func() (map[int]examtests.SolveOutput, examtests.Usage, error) { return a.many.SolveMany(ctx, in) })
+	return ask(ctx, a, step, int64(len(in.Questions))*aboutSolve, func(ctx context.Context) (map[int]examtests.SolveOutput, examtests.Usage, error) {
+		return a.many.SolveMany(ctx, in)
+	})
 }
 
 // A homework's figures aren't redrawn (importOptions), and its questions are

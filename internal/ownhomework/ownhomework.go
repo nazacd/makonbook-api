@@ -28,6 +28,7 @@ import (
 	"github.com/nazacd/makonbook-api/internal/ownhomework/ownhomeworkdb"
 	"github.com/nazacd/makonbook-api/internal/people"
 	"github.com/nazacd/makonbook-api/internal/permissions"
+	"github.com/nazacd/makonbook-api/internal/platform/alert"
 	"github.com/nazacd/makonbook-api/internal/platform/marker"
 	"github.com/nazacd/makonbook-api/internal/platform/r2"
 )
@@ -102,6 +103,9 @@ type Service struct {
 	canAI  bool                 // the server has a key for reading
 	marker *marker.Client       // marks typed maths; nil or without an address: only what Go can compare
 	give   *assignments.Service // gives a set to a group
+
+	alerts alert.Notifier // the worker's: what only the office can solve
+	panel  string         // the panel's address, for them
 
 	heldMu sync.Mutex
 	held   int64 // what the requests running now may cost (hold)
@@ -195,7 +199,7 @@ func (s *Service) limits(ctx context.Context, db ownhomeworkdb.DBTX, teacher int
 	if err != nil {
 		return Limits{}, err
 	}
-	money, err := s.moneyLeft(ctx, q, set)
+	money, err := s.moneyLeft(ctx, q, set, 0)
 	if err != nil {
 		return Limits{}, err
 	}

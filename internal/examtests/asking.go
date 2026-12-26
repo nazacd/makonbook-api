@@ -5,12 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log/slog"
 	"math"
 	"net/http"
 	"slices"
 	"strings"
-	"sync"
 
 	"github.com/anthropics/anthropic-sdk-go/v2"
 )
@@ -26,80 +24,145 @@ const SecondModel = "claude-sonnet-5-5"
 // mostRoom is what each of the models can write in one answer.
 const mostRoom = 128_000
 
-// Why an answer can't be used.
+var pngBegin = []byte("\x89PNG")
+
+// Why a request gave nothing to use. Those that wrap ErrAway or ErrOffice end
+// the reading for now; it goes on when they are over. All others wrap
+// errUnusable: they are asked for in another way, and then done without.
 var (
 	errUnusable = errors.New("the answer can't be used")
 	errShape    = fmt.Errorf("%w: it had the wrong shape", errUnusable)
 	errCut      = fmt.Errorf("%w: it was cut off", errUnusable)
 	errDeclined = fmt.Errorf("%w: it was declined", errUnusable)
+	errRequest  = fmt.Errorf("%w: the request was refused", errUnusable)
+
+	// ErrOffice: only the school's office can help (RequestError.Office).
+	ErrOffice = errors.New("the office has to look at the AI's account")
 )
+
+// What only the office can solve, by code.
+const (
+	OfficeKey     = "ai_key"     // the key is wrong or was withdrawn
+	OfficeMoney   = "ai_money"   // no credit, or a spending limit
+	OfficeModel   = "ai_model"   // the account may not use the model
+	OfficeAccount = "ai_account" // everything is refused, even the smallest request
+)
+
+// RequestError is a request that gave nothing to use: what the log and the
+// office need to find the cause, and nothing the page says.
+type RequestError struct {
+	Model     string
+	Office    string // one of the codes above, or ""
+	Status    int    // of the answer; 0: there was none
+	Type      string // the provider's name for the error, or the reason the answer stopped
+	RequestID string
+	Message   string // the provider's words about the request
+	TokensOut int64
+
+	Why error // ErrAway, ErrOffice or another
+}
+
+func (e *RequestError) Unwrap() error { return e.Why }
+
+func (e *RequestError) Error() string {
+	out := fmt.Sprintf("%v (%s, %d %s, %s)", e.Why, e.Model, e.Status, e.Type, e.RequestID)
+	if e.Message != "" {
+		out += ": " + e.Message
+	}
+	return out
+}
 
 // stopSchema: the answer never came out in the shape asked for.
 const stopSchema = "schema_enforcement_failed"
 
 type askingKey struct{}
 
-// asked says what a request is for, for the log, and whether it was asked
-// for before.
-type asked struct {
-	step  string
+// asking says where in the PDF a request looks (0: not at one page), and
+// whether what it asks was asked for before.
+type asking struct {
 	page  int
 	again bool
 }
 
-// asking names a request's step and page (0: not one page), unless they are
-// named already.
-func asking(ctx context.Context, step string, page int) context.Context {
-	if _, ok := ctx.Value(askingKey{}).(asked); ok {
-		return ctx
-	}
-	return context.WithValue(ctx, askingKey{}, asked{step: step, page: page})
+func withAsking(ctx context.Context, page int, again bool) context.Context {
+	return context.WithValue(ctx, askingKey{}, asking{page, again})
+}
+
+// PageAsked is the PDF's page a request is about; 0: more than one.
+func PageAsked(ctx context.Context) int {
+	a, _ := ctx.Value(askingKey{}).(asking)
+	return a.page
+}
+
+type failedKey struct{}
+
+// WithFailed has told told of each request that failed inside another: the
+// first of two whose second is answered. (What a call gives back as its error
+// isn't told.)
+func WithFailed(ctx context.Context, told func(*RequestError)) context.Context {
+	return context.WithValue(ctx, failedKey{}, told)
 }
 
 // twice asks, and when the answer can't be used asks the second model, with
-// more room to answer. What was asked before goes to that one at once.
+// more room to answer; also when the account may not use the first. What was
+// asked before goes to the second at once.
 func (c *Claude) twice(ctx context.Context, p anthropic.BetaMessageNewParams, schema map[string]any, out any) (Usage, error) {
-	what, _ := ctx.Value(askingKey{}).(asked)
+	what, _ := ctx.Value(askingKey{}).(asking)
 	var u Usage
+	var first error
 	if !what.again {
-		first, err := c.once(ctx, p, schema, out)
-		if u = first; err == nil {
-			return u, nil
+		var failed *RequestError
+		u, first = c.once(ctx, p, schema, out)
+		if errors.As(first, &failed); !errors.Is(first, errUnusable) && (failed == nil || failed.Office != OfficeModel) {
+			return u, first
 		}
-		slog.WarnContext(ctx, "homework: a request failed", "step", what.step, "page", what.page, "model", c.model, "tokens_out", first.Out, "err", err)
-		if !errors.Is(err, errUnusable) {
-			return u, err
+		if told, ok := ctx.Value(failedKey{}).(func(*RequestError)); ok && failed != nil {
+			told(failed)
 		}
 	}
-	second := *c
-	if second.model = SecondModel; c.model == SecondModel {
-		second.model = HomeworkModel
+	second := c.with(SecondModel)
+	if c.model == SecondModel {
+		second = c.with(HomeworkModel)
 	}
 	like := second.params(p.OutputConfig.Effort, min(2*p.MaxTokens, mostRoom), "")
 	p.Model, p.MaxTokens, p.Betas, p.Fallbacks = like.Model, like.MaxTokens, like.Betas, like.Fallbacks
 	again, err := second.once(ctx, p, schema, out)
 	u.add(again)
-	if err != nil {
-		slog.WarnContext(ctx, "homework: a request failed", "step", what.step, "page", what.page, "model", second.model, "tokens_out", again.Out, "err", err)
-	} else {
-		slog.InfoContext(ctx, "homework: the second model answered", "step", what.step, "page", what.page, "model", second.model)
+	if errors.Is(first, errUnusable) && ctx.Err() == nil && (errors.Is(err, ErrOffice) || errors.Is(err, ErrAway)) {
+		// The first model did answer: a second that can't be had is no reason
+		// to wait.
+		var failed *RequestError
+		if errors.As(err, &failed) {
+			failed.Why = errRequest
+		} else {
+			err = fmt.Errorf("%w: %w", errRequest, err)
+		}
 	}
 	return u, err
 }
 
+func (c *Claude) with(model string) *Claude {
+	o := *c
+	o.model = model
+	return &o
+}
+
 // decode takes a homework's answer out of a message.
-func decode(msg *anthropic.BetaMessage, resp *http.Response, out any) error {
-	id := ""
+func (c *Claude) decode(msg *anthropic.BetaMessage, resp *http.Response, u Usage, out any) error {
+	e := &RequestError{Model: c.model, Status: http.StatusOK, Type: string(msg.StopReason), TokensOut: u.Out}
 	if resp != nil {
-		id = resp.Header.Get("request-id")
+		e.RequestID = resp.Header.Get("request-id")
 	}
 	switch msg.StopReason {
 	case stopSchema:
-		return fmt.Errorf("%w (%s)", errShape, id)
+		e.Why = errShape
+		return e
 	case anthropic.BetaStopReasonRefusal:
-		return fmt.Errorf("%w (%s)", errDeclined, id)
+		e.Why = errDeclined
+		return e
 	case anthropic.BetaStopReasonMaxTokens, anthropic.BetaStopReasonModelContextWindowExceeded:
-		return fmt.Errorf("%w (%s)", errCut, id)
+		e.Why = errCut
+		return e
 	}
 	var text strings.Builder
 	for _, block := range msg.Content {
@@ -108,9 +171,72 @@ func decode(msg *anthropic.BetaMessage, resp *http.Response, out any) error {
 		}
 	}
 	if json.Unmarshal([]byte(strings.TrimSpace(text.String())), out) != nil {
-		return fmt.Errorf("%w: no JSON of ours (%s)", errShape, id) // the error would quote the page
+		e.Why, e.Type = errShape, "no_json" // the error itself would quote the page
+		return e
 	}
 	return nil
+}
+
+// requestFailed says what an error of a homework's request means: whether to
+// wait, to call the office, or to ask in another way. It asks one small thing
+// where the answer alone doesn't tell (Usage: what that cost).
+func (c *Claude) requestFailed(ctx context.Context, err error) (Usage, error) {
+	if ctx.Err() != nil {
+		return Usage{}, ctx.Err()
+	}
+	var api *anthropic.Error
+	if !errors.As(err, &api) {
+		return Usage{}, &RequestError{Model: c.model, Type: "no_answer", Message: clip(err.Error(), 200), Why: ErrAway}
+	}
+	kind, code := string(api.Type()), string(api.ErrorCode())
+	e := &RequestError{Model: c.model, Status: api.StatusCode, Type: kind, RequestID: api.RequestID, Message: clip(strings.TrimSpace(api.Message), 200)}
+	if code != "" {
+		e.Type = kind + "/" + code
+	}
+	office := func(code string) { e.Office, e.Why = code, ErrOffice }
+	// An error in the middle of an answer comes with the status of its
+	// beginning, 200: its type tells.
+	switch {
+	case api.StatusCode == http.StatusPaymentRequired, kind == "billing_error", strings.Contains(code, "spend_limit"), strings.Contains(code, "billing"):
+		office(OfficeMoney)
+	case api.StatusCode == http.StatusUnauthorized, kind == "authentication_error":
+		office(OfficeKey)
+	case api.StatusCode == http.StatusForbidden, api.StatusCode == http.StatusNotFound, kind == "permission_error", kind == "not_found_error":
+		office(OfficeModel)
+	case strings.Contains(code, "on_hold"):
+		office(OfficeAccount)
+	case api.StatusCode == http.StatusBadRequest, kind == "invalid_request_error":
+		// No credit is told like this too, in words that may change. So the
+		// smallest request there is tells whether the fault is this one's.
+		u, probe := c.probe(ctx)
+		var refused *RequestError
+		if errors.As(probe, &refused) && refused.Status >= 400 && refused.Status < 500 && !errors.Is(refused, ErrAway) {
+			if refused.Why = ErrOffice; refused.Office == "" {
+				refused.Office = OfficeAccount
+			}
+			return u, refused
+		}
+		e.Why = errRequest
+		return u, e
+	case api.StatusCode >= 400 && api.StatusCode < 500 && api.StatusCode != http.StatusRequestTimeout && api.StatusCode != http.StatusConflict && api.StatusCode != http.StatusTooManyRequests:
+		e.Why = errRequest
+	default:
+		e.Why = ErrAway
+	}
+	return Usage{}, e
+}
+
+type probingKey struct{}
+
+// probe asks next to nothing in the way the other requests are asked.
+func (c *Claude) probe(ctx context.Context) (Usage, error) {
+	if ctx.Value(probingKey{}) != nil {
+		return Usage{}, errRequest
+	}
+	var out struct{ OK bool }
+	u, err := c.once(context.WithValue(ctx, probingKey{}, true), c.params(anthropic.BetaOutputConfigEffortLow, 2000, homeworkReader, anthropic.NewBetaTextBlock(`Answer {"ok": true}.`)),
+		ordered(field{"ok", boolean}), &out)
+	return u, err
 }
 
 // Schemas ------------------------------------------------------------------------------
@@ -227,7 +353,7 @@ Answer with one entry in "figures" for each name in the list, in the same order.
 			X0, Y0, X1, Y1 *float64
 		}
 	}
-	u, err := c.structured(asking(ctx, "pictures", 0), c.params(anthropic.BetaOutputConfigEffortLow, 16000, c.reader(), pngBlock(page), anthropic.NewBetaTextBlock(ask)), homeworkLocateSchema, &out)
+	u, err := c.structured(ctx, c.params(anthropic.BetaOutputConfigEffortLow, 16000, c.reader(), pngBlock(page), anthropic.NewBetaTextBlock(ask)), homeworkLocateSchema, &out)
 	if err != nil {
 		return nil, u, err
 	}
@@ -241,50 +367,4 @@ Answer with one entry in "figures" for each name in the list, in the same order.
 		boxes = append(boxes, FigureBox{Name: things[i].Name, Found: true, X0: at(b.X0, width), Y0: at(b.Y0, height), X1: at(b.X1, width), Y1: at(b.Y1, height)})
 	}
 	return boxes, u, nil
-}
-
-// locate finds things on a page: a test's in one request, whose error ends
-// its import; a homework's a few at a time. Those that weren't found out are
-// asked for once more, half as many at once, and then done without: the page
-// itself is shown instead, and a figure is put in by hand.
-func (s *Importer) locate(ctx context.Context, page int, look []byte, width, height int, things []FigureAsk) ([]FigureBox, Usage, error) {
-	if s.Counter == nil {
-		return s.Reader.Locate(ctx, look, width, height, things)
-	}
-	var (
-		mu    sync.Mutex
-		wg    sync.WaitGroup
-		boxes []FigureBox
-		spent Usage
-		ended error
-	)
-	find := func(some []FigureAsk, again bool) bool {
-		got, u, err := s.Reader.Locate(context.WithValue(ctx, askingKey{}, asked{"pictures", page, again}), look, width, height, some)
-		mu.Lock()
-		defer mu.Unlock()
-		spent.add(u)
-		switch {
-		case err == nil:
-			boxes = append(boxes, got...)
-		case stops(ctx, err):
-			if ended == nil {
-				ended = err
-			}
-		default:
-			s.Log.Warn("homework: places not found", "step", "pictures", "page", page, "things", len(some), "again", again, "err", err)
-		}
-		return err == nil || ended != nil
-	}
-	for some := range slices.Chunk(things, len(boxNames)) {
-		wg.Go(func() {
-			if find(some, false) {
-				return
-			}
-			for half := range slices.Chunk(some, (len(some)+1)/2) {
-				find(half, true)
-			}
-		})
-	}
-	wg.Wait()
-	return boxes, spent, ended
 }
