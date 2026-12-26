@@ -35,6 +35,8 @@ const (
 
 type typed struct{ stem, accepted, given, want string }
 
+const ascending = "Write 3, 1, 2 in ascending order."
+
 // Answers of every kind, as a phone's keyboard gives them. Those with sym
 // need the marker of the courses to know the maths.
 var typedAnswers = []typed{
@@ -58,12 +60,28 @@ var typedAnswers = []typed{
 	{"", "2; 3", "2,3", right}, {"", "2; 3", "2, 3", right}, {"", "2, 3", "3, 2", right}, {"", "2, 3", "3; 2", right}, {"", "2; 3", "2.3", wrong}, {"", "0.5; 1.5", "1,5; 0,5", right},
 	{"", "0.5; 1.5", "0,5, 1,5", right}, {"", "1; 2; 3", "3,2,1", right}, {"", "2; 3", "2 va 3", right}, {"", "2; 3", "2 и 3", right}, {"", "x1 = 2; x2 = 3", "2; 3", right},
 	{"", "(2, 3)", "(2;3)", right}, {"", "(2, 3)", "(2,3)", right}, {"", "(2, 3)", "(3, 2)", wrong}, {"", "(0.5; 1)", "(1/2; 1)", right},
+	// Signs and brackets that change nothing: finished answers.
+	{"", "3", "+3", right}, {"", "3", "(3)", right}, {"", "-3", "(-3)", right}, {"", "-1/2", "-(1/2)", right}, {"", "2; -2", "+2; -2", right}, {"", "3", "-(3)", wrong}, {"", "5 cm", "+5 cm", right},
+	{"", "-2; 2", "±2", right}, {"", "±2", "-2; 2", right}, {"", "±2", "2, -2", right}, {"", "2; -2", "x = ±2", right}, {"", "±2", "2", wrong}, {"", "2", "±2", wrong}, {"", "-2; 2", "+/-2", right}, {"", "-0.5; 0.5", "±1/2", right},
+	// The order counts where the question says so, and named values go by name.
+	{ascending, "1, 2, 3", "3, 1, 2", wrong}, {ascending, "1, 2, 3", "1; 2; 3", right}, {ascending, "1, 2, 3", "1,2,3", right}, {"Расположите в порядке убывания.", "3; 2; 1", "1; 2; 3", wrong}, {"O'sish tartibida yozing.", "1; 2; 3", "3; 2; 1", wrong},
+	{"Match the words with their meanings.", "b, a, c", "a, b, c", wrong}, {"Match the words with their meanings.", "b, a, c", "b; a; c", right}, {"In order to pass, which must be true?", "a, c", "c, a", right}, {"Mind the order of operations.", "2; -3", "-3; 2", right},
+	{"Solve the system.", "x = 2; y = 3", "x = 3; y = 2", wrong}, {"Solve the system.", "x = 2; y = 3", "y = 3; x = 2", right}, {"Solve the system.", "x = 2; y = 3", "x=2,y=3", right}, {"", "x=2,y=3", "y=3, x=2", right}, {"", "a=4, b=1", "a = 1, b = 4", wrong},
+	{"", "x = 2; y = 3", "2; 3", right}, {"", "x = 2; y = 3", "3; 2", wrong}, {"", "x = 2; y = 3", "(2; 3)", right}, {"", "x = 2; y = 3", "a = 2; b = 3", wrong}, {"", "x = 2; y = 3", "x = 2", wrong},
+	// Inequalities, written from either side.
+	{"", "x > 5", "5 < x", right}, {"", "x > 5", "x>5", right}, {"", "x > 5", "x >= 5", wrong}, {"", "x > 5", "5 > x", wrong}, {"", "2 < x < 5", "5 > x > 2", right}, {"", "x ≤ 1/2", "0.5 >= x", right},
+	// The form a number is asked for in.
+	{"Write 1/4 as a decimal.", "0.25", "1/4", unfinished}, {"Write 1/4 as a decimal.", "0.25", "0,25", right}, {"Give your answer as a fraction or a decimal.", "0.25", "1/4", right}, {`Evaluate \(2x^2\) at x = 1/2.`, "0.5", "1/2", right},
+	// Letters written side by side, and units after roots and π.
+	{"", "2πr", "2 π r", right}, {"", "36π cm²", "36π", right}, {"", "2√3 cm", "2√3", right}, {"", "2√3 cm", "2√3 m", wrong}, {"", "36π cm²", "36π cm^2", right},
+	// Words stay apart, and an article counts where the question is about it.
+	{"", "every day", "everyday", wrong}, {"", "every day", "Every  day.", right}, {"", "a lot", "alot", wrong}, {"Fill in: a, an or the.", "the sun", "sun", wrong}, {"She looked at ______.", "the sun", "sun", wrong}, {"What shines by day?", "the sun", "sun", right},
 	// Words, with every apostrophe a keyboard has.
 	{"", "Paris", " paris. ", right}, {"", "the sun", "Sun", right}, {"", "went", "gone", wrong}, {"", "x > 3", "x>3", right}, {"", "no solution", "No solution", right},
 	{"", "o'qituvchi", "oʻqituvchi", right}, {"", "o'qituvchi", "o‘qituvchi", right}, {"", "o'qituvchi", "o`qituvchi", right}, {"", "oʻqituvchi", "O'qituvchi", right}, {"", "don't", "don’t", right}, {"", "ma'no", "maʼno", right},
 	// A calculation typed instead of its result.
 	{`Calculate \(37 \cdot 43\).`, "1591", "1591", right}, {`Calculate \(10/2\).`, "5", "10/2", unfinished}, {`Simplify \(\frac{12}{18}\).`, "2/3", "12/18", unfinished},
-	{`Simplify \(\frac{12}{18}\).`, "2/3", "4/6", right}, {"Simplify 12/18.", "2/3", "12/18", unfinished}, {"Which is larger, 3/4 or 2/3?", "3/4", "3/4", right}, {"Write 0.75 as a fraction.", "3/4", "0.75", right},
+	{`Simplify \(\frac{12}{18}\).`, "2/3", "4/6", right}, {"Simplify 12/18.", "2/3", "12/18", unfinished}, {"Which is larger, 3/4 or 2/3?", "3/4", "3/4", right}, {"Write 0.75 as a fraction.", "3/4", "0.75", unfinished},
 	{`Open the brackets: \((x-3)(x+3)\).`, "x^2 - 9", "(x-3)(x+3)", unfinished}, {`Open the brackets: \((x-3)(x+3)\).`, "x^2 - 9", "x²-9", right},
 }
 
@@ -75,6 +93,11 @@ var markedAnswers = []typed{
 
 // realAnswers need all of the courses' marker.
 var realAnswers = []typed{
+	{"", "2πr", "2*pi*r", right}, {"", "πr²", "π*r^2", right}, {`A rectangle has sides \(x\) and \(y\). Its area?`, "xy", "x*y", right}, {`A rectangle has sides \(x\) and \(y\). Its area?`, "xy", "yx", right}, {`A box has sides \(a\), \(b\) and \(c\).`, "abc", "c*a*b", right},
+	{`A rectangle has sides \(x\) and \(y\). Its area?`, "xy", "x+y", wrong}, {"", "36π cm²", "pi*36 cm^2", right}, {"", "2√3 cm", "√12", right}, {"", "1+√2; 1-√2", "1±√2", right},
+	{`Simplify \(a^{-3}\).`, "1/a^3", "1/(a*a*a)", unfinished}, {`Simplify \(4(x+1)+4\).`, "4x+8", "4(x+2)", right}, {`Simplify \(a^2/a^5\).`, "1/a^3", "a^-3", right},
+	{"Write 12 as a product of prime factors.", "2^2*3", "12", unfinished}, {"Write 12 as a product of prime factors.", "2^2*3", "4*3", unfinished}, {"Write 12 as a product of prime factors.", "2^2*3", "3*2*2", right}, {"Write 32000 in standard form.", "3.2*10^4", "32000", unfinished}, {"Write 32000 in standard form.", "3.2*10^4", "10^4 * 3.2", right},
+	{"Solve.", "3", "+3", right}, {"Solve.", "-2; 2", "±√4", unfinished},
 	{"", "2√3", "√12", right}, {"", "√(x+1)", "sqrt(1+x)", right}, {"", "|x-1|+2", "2+|1-x|", right}, {"", "2π", "2pi", right}, {"", "y=x²", "x^2 - y = 0", right}, {"", "x/2", "0.5x", right},
 	{"Solve.", "4", "√16", unfinished}, {"Solve.", "9", "3^2", unfinished},
 	{`Раскройте скобки: \((x+1)^2\).`, "x^2+2x+1", "(x+1)^2", unfinished}, {`Раскройте скобки: \((x+1)^2\).`, "x^2+2x+1", "1 + 2x + x^2", right},
@@ -158,6 +181,10 @@ func TestCounts(t *testing.T) {
 		{"How many cm?", "5", "5 | 5 cm", "with or without its unit"},
 		{"What percent?", "25", "25 | 25%", "with or without its unit"},
 		{"", "2; 3", "2; 3 | 2, 3 | 2,3 | 3; 2", "in any order"},
+		{ascending, "1, 2, 3", "1, 2, 3 | 1; 2; 3 | 1,2,3", "in this order"},
+		{"", "x = 2; y = 3", "x = 2; y = 3 | y = 3; x = 2 | 2; 3", "by its name"},
+		{"", "±2", "±2 | 2; -2 | 2, -2 | 2,-2 | -2; 2", "in any order"},
+		{"She looked at ______.", "the sun", "the sun", "The article counts"},
 		{"", "0.5; 1.5", "0.5; 1.5 | 0.5, 1.5 | 1.5; 0.5", "in any order"},
 		{"", "(2, 3)", "(2, 3) | (2; 3)", "in this order"},
 		{"", "Paris", "Paris | paris", "Capitals"},

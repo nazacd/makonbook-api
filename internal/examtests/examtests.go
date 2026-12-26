@@ -56,6 +56,7 @@ type Solve struct {
 	Domain     string `json:"domain,omitempty"`
 	Skill      string `json:"skill,omitempty"`
 	Difficulty string `json:"difficulty,omitempty"`
+	Ordered    string `json:"ordered,omitempty"` // a homework's: whether the order of several values counts
 	Model      string `json:"model"`
 	Error      string `json:"error,omitempty"`
 }

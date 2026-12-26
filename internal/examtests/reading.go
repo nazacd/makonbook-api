@@ -122,8 +122,9 @@ func stops(ctx context.Context, err error) bool {
 
 // readPart reads a part of a homework: page by page, then what a second count
 // says is missing. missing are the labels of what still isn't there; each has
-// its place among the questions, for the teacher to copy in.
-func (s *Importer) readPart(ctx context.Context, part []byte, subject string, index int, m OutlineModule, st *partRead, room int, keep func(pages int) error) (read []ReadQuestion, missing []string, err error) {
+// its place among the questions, for the teacher to copy in. skipped are numbers
+// the sheet's own row leaves out and nobody saw: told, but no question.
+func (s *Importer) readPart(ctx context.Context, part []byte, subject string, index int, m OutlineModule, st *partRead, room int, keep func(pages int) error) (read []ReadQuestion, missing, skipped []string, err error) {
 	pages := m.Last - m.First + 1
 	base := ReadInput{Subject: subject, Module: index + 1, Title: strings.TrimSpace(m.Title), Pages: pages, Questions: m.Questions}
 	var spent Usage // each request is written down where it is made
@@ -148,31 +149,33 @@ func (s *Importer) readPart(ctx context.Context, part []byte, subject string, in
 	// The first page alone, so that the others find the PDF kept.
 	if len(asks) > 0 {
 		if err := s.ask(ctx, part, asks[:1], &spent, onPage); err != nil {
-			return nil, nil, err
+			return nil, nil, nil, err
 		}
 		if err := s.ask(ctx, part, asks[1:], &spent, onPage); err != nil {
-			return nil, nil, err
+			return nil, nil, nil, err
 		}
 	}
 	sort.SliceStable(st.Read, func(i, j int) bool { return st.Read[i].Page < st.Read[j].Page })
 	st.Read = noDoubles(st.Read)
 	if s.MaxQuestions > 0 && len(st.Read) > room {
-		return nil, nil, &ImportError{Code: ImportTooMany, Message: fmt.Sprintf("the PDF has more than %d questions", s.MaxQuestions)}
+		return nil, nil, nil, &ImportError{Code: ImportTooMany, Message: fmt.Sprintf("the PDF has more than %d questions", s.MaxQuestions)}
 	}
 
 	if !st.Counted {
 		listed, _, err := s.Counter.Count(ctx, part, CountInput{Subject: subject, Pages: pages})
 		if err != nil {
 			if stops(ctx, err) {
-				return nil, nil, err
+				return nil, nil, nil, err
 			}
 			s.Log.Warn("homework: not counted again", "part", index+1, "err", err)
 		}
 		st.Counted, st.Listed = true, listed
 		if err := keep(pages); err != nil {
-			return nil, nil, err
+			return nil, nil, nil, err
 		}
 	}
+
+	st.Listed = questionsOnly(st.Read, st.Listed)
 
 	// What is missing, or was read only in part, once more.
 	want := append(notRead(st.Read, st.Listed), gaps(st.Read, st.Listed)...)
@@ -210,18 +213,19 @@ func (s *Importer) readPart(ctx context.Context, part []byte, subject string, in
 		st.Again = append(st.Again, in.Page)
 		return keep(pages)
 	}); err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 
-	lost := append(notRead(st.Read, st.Listed), gaps(st.Read, st.Listed)...)
-	got := wholeCount(st.Read)
-	if seen := len(st.Read) + len(lost); got == 0 || got*100 < seen*s.readWhole() {
-		short := s.short(st.Read, seen)
-		*st = partRead{} // tried again, all of it is
-		return nil, nil, &ImportError{Code: ImportUnread, Message: fmt.Sprintf("Pages %d to %d: %s", m.First, m.Last, short)}
+	// Only what was read says whether the sheet can be read: a list that
+	// doesn't agree with it is no reason to refuse it.
+	if got := wholeCount(st.Read); got == 0 || got*100 < len(st.Read)*s.readWhole() {
+		return nil, nil, nil, &ImportError{Code: ImportUnread, Message: fmt.Sprintf("Pages %d to %d: %s", m.First, m.Last, s.short(st.Read, len(st.Read)))}
 	}
-	read, missing = inOrder(st.Read, st.Listed, lost)
-	return read, missing, nil
+	read, missing = inOrder(st.Read, st.Listed, notRead(st.Read, st.Listed))
+	for _, l := range gaps(st.Read, st.Listed) {
+		skipped = append(skipped, l.Label) // nobody saw it, asked for twice
+	}
+	return read, missing, skipped, nil
 }
 
 func abs(n int) int { return max(n, -n) }
@@ -236,23 +240,59 @@ var (
 	labelRE  = regexp.MustCompile(`\d+|\p{L}+`)
 )
 
+// oneAlphabet writes Cyrillic letters that look like Latin ones as those: one
+// look at a page gives 1а, the other 1a.
+var oneAlphabet = strings.NewReplacer("а", "a", "в", "b", "е", "e", "ё", "e", "к", "k", "м", "m", "н", "h", "о", "o", "р", "p", "с", "c", "т", "t", "у", "y", "х", "x", "і", "i")
+
+func isNumber(run string) bool { return run[0] >= '0' && run[0] <= '9' }
+
+// labelRuns are a label's numbers and letters, without the words beside a
+// number (Exercise 4, No 7, Q1).
+func labelRuns(s string) []string {
+	runs := labelRE.FindAllString(oneAlphabet.Replace(strings.ToLower(s)), -1)
+	if !slices.ContainsFunc(runs, isNumber) {
+		return runs
+	}
+	first := true
+	return slices.DeleteFunc(runs, func(r string) bool {
+		if isNumber(r) {
+			first = false
+			return false
+		}
+		return len([]rune(r)) > 2 || (first && slices.Contains([]string{"q", "qn", "n", "no", "nr", "ex"}, r))
+	})
+}
+
 // sameLabel writes a label in one way: "3 a)", "3.a" and "3a" are 3a, "№ 7."
 // is 7, "Exercise 4" is 4, "2.1" stays 2.1.
 func sameLabel(s string) string {
-	runs := labelRE.FindAllString(strings.ToLower(s), -1)
-	digits := slices.ContainsFunc(runs, func(r string) bool { return r[0] >= '0' && r[0] <= '9' })
 	out, last := "", false
-	for _, r := range runs {
-		number := r[0] >= '0' && r[0] <= '9'
-		if !number && digits && len([]rune(r)) > 2 {
-			continue // a word beside the number
-		}
-		if number && last {
+	for _, r := range labelRuns(s) {
+		if isNumber(r) && last {
 			out += "."
 		}
-		out, last = out+r, number
+		out, last = out+r, isNumber(r)
 	}
 	return out
+}
+
+// coreLabel is a label without its part's letter: I.1 and A1 are 1, as
+// another look may give them.
+func coreLabel(s string) string {
+	runs := labelRuns(s)
+	if i := slices.IndexFunc(runs, isNumber); i > 0 {
+		return sameLabel(strings.Join(runs[i:], " "))
+	}
+	return sameLabel(s)
+}
+
+// lastLetter is the letter a label ends in: a of 3a and of a.
+func lastLetter(s string) string {
+	runs := labelRuns(s)
+	if len(runs) == 0 || isNumber(runs[len(runs)-1]) {
+		return ""
+	}
+	return runs[len(runs)-1]
 }
 
 func sameText(r ReadQuestion) string {
@@ -302,37 +342,74 @@ func add(read []ReadQuestion, r ReadQuestion) []ReadQuestion {
 	return append(read, r)
 }
 
-// matched pairs each listed question with one that was read, by page and
-// label, else by label a page away: the index in read, or -1.
+// matched pairs each listed question with one that was read: the index in
+// read, or -1. The two looks can write labels differently, so they are compared
+// from the strictest way to the loosest. Where hardly any of a page's labels
+// agree, it is the comparison that failed: its questions are paired in order.
 func matched(read []ReadQuestion, listed []Listed) []int {
 	out := make([]int, len(listed))
 	used := make([]bool, len(read))
 	for i := range out {
 		out[i] = -1
 	}
-	for _, far := range []int{0, 1} {
+	agree := map[int]int{} // page → labels that agreed
+	pass := func(far int, same func(l Listed, r ReadQuestion) bool) {
 		for i, l := range listed {
 			if out[i] >= 0 {
 				continue
 			}
 			for j, r := range read {
-				if !used[j] && abs(r.Page-l.Page) <= far && sameLabel(r.Label) == sameLabel(l.Label) {
+				if !used[j] && abs(r.Page-l.Page) <= far && same(l, r) {
 					out[i], used[j] = j, true
 					break
 				}
 			}
 		}
 	}
-	// One with no label may have been given one by the other look.
+	by := func(f func(string) string) func(l Listed, r ReadQuestion) bool {
+		return func(l Listed, r ReadQuestion) bool { return f(l.Label) != "" && f(l.Label) == f(r.Label) }
+	}
+	pass(0, by(sameLabel))
+	pass(1, by(sameLabel))
+	pass(0, by(coreLabel))
+	// a for 3a: one of them has the letter alone.
+	pass(0, func(l Listed, r ReadQuestion) bool {
+		a, b := sameLabel(l.Label), sameLabel(r.Label)
+		return lastLetter(l.Label) != "" && lastLetter(l.Label) == lastLetter(r.Label) && (a == lastLetter(l.Label) || b == lastLetter(r.Label))
+	})
+	onPage := map[int]int{}
 	for i, l := range listed {
+		onPage[l.Page]++
 		if out[i] >= 0 {
-			continue
+			agree[l.Page]++
 		}
-		for j, r := range read {
-			if !used[j] && r.Page == l.Page && (r.Label == "" || l.Label == "") {
-				out[i], used[j] = j, true
-				break
-			}
+	}
+	pass(0, func(l Listed, r ReadQuestion) bool { return sameLabel(l.Label) == "" || sameLabel(r.Label) == "" })
+	pass(0, func(l Listed, _ ReadQuestion) bool { return agree[l.Page]*4 < onPage[l.Page] })
+	return out
+}
+
+// questionsOnly drops from a list what is no question of its own: an
+// exercise's number beside its parts (3 beside 3a and 3b), unless it was read.
+func questionsOnly(read []ReadQuestion, listed []Listed) []Listed {
+	isRead := map[string]bool{}
+	var all []string
+	for _, r := range read {
+		isRead[sameLabel(r.Label)] = true
+		all = append(all, sameLabel(r.Label))
+	}
+	for _, l := range listed {
+		all = append(all, sameLabel(l.Label))
+	}
+	var out []Listed
+	for _, l := range listed {
+		label := sameLabel(l.Label)
+		parent := label != "" && !isRead[label] && slices.ContainsFunc(all, func(x string) bool {
+			rest, ok := strings.CutPrefix(x, label)
+			return ok && rest != "" && !isNumber(rest) && isNumber(label[len(label)-1:])
+		})
+		if !parent {
+			out = append(out, l)
 		}
 	}
 	return out
@@ -411,13 +488,17 @@ func gaps(read []ReadQuestion, listed []Listed) []Listed {
 	sort.Ints(numbers)
 	for _, n := range numbers {
 		have, names := map[int]int{}, map[int]string{}
+		latin := true
 		for l, page := range letters[n] {
+			latin = latin && l >= 'a' && l <= 'z'
 			have[int(l)] = page
 			for d := rune(0); d < 30; d++ {
 				names[int(l+d)] = string(l + d)
 			}
 		}
-		row(have, func(l int) string { return strconv.Itoa(n) + names[l] })
+		if latin { // а, б, в: another alphabet's row
+			row(have, func(l int) string { return strconv.Itoa(n) + names[l] })
+		}
 	}
 	return out
 }
@@ -540,28 +621,30 @@ func (s *Importer) keyByLabel(ctx context.Context, b Book, answers []KeyAnswer) 
 	if err != nil {
 		return err
 	}
-	byLabel := map[string][]Question{}
-	for _, x := range qs {
-		l := sameLabel(x.Label)
-		byLabel[l] = append(byLabel[l], x)
-	}
-	given := map[string][]KeyAnswer{}
-	for _, a := range answers {
-		l := sameLabel(a.Label)
-		given[l] = append(given[l], a)
-	}
-	for l, all := range given {
-		if len(all) != len(byLabel[l]) {
-			continue
+	// By the whole label, then without a part's letter for what is left.
+	for _, by := range []func(string) string{sameLabel, coreLabel} {
+		byLabel := map[string][]Question{}
+		for _, x := range qs {
+			byLabel[by(x.Label)] = append(byLabel[by(x.Label)], x)
 		}
-		for i, a := range all {
-			ans := strings.TrimSpace(a.Answer)
-			if ans == "" || len([]rune(ans)) > s.maxAnswer() {
+		given := map[string][]KeyAnswer{}
+		for _, a := range answers {
+			given[by(a.Label)] = append(given[by(a.Label)], a)
+		}
+		for l, all := range given {
+			if len(all) != len(byLabel[l]) {
 				continue
 			}
-			if err := b.SetSourceKey(ctx, byLabel[l][i].Number, ans); err != nil {
-				return err
+			for i, a := range all {
+				n := byLabel[l][i].Number
+				qs = slices.DeleteFunc(qs, func(x Question) bool { return x.Number == n })
+				if ans := strings.TrimSpace(a.Answer); ans != "" && len([]rune(ans)) <= s.maxAnswer() {
+					if err := b.SetSourceKey(ctx, n, ans); err != nil {
+						return err
+					}
+				}
 			}
+			answers = slices.DeleteFunc(slices.Clone(answers), func(a KeyAnswer) bool { return by(a.Label) == l })
 		}
 	}
 	return nil

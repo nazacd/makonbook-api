@@ -254,7 +254,7 @@ func (s *Service) finished(ctx context.Context, job int64, r ownhomeworkdb.Homew
 		if c.ToCheck > 0 {
 			title, body = "Ready to check: "+now.Title, questionsOf(int(c.Questions))+", "+strconv.Itoa(int(c.ToCheck))+" to look at."
 		}
-		if now.Note != "" {
+		if strings.HasPrefix(now.Note, seemsToHave) && !strings.HasPrefix(now.Note, seemsToHave+"no ") {
 			title, body = "Ready to check: "+now.Title, now.Note
 		}
 		return s.tell(ctx, tx, now, job, title, body)
@@ -401,13 +401,66 @@ func (b *setBook) AddSolve(ctx context.Context, number int, sv examtests.Solve) 
 }
 
 func (b *setBook) SetOutcome(ctx context.Context, number int, o examtests.Outcome) error {
-	return b.q.SetOutcome(ctx, ownhomeworkdb.SetOutcomeParams{SetID: b.r.ID, Number: int16(number), Correct: textArg(o.Correct), Accepted: o.Accepted, //nolint:gosec // small
+	order, err := b.orderOf(ctx, number, &o)
+	if err != nil {
+		return err
+	}
+	return b.q.SetOutcome(ctx, ownhomeworkdb.SetOutcomeParams{ListOrder: text(order), SetID: b.r.ID, Number: int16(number), Correct: textArg(o.Correct), Accepted: o.Accepted, //nolint:gosec // small
 		Explanation: o.Explanation, Domain: o.Domain, Skill: o.Skill, Difficulty: textArg(o.Difficulty), Flags: o.Flags})
 }
 
-func (b *setBook) Short(ctx context.Context, read, seen int, missing []string) error {
-	return b.q.SetNote(ctx, ownhomeworkdb.SetNoteParams{ID: b.r.ID, Note: shortNote(read, seen, missing)})
+// orderOf decides how a list answer is compared. The question's words and who
+// solved it both have a say; where they differ the order counts, and the teacher
+// is asked.
+func (b *setBook) orderOf(ctx context.Context, number int, o *examtests.Outcome) (string, error) {
+	if len(o.Accepted) == 0 {
+		return "", nil
+	}
+	x, err := b.Question(ctx, number)
+	if err != nil {
+		return "", err
+	}
+	stem := x.Stem
+	if x.Passage != nil {
+		stem = *x.Passage + "\n" + stem
+	}
+	order := askedBy(stem).listOrder(o.Accepted[0])
+	if order != orderAny && order != orderGiven {
+		return order, nil
+	}
+	if o.Ordered != nil && *o.Ordered != (order == orderGiven) {
+		o.Flags = append(slices.DeleteFunc(slices.Clone(o.Flags), func(f string) bool { return f == flagOrder }), flagOrder)
+		return orderGiven, nil
+	}
+	return order, nil
 }
+
+func (b *setBook) Short(ctx context.Context, read, seen int, missing, skipped []string) error {
+	note := ""
+	if read < seen {
+		note = shortNote(read, seen, missing)
+	}
+	if len(skipped) > 0 {
+		note = strings.TrimSpace(note + " " + skippedNote(skipped))
+	}
+	return b.q.SetNote(ctx, ownhomeworkdb.SetNoteParams{ID: b.r.ID, Note: note})
+}
+
+// skippedNote says which numbers the sheet's row leaves out. Nobody saw them,
+// so they are most likely left out on purpose, and nothing has to be done.
+func skippedNote(labels []string) string {
+	if len(labels) > 8 {
+		labels = append(slices.Clone(labels[:8]), "others")
+	}
+	if len(labels) == 1 {
+		return "The PDF seems to have no question " + labels[0] + "."
+	}
+	return "The PDF seems to have no questions " + strings.Join(labels[:len(labels)-1], ", ") + " and " + labels[len(labels)-1] + "."
+}
+
+// seemsToHave begins a note about questions that are missing, which the
+// notification repeats.
+const seemsToHave = "The PDF seems to have "
 
 // shortNote tells the teacher which questions weren't read: each has its
 // place in the set, to be copied in or left out.
@@ -432,11 +485,11 @@ func shortNote(read, seen int, missing []string) string {
 	case len(named) > 1:
 		which = strings.Join(named[:len(named)-1], ", ") + " and " + named[len(named)-1] + " are missing"
 	case seen-read == 1:
-		return fmt.Sprintf("The PDF seems to have %s, we read %d. Look at the pages and copy the other one in, or leave it out.", questionsOf(seen), read)
+		return fmt.Sprintf(seemsToHave+"%s, we read %d. Look at the pages and copy the other one in, or leave it out.", questionsOf(seen), read)
 	default:
-		return fmt.Sprintf("The PDF seems to have %s, we read %d. Look at the pages and copy the others in, or leave them out.", questionsOf(seen), read)
+		return fmt.Sprintf(seemsToHave+"%s, we read %d. Look at the pages and copy the others in, or leave them out.", questionsOf(seen), read)
 	}
-	return fmt.Sprintf("The PDF seems to have %s, we read %d: %s. Look at the pages and copy them in, or leave them out.", questionsOf(seen), read, which)
+	return fmt.Sprintf(seemsToHave+"%s, we read %d: %s. Look at the pages and copy them in, or leave them out.", questionsOf(seen), read, which)
 }
 
 func pictureSize(body []byte) (w, h int) {

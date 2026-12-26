@@ -1018,6 +1018,7 @@ type HomeworkSetQuestion struct {
 	CheckedAt   pgtype.Timestamptz
 	EditedAt    pgtype.Timestamptz
 	Version     int32
+	ListOrder   pgtype.Text
 }
 
 type HomeworkSetting struct {

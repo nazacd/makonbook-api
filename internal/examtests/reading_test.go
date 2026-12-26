@@ -15,6 +15,7 @@ import (
 func TestSameLabel(t *testing.T) {
 	for in, want := range map[string]string{
 		"5": "5", "5.": "5", "№ 7.": "7", "3 a)": "3a", "3.a": "3a", "3A": "3a", "2.1": "2.1", "Exercise 4": "4", "(b)": "b", "": "", "Задание 12": "12", "12б": "12б",
+		"Q1": "1", "No 1": "1", "Q. 12b": "12b", "1а": "1a", "1С)": "1c", "A1": "a1", "I.1": "i1", "ex. 3": "3", "а)": "a",
 	} {
 		if got := sameLabel(in); got != want {
 			t.Errorf("%q is %q, want %q", in, got, want)
@@ -63,6 +64,23 @@ func TestNotRead(t *testing.T) {
 	}
 	if strings.Join(got, " ") != "a)x b ay z " || !reflect.DeepEqual(missing, []string{"b", ""}) {
 		t.Errorf("in order: %q, missing %q", got, missing)
+	}
+}
+
+// Two looks at a page that write its labels in two ways: nothing is missing.
+func TestLabelsInTwoWays(t *testing.T) {
+	for _, c := range []struct{ read, listed, lost string }{
+		{"1 2 3", "Q1 Q2 Q3", ""}, {"1 2 3", "No.1 No.2 No.3", ""}, {"1 2 3", "I.1 I.2 I.3", ""}, {"A1 A2 A3", "1 2 3", ""}, {"1а 1б 1в", "1a 1б 1b", ""}, {"1а 2а 3а", "1a 2a 3a", ""},
+		{"a b c", "3a 3b 3c", ""}, {"3a 3b 4", "3 3a 3b 4", ""}, {"3a 3b 4", "3 4", ""}, {"i ii iii", "1 2 3", ""}, {"x y z", "1 2 3", ""}, {"I.1 I.2 II.1 II.2", "1 2 1 2", ""},
+		{"1 2 3", "1 2 3 4", "4"}, {"Q1 Q2 Q4", "1 2 3 4", "3"}, {"1 2 3 4a 4b", "1 2 3 4 5", "5"}, {"x y", "1 2 3", "3"}, {"A1 A2", "A1 A2 B1", "B1"},
+	} {
+		read, listed := row(strings.Fields(c.read)...), []Listed{}
+		for _, l := range strings.Fields(c.listed) {
+			listed = append(listed, Listed{Page: 1, Label: l})
+		}
+		if got := labelsOf(notRead(read, questionsOnly(read, listed))); got != c.lost {
+			t.Errorf("read %s, listed %s: %q is missing, want %q", c.read, c.listed, got, c.lost)
+		}
 	}
 }
 

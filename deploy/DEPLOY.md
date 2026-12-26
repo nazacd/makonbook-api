@@ -1420,7 +1420,7 @@ reminders. "a week isn't counted" has the reason: `days_unknown` (the sync didn'
 over, and the week waited for it until Tuesday 12:00: look at the sync's log on Monday; a run blocked by the mass-change guard counts as not read), `worker_down` (it was down on Sunday evening) or `week_off` (the office's mark). Nobody is fined for
 that week, and the summary in the admins' chat and the panel say so. Fewer *extra days to rate* count from the next week on.
 
-## Teachers' own homework (migrations 00100 and 00101; spec 46)
+## Teachers' own homework (migrations 00100, 00101 and 00106; spec 46)
 
 Teachers upload a PDF, its questions are read into a saved set, and they give it to their groups. And teachers are reminded
 when a group has no homework after a lesson.

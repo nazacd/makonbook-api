@@ -137,6 +137,7 @@ type reader struct {
 	sheet     []examtests.ReadQuestion
 	skips     map[string]int // label → times
 	unseen    []string
+	listed    []examtests.Listed // what the count gives instead
 	elsewhere []examtests.Listed // on pages the outline left out
 	again     []string           // each reading once more: page, labels, how many were there
 	away      string             // a step the provider doesn't answer in, until it is ""
@@ -230,6 +231,9 @@ func (f *reader) Count(_ context.Context, _ []byte, in examtests.CountInput) ([]
 	if in.Quick {
 		return f.elsewhere, examtests.Usage{In: 500, Out: 20, Cost: 100}, nil
 	}
+	if f.listed != nil {
+		return f.listed, examtests.Usage{In: 2000, Out: 100, Cost: 5000}, nil
+	}
 	var out []examtests.Listed
 	for _, q := range f.sheet {
 		if l := (examtests.Listed{Page: q.Page, Label: q.Label}); !slices.Contains(f.unseen, q.Label) && !slices.Contains(out, l) {
@@ -286,6 +290,9 @@ func (f *reader) SolveMany(_ context.Context, in examtests.SolveManyInput) (map[
 		switch {
 		case strings.Contains(q.Stem, "2 + 2"):
 			out.Answer = "B"
+		case strings.Contains(q.Stem, "(LIST "):
+			out.Answer = "1; 2; 3"
+			out.Ordered = strings.TrimSuffix(q.Stem[strings.Index(q.Stem, "(LIST ")+6:], ")")
 		case strings.Contains(q.Stem, "at length"):
 			out.Answer = strings.Repeat("9", maxTyped+1)
 		case strings.Contains(q.Stem, "slope"):
@@ -329,7 +336,7 @@ func fakeMarker(t *testing.T, down *bool) *marker.Client {
 			return
 		}
 		same := func(s string) string {
-			s = strings.ReplaceAll(s, " ", "")
+			s = strings.ReplaceAll(strings.ReplaceAll(s, " ", ""), "2*x", "2x")
 			return map[string]string{"(x+3)(x-3)": "x^2-9", "(x-3)(x+3)": "x^2-9", "2x-y+3=0": "y=2x+3", "-9+x^2": "x^2-9", "4+1": "5", "37*43": "1591", "43*37": "1591"}[s] + map[bool]string{true: s}[map[string]bool{"x^2-9": true, "y=2x+3": true, "5": true, "1591": true}[s]]
 		}
 		result, message := "wrong", ""

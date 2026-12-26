@@ -43,7 +43,7 @@ var (
 
 // oneSign writes the signs a keyboard has many of in one way: minus, times,
 // powers, and the apostrophes of Uzbek words (ʻ ʼ ‘ ’ ` ´ ′).
-var oneSign = strings.NewReplacer("−", "-", "–", "-", "≤", "<=", "≥", ">=", "≠", "!=", "·", "*", "×", "*", "²", "^2", "³", "^3", "π", "pi",
+var oneSign = strings.NewReplacer("−", "-", "–", "-", "≤", "<=", "≥", ">=", "≠", "!=", "·", "*", "×", "*", "²", "^2", "³", "^3", "π", " pi ", "+/-", "±",
 	"ʻ", "'", "ʼ", "'", "‘", "'", "’", "'", "`", "'", "´", "'", "′", "'", "\u00a0", " ", "\u202f", " ")
 
 // plain is an answer as it is compared: no spaces around, one kind of each
@@ -57,6 +57,21 @@ func plain(s string) string {
 	}
 	return s
 }
+
+// bareNumber takes off a number what changes nothing: +3, (3) and -(1/2) are 3,
+// 3 and -1/2.
+func bareNumber(s string) string {
+	s = strings.TrimSpace(s)
+	if rest := strings.TrimPrefix(s, "+"); rest != s {
+		return bareNumber(rest)
+	}
+	if m := inBrackets.FindStringSubmatch(s); m != nil && (m[1] == "" || !strings.HasPrefix(strings.TrimSpace(m[2]), "-")) {
+		return m[1] + bareNumber(m[2])
+	}
+	return s
+}
+
+var inBrackets = regexp.MustCompile(`^(-?)\s*\(([^()]*)\)$`)
 
 // tight is an answer without the spaces that mean nothing: "2 1/3" keeps its
 // own, or it would be 21/3.
@@ -88,7 +103,7 @@ func readings(s string) []*big.Rat {
 	if strings.Contains(plain(s), ", ") {
 		return nil // a list
 	}
-	s = tight(s)
+	s = bareNumber(tight(s))
 	var out []*big.Rat
 	add := func(s string) {
 		if r, ok := practice.ParseNumber(s); ok {
@@ -139,7 +154,7 @@ func sameNumber(want *big.Rat, given string) bool {
 // Units --------------------------------------------------------------------------------
 
 // quantity is a number and what is counted: 5 cm, 25%, $12, 7 apples.
-var quantity = regexp.MustCompile(`^(-?(?:\d[\d ,.]*|\.\d+)(?:/\d+)?)(\s*)(%|°[CcFf]?|[$€£]|\p{L}[\p{L}'/]*\.?(?:\^?[23²³])?(?: \p{L}[\p{L}']+)?)$`)
+var quantity = regexp.MustCompile(`^([+-]?(?:\d[\d ,.]*|\.\d+)(?:/\d+)?)(\s*)(%|°[CcFf]?|[$€£]|\p{L}[\p{L}'/]*\.?(?:\^?[23²³])?(?: \p{L}[\p{L}']+)?)$`)
 
 // units are the ones known by more than one name.
 var units = map[string]string{}
@@ -180,6 +195,7 @@ func unitOf(raw string) (name string, known bool) {
 type prompt struct {
 	words string // its text without the maths, small letters
 	whole string // all of it, small letters
+	order string // how its lists are compared (listOrder); "": as the words say
 }
 
 var mathsPart = regexp.MustCompile(`(?s)\\\(.*?\\\)|\\\[.*?\\\]`)
@@ -216,6 +232,21 @@ func (q prompt) split(s string) (core, unit string) {
 		return s, "" // 2ab is a product
 	}
 	return strings.TrimSpace(m[1]), name
+}
+
+// afterMaths is a unit after a root or pi: 2√3 cm, 36π cm².
+var afterMaths = regexp.MustCompile(`^(.*[\d)i])\s+(%|°|\p{L}{2,}(?:/\p{L}+)?(?:\^?[23²³])?)$`)
+
+// splitMaths takes a known unit off a number written with roots or pi.
+func (q prompt) splitMaths(s string) (core, unit string) {
+	m := afterMaths.FindStringSubmatch(s)
+	if m == nil || words.MatchString(m[2]) || hasUnknown(m[1]) || !strings.ContainsFunc(m[1], func(r rune) bool { return r == '√' || unicode.IsLetter(r) }) {
+		return s, ""
+	}
+	if name, known := unitOf(m[2]); known {
+		return strings.TrimSpace(m[1]), name
+	}
+	return s, ""
 }
 
 var degrees = regexp.MustCompile(`°|\\circ|\\angle|∠|degree|angle|gradus|burchak|градус|угол|угл`)
@@ -292,11 +323,11 @@ var wantsUnit = regexp.MustCompile(`(?:\b(?:in|to|into|how many|what|necha|necht
 var (
 	pair = regexp.MustCompile(`^\(([^()]+)[;,]([^()]+)\)$`)
 	// commaList is 2, 3 or 1,2,3: commas that can't be a decimal's or thousands'.
-	commaList = regexp.MustCompile(`, |,.*,`)
+	commaList = regexp.MustCompile(`, |,.*,|,[a-zA-Z][0-9₁₂₃]?\s*=`)
 )
 
 func isList(s string) bool {
-	if strings.Contains(s, ";") {
+	if strings.Contains(s, ";") || strings.Contains(s, "±") {
 		return true
 	}
 	return commaList.MatchString(s) && len(readings(s)) == 0 && !strings.ContainsAny(s, "()")
@@ -318,6 +349,12 @@ func (q prompt) kindOne(s string) string {
 	}
 	if core, _ := q.split(s); len(readings(core)) > 0 {
 		return practice.AnswerNumber
+	}
+	if core, unit := q.splitMaths(s); unit != "" {
+		s = core
+	}
+	if q.product(s) {
+		return kindExpression
 	}
 	bare := words.ReplaceAllString(s, "")
 	maths := strings.ContainsAny(bare, "0123456789+-*/^()²³√π|") || len([]rune(strings.TrimSpace(bare))) <= 1
@@ -345,6 +382,30 @@ func (q prompt) kindOf(accepted []string) string {
 	}
 	return best
 }
+
+var sideBySide = regexp.MustCompile(`^[a-zA-Z]{2,4}$`)
+
+// product: letters side by side are a product where each of them stands for a
+// number in the question's maths: xy for a rectangle with sides x and y.
+func (q prompt) product(s string) bool {
+	if !sideBySide.MatchString(s) {
+		return false
+	}
+	letters := map[rune]bool{}
+	for _, part := range mathsPart.FindAllString(q.whole, -1) {
+		for _, r := range commandTeX.ReplaceAllString(part, " ") {
+			letters[r] = true
+		}
+	}
+	for _, r := range strings.ToLower(s) {
+		if !letters[r] {
+			return false
+		}
+	}
+	return true
+}
+
+var commandTeX = regexp.MustCompile(`\\[a-z]+|\\[()\[\]]`)
 
 func kindOf(accepted []string) string { return prompt{}.kindOf(accepted) }
 
@@ -419,6 +480,10 @@ func (q prompt) typedBack(given string) bool {
 	if len(g) < 3 || !strings.ContainsAny(g[1:], "+-*/^(") {
 		return false
 	}
+	begins := " :,;=\n"
+	if len(readings(given)) > 0 {
+		begins = " :,;\n" // "at x = 1/2" doesn't ask to work out 1/2
+	}
 	for from := 0; ; {
 		i := strings.Index(all[from:], g)
 		if i < 0 {
@@ -432,7 +497,7 @@ func (q prompt) typedBack(given string) bool {
 		if i+len(g) < len(all) {
 			after = all[i+len(g) : i+len(g)+1]
 		}
-		if strings.Contains(" :,;=\n", before) && strings.Contains(" .,;:?!=\n", after) {
+		if strings.Contains(begins, before) && strings.Contains(" .,;:?!=\n", after) {
 			return true
 		}
 		from = i + 1
@@ -459,7 +524,9 @@ func (s *Service) Grade(ctx context.Context, q practice.PackageQuestion, answer 
 	if q.Passage != nil {
 		stem = *q.Passage + "\n" + stem
 	}
-	return s.grade(ctx, askedBy(stem), q.Accepted, answer)
+	p := askedBy(stem)
+	p.order = q.ListOrder
+	return s.grade(ctx, p, q.Accepted, answer)
 }
 
 func (s *Service) grade(ctx context.Context, q prompt, accepted []string, answer string) (practice.Mark, error) {
@@ -494,10 +561,10 @@ func (s *Service) equal(ctx context.Context, a, b string) bool {
 func (s *Service) same(ctx context.Context, q prompt, want, given string) (practice.Mark, error) {
 	ok := practice.Mark{Right: true}
 	w, g := plain(want), plain(given)
-	if tight(w) == tight(g) {
+	kind := q.kindOne(w)
+	if tight(w) == tight(g) && (kind != kindText || !hasWord(w)) {
 		return ok, nil
 	}
-	kind := q.kindOne(w)
 	if (kind == kindExpression || kind == kindEquation) && asLine(w) == asLine(g) {
 		return ok, nil // 2*x is 2x
 	}
@@ -517,13 +584,44 @@ func (s *Service) same(ctx context.Context, q prompt, want, given string) (pract
 		if p := pair.FindStringSubmatch(w); p != nil {
 			return s.samePair(ctx, q, p, g)
 		}
-		return practice.Mark{Right: bareText(w) == bareText(g)}, nil
+		if a, b := relation(w), relation(g); a != nil && b != nil {
+			return practice.Mark{Right: slices.EqualFunc(a, b, sameSide)}, nil
+		}
+		return practice.Mark{Right: q.bareText(w) == q.bareText(g)}, nil
 	}
-	if k := q.kindOne(g); k == kindText || k == kindList || (hasUnknown(w) && !hasUnknown(g)) {
+	if core, unit := q.splitMaths(w); unit != "" {
+		w = core
+		if typed, typedUnit := q.splitMaths(g); typedUnit != "" {
+			if typedUnit != unit {
+				return practice.Mark{}, nil
+			}
+			g = typed
+		}
+		if asLine(w) == asLine(g) {
+			return ok, nil
+		}
+	}
+	if q.onlyPrimes() && !primes(g) && primes(w) {
+		m, err := s.mark(ctx, "free", "equal", "expr", w, g)
+		if err != nil || (m.Result != marker.Right && m.Result != marker.Form) {
+			return practice.Mark{}, err
+		}
+		return notFinished("Write it as a product of prime numbers."), nil
+	}
+	if strings.Contains(w, "10^") && !strings.Contains(g, "10") && standardForm.MatchString(q.words) && len(readings(g)) > 0 {
+		m, err := s.mark(ctx, "free", "equal", "expr", w, g)
+		if err != nil || (m.Result != marker.Right && m.Result != marker.Form) {
+			return practice.Mark{}, err
+		}
+		return notFinished("Write it in standard form, as 3.2*10^4."), nil
+	}
+	if k := q.kindOne(g); k == kindText || k == kindList || hasUnknown(w) != hasUnknown(g) || (oneLetter.MatchString(w) && oneLetter.MatchString(g)) {
 		return practice.Mark{}, nil // no maths to compare
 	}
 	return s.sameExpression(ctx, q, w, g)
 }
+
+var oneLetter = regexp.MustCompile(`^[A-Za-z]$`)
 
 // hasUnknown: a letter that stands for a number.
 func hasUnknown(s string) bool {
@@ -540,7 +638,13 @@ func (s *Service) sameQuantity(ctx context.Context, q prompt, want, given string
 		return practice.Mark{}, nil
 	}
 	if len(readings(typed)) > 0 {
-		return practice.Mark{Right: sameNumber(n, typed)}, nil
+		if !sameNumber(n, typed) {
+			return practice.Mark{}, nil
+		}
+		if told := q.otherForm(core, typed); told != "" {
+			return notFinished(told), nil
+		}
+		return practice.Mark{Right: true}, nil
 	}
 	// A calculation in place of its result: 4+1 for 5, √16 for 4.
 	if hasUnknown(typed) || !strings.ContainsAny(typed, "+-*/^²³√(") || q.kindOne(typed) != kindExpression {
@@ -551,6 +655,84 @@ func (s *Service) sameQuantity(ctx context.Context, q prompt, want, given string
 		return notFinished("Work it out to one number."), nil
 	}
 	return practice.Mark{}, err
+}
+
+var (
+	asDecimal    = regexp.MustCompile(`as (?:a|an exact) decimal|десятичн\p{L}* дроб|o'nli kasr`)
+	asFraction   = regexp.MustCompile(`as (?:a|an improper|a common|a simple) (?:fraction|mixed number)|обыкновенн\p{L}* дроб|oddiy kasr`)
+	standardForm = regexp.MustCompile(`standard form|scientific notation|стандартн\p{L}* вид|standart shakl`)
+	ofPrimes     = regexp.MustCompile(`prime factor|product of (?:its )?prime|просты\p{L}* множител|tub ko'paytuvchi`)
+)
+
+// otherForm is what a student is told whose number is right, but written as a
+// fraction where a decimal is asked for, or the other way round. Only where the
+// right answer is written as asked itself, and the question asks for one form.
+func (q prompt) otherForm(want, given string) string {
+	decimal, fraction := asDecimal.MatchString(q.words), asFraction.MatchString(q.words)
+	if decimal == fraction || strings.Contains(q.words, "fraction or") || strings.Contains(q.words, "decimal or") {
+		return ""
+	}
+	switch {
+	case decimal && !strings.Contains(want, "/") && strings.Contains(given, "/"):
+		return "Write it as a decimal."
+	case fraction && strings.Contains(want, "/") && !strings.Contains(given, "/") && strings.ContainsAny(given, ".,"):
+		return "Write it as a fraction."
+	}
+	return ""
+}
+
+func (q prompt) onlyPrimes() bool { return ofPrimes.MatchString(q.words) }
+
+var factorOf = regexp.MustCompile(`^(\d+)(?:\^\d+)?$`)
+
+// primes: a product of prime numbers and their powers.
+func primes(s string) bool {
+	for _, f := range strings.Split(strings.ReplaceAll(tight(s), " ", "*"), "*") {
+		m := factorOf.FindStringSubmatch(f)
+		if m == nil || len(m[1]) > 9 {
+			return false
+		}
+		n, _ := new(big.Int).SetString(m[1], 10)
+		if !n.ProbablyPrime(0) {
+			return false
+		}
+	}
+	return true
+}
+
+var relationSign = regexp.MustCompile(`<=|>=|<|>`)
+
+// relation is an inequality read from its smaller side: 5 < x and x > 5 are
+// the same. Nil: not one.
+func relation(s string) []string {
+	signs := relationSign.FindAllString(s, -1)
+	sides := relationSign.Split(s, -1)
+	if len(signs) == 0 || len(signs) > 2 || strings.ContainsAny(s, ";!") || hasWord(s) {
+		return nil
+	}
+	if len(signs) == 2 && signs[0][0] != signs[1][0] {
+		return nil
+	}
+	if signs[0][0] == '>' {
+		slices.Reverse(signs)
+		slices.Reverse(sides)
+	}
+	out := []string{}
+	for i, x := range sides {
+		out = append(out, tight(x))
+		if i < len(signs) {
+			out = append(out, strings.Replace(signs[i], ">", "<", 1))
+		}
+	}
+	return out
+}
+
+func sameSide(a, b string) bool {
+	if a == b {
+		return true
+	}
+	n, ok := number(a)
+	return ok && sameNumber(n, b)
 }
 
 // items cuts a list, in one of the ways it can be read (way 0 to 2).
@@ -568,20 +750,107 @@ func items(s string, way int) []string {
 	}
 	var out []string
 	for _, p := range strings.Split(s, ";") {
-		if p = strings.TrimSpace(p); p != "" {
+		p = strings.TrimSpace(p)
+		switch {
+		case p == "":
+		case strings.Contains(p, "±"): // ±2 is 2 and -2, 1±√2 both of them
+			p = plain(p)
+			out = append(out, strings.TrimPrefix(strings.Replace(p, "±", "+", 1), "+"), strings.Replace(p, "±", "-", 1))
+		default:
 			out = append(out, p)
 		}
 	}
 	return out
 }
 
-// sameList: the same values, in any order.
+// How a list is compared.
+const (
+	orderAny   = "any"     // the solutions of an equation
+	orderGiven = "ordered" // the order is the answer: sorted, matched, the next terms
+	orderNamed = "named"   // x = 2; y = 3: each by its name
+)
+
+var ordering = regexp.MustCompile(`\barrange|\border\b|\bascending|\bdescending|\bsort\b|\brank\b|\bmatch|\bsequence|next \p{L}+ (?:terms|numbers)|располож|упорядоч|возрастани|убывани|порядк|соотнес|сопостав|последовательност|tartib|o'sish|kamayish|ketma-ket|moslashtir|moslang`)
+
+// listOrder is how a list answer is compared: as it was decided, else by its
+// own form and the question's words. "" for no list.
+func (q prompt) listOrder(want string) string {
+	if q.kindOne(want) != kindList {
+		return ""
+	}
+	return q.orderOf(plain(want))
+}
+
+func (q prompt) orderOf(want string) string {
+	switch {
+	case q.order != "" && (q.order != orderNamed || namesOf(items(want, 0)) != nil):
+		return q.order
+	case namesOf(items(want, 0)) != nil:
+		return orderNamed
+	case ordering.MatchString(strings.NewReplacer("in order to", "", "order of operations", "").Replace(q.words)) && !strings.Contains(want, "±"):
+		return orderGiven
+	}
+	return orderAny
+}
+
+var nameAndValue = regexp.MustCompile(`^([A-Za-z][0-9₁₂₃]?)\s*=\s*([^=]+)$`)
+
+// namesOf are the names of values that each have one of their own, in their
+// order; nil otherwise (x = 2; x = -3 are two values of one name).
+func namesOf(items []string) []string {
+	var out []string
+	for _, x := range items {
+		m := nameAndValue.FindStringSubmatch(strings.TrimSpace(x))
+		if m == nil || slices.Contains(out, m[1]) {
+			return nil
+		}
+		out = append(out, m[1])
+	}
+	if len(out) < 2 {
+		return nil
+	}
+	return out
+}
+
+// byName puts typed values in the order of the names asked for. Without names
+// they are taken as they are written; other names are another answer.
+func byName(names, given []string) []string {
+	if g := pair.FindStringSubmatch(strings.Join(given, ";")); g != nil {
+		given = []string{strings.TrimSpace(g[1]), strings.TrimSpace(g[2])} // x = 2; y = 3 as the point (2; 3)
+	}
+	has := namesOf(given)
+	if has == nil {
+		if slices.ContainsFunc(given, func(x string) bool { return nameAndValue.MatchString(x) }) {
+			return nil
+		}
+		return given
+	}
+	out := make([]string, 0, len(given))
+	for _, n := range names {
+		i := slices.Index(has, n)
+		if i < 0 {
+			return nil
+		}
+		out = append(out, given[i])
+	}
+	if len(out) != len(given) {
+		return nil
+	}
+	return out
+}
+
+// sameList: the same values, compared as listOrder says.
 func (s *Service) sameList(ctx context.Context, q prompt, want, given string) (practice.Mark, error) {
 	w := items(want, 0)
+	order := q.orderOf(want)
 	var best practice.Mark
 	var down error
 	for way := range 2 {
-		m, err := s.sameItems(ctx, q, w, items(given, way), false)
+		g := items(given, way)
+		if order == orderNamed {
+			g = byName(namesOf(w), g)
+		}
+		m, err := s.sameItems(ctx, q, w, g, order != orderAny)
 		if m.Right {
 			return m, nil
 		}
@@ -635,10 +904,23 @@ func (s *Service) sameItems(ctx context.Context, q prompt, want, given []string,
 	return practice.Mark{Right: note == "", Note: note}, nil
 }
 
+// hasWord: letters that make a word, not an unknown or two.
+func hasWord(s string) bool { return longRun.MatchString(s) }
+
+var aroundMark = regexp.MustCompile(`\s*([;,:<>=()])\s*`)
+
+// aboutArticles: the article is part of the answer where the question asks for
+// one, or a sentence has a blank for the words.
+var aboutArticles = regexp.MustCompile(`\barticles?\b|\ba, an\b|\ba/an\b|артикл|artikl|_{3,}`)
+
 // bareText is words as they are compared: small letters, no full stop or
 // quotes around them, no article in front.
-func bareText(s string) string {
+func (q prompt) bareText(s string) string {
 	s = strings.ToLower(strings.Trim(strings.TrimSpace(s), `.,!?"'“”`))
+	s = aroundMark.ReplaceAllString(s, "$1")
+	if aboutArticles.MatchString(q.whole) {
+		return s
+	}
 	for _, a := range []string{"the ", "a ", "an "} {
 		s = strings.TrimPrefix(s, a)
 	}
@@ -673,10 +955,18 @@ func (s *Service) sameExpression(ctx context.Context, q prompt, want, given stri
 		if len(m.Parts) > 0 && m.Parts[0].Message != "" {
 			told = m.Parts[0].Message
 		}
+		if form == "simplify" && !slices.Contains(notSimple, told) {
+			return practice.Mark{Right: true}, nil // another simple form: 4(x+2) for 4x+8
+		}
 		return notFinished(told), nil
 	}
 	return practice.Mark{}, nil
 }
+
+// notSimple are the marker's reasons that something is still to be done. Its
+// others are matters of taste, which a teacher's sheet doesn't settle.
+var notSimple = []string{"Calculate the numbers to the end.", "Collect like terms.", "Use the rules of powers: write each base once.", "Use the rules of powers to remove the brackets.",
+	"Reduce the fraction.", "Simplify the root.", "This is the exercise. Write the answer in the asked form."}
 
 var (
 	bars    = regexp.MustCompile(`\|([^|]+)\|`)
@@ -689,7 +979,29 @@ var (
 func asCheck(s string) string {
 	s = bars.ReplaceAllString(s, "Abs($1)")
 	s = rootAll.ReplaceAllString(rootOf.ReplaceAllString(s, "sqrt($1)"), "sqrt(")
-	return strings.NewReplacer("²", "^2", "³", "^3", "π", "pi", "÷", "/").Replace(s)
+	return products(strings.NewReplacer("²", "^2", "³", "^3", "π", " pi ", "÷", "/").Replace(s))
+}
+
+var factorRun = regexp.MustCompile(`(?i)sqrt|cbrt|root|abs|pi|oo|[a-z]_?\d*|\d+(?:\.\d+)?|.`)
+
+// products writes the signs of products that are left out: 2 pi r is 2*pi*r.
+func products(s string) string {
+	var b strings.Builder
+	value, function := false, false // what stood before
+	for _, t := range factorRun.FindAllString(s, -1) {
+		if t == " " {
+			continue
+		}
+		starts := t == "(" || t[0] >= '0' && t[0] <= '9' || t[0] >= 'a' && t[0] <= 'z' || t[0] >= 'A' && t[0] <= 'Z'
+		if starts && value && !function {
+			b.WriteString("*")
+		}
+		b.WriteString(t)
+		l := strings.ToLower(t)
+		function = l == "sqrt" || l == "cbrt" || l == "root" || l == "abs"
+		value = t == ")" || (starts && t != "(")
+	}
+	return b.String()
 }
 
 // mark asks the marker whether given is the same maths as want, and in the

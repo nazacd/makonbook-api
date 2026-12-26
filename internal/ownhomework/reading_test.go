@@ -44,7 +44,6 @@ func TestMissingIsTold(t *testing.T) {
 	w := newWorld(t)
 	w.reader.sheet = sums(10)
 	w.reader.skips = map[string]int{"5": 9, "9": 9}
-	w.reader.unseen = []string{"5"} // the count overlooks it too: the row has a gap
 	w.reader.outline = &examtests.Outline{Modules: []examtests.OutlineModule{{First: 1, Last: 2, Questions: 8}}}
 	set := w.imported()
 	const note = "The PDF seems to have 10 questions, we read 8: 5 and 9 are missing. Look at the pages and copy them in, or leave them out."
@@ -82,6 +81,90 @@ func TestShortNote(t *testing.T) {
 			t.Errorf("%s", got)
 		}
 	}
+}
+
+// The list of a page written another way than its questions were read: nothing
+// is missing, nothing is refused, and nothing is paid for again.
+func TestListedInAnotherWay(t *testing.T) {
+	w := newWorld(t)
+	w.reader.sheet = sums(10)
+	for i := range 10 {
+		w.reader.listed = append(w.reader.listed, examtests.Listed{Page: 1 + i/5, Label: fmt.Sprintf("Part I, No %d", i+1)}, examtests.Listed{Page: 1 + i/5, Label: ""})
+	}
+	w.reader.listed = slices.DeleteFunc(w.reader.listed, func(l examtests.Listed) bool { return l.Label == "" })
+	set := w.imported()
+	if x := w.do(200, "GET", base+"/sets/"+set, w.teacher, nil); x["state"] != "ready" || x["questions"] != 10.0 || x["note"] != nil {
+		t.Errorf("the set: %v", x)
+	}
+	if w.reader.reads != 2 {
+		t.Errorf("%d readings of two pages", w.reader.reads)
+	}
+}
+
+// Numbers the sheet leaves out are told, and make no empty places.
+func TestSkippedNumbers(t *testing.T) {
+	w := newWorld(t)
+	w.reader.sheet = slices.DeleteFunc(sums(10), func(q examtests.ReadQuestion) bool { return q.Label == "3" || q.Label == "6" })
+	set := w.imported()
+	x := w.do(200, "GET", base+"/sets/"+set, w.teacher, nil)
+	if x["state"] != "ready" || x["questions"] != 8.0 || x["note"] != "The PDF seems to have no questions 3 and 6." {
+		t.Errorf("the set: %v", x)
+	}
+	if n := w.told(); n != "Ready to give: Ratios 2 | 8 questions, all answered." {
+		t.Errorf("told: %s", n)
+	}
+}
+
+// A PDF that was read to its end and can't be used isn't read, and paid, again.
+func TestUnclearIsNotReadAgain(t *testing.T) {
+	w := newWorld(t)
+	w.reader.sheet = sums(4)
+	for i := range w.reader.sheet {
+		w.reader.sheet[i].Stem, w.reader.sheet[i].Unclear = "", "Dark."
+	}
+	set := w.imported()
+	if p := obj(w.do(200, "GET", base+"/sets/"+set, w.teacher, nil)["problem"]); p["code"] != "unclear" || p["can_retry"] != false {
+		t.Errorf("unclear: %v", p)
+	}
+	w.refused(409, CodeSetState, "POST", base+"/sets/"+set+"/retry", w.teacher, nil)
+}
+
+// Whether the order of a list counts is decided when it is read, shown, asked
+// where it isn't sure, and changed with one call, for finished work too.
+func TestListOrder(t *testing.T) {
+	w := newWorld(t)
+	q := func(label, stem string) examtests.ReadQuestion {
+		return examtests.ReadQuestion{Label: label, Type: "grid_in", Stem: stem, Page: 1}
+	}
+	w.reader.sheet = []examtests.ReadQuestion{q("1", "Solve the equation. (LIST no)"), q("2", "Write them in ascending order. (LIST yes)"), q("3", "Which come first? (LIST yes)"), q("4", "What is half of 1?")}
+	set := w.imported()
+	qs := w.questions(set)
+	var got []any
+	for _, x := range qs {
+		got = append(got, x["list_order"], x["state"])
+	}
+	if !slices.Equal(got, []any{"any", "ok", "ordered", "ok", "ordered", "to_check", nil, "ok"}) {
+		t.Fatalf("orders: %v", got)
+	}
+	three := qs[2]
+	if y := obj(list(three["why"])[0]); y["code"] != "list_order" || !strings.Contains(obj(three["counts"])["note"].(string), "in this order only") {
+		t.Errorf("asked: %v %v", y, three["counts"])
+	}
+	w.tap(set, three, body{"do": "ok"})
+	id := three["id"].(string)
+	work := w.start(w.s1, w.given(set, 1))
+	done := w.do(200, "POST", "/v1/me/assessments/"+work+"/submit", w.s1, body{"answers": body{id: "3; 1; 2"}})
+	if item(done, id)["correct"] != false {
+		t.Errorf("another order counts: %v", item(done, id))
+	}
+	out := w.do(200, "PATCH", base+"/sets/"+set+"/questions/"+id, w.teacher, body{"list_order": "any"})
+	if out["marked_again"] != 1.0 || obj(out["question"])["list_order"] != "any" {
+		t.Errorf("changed: %v", out)
+	}
+	if i := item(w.do(200, "GET", "/v1/me/assessments/"+work, w.s1, nil), id); i["correct"] != true {
+		t.Errorf("marked again: %v", i)
+	}
+	w.refused(422, CodeInvalid, "PATCH", base+"/sets/"+set+"/questions/"+id, w.teacher, body{"list_order": "some"})
 }
 
 // Pages the first look left out are looked at too.

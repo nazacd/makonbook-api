@@ -163,6 +163,8 @@ type NumberedQuestion struct {
 
 const typedAnswer = "the answer as a student types it on one line of a phone, as short as it can be: a number (12, -0.5, 3/4), an expression in simplest form (x^2 - 9, 2sqrt(3)), several values with ; between them (2; -3), an equation (y = 2x + 3), or the word or words asked for; no units, no LaTeX, no full stop"
 
+const orderedAsk = `"ordered": "yes" when the answer has several values whose order is part of it (sorted, matched to a list, the next terms), "no" when they are right in any order (the solutions of an equation), else "one value"; `
+
 func (c *Claude) SolveMany(ctx context.Context, in SolveManyInput) (map[int]SolveOutput, Usage, error) {
 	blocks := []anthropic.BetaContentBlockParamUnion{}
 	var text strings.Builder
@@ -192,10 +194,10 @@ func (c *Claude) SolveMany(ctx context.Context, in SolveManyInput) (map[int]Solv
 		}
 	}
 	ask := fmt.Sprintf("Solve each of these %d %s homework questions on its own. ", len(in.Questions), subjectWordsLong[in.Subject])
-	props := map[string]any{"number": integer, "answer": str, "solution": str}
-	required := []string{"number", "answer", "solution"}
+	props := map[string]any{"number": integer, "answer": str, "solution": str, "ordered": map[string]any{"type": "string", "enum": []string{"yes", "no", "one value"}}}
+	required := []string{"number", "answer", "ordered", "solution"}
 	if in.Again {
-		ask += "For every question give its number; its answer (the letter of the right choice, or for a typed one " + typedAnswer + "); " +
+		ask += "For every question give its number; its answer (the letter of the right choice, or for a typed one " + typedAnswer + "); " + orderedAsk +
 			`and why, for a student, in simple English, in 1 or 2 short sentences, math as \( \) LaTeX, no dollar signs.` + "\n"
 	} else {
 		var skills []string
@@ -203,7 +205,7 @@ func (c *Claude) SolveMany(ctx context.Context, in SolveManyInput) (map[int]Solv
 			skills = append(skills, ss...)
 		}
 		sort.Strings(skills)
-		ask += "For every question give its number; its answer (the letter of the right choice, or for a typed one " + typedAnswer + "); " +
+		ask += "For every question give its number; its answer (the letter of the right choice, or for a typed one " + typedAnswer + "); " + orderedAsk +
 			`a solution a student can follow, in simple English, 2 to 4 short sentences, math as \( \) LaTeX, no dollar signs; the skill nearest to what it practises; and how hard it is for a student preparing for the SAT.` + "\n"
 		skill := str
 		if len(skills) > 0 {

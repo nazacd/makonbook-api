@@ -72,6 +72,7 @@ type PackageQuestion struct {
 	// A teacher's own question (own.go): never in a package.
 	Own        bool   `json:"-"`
 	AnswerKind string `json:"-"` // how it is answered (HowAnswered)
+	ListOrder  string `json:"-"` // how a list answer is compared: any, ordered or named ("": as its words say)
 	Subject    string `json:"-"` // math or english
 	NoAI       bool   `json:"-"` // its teacher doesn't want it to go to the AI (spec 45.1): Mako is off for it
 }

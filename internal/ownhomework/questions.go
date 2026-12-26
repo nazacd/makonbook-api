@@ -23,6 +23,9 @@ import (
 // yet. The other flags are the import's (examtests).
 const flagNoAnswer = "no_answer"
 
+// flagOrder: it isn't sure whether the order of a list answer counts.
+const flagOrder = "list_order"
+
 // A question's state.
 const (
 	questionToCheck = "to_check"
@@ -55,8 +58,9 @@ type Question struct {
 	Figures     []practice.Figure   `json:"figures"`
 	Correct     *string             `json:"correct"`
 	Accepted    []string            `json:"accepted"`
-	Answer      *string             `json:"answer"` // the letter, or the first accepted
-	Counts      *Counts             `json:"counts"` // a typed answer: which forms of it are right
+	Answer      *string             `json:"answer"`     // the letter, or the first accepted
+	Counts      *Counts             `json:"counts"`     // a typed answer: which forms of it are right
+	ListOrder   *string             `json:"list_order"` // a list: any | ordered | named; null: no list
 	Explanation string              `json:"explanation"`
 	Domain      string              `json:"domain"`
 	Skill       string              `json:"skill"`
@@ -187,11 +191,18 @@ func (x own) state() string {
 // asks is the question's text, what its answers are read by.
 func (x own) asks() string { return x.Passage.String + "\n" + x.Stem }
 
+// prompt is the question as its answers are marked by.
+func (x own) prompt() prompt {
+	p := askedBy(x.asks())
+	p.order = x.ListOrder.String
+	return p
+}
+
 func (x own) answerKind() string {
 	if x.Type == "mcq" {
 		return practice.AnswerChoice
 	}
-	if k := askedBy(x.asks()).kindOf(x.Accepted); k != "" {
+	if k := x.prompt().kindOf(x.Accepted); k != "" {
 		return k
 	}
 	return practice.AnswerNumber
@@ -278,6 +289,12 @@ func (x own) why() []Why {
 				continue // it was never tried: the reason is that it couldn't be read
 			}
 			out = append(out, Why{"not_solved", "The answer couldn't be checked twice. Is it right?"})
+		case flagOrder:
+			text := "Do the values count in any order, or in this one?"
+			if x.ListOrder.String == orderGiven {
+				text = "The values count in this order only. Is that right?"
+			}
+			out = append(out, Why{"list_order", text})
 		case examtests.FlagFigureCut:
 			text := "See if the picture is right."
 			if slices.ContainsFunc(x.figures, func(f examtests.Figure) bool { return f.Key == "" }) {
@@ -312,7 +329,13 @@ func (s *Service) view(x own) Question {
 		q.Label = &x.Label
 	}
 	if x.Type != "mcq" {
-		q.Counts = countsOf(x.asks(), x.Accepted)
+		p := x.prompt()
+		q.Counts = p.counts(x.Accepted)
+		if len(x.Accepted) > 0 {
+			if order := p.listOrder(x.Accepted[0]); order != "" {
+				q.ListOrder = &order
+			}
+		}
 	}
 	return q
 }
@@ -569,7 +592,7 @@ func (s *Service) edit(ctx context.Context, teacher int32, set, id string, fn fu
 			// Nothing to mark by yet: the finished work keeps its marks.
 			return q.TouchSet(ctx, r.ID)
 		}
-		if x.Type != was.Type || x.Correct != was.Correct || !slices.Equal(x.Accepted, was.Accepted) {
+		if x.Type != was.Type || x.Correct != was.Correct || !slices.Equal(x.Accepted, was.Accepted) || x.ListOrder != was.ListOrder {
 			if *again, err = s.markAgain(ctx, q, r, *out); err != nil {
 				return err
 			}
@@ -587,7 +610,7 @@ func notRead(r ownhomeworkdb.HomeworkSet) error {
 
 func (s *Service) save(ctx context.Context, q *ownhomeworkdb.Queries, x own, content bool) (own, error) {
 	p := ownhomeworkdb.UpdateQuestionParams{ID: x.ID, Type: x.Type, Passage: x.Passage, Stem: x.Stem, Correct: x.Correct, Accepted: x.Accepted,
-		Explanation: x.Explanation, Difficulty: x.Difficulty, LeftOut: x.LeftOut, CheckedAt: x.CheckedAt, Content: content}
+		Explanation: x.Explanation, Difficulty: x.Difficulty, LeftOut: x.LeftOut, CheckedAt: x.CheckedAt, ListOrder: x.ListOrder, Content: content}
 	if x.Type == "mcq" {
 		p.Choices, _ = json.Marshal(x.choices)
 	}
@@ -665,7 +688,7 @@ func small(n int) pgtype.Int2 { return pgtype.Int2{Int16: int16(n), Valid: true}
 func (x own) packaged(subject string) practice.PackageQuestion {
 	q := practice.PackageQuestion{ID: uuidText(x.ID), Version: x.Version, Type: x.Type, Passage: x.shownPassage(), Stem: x.shown(x.Stem),
 		Choices: x.shownChoices(), Figures: x.shownFigures(), Explanation: x.shown(x.Explanation), Domain: x.Domain, Skill: x.Skill,
-		Difficulty: textPtr(x.Difficulty), Own: true, AnswerKind: x.answerKind(), Subject: subject}
+		Difficulty: textPtr(x.Difficulty), Own: true, AnswerKind: x.answerKind(), ListOrder: x.ListOrder.String, Subject: subject}
 	if x.Type == "mcq" {
 		q.Key = textPtr(x.Correct)
 	} else {
@@ -690,7 +713,7 @@ func (s *Service) ownQuestions(ctx context.Context, ids []string) (map[string]pr
 	for _, r := range rows {
 		x := read(ownhomeworkdb.HomeworkSetQuestion{ID: r.ID, SetID: r.SetID, Number: r.Number, Type: r.Type, Passage: r.Passage, Stem: r.Stem,
 			Choices: r.Choices, Figures: r.Figures, Correct: r.Correct, Accepted: r.Accepted, Explanation: r.Explanation, Domain: r.Domain,
-			Skill: r.Skill, Difficulty: r.Difficulty, Version: r.Version})
+			Skill: r.Skill, Difficulty: r.Difficulty, Version: r.Version, ListOrder: r.ListOrder})
 		q := x.packaged(r.Subject)
 		q.NoAI = r.NoAi
 		out[q.ID] = q

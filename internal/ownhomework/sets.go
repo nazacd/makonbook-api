@@ -109,7 +109,7 @@ var problems = map[string]Problem{
 	"too_many_pages": {Message: "The PDF has too many pages.", WhatToDo: "Upload only the pages with the homework."},
 	"unreadable": {Message: "The PDF couldn't be opened: it may be damaged or behind a password.",
 		WhatToDo: "Open it on your computer or phone, save it as a new PDF, and upload that one."},
-	"unclear": {Message: "Too many of the questions couldn't be read.", WhatToDo: "Try again, or upload a sharper scan of the pages.", CanRetry: true},
+	"unclear": {Message: "Too many of the questions couldn't be read.", WhatToDo: "Upload a sharper scan or a straight photo of the pages."},
 	problemMonth: {Message: "The school has used what it set aside for reading PDFs this month, so the reading stopped. What was read is kept.",
 		WhatToDo: "Try again next month, or ask the office. Your saved sets can still be given.", CanRetry: true},
 	permissions.CodeAINotAllowed: {Message: "You chose not to let the AI read what you write, so the reading stopped.",

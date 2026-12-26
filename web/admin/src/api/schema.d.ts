@@ -13366,6 +13366,11 @@ export interface components {
                 /** @description What else counts */
                 note: string;
             };
+            /**
+             * @description An answer of several values: right in any order, only in this one, or each by its name (x = 2; y = 3). Null: one value
+             * @enum {string|null}
+             */
+            list_order: "any" | "ordered" | "named" | null;
             explanation: string;
             domain: string;
             skill: string;
@@ -13374,7 +13379,7 @@ export interface components {
             /** @description Why it should be looked at (while to_check) */
             why: {
                 /** @enum {string} */
-                code: "answers_differ" | "key_differs" | "not_solved" | "no_answer" | "picture" | "unreadable";
+                code: "answers_differ" | "key_differs" | "not_solved" | "no_answer" | "picture" | "unreadable" | "list_order";
                 text: string;
             }[];
             /** @description Answers somebody gave, to choose with one tap */
@@ -13416,6 +13421,11 @@ export interface components {
             /** @enum {string} */
             difficulty?: "easy" | "medium" | "hard";
             left_out?: boolean;
+            /**
+             * @description Finished work is marked again when it changes
+             * @enum {string}
+             */
+            list_order?: "any" | "ordered" | "named";
             /** @description Those kept; one left out goes, with its place in the text */
             figures?: {
                 key: string;

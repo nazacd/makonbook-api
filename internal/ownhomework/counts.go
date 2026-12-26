@@ -18,11 +18,12 @@ type Counts struct {
 
 const maxExamples = 6
 
-func countsOf(stem string, accepted []string) *Counts {
+func countsOf(stem string, accepted []string) *Counts { return askedBy(stem).counts(accepted) }
+
+func (q prompt) counts(accepted []string) *Counts {
 	if len(accepted) == 0 {
 		return nil
 	}
-	q := askedBy(stem)
 	out := &Counts{}
 	add := func(all ...string) {
 		for _, a := range all {
@@ -59,9 +60,23 @@ func countsOf(stem string, accepted []string) *Counts {
 		if whole {
 			add(strings.Join(parts, ","))
 		}
-		slices.Reverse(parts)
-		add(strings.Join(parts, "; "))
-		out.Note = "The values count in any order, with ; or a comma between them."
+		switch q.orderOf(plain(first)) {
+		case orderNamed:
+			out.Examples = out.Examples[:min(len(accepted), maxExamples)]
+			values := make([]string, len(parts))
+			for i, p := range parts {
+				values[i] = plain(p)
+			}
+			slices.Reverse(parts)
+			add(strings.Join(parts, "; "), strings.Join(values, "; "))
+			out.Note = "Each value counts by its name, in any order. Without the names, in this order."
+		case orderGiven:
+			out.Note = "The values count in this order only, with ; or a comma between them."
+		default:
+			slices.Reverse(parts)
+			add(strings.Join(parts, "; "))
+			out.Note = "The values count in any order, with ; or a comma between them."
+		}
 	case kindEquation:
 		out.Note = "Any equal equation counts, such as the same line written another way."
 	case kindExpression:
@@ -83,6 +98,9 @@ func countsOf(stem string, accepted []string) *Counts {
 		}
 		add(strings.ToLower(first))
 		out.Note = "Capitals, a full stop at the end, the kind of apostrophe and an article (a, the) don't matter. Other words don't count: add them to the accepted answers."
+		if aboutArticles.MatchString(q.whole) {
+			out.Note = "The article counts here. Capitals, a full stop at the end and the kind of apostrophe don't matter. Other words don't count: add them to the accepted answers."
+		}
 	}
 	return out
 }

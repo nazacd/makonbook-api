@@ -161,10 +161,10 @@ SELECT * FROM homework_set_questions WHERE set_id = @set_id AND id = @id;
 
 -- name: InsertQuestion :one
 INSERT INTO homework_set_questions (set_id, number, label, module, type, passage, stem, choices, figures, correct, accepted, explanation,
-                                    domain, skill, difficulty, flags, unclear, page, checked_at, edited_at)
+                                    domain, skill, difficulty, flags, unclear, page, checked_at, edited_at, list_order)
 VALUES (@set_id, @number, @label, @module, @type, sqlc.narg(passage), @stem, sqlc.narg(choices), @figures, sqlc.narg(correct),
         sqlc.narg(accepted), @explanation, @domain, @skill, sqlc.narg(difficulty), @flags, @unclear, sqlc.narg(page),
-        sqlc.narg(checked_at), sqlc.narg(edited_at))
+        sqlc.narg(checked_at), sqlc.narg(edited_at), sqlc.narg(list_order))
 RETURNING *;
 
 -- A teacher's change. content: what students or Mako read changed (a new version).
@@ -172,7 +172,7 @@ RETURNING *;
 UPDATE homework_set_questions
 SET type = @type, passage = sqlc.narg(passage), stem = @stem, choices = sqlc.narg(choices), figures = @figures,
     correct = sqlc.narg(correct), accepted = sqlc.narg(accepted), explanation = @explanation, difficulty = sqlc.narg(difficulty),
-    left_out = @left_out, checked_at = sqlc.narg(checked_at),
+    left_out = @left_out, checked_at = sqlc.narg(checked_at), list_order = sqlc.narg(list_order),
     edited_at = CASE WHEN @content::bool THEN now() ELSE edited_at END,
     version = version + CASE WHEN @content::bool THEN 1 ELSE 0 END
 WHERE id = @id
@@ -209,7 +209,7 @@ UPDATE homework_set_questions SET solves = solves || jsonb_build_array(@solve::j
 -- name: SetOutcome :exec
 UPDATE homework_set_questions
 SET correct = sqlc.narg(correct), accepted = sqlc.narg(accepted), explanation = @explanation, domain = @domain,
-    skill = @skill, difficulty = sqlc.narg(difficulty), flags = @flags
+    skill = @skill, difficulty = sqlc.narg(difficulty), flags = @flags, list_order = sqlc.narg(list_order)
 WHERE set_id = @set_id AND number = @number;
 
 -- name: InsertImport :one
