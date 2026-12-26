@@ -56,6 +56,10 @@ type ChildLesson struct {
 	// Homework is done or not_done; null: not checked, not decided yet, or
 	// told as an absence.
 	Homework *string `json:"homework"`
+	// InApp: the state is certain by the app's attendance. An absence that
+	// isn't comes from HolliHop alone, which can't say that a child came:
+	// the two are never counted together.
+	InApp bool `json:"-"`
 }
 
 // sameLesson: places on the schedule with a shorter break between them are one
@@ -112,7 +116,7 @@ func (s *Service) ChildLessons(ctx context.Context, student int32, from, to time
 		}
 		day := ChildLesson{Group: ChildGroup{r.GroupID, r.GroupName}, Subject: subjects[r.GroupID], Date: dayString(r.Date)}
 		a := sight{State: r.State, ByHand: r.ByHand, Finished: r.Finished, ByItself: r.ByItself, Since: r.Since.Time, There: int(r.There), Absent: int(r.Absent)}
-		h := elsewhere{pass: r.Pass, written: r.Written, taken: !r.Held && r.OthersAbsent}
+		h := elsewhere{absent: r.Pass.Valid && r.Pass.Bool, written: r.Written}
 		var homework *string
 		if r.Done.Valid {
 			// ParentChecks' rule: once it is decided that the child was there.
@@ -127,7 +131,8 @@ func (s *Service) ChildLessons(ctx context.Context, student int32, from, to time
 		lines := s.linesOf(r)
 		if len(lines) == 0 { // the schedule has forgotten it: some time of its day
 			midnight := s.at(r.Date.Time, pgtype.Time{Valid: true})
-			day.State, day.Homework = lessonState(now, midnight, midnight.AddDate(0, 0, 1), a, h), homework
+			day.State, day.InApp = lessonState(now, midnight, midnight.AddDate(0, 0, 1), a, h)
+			day.Homework = homework
 			out = append(out, day)
 			continue
 		}
@@ -139,12 +144,12 @@ func (s *Service) ChildLessons(ctx context.Context, student int32, from, to time
 			l := day
 			b, e := li.starts.In(s.loc).Format("15:04"), li.ends.In(s.loc).Format("15:04")
 			l.StartsAt, l.EndsAt, l.Begin, l.End, l.Room = &li.starts, &li.ends, &b, &e, li.room
-			l.State = lessonState(now, li.starts, ends, a, h)
+			l.State, l.InApp = lessonState(now, li.starts, ends, a, h)
 			switch {
 			case i == 0:
 				l.Homework = homework
 			case now.Before(li.starts):
-				l.State = LessonPlanned
+				l.State, l.InApp = LessonPlanned, false
 			}
 			out = append(out, l)
 		}
@@ -160,43 +165,37 @@ func (s *Service) ChildLessons(ctx context.Context, student int32, from, to time
 
 // elsewhere is what HolliHop says of a student's lesson, once its day is over.
 type elsewhere struct {
-	pass pgtype.Bool // true: absent; null: nothing
+	absent bool
 	// written is what became of the app's own last write of it ("": none).
 	written string
-	// taken: the attendance was surely taken in HolliHop, not in the app:
-	// somebody else of the group is absent there.
-	taken bool
 }
 
-// lessonState is what parents read of a lesson: only what is known. The app's
-// attendance, as the alerts have it (decide), counts for good: a parent who was
-// told of an absence never reads that the child came. Where the app isn't
-// certain, HolliHop's mark counts if a person must have set it: "absent" that
-// the app didn't write there, and "not absent" only where the lesson was
-// surely taken there. A lesson nobody marked is "not absent" in HolliHop too.
-func lessonState(now, starts, ends time.Time, a sight, h elsewhere) string {
+// lessonState is what parents read of a lesson: only what is known, and
+// whether it is known in the app. The app's attendance, as the alerts have it
+// (decide), counts for good: a parent who was told of an absence never reads
+// that the child came. Where the app isn't certain, HolliHop can only say
+// "absent", and only if a person must have set it: the app didn't write it
+// there. That a child wasn't absent there says nothing: a lesson nobody marked
+// is the same.
+func lessonState(now, starts, ends time.Time, a sight, h elsewhere) (state string, inApp bool) {
 	switch decide(now, ends, a) {
 	case wasThere:
 		if a.State == attendance.StateLate {
-			return LessonLate
+			return LessonLate, true
 		}
-		return LessonPresent
+		return LessonPresent, true
 	case wasAbsent:
-		return LessonAbsent
+		return LessonAbsent, true
 	case notKnown:
 		if now.Before(starts) {
-			return LessonPlanned
+			return LessonPlanned, false
 		}
-		return LessonWaiting
+		return LessonWaiting, false
 	}
-	byAPerson := a.State != StateAbsent || h.written == "set_manually" || h.written == "dry_run"
-	switch {
-	case h.pass.Valid && h.pass.Bool && byAPerson:
-		return LessonAbsent
-	case h.pass.Valid && !h.pass.Bool && h.taken:
-		return LessonPresent
+	if h.absent && (a.State != StateAbsent || h.written == "set_manually" || h.written == "dry_run") {
+		return LessonAbsent, false
 	}
-	return LessonNotRecorded
+	return LessonNotRecorded, false
 }
 
 // ChildMonths are the months from a day to today the child has a lesson in,

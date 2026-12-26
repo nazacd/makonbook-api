@@ -13,7 +13,6 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/nazacd/makonbook-api/internal/attendance"
 	"github.com/nazacd/makonbook-api/internal/exams"
 	"github.com/nazacd/makonbook-api/internal/homework"
 	"github.com/nazacd/makonbook-api/internal/parentpages/parentpagesdb"
@@ -107,7 +106,7 @@ func newFixture(t *testing.T) *fixture {
 	ex.SetClock(clock)
 	ra := rating.NewService(pool)
 	rating.NewHandler(ra, tz, nil, nil).SetClock(clock)
-	f.Service = NewService(pool, Sources{Attendance: attendance.NewService(pool, nil), Parents: parents.NewService(pool, dir, nil, ""), Homework: hw, Rating: ra, Exams: ex, People: dir, Push: push.NewService(pool)})
+	f.Service = NewService(pool, Sources{Parents: parents.NewService(pool, dir, nil, nil, ""), Homework: hw, Rating: ra, Exams: ex, People: dir, Push: push.NewService(pool)})
 	f.SetClock(clock)
 	return f
 }
@@ -217,11 +216,11 @@ func TestDiary(t *testing.T) {
 		d.Days[0].Date != "2026-12-24" || d.Days[1].Date != "2026-12-22" || d.Coming[0].Date != "2026-12-26" || len(d.Coming[0].Lessons) != 2 {
 		t.Fatalf("the month: %s", text(t, d))
 	}
-	if want := (Summary{Lessons: 2, Came: 1, Absent: 1, HomeworkNotDone: 1}); d.Summary != want {
-		t.Errorf("summary: %+v", d.Summary)
+	if want := `{"lessons":0,"came":0,"late":0,"absent":0,"absent_hollihop":1,"homework_done":0,"homework_not_done":1}`; text(t, d.Summary) != want {
+		t.Errorf("summary, with HolliHop's attendance alone: %s", text(t, d.Summary))
 	}
 	english, math := d.Days[1].Lessons[0], d.Days[1].Lessons[1]
-	if english.State != homework.LessonAbsent || english.Homework != nil || math.State != homework.LessonPresent || *math.Homework != homework.HomeworkNotDone || math.Room != "7" {
+	if english.State != homework.LessonAbsent || english.Homework != nil || math.State != homework.LessonNotRecorded || *math.Homework != homework.HomeworkNotDone || math.Room != "7" {
 		t.Errorf("22 December: %s", text(t, d.Days[1]))
 	}
 	// A month of a group the child has left; a lesson the schedule has forgotten has no times.
@@ -313,7 +312,7 @@ func TestTeachersOf(t *testing.T) {
 		"only the child's weekdays":   {slots{slot(none, none, 1, 3), slot(none, none, 2, 4)}, 2, []int32{4}},
 		"another group's":             {slots{{GroupID: 8, TeacherIds: []int32{3}}}, 0, nil},
 	} {
-		if got := teachersOf(c.slots, 7, c.weekdays, today); !reflect.DeepEqual(got, c.want) {
+		if got := teachersOf(slotsOf(c.slots, 7, c.weekdays, today), nil, nil, today); !reflect.DeepEqual(got, c.want) {
 			t.Errorf("%s: %v, want %v", name, got, c.want)
 		}
 	}
@@ -337,7 +336,7 @@ func TestOnlyWhatIsKnown(t *testing.T) {
 		{"01", "absent", "present", "teacher", "", "false", "false", "absent"},       // told by a message; the write never got there
 		{"02", "", "", "", "", "false", "false", "not_recorded"},                     // nobody took it
 		{"03", "absent", "absent", "auto", "", "false", "false", "not_recorded"},     // closed by itself
-		{"04", "", "", "", "", "false", "true", "present"},                           // taken in HolliHop: somebody is absent there
+		{"04", "", "", "", "", "false", "true", "not_recorded"},                      // HolliHop alone never says that somebody came
 		{"05", "", "", "", "", "true", "false", "absent"},                            // a person set it there
 		{"06", "absent", "absent", "auto", "sent", "true", "true", "not_recorded"},   // HolliHop repeats what nobody took
 		{"07", "absent", "absent", "auto", "set_manually", "true", "true", "absent"}, // a person had set it there
@@ -360,20 +359,11 @@ func TestOnlyWhatIsKnown(t *testing.T) {
 			t.Errorf("%s (%s, %s in HolliHop, %s): %s, want %s (%v)", day, c.ali, c.hhAli, c.write, text(t, list), c.want, err)
 		}
 	}
-	// The summary counts what is certain: here, and the two of the 22nd.
+	// "X of Y" is of the app's attendance alone; HolliHop's absences are apart
+	// (those of the 5th, 7th, 9th, and English on the 22nd).
 	d, err := f.Diary(t.Context(), 11, time.Time{})
-	if err != nil || d.Summary.Came != 3 || d.Summary.Absent != 5 || d.Summary.Lessons != 8 {
-		t.Errorf("summary: %+v %v", d.Summary, err)
-	}
-	// The page of the versions before (GET /v1/parent/attendance) says the same.
-	table, err := f.Attendance(t.Context(), 11)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, g := range table {
-		if g.GroupID == 7 && (g.Summary.Present != 3 || g.Summary.Absent != 4 || g.Summary.Lessons != 7) {
-			t.Errorf("the old page: %+v", g)
-		}
+	if want := `{"lessons":2,"came":1,"late":0,"absent":1,"absent_hollihop":4,"homework_done":0,"homework_not_done":1}`; err != nil || text(t, d.Summary) != want {
+		t.Errorf("summary: %s %v", text(t, d.Summary), err)
 	}
 }
 
@@ -462,8 +452,14 @@ INSERT INTO term_grades (student_client_id, group_id, academic_year, term, exam_
 	if m := math(); m.Course.Grade == nil || m.Course.SoFar || *m.Course.Percent != 77.4 || len(m.Earlier) != 0 {
 		t.Errorf("the final is out: %s", text(t, m))
 	}
+	// One good week isn't enough to take its place; three are (T4), or an exam.
 	f.exec(t, `INSERT INTO week_ratings (group_id, student_client_id, week, teacher_id, homework, progress, activity, attendance, behavior, given_at) VALUES (7, 11, '2027-01-25', 3, 20, 20, 20, 20, 20, now())`)
 	f.now = f.now.AddDate(0, 0, 5)
+	if m := math(); m.Course.SoFar || *m.Course.Percent != 77.4 || len(m.Earlier) != 0 || len(m.Weeks) != 3 {
+		t.Errorf("one week of the next course: %s", text(t, m))
+	}
+	f.exec(t, `INSERT INTO week_ratings (group_id, student_client_id, week, teacher_id, homework, progress, activity, attendance, behavior, given_at) SELECT 7, 11, w::date, 3, 20, 20, 20, 20, 20, now() FROM unnest(ARRAY['2027-02-01', '2027-02-08']) w`)
+	f.now = f.now.AddDate(0, 0, 14)
 	if m := math(); m.Course.Grade == nil || *m.Course.Grade != 5 || !m.Course.SoFar || len(m.Earlier) != 1 || m.Earlier[0].SoFar || *m.Earlier[0].Percent != 77.4 {
 		t.Errorf("the next course has a grade: %s", text(t, m))
 	}
@@ -617,11 +613,19 @@ UPDATE teachers SET phone_raw = '90 000 00 06', first_name = 'Gone', last_name =
 		"another employee's": {`INSERT INTO staff (name, office_id, phone) VALUES ('Other Person', 1, '+998900000003')`, "", "phone_shared", "employee Other Person"},
 		"another employee's, but the list has the teacher's own": {`INSERT INTO staff (name, phone) VALUES ('Other Person', '+998900000003');
 			INSERT INTO staff (name, phone, teacher_id) VALUES ('Sarvar Karimov', '+998900000033', 3)`, "+998900000033", "", ""},
-		"another teacher's, typed another way": {`UPDATE teachers SET phone_raw = '8 (90) 000-00-03' WHERE id = 5`, "", "phone_shared", "teacher Once Substitute"},
-		"a teacher's who left":                 {`UPDATE teachers SET phone_raw = '998900000003' WHERE id = 6`, "", "phone_shared", "teacher Gone Teacher"},
-		"their own card from before":           {`UPDATE teachers SET phone_raw = '998900000003', first_name = 'KARIMOV', last_name = 'Sarvar' WHERE id = 6`, "+998900000003", "", ""},
-		"a student's": {`INSERT INTO students (client_id, hh_student_id, first_name, last_name, phone_raw, office_ids) VALUES (50, 50, 'Sonia', 'Karimova', '+998 90 000 00 03', '{1}')`,
-			"", "phone_shared", "student Sonia Karimova"},
+		"another teacher's, typed another way":  {`UPDATE teachers SET phone_raw = '8 (90) 000-00-03' WHERE id = 5`, "", "phone_shared", "teacher Once Substitute"},
+		"a teacher's who left":                  {`UPDATE teachers SET phone_raw = '998900000003' WHERE id = 6`, "+998900000003", "", ""},
+		"an employee's who left":                {`INSERT INTO staff (name, office_id, phone, left_at) VALUES ('Other Person', 1, '+998900000003', now())`, "+998900000003", "", ""},
+		"their own row on the list, not joined": {`INSERT INTO staff (name, office_id, phone) VALUES ('Karimov Sarvar Aliyevich', 1, '+998900000003')`, "+998900000003", "", ""},
+		"their own child's": {`INSERT INTO students (client_id, hh_student_id, first_name, last_name, phone_raw, office_ids) VALUES (50, 50, 'Lola', 'KARIMOVA', '900000003', '{1}')`,
+			"+998900000003", "", ""},
+		"their own child's parent": {`INSERT INTO students (client_id, hh_student_id, first_name, last_name, phone_raw, office_ids) VALUES (50, 50, 'Aziz', 'Karimov', '', '{1}');
+			INSERT INTO parent_contacts (student_client_id, phone, position) VALUES (50, '+998900000003', 1)`, "+998900000003", "", ""},
+		"their own web account": {`INSERT INTO students (client_id, hh_student_id, first_name, last_name, phone_raw, login_phone, office_ids, source) VALUES (-1000009, -1000009, 'sarvar', 'k', '+998900000003', '+998900000003', '{}', 'self')`,
+			"+998900000003", "", ""},
+		"their own card from before": {`UPDATE teachers SET phone_raw = '998900000003', first_name = 'KARIMOV', last_name = 'Sarvar' WHERE id = 6`, "+998900000003", "", ""},
+		"a student's": {`INSERT INTO students (client_id, hh_student_id, first_name, last_name, phone_raw, office_ids) VALUES (50, 50, 'Sonia', 'Umarova', '+998 90 000 00 03', '{1}')`,
+			"", "phone_shared", "student Sonia Umarova"},
 		"two students'": {`INSERT INTO students (client_id, hh_student_id, first_name, last_name, phone_raw, office_ids) VALUES (50, 50, 'Sonia', 'One', '900000003', '{1}'), (51, 51, 'Lola', 'Two', '900000003', '{1}')`,
 			"", "phone_shared", "student Sonia One"},
 		"a student's who left": {`INSERT INTO students (client_id, hh_student_id, first_name, last_name, phone_raw, office_ids, deactivated_at) VALUES (50, 50, 'Sonia', 'Karimova', '900000003', '{1}', now())`,
@@ -649,11 +653,77 @@ UPDATE teachers SET phone_raw = '90 000 00 06', first_name = 'Gone', last_name =
 		}
 		f.exec(t, undo)
 	}
+	// The office says that it is the teacher's (T2): who and when, and back.
+	f.exec(t, `INSERT INTO students (client_id, hh_student_id, first_name, last_name, phone_raw, office_ids) VALUES (50, 50, 'Sonia', 'Umarova', '900000003', '{1}')`)
+	for name, c := range map[string]struct {
+		sc    scope.Offices
+		phone string
+		err   error
+	}{"another branch's admin": {scope.Offices{IDs: []int32{9}}, "+998900000003", people.ErrNotFound}, "a number that isn't theirs": {novza, "+998900000005", people.ErrNotTheirNumber}} {
+		if err := f.people.ConfirmPhone(t.Context(), c.sc, "Admin", 3, c.phone, mustDay("2026-12-24")); !errors.Is(err, c.err) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	if err := f.people.ConfirmPhone(t.Context(), novza, "Nodira", 3, "90 000 00 03", mustDay("2026-12-24")); err != nil || shown(3) != "+998900000003" {
+		t.Errorf("confirmed: %v, shown %q", err, shown(3))
+	}
+	said, err := f.people.ConfirmedPhones(t.Context(), novza, mustDay("2026-12-24"))
+	if err != nil || len(said) != 1 || said[0].By != "Nodira" || said[0].Phone != "+998900000003" || said[0].Name != "Sarvar Karimov" || time.Since(said[0].At) > time.Minute {
+		t.Errorf("who said it: %s %v", text(t, said), err)
+	}
+	// Another number in HolliHop is another question.
+	f.exec(t, `UPDATE teachers SET phone_raw = '90 000 00 05' WHERE id = 3`)
+	if got := shown(3); got != "" {
+		t.Errorf("another number since: %q", got)
+	}
+	f.exec(t, `UPDATE teachers SET phone_raw = '90 000 00 03' WHERE id = 3`)
+	if err := f.people.TakeBackPhone(t.Context(), novza, 3, mustDay("2026-12-24")); err != nil || shown(3) != "" {
+		t.Errorf("taken back: %v, shown %q", err, shown(3))
+	}
+	f.exec(t, undo)
 	// None at all, and no number.
 	for raw, want := range map[string]string{"": "phone_missing", "ask the office": "phone_invalid"} {
 		f.exec(t, `UPDATE teachers SET login_phone = NULL, phone_raw = '`+raw+`' WHERE id = 3`)
 		if kind, _ := why(novza); kind != want || shown(3) != "" {
 			t.Errorf("%q: %s", raw, kind)
 		}
+	}
+}
+
+// A teacher with one of the week's lessons stays (T4): who taught that
+// weekday's lessons counts, not who taught most of the group's.
+func TestOneLessonAWeek(t *testing.T) {
+	f := newFixture(t)
+	shown := func() (names []string) {
+		t.Helper()
+		out, err := f.Teachers(t.Context(), 11)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, x := range out.Teachers {
+			for _, g := range x.Groups {
+				if g.ID == 7 {
+					names = append(names, x.Name)
+				}
+			}
+		}
+		return names
+	}
+	// Sarvar on Monday to Friday (31), Once on Saturday (32), since 28 November.
+	f.exec(t, `UPDATE schedule_items SET weekdays = 31, teacher_ids = '{3}' WHERE id = 1; UPDATE schedule_items SET weekdays = 32, begin_date = NULL, end_date = NULL WHERE id = 3;
+INSERT INTO week_lesson_teachers (group_id, day, teacher_ids, seen_at) SELECT 7, d::date, CASE extract(isodow FROM d) WHEN 6 THEN '{5}'::int[] ELSE '{3}' END, now()
+  FROM generate_series('2026-11-28'::date, '2026-12-23', '1 day') d WHERE extract(isodow FROM d) < 7`)
+	both := []string{"Once Substitute", "Sarvar Karimov"}
+	for day := range 14 {
+		f.now = time.Date(2026, 12, 10+day, 13, 0, 0, 0, f.now.Location())
+		if got := shown(); !reflect.DeepEqual(got, both) {
+			t.Errorf("%s: %v", f.now.Format(time.DateOnly), got)
+		}
+	}
+	// Somebody in the Saturday teacher's place for a day changes nothing.
+	f.now = time.Date(2026, 12, 19, 13, 0, 0, 0, f.now.Location())
+	f.exec(t, `UPDATE schedule_items SET teacher_ids = '{4}' WHERE id = 3; UPDATE week_lesson_teachers SET teacher_ids = '{4}' WHERE day = '2026-12-19'`)
+	if got := shown(); !reflect.DeepEqual(got, both) {
+		t.Errorf("a substitute on Saturday: %v", got)
 	}
 }

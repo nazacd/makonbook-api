@@ -6,7 +6,6 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/nazacd/makonbook-api/internal/attendance"
 	"github.com/nazacd/makonbook-api/internal/parents"
 	"github.com/nazacd/makonbook-api/internal/platform/httpx"
 )
@@ -24,12 +23,6 @@ func (s *Service) Register(mux *http.ServeMux, signedIn require) {
 		answer(w, r, "home", out, err)
 	}))
 	mux.HandleFunc("GET /v1/parent/diary", signedIn(s.diary))
-	// The versions of the app before the pages read this one.
-	mux.HandleFunc("GET /v1/parent/attendance", signedIn(func(w http.ResponseWriter, r *http.Request, sess parents.Session) {
-		groups, err := s.Attendance(r.Context(), sess.Student)
-		today := s.homework.SchoolDay()
-		answer(w, r, "attendance", map[string]any{"from": today.AddDate(0, 0, -attendance.RecordsBackFull).Format(dayLayout), "to": today.Format(dayLayout), "groups": groups}, err)
-	}))
 	mux.HandleFunc("GET /v1/parent/grades", signedIn(func(w http.ResponseWriter, r *http.Request, sess parents.Session) {
 		out, err := s.Grades(r.Context(), sess.Student)
 		answer(w, r, "grades", out, err)

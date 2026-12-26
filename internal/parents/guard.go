@@ -143,6 +143,20 @@ func (t *tally) wait(limits []limit, times, more int, now time.Time) (wait time.
 	return wait
 }
 
+// wrongToday is how many wrong codes a network typed in the last day.
+func (g *guard) wrongToday(network string, now time.Time) (n int) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if t := g.networks[network]; t != nil {
+		for _, at := range t.wrong {
+			if at.After(now.Add(-24*time.Hour)) && !at.Equal(now) { // not the one being looked at
+				n++
+			}
+		}
+	}
+	return n
+}
+
 // clean forgets what no limit looks at any more, now and then.
 func (g *guard) clean(now time.Time) {
 	if now.Before(g.nextClean) {

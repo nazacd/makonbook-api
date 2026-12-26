@@ -15,6 +15,7 @@ import (
 	gosync "sync"
 	"time"
 
+	"github.com/nazacd/makonbook-api/internal/attendance"
 	"github.com/nazacd/makonbook-api/internal/auth"
 	"github.com/nazacd/makonbook-api/internal/people"
 	"github.com/nazacd/makonbook-api/internal/platform/httpx"
@@ -27,13 +28,24 @@ const (
 	CodePaused        = "parent_sign_in_paused"
 )
 
-// Many wrong codes in an hour alert the admins (the limits: guard.go). One
-// network alone can't reach alarmWrong: it has its own.
+// When the admins are told of wrong codes (the limits: guard.go). Who only
+// mistyped signs in a moment later, and theirs are forgotten (rightCode): a
+// dozen left over in ten minutes, from several networks, is somebody who
+// guesses. The others are for who does it slowly, or from one network.
 const (
-	alarmWrong   = 50 // from anywhere
-	alarmNetwork = 20 // from one network
-	alarmLists   = 10 // networks named in the alert
+	alarmQuick    = 12 // not followed by a right one from the same phone,
+	alarmIn       = 10 * time.Minute
+	alarmNetworks = 3  // from so many networks at least
+	alarmWrong    = 50 // in an hour, from anywhere
+	alarmNetwork  = 20 // in an hour, from one network
+	alarmLists    = 10 // networks named in the alert
 )
+
+// wrongTry is a wrong code of the last minutes.
+type wrongTry struct {
+	at        time.Time
+	ip, phone string
+}
 
 type Handler struct {
 	svc        *Service
@@ -41,6 +53,7 @@ type Handler struct {
 	requireMe  func(http.HandlerFunc) http.HandlerFunc // auth.Require: students' and teachers' tokens
 	trustProxy bool
 	guard      *guard
+	networks   *Networks
 	log        *slog.Logger
 
 	// seen is told that a child's parent used the app (spec 31).
@@ -51,6 +64,7 @@ type Handler struct {
 	mu        gosync.Mutex
 	wrongHour time.Time      // the hour wrong codes are counted in
 	wrong     map[string]int // wrong codes per network this hour
+	recent    []wrongTry     // the last minutes
 	alarmed   int            // what the admins were told this hour: 1 of one network, 2 of many wrong codes
 }
 
@@ -58,7 +72,7 @@ type Handler struct {
 func NewHandler(svc *Service, location *time.Location, requireMe func(http.HandlerFunc) http.HandlerFunc, trustProxy bool, log *slog.Logger) *Handler {
 	return &Handler{
 		svc: svc, location: location, requireMe: requireMe, trustProxy: trustProxy, log: log,
-		guard: newGuard(), wrong: map[string]int{},
+		guard: newGuard(), networks: NewNetworks(svc, trustProxy, log), wrong: map[string]int{},
 	}
 }
 
@@ -76,6 +90,12 @@ func (h *Handler) WithRating(rating func(w http.ResponseWriter, r *http.Request,
 	return h
 }
 
+// WithNetworks shares the networks teachers and admins use the platform from.
+func (h *Handler) WithNetworks(n *Networks) *Handler {
+	h.networks = n
+	return h
+}
+
 func (h *Handler) Register(mux *http.ServeMux) {
 	if h.rating != nil {
 		mux.HandleFunc("GET /v1/parent/rating", h.require(func(w http.ResponseWriter, r *http.Request, sess Session) {
@@ -85,6 +105,7 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/parent/login", h.login)
 	mux.HandleFunc("POST /v1/parent/logout", h.require(h.logout))
 	mux.HandleFunc("GET /v1/parent/child", h.require(h.child))
+	mux.HandleFunc("GET /v1/parent/attendance", h.require(h.attendanceTable))
 	mux.HandleFunc("GET /v1/parent/reports", h.require(h.reports))
 	mux.HandleFunc("POST /v1/parent/reports", h.require(h.sendReport))
 	mux.HandleFunc("GET /v1/me/parent-code", h.requireMe(h.myCode))
@@ -112,8 +133,8 @@ func (h *Handler) require(next func(http.ResponseWriter, *http.Request, Session)
 		if h.seen != nil {
 			h.seen(r.Context(), "parent", sess.Student)
 		}
-		if sess.first {
-			h.sawNetwork(r.Context(), sources(httpx.ClientIP(r, h.trustProxy))[0].key)
+		if sess.settled {
+			h.networks.Saw(r)
 		}
 		next(w, r, sess)
 	}
@@ -148,46 +169,50 @@ func (h *Handler) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Before the code is looked at: the answer says nothing of it.
-	if until, err := h.svc.Paused(r.Context(), ip, req.DeviceID); err != nil || until != nil {
+	if until, err := h.svc.Paused(r.Context(), ip, req.DeviceID, h.guard.wrongToday(ip, now)); err != nil || until != nil {
 		try.undo()
 		if err != nil {
 			h.internal(w, r, "sign-in paused", err)
 			return
 		}
-		httpx.WriteJSON(w, r, http.StatusForbidden, map[string]any{"error": map[string]any{"code": CodePaused, "until": until, "request_id": httpx.RequestID(r.Context()),
+		phone, err := h.svc.SchoolPhone(r.Context()) // for a new parent to call
+		if err != nil {
+			h.internal(w, r, "the school's phone", err)
+			return
+		}
+		httpx.WriteJSON(w, r, http.StatusForbidden, map[string]any{"error": map[string]any{"code": CodePaused, "until": until, "school": map[string]any{"phone": phone}, "request_id": httpx.RequestID(r.Context()),
 			"message": "new phones can't sign in just now: try again later, or call the school"}})
 		return
 	}
 	token, child, err := h.svc.Login(r.Context(), req.Code, req.DeviceID)
 	switch {
 	case errors.Is(err, ErrBadCode):
-		h.wrongCode(r.Context(), ip, now)
+		h.wrongCode(r.Context(), ip, req.DeviceID, now)
 		httpx.WriteError(w, r, http.StatusUnauthorized, CodeInvalidCode, "no student has this code")
 	case err != nil:
 		try.undo()
 		h.internal(w, r, "login", err)
 	default:
 		try.right(child.ClientID)
-		h.sawNetwork(r.Context(), ip)
+		h.rightCode(req.DeviceID)
+		h.networks.saw(r.Context(), ip, false)
 		httpx.WriteJSON(w, r, http.StatusOK, map[string]any{"token": token, "child": child})
 	}
 }
 
-// sawNetwork remembers a network parents use (for KnownOnly); nobody waits or
-// is refused for it.
-func (h *Handler) sawNetwork(ctx context.Context, network string) {
-	if err := h.svc.sawNetwork(ctx, network); err != nil {
-		h.log.ErrorContext(ctx, "parents: remember a network", "err", err)
-	}
+// rightCode forgets what a phone mistyped before.
+func (h *Handler) rightCode(phone string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.recent = slices.DeleteFunc(h.recent, func(w wrongTry) bool { return w.phone == phone })
 }
 
-// wrongCode counts a wrong code; past alarmWrong in an hour, or alarmNetwork
-// from one network, the admins are told once of each, with the networks most of
-// them came from and what they can do.
-func (h *Handler) wrongCode(ctx context.Context, ip string, now time.Time) {
+// wrongCode counts a wrong code, and tells the admins as soon as somebody seems
+// to be guessing, with what they can do: once an hour of one network, and once
+// of several.
+func (h *Handler) wrongCode(ctx context.Context, ip, phone string, now time.Time) {
 	h.mu.Lock()
-	hour := now.Truncate(time.Hour)
-	if !hour.Equal(h.wrongHour) {
+	if hour := now.Truncate(time.Hour); !hour.Equal(h.wrongHour) {
 		h.wrongHour, h.wrong, h.alarmed = hour, map[string]int{}, 0
 	}
 	h.wrong[ip]++
@@ -195,37 +220,45 @@ func (h *Handler) wrongCode(ctx context.Context, ip string, now time.Time) {
 	for _, n := range h.wrong {
 		total += n
 	}
-	level := 0
-	if total >= alarmWrong {
-		level = 2
-	} else if h.wrong[ip] >= alarmNetwork {
-		level = 1
+	h.recent = append(slices.DeleteFunc(h.recent, func(w wrongTry) bool { return !w.at.After(now.Add(-alarmIn)) }), wrongTry{now, ip, phone})
+	quick := map[string]int{}
+	for _, w := range h.recent {
+		quick[w.ip]++
 	}
-	alarm := level > h.alarmed
-	var top []string
-	networks := len(h.wrong)
-	if alarm {
+	level, what := 0, ""
+	switch {
+	case len(h.recent) >= alarmQuick && len(quick) >= alarmNetworks:
+		level, what = 2, fmt.Sprintf("%d wrong codes in %d minutes from %d networks (most: %s)", len(h.recent), int(alarmIn.Minutes()), len(quick), most(quick))
+	case total >= alarmWrong:
+		level, what = 2, fmt.Sprintf("%d wrong codes this hour from %d networks (most: %s)", total, len(h.wrong), most(h.wrong))
+	case h.wrong[ip] >= alarmNetwork:
+		level, what = 1, fmt.Sprintf("%d wrong codes this hour from one network, %s", h.wrong[ip], ip)
+	}
+	tell := level > h.alarmed
+	if tell {
 		h.alarmed = level
-		top = slices.SortedFunc(maps.Keys(h.wrong), func(a, b string) int {
-			return cmp.Or(cmp.Compare(h.wrong[b], h.wrong[a]), cmp.Compare(a, b))
-		})
-		for i, k := range top {
-			top[i] = fmt.Sprintf("%s (%d)", k, h.wrong[k])
-		}
 	}
 	h.mu.Unlock()
-	if !alarm {
+	if !tell {
 		return
 	}
-	h.log.Warn("parents: many wrong codes", "count", total, "networks", networks)
-	msg := fmt.Sprintf("⚠️ Parent codes: %d wrong codes this hour, from %d networks. Somebody may be guessing the children's codes. Most from: %s.", total, networks,
-		strings.Join(top[:min(len(top), alarmLists)], ", "))
-	msg += "\n\nParents who are signed in don't notice, and right codes work. If it isn't parents at the school who mistype, you can stop it: admin panel → Parents → " +
-		"“Only phones and networks used before”, for some hours."
+	h.log.Warn("parents: many wrong codes", "level", level, "hour", total)
+	msg := "⚠️ Parent codes: " + what + ". Somebody may be guessing the children's codes.\n\n" +
+		"To stop it, press “Only phones and networks used before” in the admin panel → Parents: parents who are signed in don't notice, and it goes off by itself."
 	if h.svc.adminURL != "" {
 		msg += "\n" + strings.TrimRight(h.svc.adminURL, "/") + "/parents"
 	}
 	_ = h.svc.notifier.Notify(ctx, msg)
+}
+
+// most names the networks with the most, "10.0.0.1 (7), …".
+func most(by map[string]int) string {
+	keys := slices.SortedFunc(maps.Keys(by), func(a, b string) int { return cmp.Or(cmp.Compare(by[b], by[a]), cmp.Compare(a, b)) })
+	keys = keys[:min(len(keys), alarmLists)]
+	for i, k := range keys {
+		keys[i] = fmt.Sprintf("%s (%d)", k, by[k])
+	}
+	return strings.Join(keys, ", ")
 }
 
 func (h *Handler) logout(w http.ResponseWriter, r *http.Request, sess Session) {
@@ -243,6 +276,22 @@ func (h *Handler) child(w http.ResponseWriter, r *http.Request, sess Session) {
 		return
 	}
 	httpx.WriteJSON(w, r, http.StatusOK, v)
+}
+
+// attendanceTable is the child's attendance, in the shape of the student's
+// own (GET /v1/me/attendance).
+func (h *Handler) attendanceTable(w http.ResponseWriter, r *http.Request, sess Session) {
+	today := h.today()
+	groups, err := h.svc.Attendance(r.Context(), sess, today)
+	if err != nil {
+		h.internal(w, r, "attendance", err)
+		return
+	}
+	httpx.WriteJSON(w, r, http.StatusOK, map[string]any{
+		"from":   today.AddDate(0, 0, -attendance.RecordsBackFull).Format(time.DateOnly),
+		"to":     today.Format(time.DateOnly),
+		"groups": groups,
+	})
 }
 
 func (h *Handler) reports(w http.ResponseWriter, r *http.Request, sess Session) {

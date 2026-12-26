@@ -14,6 +14,11 @@ ALTER TABLE teachers
     ADD COLUMN telegram_username text
         CONSTRAINT teachers_telegram_username_check CHECK (telegram_username ~ '^[A-Za-z][A-Za-z0-9_]{2,30}[A-Za-z0-9]$'),
     ADD COLUMN telegram_confirmed_at timestamptz,
+    -- A number the office says is the teacher's though somebody else has it too.
+    ADD COLUMN phone_confirmed text,
+    ADD COLUMN phone_confirmed_by text,
+    ADD COLUMN phone_confirmed_at timestamptz,
+    ADD CONSTRAINT teachers_phone_confirmed_check CHECK ((phone_confirmed IS NULL) = (phone_confirmed_by IS NULL) AND (phone_confirmed IS NULL) = (phone_confirmed_at IS NULL)),
     ADD CONSTRAINT teachers_telegram_confirmed_check CHECK (telegram_confirmed_at IS NULL OR telegram_username IS NOT NULL);
 CREATE UNIQUE INDEX teachers_telegram_username_key ON teachers (lower(telegram_username)) WHERE telegram_confirmed_at IS NOT NULL;
 
@@ -31,10 +36,12 @@ CREATE TABLE parent_settings (
 );
 INSERT INTO parent_settings DEFAULT VALUES;
 
--- The networks parents' phones have used the app from: only a hash of the
--- address and when, never whose. Forgotten after 180 days unused.
+-- The networks the app is used from, for that switch: only a hash of the
+-- address and when, never whose. trusted: by a teacher, an admin or a parent's
+-- phone of longer than a day. Forgotten after 60 days unused.
 CREATE TABLE parent_networks (
     network    bytea PRIMARY KEY, -- sha256
+    trusted    boolean NOT NULL,
     first_seen timestamptz NOT NULL,
     last_seen  timestamptz NOT NULL
 );
@@ -43,4 +50,4 @@ CREATE TABLE parent_networks (
 DROP TABLE parent_networks;
 DROP TABLE parent_settings;
 DROP INDEX teachers_telegram_username_key;
-ALTER TABLE teachers DROP COLUMN telegram_confirmed_at, DROP COLUMN telegram_username;
+ALTER TABLE teachers DROP COLUMN phone_confirmed_at, DROP COLUMN phone_confirmed_by, DROP COLUMN phone_confirmed, DROP COLUMN telegram_confirmed_at, DROP COLUMN telegram_username;

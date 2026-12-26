@@ -728,8 +728,8 @@ export const ru: Dict = {
   'Save phone': 'Сохранить телефон',
   'Teachers parents can’t call':
     'Преподаватели, которым родители не могут позвонить',
-  'Parents see each teacher’s phone number in the app. A number that somebody else at the school has too isn’t shown. Correct it in HolliHop, or put their own number on the Employees page.':
-    'Родители видят в приложении номер телефона каждого преподавателя. Номер, который есть ещё у кого-то в школе, не показывается. Исправьте его в HolliHop или укажите их собственный номер на странице «Сотрудники».',
+  'Parents see each teacher’s phone number in the app. A number that somebody else at the school has too isn’t shown. If it is the teacher’s all the same, say so here. If not, correct it in HolliHop, or put their own number on the Employees page.':
+    'Родители видят в приложении номер телефона каждого преподавателя. Номер, который есть ещё у кого-то в школе, не показывается. Если он всё же преподавателя, отметьте это здесь. Если нет, исправьте его в HolliHop или укажите их собственный номер на странице «Сотрудники».',
   'Parents can call every teacher.':
     'Родители могут позвонить каждому преподавателю.',
 
@@ -766,6 +766,24 @@ export const ru: Dict = {
   'Somebody else has it too':
     'Этот номер есть ещё у кого-то',
   'for {n} hour': { one: 'на {n} час', few: 'на {n} часа', many: 'на {n} часов', other: 'на {n} часа' },
+
+  'Is {phone} really {name}’s own number? All parents of their students will see it.':
+    '{phone} действительно собственный номер преподавателя {name}? Его увидят все родители учеников.',
+  'It is the teacher’s': 'Это его номер',
+  'Numbers the office said are the teacher’s:':
+    'Номера, про которые администрация сказала, что они преподавателя:',
+  'Take back':
+    'Отменить',
+  'Groups without attendance in the app':
+    'Группы без посещаемости в приложении',
+  'They had lessons in the last {days} days, and nobody took the attendance in the app. Their parents see only the absences set in HolliHop, never that the child came.':
+    'За последние {days} дней у них были уроки, но посещаемость в приложении никто не отмечал. Родители видят только пропуски из HolliHop и никогда не видят, что ребёнок пришёл.',
+  '{n} of {all} groups with lessons.':
+    'Это {n} из {all} групп с уроками.',
+  'Absences in HolliHop':
+    'Пропуски в HolliHop',
+  'Every group with lessons has attendance in the app.':
+    'У всех групп с уроками есть посещаемость в приложении.',
 };
 
 export const uz: Dict = {
@@ -1436,8 +1454,8 @@ export const uz: Dict = {
   'Save phone': 'Telefonni saqlash',
   'Teachers parents can’t call':
     'Ota-onalar qoʻngʻiroq qila olmaydigan oʻqituvchilar',
-  'Parents see each teacher’s phone number in the app. A number that somebody else at the school has too isn’t shown. Correct it in HolliHop, or put their own number on the Employees page.':
-    'Ota-onalar ilovada har bir oʻqituvchining telefon raqamini koʻradi. Maktabda boshqa odamda ham bor raqam koʻrsatilmaydi. HolliHopda toʻgʻrilang yoki «Xodimlar» sahifasida oʻz raqamini kiriting.',
+  'Parents see each teacher’s phone number in the app. A number that somebody else at the school has too isn’t shown. If it is the teacher’s all the same, say so here. If not, correct it in HolliHop, or put their own number on the Employees page.':
+    'Ota-onalar ilovada har bir oʻqituvchining telefon raqamini koʻradi. Maktabda boshqa odamda ham bor raqam koʻrsatilmaydi. Agar u baribir oʻqituvchiniki boʻlsa, shu yerda tasdiqlang. Boʻlmasa, HolliHopda toʻgʻrilang yoki «Xodimlar» sahifasida oʻz raqamini kiriting.',
   'Parents can call every teacher.':
     'Ota-onalar har bir oʻqituvchiga qoʻngʻiroq qila oladi.',
 
@@ -1474,4 +1492,22 @@ export const uz: Dict = {
   'Somebody else has it too':
     'Bu raqam boshqa odamda ham bor',
   'for {n} hour': '{n} soatga',
+
+  'Is {phone} really {name}’s own number? All parents of their students will see it.':
+    '{phone} haqiqatan ham {name}ning oʻz raqamimi? Uni oʻquvchilarining barcha ota-onalari koʻradi.',
+  'It is the teacher’s': 'Oʻzining raqami',
+  'Numbers the office said are the teacher’s:':
+    'Maʼmuriyat oʻqituvchiniki deb tasdiqlagan raqamlar:',
+  'Take back':
+    'Bekor qilish',
+  'Groups without attendance in the app':
+    'Ilovada davomati olinmaydigan guruhlar',
+  'They had lessons in the last {days} days, and nobody took the attendance in the app. Their parents see only the absences set in HolliHop, never that the child came.':
+    'Oxirgi {days} kunda ularda darslar boʻlgan, lekin ilovada hech kim davomat olmagan. Ota-onalar faqat HolliHopda belgilangan qoldirilgan darslarni koʻradi, bola kelganini hech qachon koʻrmaydi.',
+  '{n} of {all} groups with lessons.':
+    'Bu darslari boʻlgan {all} guruhdan {n} tasi.',
+  'Absences in HolliHop':
+    'HolliHopda qoldirilgan darslar',
+  'Every group with lessons has attendance in the app.':
+    'Darslari bor barcha guruhlarning ilovada davomati bor.',
 };

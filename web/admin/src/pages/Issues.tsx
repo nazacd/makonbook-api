@@ -2,10 +2,10 @@ import { CircleAlert } from 'lucide-react';
 import { Link } from 'react-router';
 
 import type { Schemas } from '../api/client';
-import { useDataQuality, useMe, useMergeWebAccount } from '../api/hooks';
+import { useConfirmTeacherPhone, useDataQuality, useMe, useMergeWebAccount } from '../api/hooks';
 import { Empty, ErrorNotice, Loading, Notice, OfficeSelect, useOfficeParam, PageIcon } from '../components/ui';
 import { andList, msg, t, tx } from '../i18n';
-import { shortDate } from '../lib/dates';
+import { dateTime, shortDate } from '../lib/dates';
 
 type GroupIssue = Schemas['GroupIssue'];
 
@@ -77,6 +77,9 @@ export function IssuesPage() {
   const parents = all.filter((i) => i.kind.startsWith('parent_phone'));
   const numbers = data.data?.parent_numbers;
   const silent = data.data?.teachers_without_phone ?? [];
+  const said = data.data?.confirmed_phones ?? [];
+  const without = data.data?.without_attendance;
+  const confirm = useConfirmTeacherPhone();
   const canMerge = !!useMe().data?.rights.includes('merge_accounts');
   const merge = useMergeWebAccount();
   type Issue = (typeof people)[number];
@@ -294,7 +297,7 @@ export function IssuesPage() {
                 {t('Teachers parents can’t call')} <span className="faint tabular">{silent.length}</span>
               </h2>
               <p className="small muted" style={{ margin: '4px 0 0' }}>
-                {t('Parents see each teacher’s phone number in the app. A number that somebody else at the school has too isn’t shown. Correct it in HolliHop, or put their own number on the Employees page.')}
+                {t('Parents see each teacher’s phone number in the app. A number that somebody else at the school has too isn’t shown. If it is the teacher’s all the same, say so here. If not, correct it in HolliHop, or put their own number on the Employees page.')}
               </p>
             </div>
             <div className="table-wrap">
@@ -318,7 +321,23 @@ export function IssuesPage() {
                         <span className="chip warning">{phoneProblem(i.kind)}</span>
                         {i.others.length > 0 && <div className="small muted">{andList([...new Set(i.others.map(holder))])}</div>}
                       </td>
-                      <td className="tabular">{i.phone || <span className="faint">—</span>}</td>
+                      <td className="tabular">
+                        {i.phone || <span className="faint">—</span>}
+                        {i.others.length > 0 &&
+                          i.numbers.map((n) => (
+                            <div key={n} style={{ marginTop: 6 }}>
+                              {i.numbers.length > 1 && <div className="small">{n}</div>}
+                              <button
+                                className="btn small secondary"
+                                disabled={confirm.isPending}
+                                onClick={() => {
+                                  if (window.confirm(t('Is {phone} really {name}’s own number? All parents of their students will see it.', { phone: n, name: i.name }))) confirm.mutate({ id: i.id, phone: n });
+                                }}>
+                                {t('It is the teacher’s')}
+                              </button>
+                            </div>
+                          ))}
+                      </td>
                       <td className="small muted">{i.groups}</td>
                     </tr>
                   ))}
@@ -332,7 +351,71 @@ export function IssuesPage() {
                 </tbody>
               </table>
             </div>
+            {confirm.isError && <ErrorNotice error={confirm.error} title={t('Couldn’t save')} />}
+            {said.length > 0 && (
+              <div className="stack" style={{ gap: 6 }}>
+                <p className="small muted" style={{ margin: 0 }}>
+                  {t('Numbers the office said are the teacher’s:')}
+                </p>
+                {said.map((x) => (
+                  <div key={x.id} className="toolbar small" style={{ alignItems: 'center' }}>
+                    <span>
+                      {x.name}, <span className="tabular">{x.phone}</span>
+                    </span>
+                    <span className="faint">{t('{name}, {when}', { name: x.by, when: dateTime(x.at) })}</span>
+                    <button className="btn small secondary" disabled={confirm.isPending} onClick={() => confirm.mutate({ id: x.id, phone: null })}>
+                      {t('Take back')}
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
           </section>
+
+          {without && (
+            <section className="stack" style={{ gap: 10 }}>
+              <div>
+                <h2>
+                  {t('Groups without attendance in the app')} <span className="faint tabular">{without.groups.length}</span>
+                </h2>
+                <p className="small muted" style={{ margin: '4px 0 0' }}>
+                  {t('They had lessons in the last {days} days, and nobody took the attendance in the app. Their parents see only the absences set in HolliHop, never that the child came.', { days: without.days })}
+                  {without.of > 0 && ' ' + t('{n} of {all} groups with lessons.', { n: without.groups.length, all: without.of })}
+                </p>
+              </div>
+              <div className="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>{t('Group')}</th>
+                      <th>{t('Branch')}</th>
+                      <th>{t('Lessons')}</th>
+                      <th>{t('Absences in HolliHop')}</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {without.groups.map((g) => (
+                      <tr key={g.id}>
+                        <td>
+                          {g.name} {g.online && <span className="chip plain">{t('Online')}</span>}
+                        </td>
+                        <td className="small muted">{g.office || '—'}</td>
+                        <td className="tabular">{g.lessons}</td>
+                        <td className="tabular">{g.absences}</td>
+                      </tr>
+                    ))}
+                    {without.groups.length === 0 && (
+                      <tr>
+                        <td colSpan={4}>
+                          <Empty>{t('Every group with lessons has attendance in the app.')}</Empty>
+                        </td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </section>
+          )}
         </>
       )}
     </div>

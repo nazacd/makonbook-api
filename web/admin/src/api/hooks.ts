@@ -2387,6 +2387,22 @@ export function useDeleteEmployee() {
   });
 }
 
+/** The office says that a number is the teacher's, though somebody else has it too (phone null: takes that back). */
+export function useConfirmTeacherPhone() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, phone }: { id: number; phone: string | null }) => {
+      const params = { header: CSRF, path: { id } };
+      return call(
+        phone === null
+          ? api.DELETE("/v1/admin/teachers/{id}/phone-confirmed", { params })
+          : api.PUT("/v1/admin/teachers/{id}/phone-confirmed", { params, body: { phone } }),
+      );
+    },
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["data-quality"] }),
+  });
+}
+
 /** Takes away the Telegram username a teacher gave for parents. */
 export function useRemoveTeacherTelegram() {
   const qc = useQueryClient();

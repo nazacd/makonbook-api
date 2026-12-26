@@ -6638,8 +6638,8 @@ export interface paths {
         get?: never;
         /**
          * While somebody guesses parent codes, let only phones and networks used before sign in
-         * @description Spec 12.2. For some hours; then it goes off by itself. Phones already signed in don't notice. Used before: a day before the
-         *     switch at least. For someone who sees every branch.
+         * @description Spec 12.2. For some hours; then it goes off by itself. Phones already signed in don't notice. Used before: a phone that signed in
+         *     a day earlier; a network a teacher or the office is on, or a parent signed in from in the last 60 days. For someone who sees every branch.
          */
         put: operations["setParentsKnownOnly"];
         post?: never;
@@ -8652,6 +8652,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/admin/teachers/{id}/phone-confirmed": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Say that a number is the teacher's, though somebody else has it too (the hollihop right)
+         * @description Spec 12.7. One of the teacher's numbers now; parents see it at once. Kept with who said it and when. Another number later is another question. Teachers of the admin's branches.
+         */
+        put: operations["adminConfirmTeacherPhone"];
+        post?: never;
+        /** Take that word back */
+        delete: operations["adminTakeBackTeacherPhone"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/admin/teachers/{id}/telegram-username": {
         parameters: {
             query?: never;
@@ -9828,12 +9849,14 @@ export interface components {
             /** Format: date */
             today: string;
             summary: {
-                /** @description Those whose attendance is certain */
+                /** @description Those whose attendance is certain in the app; 0: say nothing of "X of Y" */
                 lessons: number;
                 /** @description With the late ones */
                 came: number;
                 late: number;
                 absent: number;
+                /** @description Absences HolliHop has of the other lessons, where the app took no attendance. Never to be counted with `lessons`: HolliHop can't say that a child came */
+                absent_hollihop: number;
                 homework_done: number;
                 homework_not_done: number;
             };
@@ -15479,7 +15502,7 @@ export interface components {
                  * @description Stable machine-readable code.
                  * @enum {string}
                  */
-                code: "not_found" | "internal" | "unavailable" | "bad_request" | "unauthorized" | "forbidden" | "rate_limited" | "invalid_credentials" | "account_locked" | "password_change_required" | "wrong_password" | "weak_password" | "invalid_username" | "username_taken" | "attendance_disabled" | "too_early" | "lesson_over" | "session_closed" | "invalid_code" | "code_expired" | "not_in_roster" | "device_already_used" | "marked_absent" | "edit_window_closed" | "not_admin" | "set_by_admin" | "role_protected" | "own_access" | "fired" | "version_conflict" | "invalid_question" | "invalid_attempt" | "attempt_id_taken" | "invalid_reviews" | "invalid_parent_code" | "invalid_report" | "test_not_found" | "invalid_parked" | "report_id_taken" | "invalid_goals" | "sms_unavailable" | "invalid_phone" | "too_many_tries" | "invalid_ticket" | "invalid_profile" | "no_account" | "google_taken" | "invalid_email" | "email_taken" | "email_unavailable" | "telegram_unavailable" | "telegram_no_phone" | "phone_already_set" | "phone_required" | "photo_too_large" | "invalid_photo" | "google_unavailable" | "apple_unavailable" | "school_account" | "enrolled_only" | "invalid_onboarding" | "not_needed" | "lesson_locked" | "no_questions" | "finished" | "invalid_answers" | "invalid_assessment" | "invalid_assignment" | "assignment_closed" | "not_open" | "not_an_assessment" | "has_work" | "invalid_page" | "invalid_games" | "invalid_deck" | "too_many_decks" | "deck_too_small" | "own_deck" | "invalid_practice" | "practice_open" | "already_checked" | "not_mergeable" | "competition_locked" | "invalid_competition" | "time_up" | "already_attempted" | "not_live" | "not_checkable" | "in_match" | "invalid_arena" | "not_your_match" | "match_over" | "question_closed" | "already_answered" | "invalid_choice" | "match_not_over" | "blocked" | "not_friends" | "not_accepting" | "no_room" | "slow_down" | "yourself" | "no_cup" | "cup_full" | "cup_started" | "wrong_password" | "not_cup_creator" | "too_few_players" | "too_many_cups" | "muted" | "name_not_allowed" | "tutor_off" | "tutor_limit" | "tutor_busy" | "tutor_unavailable" | "not_remixable" | "similar_done" | "similar_open" | "support_attached" | "support_not_available" | "phone_hollihop_teacher" | "phone_support_teacher" | "phone_switched_off" | "phone_taken" | "support_confirm" | "support_off" | "support_on" | "support_not_joinable" | "support_ask_manager" | "lesson_clash" | "check_not_open" | "check_closed" | "mark_changed" | "nothing_to_take_back" | "students_unmarked" | "invalid_homework_check" | "not_support_teacher" | "remix_failed" | "remix_limit" | "invalid_tutor" | "ai_not_allowed" | "not_possible" | "invalid_push_token" | "invalid_push" | "no_course" | "marker_unavailable" | "not_markable" | "no_items" | "no_extra_practice" | "attempt_finished" | "not_own_pace" | "not_a_test" | "item_final" | "self_item" | "not_self_item" | "invalid_answer" | "students_only" | "not_foundation_group" | "not_course_group" | "place_not_ready" | "place_not_learning" | "extra_stop_not_here" | "nothing_to_undo" | "flow_changed" | "parent_sign_in_paused" | "invalid_parent_settings" | "invalid_telegram_username" | "telegram_username_taken" | "telegram_username_changed" | "position_retired" | "reason_required";
+                code: "not_found" | "internal" | "unavailable" | "bad_request" | "unauthorized" | "forbidden" | "rate_limited" | "invalid_credentials" | "account_locked" | "password_change_required" | "wrong_password" | "weak_password" | "invalid_username" | "username_taken" | "attendance_disabled" | "too_early" | "lesson_over" | "session_closed" | "invalid_code" | "code_expired" | "not_in_roster" | "device_already_used" | "marked_absent" | "edit_window_closed" | "not_admin" | "set_by_admin" | "role_protected" | "own_access" | "fired" | "version_conflict" | "invalid_question" | "invalid_attempt" | "attempt_id_taken" | "invalid_reviews" | "invalid_parent_code" | "invalid_report" | "test_not_found" | "invalid_parked" | "report_id_taken" | "invalid_goals" | "sms_unavailable" | "invalid_phone" | "too_many_tries" | "invalid_ticket" | "invalid_profile" | "no_account" | "google_taken" | "invalid_email" | "email_taken" | "email_unavailable" | "telegram_unavailable" | "telegram_no_phone" | "phone_already_set" | "phone_required" | "photo_too_large" | "invalid_photo" | "google_unavailable" | "apple_unavailable" | "school_account" | "enrolled_only" | "invalid_onboarding" | "not_needed" | "lesson_locked" | "no_questions" | "finished" | "invalid_answers" | "invalid_assessment" | "invalid_assignment" | "assignment_closed" | "not_open" | "not_an_assessment" | "has_work" | "invalid_page" | "invalid_games" | "invalid_deck" | "too_many_decks" | "deck_too_small" | "own_deck" | "invalid_practice" | "practice_open" | "already_checked" | "not_mergeable" | "competition_locked" | "invalid_competition" | "time_up" | "already_attempted" | "not_live" | "not_checkable" | "in_match" | "invalid_arena" | "not_your_match" | "match_over" | "question_closed" | "already_answered" | "invalid_choice" | "match_not_over" | "blocked" | "not_friends" | "not_accepting" | "no_room" | "slow_down" | "yourself" | "no_cup" | "cup_full" | "cup_started" | "wrong_password" | "not_cup_creator" | "too_few_players" | "too_many_cups" | "muted" | "name_not_allowed" | "tutor_off" | "tutor_limit" | "tutor_busy" | "tutor_unavailable" | "not_remixable" | "similar_done" | "similar_open" | "support_attached" | "support_not_available" | "phone_hollihop_teacher" | "phone_support_teacher" | "phone_switched_off" | "phone_taken" | "support_confirm" | "support_off" | "support_on" | "support_not_joinable" | "support_ask_manager" | "lesson_clash" | "check_not_open" | "check_closed" | "mark_changed" | "nothing_to_take_back" | "students_unmarked" | "invalid_homework_check" | "not_support_teacher" | "remix_failed" | "remix_limit" | "invalid_tutor" | "ai_not_allowed" | "not_possible" | "invalid_push_token" | "invalid_push" | "no_course" | "marker_unavailable" | "not_markable" | "no_items" | "no_extra_practice" | "attempt_finished" | "not_own_pace" | "not_a_test" | "item_final" | "self_item" | "not_self_item" | "invalid_answer" | "students_only" | "not_foundation_group" | "not_course_group" | "place_not_ready" | "place_not_learning" | "extra_stop_not_here" | "nothing_to_undo" | "flow_changed" | "parent_sign_in_paused" | "invalid_parent_settings" | "invalid_telegram_username" | "telegram_username_taken" | "telegram_username_changed" | "not_their_number" | "position_retired" | "reason_required";
                 /** @description Human-readable explanation; may change. */
                 message: string;
                 /** @description For a rejected form (`invalid_question`): what is wrong, per field (e.g. `stem`, `choices.B`). For `lesson_locked` and `enrolled_only` (the courses, spec 42.3): `lock`, why it is locked: `enrolled_only`, `not_started` (the group's teacher has not started it nor done the place before) or `previous_lesson`. */
@@ -15491,6 +15514,11 @@ export interface components {
                  * @description `parent_sign_in_paused`: until when
                  */
                 until?: string;
+                /** @description `parent_sign_in_paused`: how to reach the school */
+                school?: {
+                    /** @description E.164 */
+                    phone: string | null;
+                };
                 /**
                  * Format: date-time
                  * @description `tutor_limit` on a homework mistake: when the student can go on
@@ -27131,7 +27159,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description `parent_sign_in_paused`: the office lets only phones and networks used before sign in, until `error.until` (spec 12.2). Whatever the code */
+            /** @description `parent_sign_in_paused`: the office lets only phones and networks used before sign in, until `error.until` (spec 12.2), whatever the code. `error.school.phone`: the number to call, or null */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -30755,7 +30783,33 @@ export interface operations {
                                 name: string | null;
                             }[];
                             groups: string;
+                            /** @description The teacher's numbers (HolliHop's, the employees' list's), E.164: the office can say one is theirs (`PUT /v1/admin/teachers/{id}/phone-confirmed`) */
+                            numbers: string[];
                         }[];
+                        /** @description Numbers the office said are the teacher's, though somebody else has them too */
+                        confirmed_phones: {
+                            id: number;
+                            name: string;
+                            phone: string;
+                            by: string;
+                            /** Format: date-time */
+                            at: string;
+                        }[];
+                        /** @description Groups with lessons in the last `days` days and no attendance in the app: their parents read only HolliHop's absences (spec 12.6) */
+                        without_attendance: {
+                            days: number;
+                            /** @description Groups that had lessons; 0 when the list is empty */
+                            of: number;
+                            groups: {
+                                id: number;
+                                name: string;
+                                office: string;
+                                online: boolean;
+                                lessons: number;
+                                /** @description In HolliHop */
+                                absences: number;
+                            }[];
+                        };
                         parent_numbers: {
                             allowed: number;
                             /** @description Not allowed on any of the number's students */
@@ -33734,6 +33788,75 @@ export interface operations {
             403: components["responses"]["Error"];
             422: components["responses"]["Error"];
             503: components["responses"]["Error"];
+        };
+    };
+    adminConfirmTeacherPhone: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Any value. Proves the request comes from the admin panel's own page. */
+                "X-MakonBook-Admin": components["parameters"]["AdminCSRF"];
+            };
+            path: {
+                /** @description The teacher's HolliHop id */
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    phone: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Kept */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            /** @description `not_their_number`: the teacher has another one by now */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    adminTakeBackTeacherPhone: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Any value. Proves the request comes from the admin panel's own page. */
+                "X-MakonBook-Admin": components["parameters"]["AdminCSRF"];
+            };
+            path: {
+                /** @description The teacher's HolliHop id */
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Taken back */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
         };
     };
     adminRemoveTeacherTelegram: {

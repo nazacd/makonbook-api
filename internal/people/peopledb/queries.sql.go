@@ -171,6 +171,23 @@ func (q *Queries) ClearTeacherLoginPhones(ctx context.Context, arg ClearTeacherL
 	return err
 }
 
+const confirmPhone = `-- name: ConfirmPhone :exec
+UPDATE teachers SET phone_confirmed = $1, phone_confirmed_by = $2,
+    phone_confirmed_at = CASE WHEN $1::text IS NOT NULL THEN now() END, updated_at = now()
+WHERE id = $3
+`
+
+type ConfirmPhoneParams struct {
+	Phone  pgtype.Text
+	ByName pgtype.Text
+	ID     int32
+}
+
+func (q *Queries) ConfirmPhone(ctx context.Context, arg ConfirmPhoneParams) error {
+	_, err := q.db.Exec(ctx, confirmPhone, arg.Phone, arg.ByName, arg.ID)
+	return err
+}
+
 const confirmTelegram = `-- name: ConfirmTelegram :execrows
 UPDATE teachers SET telegram_confirmed_at = coalesce(telegram_confirmed_at, now()), updated_at = now()
 WHERE id = $1 AND source = 'hollihop' AND lower(telegram_username) = lower($2::text)
@@ -1441,22 +1458,23 @@ func (q *Queries) MoveStudentXP(ctx context.Context, arg MoveStudentXPParams) er
 }
 
 const numberHolders = `-- name: NumberHolders :many
-SELECT x.kind, x.id, x.teacher, x.name, x.key, x.offices::int[] AS offices FROM (
-    SELECT 'teacher'::text AS kind, t.id::int AS id, t.id::int AS teacher, (t.first_name || ' ' || t.last_name)::text AS name,
+SELECT x.kind, x.id, x.teacher, x.name, x.surname, x.key, x.offices::int[] AS offices FROM (
+    SELECT 'teacher'::text AS kind, t.id::int AS id, t.id::int AS teacher, (t.first_name || ' ' || t.last_name)::text AS name, ''::text AS surname,
            right(regexp_replace(t.phone_raw, '\D', '', 'g'), 9)::text AS key,
            ARRAY(SELECT g.office_id FROM schedule_items i JOIN groups g ON g.id = i.group_id AND g.office_id IS NOT NULL WHERE t.id = ANY (i.teacher_ids)
                  UNION SELECT st.office_id FROM support_teachers st WHERE st.teacher_id = t.id) AS offices
     FROM teachers t WHERE right(regexp_replace(t.phone_raw, '\D', '', 'g'), 9) = ANY ($1::text[])
+      AND t.deactivated_at IS NULL AND NOT t.fired AND t.missing_at IS NULL
     UNION ALL
-    SELECT 'employee', s.id, coalesce(s.teacher_id, 0), s.name, right(regexp_replace(s.phone, '\D', '', 'g'), 9), array_remove(ARRAY[s.office_id], NULL)
-    FROM staff s WHERE right(regexp_replace(s.phone, '\D', '', 'g'), 9) = ANY ($1::text[])
+    SELECT 'employee', s.id, coalesce(s.teacher_id, 0), s.name, '', right(regexp_replace(s.phone, '\D', '', 'g'), 9), array_remove(ARRAY[s.office_id], NULL)
+    FROM staff s WHERE right(regexp_replace(s.phone, '\D', '', 'g'), 9) = ANY ($1::text[]) AND s.left_at IS NULL
     UNION ALL
-    SELECT CASE WHEN s.source = 'self' THEN 'account' ELSE 'student' END, s.client_id, 0, s.first_name || ' ' || s.last_name, k.key,
+    SELECT CASE WHEN s.source = 'self' THEN 'account' ELSE 'student' END, s.client_id, 0, s.first_name || ' ' || s.last_name, s.last_name, k.key,
            s.office_ids || ARRAY(SELECT g.office_id FROM enrollments e JOIN groups g ON g.id = e.group_id AND g.office_id IS NOT NULL WHERE e.student_client_id = s.client_id)
     FROM students s, LATERAL (SELECT right(regexp_replace(s.phone_raw, '\D', '', 'g'), 9) AS key UNION SELECT right(s.login_phone, 9)) k
     WHERE s.deactivated_at IS NULL AND k.key = ANY ($1::text[])
     UNION ALL
-    SELECT 'parent', s.client_id, 0, s.first_name || ' ' || s.last_name, right(c.phone, 9),
+    SELECT 'parent', s.client_id, 0, s.first_name || ' ' || s.last_name, s.last_name, right(c.phone, 9),
            s.office_ids || ARRAY(SELECT g.office_id FROM enrollments e JOIN groups g ON g.id = e.group_id AND g.office_id IS NOT NULL WHERE e.student_client_id = s.client_id)
     FROM parent_contacts c JOIN students s ON s.client_id = c.student_client_id AND s.deactivated_at IS NULL
     WHERE right(c.phone, 9) = ANY ($1::text[])) x
@@ -1468,14 +1486,15 @@ type NumberHoldersRow struct {
 	ID      int32
 	Teacher int32
 	Name    string
+	Surname string
 	Key     string
 	Offices []int32
 }
 
 // Everybody who has one of these numbers, by its last nine digits however it
-// is typed: teachers and employees (also those who left), current students and
-// web accounts, and the students whose parent has it. teacher: whose HolliHop
-// card an employee is. offices: whose admins may read the name.
+// is typed: teachers, employees and students of today, web accounts, and the
+// students whose parent has it. teacher: whose HolliHop card an employee is.
+// surname: a student's. offices: whose admins may read the name.
 func (q *Queries) NumberHolders(ctx context.Context, keys []string) ([]NumberHoldersRow, error) {
 	rows, err := q.db.Query(ctx, numberHolders, keys)
 	if err != nil {
@@ -1490,6 +1509,7 @@ func (q *Queries) NumberHolders(ctx context.Context, keys []string) ([]NumberHol
 			&i.ID,
 			&i.Teacher,
 			&i.Name,
+			&i.Surname,
 			&i.Key,
 			&i.Offices,
 		); err != nil {
@@ -2280,6 +2300,7 @@ const teacherCards = `-- name: TeacherCards :many
 
 SELECT t.id, t.first_name, t.last_name, t.phone_raw, coalesce(s.phone, '')::text AS staff_phone,
        coalesce(t.telegram_username, '')::text AS telegram_username, (t.telegram_confirmed_at IS NOT NULL)::bool AS telegram_confirmed,
+       coalesce(t.phone_confirmed, '')::text AS phone_confirmed, coalesce(t.phone_confirmed_by, '')::text AS phone_confirmed_by, t.phone_confirmed_at,
        coalesce(p.photo_id, '')::text AS photo_id
 FROM teachers t
 LEFT JOIN staff s ON s.teacher_id = t.id AND s.left_at IS NULL
@@ -2296,6 +2317,9 @@ type TeacherCardsRow struct {
 	StaffPhone        string
 	TelegramUsername  string
 	TelegramConfirmed bool
+	PhoneConfirmed    string
+	PhoneConfirmedBy  string
+	PhoneConfirmedAt  pgtype.Timestamptz
 	PhotoID           string
 }
 
@@ -2320,6 +2344,9 @@ func (q *Queries) TeacherCards(ctx context.Context, ids []int32) ([]TeacherCards
 			&i.StaffPhone,
 			&i.TelegramUsername,
 			&i.TelegramConfirmed,
+			&i.PhoneConfirmed,
+			&i.PhoneConfirmedBy,
+			&i.PhoneConfirmedAt,
 			&i.PhotoID,
 		); err != nil {
 			return nil, err

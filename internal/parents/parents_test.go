@@ -15,7 +15,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nazacd/makonbook-api/internal/attendance"
 	"github.com/nazacd/makonbook-api/internal/auth"
+	"github.com/nazacd/makonbook-api/internal/lessons"
 	"github.com/nazacd/makonbook-api/internal/people"
 	"github.com/nazacd/makonbook-api/internal/platform/httpx"
 	"github.com/nazacd/makonbook-api/internal/platform/scope"
@@ -75,7 +77,7 @@ func TestParents(t *testing.T) {
 
 	dir := people.NewDirectory(pool)
 	note := &notes{}
-	svc := NewService(pool, dir, note, "https://admin.test")
+	svc := NewService(pool, dir, attendance.NewService(pool, lessons.NewService(pool, tashkent)), note, "https://admin.test")
 
 	// Every student gets a code: 5 digits, all different, never changing.
 	if n, err := svc.EnsureCodes(ctx); err != nil || n != 2 {
@@ -165,6 +167,10 @@ func TestParents(t *testing.T) {
 		t.Fatalf("child: %d %v", status, body)
 	}
 
+	if status, body := do("GET", "/v1/parent/attendance", parent, nil); status != 200 || body["groups"] == nil {
+		t.Errorf("attendance: %d %v", status, body)
+	}
+
 	// Reports: about the child's class, in Uzbek or Russian.
 	for name, req := range map[string]map[string]any{
 		"empty":      {"message": "  ", "lang": "uz"},
@@ -246,27 +252,68 @@ func TestParents(t *testing.T) {
 	}
 }
 
-// Many wrong codes in an hour tell the admins at once, with what they can do;
-// so do fewer from one network, which can't reach that number by itself, and
-// that doesn't keep the other from being told.
+// Somebody who guesses from several networks is told of within a dozen codes;
+// one network at 20; and all together at 50 in an hour.
 func TestAlarm(t *testing.T) {
 	now := time.Date(2026, 10, 24, 10, 5, 0, 0, time.UTC)
-	note := &notes{}
-	h := NewHandler(&Service{notifier: note, adminURL: "https://admin.test"}, time.UTC, nil, true, slog.New(slog.DiscardHandler))
-	for range alarmNetwork + 5 {
-		h.wrongCode(t.Context(), "10.0.0.1", now)
+	alarm := func() (*Handler, *notes) {
+		note := &notes{}
+		return NewHandler(&Service{notifier: note, adminURL: "https://admin.test"}, time.UTC, nil, true, slog.New(slog.DiscardHandler)), note
 	}
-	if len(note.msgs) != 1 || !regexp.MustCompile(`20 wrong codes this hour, from 1 networks.*10\.0\.0\.1 \(20\)`).MatchString(note.msgs[0]) {
-		t.Errorf("one network: %q", note.msgs)
+	told := func(note *notes, want string) {
+		t.Helper()
+		if len(note.msgs) == 0 || !regexp.MustCompile(want).MatchString(note.msgs[len(note.msgs)-1]) {
+			t.Errorf("want %q: %q", want, note.msgs)
+		}
 	}
-	for i := range alarmWrong {
-		h.wrongCode(t.Context(), fmt.Sprintf("10.0.1.%d", i), now) // one each
+	h, note := alarm()
+	for i := range alarmQuick {
+		if len(note.msgs) != 0 {
+			t.Fatalf("told after %d: %q", i, note.msgs)
+		}
+		h.wrongCode(t.Context(), fmt.Sprintf("10.0.%d.1", i%5), fmt.Sprint("phone", i), now.Add(time.Duration(i)*time.Second))
 	}
-	if len(note.msgs) != 2 || !regexp.MustCompile(`(?s)50 wrong codes this hour, from 26 networks.*10\.0\.1\.0 \(1\).*Only phones and networks used before.*admin\.test/parents`).MatchString(note.msgs[1]) {
-		t.Errorf("many networks: %q", note.msgs)
+	told(note, `(?s)12 wrong codes in 10 minutes from 5 networks.*10\.0\.0\.1 \(3\).*Only phones and networks used before.*admin\.test/parents`)
+	for i := range 60 { // it is told once an hour
+		h.wrongCode(t.Context(), fmt.Sprintf("10.0.%d.1", i), fmt.Sprint("p", i), now.Add(time.Minute))
 	}
-	h.wrongCode(t.Context(), "10.0.0.9", now.Add(time.Hour))
+	if len(note.msgs) != 1 {
+		t.Errorf("told again: %q", note.msgs)
+	}
+
+	// One network: nobody else's alarm, and it doesn't keep the other away.
+	h, note = alarm()
+	for i := range alarmNetwork + 5 {
+		h.wrongCode(t.Context(), "10.0.0.1", fmt.Sprint("p", i), now)
+	}
+	told(note, `20 wrong codes this hour from one network, 10\.0\.0\.1`)
+	for i := range alarmQuick {
+		h.wrongCode(t.Context(), fmt.Sprintf("10.0.1.%d", i), fmt.Sprint("q", i), now)
+	}
 	if len(note.msgs) != 2 {
-		t.Errorf("a new hour starts counting again: %q", note.msgs)
+		t.Errorf("many networks after one: %q", note.msgs)
 	}
+
+	// The day of the release: 200 parents in an hour, every third mistypes once
+	// or twice and then gets in. Nobody is told anything.
+	h, note = alarm()
+	for i := range 200 {
+		at, phone, ip := now.Add(time.Duration(i)*18*time.Second), fmt.Sprint("parent", i), fmt.Sprintf("10.1.%d.1", i%150)
+		for range map[int]int{0: 1, 3: 2}[i%6] {
+			h.wrongCode(t.Context(), ip, phone, at)
+		}
+		h.rightCode(phone)
+	}
+	for _, m := range note.msgs {
+		if !regexp.MustCompile(`this hour from`).MatchString(m) { // the hour's count alone may
+			t.Errorf("a false alarm: %q", m)
+		}
+	}
+	// Slowly, from very many networks: the hour's count.
+	h, note = alarm()
+	base := time.Date(2026, 10, 24, 11, 0, 0, 0, time.UTC)
+	for i := range alarmWrong {
+		h.wrongCode(t.Context(), fmt.Sprintf("10.2.%d.1", i), fmt.Sprint("p", i), base.Add(time.Duration(i)*70*time.Second))
+	}
+	told(note, `50 wrong codes this hour from 50 networks`)
 }

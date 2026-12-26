@@ -111,6 +111,9 @@ func (h *Handler) parentsKnownOnly(w http.ResponseWriter, r *http.Request) {
 		if req.Hours == nil {
 			return parents.Settings{}, &parents.InvalidError{Reason: "hours is needed"}
 		}
+		if h.panel.SawNetwork != nil {
+			h.panel.SawNetwork(r) // whoever switches it on is most likely at the school
+		}
 		return h.panel.Parents.SetKnownOnly(r.Context(), p.Name, *req.Hours)
 	})
 }

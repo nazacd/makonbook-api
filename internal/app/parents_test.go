@@ -150,9 +150,17 @@ UPDATE teachers SET telegram_username = 'dilnoza_a', telegram_confirmed_at = now
 			t.Errorf("%s switches it on: %d", who, s)
 		}
 	}
+	// The networks a teacher or the office use are known from their first request on.
+	if n := p.value(`SELECT count(*) FROM parent_networks WHERE trusted`); n != 1 {
+		t.Errorf("a teacher's network: %d", n)
+	}
 	p.do("PUT", known, "manager", "", map[string]any{"hours": 3})
+	if s, b := p.do("POST", "/v1/parent/login", "", "", map[string]any{"code": "10011", "device_id": "a parent at the school's Wi-Fi"}); s != 200 {
+		t.Errorf("a new phone at the school, on the day of the release: %d %v", s, b)
+	}
+	p.exec(`DELETE FROM parent_networks`)
 	for _, code := range []string{"10011", "99999"} {
-		if s, b := p.do("POST", "/v1/parent/login", "", "", map[string]any{"code": code, "device_id": "a new phone's own long id"}); s != 403 || at(b, "error.code") != "parent_sign_in_paused" || at(b, "error.until") == nil {
+		if s, b := p.do("POST", "/v1/parent/login", "", "", map[string]any{"code": code, "device_id": "a new phone's own long id"}); s != 403 || at(b, "error.code") != "parent_sign_in_paused" || at(b, "error.until") == nil || at(b, "error.school.phone") != "+998712000000" {
 			t.Errorf("a new phone, %s: %d %v", code, s, b)
 		}
 	}
@@ -166,6 +174,28 @@ UPDATE teachers SET telegram_username = 'dilnoza_a', telegram_confirmed_at = now
 
 	// The office's list of teachers without a number, by branch.
 	p.exec(`UPDATE teachers SET login_phone = NULL, phone_raw = '' WHERE id = 4`)
+	for who, c := range map[string]struct {
+		phone string
+		want  int
+	}{"examiner": {"+998900000003", 403}, "buxoro": {"+998900000003", 404}, "novza": {"+998900000004", 422}, "manager": {"+998900000003", 204}} {
+		if s, b := p.do("PUT", "/v1/admin/teachers/3/phone-confirmed", who, "", map[string]any{"phone": c.phone}); s != c.want {
+			t.Errorf("%s says %s is teacher 3's: %d %v", who, c.phone, s, b)
+		}
+	}
+	if s, b := p.do("GET", "/v1/admin/data-quality", "novza", "", nil); s != 200 || len(b["confirmed_phones"].([]any)) != 1 || at(b["confirmed_phones"].([]any)[0].(map[string]any), "by") != "Manager M" {
+		t.Errorf("who said it: %v", b["confirmed_phones"])
+	}
+	if s, _ := p.do("DELETE", "/v1/admin/teachers/3/phone-confirmed", "novza", "", nil); s != 204 {
+		t.Errorf("taken back: %d", s)
+	}
+	// Groups whose attendance nobody takes in the app.
+	p.exec(`INSERT INTO lesson_days (group_id, date, minutes, schedule_item_ids) SELECT g, (now() AT TIME ZONE 'Asia/Tashkent')::date - 3, 60, '{}' FROM unnest(ARRAY[7, 9]) g;
+INSERT INTO attendance_records (group_id, student_client_id, date, pass) VALUES (7, 11, (now() AT TIME ZONE 'Asia/Tashkent')::date - 3, true);
+INSERT INTO attendance_sessions (group_id, date, teacher_id, secret, starts_at, ends_at) VALUES (9, (now() AT TIME ZONE 'Asia/Tashkent')::date - 3, 4, '\x00', now() - interval '3 days', now() - interval '3 days')`)
+	if _, b := p.do("GET", "/v1/admin/data-quality", "manager", "", nil); at(b, "without_attendance.of") != 2.0 || len(at(b, "without_attendance.groups").([]any)) != 1 ||
+		at(at(b, "without_attendance.groups").([]any)[0].(map[string]any), "absences") != 1.0 {
+		t.Errorf("groups without attendance: %v", b["without_attendance"])
+	}
 	for who, want := range map[string]int{"manager": 1, "buxoro": 1, "novza": 0} {
 		if s, b := p.do("GET", "/v1/admin/data-quality", who, "", nil); s != 200 || len(b["teachers_without_phone"].([]any)) != want {
 			t.Errorf("%s: %d %v", who, s, b["teachers_without_phone"])

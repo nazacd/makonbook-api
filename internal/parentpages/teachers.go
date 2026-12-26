@@ -110,7 +110,7 @@ func (s *Service) Teachers(ctx context.Context, child int32) (Teachers, error) {
 			return Teachers{}, err
 		}
 		works := func(id int32) bool { _, ok := cards[id]; return ok }
-		for _, id := range regulars(teachersOf(slots, g.ID, g.Weekdays, today), lessonsOf(taught, g.ID, g.Weekdays), works, today) {
+		for _, id := range teachersOf(slotsOf(slots, g.ID, g.Weekdays, today), lessonsOf(taught, g.ID), works, today) {
 			teaches[id] = append(teaches[id], gs)
 		}
 	}
@@ -146,33 +146,41 @@ func (s *Service) Teachers(ctx context.Context, child int32) (Teachers, error) {
 	return out, nil
 }
 
-// teachersOf are a group's teachers now, for a child who goes on weekdays (0:
-// all): those of the schedule that runs today. One who has a place on it for
-// less than a week is a substitute and left out. A group whose schedule
-// begins later has the teachers it begins with.
-func teachersOf(slots []parentpagesdb.GroupSlotsRow, group, weekdays int32, today time.Time) []int32 {
-	var now, next []int32
+// slot is a place on a group's schedule: on which weekdays, by whom.
+type slot struct {
+	weekdays int32 // 0: all
+	teachers []int32
+}
+
+// slotsOf are a group's places on the schedule that runs today, for a child who
+// goes on weekdays (0: all). One of less than a week is a substitute's and
+// left out. A group whose schedule begins later has the ones it begins with.
+func slotsOf(rows []parentpagesdb.GroupSlotsRow, group, weekdays int32, today time.Time) []slot {
+	var now, next []slot
 	var begins time.Time
-	add := func(to []int32, ids []int32) []int32 {
-		for _, id := range ids {
-			if !slices.Contains(to, id) {
-				to = append(to, id)
+	for _, r := range rows {
+		on := int32(r.Weekdays)
+		if weekdays != 0 {
+			if on != 0 && weekdays&on == 0 {
+				continue
+			}
+			if on == 0 {
+				on = weekdays
+			} else {
+				on &= weekdays
 			}
 		}
-		return to
-	}
-	for _, s := range slots {
-		if s.GroupID != group || weekdays != 0 && s.Weekdays != 0 && weekdays&int32(s.Weekdays) == 0 {
+		if r.GroupID != group {
 			continue
 		}
-		if s.BeginDate.Valid && s.EndDate.Valid && s.EndDate.Time.Before(s.BeginDate.Time.AddDate(0, 0, oneTime-1)) {
+		if r.BeginDate.Valid && r.EndDate.Valid && r.EndDate.Time.Before(r.BeginDate.Time.AddDate(0, 0, oneTime-1)) {
 			continue
 		}
 		switch {
-		case !s.BeginDate.Valid || !s.BeginDate.Time.After(today):
-			now = add(now, s.TeacherIds)
-		case begins.IsZero() || s.BeginDate.Time.Equal(begins): // by begin_date
-			begins, next = s.BeginDate.Time, add(next, s.TeacherIds)
+		case !r.BeginDate.Valid || !r.BeginDate.Time.After(today):
+			now = append(now, slot{on, r.TeacherIds})
+		case begins.IsZero() || r.BeginDate.Time.Equal(begins): // by begin_date
+			begins, next = r.BeginDate.Time, append(next, slot{on, r.TeacherIds})
 		}
 	}
 	if len(now) > 0 {
@@ -187,26 +195,39 @@ type taughtLesson struct {
 	teachers []int32
 }
 
-// lessonsOf are a group's lessons of the last weeks on a child's weekdays,
-// newest first.
-func lessonsOf(rows []parentpagesdb.LessonsTaughtRow, group, weekdays int32) (out []taughtLesson) {
+// lessonsOf are a group's lessons of the last weeks, newest first.
+func lessonsOf(rows []parentpagesdb.LessonsTaughtRow, group int32) (out []taughtLesson) {
 	for _, r := range rows {
-		weekday := (int(r.Day.Time.Weekday()) + 6) % 7 // Monday: 0
-		if r.GroupID == group && (weekdays == 0 || weekdays&(1<<weekday) != 0) {
+		if r.GroupID == group {
 			out = append(out, taughtLesson{r.Day.Time, r.TeacherIds})
 		}
 	}
 	return out
 }
 
-// regulars are a group's own teachers among those on its schedule now. The
-// office can put a substitute on the schedule in the teacher's place for a day
-// (spec D12), so who taught the last lessons tells them apart: a teacher of
-// the group has taught at least a third of its last lessons, the first of them
-// a week ago or longer. Somebody who hasn't is a substitute, or new: they
-// aren't shown yet, and the group's teachers who are missing from the schedule
-// stay meanwhile. When none of those works here any more, or nobody wrote down
-// who taught, it is the schedule's.
+// teachersOf are the teachers of a group's places on the schedule, each place
+// by itself (regulars): one lesson a week is as good as five.
+func teachersOf(slots []slot, lessons []taughtLesson, works func(int32) bool, today time.Time) (out []int32) {
+	for _, s := range slots {
+		mine := slices.DeleteFunc(slices.Clone(lessons), func(l taughtLesson) bool {
+			return s.weekdays != 0 && s.weekdays&(1<<((int(l.day.Weekday())+6)%7)) == 0 // Monday: 1
+		})
+		for _, id := range regulars(s.teachers, mine, works, today) {
+			if !slices.Contains(out, id) {
+				out = append(out, id)
+			}
+		}
+	}
+	return out
+}
+
+// regulars are the own teachers of a place on the schedule. The office can put
+// a substitute there in the teacher's place for a day (spec D12), so who
+// taught its last lessons tells them apart: its teacher taught at least a
+// third of them, the first a week ago or longer. Somebody who hasn't is a
+// substitute, or new: they aren't shown yet, and the teacher who is missing
+// from it stays meanwhile. When none of those works here any more, or nobody
+// wrote down who taught, it is the schedule's.
 func regulars(now []int32, lessons []taughtLesson, works func(int32) bool, today time.Time) []int32 {
 	if len(lessons) == 0 {
 		return now
@@ -226,7 +247,7 @@ func regulars(now []int32, lessons []taughtLesson, works func(int32) bool, today
 		return works(id) && taught[id]*3 >= len(last) && taught[id] > 0 && (first[id].Equal(oldest) || !first[id].After(today.AddDate(0, 0, -oneTime)))
 	}
 	var out []int32
-	instead := false // somebody on the schedule isn't the group's own
+	instead := false // somebody there isn't its own teacher
 	for _, id := range now {
 		if regular(id) {
 			out = append(out, id)

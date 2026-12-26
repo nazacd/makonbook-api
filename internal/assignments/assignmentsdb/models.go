@@ -1111,6 +1111,7 @@ type ParentInboxRead struct {
 
 type ParentNetwork struct {
 	Network   []byte
+	Trusted   bool
 	FirstSeen pgtype.Timestamptz
 	LastSeen  pgtype.Timestamptz
 }
@@ -1939,6 +1940,9 @@ type Teacher struct {
 	MissingAt           pgtype.Timestamptz
 	TelegramUsername    pgtype.Text
 	TelegramConfirmedAt pgtype.Timestamptz
+	PhoneConfirmed      pgtype.Text
+	PhoneConfirmedBy    pgtype.Text
+	PhoneConfirmedAt    pgtype.Timestamptz
 }
 
 type TeacherPortrait struct {

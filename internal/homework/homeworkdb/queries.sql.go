@@ -838,9 +838,7 @@ SELECT d.group_id::int AS group_id, g.name AS group_name, d.date::date AS date,
        coalesce(m.state, '')::text AS state, coalesce(m.source IN ('teacher', 'admin'), false)::bool AS by_hand,
        (se.finished_at IS NOT NULL)::bool AS finished, coalesce(se.finished_by = 'auto', false)::bool AS by_itself,
        greatest(se.ends_at, se.finished_at, x.marks_at)::timestamptz AS since, coalesce(x.there, 0)::int AS there, coalesce(x.absent, 0)::int AS absent,
-       r.pass, coalesce(w.status, '')::text AS written, (r.pass IS FALSE AND EXISTS (SELECT 1 FROM attendance_records o
-           WHERE o.group_id = d.group_id AND o.date = d.date AND o.pass AND o.student_client_id <> $1))::bool AS others_absent,
-       hm.done, c.ends_at AS check_ends_at
+       r.pass, coalesce(w.status, '')::text AS written, hm.done, c.ends_at AS check_ends_at
 FROM days d
 JOIN groups g ON g.id = d.group_id
 LEFT JOIN LATERAL (SELECT array_agg(s.begin_time ORDER BY s.begin_time, s.id) AS begins, array_agg(s.end_time ORDER BY s.begin_time, s.id) AS ends,
@@ -869,36 +867,34 @@ type ChildLessonsParams struct {
 }
 
 type ChildLessonsRow struct {
-	GroupID      int32
-	GroupName    string
-	Date         pgtype.Date
-	Begins       []pgtype.Time
-	Ends         []pgtype.Time
-	Rooms        []string
-	Held         bool
-	StartsAt     pgtype.Timestamptz
-	EndsAt       pgtype.Timestamptz
-	State        string
-	ByHand       bool
-	Finished     bool
-	ByItself     bool
-	Since        pgtype.Timestamptz
-	There        int32
-	Absent       int32
-	Pass         pgtype.Bool
-	Written      string
-	OthersAbsent bool
-	Done         pgtype.Bool
-	CheckEndsAt  pgtype.Timestamptz
+	GroupID     int32
+	GroupName   string
+	Date        pgtype.Date
+	Begins      []pgtype.Time
+	Ends        []pgtype.Time
+	Rooms       []string
+	Held        bool
+	StartsAt    pgtype.Timestamptz
+	EndsAt      pgtype.Timestamptz
+	State       string
+	ByHand      bool
+	Finished    bool
+	ByItself    bool
+	Since       pgtype.Timestamptz
+	There       int32
+	Absent      int32
+	Pass        pgtype.Bool
+	Written     string
+	Done        pgtype.Bool
+	CheckEndsAt pgtype.Timestamptz
 }
 
 // A child's lessons between two days, for their parents' diary (12.6): the
 // lesson days they were on the group's list for, and every lesson the
 // attendance (the app's or HolliHop's) or a finished homework check names them
 // in. With what decides the state (diary.go): the attendance as Sight has it;
-// HolliHop's own mark of a day that is over (its pass: absent), what became of
-// the app's write there, and whether somebody else of the group is absent
-// there; the check's mark. The day's places on the schedule are lists, by time.
+// HolliHop's own mark of a day that is over (its pass: absent) and what became
+// of the app's write there; the check's mark. The day's places on the schedule are lists, by time.
 func (q *Queries) ChildLessons(ctx context.Context, arg ChildLessonsParams) ([]ChildLessonsRow, error) {
 	rows, err := q.db.Query(ctx, childLessons,
 		arg.Student,
@@ -932,7 +928,6 @@ func (q *Queries) ChildLessons(ctx context.Context, arg ChildLessonsParams) ([]C
 			&i.Absent,
 			&i.Pass,
 			&i.Written,
-			&i.OthersAbsent,
 			&i.Done,
 			&i.CheckEndsAt,
 		); err != nil {

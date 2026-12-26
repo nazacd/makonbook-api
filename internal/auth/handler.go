@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nazacd/makonbook-api/internal/people"
 	"github.com/nazacd/makonbook-api/internal/platform/httpx"
 	"github.com/nazacd/makonbook-api/internal/platform/postgres"
 	"github.com/nazacd/makonbook-api/internal/platform/ratelimit"
@@ -41,12 +42,21 @@ type Handler struct {
 	location   *time.Location // school time zone, for "today"
 	// seen is told who used the platform (spec 31), once a request is let in.
 	seen func(ctx context.Context, kind string, id int32)
+	// teacherAt is told of every teacher's request: the network they are on is
+	// the school's, or one they use (parents.Networks).
+	teacherAt func(r *http.Request)
 }
 
 // WithActivity has every signed-in request noted for the daily count of
 // people who use the platform.
 func (h *Handler) WithActivity(seen func(ctx context.Context, kind string, id int32)) *Handler {
 	h.seen = seen
+	return h
+}
+
+// WithTeachersAt has the networks teachers use noted.
+func (h *Handler) WithTeachersAt(saw func(r *http.Request)) *Handler {
+	h.teacherAt = saw
 	return h
 }
 
@@ -111,6 +121,9 @@ func (h *Handler) authenticate(next http.HandlerFunc, allowDefault bool) http.Ha
 		}
 		if h.seen != nil {
 			h.seen(r.Context(), p.Kind, p.ID)
+		}
+		if h.teacherAt != nil && p.Kind == people.KindTeacher {
+			h.teacherAt(r)
 		}
 		next(w, r.WithContext(context.WithValue(r.Context(), ctxKey{}, p)))
 	}

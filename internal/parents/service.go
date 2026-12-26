@@ -22,6 +22,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/nazacd/makonbook-api/internal/attendance"
 	"github.com/nazacd/makonbook-api/internal/parents/parentsdb"
 	"github.com/nazacd/makonbook-api/internal/people"
 	"github.com/nazacd/makonbook-api/internal/platform/alert"
@@ -48,17 +49,18 @@ const SessionTTL = 180 * 24 * time.Hour
 
 // Service is parents' access.
 type Service struct {
-	pool     *pgxpool.Pool
-	people   *people.Directory
-	notifier alert.Notifier
-	adminURL string // the panel's address for links in alerts; "" for none
-	now      func() time.Time
+	pool       *pgxpool.Pool
+	people     *people.Directory
+	attendance *attendance.Service
+	notifier   alert.Notifier
+	adminURL   string // the panel's address for links in alerts; "" for none
+	now        func() time.Time
 }
 
 // NewService: notifier tells the admins about reports (Telegram, or the log);
 // adminURL is the admin panel's address, e.g. https://admin.makonbook.uz.
-func NewService(pool *pgxpool.Pool, dir *people.Directory, notifier alert.Notifier, adminURL string) *Service {
-	return &Service{pool: pool, people: dir, notifier: notifier, adminURL: adminURL, now: time.Now}
+func NewService(pool *pgxpool.Pool, dir *people.Directory, att *attendance.Service, notifier alert.Notifier, adminURL string) *Service {
+	return &Service{pool: pool, people: dir, attendance: att, notifier: notifier, adminURL: adminURL, now: time.Now}
 }
 
 // Codes ----------------------------------------------------------------------
@@ -165,8 +167,8 @@ type Session struct {
 	ID       int64
 	Student  int32
 	DeviceID string
-	// first: its first request in a day or more.
-	first bool
+	// settled: it signed in a day ago or longer.
+	settled bool
 }
 
 // Authenticate finds the live session of a token. ErrUnauthenticated if none
@@ -183,14 +185,13 @@ func (s *Service) Authenticate(ctx context.Context, token string) (Session, erro
 	if err != nil {
 		return Session{}, err
 	}
-	first := s.now().Sub(row.LastSeenAt.Time) > 24*time.Hour
-	if first {
+	if s.now().Sub(row.LastSeenAt.Time) > 24*time.Hour {
 		if err := q.TouchSession(ctx, parentsdb.TouchSessionParams{ID: row.ID,
 			ExpiresAt: pgtype.Timestamptz{Time: s.now().Add(SessionTTL), Valid: true}}); err != nil {
 			return Session{}, err
 		}
 	}
-	return Session{ID: row.ID, Student: row.StudentClientID, DeviceID: row.DeviceID, first: first}, nil
+	return Session{ID: row.ID, Student: row.StudentClientID, DeviceID: row.DeviceID, settled: s.now().Sub(row.CreatedAt.Time) >= settled}, nil
 }
 
 // ChildOf is the session's child.
@@ -222,6 +223,11 @@ func (s *Service) Child(ctx context.Context, sess Session, today time.Time) (Chi
 		groups = []people.GroupInfo{}
 	}
 	return ChildView{Child: c, Groups: groups}, nil
+}
+
+// Attendance is the child's attendance table, as the student sees it.
+func (s *Service) Attendance(ctx context.Context, sess Session, today time.Time) ([]attendance.GroupAttendance, error) {
+	return s.attendance.StudentTable(ctx, sess.Student, today)
 }
 
 // Settings is what the office sets for the parents' part of the app.
@@ -266,19 +272,29 @@ func (s *Service) SetKnownOnly(ctx context.Context, by string, hours int) (Setti
 	return s.Settings(ctx)
 }
 
-// knownSince: a phone or a network counts as used before when it was a day
-// before the switch, so not by a code somebody found just before it.
-const knownSince = 24 * time.Hour
+const (
+	// networkLife: a network counts as used before for so long after a parent
+	// signed in from it, or used the app.
+	networkLife = 60 * 24 * time.Hour
+	// settled: a phone that signed in so long before the switch was used
+	// before; and so was the network of one that did, at once. A sign-in later
+	// than that may be with a code somebody found.
+	settled = 24 * time.Hour
+	// suspect: a network that typed so many wrong codes in the last day isn't
+	// known by a sign-in of that day.
+	suspect = 3
+)
 
 // Paused says until when a phone can't sign in, whatever the code: the switch
-// is on, and neither it nor its network was used before. nil: it can.
-func (s *Service) Paused(ctx context.Context, network, deviceID string) (*time.Time, error) {
+// is on, and neither it nor its network was used before. nil: it can. wrong:
+// how many wrong codes the network typed in the last day.
+func (s *Service) Paused(ctx context.Context, network, deviceID string, wrong int) (*time.Time, error) {
 	q := parentsdb.New(s.pool)
 	r, err := q.Settings(ctx)
 	if err != nil || !r.KnownOnlyUntil.Valid || !r.KnownOnlyUntil.Time.After(s.now()) {
 		return nil, err
 	}
-	known, err := q.UsedBefore(ctx, parentsdb.UsedBeforeParams{Network: hash(network), DeviceID: deviceID, Before: stamp(r.KnownOnlySince.Time.Add(-knownSince))})
+	known, err := q.UsedBefore(ctx, parentsdb.UsedBeforeParams{Network: hash(network), DeviceID: deviceID, Before: stamp(r.KnownOnlySince.Time.Add(-settled)), Since: stamp(s.now().Add(-networkLife)), Suspect: wrong >= suspect})
 	if err != nil || known {
 		return nil, err
 	}
@@ -286,10 +302,12 @@ func (s *Service) Paused(ctx context.Context, network, deviceID string) (*time.T
 	return &until, nil
 }
 
-// sawNetwork remembers that parents use the app from a network.
-func (s *Service) sawNetwork(ctx context.Context, network string) error {
+// SawNetwork remembers a network the app is used from. trusted: by a teacher,
+// an admin of the panel, or a parent's phone that signed in a day ago or
+// longer: it is known at once. Else by a sign-in just now.
+func (s *Service) SawNetwork(ctx context.Context, network string, trusted bool) error {
 	now := s.now()
-	return parentsdb.New(s.pool).SawNetwork(ctx, parentsdb.SawNetworkParams{Network: hash(network), Now: stamp(now), Forget: stamp(now.Add(-SessionTTL))})
+	return parentsdb.New(s.pool).SawNetwork(ctx, parentsdb.SawNetworkParams{Network: hash(network), Trusted: trusted, Now: stamp(now), Forget: stamp(now.Add(-networkLife))})
 }
 
 func stamp(t time.Time) pgtype.Timestamptz { return pgtype.Timestamptz{Time: t, Valid: true} }
