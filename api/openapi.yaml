@@ -17621,7 +17621,7 @@ components:
     HomeworkQuestion:
       type: object
       description: A question of a set, as its teacher sees it
-      required: [id, number, label, state, type, answer_kind, passage, stem, choices, figures, correct, accepted, answer, counts, explanation, domain, skill, difficulty, why, suggestions, page, cut, edited]
+      required: [id, number, label, state, type, answer_kind, passage, stem, choices, figures, correct, accepted, answer, counts, list_order, explanation, domain, skill, difficulty, why, suggestions, page, cut, edited]
       properties:
         id: { type: string, format: uuid }
         number: { type: integer, description: Its place in the set }
@@ -17645,6 +17645,10 @@ components:
               properties:
                 examples: { type: array, items: { type: string }, description: "Up to six ways of writing it that are right: 12,000 | 12000 | 12 000" }
                 note: { type: string, description: What else counts, or doesn't }
+        list_order:
+          type: [string, "null"]
+          enum: [any, ordered, named, null]
+          description: "An answer of several values: right in any order, only in this one, or each by its name (x = 2; y = 3). Null: one value"
         explanation: { type: string }
         domain: { type: string }
         skill: { type: string }
@@ -17656,7 +17660,7 @@ components:
             type: object
             required: [code, text]
             properties:
-              code: { type: string, enum: [answers_differ, key_differs, not_solved, no_answer, picture, unreadable] }
+              code: { type: string, enum: [answers_differ, key_differs, not_solved, no_answer, picture, unreadable, list_order] }
               text: { type: string }
         suggestions:
           type: array
@@ -17693,6 +17697,7 @@ components:
         explanation: { type: string }
         difficulty: { type: string, enum: [easy, medium, hard] }
         left_out: { type: boolean }
+        list_order: { type: string, enum: [any, ordered, named], description: "Finished work is marked again when it changes" }
         figures: { type: array, description: "Those kept; one left out goes, with its place in the text", items: { type: object, required: [key], properties: { key: { type: string }, alt: { type: string } } } }
     HomeworkQuestionChanged:
       type: object

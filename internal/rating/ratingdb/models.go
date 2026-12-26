@@ -992,32 +992,34 @@ type HomeworkSet struct {
 }
 
 type HomeworkSetQuestion struct {
-	ID          pgtype.UUID
-	SetID       pgtype.UUID
-	Number      int16
-	Label       string
-	Module      int16
-	Type        string
-	Passage     pgtype.Text
-	Stem        string
-	Choices     []byte
-	Figures     []byte
-	Correct     pgtype.Text
-	Accepted    []string
-	Explanation string
-	Domain      string
-	Skill       string
-	Difficulty  pgtype.Text
-	SourceKey   pgtype.Text
-	Solves      []byte
-	Flags       []string
-	Unclear     string
-	Page        pgtype.Int4
-	Cut         pgtype.Text
-	LeftOut     bool
-	CheckedAt   pgtype.Timestamptz
-	EditedAt    pgtype.Timestamptz
-	Version     int32
+	ID           pgtype.UUID
+	SetID        pgtype.UUID
+	Number       int16
+	Label        string
+	Module       int16
+	Type         string
+	Passage      pgtype.Text
+	Stem         string
+	Choices      []byte
+	Figures      []byte
+	Correct      pgtype.Text
+	Accepted     []string
+	Explanation  string
+	Domain       string
+	Skill        string
+	Difficulty   pgtype.Text
+	SourceKey    pgtype.Text
+	Solves       []byte
+	Flags        []string
+	Unclear      string
+	Page         pgtype.Int4
+	Cut          pgtype.Text
+	LeftOut      bool
+	CheckedAt    pgtype.Timestamptz
+	EditedAt     pgtype.Timestamptz
+	Version      int32
+	ListOrder    pgtype.Text
+	ListOrderSet bool
 }
 
 type HomeworkSetting struct {

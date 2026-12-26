@@ -47,6 +47,7 @@ type Fields struct {
 	Explanation *string            `json:"explanation"`
 	Difficulty  *string            `json:"difficulty"`
 	LeftOut     *bool              `json:"left_out"`
+	ListOrder   *string            `json:"list_order"` // any | ordered | named
 	Figures     *[]FigureEdit      `json:"figures"`
 }
 
@@ -183,6 +184,13 @@ func (in Fields) texts(x *own, content *bool) error {
 			}
 		}
 	}
+	if in.ListOrder != nil {
+		if !slices.Contains([]string{orderAny, orderGiven, orderNamed}, *in.ListOrder) {
+			return &InputError{"list_order is any, ordered or named."}
+		}
+		*content = true
+		x.ListOrder, x.ListOrderSet, x.orderNow = text(*in.ListOrder), true, true
+	}
 	if in.Difficulty != nil {
 		*content = true
 		x.Difficulty = text(*in.Difficulty)
@@ -306,7 +314,7 @@ func (s *Service) AddQuestion(ctx context.Context, teacher int32, set string, af
 		x.settle(s.now())
 		p := ownhomeworkdb.InsertQuestionParams{SetID: r.ID, Number: int16(at + 1), Module: 1, Type: x.Type, Passage: x.Passage, Stem: x.Stem, //nolint:gosec // small
 			Figures: []byte("[]"), Correct: x.Correct, Accepted: x.Accepted, Explanation: x.Explanation, Difficulty: x.Difficulty, Flags: x.Flags,
-			CheckedAt: x.CheckedAt, EditedAt: stamp(s.now())}
+			CheckedAt: x.CheckedAt, EditedAt: stamp(s.now()), ListOrder: x.ListOrder, ListOrderSet: x.ListOrderSet}
 		if p.Flags == nil {
 			p.Flags = []string{}
 		}

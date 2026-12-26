@@ -134,7 +134,8 @@ type Book interface {
 	SetOutcome(ctx context.Context, number int, o Outcome) error
 	// Short: fewer questions were read than the PDF seems to have; missing
 	// are the labels of the others, "" for one without, as far as known.
-	Short(ctx context.Context, read, seen int, missing []string) error
+	// skipped are numbers its row leaves out, which nobody saw.
+	Short(ctx context.Context, read, seen int, missing, skipped []string) error
 }
 
 // Outcome is a question's answer as its solutions and the source's key
@@ -271,6 +272,8 @@ type SolveOutput struct {
 	Domain     string `json:"domain"`
 	Skill      string `json:"skill"`
 	Difficulty string `json:"difficulty"`
+	// Ordered: "yes" or "no" for a homework's answer of several values.
+	Ordered string `json:"ordered,omitempty"`
 }
 
 // importState is what the steps found that isn't in the questions' rows.
@@ -289,6 +292,7 @@ type importState struct {
 	Part    *partRead `json:"part,omitempty"`
 	Got     int       `json:"got,omitempty"`
 	Missing []string  `json:"missing,omitempty"`
+	Skipped []string  `json:"skipped,omitempty"`
 }
 
 const (
@@ -401,13 +405,13 @@ func (s *Importer) Run(ctx context.Context, b Book, data []byte) error {
 			if st.Part == nil {
 				st.Part = &partRead{}
 			}
-			var missing []string
-			read, missing, err = s.readPart(ctx, part, b.Subject(), st.Read, m, st.Part, s.MaxQuestions-st.Got, func(pages int) error {
+			var missing, skipped []string
+			read, missing, skipped, err = s.readPart(ctx, part, b.Subject(), st.Read, m, st.Part, s.MaxQuestions-st.Got, func(pages int) error {
 				return save("read", pagesBefore+pages, allPages, Usage{})
 			})
 			if err == nil {
 				st.Got += len(read) - len(missing)
-				st.Missing = append(st.Missing, missing...)
+				st.Missing, st.Skipped = append(st.Missing, missing...), append(st.Skipped, skipped...)
 				for i := range read {
 					read[i] = allFigures(read[i])
 				}
@@ -590,8 +594,8 @@ func (s *Importer) Run(ctx context.Context, b Book, data []byte) error {
 		if s.Counter != nil {
 			got, seen = st.Got, st.Got+len(st.Missing)
 		}
-		if got < seen {
-			if err := b.Short(ctx, got, seen, st.Missing); err != nil {
+		if got < seen || len(st.Skipped) > 0 {
+			if err := b.Short(ctx, got, seen, st.Missing, st.Skipped); err != nil {
 				return err
 			}
 		}
@@ -1437,7 +1441,7 @@ func (s *Importer) solved(x Question, out SolveOutput) Solve {
 		sv.Answer, sv.Error = "", "its answer is too long to be typed"
 		return sv
 	}
-	sv.Domain, sv.Skill, sv.Difficulty = out.Domain, out.Skill, out.Difficulty
+	sv.Domain, sv.Skill, sv.Difficulty, sv.Ordered = out.Domain, out.Skill, out.Difficulty, out.Ordered
 	if x.Type == "mcq" {
 		sv.Answer = strings.ToUpper(sv.Answer)
 		if _, ok := x.Choices[sv.Answer]; !ok {

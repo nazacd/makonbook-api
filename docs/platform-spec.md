@@ -4189,9 +4189,11 @@ solutions), its steps kept in `homework_imports`, so a restart or **Try again** 
   a **second solution**, short and thought over longer, only where the PDF's own answer doesn't confirm the first, all of them in one request. There is no
   third: what still differs is the teacher's to decide;
 - **no question is lost without a word** (`internal/examtests/reading.go`): the first look's numbers aren't trusted. After the pages were read, their questions are listed once more; the pages the first look left out are looked at too. What is on
-  a list and wasn't read, or is a gap in a row of numbers, is asked for once more by its label. What still isn't there gets its place among the questions, to check ("Question 5 couldn't be read"), and the set's `note` and the notification say
+  a list and wasn't read, or is a gap in a row of numbers, is asked for once more by its label. The two looks may write labels differently (`Q1`, `No 1`, `I.1`, a Cyrillic а): they are compared in a normal form, then without a part's letter, and
+  where hardly any of a page's labels agree its questions are paired in order. An exercise's number beside its parts is no question. A sheet is refused only for what was read, never for the list, and `unclear` can't be tried again, since nothing would change but the bill.
+  A number the sheet's row leaves out and nobody saw is told in the `note` only ("The PDF seems to have no questions 3 and 6."). What was listed and still isn't there gets its place among the questions, to check ("Question 5 couldn't be read"), and the set's `note` and the notification say
   "The PDF seems to have 10 questions, we read 8: 5 and 9 are missing". A question read twice is there once; a picture named only in the text gets its place and a flag;
-- the PDF's own answers go to the questions with the same printed number and letter (`label`), never by counting where one could be missing;
+- the PDF's own answers go to the questions with the same printed number and letter (`label`), never by counting where one could be missing. A sheet lettered а, б, в, г whose key was read as a, b, c, d goes by the place in the alphabet; where two alphabets don't agree, no answer is taken;
 - at most 120 questions, counted as they are read; 60 % of a part must be read whole. An answer too long to type isn't cut: the question is to check;
 - when the provider doesn't answer (after several tries), the reading stops (`stopped`) and **goes on from there** when it is tried again: every answered request is kept, and none is paid for twice.
 
@@ -4213,7 +4215,7 @@ second one; thinking of 300 a page, 350 a question, and 600 the second time.
 Twice as much thinking makes it about $0.67. English texts and more questions a page cost more; the first real imports show what is true (`homework_costs`).
 
 The teacher gets a notification (kind `homework`, category `teaching`): "Ready to check", "Ready to give", or "Couldn't read" with a plain
-reason and what to do (`problem`: `no_questions`, `too_many_questions`, `too_many_pages`, `unreadable`, `unclear`, `stopped`, `ai_not_allowed`, `month_limit`; the last four can be
+reason and what to do (`problem`: `no_questions`, `too_many_questions`, `too_many_pages`, `unreadable`, `unclear`, `stopped`, `ai_not_allowed`, `month_limit`; the last three can be
 tried again).
 
 ### 46.4 Checking
@@ -4228,10 +4230,13 @@ tried again).
 What a question's accepted answers look like says how it is answered (`answer_kind`: `number`, `expression`, `list`, `equation`, `text`). Accepted answers have one reading; **a typed one that can be read in two ways is right when one of them is**.
 - **Numbers**: fractions, decimals, mixed numbers, `x = 5`; thousands with a comma, a space or neither; a decimal comma. `1,500` typed is 1500 or 1.5. An accepted `12,000` (three digits after the comma, no zero in front) is twelve thousand.
 - **Units**: an accepted `5 cm`, `25%`, `$12`, `60°` takes the number alone, and not another unit. An accepted 5 takes `5 cm` where the question asks for cm; one letter is a unit only where the question's words use it so.
-- **Lists** in any order, with `;`, a comma or "or"; `2,3` is 2 and 3 for a list. A point `(2, 3)` in its order. **Words**: capitals, a full stop, an article and the kind of apostrophe (ʻ ‘ ’ \` ') don't matter.
+- `+3`, `(3)`, `-(1/2)` and `±2` (for `-2; 2`) are finished answers. `5 < x` is `x > 5`.
+- **Lists** with `;`, a comma or "or"; `2,3` is 2 and 3 for a list. `list_order` says how they are compared: in **any** order, only in the one written (**ordered**: sorted, matched, the next terms), or each value by its **name** (`x = 2; y = 3`; without names, in that order; names always decide, whatever is stored). It is decided when the PDF
+  is read, by the question's words and by who solved it; where these two differ the order counts and the teacher is asked (`why: list_order`). One call changes it (`PATCH … {list_order}`), for finished work too; another answer has its order worked out again, unless the teacher chose it for one of the same kind. A point `(2, 3)` in its order. **Words**: capitals, a full stop, an article and the kind of apostrophe (ʻ ‘ ’ \` ') don't matter; the spaces between words do, and the article where the question is about articles or has a blank for the words.
 - **Expressions and equations** that aren't written the same go to the courses' marker (41.7), as `equal` and `same_equation`, in the form the question asks for (open, factorise, simplify, calculate; English, Russian, Uzbek), where the accepted answer is in it itself; else any
-  equal one is right.
-- **Not worked out**: 4 + 1 for 5, or the question's own expression typed back, equals the answer but isn't one. As in the courses the student is told kindly (`result.items[].note`: "Your answer has the right value, but it isn't finished. Open all the brackets."); in a homework, which
+  equal one is right. "Simplify" refuses what is still to be done (like terms, a fraction to reduce, 3 + 2(x + 1)), not another simple form (4(x + 2) for 4x + 8). Small letters side by side are a product where the question's maths has each of them; capitals are names (the angle ABC). "As a decimal", "as a fraction", "as a product of primes" and
+  "in standard form" are asked of the answer where the accepted one is written so.
+- **Not worked out**: 4 + 1 for 5, or the question's own expression typed back (also where nothing says what to do), equals the answer but isn't one. As in the courses the student is told kindly (`result.items[].note`: "Your answer has the right value, but it isn't finished. Open all the brackets."); in a homework, which
   is handed in once, it isn't right.
 
 The teacher sees under each typed answer how it will be marked (`counts`: ways of writing it that are right, and what else counts). The marker not answering: `503 marker_unavailable`, the answers saved, nothing handed in. No marker on the server, or an answer it can't
@@ -4281,7 +4286,7 @@ homework_reminders_off   (group_id → groups) by, created_at
 homework_sets            (id uuid) teacher_id, title, subject, state reading|failed|read, problem, note, file, file_name, file_sha, pages, page_files,
                          old_files, archived_at, created_at, updated_at
 homework_set_questions   (id uuid) set_id, number, label, module, type, passage, stem, choices, figures, correct, accepted, explanation, domain, skill,
-                         difficulty, source_key, solves, flags, unclear, page, cut, left_out, checked_at, edited_at, version
+                         difficulty, source_key, solves, flags, unclear, page, cut, left_out, checked_at, edited_at, version, list_order, list_order_set (00106)
 homework_imports         (id) set_id (null once deleted), teacher_id, pages, questions, step, done, total, data, error, model, attempts, …
 homework_costs           (import_id, month, step outline|read|count|key|pictures|solve|again) requests, tokens_in, tokens_out, cost_micro (millionths of a dollar)
 homework_uploads         (teacher_id, key) size, name, subject, title, set_id;  homework_upload_parts (upload_id, n) body
