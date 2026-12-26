@@ -50,9 +50,10 @@ var ErrNotReport = errors.New("not an SAT score report")
 // MaxFileSize is the largest file read; College Board's are about 60 KB.
 const MaxFileSize = 8 << 20
 
-// ReadPDF reads a score report. A PDF that isn't one, or has no text (a
-// picture of a report saved as PDF), is ErrNotReport.
-func ReadPDF(data []byte) (rep Report, err error) {
+// readPDF reads a score report in this process. A damaged file can keep it
+// busy for ever or end the process: ReadPDF is what the rest calls. A PDF
+// that isn't a report, or has no text, is ErrNotReport.
+func readPDF(data []byte) (rep Report, err error) {
 	if len(data) > MaxFileSize {
 		return Report{}, fmt.Errorf("%w: the file is too large", ErrNotReport)
 	}

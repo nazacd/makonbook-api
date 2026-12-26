@@ -942,6 +942,11 @@ checks itself when it starts and every ten minutes):
 A file the bot couldn't take (Telegram or the database failing) is tried
 again for about five minutes; then the sender is asked to send it again.
 
+Each PDF is read in a short-lived process of its own (`makonbook
+read-report`, at most 20 seconds and about 100 MB, inside the container's
+192 MB). "a PDF was given up" in the bot's log is a damaged file that ran into
+those limits: it was answered as not a report, and nothing needs doing.
+
 ### Online students
 
 A student HolliHop doesn't have in a group before the test (the online ones,

@@ -1,13 +1,35 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
+
+	"github.com/nazacd/makonbook-api/internal/satresults"
 )
+
+// TestMain: satresults.ReadPDF starts this program again as `makonbook
+// read-report`, with no environment.
+func TestMain(m *testing.M) {
+	if len(os.Args) == 2 && os.Args[1] == satresults.ReadCommand {
+		if err := run(context.Background(), os.Args[1:], os.Getenv, os.Stdout, os.Stderr); err != nil {
+			os.Exit(1)
+		}
+		os.Exit(0)
+	}
+	os.Exit(m.Run())
+}
+
+func TestReadReport(t *testing.T) {
+	if _, err := satresults.ReadPDF(t.Context(), []byte("not a PDF")); !errors.Is(err, satresults.ErrNotReport) {
+		t.Errorf("the reader's answer: %v", err)
+	}
+}
 
 func TestRunRejectsBadUsageBeforeLoadingConfig(t *testing.T) {
 	noEnv := func(string) string { return "" }
