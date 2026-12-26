@@ -110,6 +110,23 @@ func TestMonthsMoney(t *testing.T) {
 	}
 }
 
+// A cost that can't be written down stops the reading, to be tried again; its
+// questions aren't left to the teacher as if nobody could solve them.
+func TestCostNotWritten(t *testing.T) {
+	w := newWorld(t)
+	w.exec(`ALTER TABLE homework_costs ADD CONSTRAINT broken CHECK (step <> 'solve')`)
+	set := w.imported()
+	if p := obj(w.do(200, "GET", base+"/sets/"+set, w.teacher, nil)["problem"]); p["code"] != "stopped" || p["can_retry"] != true {
+		t.Fatalf("stopped: %v", p)
+	}
+	w.exec(`ALTER TABLE homework_costs DROP CONSTRAINT broken`)
+	w.do(200, "POST", base+"/sets/"+set+"/retry", w.teacher, nil)
+	w.work()
+	if x := w.do(200, "GET", base+"/sets/"+set, w.teacher, nil); x["state"] != "check" || x["to_check"] != 3.0 {
+		t.Errorf("went on: %v", x)
+	}
+}
+
 // What the requests running now may cost is held back from the others.
 func TestHold(t *testing.T) {
 	w := newWorld(t)
