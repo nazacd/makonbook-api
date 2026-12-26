@@ -2553,6 +2553,13 @@ agree**. The PDF is read for the name, the test date, the total, the two section
   than its test. Always set aside, with what is wrong.
 - `picture`: a photo or screenshot from the history, read by a person.
 
+**A damaged file can't stop the reading.** The library that reads the PDFs goes round for ever on some damaged files and
+asks for all the memory on others, so each PDF is read in a process of its own (the same program, `makonbook read-report`,
+with no settings or secrets), which may take 80 MB on top of what it starts with and is killed after 20 seconds. A PDF
+that ends it is unreadable, like any that isn't a report; the bot's log says "a PDF was given up". The teachers' homework
+reads its PDFs with PDFium instead: it needs over 300 MB, and leaves out text drawn over the same text, by which an
+edited report is known.
+
 The same sitting sent twice is one result: the same locator, else the same date and scores with an alike name (or the
 same sender when a name is missing). A better copy (a PDF after a picture) replaces the file; every message it came in
 is kept (`sat_posts`, with a link to it in Telegram).
@@ -2636,6 +2643,7 @@ A Telegram bot in the results group (an admin, or Group Privacy off), long polli
   not ours (the office marked it so), or not counted (unreadable, or not College Board's original report, and why); a
   counted one also gets a 🏆 reaction;
 - a **picture** gets one reply asking for the PDF (once an album, once an hour a sender);
+- a PDF that can't be read (damaged, or over the limits of 37.2) is answered as not a report, and the next one is taken;
 - a file it can't take (Telegram or the database failing) is tried again, up to six times over about five minutes, and
   the sender is then asked to send it again;
 - `/status@<the bot>` in the group answers whether it reads the group, and what to change if not;

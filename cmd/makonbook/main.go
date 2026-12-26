@@ -115,6 +115,11 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout,
 	if len(args) == 1 && args[0] == "healthcheck" {
 		return healthcheck(ctx, getenv("HTTP_ADDR"))
 	}
+	// One score report, read apart from the results bot (satresults.ReadPDF
+	// starts it, with an empty environment).
+	if len(args) == 1 && args[0] == satresults.ReadCommand {
+		return satresults.ReadChild(os.Stdin, stdout)
+	}
 	if !validArgs(args) {
 		return errUsage
 	}

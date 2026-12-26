@@ -89,10 +89,12 @@ type Service struct {
 	run *RematchRun // the latest Match again since the API started
 
 	names NameChecker // Claude, checking names under sureName (nil: off)
+
+	read func(ctx context.Context, data []byte) (Report, error) // ReadPDF
 }
 
 func NewService(pool *pgxpool.Pool, hh HolliHop) *Service {
-	s := &Service{pool: pool, places: places.NewService(pool), now: time.Now}
+	s := &Service{pool: pool, places: places.NewService(pool), now: time.Now, read: ReadPDF}
 	s.lib = &library{hh: hh, now: func() time.Time { return s.now() }}
 	return s
 }
@@ -200,7 +202,10 @@ func (s *Service) Ingest(ctx context.Context, c Certificate) (Ingested, error) {
 		f.validity, f.problems = Inconsistent, c.Problems
 	}
 	if f.rep == nil {
-		rep, err := ReadPDF(c.Data)
+		rep, err := s.read(ctx, c.Data)
+		if err != nil && !errors.Is(err, ErrNotReport) {
+			return Ingested{}, err // not the file's doing: it is tried again
+		}
 		if err != nil {
 			post.Outcome = PostUnreadable
 			if _, err := q.AddPost(ctx, post); err != nil {

@@ -2,6 +2,7 @@ package satresults
 
 import (
 	"bytes"
+	"compress/zlib"
 	"errors"
 	"fmt"
 	"strings"
@@ -17,6 +18,8 @@ type paper struct {
 	producer, creator, title       string
 	sizes                          [2]float64 // the total's and the sections' type
 	overName, overTotal            string     // text drawn over the name, a second total
+	drawing                        string     // drawn before the text
+	packed                         bool       // the page is compressed
 }
 
 func goodPaper() paper {
@@ -30,6 +33,7 @@ func goodPaper() paper {
 // text: the header lines, then each score above its range.
 func fakePDF(p paper) []byte {
 	var c strings.Builder
+	c.WriteString(p.drawing)
 	text := func(size, x, y float64, s string) {
 		fmt.Fprintf(&c, "BT /F1 %.1f Tf %.1f %.1f Td (%s) Tj ET\n", size, x, y, s)
 	}
@@ -49,14 +53,21 @@ func fakePDF(p paper) []byte {
 	if p.overName != "" { // an editor draws its text last, over the page's own
 		text(9, 430, 760, p.overName)
 	}
-	stream := c.String()
+	stream, filter := c.String(), ""
+	if p.packed {
+		var z bytes.Buffer
+		w := zlib.NewWriter(&z)
+		_, _ = w.Write([]byte(stream)) // to memory
+		_ = w.Close()
+		stream, filter = z.String()+"\n", " /Filter /FlateDecode"
+	}
 
 	objs := []string{
 		"<< /Type /Catalog /Pages 2 0 R >>",
 		"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
 		"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>",
 		"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
-		fmt.Sprintf("<< /Length %d >>\nstream\n%sendstream", len(stream), stream),
+		fmt.Sprintf("<< /Length %d%s >>\nstream\n%sendstream", len(stream), filter, stream),
 		fmt.Sprintf("<< /Producer (%s) /Creator (%s) /Title (%s) /CreationDate (D:20260330120000Z) >>", p.producer, p.creator, p.title),
 	}
 	var b bytes.Buffer
@@ -78,7 +89,7 @@ func fakePDF(p paper) []byte {
 var now = time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC)
 
 func TestReadPDF(t *testing.T) {
-	rep, err := ReadPDF(fakePDF(goodPaper()))
+	rep, err := ReadPDF(t.Context(), fakePDF(goodPaper()))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -109,7 +120,7 @@ func TestCheck(t *testing.T) {
 	} {
 		p := goodPaper()
 		c.edit(&p)
-		rep, err := ReadPDF(fakePDF(p))
+		rep, err := ReadPDF(t.Context(), fakePDF(p))
 		if err != nil {
 			t.Errorf("%s: %v", c.name, err)
 			continue
@@ -125,7 +136,7 @@ func TestNotReport(t *testing.T) {
 	p := goodPaper()
 	p.name, p.admin = "", ""
 	for name, data := range map[string][]byte{"no name": fakePDF(p), "not a PDF": []byte("hello"), "empty": nil} {
-		if _, err := ReadPDF(data); !errors.Is(err, ErrNotReport) {
+		if _, err := ReadPDF(t.Context(), data); !errors.Is(err, ErrNotReport) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
