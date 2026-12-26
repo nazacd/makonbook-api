@@ -157,7 +157,7 @@ function Problems() {
           <span>
             {t(PROBLEMS[p.code].todo)} {t('PDFs wait since {when}. They are read by themselves afterwards.', { when: dateTime(p.since) })}
           </span>
-          {p.message && <span className="small muted">{p.message}</span>}
+          {p.message && <span className="small muted" style={{ display: 'block' }}>{p.message}</span>}
         </Notice>
       ))}
     </>
