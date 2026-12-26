@@ -189,7 +189,7 @@ func (in Fields) texts(x *own, content *bool) error {
 			return &InputError{"list_order is any, ordered or named."}
 		}
 		*content = true
-		x.ListOrder = text(*in.ListOrder)
+		x.ListOrder, x.ListOrderSet, x.orderNow = text(*in.ListOrder), true, true
 	}
 	if in.Difficulty != nil {
 		*content = true
@@ -314,7 +314,7 @@ func (s *Service) AddQuestion(ctx context.Context, teacher int32, set string, af
 		x.settle(s.now())
 		p := ownhomeworkdb.InsertQuestionParams{SetID: r.ID, Number: int16(at + 1), Module: 1, Type: x.Type, Passage: x.Passage, Stem: x.Stem, //nolint:gosec // small
 			Figures: []byte("[]"), Correct: x.Correct, Accepted: x.Accepted, Explanation: x.Explanation, Difficulty: x.Difficulty, Flags: x.Flags,
-			CheckedAt: x.CheckedAt, EditedAt: stamp(s.now()), ListOrder: x.ListOrder}
+			CheckedAt: x.CheckedAt, EditedAt: stamp(s.now()), ListOrder: x.ListOrder, ListOrderSet: x.ListOrderSet}
 		if p.Flags == nil {
 			p.Flags = []string{}
 		}

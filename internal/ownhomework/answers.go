@@ -195,14 +195,16 @@ func unitOf(raw string) (name string, known bool) {
 type prompt struct {
 	words string // its text without the maths, small letters
 	whole string // all of it, small letters
+	maths string // its maths, as it is written
 	order string // how its lists are compared (listOrder); "": as the words say
 }
 
 var mathsPart = regexp.MustCompile(`(?s)\\\(.*?\\\)|\\\[.*?\\\]`)
 
 func askedBy(stem string) prompt {
+	maths := commandTeX.ReplaceAllString(strings.Join(mathsPart.FindAllString(stem, -1), " "), " ")
 	stem = strings.ToLower(oneSign.Replace(stem))
-	return prompt{words: mathsPart.ReplaceAllString(stem, " "), whole: stem}
+	return prompt{maths: maths, words: mathsPart.ReplaceAllString(stem, " "), whole: stem}
 }
 
 // split takes the unit off an answer: its number, its unit's name, "" for
@@ -383,29 +385,24 @@ func (q prompt) kindOf(accepted []string) string {
 	return best
 }
 
-var sideBySide = regexp.MustCompile(`^[a-zA-Z]{2,4}$`)
+var sideBySide = regexp.MustCompile(`^[a-z]{2,4}$`)
 
 // product: letters side by side are a product where each of them stands for a
 // number in the question's maths: xy for a rectangle with sides x and y.
+// Capitals are names: the angle ABC, the vector AB, who came first.
 func (q prompt) product(s string) bool {
 	if !sideBySide.MatchString(s) {
 		return false
 	}
-	letters := map[rune]bool{}
-	for _, part := range mathsPart.FindAllString(q.whole, -1) {
-		for _, r := range commandTeX.ReplaceAllString(part, " ") {
-			letters[r] = true
-		}
-	}
-	for _, r := range strings.ToLower(s) {
-		if !letters[r] {
+	for _, r := range s {
+		if !strings.ContainsRune(q.maths, r) {
 			return false
 		}
 	}
 	return true
 }
 
-var commandTeX = regexp.MustCompile(`\\[a-z]+|\\[()\[\]]`)
+var commandTeX = regexp.MustCompile(`\\[A-Za-z]+|\\[()\[\]]`)
 
 func kindOf(accepted []string) string { return prompt{}.kindOf(accepted) }
 
@@ -470,13 +467,53 @@ func asLine(s string) string {
 	return blanks.ReplaceAllString(strings.TrimSpace(s), " ")
 }
 
+// noBrackets drops the brackets around a product or a power, to compare how
+// two expressions are written: (x^3)/x is x^3/x.
+func noBrackets(s string) string {
+	for from := 0; ; {
+		open := strings.IndexByte(s[from:], '(')
+		if open < 0 {
+			return s
+		}
+		open += from
+		depth, end, sum := 0, -1, false
+		for i := open; i < len(s) && end < 0; i++ {
+			switch s[i] {
+			case '(':
+				depth++
+			case ')':
+				if depth--; depth == 0 {
+					end = i
+				}
+			case '+', '-':
+				sum = sum || (depth == 1 && i > open+1)
+			}
+		}
+		if end < 0 {
+			return s
+		}
+		if sum || (open > 0 && s[open-1] >= 'a' && s[open-1] <= 'z') { // sqrt(3)
+			from = open + 1
+			continue
+		}
+		s = s[:open] + s[open+1:end] + s[end+1:]
+	}
+}
+
 // typedBack: the answer is the question's own expression, still to be worked
 // out.
 func (q prompt) typedBack(given string) bool {
+	g, all := noBrackets(asLine(given)), noBrackets(asLine(q.whole))
 	if form, _ := q.task(); form == "" {
-		return false
+		// Nothing says what to do: only the whole of the question's maths, and
+		// no number, which may just be written another way.
+		if len(readings(given)) > 0 || !strings.ContainsAny(g[min(1, len(g)):], "+-*/^(") {
+			return false
+		}
+		return slices.ContainsFunc(mathsPart.FindAllString(q.whole, -1), func(part string) bool {
+			return strings.Trim(noBrackets(asLine(part)), " =?.") == g
+		})
 	}
-	g, all := asLine(given), asLine(q.whole)
 	if len(g) < 3 || !strings.ContainsAny(g[1:], "+-*/^(") {
 		return false
 	}
@@ -532,6 +569,13 @@ func (s *Service) Grade(ctx context.Context, q practice.PackageQuestion, answer 
 func (s *Service) grade(ctx context.Context, q prompt, accepted []string, answer string) (practice.Mark, error) {
 	var best practice.Mark
 	var down error
+	// x = 3; y = 2 is compared with the accepted answer that has the names, not
+	// with 2; 3 beside it.
+	if namesOf(items(blanks.ReplaceAllString(oneSign.Replace(answer), " "), 0)) != nil {
+		if named := slices.DeleteFunc(slices.Clone(accepted), func(a string) bool { return namesOf(items(plain(a), 0)) == nil }); len(named) > 0 {
+			accepted = named
+		}
+	}
 	for _, want := range accepted {
 		m, err := s.same(ctx, q, want, answer)
 		switch {
@@ -562,6 +606,9 @@ func (s *Service) same(ctx context.Context, q prompt, want, given string) (pract
 	ok := practice.Mark{Right: true}
 	w, g := plain(want), plain(given)
 	kind := q.kindOne(w)
+	if q.product(w) {
+		g = strings.ToLower(g) // a phone begins with a capital
+	}
 	if tight(w) == tight(g) && (kind != kindText || !hasWord(w)) {
 		return ok, nil
 	}
@@ -570,6 +617,9 @@ func (s *Service) same(ctx context.Context, q prompt, want, given string) (pract
 	}
 	if kind != kindText && q.typedBack(g) {
 		_, told := q.task()
+		if told == "" {
+			told = "Work it out to the end."
+		}
 		return notFinished(told), nil
 	}
 	switch kind {
@@ -783,10 +833,10 @@ func (q prompt) listOrder(want string) string {
 
 func (q prompt) orderOf(want string) string {
 	switch {
-	case q.order != "" && (q.order != orderNamed || namesOf(items(want, 0)) != nil):
-		return q.order
 	case namesOf(items(want, 0)) != nil:
-		return orderNamed
+		return orderNamed // names decide, whatever is stored
+	case q.order != "" && q.order != orderNamed:
+		return q.order
 	case ordering.MatchString(strings.NewReplacer("in order to", "", "order of operations", "").Replace(q.words)) && !strings.Contains(want, "±"):
 		return orderGiven
 	}
@@ -948,6 +998,16 @@ func (s *Service) sameExpression(ctx context.Context, q prompt, want, given stri
 	if err != nil {
 		return practice.Mark{}, err
 	}
+	if form == "simplify" && m.Result != marker.Wrong && strings.Contains(given, "/") && hasUnknown(given) {
+		// Its rule goes by length, and lets x^3/x pass for x^2.
+		r, err := s.mark(ctx, "reduce", "equal", "expr", want, given)
+		if err != nil {
+			return practice.Mark{}, err
+		}
+		if r.Result == marker.Form && len(r.Parts) > 0 && r.Parts[0].Message == "Reduce the fraction." {
+			return notFinished("Reduce the fraction."), nil
+		}
+	}
 	switch m.Result {
 	case marker.Right:
 		return practice.Mark{Right: true}, nil
@@ -955,7 +1015,7 @@ func (s *Service) sameExpression(ctx context.Context, q prompt, want, given stri
 		if len(m.Parts) > 0 && m.Parts[0].Message != "" {
 			told = m.Parts[0].Message
 		}
-		if form == "simplify" && !slices.Contains(notSimple, told) {
+		if form == "simplify" && !slices.Contains(notSimple, told) && (told != "Open the brackets." || oneProduct(given)) {
 			return practice.Mark{Right: true}, nil // another simple form: 4(x+2) for 4x+8
 		}
 		return notFinished(told), nil
@@ -963,10 +1023,26 @@ func (s *Service) sameExpression(ctx context.Context, q prompt, want, given stri
 	return practice.Mark{}, nil
 }
 
+// oneProduct: 4(x+2) is as simple as 4x+8; 3+2(x+1) isn't finished.
+func oneProduct(s string) bool {
+	depth := 0
+	for i, r := range tight(s) {
+		switch {
+		case r == '(':
+			depth++
+		case r == ')':
+			depth--
+		case depth == 0 && i > 0 && (r == '+' || r == '-' || r == '/'):
+			return false
+		}
+	}
+	return true
+}
+
 // notSimple are the marker's reasons that something is still to be done. Its
 // others are matters of taste, which a teacher's sheet doesn't settle.
 var notSimple = []string{"Calculate the numbers to the end.", "Collect like terms.", "Use the rules of powers: write each base once.", "Use the rules of powers to remove the brackets.",
-	"Reduce the fraction.", "Simplify the root.", "This is the exercise. Write the answer in the asked form."}
+	"Reduce the fraction.", "Simplify the root.", "Simplify it more.", "Write it as one fraction.", "This is the exercise. Write the answer in the asked form."}
 
 var (
 	bars    = regexp.MustCompile(`\|([^|]+)\|`)

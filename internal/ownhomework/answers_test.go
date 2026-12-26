@@ -67,6 +67,12 @@ var typedAnswers = []typed{
 	{ascending, "1, 2, 3", "3, 1, 2", wrong}, {ascending, "1, 2, 3", "1; 2; 3", right}, {ascending, "1, 2, 3", "1,2,3", right}, {"Расположите в порядке убывания.", "3; 2; 1", "1; 2; 3", wrong}, {"O'sish tartibida yozing.", "1; 2; 3", "3; 2; 1", wrong},
 	{"Match the words with their meanings.", "b, a, c", "a, b, c", wrong}, {"Match the words with their meanings.", "b, a, c", "b; a; c", right}, {"In order to pass, which must be true?", "a, c", "c, a", right}, {"Mind the order of operations.", "2; -3", "-3; 2", right},
 	{"Solve the system.", "x = 2; y = 3", "x = 3; y = 2", wrong}, {"Solve the system.", "x = 2; y = 3", "y = 3; x = 2", right}, {"Solve the system.", "x = 2; y = 3", "x=2,y=3", right}, {"", "x=2,y=3", "y=3, x=2", right}, {"", "a=4, b=1", "a = 1, b = 4", wrong},
+	// Names in capitals are no products: an angle, a vector, who came first.
+	{`Name the largest angle, \(\angle ABC\) or \(\angle BAC\).`, "BAC", "ABC", wrong}, {`Name the largest angle, \(\angle ABC\) or \(\angle BAC\).`, "BAC", "bac", right}, {`Which vector is it, \(\vec{AB}\) or \(\vec{BA}\)?`, "AB", "BA", wrong},
+	{`In what order do they finish, \(A\), \(B\), \(C\)?`, "BCA", "ABC", wrong}, {`The triangle \(PQR\) equals which?`, "QPR", "PQR", wrong},
+	// The question typed back, also where nothing says what to do.
+	{`Simplify \(\frac{x^3}{x}\).`, "x^2", "x^3/x", unfinished}, {`Simplify \(\frac{x^3}{x}\).`, "x^2", "(x^3)/x", unfinished}, {`Simplify \(\frac{(x-3)(x+3)}{x-3}\).`, "x+3", "(x-3)(x+3)/(x-3)", unfinished}, {`Simplify \(\frac{x}{2x^2}\).`, "1/(2x)", "x/(2x^2)", unfinished},
+	{`Simplify \(3+2(x+1)\).`, "2x+5", "3+2(x+1)", unfinished}, {`\(\frac{x^3}{x} = \)`, "x^2", "x^3/x", unfinished}, {`The slope is \(\frac{2}{4}\). What is it?`, "1/2", "2/4", right},
 	{"", "x = 2; y = 3", "2; 3", right}, {"", "x = 2; y = 3", "3; 2", wrong}, {"", "x = 2; y = 3", "(2; 3)", right}, {"", "x = 2; y = 3", "a = 2; b = 3", wrong}, {"", "x = 2; y = 3", "x = 2", wrong},
 	// Inequalities, written from either side.
 	{"", "x > 5", "5 < x", right}, {"", "x > 5", "x>5", right}, {"", "x > 5", "x >= 5", wrong}, {"", "x > 5", "5 > x", wrong}, {"", "2 < x < 5", "5 > x > 2", right}, {"", "x ≤ 1/2", "0.5 >= x", right},
@@ -98,6 +104,10 @@ var realAnswers = []typed{
 	{`Simplify \(a^{-3}\).`, "1/a^3", "1/(a*a*a)", unfinished}, {`Simplify \(4(x+1)+4\).`, "4x+8", "4(x+2)", right}, {`Simplify \(a^2/a^5\).`, "1/a^3", "a^-3", right},
 	{"Write 12 as a product of prime factors.", "2^2*3", "12", unfinished}, {"Write 12 as a product of prime factors.", "2^2*3", "4*3", unfinished}, {"Write 12 as a product of prime factors.", "2^2*3", "3*2*2", right}, {"Write 32000 in standard form.", "3.2*10^4", "32000", unfinished}, {"Write 32000 in standard form.", "3.2*10^4", "10^4 * 3.2", right},
 	{"Solve.", "3", "+3", right}, {"Solve.", "-2; 2", "±√4", unfinished},
+	{"Simplify.", "x^2", "x^3/x", unfinished}, {"Simplify.", "x+3", "(x-3)(x+3)/(x-3)", unfinished}, {"Simplify.", "x+1", "x(x+1)/x", unfinished}, {"Simplify.", "2x+5", "3+2(x+1)", unfinished}, {"Simplify.", "4ab", "a^2+2ab+b^2-(a-b)^2", unfinished},
+	{"Simplify.", "x/z", "(x/y)/(z/y)", unfinished}, {"Simplify.", "4x+8", "4(x+2)", right}, {"Simplify.", "4x+8", "8+4x", right}, {"Simplify.", "x^2-1", "(x-1)(x+1)", right}, {"Simplify.", "3", "(3)", right}, {"Simplify.", "-2; 2", "±2", right}, {"Simplify.", "x", "+x", right},
+	{"Simplify.", "1/a^3", "a^-3", right}, {"Simplify.", "sqrt(2)/2", "1/sqrt(2)", right}, {"Simplify.", "2sqrt(3)", "sqrt(12)", unfinished}, {"Simplify.", "x/(x+1)", "x/(1+x)", right},
+	{`Two sides are \(x\) and \(y\).`, "xy", "Yx", right},
 	{"", "2√3", "√12", right}, {"", "√(x+1)", "sqrt(1+x)", right}, {"", "|x-1|+2", "2+|1-x|", right}, {"", "2π", "2pi", right}, {"", "y=x²", "x^2 - y = 0", right}, {"", "x/2", "0.5x", right},
 	{"Solve.", "4", "√16", unfinished}, {"Solve.", "9", "3^2", unfinished},
 	{`Раскройте скобки: \((x+1)^2\).`, "x^2+2x+1", "(x+1)^2", unfinished}, {`Раскройте скобки: \((x+1)^2\).`, "x^2+2x+1", "1 + 2x + x^2", right},
@@ -106,6 +116,27 @@ var realAnswers = []typed{
 	{`Simplify \(2x + 3x\).`, "5x", "2x + 3x", unfinished}, {`Simplify \(2x + 3x\).`, "5x", "3x+2x", unfinished}, {`Simplify \(2x + 3x\).`, "5x", "x*5", right}, {`Simplify \(\sqrt{12}\).`, "2sqrt(3)", "√12", unfinished}, {`Simplify \(\sqrt{12}\).`, "2sqrt(3)", "2√3", right},
 	// The accepted answer itself isn't in the form asked for: any equal one is right.
 	{`Open the brackets: \(2(x+1)\).`, "2(x+1)", "2x+2", right},
+}
+
+// Named values are compared by their names, whatever is stored, and also beside
+// an answer without them.
+func TestNamesDecide(t *testing.T) {
+	down := false
+	s := &Service{marker: fakeMarker(t, &down)}
+	for _, c := range []struct {
+		accepted []string
+		order    string
+		given    string
+		right    bool
+	}{
+		{[]string{"x = 2; y = 3"}, "any", "x=3; y=2", false}, {[]string{"x = 2; y = 3"}, "any", "y=3; x=2", true}, {[]string{"x = 2; y = 3"}, "ordered", "y=2; x=3", false}, {[]string{"x = 2; y = 3"}, "ordered", "y=3; x=2", true},
+		{[]string{"2; 3", "x = 2; y = 3"}, "any", "x=3; y=2", false}, {[]string{"2; 3", "x = 2; y = 3"}, "any", "3; 2", true}, {[]string{"2; 3"}, "any", "x=3; y=2", true}, {[]string{"1; 2; 3"}, "ordered", "1; 3; 2", false}, {[]string{"1; 2; 3"}, "any", "1; 3; 2", true},
+	} {
+		m, err := s.Grade(t.Context(), practice.PackageQuestion{Type: "grid_in", Accepted: c.accepted, Own: true, ListOrder: c.order}, c.given)
+		if err != nil || m.Right != c.right {
+			t.Errorf("%q for %q (%s): %v %v", c.given, c.accepted, c.order, m, err)
+		}
+	}
 }
 
 func (c typed) question() practice.PackageQuestion {
@@ -126,7 +157,7 @@ func markAll(t *testing.T, s *Service, cases []typed) {
 		if err != nil || got != c.want || (m.Right && m.Note != "") {
 			t.Errorf("%q for %q (%s): %s, want %s (%q %v)", c.given, c.accepted, c.stem, got, c.want, m.Note, err)
 		}
-		if got == unfinished && !strings.HasPrefix(m.Note, "Your answer has the right value") {
+		if got == unfinished && (!strings.HasPrefix(m.Note, rightValue) || len(m.Note) < len(rightValue)+10) {
 			t.Errorf("%q: told %q", c.given, m.Note)
 		}
 	}

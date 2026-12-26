@@ -90,6 +90,54 @@ type own struct {
 	figures []examtests.Figure
 	solves  []examtests.Solve
 	choices map[string]string
+	// orderNow: the teacher says with this change how a list is compared.
+	orderNow bool
+}
+
+// listKind is what kind of list an answer is: named values, others, none.
+func (x own) listKind() string {
+	if len(x.Accepted) == 0 {
+		return ""
+	}
+	switch askedBy(x.asks()).listOrder(x.Accepted[0]) {
+	case "":
+		return ""
+	case orderNamed:
+		return orderNamed
+	}
+	return kindList
+}
+
+// newOrder decides the order of a changed answer anew, unless the teacher chose
+// it for an answer of this kind.
+func (x *own) newOrder(was own) {
+	if x.orderNow || slices.Equal(x.Accepted, was.Accepted) || (x.ListOrderSet && x.listKind() == was.listKind()) {
+		return
+	}
+	x.ListOrder, x.ListOrderSet = pgtype.Text{}, false
+	if len(x.Accepted) > 0 {
+		order, _ := decideOrder(x.asks(), x.Accepted[0], x.solves)
+		x.ListOrder = text(order)
+	}
+}
+
+// decideOrder decides how a list answer is compared. The question's words and
+// who solved it both have a say; where they differ the order counts, and it
+// isn't sure.
+func decideOrder(asks, accepted string, solves []examtests.Solve) (order string, sure bool) {
+	order = askedBy(asks).listOrder(accepted)
+	if order != orderAny && order != orderGiven {
+		return order, true
+	}
+	for _, sv := range solves {
+		if sv.Error == "" && (sv.Ordered == "yes" || sv.Ordered == "no") {
+			if (sv.Ordered == "yes") != (order == orderGiven) {
+				return orderGiven, false
+			}
+			break
+		}
+	}
+	return order, true
 }
 
 func read(r ownhomeworkdb.HomeworkSetQuestion) own {
@@ -572,6 +620,7 @@ func (s *Service) edit(ctx context.Context, teacher int32, set, id string, fn fu
 		if err != nil {
 			return err
 		}
+		x.newOrder(was)
 		if was.complete() && !x.complete() {
 			if given, err := q.QuestionGiven(ctx, ownhomeworkdb.QuestionGivenParams{SetID: r.ID, QuestionID: u}); err != nil {
 				return err
@@ -610,7 +659,7 @@ func notRead(r ownhomeworkdb.HomeworkSet) error {
 
 func (s *Service) save(ctx context.Context, q *ownhomeworkdb.Queries, x own, content bool) (own, error) {
 	p := ownhomeworkdb.UpdateQuestionParams{ID: x.ID, Type: x.Type, Passage: x.Passage, Stem: x.Stem, Correct: x.Correct, Accepted: x.Accepted,
-		Explanation: x.Explanation, Difficulty: x.Difficulty, LeftOut: x.LeftOut, CheckedAt: x.CheckedAt, ListOrder: x.ListOrder, Content: content}
+		Explanation: x.Explanation, Difficulty: x.Difficulty, LeftOut: x.LeftOut, CheckedAt: x.CheckedAt, ListOrder: x.ListOrder, ListOrderSet: x.ListOrderSet, Content: content}
 	if x.Type == "mcq" {
 		p.Choices, _ = json.Marshal(x.choices)
 	}

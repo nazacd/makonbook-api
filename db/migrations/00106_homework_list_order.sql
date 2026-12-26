@@ -5,6 +5,9 @@
 -- read, changed by the teacher.
 SET LOCAL lock_timeout = '5s';
 ALTER TABLE homework_set_questions ADD COLUMN list_order text CHECK (list_order IN ('any', 'ordered', 'named'));
+-- The teacher chose it: another answer of the same kind keeps it.
+ALTER TABLE homework_set_questions ADD COLUMN list_order_set boolean NOT NULL DEFAULT false;
 
 -- +goose Down
+ALTER TABLE homework_set_questions DROP COLUMN list_order_set;
 ALTER TABLE homework_set_questions DROP COLUMN list_order;

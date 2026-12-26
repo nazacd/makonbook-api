@@ -165,6 +165,28 @@ func TestListOrder(t *testing.T) {
 		t.Errorf("marked again: %v", i)
 	}
 	w.refused(422, CodeInvalid, "PATCH", base+"/sets/"+set+"/questions/"+id, w.teacher, body{"list_order": "some"})
+
+	// Another answer of the same kind keeps what the teacher chose; of another
+	// kind, or where only the reading had decided, the order is worked out again.
+	change := func(id string, in body) any {
+		t.Helper()
+		return obj(w.do(200, "PATCH", base+"/sets/"+set+"/questions/"+id, w.teacher, in)["question"])["list_order"]
+	}
+	if o := change(id, body{"accepted": []string{"1; 2; 4"}}); o != "any" {
+		t.Errorf("the teacher's choice: %v", o)
+	}
+	if o := change(id, body{"accepted": []string{"x = 1; y = 2"}}); o != "named" {
+		t.Errorf("names: %v", o)
+	}
+	if o := change(id, body{"accepted": []string{"1; 2; 3"}}); o != "ordered" { // as it was read
+		t.Errorf("worked out again: %v", o)
+	}
+	if o := change(qs[0]["id"].(string), body{"accepted": []string{"5"}}); o != nil {
+		t.Errorf("one value: %v", o)
+	}
+	if o := change(id, body{"accepted": []string{"3; 4"}, "list_order": "any"}); o != "any" {
+		t.Errorf("both at once: %v", o)
+	}
 }
 
 // Pages the first look left out are looked at too.

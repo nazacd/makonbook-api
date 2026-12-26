@@ -148,9 +148,6 @@ type Outcome struct {
 	Skill       string
 	Difficulty  *string
 	Flags       []string
-	// Ordered: whether the order of an answer of several values counts, as
-	// who solved it says (a homework's); nil: not said.
-	Ordered *bool
 }
 
 // Reader is Claude as the import uses it: each method is one request.
@@ -1541,10 +1538,6 @@ func (s *Importer) decide(x Question) Outcome {
 	for _, sv := range ok {
 		if chosen != "" && same(sv.Answer, chosen) {
 			p.Explanation = sv.Solution
-			if sv.Ordered == "yes" || sv.Ordered == "no" {
-				ordered := sv.Ordered == "yes"
-				p.Ordered = &ordered
-			}
 			if sv.Domain != "" {
 				p.Domain, p.Skill = clip(sv.Domain, 120), clip(sv.Skill, 120)
 			}

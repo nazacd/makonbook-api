@@ -409,9 +409,8 @@ func (b *setBook) SetOutcome(ctx context.Context, number int, o examtests.Outcom
 		Explanation: o.Explanation, Domain: o.Domain, Skill: o.Skill, Difficulty: textArg(o.Difficulty), Flags: o.Flags})
 }
 
-// orderOf decides how a list answer is compared. The question's words and who
-// solved it both have a say; where they differ the order counts, and the teacher
-// is asked.
+// orderOf decides how a list answer is compared; where that isn't sure, the
+// teacher is asked.
 func (b *setBook) orderOf(ctx context.Context, number int, o *examtests.Outcome) (string, error) {
 	if len(o.Accepted) == 0 {
 		return "", nil
@@ -420,17 +419,13 @@ func (b *setBook) orderOf(ctx context.Context, number int, o *examtests.Outcome)
 	if err != nil {
 		return "", err
 	}
-	stem := x.Stem
+	asks := x.Stem
 	if x.Passage != nil {
-		stem = *x.Passage + "\n" + stem
+		asks = *x.Passage + "\n" + asks
 	}
-	order := askedBy(stem).listOrder(o.Accepted[0])
-	if order != orderAny && order != orderGiven {
-		return order, nil
-	}
-	if o.Ordered != nil && *o.Ordered != (order == orderGiven) {
+	order, sure := decideOrder(asks, o.Accepted[0], x.Solves)
+	if !sure {
 		o.Flags = append(slices.DeleteFunc(slices.Clone(o.Flags), func(f string) bool { return f == flagOrder }), flagOrder)
-		return orderGiven, nil
 	}
 	return order, nil
 }

@@ -175,6 +175,18 @@ func (s *Importer) readPart(ctx context.Context, part []byte, subject string, in
 		}
 	}
 
+	labels := make([]string, len(st.Listed))
+	for i, l := range st.Listed {
+		labels[i] = l.Label
+	}
+	readAs := make([]string, len(st.Read))
+	for i, r := range st.Read {
+		readAs[i] = r.Label
+	}
+	labels, _ = aligned(labels, readAs)
+	for i := range st.Listed {
+		st.Listed[i].Label = labels[i]
+	}
 	st.Listed = questionsOnly(st.Read, st.Listed)
 
 	// What is missing, or was read only in part, once more.
@@ -293,6 +305,82 @@ func lastLetter(s string) string {
 		return ""
 	}
 	return runs[len(runs)-1]
+}
+
+// The letters exercises are lettered with, in order.
+const (
+	latinRow    = "abcdefghijklmnopqrst"
+	cyrillicRow = "абвгдежзиклмнопрстуф"
+)
+
+// endLetter is the single letter a label ends in, as it is written.
+func endLetter(label string) (r rune, at int) {
+	runs := labelRE.FindAllStringIndex(label, -1)
+	if len(runs) == 0 {
+		return 0, 0
+	}
+	last := runs[len(runs)-1]
+	if letters := []rune(strings.ToLower(label[last[0]:last[1]])); len(letters) == 1 && unicode.IsLetter(letters[0]) {
+		return letters[0], last[0]
+	}
+	return 0, 0
+}
+
+func cyrillic(labels []string) bool {
+	return slices.ContainsFunc(labels, func(l string) bool { r, _ := endLetter(l); return unicode.Is(unicode.Cyrillic, r) })
+}
+
+// inCommon counts the labels two lists share.
+func inCommon(a, b []string) int {
+	left := map[string]int{}
+	for _, l := range b {
+		left[sameLabel(l)]++
+	}
+	n := 0
+	for _, l := range a {
+		if left[sameLabel(l)] > 0 {
+			left[sameLabel(l)]--
+			n++
+		}
+	}
+	return n
+}
+
+// aligned writes a list's labels in the alphabet of another list's. One look
+// at a sheet lettered а, б, в, г may give a, b, c, d: the letters go by their
+// place in the alphabet where that agrees better than how they look (а is a).
+// Not sure: the letters agree in neither way, and nothing may be built on them.
+func aligned(list, like []string) (out []string, sure bool) {
+	from := cyrillic(list)
+	if from == cyrillic(like) {
+		return list, true
+	}
+	a, b := latinRow, cyrillicRow
+	if from {
+		a, b = b, a
+	}
+	row, other := []rune(a), []rune(b)
+	moved := make([]string, len(list))
+	for i, l := range list {
+		moved[i] = l
+		r, at := endLetter(l)
+		if r == 0 {
+			continue
+		}
+		if place := slices.Index(row, r); place >= 0 {
+			moved[i] = l[:at] + string(other[place]) + l[at+len(string(r)):]
+		}
+	}
+	out = list
+	if inCommon(moved, like) > inCommon(list, like) {
+		out = moved
+	}
+	own, theirs := withLetter(out), withLetter(like)
+	return out, inCommon(own, theirs) == min(len(own), len(theirs))
+}
+
+func withLetter(labels []string) []string {
+	return slices.DeleteFunc(slices.Clone(labels), func(l string) bool { r, _ := endLetter(l); return r == 0 })
 }
 
 func sameText(r ReadQuestion) string {
@@ -620,6 +708,23 @@ func (s *Importer) keyByLabel(ctx context.Context, b Book, answers []KeyAnswer) 
 	qs, err := b.Questions(ctx)
 	if err != nil {
 		return err
+	}
+	labels, asRead := make([]string, len(answers)), make([]string, len(qs))
+	for i, a := range answers {
+		labels[i] = a.Label
+	}
+	for i, x := range qs {
+		asRead[i] = x.Label
+	}
+	labels, sure := aligned(labels, asRead)
+	answers = slices.Clone(answers)
+	for i := range answers {
+		answers[i].Label = labels[i]
+	}
+	if !sure {
+		// Letters of two alphabets that don't agree: better no answer than
+		// another question's.
+		answers = slices.DeleteFunc(answers, func(a KeyAnswer) bool { r, _ := endLetter(a.Label); return r != 0 })
 	}
 	// By the whole label, then without a part's letter for what is left.
 	for _, by := range []func(string) string{sameLabel, coreLabel} {
