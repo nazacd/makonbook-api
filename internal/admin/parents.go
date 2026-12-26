@@ -17,6 +17,9 @@ func (h *Handler) registerParents(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/admin/parent-reports", parents(h.parentReports))
 	mux.HandleFunc("POST /v1/admin/parent-reports/{id}/handled", parents(h.handleParentReport))
 	mux.HandleFunc("GET /v1/admin/parent-codes", parents(h.parentCodes))
+	mux.HandleFunc("GET /v1/admin/parent-settings", parents(h.parentSettings))
+	mux.HandleFunc("PUT /v1/admin/parent-settings", parents(h.saveParentSettings))
+	mux.HandleFunc("PUT /v1/admin/parent-settings/known-only", parents(h.parentsKnownOnly))
 }
 
 func (h *Handler) parentReports(w http.ResponseWriter, r *http.Request) {
@@ -74,4 +77,66 @@ func (h *Handler) parentCodes(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	httpx.WriteJSON(w, r, http.StatusOK, map[string]any{"students": list})
+}
+
+func (h *Handler) parentSettings(w http.ResponseWriter, r *http.Request) {
+	out, err := h.panel.Parents.Settings(r.Context())
+	if err != nil {
+		h.internal(w, r, "parents' settings", err)
+		return
+	}
+	httpx.WriteJSON(w, r, http.StatusOK, out)
+}
+
+// saveParentSettings sets the school's phone.
+func (h *Handler) saveParentSettings(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		SchoolPhone *string `json:"school_phone"`
+	}
+	h.changeParentSettings(w, r, &req, func(p Principal) (parents.Settings, error) {
+		if req.SchoolPhone == nil {
+			return parents.Settings{}, &parents.InvalidError{Reason: "school_phone is needed"}
+		}
+		return h.panel.Parents.SaveSettings(r.Context(), p.Name, *req.SchoolPhone)
+	})
+}
+
+// parentsKnownOnly lets only phones and networks used before sign in with a
+// code for some hours (spec 12.2), or everybody again (0).
+func (h *Handler) parentsKnownOnly(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Hours *int `json:"hours"`
+	}
+	h.changeParentSettings(w, r, &req, func(p Principal) (parents.Settings, error) {
+		if req.Hours == nil {
+			return parents.Settings{}, &parents.InvalidError{Reason: "hours is needed"}
+		}
+		if h.panel.SawNetwork != nil {
+			h.panel.SawNetwork(r) // whoever switches it on is most likely at the school
+		}
+		return h.panel.Parents.SetKnownOnly(r.Context(), p.Name, *req.Hours)
+	})
+}
+
+// changeParentSettings: they are for the whole school, so for who sees every
+// branch.
+func (h *Handler) changeParentSettings(w http.ResponseWriter, r *http.Request, req any, change func(Principal) (parents.Settings, error)) {
+	p, _ := PrincipalFrom(r.Context())
+	if !p.Scope().All {
+		httpx.WriteError(w, r, http.StatusForbidden, httpx.CodeForbidden, "only someone who sees every branch changes this")
+		return
+	}
+	if !httpx.DecodeJSON(w, r, req) {
+		return
+	}
+	out, err := change(p)
+	var bad *parents.InvalidError
+	switch {
+	case errors.As(err, &bad):
+		httpx.WriteError(w, r, http.StatusUnprocessableEntity, "invalid_parent_settings", bad.Reason)
+	case err != nil:
+		h.internal(w, r, "save parents' settings", err)
+	default:
+		httpx.WriteJSON(w, r, http.StatusOK, out)
+	}
 }

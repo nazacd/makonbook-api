@@ -1,6 +1,6 @@
 // Package parents is parents' access (spec 12). There are no parent accounts:
 // every student has a permanent 5-digit parent code; a parent who enters it in
-// the app gets a read-only view of that child (classes, schedule, attendance)
+// the app gets a read-only view of that child (the pages: internal/parentpages)
 // and can report a problem to the admins. Parent sessions are kept apart from
 // students' and teachers' (auth), so a parent's token opens nothing else.
 package parents
@@ -167,6 +167,8 @@ type Session struct {
 	ID       int64
 	Student  int32
 	DeviceID string
+	// settled: it signed in a day ago or longer.
+	settled bool
 }
 
 // Authenticate finds the live session of a token. ErrUnauthenticated if none
@@ -189,7 +191,13 @@ func (s *Service) Authenticate(ctx context.Context, token string) (Session, erro
 			return Session{}, err
 		}
 	}
-	return Session{ID: row.ID, Student: row.StudentClientID, DeviceID: row.DeviceID}, nil
+	return Session{ID: row.ID, Student: row.StudentClientID, DeviceID: row.DeviceID, settled: s.now().Sub(row.CreatedAt.Time) >= settled}, nil
+}
+
+// ChildOf is the session's child.
+func (s *Service) ChildOf(ctx context.Context, sess Session) (Child, error) {
+	c, err := parentsdb.New(s.pool).Child(ctx, sess.Student)
+	return Child{ClientID: c.ClientID, FirstName: c.FirstName, LastName: c.LastName}, err
 }
 
 func (s *Service) Logout(ctx context.Context, sess Session) error {
@@ -203,7 +211,7 @@ type ChildView struct {
 }
 
 func (s *Service) Child(ctx context.Context, sess Session, today time.Time) (ChildView, error) {
-	c, err := parentsdb.New(s.pool).Child(ctx, sess.Student)
+	c, err := s.ChildOf(ctx, sess)
 	if err != nil {
 		return ChildView{}, err
 	}
@@ -214,12 +222,118 @@ func (s *Service) Child(ctx context.Context, sess Session, today time.Time) (Chi
 	if groups == nil {
 		groups = []people.GroupInfo{}
 	}
-	return ChildView{Child: Child{ClientID: c.ClientID, FirstName: c.FirstName, LastName: c.LastName}, Groups: groups}, nil
+	return ChildView{Child: c, Groups: groups}, nil
 }
 
 // Attendance is the child's attendance table, as the student sees it.
 func (s *Service) Attendance(ctx context.Context, sess Session, today time.Time) ([]attendance.GroupAttendance, error) {
 	return s.attendance.StudentTable(ctx, sess.Student, today)
+}
+
+// Settings is what the office sets for the parents' part of the app.
+type Settings struct {
+	// SchoolPhone is the number parents can call (E.164); "" for none.
+	SchoolPhone string    `json:"school_phone"`
+	UpdatedBy   string    `json:"updated_by"`
+	UpdatedAt   time.Time `json:"updated_at"`
+	// KnownOnlyUntil: until then only phones and networks used before can
+	// sign in with a code (KnownOnly); null: everybody can.
+	KnownOnlyUntil *time.Time `json:"known_only_until"`
+	KnownOnlyBy    string     `json:"known_only_by"`
+}
+
+// Settings reads them.
+func (s *Service) Settings(ctx context.Context) (Settings, error) {
+	r, err := parentsdb.New(s.pool).Settings(ctx)
+	out := Settings{SchoolPhone: r.SchoolPhone, UpdatedBy: r.UpdatedBy, UpdatedAt: r.UpdatedAt.Time.UTC()}
+	if r.KnownOnlyUntil.Valid && r.KnownOnlyUntil.Time.After(s.now()) {
+		until := r.KnownOnlyUntil.Time.UTC()
+		out.KnownOnlyUntil, out.KnownOnlyBy = &until, r.KnownOnlyBy
+	}
+	return out, err
+}
+
+// MaxKnownOnly is the longest the switch is on, in hours; then it goes off by
+// itself.
+const MaxKnownOnly = 24
+
+// SetKnownOnly lets only phones and networks used before sign in with a code
+// for some hours, while somebody is guessing them (spec 12.2); 0: off now.
+func (s *Service) SetKnownOnly(ctx context.Context, by string, hours int) (Settings, error) {
+	if hours < 0 || hours > MaxKnownOnly {
+		return Settings{}, &InvalidError{fmt.Sprintf("0 to %d hours", MaxKnownOnly)}
+	}
+	now := s.now()
+	err := parentsdb.New(s.pool).SetKnownOnly(ctx, parentsdb.SetKnownOnlyParams{ByName: by, Now: stamp(now),
+		Until: pgtype.Timestamptz{Time: now.Add(time.Duration(hours) * time.Hour), Valid: hours > 0}})
+	if err != nil {
+		return Settings{}, err
+	}
+	return s.Settings(ctx)
+}
+
+const (
+	// networkLife: a network counts as used before for so long after a parent
+	// signed in from it, or used the app.
+	networkLife = 60 * 24 * time.Hour
+	// settled: a phone that signed in so long before the switch was used
+	// before; and so was the network of one that did, at once. A sign-in later
+	// than that may be with a code somebody found.
+	settled = 24 * time.Hour
+	// suspect: a network that typed so many wrong codes in the last day isn't
+	// known by a sign-in of that day.
+	suspect = 3
+)
+
+// Paused says until when a phone can't sign in, whatever the code: the switch
+// is on, and neither it nor its network was used before. nil: it can. wrong:
+// how many wrong codes the network typed in the last day.
+func (s *Service) Paused(ctx context.Context, network, deviceID string, wrong int) (*time.Time, error) {
+	q := parentsdb.New(s.pool)
+	r, err := q.Settings(ctx)
+	if err != nil || !r.KnownOnlyUntil.Valid || !r.KnownOnlyUntil.Time.After(s.now()) {
+		return nil, err
+	}
+	known, err := q.UsedBefore(ctx, parentsdb.UsedBeforeParams{Network: hash(network), DeviceID: deviceID, Before: stamp(r.KnownOnlySince.Time.Add(-settled)), Since: stamp(s.now().Add(-networkLife)), Suspect: wrong >= suspect})
+	if err != nil || known {
+		return nil, err
+	}
+	until := r.KnownOnlyUntil.Time.UTC()
+	return &until, nil
+}
+
+// SawNetwork remembers a network the app is used from. trusted: by a teacher,
+// an admin of the panel, or a parent's phone that signed in a day ago or
+// longer: it is known at once. Else by a sign-in just now.
+func (s *Service) SawNetwork(ctx context.Context, network string, trusted bool) error {
+	now := s.now()
+	return parentsdb.New(s.pool).SawNetwork(ctx, parentsdb.SawNetworkParams{Network: hash(network), Trusted: trusted, Now: stamp(now), Forget: stamp(now.Add(-networkLife))})
+}
+
+func stamp(t time.Time) pgtype.Timestamptz { return pgtype.Timestamptz{Time: t, Valid: true} }
+
+// SchoolPhone is the number parents can call; nil for none.
+func (s *Service) SchoolPhone(ctx context.Context) (*string, error) {
+	r, err := parentsdb.New(s.pool).Settings(ctx)
+	if err != nil || r.SchoolPhone == "" {
+		return nil, err
+	}
+	return &r.SchoolPhone, nil
+}
+
+// SaveSettings changes them. *InvalidError for a phone that isn't one.
+func (s *Service) SaveSettings(ctx context.Context, by, phone string) (Settings, error) {
+	if phone = strings.TrimSpace(phone); phone != "" {
+		e164, ok := people.NormalizePhone(phone)
+		if !ok {
+			return Settings{}, &InvalidError{"the phone is a number like +998 71 200 00 00"}
+		}
+		phone = e164
+	}
+	if err := parentsdb.New(s.pool).SaveSettings(ctx, parentsdb.SaveSettingsParams{SchoolPhone: phone, UpdatedBy: by}); err != nil {
+		return Settings{}, err
+	}
+	return s.Settings(ctx)
 }
 
 // Reports --------------------------------------------------------------------

@@ -26,6 +26,38 @@ import (
 var monthsUz = [...]string{"yanvar", "fevral", "mart", "aprel", "may", "iyun", "iyul", "avgust", "sentabr", "oktabr", "noyabr", "dekabr"}
 var monthsRu = [...]string{"января", "февраля", "марта", "апреля", "мая", "июня", "июля", "августа", "сентября", "октября", "ноября", "декабря"}
 
+// Where a parent's notice opens, in the phone's own paths, and the news on the
+// parents' home page alike (internal/parentpages): the page, and which line of
+// it. Phones from before the lines leave out what follows the "?".
+
+// LinkLesson is a child's lesson: they were absent or late.
+func LinkLesson(group int32, day string) string {
+	return fmt.Sprintf("/parent/attendance/%d?day=%s", group, day)
+}
+
+// LinkHomework is the homework checked at a lesson.
+func LinkHomework(group int32, day string) string {
+	return fmt.Sprintf("/parent/homework?day=%s&group=%d", day, group)
+}
+
+// LinkWeek is a weekly grade; week is its Monday.
+func LinkWeek(group int32, week string) string {
+	return fmt.Sprintf("/parent/rating?week=%s&group=%d", week, group)
+}
+
+// LinkRating is a grade of one lesson.
+func LinkRating(group int32, day string) string {
+	return fmt.Sprintf("/parent/rating?day=%s&group=%d", day, group)
+}
+
+// LinkExam is an exam's result; exam is "" for one entered by hand.
+func LinkExam(group int32, exam string) string {
+	if exam == "" {
+		return fmt.Sprintf("/parent/rating?group=%d", group)
+	}
+	return fmt.Sprintf("/parent/rating?exam=%s&group=%d", exam, group)
+}
+
 // dayIn is a date as each language says it: "7-dekabr", "7 декабря", "7 December".
 func dayIn(d time.Time) (uz, ru, en string) {
 	n := strconv.Itoa(d.Day())
@@ -86,7 +118,7 @@ func (r *Reminders) parentsLate(ctx context.Context, now time.Time) (int, error)
 	for _, a := range rows {
 		uzDay, ruDay, enDay := dayIn(a.Date.Time)
 		wrote, err := tellParents(ctx, r.Pool, now, a.Student, Notice{Kind: "attendance",
-			Link:  "/parent/attendance/" + strconv.Itoa(int(a.GroupID)),
+			Link:  LinkLesson(a.GroupID, a.Date.Time.Format(time.DateOnly)),
 			Dedup: "att:" + uuidText(a.ID) + ":" + strconv.Itoa(int(a.Student)) + ":late",
 		}, func(name string) (uz, ru, en Text) {
 			return Text{Title: name + " darsga kechikdi", Body: a.GroupName + ", " + uzDay},
@@ -105,9 +137,9 @@ func (r *Reminders) parentsLate(ctx context.Context, now time.Time) (int, error)
 
 // TellParentsRating tells a child's parents that a teacher rated a lesson
 // (spec 29): beside the student's own notification, in its transaction.
-func TellParentsRating(ctx context.Context, db pushdb.DBTX, student int32, group string, lesson time.Time, mean string) error {
+func TellParentsRating(ctx context.Context, db pushdb.DBTX, student, groupID int32, group string, lesson time.Time, mean string) error {
 	uzDay, ruDay, enDay := dayIn(lesson)
-	_, err := tellParents(ctx, db, time.Now(), student, Notice{Kind: "rating", Link: "/parent/rating"}, func(name string) (uz, ru, en Text) {
+	_, err := tellParents(ctx, db, time.Now(), student, Notice{Kind: "rating", Link: LinkRating(groupID, lesson.Format(time.DateOnly))}, func(name string) (uz, ru, en Text) {
 		return Text{Title: "Yangi baho: " + group, Body: fmt.Sprintf("%s: %s kungi dars uchun 10 dan %s.", name, uzDay, mean)},
 			Text{Title: "Новая оценка: " + group, Body: fmt.Sprintf("%s: урок %s, %s из 10.", name, ruDay, mean)},
 			Text{Title: "New rating: " + group, Body: fmt.Sprintf("%s: the lesson of %s, %s of 10.", name, enDay, mean)}
@@ -133,7 +165,7 @@ func weekIn(week time.Time) (uz, ru, en string) {
 // still change it, and the page shows it as it is.
 func TellParentsWeekRating(ctx context.Context, db pushdb.DBTX, student, groupID int32, group string, week time.Time) error {
 	uzWeek, ruWeek, enWeek := weekIn(week)
-	_, err := tellParents(ctx, db, time.Now(), student, Notice{Kind: "rating", Link: "/parent/rating",
+	_, err := tellParents(ctx, db, time.Now(), student, Notice{Kind: "rating", Link: LinkWeek(groupID, week.Format(time.DateOnly)),
 		Dedup: fmt.Sprintf("week-rating:parent:%d:%d:%s", student, groupID, week.Format(time.DateOnly))}, func(name string) (uz, ru, en Text) {
 		return Text{Title: "Haftalik baho: " + group, Body: fmt.Sprintf("%s: %s haftasi uchun baho qo‘yildi.", name, uzWeek)},
 			Text{Title: "Оценка за неделю: " + group, Body: fmt.Sprintf("%s: есть оценка за неделю %s.", name, ruWeek)},
@@ -143,9 +175,9 @@ func TellParentsWeekRating(ctx context.Context, db pushdb.DBTX, student, groupID
 }
 
 // TellParentsExam tells a child's parents a term exam's result (spec 35),
-// when the results are published.
-func TellParentsExam(ctx context.Context, db pushdb.DBTX, student int32, label string, correct, total, percent int) error {
-	_, err := tellParents(ctx, db, time.Now(), student, Notice{Kind: "exam", Link: "/parent/rating"}, func(name string) (uz, ru, en Text) {
+// when the results are published. exam is its id.
+func TellParentsExam(ctx context.Context, db pushdb.DBTX, student, groupID int32, exam, label string, correct, total, percent int) error {
+	_, err := tellParents(ctx, db, time.Now(), student, Notice{Kind: "exam", Link: LinkExam(groupID, exam)}, func(name string) (uz, ru, en Text) {
 		return Text{Title: "Imtihon natijasi: " + label, Body: fmt.Sprintf("%s: %d tadan %d ta to‘g‘ri (%d%%).", name, total, correct, percent)},
 			Text{Title: "Результат экзамена: " + label, Body: fmt.Sprintf("%s: %d из %d (%d%%).", name, correct, total, percent)},
 			Text{Title: "Exam result: " + label, Body: fmt.Sprintf("%s: %d of %d (%d%%).", name, correct, total, percent)}

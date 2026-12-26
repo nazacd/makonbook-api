@@ -815,6 +815,171 @@ func (q *Queries) ChecksToTell(ctx context.Context, arg ChecksToTellParams) ([]p
 	return items, nil
 }
 
+const childLessons = `-- name: ChildLessons :many
+WITH days AS (
+    SELECT d.group_id, d.date FROM lesson_days d
+    JOIN enrollments e ON e.group_id = d.group_id AND e.student_client_id = $1
+    WHERE d.date BETWEEN $3::date AND $4::date
+      AND (e.begin_date IS NULL OR least(e.joined, e.begin_date) <= d.date) AND (e.end_date IS NULL OR e.end_date >= d.date)
+      AND (e.weekdays = 0 OR e.weekdays & (1 << (extract(isodow FROM d.date)::int - 1)) <> 0)
+    UNION
+    SELECT r.group_id, r.date FROM attendance_records r
+    WHERE r.student_client_id = $1 AND r.date BETWEEN $3::date AND $4::date AND r.date < $2::date
+    UNION
+    SELECT se.group_id, se.date FROM attendance_marks m JOIN attendance_sessions se ON se.id = m.session_id
+    WHERE m.student_client_id = $1 AND se.date BETWEEN $3::date AND $4::date AND m.state <> 'pending'
+    UNION
+    SELECT c.group_id, c.day FROM homework_marks m JOIN homework_checks c ON c.id = m.check_id
+    WHERE m.student_client_id = $1 AND c.day BETWEEN $3::date AND $4::date AND c.status = 'finished'
+)
+SELECT d.group_id::int AS group_id, g.name AS group_name, d.date::date AS date,
+       coalesce(pl.begins, '{}')::time[] AS begins, coalesce(pl.ends, '{}')::time[] AS ends, coalesce(pl.rooms, '{}')::text[] AS rooms,
+       (se.id IS NOT NULL)::bool AS held, se.starts_at, se.ends_at,
+       coalesce(m.state, '')::text AS state, coalesce(m.source IN ('teacher', 'admin'), false)::bool AS by_hand,
+       (se.finished_at IS NOT NULL)::bool AS finished, coalesce(se.finished_by = 'auto', false)::bool AS by_itself,
+       greatest(se.ends_at, se.finished_at, x.marks_at)::timestamptz AS since, coalesce(x.there, 0)::int AS there, coalesce(x.absent, 0)::int AS absent,
+       r.pass, coalesce(w.status, '')::text AS written, hm.done, c.ends_at AS check_ends_at
+FROM days d
+JOIN groups g ON g.id = d.group_id
+LEFT JOIN LATERAL (SELECT array_agg(s.begin_time ORDER BY s.begin_time, s.id) AS begins, array_agg(s.end_time ORDER BY s.begin_time, s.id) AS ends,
+                          array_agg(s.classroom ORDER BY s.begin_time, s.id) AS rooms
+                   FROM lesson_days ld JOIN schedule_items s ON s.group_id = ld.group_id AND s.id = ANY (ld.schedule_item_ids)
+                   WHERE ld.group_id = d.group_id AND ld.date = d.date) pl ON true
+LEFT JOIN attendance_sessions se ON se.group_id = d.group_id AND se.date = d.date
+LEFT JOIN attendance_marks m ON m.session_id = se.id AND m.student_client_id = $1
+LEFT JOIN LATERAL (SELECT max(y.updated_at) AS marks_at,
+                          count(*) FILTER (WHERE y.state IN ('present', 'late')) AS there,
+                          count(*) FILTER (WHERE y.state = 'absent') AS absent
+                   FROM attendance_marks y WHERE y.session_id = se.id) x ON true
+LEFT JOIN attendance_records r ON r.group_id = d.group_id AND r.student_client_id = $1 AND r.date = d.date AND r.date < $2::date
+LEFT JOIN LATERAL (SELECT o.status FROM hollihop_outbox o WHERE o.session_id = se.id AND o.student_client_id = $1 ORDER BY o.id DESC LIMIT 1) w ON true
+LEFT JOIN homework_checks c ON c.group_id = d.group_id AND c.day = d.date AND c.status = 'finished'
+LEFT JOIN homework_marks hm ON hm.check_id = c.id AND hm.student_client_id = $1
+WHERE g.removed_at IS NULL OR d.date < $2::date
+ORDER BY d.date, pl.begins[1] NULLS LAST, g.name, d.group_id
+`
+
+type ChildLessonsParams struct {
+	Student int32
+	Today   pgtype.Date
+	FromDay pgtype.Date
+	ToDay   pgtype.Date
+}
+
+type ChildLessonsRow struct {
+	GroupID     int32
+	GroupName   string
+	Date        pgtype.Date
+	Begins      []pgtype.Time
+	Ends        []pgtype.Time
+	Rooms       []string
+	Held        bool
+	StartsAt    pgtype.Timestamptz
+	EndsAt      pgtype.Timestamptz
+	State       string
+	ByHand      bool
+	Finished    bool
+	ByItself    bool
+	Since       pgtype.Timestamptz
+	There       int32
+	Absent      int32
+	Pass        pgtype.Bool
+	Written     string
+	Done        pgtype.Bool
+	CheckEndsAt pgtype.Timestamptz
+}
+
+// A child's lessons between two days, for their parents' diary (12.6): the
+// lesson days they were on the group's list for, and every lesson the
+// attendance (the app's or HolliHop's) or a finished homework check names them
+// in. With what decides the state (diary.go): the attendance as Sight has it;
+// HolliHop's own mark of a day that is over (its pass: absent) and what became
+// of the app's write there; the check's mark. The day's places on the schedule are lists, by time.
+func (q *Queries) ChildLessons(ctx context.Context, arg ChildLessonsParams) ([]ChildLessonsRow, error) {
+	rows, err := q.db.Query(ctx, childLessons,
+		arg.Student,
+		arg.Today,
+		arg.FromDay,
+		arg.ToDay,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ChildLessonsRow
+	for rows.Next() {
+		var i ChildLessonsRow
+		if err := rows.Scan(
+			&i.GroupID,
+			&i.GroupName,
+			&i.Date,
+			&i.Begins,
+			&i.Ends,
+			&i.Rooms,
+			&i.Held,
+			&i.StartsAt,
+			&i.EndsAt,
+			&i.State,
+			&i.ByHand,
+			&i.Finished,
+			&i.ByItself,
+			&i.Since,
+			&i.There,
+			&i.Absent,
+			&i.Pass,
+			&i.Written,
+			&i.Done,
+			&i.CheckEndsAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const childMonths = `-- name: ChildMonths :many
+SELECT DISTINCT date_trunc('month', x.date)::date AS month FROM (
+    SELECT d.date FROM lesson_days d JOIN enrollments e ON e.group_id = d.group_id AND e.student_client_id = $1
+    WHERE d.date BETWEEN $2::date AND $3::date
+      AND (e.begin_date IS NULL OR least(e.joined, e.begin_date) <= d.date) AND (e.end_date IS NULL OR e.end_date >= d.date)
+      AND (e.weekdays = 0 OR e.weekdays & (1 << (extract(isodow FROM d.date)::int - 1)) <> 0)
+    UNION SELECT r.date FROM attendance_records r WHERE r.student_client_id = $1 AND r.date BETWEEN $2::date AND $3::date
+    UNION SELECT se.date FROM attendance_marks m JOIN attendance_sessions se ON se.id = m.session_id
+    WHERE m.student_client_id = $1 AND m.state <> 'pending' AND se.date BETWEEN $2::date AND $3::date) x
+ORDER BY month DESC
+`
+
+type ChildMonthsParams struct {
+	Student int32
+	FromDay pgtype.Date
+	Today   pgtype.Date
+}
+
+// The months a child has a lesson in, from a day to today, newest first.
+func (q *Queries) ChildMonths(ctx context.Context, arg ChildMonthsParams) ([]pgtype.Date, error) {
+	rows, err := q.db.Query(ctx, childMonths, arg.Student, arg.FromDay, arg.Today)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []pgtype.Date
+	for rows.Next() {
+		var month pgtype.Date
+		if err := rows.Scan(&month); err != nil {
+			return nil, err
+		}
+		items = append(items, month)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const claimAlert = `-- name: ClaimAlert :one
 UPDATE homework_alerts a
 SET status = 'sending', next_at = $1::timestamptz, tries = a.tries + 1

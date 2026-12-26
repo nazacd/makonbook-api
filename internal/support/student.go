@@ -3,6 +3,7 @@ package support
 import (
 	"context"
 	"errors"
+	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -38,6 +39,8 @@ type TeacherCard struct {
 	Room        string        `json:"room"`
 	NoticeHours int           `json:"notice_hours"`
 	LessonsDone int           `json:"lessons_done"`
+	Yours       bool          `json:"yours"`      // the support teacher of one of the student's own teachers: first in the list
+	YoursWith   []Person      `json:"yours_with"` // those teachers
 	Hours       []Window      `json:"hours"`
 	Sessions    []OpenSession `json:"sessions"`
 }
@@ -62,20 +65,24 @@ type TopicRef struct {
 
 // StudentRequest is one of a student's requests.
 type StudentRequest struct {
-	ID           string          `json:"id"`
-	Status       string          `json:"status"` // waiting | booked | done | missed | cancelled
-	Teacher      Person          `json:"teacher"`
-	Topic        TopicRef        `json:"topic"`
-	Note         string          `json:"note"`
-	CreatedAt    time.Time       `json:"created_at"`
-	Session      *RequestSession `json:"session"`
-	CanCancel    bool            `json:"can_cancel"`
-	CancelUntil  *time.Time      `json:"cancel_until"` // a booked one is cancelled online until then
-	CancelledBy  *string         `json:"cancelled_by"` // student | teacher | admin
-	CancelReason string          `json:"cancel_reason"`
-	Rating       *int            `json:"rating"`
-	Feedback     string          `json:"feedback"`
-	CanRate      bool            `json:"can_rate"`
+	ID          string          `json:"id"`
+	Status      string          `json:"status"` // waiting | booked | done | missed | cancelled
+	Teacher     Person          `json:"teacher"`
+	Topic       TopicRef        `json:"topic"`
+	Note        string          `json:"note"`
+	CreatedAt   time.Time       `json:"created_at"`
+	Session     *RequestSession `json:"session"`
+	CanCancel   bool            `json:"can_cancel"`
+	CancelUntil *time.Time      `json:"cancel_until"` // a booked one is cancelled online until then
+	CancelledBy *string         `json:"cancelled_by"` // student | teacher | admin
+	// CancelledByWho tells the two teachers apart: student | support_teacher |
+	// teacher (who booked) | office.
+	CancelledByWho *string `json:"cancelled_by_who"`
+	BookedBy       *Person `json:"booked_by"` // the teacher who booked it (null: the student asked)
+	CancelReason   string  `json:"cancel_reason"`
+	Rating         *int    `json:"rating"`
+	Feedback       string  `json:"feedback"`
+	CanRate        bool    `json:"can_rate"`
 }
 
 // StudentView is a student's support page.
@@ -97,6 +104,10 @@ func (s *Service) requestOf(r supportdb.StudentRequestsRow, now time.Time) Stude
 	if r.Rating.Valid {
 		v := int(r.Rating.Int16)
 		out.Rating = &v
+	}
+	out.CancelledByWho = whoCancelled(r.CancelledBy, r.CancelDetail)
+	if r.BookedBy.Valid && r.Status != StatusWaiting {
+		out.BookedBy = &Person{r.BookedBy.Int32, name(r.BookedFirst, r.BookedLast)}
 	}
 	switch r.Status {
 	case StatusWaiting:
@@ -127,7 +138,11 @@ func (s *Service) StudentView(ctx context.Context, student int32) (StudentView, 
 	if out.Topics, err = s.topics(ctx, q); err != nil {
 		return StudentView{}, err
 	}
-	rows, err := q.TeachersIn(ctx, offices)
+	with, own, err := s.ownSupport(ctx, q, student)
+	if err != nil {
+		return StudentView{}, err
+	}
+	rows, err := q.TeachersIn(ctx, supportdb.TeachersInParams{OfficeIds: offices, OwnIds: own})
 	if err != nil {
 		return StudentView{}, err
 	}
@@ -153,7 +168,11 @@ func (s *Service) StudentView(ctx context.Context, student int32) (StudentView, 
 	for _, r := range rows {
 		c := TeacherCard{ID: r.TeacherID, Name: name(r.FirstName, r.LastName), PhotoURL: photoURL(r.PhotoID),
 			Office: Office{r.OfficeID, r.OfficeName}, Headline: r.Headline, Bio: r.Bio, Subjects: r.Subjects, Languages: r.Languages,
-			Room: r.Room, NoticeHours: int(r.NoticeHours), LessonsDone: int(r.LessonsDone), Hours: hours[r.TeacherID], Sessions: sessions[r.TeacherID]}
+			Room: r.Room, NoticeHours: int(r.NoticeHours), LessonsDone: int(r.LessonsDone), Hours: hours[r.TeacherID], Sessions: sessions[r.TeacherID],
+			Yours: r.Own, YoursWith: with[r.TeacherID]}
+		if c.YoursWith == nil {
+			c.YoursWith = []Person{}
+		}
 		if c.Subjects == nil {
 			c.Subjects = []string{}
 		}
@@ -174,6 +193,24 @@ func (s *Service) StudentView(ctx context.Context, student int32) (StudentView, 
 		out.Requests = append(out.Requests, s.requestOf(r, now))
 	}
 	return out, nil
+}
+
+// ownSupport is the support teachers attached to a student's own teachers
+// (43.2), with those teachers. They come first in the student's app, also
+// when they work in another branch.
+func (s *Service) ownSupport(ctx context.Context, q *supportdb.Queries, student int32) (with map[int32][]Person, ids []int32, err error) {
+	rows, err := q.OwnSupport(ctx, supportdb.OwnSupportParams{StudentClientID: student, Today: s.today()})
+	if err != nil {
+		return nil, nil, err
+	}
+	with, ids = map[int32][]Person{}, []int32{}
+	for _, r := range rows {
+		if _, ok := with[r.SupportTeacherID]; !ok {
+			ids = append(ids, r.SupportTeacherID)
+		}
+		with[r.SupportTeacherID] = append(with[r.SupportTeacherID], Person{r.TeacherID, name(r.FirstName, r.LastName)})
+	}
+	return with, ids, nil
 }
 
 // RequestInput is what a student asks for.
@@ -223,7 +260,11 @@ func (s *Service) Request(ctx context.Context, student int32, in RequestInput) (
 		if err != nil {
 			return err
 		}
-		mine := false
+		_, own, err := s.ownSupport(ctx, q, student)
+		if err != nil {
+			return err
+		}
+		mine := slices.Contains(own, in.TeacherID)
 		for _, o := range offices {
 			mine = mine || o == t.OfficeID
 		}
@@ -240,13 +281,16 @@ func (s *Service) Request(ctx context.Context, student int32, in RequestInput) (
 		if !teaches(t.Subjects, topic.Subject) {
 			return &InputError{"this teacher doesn't give lessons in that subject"}
 		}
+		if err := lockStudents(ctx, q, []int32{student}); err != nil {
+			return err
+		}
 		now := s.now()
 		dup, err := q.HasOpenRequest(ctx, supportdb.HasOpenRequestParams{StudentClientID: student, TeacherID: in.TeacherID, TopicID: in.TopicID, Now: ts(now)})
 		if err != nil {
 			return err
 		}
 		if dup {
-			return &StateError{CodeRequested, "You've asked this teacher for this topic already."}
+			return &StateError{CodeRequested, "You have this topic with this teacher already."}
 		}
 		n, err := q.OpenRequestCount(ctx, supportdb.OpenRequestCountParams{StudentClientID: student, Now: ts(now)})
 		if err != nil {
@@ -329,12 +373,26 @@ func (s *Service) Cancel(ctx context.Context, student int32, id, reason string) 
 	}
 	err = postgres.InTx(ctx, s.pool, func(tx pgx.Tx) error {
 		q := supportdb.New(tx)
-		r, err := q.GetRequest(ctx, rid)
-		if errors.Is(err, pgx.ErrNoRows) || (err == nil && r.StudentClientID != student) {
+		place, err := q.RequestPlace(ctx, rid)
+		if errors.Is(err, pgx.ErrNoRows) || (err == nil && place.StudentClientID != student) {
 			return ErrNotFound
 		}
 		if err != nil {
 			return err
+		}
+		if err := holdAll(ctx, tx, place.TeacherID); err != nil {
+			return err
+		}
+		session, err := s.lockRequestSession(ctx, q, place.TeacherID, id)
+		if err != nil {
+			return err
+		}
+		r, err := q.GetRequest(ctx, rid)
+		if err != nil {
+			return err
+		}
+		if r.SessionID != session.ID { // planned or cancelled at this moment
+			return postgres.ErrBusy
 		}
 		switch r.Status {
 		case StatusWaiting:
@@ -359,6 +417,13 @@ func (s *Service) Cancel(ctx context.Context, student int32, id, reason string) 
 		}
 		if reason != "" {
 			body += ": " + reason
+		}
+		if r.Status == StatusBooked {
+			if ended, err := s.leaves(ctx, q, r, session, byStudent, reason, ""); err != nil {
+				return err
+			} else if ended {
+				body += ". Nobody is left, so the lesson is cancelled."
+			}
 		}
 		return s.notify(ctx, q, "teacher", r.TeacherID, "Support request cancelled", body)
 	})

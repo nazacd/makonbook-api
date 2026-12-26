@@ -69,6 +69,19 @@ export const ru: Dict = {
   'Your photo is set by the office.': 'Ваше фото добавляет администрация.',
   'In the panel': 'В панели',
   'The office hasn’t put you on the employees’ list yet.': 'Администрация пока не внесла вас в список сотрудников.',
+
+  'Telegram usernames for parents':
+    'Имена в Telegram для родителей',
+  'Teachers set these in their own profile, and parents of their students see them. Open one to check whose it is.':
+    'Преподаватели указывают их в своём профиле, и родители их учеников их видят. Откройте имя, чтобы проверить, чьё оно.',
+  'Parents see it':
+    'Родители видят',
+  'Not confirmed yet':
+    'Ещё не подтверждено',
+  'Take away {name}’s Telegram username? Parents stop seeing it at once; the teacher can give another.':
+    'Убрать имя в Telegram у {name}? Родители сразу перестанут его видеть; преподаватель сможет указать другое.',
+  'Telegram for parents':
+    'Telegram для родителей',
 };
 
 export const uz: Dict = {
@@ -132,4 +145,17 @@ export const uz: Dict = {
   'Your photo is set by the office.': 'Suratingizni maʼmuriyat qoʻyadi.',
   'In the panel': 'Panelda',
   'The office hasn’t put you on the employees’ list yet.': 'Maʼmuriyat sizni hali xodimlar roʻyxatiga kiritmagan.',
+
+  'Telegram usernames for parents':
+    'Ota-onalar uchun Telegram nomlari',
+  'Teachers set these in their own profile, and parents of their students see them. Open one to check whose it is.':
+    'Oʻqituvchilar ularni oʻz profilida kiritadi, oʻquvchilarining ota-onalari koʻradi. Kimniki ekanini tekshirish uchun oching.',
+  'Parents see it':
+    'Ota-onalar koʻradi',
+  'Not confirmed yet':
+    'Hali tasdiqlanmagan',
+  'Take away {name}’s Telegram username? Parents stop seeing it at once; the teacher can give another.':
+    '{name}ning Telegram nomi olib tashlansinmi? Ota-onalarga darhol koʻrinmay qoladi; oʻqituvchi boshqasini kiritishi mumkin.',
+  'Telegram for parents':
+    'Ota-onalar uchun Telegram',
 };

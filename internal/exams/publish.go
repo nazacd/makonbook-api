@@ -68,7 +68,7 @@ func (s *Service) publish(ctx context.Context, id pgtype.UUID, by string) error 
 					return err
 				}
 				// Their parents too, on the phones that hold the child's code (spec 39.6).
-				if err := push.TellParentsExam(ctx, tx, st.StudentClientID, label, r.Correct, r.Total, r.Percent); err != nil {
+				if err := push.TellParentsExam(ctx, tx, st.StudentClientID, st.GroupID, uuidString(row.ExamID), label, r.Correct, r.Total, r.Percent); err != nil {
 					return err
 				}
 			case StatusAnnulled:

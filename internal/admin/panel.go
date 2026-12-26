@@ -29,6 +29,8 @@ type Panel struct {
 	People     *people.Directory
 	Practice   *practice.Service
 	Parents    *parents.Service
+	// SawNetwork notes that the office uses the panel from a network (nil: no).
+	SawNetwork func(*http.Request)
 	Location   *time.Location // school time zone, for "today"
 	// WriteEnabled: attendance is really written to HolliHop (not dry run).
 	WriteEnabled bool
@@ -61,6 +63,8 @@ func (h *Handler) registerPanel(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/admin/hollihop/writes", hh(h.writes))
 	mux.HandleFunc("POST /v1/admin/hollihop/writes/{id}/retry", hh(h.retryWrite))
 	mux.HandleFunc("GET /v1/admin/data-quality", hh(h.dataQuality))
+	mux.HandleFunc("PUT /v1/admin/teachers/{id}/phone-said", hh(h.sayPhone))
+	mux.HandleFunc("DELETE /v1/admin/teachers/{id}/phone-said", hh(h.takeBackPhone))
 	mux.HandleFunc("POST /v1/admin/data-quality/issues/{id}/merge", h.Need(RightMergeAccounts)(h.mergeWebAccount))
 
 	access := h.Need(RightAccess)
@@ -255,6 +259,15 @@ type dataQualityResponse struct {
 	Issues []people.OpenIssue   `json:"issues"` // people who can't sign in
 	// ParentNumbers: whether HolliHop lets the system write to the parents.
 	ParentNumbers people.SystemNumbers `json:"parent_numbers"`
+	// TeachersWithoutPhone: teachers whose students' parents see no number to
+	// call (spec 12.7).
+	TeachersWithoutPhone []people.TeacherWithoutPhone `json:"teachers_without_phone"`
+	// SaidPhones: numbers the office said are the teachers', or aren't.
+	// FamilyPhones: shown though a student of the same surname has them too.
+	SaidPhones   []people.SaidPhone   `json:"said_phones"`
+	FamilyPhones []people.FamilyPhone `json:"family_phones"`
+	// WithoutAttendance: groups whose attendance nobody takes in the app.
+	WithoutAttendance attendance.Without `json:"without_attendance"`
 }
 
 // dataQuality is what admins should fix in HolliHop: groups (no teacher,
@@ -281,7 +294,77 @@ func (h *Handler) dataQuality(w http.ResponseWriter, r *http.Request) {
 		h.internal(w, r, "parents' numbers", err)
 		return
 	}
-	httpx.WriteJSON(w, r, http.StatusOK, dataQualityResponse{Groups: groups, Issues: issues, ParentNumbers: numbers})
+	silent, err := h.panel.People.TeachersWithoutPhone(r.Context(), sc, today)
+	if err != nil {
+		h.internal(w, r, "teachers without a phone", err)
+		return
+	}
+	said, err := h.panel.People.SaidPhones(r.Context(), sc, today)
+	if err != nil {
+		h.internal(w, r, "what was said of teachers' phones", err)
+		return
+	}
+	family, err := h.panel.People.FamilyPhones(r.Context(), sc, today)
+	if err != nil {
+		h.internal(w, r, "teachers' family phones", err)
+		return
+	}
+	without, err := h.panel.Attendance.Without(r.Context(), sc, today)
+	if err != nil {
+		h.internal(w, r, "groups without attendance", err)
+		return
+	}
+	httpx.WriteJSON(w, r, http.StatusOK, dataQualityResponse{Groups: groups, Issues: issues, ParentNumbers: numbers, TeachersWithoutPhone: silent,
+		SaidPhones: said, FamilyPhones: family, WithoutAttendance: without})
+}
+
+// sayPhone: the office says of a number somebody else has too that it is the
+// teacher's, or that it isn't (spec 12.7).
+func (h *Handler) sayPhone(w http.ResponseWriter, r *http.Request) {
+	p, _ := PrincipalFrom(r.Context())
+	var req struct {
+		Phone  string `json:"phone"`
+		Theirs *bool  `json:"theirs"`
+	}
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 32)
+	if err != nil {
+		httpx.WriteError(w, r, http.StatusNotFound, httpx.CodeNotFound, "no such teacher")
+		return
+	}
+	if !httpx.DecodeJSON(w, r, &req) {
+		return
+	}
+	if req.Theirs == nil {
+		httpx.WriteError(w, r, http.StatusBadRequest, httpx.CodeBadRequest, "theirs: true or false")
+		return
+	}
+	today, _ := h.day("")
+	h.phoneSaid(w, r, h.panel.People.SayPhone(r.Context(), p.Scope(), p.Name, int32(id), req.Phone, *req.Theirs, today))
+}
+
+// takeBackPhone takes that word back.
+func (h *Handler) takeBackPhone(w http.ResponseWriter, r *http.Request) {
+	p, _ := PrincipalFrom(r.Context())
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 32)
+	if err != nil {
+		httpx.WriteError(w, r, http.StatusNotFound, httpx.CodeNotFound, "no such teacher")
+		return
+	}
+	today, _ := h.day("")
+	h.phoneSaid(w, r, h.panel.People.TakeBackPhone(r.Context(), p.Scope(), int32(id), today))
+}
+
+func (h *Handler) phoneSaid(w http.ResponseWriter, r *http.Request, err error) {
+	switch {
+	case errors.Is(err, people.ErrNotFound):
+		httpx.WriteError(w, r, http.StatusNotFound, httpx.CodeNotFound, "no such teacher in your branches")
+	case errors.Is(err, people.ErrNotTheirNumber):
+		httpx.WriteError(w, r, http.StatusUnprocessableEntity, "not_their_number", "neither HolliHop nor the employees' list has this number for the teacher now")
+	case err != nil:
+		h.internal(w, r, "a teacher's phone", err)
+	default:
+		w.WriteHeader(http.StatusNoContent)
+	}
 }
 
 // CodeNotMergeable: the accounts of a self_account_conflict issue changed

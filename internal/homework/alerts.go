@@ -149,7 +149,7 @@ func (s *Service) tellWaiting(ctx context.Context, tx pgx.Tx, check pgtype.UUID)
 	}
 	a := about{kind: KindHomework, check: check, channels: s.channels,
 		lesson: Lesson{Group: first.GroupName, Subject: subject, Day: first.Day.Time},
-		notice: push.Notice{Kind: "homework", Link: "/parent/homework", Dedup: "homework:" + uuidString(check)}}
+		notice: push.Notice{Kind: "homework", Link: push.LinkHomework(first.GroupID, dayString(first.Day)), Dedup: "homework:" + uuidString(check)}}
 	for _, w := range rows {
 		at, err := s.presence(ctx, q, first.GroupID, first.Day, first.EndsAt.Time, w.StudentClientID)
 		if err != nil {

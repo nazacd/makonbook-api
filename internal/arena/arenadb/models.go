@@ -1249,6 +1249,13 @@ type ParentInboxRead struct {
 	ReadUpto        int64
 }
 
+type ParentNetwork struct {
+	Network   []byte
+	Trusted   bool
+	FirstSeen pgtype.Timestamptz
+	LastSeen  pgtype.Timestamptz
+}
+
 type ParentNumberDrop struct {
 	ID      int64
 	At      pgtype.Timestamptz
@@ -1282,6 +1289,16 @@ type ParentSession struct {
 	LastSeenAt      pgtype.Timestamptz
 	ExpiresAt       pgtype.Timestamptz
 	RevokedAt       pgtype.Timestamptz
+}
+
+type ParentSetting struct {
+	One            bool
+	SchoolPhone    string
+	UpdatedBy      string
+	UpdatedAt      pgtype.Timestamptz
+	KnownOnlySince pgtype.Timestamptz
+	KnownOnlyUntil pgtype.Timestamptz
+	KnownOnlyBy    string
 }
 
 type ParkedQuestion struct {
@@ -1923,6 +1940,21 @@ type SupportAttachment struct {
 	AttachedAt       pgtype.Timestamptz
 }
 
+type SupportBooking struct {
+	ID           pgtype.UUID
+	Key          pgtype.UUID
+	TeacherID    int32
+	SessionID    pgtype.UUID
+	OnlyMine     bool
+	MaybeKnown   []string
+	Note         string
+	CancelledAt  pgtype.Timestamptz
+	CancelledBy  pgtype.Text
+	CancelReason string
+	CreatedAt    pgtype.Timestamptz
+	UpdatedAt    pgtype.Timestamptz
+}
+
 type SupportClash struct {
 	ID               int64
 	SupportTeacherID int32
@@ -1979,6 +2011,10 @@ type SupportRequest struct {
 	RatedAt         pgtype.Timestamptz
 	CreatedAt       pgtype.Timestamptz
 	UpdatedAt       pgtype.Timestamptz
+	BookingID       pgtype.UUID
+	Asked           bool
+	AskedTopicID    pgtype.Int8
+	CancelDetail    pgtype.Text
 }
 
 type SupportSession struct {
@@ -1996,6 +2032,7 @@ type SupportSession struct {
 	CancelReason string
 	CreatedAt    pgtype.Timestamptz
 	UpdatedAt    pgtype.Timestamptz
+	Booked       bool
 }
 
 type SupportTeacher struct {
@@ -2030,6 +2067,7 @@ type SupportTopic struct {
 	Position    int32
 	Active      bool
 	CreatedAt   pgtype.Timestamptz
+	Written     bool
 }
 
 type SyncCursor struct {
@@ -2049,20 +2087,26 @@ type SyncRun struct {
 }
 
 type Teacher struct {
-	ID              int32
-	FirstName       string
-	LastName        string
-	PhoneRaw        string
-	LoginPhone      pgtype.Text
-	Fired           bool
-	DeactivatedAt   pgtype.Timestamptz
-	CreatedAt       pgtype.Timestamptz
-	UpdatedAt       pgtype.Timestamptz
-	ActivatedAt     pgtype.Timestamptz
-	FirstNameCustom pgtype.Text
-	LastNameCustom  pgtype.Text
-	Source          string
-	MissingAt       pgtype.Timestamptz
+	ID                  int32
+	FirstName           string
+	LastName            string
+	PhoneRaw            string
+	LoginPhone          pgtype.Text
+	Fired               bool
+	DeactivatedAt       pgtype.Timestamptz
+	CreatedAt           pgtype.Timestamptz
+	UpdatedAt           pgtype.Timestamptz
+	ActivatedAt         pgtype.Timestamptz
+	FirstNameCustom     pgtype.Text
+	LastNameCustom      pgtype.Text
+	Source              string
+	MissingAt           pgtype.Timestamptz
+	TelegramUsername    pgtype.Text
+	TelegramConfirmedAt pgtype.Timestamptz
+	PhoneSaid           pgtype.Text
+	PhoneSaidTheirs     pgtype.Bool
+	PhoneSaidBy         pgtype.Text
+	PhoneSaidAt         pgtype.Timestamptz
 }
 
 type TeacherPortrait struct {

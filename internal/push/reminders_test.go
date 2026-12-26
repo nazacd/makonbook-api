@@ -404,7 +404,7 @@ func TestParentsAreTold(t *testing.T) {
 	if got := titlesFor(all); !slices.Equal(got, []string{"parent:11 Ali darsga kechikdi", "parent:12 Bek darsga kechikdi"}) {
 		t.Fatalf("attendance: %v", got)
 	}
-	if all[0].Kind != "attendance" || all[0].Body != "Math A, 7-dekabr" || all[0].Link != "/parent/attendance/7" || !all[0].Inbox {
+	if all[0].Kind != "attendance" || all[0].Body != "Math A, 7-dekabr" || all[0].Link != "/parent/attendance/7?day=2026-12-07" || !all[0].Inbox {
 		t.Errorf("%+v", all[0])
 	}
 	var ru string
@@ -425,10 +425,10 @@ func TestParentsAreTold(t *testing.T) {
 
 	// A rating, an exam result: only for children someone watches.
 	for _, student := range []int32{11, 13} {
-		if err := TellParentsRating(ctx, r.pool, student, "Math A", at(16, 0), "8.4"); err != nil {
+		if err := TellParentsRating(ctx, r.pool, student, 7, "Math A", at(16, 0), "8.4"); err != nil {
 			t.Fatal(err)
 		}
-		if err := TellParentsExam(ctx, r.pool, student, "Mid-term, Math", 31, 40, 78); err != nil {
+		if err := TellParentsExam(ctx, r.pool, student, 7, "e1", "Mid-term, Math", 31, 40, 78); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -438,7 +438,8 @@ func TestParentsAreTold(t *testing.T) {
 	}
 	for _, x := range more {
 		want := map[string]string{"rating": "Ali: 7-dekabr kungi dars uchun 10 dan 8.4.", "exam": "Ali: 40 tadan 31 ta to‘g‘ri (78%)."}[x.Kind]
-		if x.Body != want || x.Link != "/parent/rating" {
+		link := map[string]string{"rating": "/parent/rating?day=2026-12-07&group=7", "exam": "/parent/rating?exam=e1&group=7"}[x.Kind]
+		if x.Body != want || x.Link != link {
 			t.Errorf("%+v", x)
 		}
 	}

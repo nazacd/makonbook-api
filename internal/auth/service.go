@@ -70,6 +70,10 @@ type People interface {
 	SetNames(ctx context.Context, kind string, id int32, firstName, lastName *string) error
 	SetName(ctx context.Context, kind string, id int32, first bool, name *string) error
 	AcceptName(ctx context.Context, kind string, id int32, first bool, name string) error
+	// What parents see of a teacher (spec 12.7).
+	TeacherCards(ctx context.Context, ids []int32) (map[int32]people.TeacherCard, error)
+	SetTelegramUsername(ctx context.Context, teacher int32, name string) error
+	ConfirmTelegramUsername(ctx context.Context, teacher int32, name string) error
 }
 
 // DB is the database (a pool): queries, and transactions for sign-up.
@@ -523,6 +527,9 @@ type Profile struct {
 	AIPermission permissions.AI        `json:"ai_permission"`
 	ChatRules    permissions.ChatRules `json:"chat_rules"`
 	NamesWaiting moderation.Names      `json:"names_waiting"`
+	// ParentCard is what parents of a teacher's students see of them; null
+	// for students and support teachers the office added.
+	ParentCard *ParentCard `json:"parent_card"`
 }
 
 // Profile statuses.
@@ -586,6 +593,9 @@ func (s *Service) Profile(ctx context.Context, pr Principal, today time.Time) (P
 		return Profile{}, err
 	}
 	if prof.NamesWaiting, err = moderation.WaitingNames(ctx, s.db, p.Kind, p.ID); err != nil {
+		return Profile{}, err
+	}
+	if prof.ParentCard, err = s.parentCard(ctx, p); err != nil {
 		return Profile{}, err
 	}
 	if p.LoginPhone != "" {

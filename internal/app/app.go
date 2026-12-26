@@ -27,6 +27,7 @@ import (
 	"github.com/nazacd/makonbook-api/internal/library"
 	"github.com/nazacd/makonbook-api/internal/moderation"
 	"github.com/nazacd/makonbook-api/internal/ownhomework"
+	"github.com/nazacd/makonbook-api/internal/parentpages"
 	"github.com/nazacd/makonbook-api/internal/parents"
 	"github.com/nazacd/makonbook-api/internal/people"
 	"github.com/nazacd/makonbook-api/internal/places"
@@ -192,9 +193,15 @@ func Handler(d Deps) http.Handler {
 	}
 	parentsSvc := parents.NewService(d.Pool, directory, attendanceSvc, notifier, adminURL)
 	parentsHandler := parents.NewHandler(parentsSvc, d.Location, authHandler.Require, d.TrustProxy, d.Log).WithActivity(seen.Seen).WithRating(ratingHandler.ForParent)
+	// From where teachers and the office use the platform: known networks when
+	// somebody guesses parent codes (spec 12.2).
+	networks := parents.NewNetworks(parentsSvc, d.TrustProxy, d.Log)
+	parentsHandler.WithNetworks(networks)
+	authHandler.WithTeachersAt(networks.Saw)
 	parentsHandler.Register(mux)
 	// Push notifications (spec 37): the phones, what each person switched off, a parent's list.
-	push.NewHandler(push.NewService(d.Pool), authHandler.Require, func(next func(http.ResponseWriter, *http.Request, push.ParentSession)) http.HandlerFunc {
+	pushSvc := push.NewService(d.Pool)
+	push.NewHandler(pushSvc, authHandler.Require, func(next func(http.ResponseWriter, *http.Request, push.ParentSession)) http.HandlerFunc {
 		return parentsHandler.Require(func(w http.ResponseWriter, r *http.Request, s parents.Session) {
 			next(w, r, push.ParentSession{ID: s.ID, Student: s.Student, DeviceID: s.DeviceID})
 		})
@@ -258,7 +265,7 @@ func Handler(d Deps) http.Handler {
 	ownHandler := ownhomework.NewHandler(ownSvc.WithAssignments(assignmentsSvc), authHandler.Require)
 	ownHandler.Register(mux)
 	panel := admin.Panel{
-		Lessons: lessonsSvc, Attendance: attendanceSvc, People: directory, Practice: practiceSvc, Parents: parentsSvc,
+		Lessons: lessonsSvc, Attendance: attendanceSvc, People: directory, Practice: practiceSvc, Parents: parentsSvc, SawNetwork: networks.Saw,
 		Location: d.Location, WriteEnabled: d.HolliHopWriteEnabled,
 		MergeWebAccount: authSvc.MergeWebAccount, ErrNotMergeable: auth.ErrNotMergeable,
 	}
@@ -271,7 +278,8 @@ func Handler(d Deps) http.Handler {
 		courses.RegisterAdmin(mux, adminHandler.Need(admin.RightCourses), adminHandler.Need(admin.RightCourseReviews))
 	}
 	// Mid-term and final exams (spec 35): their results become term grades.
-	examsHandler := exams.NewHandler(exams.NewService(d.Pool, d.Location, d.Log), authHandler.Require)
+	examsSvc := exams.NewService(d.Pool, d.Location, d.Log)
+	examsHandler := exams.NewHandler(examsSvc, authHandler.Require)
 	examsHandler.Register(mux)
 	examsHandler.RegisterAdmin(mux, adminHandler.Need(admin.RightExams))
 	if d.ExamTests != nil {
@@ -296,6 +304,9 @@ func Handler(d Deps) http.Handler {
 	homeworkHandler.RegisterParent(mux, func(next func(http.ResponseWriter, *http.Request, int32)) http.HandlerFunc {
 		return parentsHandler.Require(func(w http.ResponseWriter, r *http.Request, s parents.Session) { next(w, r, s.Student) })
 	})
+	// The parents' pages in the phone app (spec 12.6), read from what is above.
+	parentpages.NewService(d.Pool, parentpages.Sources{Parents: parentsSvc, Homework: homeworkSvc, Rating: ratingSvc, Exams: examsSvc,
+		People: directory, Push: pushSvc}).Register(mux, parentsHandler.Require)
 	homeworkHandler.RegisterAdmin(mux, adminHandler.Need(admin.RightSupport))
 	ownHandler.RegisterAdmin(mux, adminHandler.Need(admin.RightHomework), adminHandler.Need(admin.RightHomeworkCosts))
 	seen.RegisterAdmin(mux, adminHandler.Need(admin.RightActivity))

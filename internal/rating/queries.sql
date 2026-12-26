@@ -92,17 +92,19 @@ ORDER BY month DESC LIMIT 24;
 
 -- The weeks that end in a span, of one student: the weekly rating, else the
 -- mean of the week's lesson ratings (before the switch too), newest first.
+-- given_at: when the teacher gave a weekly one; rated_on: the last lesson rated.
 -- name: StudentWeeks :many
 SELECT x.week::date AS week, x.group_id::int AS group_id, g.name AS group_name, x.weekly::bool AS weekly,
        x.homework::float8 AS homework, x.progress::float8 AS progress, x.activity::float8 AS activity,
-       x.attendance::float8 AS attendance, x.behavior::float8 AS behavior, x.comment::text AS comment,
+       x.attendance::float8 AS attendance, x.behavior::float8 AS behavior, x.comment::text AS comment, x.given_at::timestamptz AS given_at, x.rated_on::date AS rated_on,
        coalesce(t.first_name, '')::text AS teacher_first, coalesce(t.last_name, '')::text AS teacher_last
 FROM (
-    SELECT w.week, w.group_id, true AS weekly, w.homework, w.progress, w.activity, w.attendance, w.behavior, w.comment, w.teacher_id
+    SELECT w.week, w.group_id, true AS weekly, w.homework, w.progress, w.activity, w.attendance, w.behavior, w.comment, w.teacher_id,
+           w.given_at, w.week AS rated_on
     FROM week_ratings w WHERE w.student_client_id = @student
     UNION ALL
     SELECT date_trunc('week', r.lesson_date)::date, r.group_id, false, avg(r.homework), avg(r.progress), avg(r.activity),
-           avg(r.attendance), avg(r.behavior), '', NULL
+           avg(r.attendance), avg(r.behavior), '', NULL, NULL, max(r.lesson_date)
     FROM lesson_ratings r
     WHERE r.student_client_id = @student
       AND NOT EXISTS (SELECT 1 FROM week_ratings w WHERE w.group_id = r.group_id AND w.student_client_id = r.student_client_id

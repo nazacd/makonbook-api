@@ -66,6 +66,16 @@ type SessionStudent struct {
 	Status      string  `json:"status"` // booked | done | missed | cancelled
 	Note        string  `json:"note"`
 	CancelledBy *string `json:"cancelled_by"`
+	BookedBy    *Person `json:"booked_by"` // the teacher who booked them (null: they asked)
+}
+
+// SessionBooking is a teacher's booking in a session (36.7), as the support
+// teacher and the office see it.
+type SessionBooking struct {
+	ID      string   `json:"id"`
+	Teacher Person   `json:"teacher"`
+	Note    string   `json:"note"` // for the support teacher, never the students
+	Problem *Problem `json:"problem"`
 }
 
 // Session is a planned support lesson.
@@ -83,6 +93,7 @@ type Session struct {
 	Status       string           `json:"status"`
 	CancelReason string           `json:"cancel_reason"`
 	Students     []SessionStudent `json:"students"`
+	Bookings     []SessionBooking `json:"bookings"` // teachers' that stand in it
 }
 
 // Review is a student's rating, without their name.
@@ -125,44 +136,90 @@ func allTopics(ctx context.Context, q *supportdb.Queries) (map[int64]Topic, erro
 }
 
 // sessionsOf reads a teacher's sessions with their students.
-func (s *Service) sessionsOf(ctx context.Context, q *supportdb.Queries, teacher int32, topics map[int64]Topic) (planned, history []Session, err error) {
+func (s *Service) sessionsOf(ctx context.Context, q *supportdb.Queries, teacher int32, topics map[int64]Topic) (scheduled, history []Session, err error) {
 	rows, err := q.SessionsOf(ctx, supportdb.SessionsOfParams{TeacherID: teacher, Since: ts(s.now().Add(-historySince))})
 	if err != nil {
 		return nil, nil, err
 	}
 	ids := make([]pgtype.UUID, len(rows))
+	coming := []planned{}
 	for i, r := range rows {
 		ids[i] = r.ID
+		if r.Status == SessionScheduled {
+			coming = append(coming, plannedOf(r.ID, r.TeacherID, r.StartsAt, r.EndsAt))
+		}
 	}
-	people, err := q.SessionPeople(ctx, ids)
+	in, err := s.seatsOf(ctx, q, ids, coming)
 	if err != nil {
 		return nil, nil, err
 	}
-	by := map[pgtype.UUID][]SessionStudent{}
-	taken := map[pgtype.UUID]int{}
-	for _, p := range people {
-		by[p.SessionID] = append(by[p.SessionID], SessionStudent{RequestID: uuidString(p.ID), Student: Person{p.StudentClientID, name(p.FirstName, p.LastName)},
-			Status: p.Status, Note: p.Note, CancelledBy: textPtr(p.CancelledBy)})
-		if p.Status != StatusCancelled {
-			taken[p.SessionID]++
-		}
-	}
-	planned, history = []Session{}, []Session{}
+	scheduled, history = []Session{}, []Session{}
 	for _, r := range rows {
 		ss := Session{ID: uuidString(r.ID), Topic: topics[r.TopicID], StartsAt: r.StartsAt.Time.UTC(), EndsAt: r.EndsAt.Time.UTC(),
-			Capacity: int(r.Capacity), Taken: taken[r.ID], Room: r.Room, MeetingLink: r.MeetingLink, Note: r.Note, Open: r.Open,
-			Status: r.Status, CancelReason: r.CancelReason, Students: by[r.ID]}
-		if ss.Students == nil {
-			ss.Students = []SessionStudent{}
-		}
+			Capacity: int(r.Capacity), Room: r.Room, MeetingLink: r.MeetingLink, Note: r.Note, Open: r.Open,
+			Status: r.Status, CancelReason: r.CancelReason}
+		in.fill(&ss, r.ID)
 		if r.Status == SessionScheduled {
-			planned = append(planned, ss)
+			scheduled = append(scheduled, ss)
 		} else {
 			history = append(history, ss)
 		}
 	}
 	sort.SliceStable(history, func(i, j int) bool { return history[i].StartsAt.After(history[j].StartsAt) })
-	return planned, history, nil
+	return scheduled, history, nil
+}
+
+// sessionSeats is who is in sessions, and whose bookings.
+type sessionSeats struct {
+	students map[pgtype.UUID][]SessionStudent
+	taken    map[pgtype.UUID]int
+	bookings map[pgtype.UUID][]SessionBooking
+}
+
+// fill adds a session's students and bookings to it.
+func (in sessionSeats) fill(ss *Session, id pgtype.UUID) {
+	ss.Taken, ss.Students, ss.Bookings = in.taken[id], in.students[id], in.bookings[id]
+	if ss.Students == nil {
+		ss.Students = []SessionStudent{}
+	}
+	if ss.Bookings == nil {
+		ss.Bookings = []SessionBooking{}
+	}
+}
+
+// seatsOf reads the students and the bookings of sessions; coming are those
+// of them still planned.
+func (s *Service) seatsOf(ctx context.Context, q *supportdb.Queries, ids []pgtype.UUID, coming []planned) (sessionSeats, error) {
+	out := sessionSeats{map[pgtype.UUID][]SessionStudent{}, map[pgtype.UUID]int{}, map[pgtype.UUID][]SessionBooking{}}
+	bookings, err := q.BookingsIn(ctx, ids)
+	if err != nil {
+		return out, err
+	}
+	problems, err := s.problems(ctx, q, coming)
+	if err != nil {
+		return out, err
+	}
+	booker := map[pgtype.UUID]*Person{}
+	for _, b := range bookings {
+		who := Person{b.TeacherID, name(b.FirstName, b.LastName)}
+		booker[b.ID] = &who
+		if !b.CancelledAt.Valid {
+			out.bookings[b.SessionID] = append(out.bookings[b.SessionID], SessionBooking{ID: uuidString(b.ID), Teacher: who, Note: b.Note, Problem: problems[b.ID]})
+		}
+	}
+	rows, err := q.SessionPeople(ctx, ids)
+	if err != nil {
+		return out, err
+	}
+	for _, p := range rows {
+		out.students[p.SessionID] = append(out.students[p.SessionID], SessionStudent{RequestID: uuidString(p.ID),
+			Student: Person{p.StudentClientID, name(p.FirstName, p.LastName)}, Status: p.Status, Note: p.Note, CancelledBy: textPtr(p.CancelledBy),
+			BookedBy: booker[p.BookingID]})
+		if p.Status != StatusCancelled {
+			out.taken[p.SessionID]++
+		}
+	}
+	return out, nil
 }
 
 func reviewsOf(rows []supportdb.ReviewsOfRow) Reviews {
@@ -457,38 +514,53 @@ func (s *Service) Plan(ctx context.Context, teacher int32, in PlanInput) (PlanRe
 			return err
 		}
 		out.Session = uuidString(id)
-		waiting, err := q.WaitingForTopic(ctx, supportdb.WaitingForTopicParams{TeacherID: teacher, TopicID: in.TopicID})
+		session, err := q.GetSession(ctx, id)
 		if err != nil {
 			return err
 		}
-		for _, w := range waiting {
-			if out.Joined >= in.Capacity {
-				break
-			}
-			busy, err := q.StudentClash(ctx, supportdb.StudentClashParams{StudentClientID: w.StudentClientID, StartsAt: ts(start), EndsAt: ts(end), SessionID: id})
-			if err != nil {
-				return err
-			}
-			if busy {
-				out.Clashed++
-				continue
-			}
-			if err := q.BookRequest(ctx, supportdb.BookRequestParams{ID: w.ID, SessionID: id}); err != nil {
-				return err
-			}
-			out.Joined++
-			if err := s.notify(ctx, q, "student", w.StudentClientID, "Support lesson booked: "+topic.Name,
-				s.when(start)+" with "+name(t.FirstName, t.LastName)+where(room, link)); err != nil {
-				return err
-			}
-		}
-		return nil
+		out.Joined, out.Clashed, err = s.joinWaiting(ctx, q, session, t, in.Capacity)
+		return err
 	})
 	if err != nil {
 		return PlanResult{}, err
 	}
 	out.Planner, err = s.Planner(ctx, teacher)
 	return out, err
+}
+
+// joinWaiting lets the requests waiting for a session's topic into it, oldest
+// first, as long as there are places; each student is told. clashed: they
+// are booked elsewhere then and keep waiting.
+func (s *Service) joinWaiting(ctx context.Context, q *supportdb.Queries, session supportdb.GetSessionRow, t supportdb.GetSupportTeacherRow, places int) (joined, clashed int, err error) {
+	waiting, err := q.WaitingForTopic(ctx, supportdb.WaitingForTopicParams{TeacherID: session.TeacherID, TopicID: session.TopicID, SessionID: session.ID})
+	if err != nil {
+		return 0, 0, err
+	}
+	for _, w := range waiting {
+		if joined >= places {
+			break
+		}
+		if err := lockStudents(ctx, q, []int32{w.StudentClientID}); err != nil {
+			return joined, clashed, err
+		}
+		busy, err := q.StudentClash(ctx, supportdb.StudentClashParams{StudentClientID: w.StudentClientID, StartsAt: session.StartsAt, EndsAt: session.EndsAt, SessionID: session.ID})
+		if err != nil {
+			return joined, clashed, err
+		}
+		if busy {
+			clashed++
+			continue
+		}
+		if err := q.BookRequest(ctx, supportdb.BookRequestParams{ID: w.ID, SessionID: session.ID}); err != nil {
+			return joined, clashed, err
+		}
+		joined++
+		if err := s.notify(ctx, q, "student", w.StudentClientID, "Support lesson booked: "+session.TopicName,
+			s.when(session.StartsAt.Time)+" with "+name(t.FirstName, t.LastName)+where(session.Room, session.MeetingLink)); err != nil {
+			return joined, clashed, err
+		}
+	}
+	return joined, clashed, nil
 }
 
 // where is ", Room 7" or ", online", for a notification.
@@ -630,9 +702,11 @@ func (s *Service) CompleteSession(ctx context.Context, teacher int32, id string)
 }
 
 // cancelSession cancels a planned session; its booked requests wait for a
-// new time again (or are cancelled, if the student asked again meanwhile)
-// and the students are told.
-func (s *Service) cancelSession(ctx context.Context, q *supportdb.Queries, row supportdb.GetSessionRow, by, reason string) error {
+// new time again (or are cancelled, if the student asked again meanwhile, or
+// a teacher booked them) and the students are told. The teachers who booked
+// are told too, and can choose another time in one step. by is who is
+// written on the requests (teacher, admin), who the name people read.
+func (s *Service) cancelSession(ctx context.Context, q *supportdb.Queries, row supportdb.GetSessionRow, by, who, reason string) error {
 	if row.Status != SessionScheduled {
 		return &StateError{CodeClosed, "This session is over or cancelled already."}
 	}
@@ -643,20 +717,27 @@ func (s *Service) cancelSession(ctx context.Context, q *supportdb.Queries, row s
 	if err != nil {
 		return err
 	}
+	bookings, err := q.BookingsIn(ctx, []pgtype.UUID{row.ID})
+	if err != nil {
+		return err
+	}
+	booker := map[pgtype.UUID]string{}
+	for _, b := range bookings {
+		booker[b.ID] = name(b.FirstName, b.LastName)
+	}
 	for _, b := range booked {
-		again, err := q.HasWaiting(ctx, supportdb.HasWaitingParams{StudentClientID: b.StudentClientID, TeacherID: b.TeacherID, TopicID: b.TopicID})
+		how := supportdb.CancelRequestParams{CancelledBy: optText(by), CancelReason: reason}
+		body := s.when(row.StartsAt.Time) + " is cancelled."
+		if b.BookingID.Valid {
+			how.CancelDetail = optText(detailSession)
+			body += " " + booker[b.BookingID] + " can choose another time: you'll get a message. You don't need to do anything."
+		}
+		waits, err := s.release(ctx, q, b.ID, how, false)
 		if err != nil {
 			return err
 		}
-		body := s.when(row.StartsAt.Time) + " is cancelled. Your request waits for a new time."
-		if again {
-			err = q.CancelRequest(ctx, supportdb.CancelRequestParams{ID: b.ID, CancelledBy: optText(by), CancelReason: reason})
-			body = s.when(row.StartsAt.Time) + " is cancelled."
-		} else {
-			err = q.BackToWaiting(ctx, b.ID)
-		}
-		if err != nil {
-			return err
+		if waits && !b.BookingID.Valid {
+			body += " Your request waits for a new time."
 		}
 		if reason != "" {
 			body += " " + reason
@@ -665,7 +746,11 @@ func (s *Service) cancelSession(ctx context.Context, q *supportdb.Queries, row s
 			return err
 		}
 	}
-	return nil
+	end := byOffice
+	if by == "teacher" {
+		end = bySupport
+	}
+	return s.endBookings(ctx, q, row, end, who, reason, "You can choose another time for your students.")
 }
 
 // CancelSession is a support teacher cancelling one of their sessions.
@@ -676,14 +761,18 @@ func (s *Service) CancelSession(ctx context.Context, teacher int32, id, reason s
 	}
 	err = postgres.InTx(ctx, s.pool, func(tx pgx.Tx) error {
 		q := supportdb.New(tx)
-		if _, err := s.supportTeacher(ctx, tx, q, &teacher); err != nil {
+		t, err := s.supportTeacher(ctx, tx, q, &teacher)
+		if err != nil {
+			return err
+		}
+		if _, err := q.LockSupportTeacher(ctx, teacher); err != nil {
 			return err
 		}
 		row, err := s.sessionFor(ctx, q, teacher, id, nil)
 		if err != nil {
 			return err
 		}
-		return s.cancelSession(ctx, q, row, "teacher", reason)
+		return s.cancelSession(ctx, q, row, "teacher", name(t.FirstName, t.LastName), reason)
 	})
 	if err != nil {
 		return Planner{}, err
@@ -704,6 +793,198 @@ func teacherRequest(ctx context.Context, q *supportdb.Queries, teacher int32, id
 	return r, err
 }
 
+// lockRequestSession locks a support teacher's record and the session of one
+// of their requests (an empty row while it waits), before the request itself:
+// the order everything else takes them in.
+func (s *Service) lockRequestSession(ctx context.Context, q *supportdb.Queries, teacher int32, id string) (supportdb.GetSessionRow, error) {
+	var none supportdb.GetSessionRow
+	rid, ok := parseUUID(id)
+	if !ok {
+		return none, ErrNotFound
+	}
+	if _, err := q.LockSupportTeacher(ctx, teacher); err != nil {
+		return none, err
+	}
+	place, err := q.RequestPlace(ctx, rid)
+	if errors.Is(err, pgx.ErrNoRows) || (err == nil && place.TeacherID != teacher) {
+		return none, ErrNotFound
+	}
+	if err != nil || !place.SessionID.Valid {
+		return none, err
+	}
+	return q.GetSession(ctx, place.SessionID)
+}
+
+// leaves is what follows when a student left a session, by themselves or
+// taken out by the support teacher: a session made for a booking ends with
+// its last student, and the teacher who booked them is told. ended: the
+// session did.
+func (s *Service) leaves(ctx context.Context, q *supportdb.Queries, r supportdb.GetRequestRow, session supportdb.GetSessionRow, by, reason, took string) (ended bool, err error) {
+	if ended, err = s.afterLeaving(ctx, q, session, r.BookingID, by, reason); err != nil || !r.BookingID.Valid {
+		return ended, err
+	}
+	bookings, err := q.BookingsIn(ctx, []pgtype.UUID{session.ID})
+	if err != nil {
+		return ended, err
+	}
+	who, err := q.StudentName(ctx, r.StudentClientID)
+	if err != nil {
+		return ended, err
+	}
+	student := name(who.FirstName, who.LastName)
+	for _, b := range bookings {
+		if b.ID != r.BookingID {
+			continue
+		}
+		title, body := student+" can't come: "+r.TopicName, s.when(session.StartsAt.Time)+"."+reasonText(reason)
+		if took != "" {
+			title, body = student+" is off the support lesson: "+r.TopicName, s.when(session.StartsAt.Time)+": "+took+student+" off it."+reasonText(reason)
+		}
+		if b.CancelledAt.Valid {
+			body += " Nobody of your students is left, so your booking is cancelled."
+		}
+		return ended, s.tellBooker(ctx, q, b.TeacherID, b.ID, title, body)
+	}
+	return ended, nil
+}
+
+// SessionSlots are the free times a support teacher can move one of their
+// planned sessions to, with what its students have.
+type SessionSlots struct {
+	Minutes  int             `json:"minutes"`
+	Until    string          `json:"until"`
+	Students []OptionStudent `json:"students"`
+	Slots    []Slot          `json:"slots"`
+}
+
+// SessionSlots lists them, those that suit everybody first.
+func (s *Service) SessionSlots(ctx context.Context, teacher int32, id string) (SessionSlots, error) {
+	q := supportdb.New(s.pool)
+	out := SessionSlots{Until: s.today().Time.AddDate(0, 0, bookDays-1).Format(time.DateOnly), Students: []OptionStudent{}, Slots: []Slot{}}
+	teacher, err := people.CurrentTeacher(ctx, s.pool, teacher)
+	if err != nil {
+		return out, ErrForbidden
+	}
+	row, err := s.sessionFor(ctx, q, teacher, id, nil)
+	if err != nil {
+		return out, err
+	}
+	if row.Status != SessionScheduled || !s.now().Before(row.StartsAt.Time) {
+		return out, &StateError{CodeClosed, "The lesson has begun, is over or is cancelled."}
+	}
+	seats, err := s.seatsOf(ctx, q, []pgtype.UUID{row.ID}, nil)
+	if err != nil {
+		return out, err
+	}
+	ids := []int32{}
+	for _, st := range seats.students[row.ID] {
+		if st.Status == StatusBooked {
+			ids = append(ids, st.Student.ID)
+			out.Students = append(out.Students, OptionStudent{ID: st.Student.ID, Name: st.Student.Name, Chosen: true, Busy: []Busy{}})
+		}
+	}
+	c, err := s.bookCalendar(ctx, q, teacher, ids, time.Time{})
+	if err != nil {
+		return out, err
+	}
+	out.Minutes = int(row.EndsAt.Time.Sub(row.StartsAt.Time) / time.Minute)
+	out.Slots = bestFirst(c.slots(teacher, out.Minutes, s.now(), ids, ids, leaving{row.ID, row.ID}), ids)
+	c.explain(out.Students, out.Slots, nil, row.ID)
+	return out, nil
+}
+
+// MoveSession moves a planned session of a support teacher to another free
+// time, with everybody in it; they and the teachers who booked are told.
+func (s *Service) MoveSession(ctx context.Context, teacher int32, id string, start time.Time) (Planner, error) {
+	start = start.Truncate(time.Minute)
+	err := postgres.InTx(ctx, s.pool, func(tx pgx.Tx) error {
+		q := supportdb.New(tx)
+		t, err := s.supportTeacher(ctx, tx, q, &teacher)
+		if err != nil {
+			return err
+		}
+		if _, err := q.LockSupportTeacher(ctx, teacher); err != nil {
+			return err
+		}
+		now := s.now()
+		if !start.After(now) || start.After(now.Add(planAhead)) {
+			return &InputError{"a session starts in the next 60 days"}
+		}
+		// Whoever is in it: their hour is locked before the session is.
+		sid, ok := parseUUID(id)
+		if !ok {
+			return ErrNotFound
+		}
+		seats, err := s.seatsOf(ctx, q, []pgtype.UUID{sid}, nil)
+		if err != nil {
+			return err
+		}
+		students, names := []int32{}, map[int32]string{}
+		for _, st := range seats.students[sid] {
+			if st.Status == StatusBooked {
+				students, names[st.Student.ID] = append(students, st.Student.ID), st.Student.Name
+			}
+		}
+		if err := lockStudents(ctx, q, students); err != nil {
+			return err
+		}
+		was, err := s.sessionFor(ctx, q, teacher, id, nil)
+		if err != nil {
+			return err
+		}
+		if was.Status != SessionScheduled || !now.Before(was.StartsAt.Time) {
+			return &StateError{CodeClosed, "The lesson has begun, is over or is cancelled."}
+		}
+		if start.Equal(was.StartsAt.Time) {
+			return nil
+		}
+		end := start.Add(was.EndsAt.Time.Sub(was.StartsAt.Time))
+		c, err := s.bookCalendar(ctx, q, teacher, students, end)
+		if err != nil {
+			return err
+		}
+		if err := c.check(teacher, start, end, now, students, names, leaving{was.ID, was.ID}); err != nil {
+			return err
+		}
+		if err := q.MoveSession(ctx, supportdb.MoveSessionParams{ID: was.ID, TopicID: was.TopicID, StartsAt: ts(start), EndsAt: ts(end),
+			Capacity: was.Capacity, Open: was.Open}); err != nil {
+			return err
+		}
+		if err := q.ForgetReminders(ctx, uuidString(was.ID)); err != nil {
+			return err
+		}
+		who := name(t.FirstName, t.LastName)
+		moved := s.when(start) + ", not " + s.when(was.StartsAt.Time) + "."
+		for _, student := range students {
+			if err := s.notify(ctx, q, "student", student, "Support lesson moved: "+was.TopicName,
+				moved+" "+who+" moved it. "+s.cantCome(start, t.NoticeHours)); err != nil {
+				return err
+			}
+		}
+		bookings, err := q.BookingsIn(ctx, []pgtype.UUID{was.ID})
+		if err != nil {
+			return err
+		}
+		for _, b := range bookings {
+			if b.CancelledAt.Valid {
+				continue
+			}
+			// They haven't seen who may have a lesson then: that is told.
+			if err := q.SetMaybeKnown(ctx, supportdb.SetMaybeKnownParams{ID: b.ID, Known: []string{}}); err != nil {
+				return err
+			}
+			if err := s.tellBooker(ctx, q, b.TeacherID, b.ID, "Support lesson moved: "+was.TopicName, moved+" "+who+" moved it."); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return Planner{}, err
+	}
+	return s.Planner(ctx, teacher)
+}
+
 // CancelRequest is a support teacher turning down a waiting request, or
 // taking a student out of a planned session; the student is told.
 func (s *Service) CancelRequest(ctx context.Context, teacher int32, id, reason string) (Planner, error) {
@@ -717,6 +998,10 @@ func (s *Service) CancelRequest(ctx context.Context, teacher int32, id, reason s
 		if err != nil {
 			return err
 		}
+		session, err := s.lockRequestSession(ctx, q, teacher, id)
+		if err != nil {
+			return err
+		}
 		r, err := teacherRequest(ctx, q, teacher, id)
 		if err != nil {
 			return err
@@ -724,12 +1009,27 @@ func (s *Service) CancelRequest(ctx context.Context, teacher int32, id, reason s
 		if r.Status != StatusWaiting && (r.Status != StatusBooked || r.SessionStatus.String != SessionScheduled) {
 			return &StateError{CodeClosed, "This request can't be cancelled any more."}
 		}
-		if err := q.CancelRequest(ctx, supportdb.CancelRequestParams{ID: r.ID, CancelledBy: optText("teacher"), CancelReason: reason}); err != nil {
+		how := supportdb.CancelRequestParams{ID: r.ID, CancelledBy: optText("teacher"), CancelReason: reason}
+		if r.BookingID.Valid && r.Status == StatusBooked {
+			left, err := q.BookedLeft(ctx, supportdb.BookedLeftParams{BookingID: r.BookingID, SessionID: r.SessionID})
+			if err != nil {
+				return err
+			}
+			if left.Mine == 1 { // the booking ends with it, and can be booked again
+				how.CancelDetail = optText(detailSession)
+			}
+		}
+		if err := q.CancelRequest(ctx, how); err != nil {
 			return err
 		}
 		body := name(t.FirstName, t.LastName) + " cancelled it."
 		if reason != "" {
 			body = name(t.FirstName, t.LastName) + ": " + reason
+		}
+		if r.Status == StatusBooked {
+			if _, err := s.leaves(ctx, q, r, session, bySupport, reason, name(t.FirstName, t.LastName)+" took "); err != nil {
+				return err
+			}
 		}
 		return s.notify(ctx, q, "student", r.StudentClientID, "Support request cancelled: "+r.TopicName, body)
 	})

@@ -101,6 +101,8 @@ enrol).
 | D76 | **What the app stores ask for** (section 45): a person says **once whether what they write may go to the AI company** behind Mako and the check of chat, and may change it. Not asked is as before; a no means **nothing of theirs is sent**: Mako and writing in the Arena's chats answer `403 ai_not_allowed`, homework goes on without Mako, and names, cup names and shared decks **wait for a person in the panel**. Students **report an answer of Mako**; the edition of the chat's rules they accepted is kept; the app's configuration names a contact address and the privacy policy; deleting an account **revokes Sign in with Apple** at Apple. | 2026-12-25, the product owner, for the release of the phone app. |
 | D77 | **Weekly ratings** (29.12): a teacher rates each student of a group **once a week, by Sunday 23:59**, 0 to 5, instead of lesson by lesson; each student missed is one fine of **5,000 UZS** a week, in the groups the office switched on. The five scores stay; a rating of a single lesson counts for its week. **Only the main teacher pays** (26 December): the one with the most of the group's lessons that week. It begins on a **Monday the office sets**, so the API can go live before the apps, and nothing is ever fined by both rules. | 2026-12-24 to 2026-12-26, the product owner; how a week is counted, who is due, the 12 hours for ratings on their way and the month a week belongs to: worked out while building it. |
 | D78 | **Teachers' own homework and the reminder to give it** (section 46): a teacher **imports their own PDF** as homework, on the phone first; it is read, solved and cut into questions as the exam library's import does, with **no booklet**, and the teacher checks what is unsure with one tap a question. The questions stay in the teacher's **saved sets**, private to them, given to any of their groups at any time as an **ordinary assignment**, and are **never in the bank** nor anything drawn from it. Reading costs well under a dollar a sheet; limits and a **monthly ceiling in dollars** are set in the panel, with the costs shown to the CEO and the IT moderator. A group whose lesson has **no homework** an hour after it: a kind reminder to its teachers, once more the next noon; **"given on paper"** and **"no homework this time"** are one tap each; no fine, no ranking. Importing and reminders are off until the office switches them on. | 2026-12-26, the owner. |
+| D79 | **Teachers book support sessions** (36.7): a teacher **books** (not asks for) a session with **their attached support teacher** for one or more of their own students; it stands at once. The student and the support teacher can cancel it. In the students' app the support teacher of their own teacher comes first; the others can still be asked. The time is **a free one inside the support teacher's weekly hours**, never over a student's own lessons, the support teacher's homework checks or other sessions; **the teacher who booked can change and cancel it too**; **students waiting for the same topic may join** a booked session with free places, unless the teacher chose "only my students". | 2026-12-24 to 26, the product owner; that a booking starts after the support teacher's notice, possible clashes with extra lessons, and what happens when something changes under it: worked out while building it. |
+| D80 | **The parents' part of the app** (12.6, 12.7): not a copy of eMaktab but simpler, four pages: home, grades, diary, teachers, each one call. Grades are **0 to 5** (the course grade and one a week for each subject; none per lesson). Parents see each teacher's photo, **phone number, always** (teachers don't decide), and the **Telegram username** when the teacher has set one. Parents sign in with the child's **5-digit code alone, no second step**: wrong codes are limited by phone and network, and the office can shut out new phones for some hours (12.2). | 2026-12-26. |
 | D44 | **Competitions** (section 26): editors make them in the admin panel from bank topics or reserved questions; strict (one attempt, the server's clock, answers hidden until the end); open to free accounts; prizes only as a line of text for now. | 2026-11-14. |
 | D43 | **The question bank** (section 22.8): every answer to a bank question is kept (`question_answers`) for solved counts and analytics; practice sets as a timed rush or at one's own pace with each question checked; analytics and the bank open to every student with a phone, no paid tier. | 2026-11-13. |
 | D42 | **Vocabulary, social** (section 11.4–11.6): word games (Pairs, Unscramble, Fill the gap) whose results are kept on the server and shown to teachers; a monthly **leaderboard** of everyone (names shortened) for all students, and of their own groups for enrolled students only; **students make decks**, private or shared with everyone, moderated by teachers and by students' reports. | 2026-11-11. |
@@ -167,6 +169,8 @@ Verified against the live account (read-only) on 2026-10-09/10 and the
 - Per student per lesson day: `Pass` (absent), `StudentPayableMinutes`, `TeacherPayableMinutes`, `Description`, `Accepted`.
 - **Attendance drives billing and teacher pay.** In a sample, 1 510 absences: 725 billed, 785 not — admins decide per case.
 - Unmarked day defaults to **present & payable**.
+- **Open:** what `Accepted` means. Its name, and `OverwriteAcceptedManually` of the write, suggest that somebody accepted the day by hand, which would tell a marked day from an unmarked one; nothing here says so for certain, and the
+  client doesn't read it. To be tried on a real lesson with an admin; if it does, the parents' diary (12.6) could say "came" for groups without attendance in the app.
 - Write method `SetStudentPasses` (POST, JSON array): `Date`, `EdUnitId`, `StudentClientId`, `Pass`, `Payable`, `Description`, `OverwriteAcceptedManually` (default **true**). `null` fields are left unchanged. Errors come back in an `Errors[]` array per row; "The pass and payable state will not be changed" means no-op.
 
 ## 5. Identity & access rules
@@ -586,7 +590,7 @@ takes them: the `image` field above.
 **No parent accounts.** (Since D73 the API keeps the parents' **numbers** from HolliHop, 12.5, for the homework
 alerts and the parents' Telegram bot; a parent still follows a child in the app with the child's code.) HolliHop's numbers don't say whose phone a number is (the same number is often on
 the student and the parent), so a parent follows a child with the child's **parent code**: 5 digits, one per
-student, permanent. Read only: the child's classes with schedule and teachers, and attendance. Parents can
+student, permanent. Read only: the child's lessons, attendance, homework and grades, and how to reach their teachers. Parents can
 report a problem to the office. Parents' screens are in **Uzbek (Latin) or Russian**, as the parent chooses;
 the rest of the app stays English.
 
@@ -604,18 +608,47 @@ the rest of the app stays English.
   per phone (at most 5). Sessions last 180 days after the last use; `POST /v1/parent/logout` ends one.
 - Tokens open only `/v1/parent/*`; students' and teachers' tokens don't open it, and parents' tokens open
   nothing else.
-- **Guessing** (100,000 codes, a few thousand used): 10 tries per network and 5 per phone in 15 minutes
-  (`429 rate_limited`), and 50 wrong codes in an hour sends one Telegram alert naming the networks with 5 or
-  more. Accepted risk: someone on many networks could still find *a* code over time; what it shows is a child's
-  classes and attendance, not contact details. If a code leaks, changing it is a later addition.
+- **Guessing** (`internal/parents/guard.go`; 100,000 codes, about 700 used). Only **wrong** codes count, so a class of parents
+  can sign in on one Wi-Fi at once. As many wrong codes are taken in any stretch of time, then no code **of that phone or network** is looked
+  at, the right one neither (`429 rate_limited`, `Retry-After`: the exact wait):
+
+  | | wrong codes |
+  |---|---|
+  | a phone (`device_id`) | 5 in 5 minutes, 10 in an hour, 20 in a day |
+  | a network (an IPv4 address, an IPv6 /64) | 10 in 10 minutes, 20 in an hour, 40 in a day; 2 more for each different child whose parent signed in from it that day |
+  | an IPv6 /48 (one customer of a hosting company has it whole) | three times a network's |
+
+  A parent who mistypes five times waits five minutes. Phones already signed in never notice. Asking again meanwhile makes the wait no longer. **There is no limit for
+  everybody together**: whoever types wrong codes on purpose could keep every other parent out with it. The counts are in the API's memory (one instance);
+  a restart begins them anew.
+- **Told**, at once, in the admins' Telegram chat, with the networks and the one thing to press: **12 wrong codes in 10 minutes from 3 networks or more**, 50 in an hour from anywhere, or 20 in an hour from one network. **In every count** a phone's mistypes are forgotten when its right code follows, and every
+  two children whose parents just signed in raise the number by one: 200 parents in half an hour who mistype a third of their tries set nothing off (a test tries 300 such days), 15 addresses used one after another on an ordinary day are told of at the 21st code. The
+  message says first how to tell a busy day from an attack, then what the switch does to new parents. Once an hour each for one network and for several.
+- **The office's switch** (Parents → *Only phones and networks used before*, for somebody who sees every branch; `PUT /v1/admin/parent-settings/known-only {hours}`, 1 to 24, 0 off): until it
+  goes off by itself, a sign-in is taken only from a phone or a network that is known. Others get `403 parent_sign_in_paused` with `error.until` and the school's phone (`error.school.phone`, null when none) before their code is looked at. Known are:
+  - a phone (`device_id`) with a parent's, student's or teacher's sign-in of a day before the switch or longer;
+  - the school's own network, and any a **teacher** uses the platform from, the one the switch was pressed from, and any where a parent's phone of longer than a day uses the app: from the first request on, so also right after
+    a release;
+  - any network a parent signed in from in the last **60 days**; one of today not if it typed 3 wrong codes or more that day (somebody may have found one there).
+  `parent_networks` keeps for this a hash of the network, two dates and whether it is trusted, never whose; forgotten after 60 days.
+- **What guessing takes, on average** (a test holds the limits to these numbers), **with nobody using the switch**:
+
+  | to find | one network (40 a day) | one rented server with IPv6 (120 a day) | 100 networks (1,000 at once, 4,000 a day) | 1,000 networks |
+  |---|---|---|---|---|
+  | **a given child's** code (50,000 tries) | 3.4 years | 14 months | 12 days | 30 hours |
+  | **any** child's code (143 tries, with 700 used) | 3.6 days | 1.2 days | **a minute** | **at once** |
+
+  Each network alone stays below its limit, so against somebody with a hundred there are only the alert, which comes within the first dozen tries, and the switch. Whoever finds a code sees that child's
+  lessons, homework and grades with first and last name, and their teachers' phone numbers; never the parents' numbers or an address. **Decided by the owner on 26 December 2026, with these
+  times in front of him: the code stays 5 digits, without a second step.** If a code leaks, changing it is a later addition.
 
 ### 12.3 What parents see
 - `GET /v1/parent/child`: the child and their groups, as in `/v1/me` (schedule, rooms, teachers).
-- `GET /v1/parent/attendance`: the table the student sees (`/v1/me/attendance`).
+- `GET /v1/parent/attendance`: the table the student sees (`/v1/me/attendance`, 8.7); the diary (12.6) is stricter.
 - `GET /v1/parent/rating?month=`: the child's month of teachers' ratings and their term grades (29.11, 30).
 - `GET /v1/parent/homework-checks`: the child's homework marks of the last 60 days' finished checks (43.3).
-- The app: the next class, a card per group with its schedule and attendance (one tap: every lesson), the
-  child switcher, the language, add or remove a child. A student can still sign in on a parent's phone (a
+- The app's pages: 12.6, 12.7. The calls above stay for older versions.
+- The app: the child switcher, the language, add or remove a child. A student can still sign in on a parent's phone (a
   shared phone); signed out, the phone goes back to the parent's screens.
 
 ### 12.4 Reports
@@ -656,6 +689,60 @@ the rest of the app stays English.
   aren't valid), listed apart in the panel's HolliHop → Issues ("Parents' numbers to fix", with the shared ones).
 - What they are for: the homework alerts' SMS and the parents' Telegram bot (43.4). They are personal data: never
   in the logs, shown in the panel only with their last two digits, never in tests but invented ones.
+
+### 12.6 The pages (built; D80)
+`internal/parentpages`: one light call a page, for the phone app's bottom bar. **Codes and facts, no sentences**: the app writes those in Uzbek and Russian.
+It decides nothing that is decided elsewhere. Every grade is **0 to 5 with one decimal, null for "nothing yet"**, never 0.
+- **A lesson's state** (`homework.ChildLessons`, `lessonState`): `planned`, `waiting` (begun, or just over, and not certain), `present`, `late`, `absent`, `not_recorded`. **Only
+  what is known:**
+  - the app's attendance by **the alerts' rule** (`decide` in `presence.go`, 43.4) counts, and **for good**: a parent who was told of an absence never reads that the child came, whatever HolliHop
+    says later. A mistake is put right in the app's attendance (the teacher within 24 hours, the office any time), not in HolliHop;
+  - where the app isn't certain, HolliHop can only say **"absent"**, and only when **a person must have set it**: the app wrote nothing there (no attendance in the app, or writing off), or HolliHop answered `set_manually`. Otherwise it is
+    the echo of an attendance nobody took;
+  - HolliHop's "not absent" is **never "came"**: a lesson nobody marked has it too (4.5);
+  - else `not_recorded`: not an absence, and in no count.
+  **The two are never counted together:** "came to 18 of 20" (`summary.lessons`, `came`, `late`, `absent`) is of the lessons certain in the app; HolliHop's absences of the others are `absent_hollihop`. Counted in one figure, a
+  child who always came would seem to have missed most lessons. Groups whose attendance nobody takes in the app are listed for the office (HolliHop → Issues, `without_attendance`: the last 28 days).
+  A child's lessons are the lesson days they were on the list for (from the day they joined: a renewal is the same stay), and those an attendance or a finished homework check names them in. A group's
+  places on the schedule an hour or more apart on one day are two lessons with one attendance: the same state (but `planned` until it begins), the homework on the first, one item in the news.
+- **Homework**: `done`, `not_done`, or null (not checked, not decided yet, or told as an absence).
+- `GET /v1/parent/home`: today's lessons, the next one (two weeks ahead at most), the unread count, and `news` in the order to show: what needs **attention**
+  first (absent, homework not done, a grade or a result below 3.0, an exam missed; late isn't), then the newest; 20 at most. A lesson is one item with its
+  homework. Lessons and weekly grades of 7 days, exams whose result came out in 14. Each has `open`, the same links as the notifications' (39.6).
+- `GET /v1/parent/grades`: a group a child is in now (also with nothing yet; not one that begins later), then those they left with something in them: the present course's grade
+  and its parts with their weights, the weekly grades of 26 weeks (29.12) with the five scores and the comment, every exam (`counts`: false for the lowest monthly test when it is left out), the
+  courses before; and the month's rating with the place. **The present course** is, of those that have begun, the last with a grade: a final that is only planned ends nothing, and a finished course's grade
+  stays until the next has enough behind it: an exam's result, or 3 of the teachers' grades (`enough`; until then its weeks are in the list of weeks). The course grade is 40.2's percent as 0 to 5: **percent ÷ 20** (`exams.OutOfFive`, the only place), from the percent before it is rounded. An exam missed has
+  no figures, though it counts 0 in the course.
+- `GET /v1/parent/diary?month=`: one of the last six months, day by day, with a summary ("18 of 20 lessons": those whose attendance is certain; late is
+  there; 0 lessons: the app says nothing of it) and the days still to come.
+
+### 12.7 The teachers (built; D80)
+- `GET /v1/parent/teachers`: the teachers on the schedule of the groups the child is in **now** (only of the weekdays they go on; a group whose schedule begins later: those it begins with).
+  **Never a substitute:** a place on the schedule for less than a week is one. One the office puts in the teacher's place (D12) is told by who taught the last six lessons **of that place's weekdays** (`week_lesson_teachers`, 29.12, which the
+  worker writes also before weekly ratings begin, else who took the attendance; `regulars` in `teachers.go`): its own teacher taught at least a third of them, the first a week ago or longer; so one lesson a week is as good as five. Who didn't
+  isn't shown yet, and the teacher missing from the place stays meanwhile; a new teacher appears after a week, or at once when the one before has left the school or nobody wrote down who taught.
+- **What is seen of a teacher** is decided in one place (`internal/people/cards.go`), for the parents, the teacher's own profile and the office's list. Only working HolliHop teachers:
+  - the **photo**: the school's portrait (37.10), never the account's;
+  - the **phone**, always, but only a number **nobody else at the school has**: no other teacher, employee or student of today, parent (12.5) or web account, in HolliHop or on the staff list, however it is typed (compared by the
+    last nine digits). HolliHop's comes first, then the staff list's (44.1). **Not somebody else:** the teacher's own row on the list, an entry under the same name (in any order, with or without a patronymic), their own web account (first and last name
+    both the same), and people who left. **Family:** a current student with the teacher's surname (also as Karimov and Karimova), or that student's parent in HolliHop, doesn't hide it either; it may be the other parent's, so these are listed for the office
+    (`family_phones`). In every case the office can say that a number **is the teacher's, or isn't** (`PUT /v1/admin/teachers/{id}/phone-said {phone, theirs}`, `DELETE` takes it back; the `hollihop` right, teachers of the admin's branches), kept with who and when
+    (`said_phones`); it is of that number: another one later is another question. Teachers without a number are listed in HolliHop → Issues
+    (`teachers_without_phone` of `GET /v1/admin/data-quality`, by branch) with the reason and who else has it (a name only where the admin may see that person);
+  - the **Telegram username** the teacher set and **confirmed**: `PUT /v1/me/telegram-username {username}` saves it (with or without @, or a t.me link; null takes it away), and after opening its page the teacher says it is theirs
+    (`POST …/confirm {username}`). Only then parents see it. Another teacher's is refused (`409 telegram_username_taken`). The office sees them on the Employees page (in the record, and all of them below) and can take one
+    away (`DELETE /v1/admin/teachers/{id}/telegram-username`, the `staff` right). It has nothing to do with the Telegram sign-in (21.3).
+- A teacher sees exactly what parents see: `parent_card {phone, telegram_username, photo_url}` in `GET /v1/me`, and `telegram_to_confirm`; null for students and support teachers' accounts (36.6).
+- The **support teachers** of these teachers (43.2) come with a name and portrait, **never a number**. Office staff aren't there.
+- The **school's phone**: Parents → The school's phone in the panel (`GET|PUT /v1/admin/parent-settings {school_phone}`; reading: the `parents` right; changing: also every branch). Empty: none.
+- The answers are `Cache-Control: no-store`; no name or number is in the log.
+
+```
+teachers         + phone_said, phone_said_theirs, phone_said_by, phone_said_at, telegram_username, telegram_confirmed_at;  UNIQUE lower(telegram_username) while confirmed
+parent_settings  (one row) school_phone, updated_by, updated_at, known_only_since, known_only_until, known_only_by
+parent_networks  (network: a hash) trusted, first_seen, last_seen
+```
 
 ## 13. Admin web (React)
 
@@ -937,6 +1024,7 @@ POST /v1/auth/phone/verify             {phone, code, purpose: reset} → {ticket
 POST /v1/auth/reset                    {ticket, password} → login
 GET  /v1/photos/{id}                   a profile photo (no token, long cache)
 PUT|DELETE /v1/me/photo                own photo (raw JPEG/PNG/WebP ≤ 512 KB) → profile
+PUT  /v1/me/telegram-username          {username} → profile (12.7, teachers); POST …/confirm
 PUT  /v1/me/ai-permission              {allowed} → profile (45.1)
 PUT  /v1/me/chat-rules                 {version} → profile (45.3)
 
@@ -2355,11 +2443,11 @@ right: `/v1/admin/exams` (list, new, options, one, change, delete, `…/{id}/ses
 /v1/admin/exam-appeals/{id}/keep`; the library, `/v1/admin/exam-tests` (40.5). Notifications of kind `exam`, to
 students only (migration 00072 cleared the teachers' old ones).
 
-## 36. Support lessons (built, for the web; D53)
+## 36. Support lessons (built, for the web; D53; teachers' bookings: 36.7, D79)
 
 The old MakonBook's support booking: extra lessons in small groups with a branch's **support teachers**, on topics students
 ask for. Students don't pick a time: they ask, and the support teacher plans a session for the topic, which the waiting
-requests join.
+requests join. A teacher can also book one for their own students (36.7).
 
 ### 36.1 Who is a support teacher
 HolliHop has no category or label for one: `GetTeachers` gives a name, the phones, a free-text status and Fired. So the
@@ -2389,10 +2477,11 @@ management, module strategy, a full test review and "Other question" under each 
 ### 36.3 Students
 Enrolled students only (`403 enrolled_only`). `/support` in the web app:
 - the support teachers of their branches (HolliHop's offices of the student and of their groups now), with their hours
-  and the planned sessions a request would join now;
+  and the planned sessions a request would join now. The one attached to a teacher of theirs (43.2) comes **first**
+  (`yours`, `yours_with`), also when they work in another branch;
 - **asking**: a teacher and a topic they give, with a note. It **joins a planned session** of the topic at once when one
   is open with a seat, starts after the notice and isn't at a time the student is booked elsewhere; otherwise it
-  **waits**. Once per teacher and topic while open (`409 support_requested`), five open at most (`409 support_too_many`).
+  **waits**. Once per teacher and topic while open (`409 support_requested`), five open at most (`409 support_too_many`; what teachers booked for them doesn't count).
   The teacher is told.
 - **their requests**: waiting, booked (when, where, the link, the teacher's note), done, missed, cancelled (by whom, why).
   Cancelling: a waiting one any time, a booked one until the notice before it starts (`409 support_too_late`: they tell
@@ -2424,7 +2513,7 @@ Students: `GET /v1/me/support`, `POST /v1/me/support/requests`, `POST …/reques
 …/requests/{id}/missed`. Admins: `/v1/admin/support/teachers` (list, add, one, change, remove, `…/{id}/hours`),
 `/v1/admin/support/candidates`, `/v1/admin/support/accounts`, `…/teachers/{id}/account`, `…/off`, `…/on`,
 `/v1/admin/support/same-phone` (36.6), `/v1/admin/support/topics` (list, add, change), `/v1/admin/support/lessons`, `POST
-/v1/admin/support/sessions/{id}/cancel`. Notifications of kind `support`.
+/v1/admin/support/sessions/{id}/cancel`. Notifications of kind `support`. Teachers' bookings: 36.7.
 
 ### 36.6 Support teachers without a HolliHop card (D74)
 Built in `internal/support/accounts.go` (the office's side), `internal/people/office.go` and `join.go` (the rows, the
@@ -2510,6 +2599,61 @@ data_quality_issues kind + support_account_conflict
 ```
 
 - **From the staff list** (D75, 44.4): `makonbook staff load … --support` made the list's academic support staff support teachers once, each in their branch: a HolliHop teacher as they are, anyone else as an account here with the list's number, vouched for in that branch only. Without a mobile number to sign in with nobody is made; what the rules above refuse (another's number, a support teacher already) is skipped and named in its report.
+
+### 36.7 A teacher books a session (D79)
+Built in `internal/support`: `calendar.go` (who is free when), `booking.go` (booking, changing, cancelling),
+`bookings.go` (what the teacher sees), `problems.go` (what changes under a booking); migrations 00103 and 00104.
+
+- **Who:** any teacher with an attached support teacher (43.2) who works and is on, for the students of their own groups
+  now (50 at most in a booking). Without one: `no_support_teacher`, "Please ask the office".
+- **When** (one place: `calendar.go`): a free time in the next **14 days**, today included, **inside the support
+  teacher's weekly hours**, but not over their other sessions, the lessons they teach themselves (online too), or the first **15
+  minutes** of a lesson whose homework they check (43.3); never over a chosen student's **own lesson** (any group's, online too) or
+  another support session of theirs; and later from now than the support teacher's **notice**, so the students can still
+  cancel. The lessons are HolliHop's lesson days as far as the sync has read them (14 days), then the weekly schedule. A student with days
+  of their own in HolliHop surely has the group's lessons on those days, and those of them moved to another day. Any other lesson of the group (an extra one, with a schedule
+  item of its own) **may** be theirs: it is shown as a **possible clash** (`maybe`, "Bek may have Math A then"), such a time doesn't "suit" and comes after those that do, and the teacher decides. One that
+  appears later under a booking is told as a problem; one the teacher saw when choosing the time isn't told again (`support_bookings.maybe_known`); each new lesson over a booking is told once.
+- **`GET /v1/teacher/support-bookings/options?group_id=&students=&topic_id=&booking_id=`**: everything to book with, in
+  one call, for a phone (a booking from the group's list in four taps): the support teacher or why there is no booking now; the topics,
+  the three booked last and a proposed one; the group's students with what they have at those times; the free times (every half hour, and right after
+  something that ends), **those that suit all the chosen students first**, then those with the fewest busy, each naming its busy students;
+  and the planned sessions with places left. The length is the topic's, or the
+  booking's own when it is moved: every time offered can be had.
+- **`POST /v1/teacher/support-bookings`** `{key, student_ids, starts_at, topic_id | topic_text, note, only_mine}`: it stands
+  at once. The app's `key` makes sending again safe. Two teachers wanting one time are taken one after the other: the
+  second hears `409 support_slot_taken` with the three `nearest` free times that suit their students; a busy student is `409
+  support_students_busy` with who has what. A topic in the teacher's **own words** is a topic of its own (`support_topics.written`) that nobody
+  else chooses from and the panel doesn't list; such a session is **60 minutes**, also when the office has a topic of that name (`own_words=true` gives the times for it). The **note** is for the support teacher (and the office); no student and no parent ever gets it.
+- **It is an ordinary session** from then on (seats, room and link as always): shown to the students and the support teacher as others with "booked by"; the students waiting for its topic, and
+  later ones, join it while there are places, unless the teacher said `only_mine` (which can be changed later, while no other teacher's booking is in the session). Held, missed, rated and reminded of (39.8) as others; the teacher who booked sees who came.
+- **One place or one request:** a student doesn't wait for a topic they have a place to come for with the same support teacher. Whatever gives them the place (a booking,
+  a move, a change of topic, joining), their own waiting request for that topic **becomes** the place (`seat` in `booking.go`, the only way in). When the lesson goes, a request of their own waits again,
+  for the topic **they** asked for (`asked_topic_id`), unless they have another open for it. Two places at two times are fine: a teacher booked both.
+- **Joining** a planned session that is still open: `session_id` in place of a time and a topic (`409 support_full` when there are fewer places).
+  Several teachers' bookings may share a session.
+- **Cancelling.** A **student**: only for themselves, until the notice, the reason optional; the support teacher and the teacher who booked are
+  told. A session made for a booking **ends when its last student leaves**; one the support teacher planned stays. The **support teacher** (or the office) cancels the
+  session: a student who had asked waits again, one a teacher booked doesn't; the students hear that their teacher can choose another time, and the teacher
+  **books again in one step** (`PUT …/{id} {starts_at}`), for the same students. The **teacher who booked** cancels with a reason, until it begins.
+- **Changing** (`PUT …/{id}`, only what changes): another time, another topic, other students, the note, `only_mine`. Alone in a session made for it, the booking takes the session
+  along; with other people's students in it, only its own move. It moves to the support teacher the teacher has **now**.
+- **When something changes under a booking** it is **never cancelled for that** (but switching a support teacher off cancels all their sessions, after the office's
+  confirmation, 36.6): their hours, their role off or gone, another support teacher attached, a lesson of a student or of the support teacher, or a homework check, over it. The booking and the planner show the `problem` as it is
+  now; the worker (every 3 minutes, and after each sync) tells the support teacher and the teacher who booked, **once** for each time and kind. Either moves it in one step: the teacher as above, the
+  support teacher with `GET /v1/teacher/support/sessions/{id}/slots` and `POST …/move`. The students are told when it moves.
+- **The list** (`GET /v1/teacher/support-bookings?offset=&limit=`): every booking to come, and the past ones in pages (20, 100 at most), latest first.
+- Notifications are of kind `support`; the booking teacher's open `/support-bookings/{id}`. Parents are told nothing, for now. No fines, no ranking.
+- The panel's lists of sessions show who booked, the note, and a problem.
+- **At the same moment:** whoever books, changes or cancels holds the teachers (the smaller id first), locks the support teacher's record, then the students (an
+  advisory lock each), then the session and its requests, always in that order.
+
+```
+support_bookings   (id uuid, key, teacher_id → teachers, session_id, only_mine, maybe_known, note, cancelled_at, cancelled_by, cancel_reason) UNIQUE (teacher_id, key)
+support_requests   + booking_id, asked (the student did), asked_topic_id, cancel_detail ('booker' | 'session')
+support_sessions   + booked (made for a booking)
+support_topics     + written (a teacher's own words; its names are apart from the office's)
+```
 
 ## 37. Teachers' SAT results (built, for the admin panel; D55)
 
@@ -2989,7 +3133,9 @@ A parent has no account, only a session per child on a phone: their notification
 or one phone alone (`device_id`: the office's answer to that phone's report). `GET /v1/parent/notifications?lang=`
 (100 at most, each with `read`) and `PUT /v1/parent/notifications/read {upto}`: each phone reads on its own, up to
 a notification's id. The words are written in Uzbek, with Russian (and English) in `texts`; each names the child.
-Their links are the phone app's own (`/parent/attendance/{groupId}`, `/parent/rating`, `/parent/report`): there is
+Their links are the phone app's own, and say which line of the page (`internal/push/parents.go`; older apps leave out what follows the `?`):
+`/parent/attendance/{groupId}?day=`, `/parent/homework?day=&group=`, `/parent/rating?week=&group=`, `…?day=&group=` (a grade of one lesson),
+`…?exam=&group=`, `/parent/report`: there is
 no web app for parents.
 
 ### 39.7 What is told

@@ -560,7 +560,7 @@ func (s *Service) Mine(ctx context.Context, student int32, month, today time.Tim
 		}
 		out.History = append(out.History, e)
 	}
-	if out.Weeks, err = weekGrades(ctx, q, student, month); err != nil {
+	if out.Weeks, err = s.weekGrades(ctx, q, student, month, month.AddDate(0, 1, 0)); err != nil {
 		return Mine{}, err
 	}
 	months, err := q.StudentMonths(ctx, student)
@@ -871,7 +871,7 @@ func (s *Service) Save(ctx context.Context, teacher, group int32, day, today tim
 			return Sheet{}, err
 		}
 		// Their parents too, on the phones that hold the child's code (spec 39.6).
-		if err := push.TellParentsRating(ctx, tx, p.StudentClientID, g.Name, day, trim(means[i])); err != nil {
+		if err := push.TellParentsRating(ctx, tx, p.StudentClientID, group, g.Name, day, trim(means[i])); err != nil {
 			return Sheet{}, err
 		}
 	}

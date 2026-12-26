@@ -314,8 +314,8 @@ export const ru: Dict = {
   // Parents (Parents.tsx).
   '{when}, written in Uzbek': '{when}, на узбекском',
   '{when}, written in Russian': '{when}, на русском',
-  'Parents follow their child in the app with the child’s 5-digit parent code: classes, schedule and attendance, read only. Students find their code in the app’s Profile.':
-    'Родители следят за ребёнком в приложении по его 5-значному коду для родителей: группы, расписание и посещаемость, только просмотр. Ученики находят код в профиле приложения.',
+  'Parents follow their child in the app with the child’s 5-digit parent code: lessons, homework, grades and the teachers’ phone numbers, read only. Students find their code in the app’s Profile.':
+    'Родители следят за ребёнком в приложении по его 5-значному коду для родителей: уроки, домашние задания, оценки и телефоны преподавателей, только просмотр. Ученики находят код в профиле приложения.',
   'Show reports': 'Показать обращения',
   'To answer': 'Без ответа',
   Handled: 'Обработано',
@@ -326,8 +326,8 @@ export const ru: Dict = {
   'Answer the parent sees in the app (optional, in their language)': 'Ответ, который родитель увидит в приложении (необязательно, на его языке)',
   'Mark handled': 'Отметить обработанным',
   'Find a parent code': 'Найти код для родителей',
-  'For a parent who asks the office. Give the code only to the student’s own parent: it shows where the child is and when.':
-    'Для родителя, который обратился в администрацию. Давайте код только родителю самого ученика: по нему видно, где ребёнок и когда.',
+  'For a parent who asks the office. Give the code only to the student’s own parent: it shows where the child is and when, and their grades.':
+    'Для родителя, который обратился в администрацию. Давайте код только родителю самого ученика: по нему видно, где ребёнок и когда, и его оценки.',
   'Student’s name': 'Имя ученика',
   'Couldn’t search': 'Не удалось выполнить поиск',
   'No current student of your branches by that name.': 'В ваших филиалах нет текущего ученика с таким именем.',
@@ -719,6 +719,81 @@ export const ru: Dict = {
   'Parents without a number get no SMS or Telegram message when the support teacher marks homework not done, and neither does a number on more than 5 students. Put each parent’s own mobile number in the student’s contact persons in HolliHop.': 'Родители без номера не получат SMS и сообщение в Telegram, когда преподаватель поддержки отметит домашнее задание как не сделанное; не получит и номер, указанный больше чем у 5 учеников. Укажите собственный мобильный номер каждого родителя в контактных лицах ученика в HolliHop.',
   'One parent’s number on many students': 'Один номер родителя у многих учеников',
   'Every student has a parent’s number.': 'У всех учеников есть номер родителя.',
+
+  // The parents' part of the app: the school's phone, teachers without a number (spec 12.7).
+  'Couldn’t load the phone': 'Не удалось загрузить телефон',
+  'The school’s phone': 'Телефон школы',
+  'Parents can call it from the app, on the page with the teachers. Empty: the app shows none.':
+    'Родители могут позвонить по нему из приложения, на странице с преподавателями. Если поле пустое, приложение его не показывает.',
+  'Save phone': 'Сохранить телефон',
+  'Teachers parents can’t call':
+    'Преподаватели, которым родители не могут позвонить',
+  'Parents see each teacher’s phone number in the app. A number that somebody else at the school has too isn’t shown. If it is the teacher’s all the same, say so here. If not, correct it in HolliHop, or put their own number on the Employees page.':
+    'Родители видят в приложении номер телефона каждого преподавателя. Номер, который есть ещё у кого-то в школе, не показывается. Если он всё же преподавателя, отметьте это здесь. Если нет, исправьте его в HolliHop или укажите их собственный номер на странице «Сотрудники».',
+  'Parents can call every teacher.':
+    'Родители могут позвонить каждому преподавателю.',
+
+  'Only phones and networks used before':
+    'Только телефоны и сети, которые уже использовались',
+  'On until {when}':
+    'Включено до {when}',
+  'Switch it on when Telegram says that somebody may be guessing parent codes. Parents who are signed in don’t notice. A new phone can sign in only from a network where parents used the app before, such as the school’s Wi-Fi. It goes off by itself.':
+    'Включите, когда в Telegram придёт сообщение, что кто-то, возможно, подбирает коды для родителей. Родители, которые уже вошли, ничего не заметят. С нового телефона можно войти только из сети, где родители уже пользовались приложением, например из Wi-Fi школы. Выключится само.',
+  'For how long':
+    'На сколько',
+  'Switched on by {name}':
+    'Включил(а): {name}',
+  'the teacher {name}':
+    'преподаватель {name}',
+  'another teacher':
+    'другой преподаватель',
+  'the employee {name}':
+    'сотрудник {name}',
+  'another employee':
+    'другой сотрудник',
+  'the student {name}':
+    'ученик {name}',
+  'a student':
+    'ученик',
+  'a parent of {name}':
+    'родитель ученика {name}',
+  'a parent':
+    'родитель',
+  'the web account of {name}':
+    'веб-аккаунт: {name}',
+  'a web account':
+    'веб-аккаунт',
+  'Somebody else has it too':
+    'Этот номер есть ещё у кого-то',
+  'for {n} hour': { one: 'на {n} час', few: 'на {n} часа', many: 'на {n} часов', other: 'на {n} часа' },
+
+  'Is {phone} really {name}’s own number? All parents of their students will see it.':
+    '{phone} действительно собственный номер преподавателя {name}? Его увидят все родители учеников.',
+  'It is the teacher’s': 'Это его номер',
+  'What the office said of numbers:': 'Что администрация сказала о номерах:',
+  'Take back':
+    'Отменить',
+  'Groups without attendance in the app':
+    'Группы без посещаемости в приложении',
+  'They had lessons in the last {days} days, and nobody took the attendance in the app. Their parents see only the absences set in HolliHop, never that the child came.':
+    'За последние {days} дней у них были уроки, но посещаемость в приложении никто не отмечал. Родители видят только пропуски из HolliHop и никогда не видят, что ребёнок пришёл.',
+  '{n} of {all} groups with lessons.':
+    'Это {n} из {all} групп с уроками.',
+  'Absences in HolliHop':
+    'Пропуски в HolliHop',
+  'Every group with lessons has attendance in the app.':
+    'У всех групп с уроками есть посещаемость в приложении.',
+
+  'Not the teacher’s':
+    'Не преподавателя',
+  'The teacher’s':
+    'Преподавателя',
+  'It isn’t the teacher’s':
+    'Это не его номер',
+  'The office said it isn’t theirs':
+    'Администрация сказала, что это не его номер',
+  'Parents see these, though a student with the teacher’s surname, or that student’s parent, has the number too. Look whether one is really somebody else’s, such as the other parent’s:':
+    'Родители видят эти номера, хотя такой же есть у ученика с фамилией преподавателя или у его родителя. Проверьте, не чужой ли это номер, например второго родителя:',
 };
 
 export const uz: Dict = {
@@ -1023,8 +1098,8 @@ export const uz: Dict = {
   // Parents (Parents.tsx).
   '{when}, written in Uzbek': '{when}, oʻzbek tilida',
   '{when}, written in Russian': '{when}, rus tilida',
-  'Parents follow their child in the app with the child’s 5-digit parent code: classes, schedule and attendance, read only. Students find their code in the app’s Profile.':
-    'Ota-onalar farzandini ilovada uning 5 xonali ota-ona kodi orqali kuzatadi: guruhlar, jadval va davomat, faqat koʻrish uchun. Oʻquvchilar kodini ilovadagi Profil boʻlimida topadi.',
+  'Parents follow their child in the app with the child’s 5-digit parent code: lessons, homework, grades and the teachers’ phone numbers, read only. Students find their code in the app’s Profile.':
+    'Ota-onalar farzandini ilovada uning 5 xonali ota-ona kodi orqali kuzatadi: darslar, uy vazifalari, baholar va oʻqituvchilarning telefon raqamlari, faqat koʻrish uchun. Oʻquvchilar kodini ilovadagi Profil boʻlimida topadi.',
   'Show reports': 'Murojaatlarni koʻrsatish',
   'To answer': 'Javob kutmoqda',
   Handled: 'Koʻrib chiqilgan',
@@ -1035,8 +1110,8 @@ export const uz: Dict = {
   'Answer the parent sees in the app (optional, in their language)': 'Ota-ona ilovada koʻradigan javob (ixtiyoriy, uning tilida)',
   'Mark handled': 'Koʻrib chiqildi deb belgilash',
   'Find a parent code': 'Ota-ona kodini topish',
-  'For a parent who asks the office. Give the code only to the student’s own parent: it shows where the child is and when.':
-    'Maʼmuriyatga murojaat qilgan ota-ona uchun. Kodni faqat oʻquvchining oʻz ota-onasiga bering: u bolaning qayerda va qachon ekanini koʻrsatadi.',
+  'For a parent who asks the office. Give the code only to the student’s own parent: it shows where the child is and when, and their grades.':
+    'Maʼmuriyatga murojaat qilgan ota-ona uchun. Kodni faqat oʻquvchining oʻz ota-onasiga bering: u bolaning qayerda va qachon ekanini va baholarini koʻrsatadi.',
   'Student’s name': 'Oʻquvchi ismi',
   'Couldn’t search': 'Qidirib boʻlmadi',
   'No current student of your branches by that name.': 'Filiallaringizda bunday ismli joriy oʻquvchi yoʻq.',
@@ -1380,4 +1455,79 @@ export const uz: Dict = {
   'Parents without a number get no SMS or Telegram message when the support teacher marks homework not done, and neither does a number on more than 5 students. Put each parent’s own mobile number in the student’s contact persons in HolliHop.': 'Qoʻshimcha yordam oʻqituvchisi uy vazifasini bajarilmagan deb belgilaganda, raqami yoʻq ota-onalarga SMS ham, Telegram xabari ham bormaydi; 5 tadan ortiq oʻquvchida turgan raqamga ham bormaydi. HolliHopʼda oʻquvchining kontakt shaxslariga har bir ota-onaning oʻz mobil raqamini yozing.',
   'One parent’s number on many students': 'Koʻp oʻquvchida bitta ota-ona raqami',
   'Every student has a parent’s number.': 'Barcha oʻquvchilarning ota-ona raqami bor.',
+
+  // The parents' part of the app: the school's phone, teachers without a number (spec 12.7).
+  'Couldn’t load the phone': 'Telefonni yuklab boʻlmadi',
+  'The school’s phone': 'Maktab telefoni',
+  'Parents can call it from the app, on the page with the teachers. Empty: the app shows none.':
+    'Ota-onalar unga ilovadan, oʻqituvchilar sahifasidan qoʻngʻiroq qila oladi. Boʻsh boʻlsa, ilova koʻrsatmaydi.',
+  'Save phone': 'Telefonni saqlash',
+  'Teachers parents can’t call':
+    'Ota-onalar qoʻngʻiroq qila olmaydigan oʻqituvchilar',
+  'Parents see each teacher’s phone number in the app. A number that somebody else at the school has too isn’t shown. If it is the teacher’s all the same, say so here. If not, correct it in HolliHop, or put their own number on the Employees page.':
+    'Ota-onalar ilovada har bir oʻqituvchining telefon raqamini koʻradi. Maktabda boshqa odamda ham bor raqam koʻrsatilmaydi. Agar u baribir oʻqituvchiniki boʻlsa, shu yerda tasdiqlang. Boʻlmasa, HolliHopda toʻgʻrilang yoki «Xodimlar» sahifasida oʻz raqamini kiriting.',
+  'Parents can call every teacher.':
+    'Ota-onalar har bir oʻqituvchiga qoʻngʻiroq qila oladi.',
+
+  'Only phones and networks used before':
+    'Faqat avval ishlatilgan telefon va tarmoqlar',
+  'On until {when}':
+    '{when} gacha yoqilgan',
+  'Switch it on when Telegram says that somebody may be guessing parent codes. Parents who are signed in don’t notice. A new phone can sign in only from a network where parents used the app before, such as the school’s Wi-Fi. It goes off by itself.':
+    'Telegramda kimdir ota-ona kodlarini topishga urinayotgani haqida xabar kelganda yoqing. Ilovaga kirib boʻlgan ota-onalar hech narsani sezmaydi. Yangi telefondan faqat ota-onalar ilovani avval ishlatgan tarmoqda, masalan maktab Wi-Fi tarmogʻida kirish mumkin. Oʻzi oʻchadi.',
+  'For how long':
+    'Qancha vaqtga',
+  'Switched on by {name}':
+    '{name} yoqgan',
+  'the teacher {name}':
+    'oʻqituvchi {name}',
+  'another teacher':
+    'boshqa oʻqituvchi',
+  'the employee {name}':
+    'xodim {name}',
+  'another employee':
+    'boshqa xodim',
+  'the student {name}':
+    'oʻquvchi {name}',
+  'a student':
+    'oʻquvchi',
+  'a parent of {name}':
+    '{name}ning ota-onasi',
+  'a parent':
+    'ota-ona',
+  'the web account of {name}':
+    '{name}ning veb-akkaunti',
+  'a web account':
+    'veb-akkaunt',
+  'Somebody else has it too':
+    'Bu raqam boshqa odamda ham bor',
+  'for {n} hour': '{n} soatga',
+
+  'Is {phone} really {name}’s own number? All parents of their students will see it.':
+    '{phone} haqiqatan ham {name}ning oʻz raqamimi? Uni oʻquvchilarining barcha ota-onalari koʻradi.',
+  'It is the teacher’s': 'Oʻzining raqami',
+  'What the office said of numbers:': 'Maʼmuriyat raqamlar haqida aytgani:',
+  'Take back':
+    'Bekor qilish',
+  'Groups without attendance in the app':
+    'Ilovada davomati olinmaydigan guruhlar',
+  'They had lessons in the last {days} days, and nobody took the attendance in the app. Their parents see only the absences set in HolliHop, never that the child came.':
+    'Oxirgi {days} kunda ularda darslar boʻlgan, lekin ilovada hech kim davomat olmagan. Ota-onalar faqat HolliHopda belgilangan qoldirilgan darslarni koʻradi, bola kelganini hech qachon koʻrmaydi.',
+  '{n} of {all} groups with lessons.':
+    'Bu darslari boʻlgan {all} guruhdan {n} tasi.',
+  'Absences in HolliHop':
+    'HolliHopda qoldirilgan darslar',
+  'Every group with lessons has attendance in the app.':
+    'Darslari bor barcha guruhlarning ilovada davomati bor.',
+
+  'Not the teacher’s':
+    'Oʻqituvchiniki emas',
+  'The teacher’s':
+    'Oʻqituvchiniki',
+  'It isn’t the teacher’s':
+    'Oʻzining raqami emas',
+  'The office said it isn’t theirs':
+    'Maʼmuriyat bu uning raqami emas degan',
+  'Parents see these, though a student with the teacher’s surname, or that student’s parent, has the number too. Look whether one is really somebody else’s, such as the other parent’s:':
+    'Ota-onalar bu raqamlarni koʻradi, lekin oʻqituvchi familiyasidagi oʻquvchida yoki uning ota-onasida ham shu raqam bor. Boshqa odamniki, masalan ikkinchi ota-onaniki emasligini tekshiring:',
 };

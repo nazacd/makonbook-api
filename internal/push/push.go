@@ -308,6 +308,17 @@ func (s *Service) ParentNotifications(ctx context.Context, student int32, device
 	return out, int(unread), err
 }
 
+// ParentUnread is how many of the child's notifications this phone has not read.
+func (s *Service) ParentUnread(ctx context.Context, student int32, device string) (int, error) {
+	q := pushdb.New(s.pool)
+	upto, err := q.ParentReadUpto(ctx, pushdb.ParentReadUptoParams{StudentClientID: student, DeviceID: device})
+	if err != nil {
+		return 0, err
+	}
+	n, err := q.ParentUnread(ctx, pushdb.ParentUnreadParams{StudentClientID: student, DeviceID: device, ReadUpto: upto})
+	return int(n), err
+}
+
 // ParentRead marks everything up to a notification read on this phone, and
 // says how many are unread now.
 func (s *Service) ParentRead(ctx context.Context, student int32, device string, upto int64) (int, error) {

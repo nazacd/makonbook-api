@@ -142,6 +142,7 @@ INSERT INTO support_sessions (id, teacher_id, topic_id, starts_at, ends_at, capa
 INSERT INTO support_requests (student_client_id, teacher_id, topic_id, status, session_id, rating) VALUES
   (11, -1000001, 1, 'waiting', NULL, NULL), (11, 50, 1, 'waiting', NULL, NULL), (12, -1000001, 1, 'waiting', NULL, NULL),
   (13, -1000001, 1, 'done', '00000000-0000-0000-0000-0000000000a1', 5), (13, 50, 1, 'done', '00000000-0000-0000-0000-0000000000a2', 4);
+INSERT INTO support_bookings (key, teacher_id, session_id) SELECT gen_random_uuid(), -1000001, id FROM support_sessions LIMIT 1;
 INSERT INTO support_attachments (teacher_id, support_teacher_id, attached_by) VALUES (60, -1000001, 'x'), (61, 50, 'x'), (50, -1000001, 'x'), (-1000001, 62, 'x');
 INSERT INTO support_clashes (support_teacher_id, teacher_a, teacher_b, detail) VALUES (-1000001, 60, 61, '[]'), (62, -1000001, 60, '[]'), (62, -1000001, 50, '[]'), (63, 50, 60, '[]'), (63, -1000001, 60, '[]');
 INSERT INTO support_clashes (support_teacher_id, teacher_a, teacher_b, detail) VALUES (64, -2000000, -1000001, '[]');
