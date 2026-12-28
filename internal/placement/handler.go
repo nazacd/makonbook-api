@@ -47,7 +47,8 @@ func Register(mux *http.ServeMux, db *pgxpool.Pool, student, admin guard, proxy 
 		})
 	}
 	mux.HandleFunc("POST /v1/placement/start", public(h.start))
-	mux.HandleFunc("POST /v1/placement/finish", public(h.finish))
+	mux.HandleFunc("POST /v1/placement/lock", public(h.submit(true)))
+	mux.HandleFunc("POST /v1/placement/finish", public(h.submit(false)))
 	mux.HandleFunc("POST /v1/me/placement/claim", onlyStudent(h.claim))
 	mux.HandleFunc("GET /v1/me/placement", onlyStudent(h.history))
 	mux.HandleFunc("GET /v1/admin/placement", admin(h.leads))
@@ -66,17 +67,22 @@ type contact struct {
 func (h handler) start(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Subject string `json:"subject"`
+		Online  bool   `json:"online"`
 		QR      bool   `json:"qr"`
 		contact
 	}
 	if !httpx.DecodeJSON(w, r, &in) {
 		return
 	}
-	qs := bank(in.Subject)
+	version := "school1"
+	if in.Online {
+		version = "online1"
+	}
+	qs := loadBank(in.Subject, version)
 	in.First = strings.TrimSpace(in.First)
 	in.Last = strings.TrimSpace(in.Last)
 	phone, ok := people.NormalizePhone(in.Phone)
-	if len(qs) == 0 || (!in.QR && (!ok || len(in.First) == 0 || len(in.Last) == 0 || len(in.First) > 180 || len(in.Last) > 180)) {
+	if len(qs) == 0 || (in.QR && in.Online) || (!in.QR && (!ok || len(in.First) == 0 || len(in.Last) == 0 || len(in.First) > 180 || len(in.Last) > 180)) {
 		httpx.WriteError(w, r, 422, httpx.CodeBadRequest, "Check your name, surname, subject and phone number.")
 		return
 	}
@@ -88,63 +94,111 @@ func (h handler) start(w http.ResponseWriter, r *http.Request) {
 	key := make([]byte, 32)
 	rand.Read(key)
 	ticket := hex.EncodeToString(key)
-	_, err := h.db.Exec(r.Context(), `INSERT INTO placement_attempts(ticket_hash,subject,first_name,last_name,phone)
- VALUES($1,$2,nullif($3,''),nullif($4,''),nullif($5,''))`, hash(ticket), in.Subject, in.First, in.Last, phone)
+	var started time.Time
+	err := h.db.QueryRow(r.Context(), `INSERT INTO placement_attempts(ticket_hash,subject,first_name,last_name,phone,bank_version)
+ VALUES($1,$2,nullif($3,''),nullif($4,''),nullif($5,''),$6) RETURNING started_at`, hash(ticket), in.Subject, in.First, in.Last, phone, version).Scan(&started)
 	if err != nil {
 		fail(w, r)
 		return
 	}
-	for i := range qs {
-		qs[i].Correct = nil
-		qs[i].Explanation = ""
-	}
-	httpx.WriteJSON(w, r, 201, map[string]any{"ticket": ticket, "questions": qs})
+	out := section(version, in.Subject, false, started)
+	out["ticket"] = ticket
+	httpx.WriteJSON(w, r, 201, out)
 }
 
 type result struct {
-	Subject  string    `json:"subject"`
-	Score    int       `json:"score"`
-	Level    string    `json:"level"`
-	Finished time.Time `json:"finished"`
+	Subject   string     `json:"subject"`
+	Online    bool       `json:"online"`
+	Score     *int       `json:"score"`
+	Level     string     `json:"level"`
+	Finished  time.Time  `json:"finished"`
+	Breakdown *breakdown `json:"breakdown"`
 }
 
-func (h handler) finish(w http.ResponseWriter, r *http.Request) {
-	var in struct {
-		Ticket  string         `json:"ticket"`
-		Answers map[int]string `json:"answers"`
-	}
-	if !httpx.DecodeJSON(w, r, &in) {
-		return
-	}
-	var subject string
-	err := h.db.QueryRow(r.Context(), "SELECT subject FROM placement_attempts WHERE ticket_hash=$1", hash(in.Ticket)).Scan(&subject)
-	if errors.Is(err, pgx.ErrNoRows) {
-		httpx.NotFound(w, r)
-		return
-	}
-	if err != nil {
-		fail(w, r)
-		return
-	}
-	qs := bank(subject)
-	for id, value := range in.Answers {
-		if id < 1 || id > len(qs) || len(value) > 64 {
-			httpx.WriteError(w, r, 422, httpx.CodeBadRequest, "Invalid answers.")
+func (h handler) submit(lock bool) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		var in struct {
+			Ticket  string         `json:"ticket"`
+			Answers map[int]string `json:"answers"`
+		}
+		if !httpx.DecodeJSON(w, r, &in) {
 			return
 		}
+		ctx := r.Context()
+		tx, err := h.db.Begin(ctx)
+		if err != nil {
+			fail(w, r)
+			return
+		}
+		defer func() { _ = tx.Rollback(ctx) }()
+		var version, subject string
+		var first map[int]string
+		var started time.Time
+		var finished *time.Time
+		var out result
+		err = tx.QueryRow(ctx, `SELECT bank_version,subject,locked_answers,started_at,finished_at,score,coalesce(level,''),breakdown FROM placement_attempts WHERE ticket_hash=$1 FOR UPDATE`, hash(in.Ticket)).Scan(&version, &subject, &first, &started, &finished, &out.Score, &out.Level, &out.Breakdown)
+		if errors.Is(err, pgx.ErrNoRows) {
+			httpx.NotFound(w, r)
+			return
+		}
+		if err != nil {
+			fail(w, r)
+			return
+		}
+		out.Subject = subject
+		out.Online = version == "online1"
+		if finished != nil {
+			if lock {
+				httpx.WriteError(w, r, 409, httpx.CodeBadRequest, "Test already submitted.")
+				return
+			}
+			out.Finished = *finished
+			httpx.WriteJSON(w, r, 200, out)
+			return
+		}
+		if lock && (subject != "math" || version == "legacy") {
+			httpx.WriteError(w, r, 422, httpx.CodeBadRequest, "No calculator section.")
+			return
+		}
+		if in.Answers == nil {
+			in.Answers = map[int]string{}
+		}
+		size := len(loadBank(subject, version))
+		for id, value := range in.Answers {
+			if id < 1 || id > size || len(value) > 64 || calculator(version, subject, id) != (!lock && first != nil) {
+				httpx.WriteError(w, r, 422, httpx.CodeBadRequest, "Invalid answers for this section.")
+				return
+			}
+		}
+		if lock {
+			// Retrying a lost response only reopens part two, never replaces part one.
+			if first == nil {
+				_, err = tx.Exec(ctx, `UPDATE placement_attempts SET locked_answers=$2 WHERE ticket_hash=$1`, hash(in.Ticket), in.Answers)
+			}
+			if err != nil || tx.Commit(ctx) != nil {
+				fail(w, r)
+				return
+			}
+			httpx.WriteJSON(w, r, 200, section(version, subject, true, started))
+			return
+		}
+		for id, v := range first {
+			in.Answers[id] = v
+		}
+		score, level, stats := evaluate(version, subject, in.Answers)
+		err = tx.QueryRow(ctx, `UPDATE placement_attempts SET answers=$2,score=$3,level=$4,breakdown=$5,finished_at=now()
+ WHERE ticket_hash=$1 RETURNING finished_at`, hash(in.Ticket), in.Answers, score, level, stats).Scan(&out.Finished)
+		if err != nil || tx.Commit(ctx) != nil {
+			fail(w, r)
+			return
+		}
+		out.Score = score
+		out.Level = level
+		out.Breakdown = &stats
+		httpx.WriteJSON(w, r, 200, out)
 	}
-	score, level := grade(qs, in.Answers)
-	var out result
-	// Retries after a network failure return the original result, never regrade it.
-	err = h.db.QueryRow(r.Context(), `UPDATE placement_attempts SET score=coalesce(score,$2),level=coalesce(level,$3),
- answers=coalesce(answers,$4::jsonb),finished_at=coalesce(finished_at,now())
- WHERE ticket_hash=$1 RETURNING subject,score,level,finished_at`, hash(in.Ticket), score, level, in.Answers).Scan(&out.Subject, &out.Score, &out.Level, &out.Finished)
-	if err != nil {
-		fail(w, r)
-		return
-	}
-	httpx.WriteJSON(w, r, 200, out)
 }
+
 func (h handler) claim(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Ticket string `json:"ticket"`
@@ -174,7 +228,7 @@ type review struct {
 
 func (h handler) history(w http.ResponseWriter, r *http.Request) {
 	p, _ := auth.PrincipalFrom(r.Context())
-	rows, err := h.db.Query(r.Context(), `SELECT id,subject,score,level,finished_at,answers FROM placement_attempts WHERE student=$1 ORDER BY finished_at DESC,id DESC LIMIT 20`, p.ID)
+	rows, err := h.db.Query(r.Context(), `SELECT id,subject,score,level,finished_at,answers,bank_version,breakdown FROM placement_attempts WHERE student=$1 ORDER BY finished_at DESC,id DESC LIMIT 20`, p.ID)
 	if err != nil {
 		fail(w, r)
 		return
@@ -182,12 +236,14 @@ func (h handler) history(w http.ResponseWriter, r *http.Request) {
 	defer rows.Close()
 	out := []review{}
 	for rows.Next() {
+		var version string
 		x := review{Missed: []question{}}
-		if err = rows.Scan(&x.ID, &x.Subject, &x.Score, &x.Level, &x.Finished, &x.Answers); err != nil {
+		if err = rows.Scan(&x.ID, &x.Subject, &x.Score, &x.Level, &x.Finished, &x.Answers, &version, &x.Breakdown); err != nil {
 			fail(w, r)
 			return
 		}
-		for _, q := range bank(x.Subject) {
+		x.Online = version == "online1"
+		for _, q := range loadBank(x.Subject, version) {
 			if !q.right(x.Answers[q.ID]) {
 				x.Missed = append(x.Missed, q)
 			}
@@ -204,13 +260,15 @@ func (h handler) history(w http.ResponseWriter, r *http.Request) {
 func (h handler) leads(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	before, _ := strconv.ParseInt(r.URL.Query().Get("before"), 10, 64)
-	rows, err := h.db.Query(r.Context(), `SELECT id,first_name,last_name,phone,subject,started_at,score,level FROM placement_attempts WHERE phone IS NOT NULL AND ($1::bigint=0 OR id<$1) ORDER BY id DESC LIMIT 50`, before)
+	rows, err := h.db.Query(r.Context(), `SELECT id,first_name,last_name,phone,subject,started_at,score,level,bank_version='online1',breakdown FROM placement_attempts WHERE phone IS NOT NULL AND ($2='' OR $2=CASE WHEN bank_version='online1' THEN 'online' ELSE 'offline' END) AND ($1::bigint=0 OR id<$1) ORDER BY id DESC LIMIT 50`, before, r.URL.Query().Get("department"))
 	if err != nil {
 		fail(w, r)
 		return
 	}
 	defer rows.Close()
 	type lead struct {
+		Online    bool       `json:"online"`
+		Breakdown *breakdown `json:"breakdown"`
 		contact
 		ID      int64     `json:"id"`
 		Subject string    `json:"subject"`
@@ -221,7 +279,7 @@ func (h handler) leads(w http.ResponseWriter, r *http.Request) {
 	out := []lead{}
 	for rows.Next() {
 		var x lead
-		if err = rows.Scan(&x.ID, &x.First, &x.Last, &x.Phone, &x.Subject, &x.Started, &x.Score, &x.Level); err != nil {
+		if err = rows.Scan(&x.ID, &x.First, &x.Last, &x.Phone, &x.Subject, &x.Started, &x.Score, &x.Level, &x.Online, &x.Breakdown); err != nil {
 			fail(w, r)
 			return
 		}

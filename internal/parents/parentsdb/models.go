@@ -1380,18 +1380,21 @@ type Photo struct {
 }
 
 type PlacementAttempt struct {
-	ID         int64
-	TicketHash []byte
-	Subject    string
-	StartedAt  pgtype.Timestamptz
-	FinishedAt pgtype.Timestamptz
-	FirstName  pgtype.Text
-	LastName   pgtype.Text
-	Phone      pgtype.Text
-	Answers    []byte
-	Score      pgtype.Int2
-	Level      pgtype.Text
-	Student    pgtype.Int4
+	ID            int64
+	TicketHash    []byte
+	Subject       string
+	StartedAt     pgtype.Timestamptz
+	FinishedAt    pgtype.Timestamptz
+	FirstName     pgtype.Text
+	LastName      pgtype.Text
+	Phone         pgtype.Text
+	Answers       []byte
+	Score         pgtype.Int2
+	Level         pgtype.Text
+	Student       pgtype.Int4
+	BankVersion   string
+	LockedAnswers []byte
+	Breakdown     []byte
 }
 
 type PracticeAttempt struct {

@@ -735,7 +735,42 @@
       "question": "If one of the students in the seventh grade is selected at random, what is the probability that the student is on the green team?",
       "content": {
         "text": "For a school competition, each student in the sixth, seventh, and eighth grades is assigned to either the red team or the green team. The table shows the distribution of grade and team for the students in the school.",
-        "image": "math_28"
+        "image": "math_28",
+        "table": {
+          "headers": [
+            "Grade",
+            "Red team",
+            "Green team",
+            "Total"
+          ],
+          "rows": [
+            [
+              "Sixth grade",
+              "47",
+              "42",
+              "89"
+            ],
+            [
+              "Seventh grade",
+              "49",
+              "36",
+              "85"
+            ],
+            [
+              "Eighth grade",
+              "38",
+              "52",
+              "90"
+            ],
+            [
+              "Total",
+              "134",
+              "130",
+              "264"
+            ]
+          ],
+          "title": ""
+        }
       },
       "options": null,
       "correct": 0.4235294118,
@@ -759,7 +794,36 @@
       "question": "Which of the following could be the median height of these objects?",
       "content": {
         "text": "The table below shows the distribution of height, in centimeters, of 25 objects.",
-        "image": "math_30"
+        "image": "math_30",
+        "table": {
+          "headers": [
+            "Height",
+            "Frequency"
+          ],
+          "rows": [
+            [
+              "20",
+              "8"
+            ],
+            [
+              "25",
+              "6"
+            ],
+            [
+              "30",
+              "5"
+            ],
+            [
+              "35",
+              "4"
+            ],
+            [
+              "40",
+              "2"
+            ]
+          ],
+          "title": ""
+        }
       },
       "options": {
         "A": "20",

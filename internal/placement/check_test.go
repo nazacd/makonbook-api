@@ -15,7 +15,7 @@ import (
 
 func TestChecks(t *testing.T) {
 	for _, subject := range []string{"math", "english"} {
-		questions := bank(subject)
+		questions := loadBank(subject, "school1")
 		if len(questions) != 50 {
 			t.Fatal(subject)
 		}
@@ -84,9 +84,47 @@ func TestFlow(t *testing.T) {
 		}
 		return w.Body.String()
 	}
+	for _, online := range []bool{true, false} {
+		payload, _ := json.Marshal(map[string]any{"online": online, "subject": "math", "phone": "+998935550010", "first": "Student", "last": "Test"})
+		firstBody := do("placement/start", string(payload), "", 201)
+		var part struct {
+			Ticket     string
+			Questions  []question
+			HasNext    bool
+			Calculator bool
+		}
+		if err := json.Unmarshal([]byte(firstBody), &part); err != nil || !part.HasNext || part.Calculator || len(part.Questions) != 28 && online {
+			t.Fatal("first", err)
+		}
+		id := 26
+		if online {
+			id = 7
+		}
+		key := part.Ticket
+		perform := func(action string, answers map[int]string, status int) string {
+			b, _ := json.Marshal(map[string]any{"ticket": key, "answers": answers})
+			return do("placement/"+action, string(b), "", status)
+		}
+		perform("finish", map[int]string{id: "63"}, 422)
+		body := perform("lock", map[int]string{1: "A"}, 200)
+		if strings.Contains(body, `"correct":`) || json.Unmarshal([]byte(body), &part) != nil || !part.Calculator || part.HasNext || part.Questions[0].ID != id {
+			t.Fatal("second")
+		}
+		perform("lock", map[int]string{1: "B"}, 200)
+		perform("finish", map[int]string{1: "C"}, 422)
+		resultBody := perform("finish", map[int]string{id: "63"}, 200)
+		var got result
+		if json.Unmarshal([]byte(resultBody), &got) != nil || got.Breakdown.First.Correct != 1 || online && (got.Score != nil || got.Breakdown.Second.Correct != 1) {
+			t.Fatal(resultBody)
+		}
+		perform("lock", nil, 409)
+		if perform("finish", nil, 200) != resultBody {
+			t.Fatal("retry")
+		}
+	}
 	do("placement/start", `{"subject":"english"}`, "", 422)
 	do("placement/start", `{"subject":"english","qr":true}`, "", 201)
-	if got := do("admin/placement", "", "", 200); strings.TrimSpace(got) != "[]" {
+	if got := do("admin/placement?department=online", "", "", 200); strings.Count(got, `"online":true`) != 1 || strings.Contains(got, `"online":false`) {
 		t.Fatal(got)
 	}
 	body := do("placement/start", `{"subject":"math","phone":"+998935550010","first":"Test","last":"Student"}`, "", 201)
@@ -116,5 +154,61 @@ func TestFlow(t *testing.T) {
 	}
 	if strings.TrimSpace(do("me/placement", "", other, 200)) != "[]" {
 		t.Fatal("cross-student leak")
+	}
+}
+
+func TestOnlineKeys(t *testing.T) {
+	for _, s := range []struct {
+		subject         string
+		count, top, min int
+	}{{"math", 38, 750, 14}, {"english", 27, 700, 10}} {
+		qs := loadBank(s.subject, "online1")
+		if len(qs) != s.count {
+			t.Fatal(s.subject, len(qs))
+		}
+		a := map[int]string{}
+		for i, q := range qs {
+			if q.ID != i+1 || q.Question == "" {
+				t.Fatal(q.ID)
+			}
+			v := q.Correct.(string)
+			if q.Options != nil && (len(q.Options) != 4 || q.Options[v] == "") {
+				t.Fatal(q.ID)
+			}
+			a[q.ID] = v
+			score, level, _ := evaluate("online1", s.subject, a)
+			if q.ID < s.min && (score != nil || level != "foundation") {
+				t.Fatal(q.ID)
+			}
+			if q.ID == s.min && (score == nil || *score != 500) {
+				t.Fatal(q.ID)
+			}
+			if q.ID == s.count && (*score != s.top || level != "advanced") {
+				t.Fatal(s.subject, score)
+			}
+		}
+		if s.subject == "english" && (a[13] != "B" || a[27] != "C") {
+			t.Fatal(a)
+		}
+	}
+}
+
+func TestSections(t *testing.T) {
+	for version, expected := range map[string]int{"online1": 10, "school1": 12} {
+		first := section(version, "math", false, time.Now())["questions"].([]question)
+		second := section(version, "math", true, time.Now())["questions"].([]question)
+		if len(second) != expected || len(first)+len(second) != len(loadBank("math", version)) {
+			t.Fatal(version)
+		}
+		seen := map[int]bool{}
+		for _, q := range append(first, second...) {
+			if seen[q.ID] || q.Correct != nil || q.Explanation != "" {
+				t.Fatal(version, q.ID)
+			}
+			seen[q.ID] = true
+		}
+		if section(version, "english", false, time.Now())["hasNext"] != false {
+			t.Fatal("English must be single section")
+		}
 	}
 }

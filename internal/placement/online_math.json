@@ -1,0 +1,534 @@
+{
+  "math": [
+    {
+      "id": 1,
+      "question": "If x = 15, what is the value of x + 35?",
+      "content": {
+        "text": null,
+        "image": null
+      },
+      "options": {
+        "A": "50",
+        "B": "65",
+        "C": "45",
+        "D": "35"
+      },
+      "correct": "A"
+    },
+    {
+      "id": 2,
+      "question": "In the given equation, k is a constant. The equation has no solution. What is the value of k?",
+      "content": {
+        "text": "−5x + 45kx = 135",
+        "image": null
+      },
+      "options": {
+        "A": "0",
+        "B": "1/9",
+        "C": "5/9",
+        "D": "9"
+      },
+      "correct": "B"
+    },
+    {
+      "id": 3,
+      "question": "A fitness center charges a monthly membership fee plus a fee for each personal training session attended. The total monthly cost C, in dollars, for a member who attends n sessions is modeled by the function C(n) = 12n + k, where k is the constant monthly membership fee. If a member attends 4 sessions and their total cost for the month is $103, what is the value of k?",
+      "content": {
+        "text": null,
+        "image": null
+      },
+      "options": {
+        "A": "12",
+        "B": "4",
+        "C": "48",
+        "D": "55"
+      },
+      "correct": "D"
+    },
+    {
+      "id": 4,
+      "question": "The rental fee for a concrete mixer is $200 for the first day and $125 for each additional day. Which of the following functions gives the total cost C(d), in dollars, of renting the mixer for d days, where d is a positive integer?",
+      "content": {
+        "text": null,
+        "image": null
+      },
+      "options": {
+        "A": "C(d) = 125d + 75",
+        "B": "C(d) = 200d − 75",
+        "C": "C(d) = 125d + 200",
+        "D": "C(d) = 200d + 125"
+      },
+      "correct": "A"
+    },
+    {
+      "id": 5,
+      "question": "Line p is shown in the xy-plane. Line q (not shown) is parallel to line p. What is the slope of line q?",
+      "content": {
+        "text": null,
+        "image": "online_math_5"
+      },
+      "options": null,
+      "correct": "1"
+    },
+    {
+      "id": 6,
+      "question": "The graph shows a linear relationship between x and y. Which equation represents this relationship, where P is a positive constant?",
+      "content": {
+        "text": null,
+        "image": "online_math_6"
+      },
+      "options": {
+        "A": "Px − 16y = −64",
+        "B": "16x − Py = −64",
+        "C": "16x + Py = 64",
+        "D": "Px + 16y = 64"
+      },
+      "correct": "C"
+    },
+    {
+      "id": 7,
+      "question": "The solution to the given system of equations is (x, y). What is the value of y?",
+      "content": {
+        "text": "18x + y = 21\n3x + y = 56",
+        "image": null
+      },
+      "options": null,
+      "correct": "63"
+    },
+    {
+      "id": 8,
+      "question": "The solution to the given system of equations is (x, y). What is the value of y?",
+      "content": {
+        "text": "28x + y = 36\n4x + y = 54",
+        "image": null
+      },
+      "options": null,
+      "correct": "57"
+    },
+    {
+      "id": 9,
+      "question": "A local food bank set a goal to collect at least 1,200 cans of food for a holiday drive. So far, the food bank has collected 745 cans. What is the minimum number of additional cans the food bank must collect to meet its goal?",
+      "content": {
+        "text": null,
+        "image": null
+      },
+      "options": {
+        "A": "455",
+        "B": "545",
+        "C": "745",
+        "D": "1,945"
+      },
+      "correct": "A"
+    },
+    {
+      "id": 10,
+      "question": "In a set of four consecutive even integers, where the integers are ordered from least to greatest, the first integer is represented by x. The product of 7 and the third even integer is at least 42 greater than the sum of the second and fourth even integers. Which inequality represents this situation?",
+      "content": {
+        "text": null,
+        "image": null
+      },
+      "options": {
+        "A": "7(x + 2) ≤ 42 − ((x + 1) + (x + 3))",
+        "B": "7(x + 4) ≤ 42 − ((x + 2) + (x + 6))",
+        "C": "7(x + 4) ≥ (x + 2) + (x + 6) + 42",
+        "D": "7(x + 2) ≥ (x + 1) + (x + 3) + 42"
+      },
+      "correct": "C"
+    },
+    {
+      "id": 11,
+      "question": "Which expression represents the perimeter, in feet, of the garden?",
+      "content": {
+        "text": "A triangular garden has side lengths of 15x³ feet, 6x³ feet, and 11x² feet.",
+        "image": null
+      },
+      "options": {
+        "A": "90x² + 11x²",
+        "B": "15x² + 17x²",
+        "C": "32x⁸",
+        "D": "21x³ + 11x²"
+      },
+      "correct": "D"
+    },
+    {
+      "id": 12,
+      "question": "Which of the following must be an integer?",
+      "content": {
+        "text": "A rectangle has an area represented by the expression 5x² + kx + 24 square feet, where k is a constant. The length and width of the rectangle are given by the linear expressions (ax + b) and (x + c), where a, b, and c are integer constants.",
+        "image": null
+      },
+      "options": {
+        "A": "24/a",
+        "B": "k/a",
+        "C": "k/b",
+        "D": "24/b"
+      },
+      "correct": "D"
+    },
+    {
+      "id": 13,
+      "question": "The elevation h, in inches, of a probe relative to the surface of a lake satisfies the equation above. Which of the following is a possible value of h?",
+      "content": {
+        "text": "|h| + 26 = 70",
+        "image": null
+      },
+      "options": {
+        "A": "96",
+        "B": "70/26",
+        "C": "140",
+        "D": "44"
+      },
+      "correct": "D"
+    },
+    {
+      "id": 14,
+      "question": "What is the sum of the solutions to the given equation?",
+      "content": {
+        "text": "3(x + 4) = 12(x − 10)(x + 4)",
+        "image": null
+      },
+      "options": null,
+      "correct": "6.25"
+    },
+    {
+      "id": 15,
+      "question": "If y = h(t) is graphed in the ty-plane, which of the following best describes the real-life meaning of the positive t-intercept of the graph?",
+      "content": {
+        "text": "A projectile is launched vertically from a platform, and its height above the ground, in meters, h, after t seconds is modeled by\n\nh(t) = −5t² + 40t + 12.",
+        "image": null
+      },
+      "options": {
+        "A": "The initial height of the projectile",
+        "B": "The maximum height of the projectile",
+        "C": "The time at which the projectile reaches its maximum height",
+        "D": "The time at which the projectile hits the ground"
+      },
+      "correct": "D"
+    },
+    {
+      "id": 16,
+      "question": "The function f is defined by the given equation. For what value of x does f(x) reach its minimum?",
+      "content": {
+        "text": "f(x) = (x − 28)(x − 42)",
+        "image": null
+      },
+      "options": {
+        "A": "−49",
+        "B": "35",
+        "C": "28",
+        "D": "42"
+      },
+      "correct": "B"
+    },
+    {
+      "id": 17,
+      "question": "A graphic designer charges 65 dollars per hour for her services. At this rate, how many dollars will the designer charge for a project that takes 4 hours to complete?",
+      "content": {
+        "text": null,
+        "image": null
+      },
+      "options": {
+        "A": "69",
+        "B": "65",
+        "C": "260",
+        "D": "61"
+      },
+      "correct": "C"
+    },
+    {
+      "id": 18,
+      "question": "A wildlife preserve has an area of 6.2 square miles. What is the area, in square yards, of this preserve? (1 mile = 1,760 yards)",
+      "content": {
+        "text": null,
+        "image": null
+      },
+      "options": {
+        "A": "499,613",
+        "B": "284",
+        "C": "10,912",
+        "D": "19,205,120"
+      },
+      "correct": "D"
+    },
+    {
+      "id": 19,
+      "question": "An artist uses 40% of a 120-inch roll of ribbon for a specific project. How many inches of ribbon did the artist use for the project?",
+      "content": {
+        "text": null,
+        "image": null
+      },
+      "options": {
+        "A": "40",
+        "B": "72",
+        "C": "48",
+        "D": "80"
+      },
+      "correct": "C"
+    },
+    {
+      "id": 20,
+      "question": "A botanist measuring the growth of an invasive vine recorded its length each week for 50 days. On August 20, the vine measured 217 inches. The percent increase in the length of the vine from July 1 to August 20 was 24%. What was the length of the vine, in inches, on July 1?",
+      "content": {
+        "text": null,
+        "image": null
+      },
+      "options": {
+        "A": "9",
+        "B": "52",
+        "C": "174",
+        "D": "175"
+      },
+      "correct": "D"
+    },
+    {
+      "id": 21,
+      "question": "Which frequency table correctly represents the data listed?",
+      "content": {
+        "text": "6, 6, 6, 11, 11, 11, 11, 11, 15, 15",
+        "image": null
+      },
+      "options": {
+        "A": "\\(\\begin{array}{c|c} \\text{Number} & \\text{Frequency} \\\\ \\hline 6 & 5 \\\\ 11 & 2 \\\\ 15 & 3\\end{array}\\)",
+        "B": "\\(\\begin{array}{c|c} \\text{Number} & \\text{Frequency} \\\\ \\hline 6 & 3 \\\\ 11 & 5 \\\\ 15 & 2\\end{array}\\)",
+        "C": "\\(\\begin{array}{c|c} \\text{Number} & \\text{Frequency} \\\\ \\hline 3 & 6 \\\\ 5 & 11 \\\\ 2 & 15\\end{array}\\)",
+        "D": "\\(\\begin{array}{c|c} \\text{Number} & \\text{Frequency} \\\\ \\hline 6 & 18 \\\\ 11 & 55 \\\\ 15 & 30\\end{array}\\)"
+      },
+      "correct": "B"
+    },
+    {
+      "id": 22,
+      "question": "Data set X consists of the weights of 45 crates and has a mean of 120 pounds. Data set Y consists of the weights of 55 crates and has a mean of 80 pounds. Data set Z consists of the weights of the 100 crates from data sets X and Y. What is the mean, in pounds, of data set Z?",
+      "content": {
+        "text": null,
+        "image": null
+      },
+      "options": null,
+      "correct": "98"
+    },
+    {
+      "id": 23,
+      "question": "Marcus cycled on a stationary bike for forty minutes, and his time and speed are shown on the graph above. According to the graph, which of the following statements is NOT true concerning Marcus's ride?",
+      "content": {
+        "text": null,
+        "image": "online_math_23"
+      },
+      "options": {
+        "A": "Marcus reached his maximum speed during the last fifteen minutes.",
+        "B": "Marcus's speed decreased at a constant rate during the last ten minutes.",
+        "C": "Marcus's speed was increasing for a longer period of time than it was decreasing.",
+        "D": "Marcus cycled at a constant speed for five minutes."
+      },
+      "correct": "C"
+    },
+    {
+      "id": 24,
+      "question": "Which of the following equations is closest to the data in the scatterplot?",
+      "content": {
+        "text": null,
+        "image": "online_math_24"
+      },
+      "options": {
+        "A": "y = −16x² + 82.4x − 46.5",
+        "B": "y = 16x² + 82.4x + 46.5",
+        "C": "y = 16x² + 82.4x − 46.5",
+        "D": "y = −16x² + 82.4x + 46.5"
+      },
+      "correct": "D"
+    },
+    {
+      "id": 25,
+      "question": "A quality control study at a local lightbulb factory found that for every 400 lightbulbs produced, 11 are defective. If one lightbulb is selected at random from the total produced, what is the probability that the lightbulb is defective?",
+      "content": {
+        "text": null,
+        "image": null
+      },
+      "options": {
+        "A": "1/400",
+        "B": "11/400",
+        "C": "11/389",
+        "D": "1/11"
+      },
+      "correct": "B"
+    },
+    {
+      "id": 26,
+      "question": "A warehouse stores parts in bins. There are 4 bins of Component A parts and 3 bins of Component B parts. Each bin of Component A parts contains 10 parts that pass inspection and 5 parts that fail inspection. Each bin of Component B parts contains 9 parts that pass inspection and 6 parts that fail inspection. A part is selected at random from one of these bins. What is the probability of selecting a Component A part, given that the part passes inspection?",
+      "content": {
+        "text": null,
+        "image": null
+      },
+      "options": {
+        "A": "4/3",
+        "B": "27/67",
+        "C": "40/67",
+        "D": "40/105"
+      },
+      "correct": "C"
+    },
+    {
+      "id": 27,
+      "question": "A local library has 200 registered members. A librarian surveyed a random sample of 40 members and found that 12 of them prefer digital books over physical books. Based on the sample, which of the following is the best estimate of the number of registered members at the library who prefer digital books?",
+      "content": {
+        "text": null,
+        "image": null
+      },
+      "options": {
+        "A": "48",
+        "B": "12",
+        "C": "160",
+        "D": "60"
+      },
+      "correct": "D"
+    },
+    {
+      "id": 28,
+      "question": "In State Y, Mrs. Gable's seventh-grade class consisting of 24 students was surveyed and 41.7 percent of the students reported that they play a musical instrument. The average seventh-grade class size in the state is 24. If the students in Mrs. Gable's class are representative of students in the state's seventh-grade classes and there are 1,500 seventh-grade classes in the state, which of the following best estimates the number of seventh-grade students in the state who do not play a musical instrument?",
+      "content": {
+        "text": null,
+        "image": null
+      },
+      "options": {
+        "A": "36,000",
+        "B": "15,000",
+        "C": "21,000",
+        "D": "18,000"
+      },
+      "correct": "C"
+    },
+    {
+      "id": 29,
+      "question": "The parks department of a large town wanted to assess the opinions of all town residents regarding a proposal to convert a local golf course into a nature preserve. The department surveyed a sample of 320 town residents who are members of a local bird-watching society. The survey results indicated that the vast majority of those sampled supported the proposal.\n\nWhich of the following is true about the parks department's survey?",
+      "content": {
+        "text": null,
+        "image": null
+      },
+      "options": {
+        "A": "The survey sample should have consisted entirely of residents who play golf.",
+        "B": "The survey sample should have included a larger number of bird-watching society members.",
+        "C": "The survey sample is biased because it is not representative of all town residents.",
+        "D": "It demonstrates that the majority of town residents support the nature preserve."
+      },
+      "correct": "C"
+    },
+    {
+      "id": 30,
+      "question": "For a study involving oak trees in a forest in Oregon, a biologist randomly selected 75 oak trees that were 20 years old and randomly assigned them to two groups. Each group was treated with a different pesticide for 4 consecutive years to investigate the impact on leaf health. Based on the design of the study, what is the largest group to which these results can be applied?",
+      "content": {
+        "text": null,
+        "image": null
+      },
+      "options": {
+        "A": "All oak trees that were 24 years old in this forest",
+        "B": "All oak trees that were 20 years old in Oregon",
+        "C": "All oak trees that were 20 years old in this forest",
+        "D": "All the 75 oak trees that were included in the study"
+      },
+      "correct": "C"
+    },
+    {
+      "id": 31,
+      "question": "A rectangular ceramic tile has a length of 12 inches and a width of 9 inches. What is the area, in square inches, of the tile?",
+      "content": {
+        "text": null,
+        "image": null
+      },
+      "options": {
+        "A": "21 square inches",
+        "B": "42 square inches",
+        "C": "108 square inches",
+        "D": "441 square inches"
+      },
+      "correct": "C"
+    },
+    {
+      "id": 32,
+      "question": "The circumference of the base of a right circular cylinder is 10π feet, and the height of the cylinder is 15 feet. What is the volume, in cubic feet, of the cylinder?",
+      "content": {
+        "text": null,
+        "image": null
+      },
+      "options": {
+        "A": "75π",
+        "B": "1,500π",
+        "C": "375π",
+        "D": "150π"
+      },
+      "correct": "C"
+    },
+    {
+      "id": 33,
+      "question": "In the figure shown, a ray meets a straight line at a point. Angles a and b are adjacent angles that form a linear pair. If the measure of angle a is 143°, what is the measure of angle b?",
+      "content": {
+        "text": null,
+        "image": "online_math_33"
+      },
+      "options": {
+        "A": "37°",
+        "B": "43°",
+        "C": "71.5°",
+        "D": "143°"
+      },
+      "correct": "A"
+    },
+    {
+      "id": 34,
+      "question": "In the figure shown, AB = √85 units, AC = 6 units, and CE = 12 units. What is the area, in square units, of triangle ADE?",
+      "content": {
+        "text": null,
+        "image": "online_math_34"
+      },
+      "options": null,
+      "correct": "189"
+    },
+    {
+      "id": 35,
+      "question": "A gardener is designing a rectangular herb garden that measures 7 feet by 9 feet. The gardener plans to place a straight wooden divider along the diagonal of the garden from one corner to the opposite corner. What is the length, in feet, of this wooden divider?",
+      "content": {
+        "text": null,
+        "image": null
+      },
+      "options": {
+        "A": "√32",
+        "B": "√130",
+        "C": "16",
+        "D": "130"
+      },
+      "correct": "B"
+    },
+    {
+      "id": 36,
+      "question": "Triangle GHI is similar to triangle JKL, where angle G corresponds to angle J and angle I corresponds to angle L. Angles I and L are right angles. If tan(G) = 20/21, what is the value of tan(K)?",
+      "content": {
+        "text": null,
+        "image": null
+      },
+      "options": null,
+      "correct": "21/20"
+    },
+    {
+      "id": 37,
+      "question": "Point G is the center of the unit circle. Point F is at (0, 1) and point H is at (−√2/2, −√2/2). Which of the following could be the positive measure of ∠FGH, in radians?",
+      "content": {
+        "text": null,
+        "image": null
+      },
+      "options": {
+        "A": "9π/4",
+        "B": "13π/4",
+        "C": "7π/4",
+        "D": "3π/4"
+      },
+      "correct": "D"
+    },
+    {
+      "id": 38,
+      "question": "A circle in the xy-plane has a diameter with endpoints (−8, 7) and (16, 7). An equation of this circle is (x − 4)² + (y − 7)² = r², where r is a positive constant. What is the value of r?",
+      "content": {
+        "text": null,
+        "image": null
+      },
+      "options": null,
+      "correct": "12"
+    }
+  ]
+}

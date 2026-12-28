@@ -1,0 +1,492 @@
+{
+  "english": [
+    {
+      "id": 1,
+      "question": "Which choice completes the text with the most logical and precise word or phrase?",
+      "content": {
+        "text": "Scientists have used machine learning tools to study elephant sounds, uncovering a sophisticated communication system. The tools _______ unique patterns in the rumbling sounds elephants make. The scientists claim that these patterns are specific calls the elephants use for individuals, similar to names.",
+        "image": null
+      },
+      "options": {
+        "A": "created",
+        "B": "corrected",
+        "C": "detected",
+        "D": "scattered"
+      },
+      "correct": "C"
+    },
+    {
+      "id": 2,
+      "question": "As used in the text, what does the word \"considered\" most nearly mean?",
+      "content": {
+        "text": "The following text is from Chinua Achebe's 1964 novel Arrow of God. The novel is set in Nigeria in the 1920s. Ezeulu, who is the religious leader for several villages, announces when the annual yam harvest can begin.\n\nWhenever Ezeulu considered the immensity of his power over the year and the crops and, therefore, over the people he wondered if it was real. It was true he named the day for the feast of the Pumpkin Leaves and for the New Yam feast; but he did not choose it. He was merely a watchman. His power was no more than the power of a child over a goat that was said to be his. ©1964 by Chinua Achebe",
+        "image": null
+      },
+      "options": {
+        "A": "Pondered",
+        "B": "Anticipated",
+        "C": "Allowed",
+        "D": "Respected"
+      },
+      "correct": "A"
+    },
+    {
+      "id": 3,
+      "question": "As used in the text, what does the word \"traces\" most nearly mean?",
+      "content": {
+        "text": "The following text is adapted from John Matheus's 1925 short story \"Fog.\"\n\nThe fog extended its tentacles over city and river, gradually obliterating traces of familiar landscapes. At five-thirty the old Panhandle bridge, supported by massive sandstone pillars, stalwart, as when erected fifty years before to serve a generation now passed behind the portals of life, had become a spectral outline against the sky.",
+        "image": null
+      },
+      "options": {
+        "A": "Debris",
+        "B": "copies",
+        "C": "Indications",
+        "D": "Remembrances"
+      },
+      "correct": "C"
+    },
+    {
+      "id": 4,
+      "question": "Which choice completes the text with the most logical and precise word or phrase?",
+      "content": {
+        "text": "Microplastics are a common pollutant in large masses of water like glaciers. High concentrations and _______ among particles—variations in size, shape, and material—make it onerous to comprehensively classify the microplastics in a water sample, so Ojeda-Benítez et al. are exploring a device to help quickly and accurately identify certain characteristics.",
+        "image": null
+      },
+      "options": {
+        "A": "restraints",
+        "B": "inconsistencies",
+        "C": "incompatibilities",
+        "D": "disruptions"
+      },
+      "correct": "B"
+    },
+    {
+      "id": 5,
+      "question": "As used in the text, what does the word \"consideration\" most nearly mean?",
+      "content": {
+        "text": "The following text is adapted from Henry James's 1881 novel The Portrait of a Lady.\n\nEverything Osmond did was pose—pose so subtly considered that if one were not on the lookout one mistook it for impulse. Ralph had never met a man who lived so much in the land of consideration. His tastes, his studies, his accomplishments, his collections, were all for a purpose.",
+        "image": null
+      },
+      "options": {
+        "A": "Deference",
+        "B": "Calculation",
+        "C": "Indecision",
+        "D": "Courtesy"
+      },
+      "correct": "B"
+    },
+    {
+      "id": 6,
+      "question": "Which choice best describes the function of the underlined portion in the text as a whole?",
+      "content": {
+        "text": "Adult glass eels can be found off the coast of Maine, but the eels begin their lives in the Sargasso Sea, a diverse area in the North Atlantic Ocean where they are born and later return to breed. Though biologists believe they have identified the general area in the Sargasso Sea that is crucial to the endangered eels' survival, little is yet known about how the animals spawn there. Scientists believe that solving the mystery will lead to better conservation of glass eels and their habitat, helping in turn to sustain several other species that rely on them as a food source.",
+        "underline": "helping in turn to sustain several other species that rely on them as a food source.",
+        "image": null
+      },
+      "options": {
+        "A": "It presents a finding from a study that identifies the circumstances required to ensure the survival of glass eels.",
+        "B": "It suggests that scientists are more concerned about other species than about glass eels' habitat.",
+        "C": "It indicates that the benefit of understanding glass eels' spawning behavior extends beyond the eels.",
+        "D": "It discusses a role that glass eels and other species serve in supporting the ecosystem of the Sargasso Sea."
+      },
+      "correct": "C"
+    },
+    {
+      "id": 7,
+      "question": "Which choice best describes the overall structure of the text?",
+      "content": {
+        "text": "Tomi Adeyemi's first published work, the inventive West African-inspired fantasy novel Children of Blood and Bone, has intriguing things to say about the relationship between identity and power. Adeyemi works in a decades-long tradition going back to writers such as Samuel Delany and Octavia Butler, who wove cultural elements of the Black diaspora into their science fiction and fantasy in a movement known as Afrofuturism. At its core, the movement is characterized by speculation, not just about distant futures or other planets but also about alternate versions of our shared past. Afrofuturism's meditations on authority reinvigorate the creative potential of fiction.",
+        "image": null
+      },
+      "options": {
+        "A": "It notes the political stance of an author, compares that author's book to other earlier works, and then analyzes the influence of political events on the book.",
+        "B": "It praises a newly published author, compares that author with others who might appear superficially similar, and then points out the features of that author's work that make it unique.",
+        "C": "It introduces an intriguing debut work, contextualizes that work as part of an ongoing literary tradition, and then describes important themes of that tradition.",
+        "D": "It summarizes a book, describes characteristics of the artistic movement of which the book is a part, and then points out the features the book shares with more widely read works."
+      },
+      "correct": "C"
+    },
+    {
+      "id": 8,
+      "question": "Which statement about the Hispanic Society of America is best supported by the text?",
+      "content": {
+        "text": "Founded in 1904, the Hispanic Society of America showcases the arts and cultures of Spanish-speaking and Portuguese-speaking regions around the world, including Latin America. It is located in New York City and has more than 18,000 objects in its museum collection. Since 2000, a number of other institutions devoted to Latino cultures have opened in the United States. A notable example is LA Plaza de Cultura y Artes in Los Angeles. It focuses on Mexican American art and culture.",
+        "image": null
+      },
+      "options": {
+        "A": "Its collection includes over 18,000 objects.",
+        "B": "It is no longer located in New York City.",
+        "C": "It was founded after 2000.",
+        "D": "It is visited by more people than any other Latino cultural institution in the US."
+      },
+      "correct": "A"
+    },
+    {
+      "id": 9,
+      "question": "Based on the text, what is the most likely reason Walsh and colleagues chose to avoid the method used in the spinach study?",
+      "content": {
+        "text": "In a 2024 study, Corrine Walsh and colleagues examined whether the composition of soil microbial communities could affect plants' flavor chemistry. Whereas Baslam et al. (2011) showed that adding specific bacterial or fungal strains to soil can yield increased flavonoid content in spinach crops, Walsh and team applied intact microbial communities gathered from ecologically distinct settings across Colorado, including areas of ponderosa pine forest and irrigated pasture, to mustard plants and evaluated the flavor compounds in the plants' seeds. This ensured that the microbial conditions in their experiment would better reflect the variation and complexity of naturally occurring communities.",
+        "image": null
+      },
+      "options": {
+        "A": "The composition of microorganisms in the soil in the spinach study may not have been representative of a naturally existing composition.",
+        "B": "The microbial community in the soil from the spinach study affected plants' nutrition, not their flavor chemistry.",
+        "C": "The microbial community in the soil from the spinach study likely included similar species to those in wild soils.",
+        "D": "The diversity of species of microorganisms in the soil from the spinach study was already abnormally high before the researchers added further microorganisms."
+      },
+      "correct": "A"
+    },
+    {
+      "id": 10,
+      "question": "A student is writing a paper on the global rise of the home video game industry during the 1980s. The student is researching the relative popularity of various genres of console and computer games. Looking at the information in the table, the student finds that the games in the genres of _______",
+      "content": {
+        "text": null,
+        "image": null,
+        "table": {
+          "headers": [
+            "Title",
+            "Approximate number of units sold worldwide",
+            "Genre",
+            "Developer"
+          ],
+          "rows": [
+            [
+              "Super Mario Brothers 2",
+              "7,460,000",
+              "platformer",
+              "Nintendo EAD"
+            ],
+            [
+              "Ice Horkey",
+              "2,420,000",
+              "sports",
+              "Nintendo R&D2"
+            ],
+            [
+              "Where in the World Is Carmen Sandiego?",
+              "4,000,000",
+              "education",
+              "Broderbund"
+            ],
+            [
+              "Tetris",
+              "43,000,000",
+              "puzzle",
+              "Nimendo R&D1"
+            ],
+            [
+              "Tetris",
+              "43,000,000",
+              "puzzle",
+              "Nintendo R&D1"
+            ]
+          ],
+          "title": "Home Console and Computer Games of the 1980s"
+        }
+      },
+      "options": {
+        "A": "puzzle and sports sold nearly the same number of units.",
+        "B": "platformer and education sold nearly the same number of units.",
+        "C": "puzzle and platformer outsold the games in the other genres.",
+        "D": "platformer and sports outsold the games in the other genres."
+      },
+      "correct": "C"
+    },
+    {
+      "id": 11,
+      "question": "Which choice most effectively uses data from the graph to complete the statement?",
+      "content": {
+        "text": "Wenhao Xu and colleagues demonstrated that applying a low direct current electrical field to graphite (a conductor) and an acrylamide (AAm) gel can increase how strongly materials adhere to each other. At some voltages, adhesion strength—as measured in kilopascals (kPa) of stress needed to pull the materials apart—was high (more than 30 kPa). But the mere application of a direct current electrical field with positive voltage is not sufficient to cause increased adhesion, as evidenced by the fact that _______",
+        "image": "online_english_11"
+      },
+      "options": {
+        "A": "at 0 V, mean adhesion strength was equal to 0 kPa.",
+        "B": "at 3 V, mean adhesion strength reached its highest observed level at approximately 30 kPa.",
+        "C": "at 2 V, mean adhesion strength was lower than it was at both 1 V and 3 V.",
+        "D": "at 1 V, mean adhesion strength was approximately equal to adhesion strength at 0 V."
+      },
+      "correct": "D"
+    },
+    {
+      "id": 12,
+      "question": "Which choice most effectively uses data from the table to complete the text?",
+      "content": {
+        "text": "Working in Ghana, Emmanuel Hanyabui and colleagues compared the impact on pineapple growth of different combinations of soil additives, including NPK fertilizer (an inorganic fertilizer containing nitrogen, phosphorus, and potassium), organic compost, and biochar (a carbon-rich material produced from organic waste matter). Based on data in the table, pineapple farmers with no access to inorganic soil additives would likely increase the weight and size of their fruits by the greatest amount by using _______",
+        "image": null,
+        "table": {
+          "headers": [
+            "Soil treatment",
+            "Weight (grams)",
+            "Length (centimeters)",
+            "Diameter (centimeters)"
+          ],
+          "rows": [
+            [
+              "Control",
+              "825.9",
+              "6.14",
+              "13.63"
+            ],
+            [
+              "Biochar",
+              "915.7",
+              "6.56",
+              "13.68"
+            ],
+            [
+              "Compost",
+              "864.8",
+              "6.15",
+              "13.22"
+            ],
+            [
+              "Biochar and compost",
+              "979.3",
+              "6.76",
+              "13.68"
+            ],
+            [
+              "Biochar and NPK fertilizer",
+              "1032.1",
+              "6.78",
+              "13.96"
+            ]
+          ],
+          "title": "Effect of Various Soil Treatments on Mean Pineapple Fruit Weight and Size"
+        }
+      },
+      "options": {
+        "A": "compost alone.",
+        "B": "biochar alone.",
+        "C": "biochar and compost.",
+        "D": "biochar and NPK fertilizer."
+      },
+      "correct": "C"
+    },
+    {
+      "id": 13,
+      "question": "Which choice most logically completes the text?",
+      "content": {
+        "text": "Neuroscientist Artin Arshamian and his team sought to determine what affects a person's perception of an odor as pleasant: is it culture, personal taste, or aspects of human anatomy? The team assessed odor preferences in ten groups of people with different modes of living (urban, agricultural, and hunter-gatherer) including urban dwellers from a large city in Thailand and the Seri people from a small community in Mexico. The team observed that across cultures, people generally rated odors about the same: vanillin, which smells like vanilla, was typically rated more pleasant than galbazine, which smells like peanuts. The team therefore concluded that _______",
+        "image": null
+      },
+      "options": {
+        "A": "culture likely plays more of a role in a person's perception of how pleasant an odor is than does human anatomy.",
+        "B": "a person's mode of living likely doesn't have a large influence on that person's perception of whether an odor is pleasant or unpleasant.",
+        "C": "a person who lives in an urban area is more likely to encounter the odor of vanillin than is a person who lives in a small community.",
+        "D": "a person who perceives certain odors as pleasant will likely perceive the odors as roughly equal in pleasantness."
+      },
+      "correct": "B"
+    },
+    {
+      "id": 14,
+      "question": "Which choice most logically completes the text?",
+      "content": {
+        "text": "Outi Tervo and team studied the effect of human-caused noise on narwhals (Monodon monoceros), arctic marine mammals that are sensitive to acoustic changes in their environment. Hypothesizing that elevated sound levels affect foraging among narwhals, Tervo's team compared narwhal diving behaviors in natural sound conditions with those behaviors in two human-caused sound exposure conditions—ship sounds and ship sounds coupled with sonic pulses. Both exposure conditions resulted in significant decreases in the number and target depth of deep dives (associated with foraging) relative to natural conditions. However, differences between diving behaviors in the two exposure types were negligible, a finding that could be attributed to the fact that _______",
+        "image": null
+      },
+      "options": {
+        "A": "sonic pulses can be heard at significantly greater ocean depths than ship sounds can.",
+        "B": "ship sounds contribute so much to the overall sound level that the addition of sonic pulses has little effect on the narwhals' auditory environment.",
+        "C": "narwhals forage at shallower depths in the presence of ship sounds alone than in the presence of ship sounds coupled with sonic pulses.",
+        "D": "the narwhals weren't as sensitive to human-caused sounds as the researchers had predicted."
+      },
+      "correct": "B"
+    },
+    {
+      "id": 15,
+      "question": "Which choice completes the text so that it conforms to the conventions of Standard English?",
+      "content": {
+        "text": "Jesse Treviño's 1976 painting Mis Hermanos was featured in the Smithsonian's 2013 exhibition Our America: The Latino Presence in American Art. The piece _______ chosen for the exhibition by curator E. Carmen Ramos.",
+        "image": null
+      },
+      "options": {
+        "A": "is",
+        "B": "had been",
+        "C": "will be",
+        "D": "is being"
+      },
+      "correct": "B"
+    },
+    {
+      "id": 16,
+      "question": "Which choice completes the text so that it conforms to the conventions of Standard English?",
+      "content": {
+        "text": "Mia Heavener's 2019 novel Under Nushagak Bluff, which takes place in a mid-twentieth-century rural Alaskan fishing _______ the story of three Yue'ik women who grapple with the rise of commercial fisheries and other changes affecting their community.",
+        "image": null
+      },
+      "options": {
+        "A": "village: tells",
+        "B": "village. Tells",
+        "C": "village, tells",
+        "D": "village tells"
+      },
+      "correct": "C"
+    },
+    {
+      "id": 17,
+      "question": "Which choice completes the text so that it conforms to the conventions of Standard English?",
+      "content": {
+        "text": "Many works of the Greek historian Strabo (1st century BCE) are _______ his Geographica, a descriptive history of the ancient world, is an extant work: it can still be read.",
+        "image": null
+      },
+      "options": {
+        "A": "lost. Conversely,",
+        "B": "lost and conversely,",
+        "C": "lost, conversely,",
+        "D": "lost, and conversely"
+      },
+      "correct": "A"
+    },
+    {
+      "id": 18,
+      "question": "Which choice completes the text so that it conforms to the conventions of Standard English?",
+      "content": {
+        "text": "Enacted in 1944, Iceland's 4,089-word constitution, in contrast to Spain's, which was enacted in 1978 and contains a far greater number (17,608) of words, _______ as the 2nd shortest in the world. Such data are studied by constitutional scholars like George Tsebelis, who can use them to draw broader conclusions.",
+        "image": null
+      },
+      "options": {
+        "A": "have ranked",
+        "B": "rank",
+        "C": "are ranking",
+        "D": "ranks"
+      },
+      "correct": "D"
+    },
+    {
+      "id": 19,
+      "question": "Which choice completes the text so that it conforms to the conventions of Standard English?",
+      "content": {
+        "text": "Working on an unimaginably small scale of billions of a meter, nanoengineers have found ways to leverage cerium oxide _______ to improve treatments for certain conditions related to oxidative stress.",
+        "image": null
+      },
+      "options": {
+        "A": "nanoparticles' properties'",
+        "B": "nanoparticles properties",
+        "C": "nanoparticles' properties",
+        "D": "nanoparticle's properties"
+      },
+      "correct": "C"
+    },
+    {
+      "id": 20,
+      "question": "Which choice completes the text so that it conforms to the conventions of Standard English?",
+      "content": {
+        "text": "Recordings of electrical activity in the brain, _______ increased activity in brain areas associated with suppressing motor functions.",
+        "image": null
+      },
+      "options": {
+        "A": "electrograms show that while responding to hypothetical match scenarios, the most highly skilled soccer players have",
+        "B": "hypothetical match scenario responses show that the most highly skilled soccer players captured in electrograms have",
+        "C": "the most highly skilled soccer players responding to hypothetical match scenarios have electrograms that show",
+        "D": "responses to hypothetical match scenarios show that the most highly skilled soccer players have electrograms with"
+      },
+      "correct": "A"
+    },
+    {
+      "id": 21,
+      "question": "Which choice completes the text with the most logical transition?",
+      "content": {
+        "text": "A team led by Portugal researcher Isabel C.F.R. Ferreira found that many species of mushrooms contain chemicals called phenolic compounds, such as cinnamic acid and catechin. _______ Ferreira detected cinnamic acid in Agaricus blazei mushrooms and catechin in Lentinus edodes mushrooms.",
+        "image": null
+      },
+      "options": {
+        "A": "For this reason,",
+        "B": "However,",
+        "C": "Nevertheless,",
+        "D": "For example,"
+      },
+      "correct": "D"
+    },
+    {
+      "id": 22,
+      "question": "Which choice completes the text with the most logical transition?",
+      "content": {
+        "text": "Resins play several important roles in maintaining the health of conifers and many other kinds of trees. _______ resins quickly seal wounds, which helps prevent harmful insects and fungi from entering trees. These sticky substances also help trees retain water that is needed for them to survive.",
+        "image": null
+      },
+      "options": {
+        "A": "Regardless,",
+        "B": "Next,",
+        "C": "However,",
+        "D": "For example,"
+      },
+      "correct": "D"
+    },
+    {
+      "id": 23,
+      "question": "Which choice completes the text with the most logical transition?",
+      "content": {
+        "text": "While some researchers have identified the planet Kepler-296e as potentially habitable, it's unlikely that humanity will be able to take advantage of its favorable conditions anytime soon—it's 737 light years away. _______ humanity must first focus on making planets within our solar system more habitable.",
+        "image": null
+      },
+      "options": {
+        "A": "Likewise,",
+        "B": "Instead,",
+        "C": "For example,",
+        "D": "Next,"
+      },
+      "correct": "B"
+    },
+    {
+      "id": 24,
+      "question": "Which choice completes the text with the most logical transition?",
+      "content": {
+        "text": "The Tres Zapotes archaeological site is located in our home state of Veracruz, Mexico. _______ an 8.5-ton stone statue of a human head was left behind by the ancient Olmec civilization. In the nearby state of Tabasco was another stone statue that weighs 19.8 tons.",
+        "image": null
+      },
+      "options": {
+        "A": "In other words,",
+        "B": "Here,",
+        "C": "Similarly,",
+        "D": "Therefore,"
+      },
+      "correct": "B"
+    },
+    {
+      "id": 25,
+      "question": "Which choice completes the text with the most logical transition?",
+      "content": {
+        "text": "In a 1948 article titled \"The Language of Lines,\" Brazilian photographer José Yalenti argued that black-and-white photography's distinctive—and in his view, superior—use of lines is what elevates the medium to the status of fine art. _______ Yalenti insisted that conveying perspective through linear forms is photography's \"indisputable and exclusive domain,\" creating a visual language surpassing even celebrated painters' works.",
+        "image": null
+      },
+      "options": {
+        "A": "Indeed,",
+        "B": "In any case,",
+        "C": "However,",
+        "D": "Even so,"
+      },
+      "correct": "A"
+    },
+    {
+      "id": 26,
+      "question": "Which choice most effectively uses relevant information from the notes to accomplish this goal?",
+      "content": {
+        "text": "While researching a topic, a student has taken the following notes: \n• A merchant ship is any ship hired to carry cargo or passengers. \n• A ship's carrying capacity is also known as its deadweight tonnage (DWT). \n• In 2021, there were a total of 1,323 merchant ships registered in the Bahamas. \n• The combined DWT of these ships was 74.3 million tons.\n\nThe student wants to emphasize the combined deadweight tonnage of the Bahamas' merchant ships in 2021.",
+        "image": null
+      },
+      "options": {
+        "A": "The carrying capacity of a merchant ship is also known as deadweight tonnage.",
+        "B": "In 2021, the Bahamas had 1,323 merchant ships hired to carry cargo or passengers.",
+        "C": "Combined, the Bahamas' merchant ships had a deadweight tonnage of 74.3 million tons in 2021.",
+        "D": "There were a total of 1,323 merchant ships—ships hired to carry cargo or passengers —registered in the Bahamas in 2021."
+      },
+      "correct": "C"
+    },
+    {
+      "id": 27,
+      "question": "Which choice most effectively uses relevant information from the notes to accomplish this goal?",
+      "content": {
+        "text": "While researching a topic, a student has taken the following notes: \n• Louis Ballard was a classical composer and citizen of the Quapaw Tribe. \n• Ballard's composition Desert Trilogy was nominated for the Pulitzer Prize in music in 1971. \n• His composition Devi's Promenade incorporates a Seneca cow-horn rattle, a traditional Native instrument. \n• Ethnomusicologist Tara Browner claims that Ballard's compositions rely on elements originating within Native musical traditions.\n\nThe student wants to support Browner's claim about Louis Ballard's compositions.",
+        "image": null
+      },
+      "options": {
+        "A": "According to Browner, composer Louis Ballard, who wrote Desert Trilogy, relies on elements with origins in Native musical traditions.",
+        "B": "Classical composer Louis Ballard, who wrote Devil's Promenade, was nominated for the Pulitzer Prize in music in 1971.",
+        "C": "Browner posits that Louis Ballard's compositions rely on elements originating within Native musical traditions; Devi's Promenade affirms this assertion, incorporating a Seneca cow-horn rattle.",
+        "D": "Browner claims that Louis Ballard's compositions, one of which was nominated for the Pulitzer Prize, rely on elements originating within Native musical traditions."
+      },
+      "correct": "C"
+    }
+  ]
+}

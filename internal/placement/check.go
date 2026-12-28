@@ -1,4 +1,4 @@
-// Package placement runs the same two 50-question checks as the offline app.
+// Package placement runs the school and online placement tests.
 // Keep the versioned banks and staircase scoring in sync with mobile/src/lib/scoring.ts.
 package placement
 
@@ -10,7 +10,7 @@ import (
 	"strings"
 )
 
-//go:embed math.json english.json
+//go:embed math.json english.json online_math.json online_english.json
 var files embed.FS
 
 type question struct {
@@ -23,11 +23,15 @@ type question struct {
 	Explanation string            `json:"explanation,omitempty"`
 }
 
-func bank(subject string) []question {
+func loadBank(subject, version string) []question {
 	if subject != "math" && subject != "english" {
 		return nil
 	}
-	data, err := files.ReadFile(subject + ".json")
+	name := subject
+	if version == "online1" {
+		name = "online_" + subject
+	}
+	data, err := files.ReadFile(name + ".json")
 	if err != nil {
 		panic(err)
 	}
