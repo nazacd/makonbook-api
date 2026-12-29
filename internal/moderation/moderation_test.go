@@ -79,12 +79,12 @@ func TestClaudeCheck(t *testing.T) {
 // Opus, if MODERATION_MODEL names it, asks for server-side fallbacks.
 func TestClaudeOpus(t *testing.T) {
 	srv, got, hdr := fakeClaude(t, `{"allowed":true,"category":"none","severity":"none","reason":"Friendly."}`, "end_turn")
-	c := NewClaude("k", "claude-opus-5-5", option.WithBaseURL(srv.URL))
+	c := NewClaude("k", "claude-opus-5-6", option.WithBaseURL(srv.URL))
 	v, err := c.Check(context.Background(), Input{Kind: KindName, Text: "Madina"})
 	if err != nil || !v.Allowed {
 		t.Fatalf("%+v %v", v, err)
 	}
-	if (*got)["model"] != "claude-opus-5-5" || (*got)["fallbacks"] != "default" || !strings.Contains(hdr.Get("Anthropic-Beta"), "server-side-fallback") {
+	if (*got)["model"] != "claude-opus-5-6" || (*got)["fallbacks"] != "default" || !strings.Contains(hdr.Get("Anthropic-Beta"), "server-side-fallback") {
 		t.Errorf("model %v, fallbacks %v, beta %q", (*got)["model"], (*got)["fallbacks"], hdr.Get("Anthropic-Beta"))
 	}
 }

@@ -10,6 +10,8 @@ import (
 
 	"github.com/anthropics/anthropic-sdk-go/v2"
 	"github.com/anthropics/anthropic-sdk-go/v2/option"
+
+	"github.com/nazacd/makonbook-api/internal/platform/claudemodels"
 )
 
 // Claude checks names (spec 37.3, D68): a certificate's name less than
@@ -112,7 +114,7 @@ func (c *ClaudeNames) Same(ctx context.Context, certName, studentName string, gr
 			Format: anthropic.BetaJSONOutputFormatParam{Schema: nameSchema},
 		},
 	}
-	msg, err := c.client.Beta.Messages.New(ctx, params)
+	msg, err := claudemodels.Shaped(ctx, &c.client, params)
 	if err != nil {
 		var apiErr *anthropic.Error
 		if errors.As(err, &apiErr) {

@@ -9,18 +9,19 @@ import (
 	"fmt"
 	"maps"
 	"net/http"
-	"slices"
 	"sort"
 	"strings"
 	"time"
 
 	"github.com/anthropics/anthropic-sdk-go/v2"
 	"github.com/anthropics/anthropic-sdk-go/v2/option"
+
+	"github.com/nazacd/makonbook-api/internal/platform/claudemodels"
 )
 
 // DefaultModel reads, redraws and solves the imported tests (the owner's
 // choice, everything done deliberately).
-const DefaultModel = "claude-opus-5-5"
+const DefaultModel = "claude-opus-5-6"
 
 // Claude is the Reader the server uses.
 type Claude struct {
@@ -39,9 +40,6 @@ func NewClaude(apiKey, model string, opts ...option.RequestOption) *Claude {
 }
 
 func (c *Claude) Model() string { return c.model }
-
-// Models that can name their own fallback when a safety classifier declines.
-var fallbackModels = []string{"claude-opus-5-5", "claude-opus-5", "claude-sonnet-5-5", "claude-fable-5-2", "claude-fable-5-1"}
 
 const contentFormat = `Write all text in this format:
 - Paragraphs are separated by a blank line.
@@ -81,20 +79,25 @@ func (c *Claude) params(effort anthropic.BetaOutputConfigEffort, maxTokens int64
 		Messages:     []anthropic.BetaMessageParam{anthropic.NewBetaUserMessage(blocks...)},
 		OutputConfig: anthropic.BetaOutputConfigParam{Effort: effort},
 	}
-	if slices.Contains(fallbackModels, c.model) || (c.homework && slices.Contains(homeworkFallbacks, c.model)) {
-		p.Betas = []anthropic.AnthropicBeta{anthropic.AnthropicBetaServerSideFallback2026_07_01}
-		p.Fallbacks = anthropic.BetaFallbacksParamOfDefault()
-	}
+	p.Betas, p.Fallbacks = claudemodels.Fallbacks(c.model)
 	return p
 }
 
 // structured streams a request (long ones would time out otherwise) whose
-// answer is JSON in a schema, and decodes it.
+// answer is JSON in a schema, and decodes it. A test's that never fitted its
+// schema is asked for once more, of the model before.
 func (c *Claude) structured(ctx context.Context, p anthropic.BetaMessageNewParams, schema map[string]any, out any) (Usage, error) {
 	if c.homework {
 		return c.twice(ctx, p, schema, out)
 	}
-	return c.once(ctx, p, schema, out)
+	u, err := c.once(ctx, p, schema, out)
+	if before := claudemodels.Before(c.model); before != "" && errors.Is(err, errShape) {
+		p.Model = before
+		again, err := c.with(before).once(ctx, p, schema, out)
+		u.add(again)
+		return u, err
+	}
+	return u, err
 }
 
 // once is one request. A homework's is metered, and its error says what it
@@ -149,6 +152,8 @@ func (c *Claude) send(ctx context.Context, p anthropic.BetaMessageNewParams, sch
 		return u, c.decode(&msg, resp, u, out)
 	}
 	switch msg.StopReason {
+	case claudemodels.StopSchema:
+		return u, fmt.Errorf("claude: %w", errShape)
 	case anthropic.BetaStopReasonRefusal:
 		return u, errors.New("claude declined it")
 	case anthropic.BetaStopReasonMaxTokens:
@@ -404,24 +409,35 @@ Answer with these keys, for example ` + keyExample
 
 // Figures ---------------------------------------------------------------------------
 
-var locateSchema = object(map[string]any{
-	"figures": array(object(map[string]any{"name": str, "found": boolean, "x0": integer, "y0": integer, "x1": integer, "y1": integer},
-		"name", "found", "x0", "y0", "x1", "y1")),
-}, "figures")
+// locateSchema: a place can be null (the figure isn't there) or lie between two
+// pixels. Without room for these, an answer may never fit (spec 46.3).
+var locateSchema = ordered(field{"figures", array(ordered(append([]field{{"name", str}}, boxFields...)...))})
+
+const examLocateExample = `{"figures": [{"name": "q3-graph", "x0": 120, "y0": 85.5, "x1": 610, "y1": 240}, {"name": "q4-table", "x0": null, "y0": null, "x1": null, "y1": null}]}.`
 
 func (c *Claude) Locate(ctx context.Context, page []byte, width, height int, figures []FigureAsk) ([]FigureBox, Usage, error) {
 	if c.homework {
 		return c.locateHomework(ctx, page, width, height, figures)
 	}
 	asks, _ := json.MarshalIndent(figures, "", "  ")
-	ask := fmt.Sprintf(`This picture of a test page is %d pixels wide and %d high; (0, 0) is its top left corner. Find each of these figures on it and give the smallest box that holds the whole figure with its labels, axis numbers and title, but none of the question's text or answer choices: x0, y0 is the box's top left corner and x1, y1 its bottom right, in this picture's pixels. "found" is false for a figure that isn't on this page.
+	ask := fmt.Sprintf(`This picture of a test page is %d pixels wide and %d high; (0, 0) is its top left corner. Find each of these figures on it and give the smallest box that holds the whole figure with its labels, axis numbers and title, but none of the question's text or answer choices: x0, y0 is the box's top left corner and x1, y1 its bottom right, in this picture's pixels. Answer with one entry in "figures" for each figure in the list, under its name there. For one that isn't on this page, x0, y0, x1 and y1 are null. For example %s
 
-%s`, width, height, asks)
+The list:
+%s`, width, height, examLocateExample, asks)
 	var out struct {
-		Figures []FigureBox `json:"figures"`
+		Figures []placed
 	}
 	u, err := c.structured(ctx, c.params(anthropic.BetaOutputConfigEffortMedium, 8000, c.reader(), pngBlock(page), anthropic.NewBetaTextBlock(ask)), locateSchema, &out)
-	return out.Figures, u, err
+	if err != nil {
+		return nil, u, err
+	}
+	boxes := make([]FigureBox, 0, len(out.Figures))
+	for _, f := range out.Figures {
+		if box, ok := f.box(f.Name, width, height); ok {
+			boxes = append(boxes, box)
+		}
+	}
+	return boxes, u, nil
 }
 
 const drawer = `You redraw figures from printed SAT tests as SVG for SAT MAKON's examiners, so the tests can be printed sharp. A student must be able to solve the question from your drawing exactly as from the original.`

@@ -11,11 +11,13 @@ import (
 
 	"github.com/anthropics/anthropic-sdk-go/v2"
 	"github.com/anthropics/anthropic-sdk-go/v2/option"
+
+	"github.com/nazacd/makonbook-api/internal/platform/claudemodels"
 )
 
 // DefaultModel is the model that checks texts unless MODERATION_MODEL says
 // another: Claude Haiku 5.5, cheap and quick enough for every chat message
-// (the owner's choice). claude-opus-5-5 judges hard cases better, at about
+// (the owner's choice). claude-opus-5-6 judges hard cases better, at about
 // forty times the price.
 const DefaultModel = "claude-haiku-5-5"
 
@@ -42,10 +44,6 @@ func NewClaude(apiKey, model string, opts ...option.RequestOption) *Claude {
 
 // Model is the model the checker asks.
 func (c *Claude) Model() string { return c.model }
-
-// fallbackModels can name their own fallback when a safety classifier
-// declines a request (server-side fallbacks); the others answer without.
-var fallbackModels = []string{"claude-opus-5-5", "claude-opus-5", "claude-sonnet-5-5", "claude-fable-5-2", "claude-fable-5-1"}
 
 // answer is the shape the model must answer in.
 type answer struct {
@@ -82,11 +80,8 @@ func (c *Claude) Check(ctx context.Context, in Input) (Verdict, error) {
 			Format: anthropic.BetaJSONOutputFormatParam{Schema: schema},
 		},
 	}
-	if slices.Contains(fallbackModels, c.model) {
-		params.Betas = []anthropic.AnthropicBeta{anthropic.AnthropicBetaServerSideFallback2026_07_01}
-		params.Fallbacks = anthropic.BetaFallbacksParamOfDefault()
-	}
-	msg, err := c.client.Beta.Messages.New(ctx, params)
+	params.Betas, params.Fallbacks = claudemodels.Fallbacks(c.model)
+	msg, err := claudemodels.Shaped(ctx, &c.client, params)
 	if err != nil {
 		var apiErr *anthropic.Error
 		if errors.As(err, &apiErr) {

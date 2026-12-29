@@ -181,12 +181,37 @@ func TestForHomework(t *testing.T) {
 	if s := sent[5].body; strings.Contains(s, `"skill"`) || strings.Contains(s, "Linear functions") || !strings.Contains(sent[4].body, "Picture of question 5:") {
 		t.Errorf("the second time: %s", s)
 	}
-	if exam.ForHomework("claude-opus-5-6").Model() != "claude-opus-5-6" || exam.Model() != DefaultModel {
+	if exam.ForHomework("claude-opus-5-5").Model() != "claude-opus-5-5" || exam.Model() != DefaultModel {
 		t.Error("the models")
 	}
 	for i, s := range all(exam) {
 		if strings.Contains(s.body, "homework") || s.Model != DefaultModel || s.OutputConfig.Effort != []string{"medium", "high", "medium", "medium"}[i] {
 			t.Errorf("the exam's request %d: %s", i, s.body)
+		}
+	}
+}
+
+// A test's answer that never fitted its schema is asked for once more, of the
+// model before; both are paid. Only that: a refusal isn't.
+func TestExamShape(t *testing.T) {
+	places := `{"figures": [{"name": "q1-graph", "x0": 10.4, "y0": -3, "x1": 90, "y1": 900}, {"name": "q2-table", "x0": null, "y0": null, "x1": null, "y1": null}]}`
+	p := &provider{text: places, texts: []string{`{"figures": []}`}, stop: []string{stopSchema}}
+	c := p.client(t)
+	things := []FigureAsk{{Name: "q1-graph"}, {Name: "q2-table"}}
+	boxes, u, err := c.Locate(t.Context(), []byte("png"), 100, 200, things)
+	if err != nil || len(boxes) != 1 || boxes[0] != (FigureBox{Name: "q1-graph", Found: true, X0: 10, Y0: 0, X1: 90, Y1: 200}) {
+		t.Fatalf("%+v %v", boxes, err)
+	}
+	if len(p.sent) != 2 || p.sent[0].Model != "claude-opus-5-6" || p.sent[1].Model != "claude-opus-5-5" || p.sent[1].Fallbacks != "default" || p.sent[1].MaxTokens != p.sent[0].MaxTokens {
+		t.Errorf("asked: %+v", p.sent)
+	}
+	if one := cost(DefaultModel, 100, 1000, 10000, 7); u.Cost != 2*one || u.Out != 14 {
+		t.Errorf("paid: %+v", u)
+	}
+	for stop, sent := range map[string]int{stopSchema: 2, "refusal": 1, "max_tokens": 1} {
+		p.sent, p.stop = nil, []string{stop, stop}
+		if _, _, err := c.Locate(t.Context(), []byte("png"), 100, 200, things); err == nil || len(p.sent) != sent {
+			t.Errorf("%s: %d requests, %v", stop, len(p.sent), err)
 		}
 	}
 }

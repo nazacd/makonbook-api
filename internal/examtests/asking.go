@@ -12,6 +12,8 @@ import (
 	"sync"
 
 	"github.com/anthropics/anthropic-sdk-go/v2"
+
+	"github.com/nazacd/makonbook-api/internal/platform/claudemodels"
 )
 
 // How a homework's requests are asked, and asked again (spec 46.3): an answer
@@ -19,7 +21,8 @@ import (
 
 // SecondModel is asked when the first gave nothing to use. The newest models
 // can stop because their answer never fitted the schema; the same request
-// sent to them again mostly stops in the same way. This one has no such stop.
+// sent to them again mostly stops in the same way. This one has no such stop,
+// so it stays the older one on purpose (claudemodels.Before).
 const SecondModel = "claude-sonnet-5-5"
 
 // mostRoom is what each of the models can write in one answer.
@@ -76,7 +79,7 @@ func (e *RequestError) Error() string {
 }
 
 // stopSchema: the answer never came out in the shape asked for.
-const stopSchema = "schema_enforcement_failed"
+const stopSchema = string(claudemodels.StopSchema)
 
 type askingKey struct{}
 
@@ -259,7 +262,7 @@ func (c *Claude) decode(msg *anthropic.BetaMessage, resp *http.Response, u Usage
 		e.RequestID = resp.Header.Get("request-id")
 	}
 	switch msg.StopReason {
-	case stopSchema:
+	case claudemodels.StopSchema:
 		e.Why = errShape
 		return e
 	case anthropic.BetaStopReasonRefusal:
@@ -438,8 +441,26 @@ const (
 // repeat.
 var boxNames = []string{"A", "B", "C", "D", "E", "F"}
 
-var homeworkLocateSchema = ordered(field{"figures", array(ordered(field{"name", oneOf(boxNames...)},
-	field{"x0", orNull("number")}, field{"y0", orNull("number")}, field{"x1", orNull("number")}, field{"y1", orNull("number")}))})
+// boxFields are where a thing is: null when it isn't there.
+var boxFields = []field{{"x0", orNull("number")}, {"y0", orNull("number")}, {"x1", orNull("number")}, {"y1", orNull("number")}}
+
+var homeworkLocateSchema = ordered(field{"figures", array(ordered(append([]field{{"name", oneOf(boxNames...)}}, boxFields...)...))})
+
+// placed is where the AI says a thing is.
+type placed struct {
+	Name           string
+	X0, Y0, X1, Y1 *float64
+}
+
+// box is the place on the picture, under the thing's name; ok is false for
+// one that isn't there.
+func (p placed) box(name string, width, height int) (box FigureBox, ok bool) {
+	if p.X0 == nil || p.Y0 == nil || p.X1 == nil || p.Y1 == nil {
+		return FigureBox{}, false
+	}
+	at := func(v *float64, most int) int { return int(math.Round(min(max(*v, 0), float64(most)))) }
+	return FigureBox{Name: name, Found: true, X0: at(p.X0, width), Y0: at(p.Y0, height), X1: at(p.X1, width), Y1: at(p.Y1, height)}, true
+}
 
 const locateExample = `{"figures": [{"name": "A", "x0": 120, "y0": 85.5, "x1": 610, "y1": 240}, {"name": "B", "x0": null, "y0": null, "x1": null, "y1": null}]}.`
 
@@ -460,23 +481,21 @@ func (c *Claude) locateHomework(ctx context.Context, page []byte, width, height 
 Answer with one entry in "figures" for each name in the list, in the same order. For one that isn't on this page, x0, y0, x1 and y1 are null. For example `, width, height, len(things)) +
 		locateExample + "\n\nThe list:\n" + string(list)
 	var out struct {
-		Figures []struct {
-			Name           string
-			X0, Y0, X1, Y1 *float64
-		}
+		Figures []placed
 	}
 	u, err := c.structured(ctx, c.params(anthropic.BetaOutputConfigEffortLow, 16000, c.reader(), pngBlock(page), anthropic.NewBetaTextBlock(ask)), homeworkLocateSchema, &out)
 	if err != nil {
 		return nil, u, err
 	}
-	at := func(v *float64, most int) int { return int(math.Round(min(max(*v, 0), float64(most)))) }
 	boxes := make([]FigureBox, 0, len(things))
 	for _, b := range out.Figures {
 		i := slices.Index(boxNames, strings.ToUpper(b.Name))
-		if i < 0 || i >= len(things) || b.X0 == nil || b.Y0 == nil || b.X1 == nil || b.Y1 == nil {
+		if i < 0 || i >= len(things) {
 			continue
 		}
-		boxes = append(boxes, FigureBox{Name: things[i].Name, Found: true, X0: at(b.X0, width), Y0: at(b.Y0, height), X1: at(b.X1, width), Y1: at(b.Y1, height)})
+		if box, ok := b.box(things[i].Name, width, height); ok {
+			boxes = append(boxes, box)
+		}
 	}
 	return boxes, u, nil
 }
