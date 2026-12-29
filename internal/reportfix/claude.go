@@ -16,12 +16,14 @@ import (
 
 	"github.com/anthropics/anthropic-sdk-go/v2"
 	"github.com/anthropics/anthropic-sdk-go/v2/option"
+
+	"github.com/nazacd/makonbook-api/internal/platform/claudemodels"
 )
 
 // DefaultModel fixes reported questions unless REPORT_FIX_MODEL names
-// another: Claude Opus 5.5 (the owner's choice), since a fix is applied
+// another: Claude Opus 5.6 (the owner's choice), since a fix is applied
 // without a person checking it.
-const DefaultModel = "claude-opus-5-5"
+const DefaultModel = "claude-opus-5-6"
 
 // Figure is one of the question's images: its key and description.
 type Figure struct {
@@ -90,9 +92,6 @@ func NewClaude(apiKey, model string, opts ...option.RequestOption) *Claude {
 // Model is the model the fixer asks.
 func (c *Claude) Model() string { return c.model }
 
-// Models that can name their own fallback when a safety classifier declines.
-var fallbackModels = []string{"claude-opus-5-5", "claude-opus-5", "claude-sonnet-5-5", "claude-fable-5-2", "claude-fable-5-1"}
-
 // answer is the shape the model answers in; null fields stay as they are.
 type answer struct {
 	Found       bool     `json:"found"`
@@ -157,11 +156,8 @@ func (c *Claude) Fix(ctx context.Context, in Input) (Proposal, error) {
 			Format: anthropic.BetaJSONOutputFormatParam{Schema: schema},
 		},
 	}
-	if slices.Contains(fallbackModels, c.model) {
-		params.Betas = []anthropic.AnthropicBeta{anthropic.AnthropicBetaServerSideFallback2026_07_01}
-		params.Fallbacks = anthropic.BetaFallbacksParamOfDefault()
-	}
-	msg, err := c.client.Beta.Messages.New(ctx, params)
+	params.Betas, params.Fallbacks = claudemodels.Fallbacks(c.model)
+	msg, err := claudemodels.Shaped(ctx, &c.client, params)
 	if err != nil {
 		var apiErr *anthropic.Error
 		if errors.As(err, &apiErr) {

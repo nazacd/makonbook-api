@@ -45,9 +45,6 @@ func solveRoom(n int, again bool) int64 {
 	return max(8000, 2000+1400*int64(n))
 }
 
-// homeworkFallbacks can name their own fallback, besides fallbackModels.
-var homeworkFallbacks = []string{"claude-sonnet-5-6", "claude-opus-5-6"}
-
 // ForHomework reads teachers' own homework (spec 46) with the same requests:
 // any worksheet, not only an SAT test, answers as students type them in the
 // app, and each question found on its page. An empty model is HomeworkModel.

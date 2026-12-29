@@ -5,12 +5,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"slices"
 	"strings"
 	"time"
 
 	"github.com/anthropics/anthropic-sdk-go/v2"
 	"github.com/anthropics/anthropic-sdk-go/v2/option"
+
+	"github.com/nazacd/makonbook-api/internal/platform/claudemodels"
 )
 
 // The models (the owner's choice): the cheaper one for easy and medium
@@ -18,7 +19,7 @@ import (
 // question.
 const (
 	DefaultEasyModel = "claude-haiku-5-5"
-	DefaultHardModel = "claude-sonnet-5-5"
+	DefaultHardModel = "claude-sonnet-5-6"
 )
 
 // Claude is Mako's brain.
@@ -51,9 +52,6 @@ func (c *Claude) modelFor(q Question) string {
 	return c.easy
 }
 
-// Models that can name their own fallback when a safety classifier declines.
-var fallbackModels = []string{"claude-opus-5-5", "claude-opus-5", "claude-sonnet-5-5", "claude-fable-5-2", "claude-fable-5-1"}
-
 func (c *Claude) params(model string, effort anthropic.BetaOutputConfigEffort, maxTokens int64, system string, messages []anthropic.BetaMessageParam) anthropic.BetaMessageNewParams {
 	p := anthropic.BetaMessageNewParams{
 		Model:     model,
@@ -64,10 +62,7 @@ func (c *Claude) params(model string, effort anthropic.BetaOutputConfigEffort, m
 		CacheControl: anthropic.NewBetaCacheControlEphemeralParam(),
 		OutputConfig: anthropic.BetaOutputConfigParam{Effort: effort},
 	}
-	if slices.Contains(fallbackModels, model) {
-		p.Betas = []anthropic.AnthropicBeta{anthropic.AnthropicBetaServerSideFallback2026_07_01}
-		p.Fallbacks = anthropic.BetaFallbacksParamOfDefault()
-	}
+	p.Betas, p.Fallbacks = claudemodels.Fallbacks(model)
 	return p
 }
 
@@ -98,7 +93,7 @@ func textOf(m *anthropic.BetaMessage) string {
 // structured asks for an answer in a JSON schema and decodes it.
 func (c *Claude) structured(ctx context.Context, p anthropic.BetaMessageNewParams, schema map[string]any, out any) error {
 	p.OutputConfig.Format = anthropic.BetaJSONOutputFormatParam{Schema: schema}
-	msg, err := c.client.Beta.Messages.New(ctx, p)
+	msg, err := claudemodels.Shaped(ctx, &c.client, p)
 	if err != nil {
 		return apiError(err)
 	}

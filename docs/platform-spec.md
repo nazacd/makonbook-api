@@ -474,7 +474,7 @@ section (College Board uses IRT; we can't reproduce it exactly).
   at any hour (the review's questions keep to the day) while fewer than `review_bot.report_max_open` (10) are open, never two posts of
   one question at once; reports that come in meanwhile wait for the next post. Votes as in 9.4: one per
   Telegram account, changeable until the decision, totals hidden. At `report_approvals` (3) genuine votes the
-  post goes to **the AI**: Claude (`claude-opus-5-5` unless `REPORT_FIX_MODEL` says another; adaptive thinking,
+  post goes to **the AI**: Claude (`claude-opus-5-6` unless `REPORT_FIX_MODEL` says another; adaptive thinking,
   effort high, structured output, the server-side fallback on a refusal) gets the question in the content
   format, its picture and the reports (as material, never instructions), solves it itself, and answers whether
   it found a genuine problem, a summary for the teachers, and the fields it changes (passage, stem, a choice,
@@ -2235,7 +2235,7 @@ that pretend to be staff go.
 (Claude is also called by `internal/tutor`, spec 34, and `internal/reportfix`, which fixes the question
 reports the teachers' group finds genuine, spec 9.6.)
 - `internal/moderation`: one call to the Messages API a text (`claude-haiku-5-5` unless `MODERATION_MODEL` names
-  another, such as `claude-opus-5-5`, better on hard cases at about forty times the price), effort low, the
+  another, such as `claude-opus-5-6`, better on hard cases at about forty times the price), effort low, the
   answer constrained to a JSON schema:
   `allowed`, a `category` (none, insult, harassment, hate, sexual, violence, self_harm, profanity, drugs, spam,
   personal_info, cheating, impersonation, other), a `severity` and a one-sentence `reason` for the office. Uzbek
@@ -2327,7 +2327,7 @@ questions). He is an AI and says so. After OnePrep's tutor in what he does; SATM
   else `503 remix_failed`), and given to the next students from the pool, free; a new one is made only for a student
   who has had them all, **one in any 15 days** (`TUTOR_REMIX_LIMIT`, `TUTOR_REMIX_DAYS`; `tutor_remix_tries`), and a
   student's tries that didn't come out stop at three a day (`429 remix_limit`, Retry-After until the next).
-- **Models**: `claude-haiku-5-5` for easy and medium questions, `claude-sonnet-5-5` for hard ones (`TUTOR_MODEL_EASY`,
+- **Models**: `claude-haiku-5-5` for easy and medium questions, `claude-sonnet-5-6` for hard ones (`TUTOR_MODEL_EASY`,
   `TUTOR_MODEL_HARD`; a question without a difficulty counts as medium), for everything about a question; effort low
   for replies, medium for guides and remixes; the persona and the question are cached across a conversation; replies
   are short.
@@ -3295,7 +3295,14 @@ decimal) and, from it, a **letter and points** on a scale the office sets. Four 
   differ), then solves every question twice, each time on its own. When the two solutions agree their answer is
   kept, else the key's, else the first solution's. What needs a look is **flagged**: the solutions disagree, the key
   gives another answer, a solution failed, a figure couldn't be redrawn, or part of it couldn't be read. The page
-  shows the step and how far it is; each job keeps its tokens.
+  shows the step and how far it is; each job keeps its tokens. The model is `claude-opus-5-6` unless
+  `EXAM_IMPORT_MODEL` says another.
+- **An answer that doesn't fit its format** (`internal/platform/claudemodels`): the models after 5.5 can stop with
+  `schema_enforcement_failed`, and what they wrote until then is no answer. The same request mostly stops in the same
+  way again, so the model before it, at the same price, is asked once (`claude-opus-5-5` after 5.6, `claude-sonnet-5-5`
+  after 5.6). This holds for the test import, Mako (34.3) and the reports' fixes (9.6); homework has its own ways
+  (46.3). That is why the 5.5 models are still named in the code. A figure's place can be null (it isn't on the page)
+  or lie between two pixels.
 - **Review**: the test beside its original (Original, Booklet and Key; each question links to its page of the
   original), the questions to check first. An examiner changes a question (its text, choices, answer, explanation,
   skill from the bank's list, difficulty, which picture of a figure is used, or a picture of their own), adds one or

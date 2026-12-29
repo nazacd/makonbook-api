@@ -640,7 +640,7 @@ is set; nothing breaks without it.
 Cost: one check is a short request (about 1,500 tokens in, a few hundred
 out). With the default, Claude Haiku 5.5, that is about three hundredths of a
 cent a message (some $3 for 10,000 messages), and quick enough that chat
-feels instant. `MODERATION_MODEL=claude-opus-5-5` judges the hard cases
+feels instant. `MODERATION_MODEL=claude-opus-5-6` judges the hard cases
 better, at about a cent a message and a few seconds before others see it.
 It can be changed any time with a restart.
 The daily cap stops a flood from running up the bill: past it, texts go
@@ -663,7 +663,7 @@ off). Defaults, all optional in `.env`:
 
 ```
 TUTOR_MODEL_EASY=claude-haiku-5-5     # easy and medium questions
-TUTOR_MODEL_HARD=claude-sonnet-5-5    # hard ones
+TUTOR_MODEL_HARD=claude-sonnet-5-6    # hard ones
 TUTOR_DAILY_LIMIT=50                  # typed messages a student a day
 TUTOR_SCHOOL_LIMIT=6000               # everyone's together a day (the typed messages' ceiling)
 TUTOR_REMIX_LIMIT=1                   # new remixes a student may have made...
@@ -857,7 +857,7 @@ to replace), are left to the editors.
 The same bot posts students' question reports ("Report an issue", spec 9.6):
 the question's picture and what the students wrote, under Genuine issue / Not
 an issue, at any hour (within 30 seconds of the report). Three genuine votes send it to Claude (`REPORT_FIX_MODEL`, empty is
-claude-opus-5-5, with the same `ANTHROPIC_API_KEY` as moderation), which fixes
+claude-opus-5-6, with the same `ANTHROPIC_API_KEY` as moderation), which fixes
 it; the fix is applied at once as a new version and the bot replies with a
 picture of the change. Three "not an issue" close the reports. What the AI
 can't fix stays open in the panel's Issue reports for the editors. The log

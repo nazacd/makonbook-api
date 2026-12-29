@@ -172,7 +172,7 @@ type Config struct {
 
 	// The automatic check of what students write (spec 33): Claude, with
 	// ANTHROPIC_API_KEY (a secret). Empty: off, nothing is checked.
-	// ModerationModel is the model (default claude-haiku-5-5; claude-opus-5-5
+	// ModerationModel is the model (default claude-haiku-5-5; claude-opus-5-6
 	// judges hard cases better at about forty times the price);
 	// ModerationDailyLimit caps the checks a day (0: no cap).
 	AnthropicAPIKey      string
@@ -185,7 +185,7 @@ type Config struct {
 	SATNameModel string
 
 	// ReportFixModel fixes the question reports the teachers' group finds
-	// genuine (spec 9.6), with ANTHROPIC_API_KEY; empty is claude-opus-5-5.
+	// genuine (spec 9.6), with ANTHROPIC_API_KEY; empty is claude-opus-5-6.
 	ReportFixModel string
 
 	// ExamImportModel reads, redraws and solves the exam tests the examiners
@@ -198,7 +198,7 @@ type Config struct {
 
 	// Mako the tutor (spec 34), on with ANTHROPIC_API_KEY unless TUTOR=off:
 	// TutorEasyModel answers easy and medium questions (default
-	// claude-haiku-5-5), TutorHardModel hard ones (default claude-sonnet-5-5).
+	// claude-haiku-5-5), TutorHardModel hard ones (default claude-sonnet-5-6).
 	// TutorDailyLimit: a student's typed messages a day (50);
 	// TutorSchoolLimit: everyone's together a day (6000; 0: no cap);
 	// TutorRemixLimit new remixes a student may have made in any
@@ -404,7 +404,7 @@ func Load(getenv func(string) string) (Config, error) {
 	}
 	cfg.ReportFixModel = strings.TrimSpace(getenv("REPORT_FIX_MODEL"))
 	if cfg.ReportFixModel != "" && !strings.HasPrefix(cfg.ReportFixModel, "claude-") {
-		errs = append(errs, errors.New("REPORT_FIX_MODEL: want a Claude model id, e.g. claude-opus-5-5"))
+		errs = append(errs, errors.New("REPORT_FIX_MODEL: want a Claude model id, e.g. claude-opus-5-6"))
 	}
 	cfg.HomeworkAIModel = strings.TrimSpace(getenv("HOMEWORK_AI_MODEL"))
 	if cfg.HomeworkAIModel != "" && !strings.HasPrefix(cfg.HomeworkAIModel, "claude-") {
