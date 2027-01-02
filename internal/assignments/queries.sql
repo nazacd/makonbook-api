@@ -76,7 +76,7 @@ SELECT EXISTS (SELECT 1 FROM roadmap_assessments WHERE assignment_id = @id);
 
 -- Work on assignments: the roadmap assessments started from them, oldest first.
 -- name: Work :many
-SELECT id, assignment_id, student_client_id, created_at, finished_at, correct, total, percent, answers, times, marks
+SELECT id, assignment_id, student_client_id::int AS student_client_id, created_at, finished_at, correct, total, percent, answers, times, marks
 FROM roadmap_assessments
 WHERE assignment_id = ANY (@ids::uuid[]) AND student_client_id = ANY (@students::int[])
 ORDER BY created_at, id;
@@ -84,7 +84,7 @@ ORDER BY created_at, id;
 -- Students' attempts on mock tests (exams count those finished after they
 -- opened, with the sections asked), oldest first.
 -- name: ExamAttempts :many
-SELECT a.id, a.student_client_id, t.code, t.title, a.test_version, a.sections, a.started_at, a.finished_at,
+SELECT a.id, a.student_client_id::int AS student_client_id, t.code, t.title, a.test_version, a.sections, a.started_at, a.finished_at,
        a.scores, a.answers
 FROM practice_attempts a JOIN practice_tests t ON t.id = a.test_id
 WHERE t.code = ANY (@codes::text[]) AND a.student_client_id = ANY (@students::int[])

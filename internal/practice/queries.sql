@@ -293,25 +293,26 @@ LIMIT 1;
 -- Attempts --------------------------------------------------------------------
 
 -- name: InsertAttempt :execrows
-INSERT INTO practice_attempts (id, student_client_id, test_id, test_version, sections, started_at, finished_at,
+INSERT INTO practice_attempts (id, student_client_id, teacher_id, test_id, test_version, sections, started_at, finished_at,
                                answers, scores)
-VALUES (@id, @student_client_id, @test_id, @test_version, @sections, @started_at, @finished_at, @answers, @scores)
+VALUES (@id, sqlc.narg('student'), sqlc.narg('teacher'), @test_id, @test_version, @sections, @started_at, @finished_at, @answers, @scores)
 ON CONFLICT (id) DO NOTHING;
 
 -- name: GetAttempt :one
-SELECT a.id, a.student_client_id, t.code, t.title, a.test_version, a.sections, a.started_at, a.finished_at, a.scores
+SELECT a.id, a.student_client_id, a.teacher_id, t.code, t.title, a.test_version, a.sections, a.started_at, a.finished_at, a.scores
 FROM practice_attempts a JOIN practice_tests t ON t.id = a.test_id
 WHERE a.id = @id;
 
--- A student's own attempts with their answers (their history on a new phone).
+-- A person's own attempts with their answers (their history on a new phone):
+-- a student's or a teacher's, the other null.
 -- name: OwnAttempts :many
-SELECT a.id, a.student_client_id, t.code, t.title, a.test_version, a.sections, a.started_at, a.finished_at, a.scores, a.answers
+SELECT a.id, t.code, t.title, a.test_version, a.sections, a.started_at, a.finished_at, a.scores, a.answers
 FROM practice_attempts a JOIN practice_tests t ON t.id = a.test_id
-WHERE a.student_client_id = @client_id::int
+WHERE a.student_client_id = sqlc.narg('student')::int OR a.teacher_id = sqlc.narg('teacher')::int
 ORDER BY a.finished_at DESC;
 
 -- name: StudentAttempts :many
-SELECT a.id, a.student_client_id, t.code, t.title, a.test_version, a.sections, a.started_at, a.finished_at, a.scores
+SELECT a.id, a.student_client_id::int AS student_client_id, t.code, t.title, a.test_version, a.sections, a.started_at, a.finished_at, a.scores
 FROM practice_attempts a JOIN practice_tests t ON t.id = a.test_id
 WHERE a.student_client_id = ANY (@client_ids::int[])
 ORDER BY a.finished_at DESC;
@@ -343,7 +344,7 @@ WITH taken AS (
     SELECT a.test_id, a.test_version, s.subject::text AS subject, count(*)::int AS attempts
     FROM practice_attempts a
     CROSS JOIN LATERAL unnest(a.sections) AS s(subject)
-    WHERE a.student_client_id NOT BETWEEN -999999 AND -1
+    WHERE a.student_client_id IS NOT NULL AND a.student_client_id NOT BETWEEN -999999 AND -1
     GROUP BY a.test_id, a.test_version, s.subject
 )
 SELECT t.test_id, t.test_version, t.subject,
@@ -366,7 +367,7 @@ SELECT a.test_id, a.test_version, (x.value->>'subject')::text AS subject,
        (x.value->>'answer')::text AS answer, count(*)::int AS answers
 FROM practice_attempts a
 CROSS JOIN LATERAL jsonb_array_elements(a.answers) AS x(value)
-WHERE a.student_client_id NOT BETWEEN -999999 AND -1 AND x.value->>'answer' IS NOT NULL
+WHERE a.student_client_id IS NOT NULL AND a.student_client_id NOT BETWEEN -999999 AND -1 AND x.value->>'answer' IS NOT NULL
 GROUP BY a.test_id, a.test_version, x.value->>'subject', x.value->>'module', x.value->>'position', x.value->>'answer';
 
 -- "Ask later" (spec 9.6) -------------------------------------------------------
@@ -429,10 +430,10 @@ ON CONFLICT (id) DO NOTHING;
 SELECT a.kind, q.subject
 FROM roadmap_assessments a
 JOIN questions q ON q.id = @question_id
-WHERE a.id = @assessment_id AND a.student_client_id = @student_client_id AND @question_id = ANY (a.question_ids);
+WHERE a.id = @assessment_id AND a.student_client_id = @student_client_id::int AND @question_id = ANY (a.question_ids);
 
 -- name: SetOwned :one
-SELECT EXISTS (SELECT 1 FROM roadmap_assessments WHERE id = @assessment_id AND student_client_id = @student_client_id);
+SELECT EXISTS (SELECT 1 FROM roadmap_assessments WHERE id = @assessment_id AND student_client_id = @student_client_id::int);
 
 -- name: ReportOwner :one
 SELECT student_client_id FROM practice_reports WHERE id = @id;

@@ -73,6 +73,8 @@ type People interface {
 	// What parents see of a teacher (spec 12.7).
 	TeacherCards(ctx context.Context, ids []int32) (map[int32]people.TeacherCard, error)
 	SetTelegramUsername(ctx context.Context, teacher int32, name string) error
+	Portrait(ctx context.Context, teacher int32) (string, error)
+	ShowPhone(ctx context.Context, teacher int32, phone string) error
 	ConfirmTelegramUsername(ctx context.Context, teacher int32, name string) error
 }
 
@@ -518,6 +520,10 @@ type Profile struct {
 	Telegram    bool    `json:"telegram"`     // a Telegram account is linked
 	PhotoURL    *string `json:"photo_url"`    // /v1/photos/…, same origin
 	HasPassword bool    `json:"has_password"` // their own, not the default one
+	// PortraitURL is the school's portrait of a teacher, their public photo:
+	// what parents see, and everybody else while they have no photo of their
+	// own (PhotoURL).
+	PortraitURL *string `json:"portrait_url"`
 	// Onboarded: a registered student has done onboarding (spec 22.3);
 	// always true for enrolled students and teachers.
 	Onboarded bool               `json:"onboarded"`
@@ -609,6 +615,16 @@ func (s *Service) Profile(ctx context.Context, pr Principal, today time.Time) (P
 	}
 	if prof.ParentCard, err = s.parentCard(ctx, p); err != nil {
 		return Profile{}, err
+	}
+	if p.Kind == people.KindTeacher {
+		portrait, err := s.people.Portrait(ctx, p.ID)
+		if err != nil {
+			return Profile{}, err
+		}
+		if portrait != "" {
+			u := photoPath + portrait
+			prof.PortraitURL = &u
+		}
 	}
 	if p.LoginPhone != "" {
 		prof.Phone = &p.LoginPhone

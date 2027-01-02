@@ -52,7 +52,7 @@ func (q *Queries) DeleteAssignment(ctx context.Context, id pgtype.UUID) error {
 }
 
 const examAttempts = `-- name: ExamAttempts :many
-SELECT a.id, a.student_client_id, t.code, t.title, a.test_version, a.sections, a.started_at, a.finished_at,
+SELECT a.id, a.student_client_id::int AS student_client_id, t.code, t.title, a.test_version, a.sections, a.started_at, a.finished_at,
        a.scores, a.answers
 FROM practice_attempts a JOIN practice_tests t ON t.id = a.test_id
 WHERE t.code = ANY ($1::text[]) AND a.student_client_id = ANY ($2::int[])
@@ -791,7 +791,7 @@ func (q *Queries) UpdateAssignment(ctx context.Context, arg UpdateAssignmentPara
 }
 
 const work = `-- name: Work :many
-SELECT id, assignment_id, student_client_id, created_at, finished_at, correct, total, percent, answers, times, marks
+SELECT id, assignment_id, student_client_id::int AS student_client_id, created_at, finished_at, correct, total, percent, answers, times, marks
 FROM roadmap_assessments
 WHERE assignment_id = ANY ($1::uuid[]) AND student_client_id = ANY ($2::int[])
 ORDER BY created_at, id

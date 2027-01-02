@@ -294,7 +294,7 @@ func TestAssignments(t *testing.T) {
 		t.Errorf("draw custom: %v", r)
 	}
 	for _, body := range []map[string]any{{}, {"subject": "math"}, {"subject": "math", "skills": []string{"Percentages"}}, {"course": "math-pre-sat"},
-		{"subject": "math", "skills": []string{"Percentages"}, "mix": map[string]int{"easy": 61}}} {
+		{"subject": "math", "skills": []string{"Percentages"}, "mix": map[string]int{"easy": 501}}} {
 		if r := do("POST", "/v1/teacher/assignments/draw", teacher, body); r.status != http.StatusUnprocessableEntity || r.code() != CodeInvalidAssignment {
 			t.Errorf("draw %v: %v", body, r)
 		}
@@ -824,8 +824,23 @@ func TestAssignments(t *testing.T) {
 	if r := do("GET", "/v1/me/practice/topics", s3, nil); r.status != http.StatusOK || len(obj(r.body["subjects"])["math"].([]any)) == 0 {
 		t.Errorf("practice topics: %v", r)
 	}
-	if r := do("GET", "/v1/me/practice/topics", teacher, nil); r.status != http.StatusForbidden {
+	// Teachers practise too (spec 9.7), on sets of their own.
+	if r := do("GET", "/v1/me/practice/topics", teacher, nil); r.status != http.StatusOK {
 		t.Errorf("practice topics, a teacher: %v", r)
+	}
+	r = do("POST", "/v1/me/practice/sets", teacher, map[string]any{"subject": "math", "skills": []string{"Percentages"}, "count": 2, "mode": "own_pace"})
+	if r.status != http.StatusCreated || len(r.list("questions")) != 2 {
+		t.Fatalf("a teacher's set: %v", r)
+	}
+	tried := r.body["id"].(string)
+	if r := do("GET", "/v1/me/assessments/"+tried, s3, nil); r.status != http.StatusNotFound {
+		t.Errorf("a teacher's set, for a student: %v", r)
+	}
+	if r := do("POST", "/v1/me/assessments/"+tried+"/submit", teacher, map[string]any{"answers": map[string]any{}}); r.status != http.StatusOK {
+		t.Errorf("a teacher hands in: %v", r)
+	}
+	if r := do("GET", "/v1/me/practice/sets", teacher, nil); r.status != http.StatusOK || len(r.list("sets")) != 1 {
+		t.Errorf("a teacher's sets: %v", r)
 	}
 	if r := do("GET", "/v1/me/practice/questions?subject=math&skill=percentages&limit=2", s3, nil); r.status != http.StatusOK || len(r.list("questions")) != 2 || r.body["done"] == nil {
 		t.Errorf("practice questions: %v", r)
@@ -910,6 +925,40 @@ func TestAssignments(t *testing.T) {
 		obj(obj(list(obj(list(obj(cs[0])["units"])[0])["lessons"])[0])["level_check"])["questions"] != 4.0 ||
 		obj(list(obj(list(obj(list(obj(cs[0])["units"])[0])["lessons"])[0])["homework"])[0])["difficulty"] != "easy" {
 		t.Errorf("curriculum: %v", r)
+	}
+
+	// As many questions as the teacher likes, and their own mix for a lesson's
+	// sets too.
+	many := addQuestions(t, pool, "math", "Percentages", "hard", "A hard one", 61)
+	r = do("POST", "/v1/teacher/assignments/draw", teacher, map[string]any{"subject": "math", "skills": []string{"Percentages"}, "mix": map[string]int{"hard": 61}})
+	if r.status != http.StatusOK || len(r.list("items")) != 61 {
+		t.Errorf("draw 61: %d, %d questions", r.status, len(r.list("items")))
+	}
+	r = do("POST", "/v1/teacher/assignments", teacher, with(custom, "title", "Sixty-one", "mix", map[string]int{"hard": 61}, "question_ids", many))
+	if r.status != http.StatusCreated {
+		t.Fatalf("give 61: %v", r)
+	}
+	for name, body := range map[string]map[string]any{
+		"level check":  {"course": "math-pre-sat", "lesson_id": "mp-1-1"},
+		"homework set": {"course": "math-pre-sat", "lesson_id": "mp-1-1", "homework_index": 0},
+	} {
+		body["mix"] = map[string]int{"easy": 1, "hard": 2}
+		r := do("POST", "/v1/teacher/assignments/draw", teacher, body)
+		items := r.list("items")
+		if r.status != http.StatusOK || len(items) != 3 || obj(r.body["mix"])["hard"] != 2.0 || obj(items[0])["difficulty"] != "easy" || obj(items[2])["difficulty"] != "hard" {
+			t.Errorf("draw a %s with one's own mix: %v", name, r)
+		}
+		body["mix"] = map[string]int{"easy": 501}
+		if r := do("POST", "/v1/teacher/assignments/draw", teacher, body); r.status != http.StatusUnprocessableEntity || r.field("mix") == "" {
+			t.Errorf("draw a %s of 501: %v", name, r)
+		}
+	}
+	r = do("POST", "/v1/teacher/assignments", teacher, with(levelCheck, "mix", map[string]int{"easy": 3}, "question_ids", easy[:3]))
+	if r.status != http.StatusCreated || obj(r.body["mix"])["easy"] != 3.0 || obj(r.body["mix"])["hard"] != 0.0 {
+		t.Errorf("give a level check with one's own mix: %v", r)
+	}
+	if r := do("POST", "/v1/teacher/assignments", teacher, with(levelCheck, "mix", map[string]int{})); r.status != http.StatusUnprocessableEntity || r.field("mix") == "" {
+		t.Errorf("give a level check with an empty mix: %v", r)
 	}
 }
 

@@ -15,17 +15,20 @@ UPDATE arena_players SET challenge = @challenge, show_live = @show_live WHERE id
 RETURNING *;
 
 -- Who the players are: their names as they chose them (21.6), their username
--- and photo. present is false once the person is gone.
+-- and photo (a teacher without one of their own: the school's portrait).
+-- present is false once the person is gone.
 -- name: PlayerCards :many
 SELECT p.id, p.person_kind, p.person_id,
        coalesce(s.first_name_custom, s.first_name, t.first_name_custom, t.first_name, '')::text AS first_name,
        coalesce(s.last_name_custom, s.last_name, t.last_name_custom, t.last_name, '')::text AS last_name,
-       c.username, c.photo_id,
+       c.username, coalesce(c.photo_id, tp.photo_id, '')::text AS photo_id,
        (s.client_id IS NOT NULL AND s.deactivated_at IS NULL OR t.id IS NOT NULL AND t.deactivated_at IS NULL)::bool AS present
 FROM arena_players p
 LEFT JOIN students s ON p.person_kind = 'student' AND s.client_id = p.person_id
 LEFT JOIN teachers t ON p.person_kind = 'teacher' AND t.id = p.person_id
 LEFT JOIN credentials c ON c.person_kind = p.person_kind AND c.person_id = p.person_id
+LEFT JOIN teacher_portraits tp ON p.person_kind = 'teacher'
+      AND tp.teacher_id = coalesce((SELECT m.into_id FROM sat_teacher_merges m WHERE m.teacher_id = p.person_id), p.person_id)
 WHERE p.id = ANY (@ids::bigint[]);
 
 -- name: EnsureRating :exec

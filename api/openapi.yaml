@@ -965,6 +965,123 @@ paths:
           description: "`invalid_profile`, `name_not_allowed`"
           content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
 
+  /v1/me/email/start:
+    post:
+      summary: Send a code to the address you want as your email
+      description: |
+        Spec 21.10. The rules and limits of `/v1/auth/email/start`, counted
+        together with it. The code only makes the address yours: it doesn't
+        sign in. Whether somebody else has the address isn't said here.
+      operationId: startMyEmail
+      tags: [accounts]
+      security: [{ bearer: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email]
+              properties:
+                email: { type: string, maxLength: 254 }
+      responses:
+        "200":
+          description: Sent
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [resend_in, expires_in]
+                properties:
+                  resend_in: { type: integer, example: 60 }
+                  expires_in: { type: integer, example: 600 }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "409":
+          description: "`email_same`: it is your email already"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "422":
+          description: "`invalid_email`"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "429":
+          description: "`rate_limited`"
+          headers:
+            Retry-After: { schema: { type: integer } }
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "503":
+          description: "`email_unavailable`: email isn't configured, or sending failed (try again in a minute)"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+
+  /v1/me/email/verify:
+    post:
+      summary: Make the address yours with its code
+      description: |
+        Spec 21.10. From then on it signs in in place of the one before, which
+        is told by an email. Other sessions stay.
+      operationId: verifyMyEmail
+      tags: [accounts]
+      security: [{ bearer: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, code]
+              properties:
+                email: { type: string }
+                code: { type: string, example: "123456" }
+      responses:
+        "200":
+          description: The profile, with the new `email`
+          content: { application/json: { schema: { $ref: "#/components/schemas/Profile" } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "409":
+          description: "`email_taken`: another account signs in with it"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "410":
+          description: "`code_expired`: expired, used, replaced, or never sent for this account"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "422":
+          description: "`invalid_code` (tries left in the message) or `invalid_email`"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "429":
+          description: "`too_many_tries` (`Retry-After`)"
+          headers:
+            Retry-After: { schema: { type: integer } }
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+
+  /v1/me/parent-phone:
+    put:
+      summary: Let parents see the number you sign in with (teachers)
+      description: |
+        Spec 12.7. Only where the school's records give none for you: the
+        number is `parent_card.phone_to_show`. Null takes it back. When you
+        sign in with another number later, it is asked about anew.
+      operationId: showParentPhone
+      tags: [accounts]
+      security: [{ bearer: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [phone]
+              properties:
+                phone: { type: [string, "null"], example: "+998901234567" }
+      responses:
+        "200":
+          description: The profile, with it in `parent_card.phone`
+          content: { application/json: { schema: { $ref: "#/components/schemas/Profile" } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "409":
+          description: "`phone_changed`: not the number you sign in with, or not to be shown (the office said it isn't yours)"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+
   /v1/me/telegram-username:
     put:
       summary: Save the Telegram username parents write to (teachers)
@@ -1476,8 +1593,10 @@ paths:
 
   /v1/practice/attempts:
     post:
-      summary: Upload a finished attempt (students)
+      summary: Upload a finished attempt
       description: |
+        A student's, or a teacher's own try (spec 9.7), which no student's
+        list, group or figure has.
         Sent when the device is online, with the id the device gave the
         attempt: sending it again returns the stored attempt, so a retry
         after a lost answer is safe. The server grades it from the version's
@@ -1576,7 +1695,7 @@ paths:
 
   /v1/me/practice/attempts:
     get:
-      summary: The student's attempts, latest first, with their answers
+      summary: Your own attempts, latest first, with their answers
       description: |
         With the answers the attempt was sent with, so a phone that doesn't have
         an attempt (a new phone) can store it and show its review.
@@ -4394,8 +4513,8 @@ paths:
 
   /v1/me/practice/topics:
     get:
-      summary: The question bank's domains and skills, with their approved questions (students)
-      description: The same answer as /v1/teacher/taxonomy, for building a practice set (spec 22.8).
+      summary: The question bank's domains and skills, with their approved questions, to practise
+      description: The same answer as /v1/teacher/taxonomy, for building a practice set (spec 22.8). Students and teachers practise alike, each on their own sets (spec 9.7).
       operationId: practiceTopics
       tags: [roadmaps]
       security: [{ bearer: [] }]
@@ -4408,7 +4527,7 @@ paths:
 
   /v1/me/practice/questions:
     get:
-      summary: Approved questions to browse (students)
+      summary: Approved questions to browse, to practise
       description: The teachers' question search; `done` lists the questions on this page the student has submitted in any assessment.
       operationId: practiceQuestions
       tags: [roadmaps]
@@ -4438,7 +4557,7 @@ paths:
 
   /v1/me/practice/sets:
     get:
-      summary: The student's practice sets, newest first (the last 50)
+      summary: Your practice sets, newest first (the last 50)
       operationId: practiceSets
       tags: [roadmaps]
       security: [{ bearer: [] }]
@@ -4853,7 +4972,7 @@ paths:
 
   /v1/me/practice/stats:
     get:
-      summary: The question bank's analytics for the student
+      summary: The question bank's analytics of your own answers
       description: |
         Spec 22.8. From every answer to a bank question in a level check,
         homework or practice set (mock tests aren't counted). School time.
@@ -5629,9 +5748,10 @@ paths:
       description: |
         The group's students now, each with that lesson's rating if there is
         one, what the app's attendance says of the lesson (to suggest a score
-        from) and the student's month in this group. A lesson can be rated on
-        its own day and for `rules.edit_days` after (by default none: until
-        midnight, school time), and only on a day the group has a lesson;
+        from) and the student's month in this group. A lesson can be rated from
+        its own day until the Sunday of its week, 23:59 school time
+        (`closes_on`; `rules.edit_days` after the lesson where that is
+        later), and only on a day the group has a lesson;
         in a week rated as a whole (29.12) too, but none is due then;
         anything else reads with `editable` false. Opening today's sheet of a
         lesson that must be rated writes what is due for it. 403 for a group
@@ -5892,7 +6012,7 @@ paths:
         "403": { $ref: "#/components/responses/Error" }
   /v1/me/practice/saved:
     get:
-      summary: The questions the student saved, newest first
+      summary: The questions you saved, newest first
       operationId: savedQuestions
       tags: [roadmaps]
       security: [{ bearer: [] }]
@@ -5932,7 +6052,7 @@ paths:
 
   /v1/me/assessments/{id}:
     get:
-      summary: One of the student's assessments
+      summary: One of your assessments
       operationId: myAssessment
       tags: [roadmaps]
       security: [{ bearer: [] }]
@@ -6792,7 +6912,7 @@ paths:
       description: |
         Any teacher of the group (on its schedule now or later). A homework's
         or level check's questions are sent as drawn (`POST …/draw`) and
-        swapped: 1–60 approved questions of the subject, in order. An exam
+        swapped: 1–500 approved questions of the subject, in order. An exam
         names a published test and the sections to take. The title defaults
         to the lesson's, the set's or the test's. Every student of the group
         gets a notification.
@@ -13057,7 +13177,7 @@ paths:
           description: "`set_not_ready`: `error.to_check` questions to look at first"
           content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
         "422":
-          description: "`invalid_homework`: no groups, no questions, more than 60"
+          description: "`invalid_homework`: no groups, no questions, more than 500"
           content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
   /v1/teacher/homework/lessons/{groupId}/{day}:
     put:
@@ -17776,7 +17896,7 @@ components:
         assignment_id: { type: string, format: uuid, description: A homework given before to one of the teacher's groups }
         group_ids: { type: array, items: { type: integer } }
         groups: { type: array, items: { type: object, required: [id], properties: { id: { type: integer }, opens_at: { type: [string, "null"], format: date-time }, due_at: { type: [string, "null"], format: date-time } } } }
-        question_ids: { type: array, items: { type: string, format: uuid }, maxItems: 60 }
+        question_ids: { type: array, items: { type: string, format: uuid }, maxItems: 500 }
         title: { type: string, maxLength: 120 }
         instructions: { type: string, maxLength: 2000 }
         opens_at: { type: [string, "null"], format: date-time }
@@ -17980,7 +18100,7 @@ components:
         subject: { type: string, enum: [math, english], description: Custom homework (without a lesson) }
         skills: { type: array, items: { type: string }, description: "Custom homework: for the record" }
         mix: { $ref: "#/components/schemas/AssignmentMix" }
-        question_ids: { type: array, items: { type: string, format: uuid }, minItems: 1, maxItems: 60, description: "Homework and level checks: the set, in order" }
+        question_ids: { type: array, items: { type: string, format: uuid }, minItems: 1, maxItems: 500, description: "Homework and level checks: the set, in order" }
         test: { type: string, description: "Exams: a published test's code" }
         sections: { type: array, items: { type: string, enum: [english, math] }, minItems: 1, description: "Exams: the sections to take" }
 
@@ -18003,8 +18123,8 @@ components:
         homework_index: { type: integer, minimum: 0 }
         subject: { type: string, enum: [math, english] }
         skills: { type: array, items: { type: string } }
-        mix: { $ref: "#/components/schemas/AssignmentMix" }
-        question_ids: { type: array, items: { type: string, format: uuid }, maxItems: 60, description: These questions, in this order, in full }
+        mix: { $ref: "#/components/schemas/AssignmentMix", description: "The teacher's own numbers; for a lesson's set in place of the lesson's (left out: the lesson's)" }
+        question_ids: { type: array, items: { type: string, format: uuid }, maxItems: 500, description: These questions, in this order, in full }
 
     DrawResult:
       type: object
@@ -18823,7 +18943,7 @@ components:
         min_ratings: { type: integer, description: "Ratings in a group in the month for the group to count" }
         min_groups: { type: integer, description: "Groups that count, to have a place on the board" }
         top: { type: integer, description: "Places the board shows" }
-        edit_days: { type: integer, description: "Days after a lesson's own day that it can still be rated or changed (0: that day only)" }
+        edit_days: { type: integer, description: "Days after a lesson's own day that a rating due for it is still in time (0: that day only). It can be rated and changed until its week's Sunday whatever this says, and later where this reaches further" }
         required_per_week: { type: integer, description: "A required group's first lessons of the week that must be rated" }
         fine_uzs: { type: integer, description: "The fine for a rating that was due and not given" }
         weekly_from: { type: [string, "null"], format: date, description: "The Monday from which each student is rated once a week, 0 to 5, and not by lesson (29.12); null: not set" }
@@ -18894,7 +19014,7 @@ components:
       required: [group, date, lesson, editable, closes_on, required, rules, window, lesson_days, rated_days, students]
       properties:
         lesson: { type: boolean, description: "The group has a lesson on that day: its schedule, with the admins' changes" }
-        closes_on: { type: string, format: date, description: "The last day the lesson can be rated or changed, until its midnight in school time" }
+        closes_on: { type: string, format: date, description: "The last day the lesson can be rated or changed, until 23:59 school time: the Sunday of its week, or `rules.edit_days` after the lesson where that is later" }
         required: { type: boolean, description: "This lesson must be rated: a required group, one of its first lessons of the week (29.7)" }
         rules: { $ref: "#/components/schemas/RatingRules" }
         group:
@@ -19960,12 +20080,15 @@ components:
           properties:
             version: { type: [integer, "null"] }
             accepted_at: { type: [string, "null"], format: date-time }
+        portrait_url: { type: [string, "null"], description: "A teacher's public photo, taken by the school: what parents see of them, and everybody else while they have no photo of their own (`photo_url`). Null: none, and for students" }
         parent_card:
           type: [object, "null"]
           description: "A teacher from HolliHop: exactly what the parents of their students see of them (spec 12.7). Null for everybody else"
           required: [phone, telegram_username, photo_url, telegram_to_confirm]
           properties:
-            phone: { type: [string, "null"], description: "The office's to set: HolliHop's, or the staff list's" }
+            phone: { type: [string, "null"], description: "HolliHop's, or the staff list's; where they give none, the one the teacher signs in with, if they agreed (`PUT /v1/me/parent-phone`)" }
+            phone_to_show: { type: [string, "null"], description: "The number they sign in with, which parents would see if they agreed. Null: there is nothing to agree to" }
+            phone_shown_by_teacher: { type: boolean, description: "`phone` is there because they agreed, and they can take it back" }
             telegram_username: { type: [string, "null"], description: "Their own (`PUT /v1/me/telegram-username`), without @, once they have confirmed it" }
             photo_url: { type: [string, "null"], description: "The school's portrait" }
             telegram_to_confirm: { type: [string, "null"], description: "Saved and not confirmed: parents don't see it yet" }

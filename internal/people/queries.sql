@@ -251,7 +251,7 @@ WHERE client_id = @client_id AND source = 'self' AND login_phone IS NULL;
 -- student; the people feature owns the merge as it owns the enrolment
 -- link), and then they are removed. Goals move only when the other has none.
 -- name: MoveStudentAttempts :exec
-UPDATE practice_attempts SET student_client_id = @to_id WHERE student_client_id = @from_id;
+UPDATE practice_attempts SET student_client_id = @to_id::int WHERE student_client_id = @from_id::int;
 
 -- name: MoveStudentReviews :exec
 UPDATE vocab_reviews SET student_client_id = @to_id WHERE student_client_id = @from_id;
@@ -273,7 +273,7 @@ SELECT @to_id::int, university_id, saved_at FROM student_saved_universities WHER
 ON CONFLICT DO NOTHING;
 
 -- name: MoveStudentAnswers :exec
-UPDATE question_answers SET student_client_id = @to_id WHERE student_client_id = @from_id;
+UPDATE question_answers SET student_client_id = @to_id::int WHERE student_client_id = @from_id::int;
 
 -- name: MoveStudentSavedQuestions :exec
 INSERT INTO saved_questions (student_client_id, question_id, saved_at)
@@ -364,7 +364,7 @@ DELETE FROM arena_players WHERE person_kind = 'student' AND person_id = @client_
 
 -- Rows a teacher can't take: removed with the student.
 -- name: DeleteStudentAttempts :exec
-DELETE FROM practice_attempts WHERE student_client_id = @client_id;
+DELETE FROM practice_attempts WHERE student_client_id = @client_id::int;
 
 -- name: DeleteStudentReviews :exec
 DELETE FROM vocab_reviews WHERE student_client_id = @client_id;
@@ -478,7 +478,7 @@ WHERE a.student_client_id = @from_id::int AND a.competition_id IS NOT NULL
   AND EXISTS (SELECT 1 FROM roadmap_assessments b WHERE b.student_client_id = @to_id::int AND b.competition_id = a.competition_id);
 
 -- name: MoveStudentAssessments :exec
-UPDATE roadmap_assessments SET student_client_id = @to_id WHERE student_client_id = @from_id;
+UPDATE roadmap_assessments SET student_client_id = @to_id::int WHERE student_client_id = @from_id::int;
 
 -- Notifications (spec 23.5) have no foreign key to people: a merge moves or
 -- deletes them.
@@ -730,12 +730,18 @@ SELECT office_id FROM support_teachers WHERE teacher_id = @teacher_id;
 SELECT t.id, t.first_name, t.last_name, t.phone_raw, coalesce(s.phone, '')::text AS staff_phone,
        coalesce(t.telegram_username, '')::text AS telegram_username, (t.telegram_confirmed_at IS NOT NULL)::bool AS telegram_confirmed,
        coalesce(t.phone_said, '')::text AS phone_said, coalesce(t.phone_said_theirs, false)::bool AS phone_said_theirs, coalesce(t.phone_said_by, '')::text AS phone_said_by, t.phone_said_at,
+       coalesce(t.login_phone, '')::text AS login_phone, coalesce(t.phone_shown, '')::text AS phone_shown,
        coalesce(p.photo_id, '')::text AS photo_id
 FROM teachers t
 LEFT JOIN staff s ON s.teacher_id = t.id AND s.left_at IS NULL
 LEFT JOIN teacher_portraits p
        ON p.teacher_id = coalesce((SELECT m.into_id FROM sat_teacher_merges m WHERE m.teacher_id = t.id), t.id)
 WHERE t.id = ANY (@ids::int[]) AND t.source = 'hollihop' AND t.deactivated_at IS NULL AND NOT t.fired AND t.missing_at IS NULL;
+
+-- The school's portrait of a teacher (through merges).
+-- name: Portrait :one
+SELECT p.photo_id FROM teacher_portraits p
+WHERE p.teacher_id = coalesce((SELECT m.into_id FROM sat_teacher_merges m WHERE m.teacher_id = @id::int), @id::int);
 
 -- Everybody who has one of these numbers, by its last nine digits however it
 -- is typed: teachers, employees and students of today, web accounts, and the
@@ -779,6 +785,11 @@ GROUP BY t.id;
 UPDATE teachers SET telegram_username = sqlc.narg('username'),
     telegram_confirmed_at = CASE WHEN lower(telegram_username) = lower(sqlc.narg('username')) THEN telegram_confirmed_at END, updated_at = now()
 WHERE id = @id AND source = 'hollihop';
+
+-- The number a teacher lets parents see, or none. It is the one they sign in with.
+-- name: ShowPhone :execrows
+UPDATE teachers SET phone_shown = sqlc.narg('phone')::text, phone_shown_at = CASE WHEN sqlc.narg('phone')::text IS NOT NULL THEN now() END, updated_at = now()
+WHERE id = @id AND source = 'hollihop' AND deactivated_at IS NULL AND (sqlc.narg('phone')::text IS NULL OR login_phone = sqlc.narg('phone')::text);
 
 -- name: TelegramTaken :one
 SELECT EXISTS (SELECT 1 FROM teachers WHERE lower(telegram_username) = lower(@username::text) AND telegram_confirmed_at IS NOT NULL AND id <> @id::int);

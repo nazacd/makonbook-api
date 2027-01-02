@@ -166,7 +166,7 @@ func (s *Service) StudentView(ctx context.Context, student int32) (StudentView, 
 		}
 	}
 	for _, r := range rows {
-		c := TeacherCard{ID: r.TeacherID, Name: name(r.FirstName, r.LastName), PhotoURL: photoURL(r.PhotoID),
+		c := TeacherCard{ID: r.TeacherID, Name: name(r.FirstName, r.LastName), PhotoURL: teacherPhoto(r.PhotoID),
 			Office: Office{r.OfficeID, r.OfficeName}, Headline: r.Headline, Bio: r.Bio, Subjects: r.Subjects, Languages: r.Languages,
 			Room: r.Room, NoticeHours: int(r.NoticeHours), LessonsDone: int(r.LessonsDone), Hours: hours[r.TeacherID], Sessions: sessions[r.TeacherID],
 			Yours: r.Own, YoursWith: with[r.TeacherID]}

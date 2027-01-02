@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 
@@ -26,19 +27,23 @@ import (
 type TeacherCard struct {
 	ID       int32
 	Name     string
-	Phone    string // E.164: only a number nobody else has
+	Phone    string // E.164: only a number nobody else has, or one the teacher shows
 	Telegram string // without the @, confirmed by the teacher
 	PhotoID  string // the school's portrait
 
 	// Not for parents: a username the teacher hasn't confirmed, HolliHop's
 	// number as typed, and who else has the numbers when none is shown.
-	ToConfirm string
-	raw       string
-	numbers   []string                    // E.164
-	others    []peopledb.NumberHoldersRow // why none is shown
-	family    []peopledb.NumberHoldersRow // who has the one shown too
-	refused   bool                        // the office said that one isn't theirs
-	said      SaidPhone
+	// ToShow is the number they sign in with, which they may let parents see
+	// while the school's records give none; ShownByThem: they do.
+	ToConfirm   string
+	ToShow      string
+	ShownByThem bool
+	raw         string
+	numbers     []string                    // E.164
+	others      []peopledb.NumberHoldersRow // why none is shown
+	family      []peopledb.NumberHoldersRow // who has the one shown too
+	refused     bool                        // the office said that one isn't theirs
+	said        SaidPhone
 }
 
 // key is what numbers are compared by: the last nine digits, which are an
@@ -114,6 +119,10 @@ func family(h peopledb.NumberHoldersRow, last string) bool {
 // relative's. HolliHop's comes first, then the staff list's. The teacher's own
 // other entries (own), their child's (family) and those of people who left don't
 // count. One the office said isn't the teacher's is never shown.
+//
+// Where that gives none, the teacher may show the number they sign in with
+// (ShowPhone): their own word for it, until they sign in with another or the
+// office says that it isn't theirs.
 func (d *Directory) TeacherCards(ctx context.Context, ids []int32) (map[int32]TeacherCard, error) {
 	rows, err := d.q.TeacherCards(ctx, ids)
 	if err != nil {
@@ -174,9 +183,32 @@ func (d *Directory) TeacherCards(ctx context.Context, ids []int32) (map[int32]Te
 			c.Phone, c.refused, c.others = n, false, nil
 			break
 		}
+		if own := r.LoginPhone; c.Phone == "" && own != "" && (own != r.PhoneSaid || r.PhoneSaidTheirs) {
+			if !slices.Contains(c.numbers, own) {
+				c.numbers = append(c.numbers, own) // for the office to say something of
+			}
+			if r.PhoneShown == own {
+				// The office sees who else has it, as with a relative's.
+				c.Phone, c.ShownByThem, c.family, c.refused, c.others = own, true, c.others, false, nil
+			} else {
+				c.ToShow = own
+			}
+		}
 		out[r.ID] = c
 	}
 	return out, nil
+}
+
+// Portrait is the school's portrait of a teacher, "" for none.
+func (d *Directory) Portrait(ctx context.Context, teacher int32) (string, error) {
+	id, err := d.q.Portrait(ctx, teacher)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("portrait: %w", err)
+	}
+	return id, nil
 }
 
 var telegramUsername = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_]{2,30}[A-Za-z0-9]$`)
@@ -234,6 +266,35 @@ func (d *Directory) SetTelegramUsername(ctx context.Context, teacher int32, name
 func (d *Directory) ConfirmTelegramUsername(ctx context.Context, teacher int32, name string) error {
 	n, err := d.q.ConfirmTelegram(ctx, peopledb.ConfirmTelegramParams{ID: teacher, Username: name})
 	return telegramResult(n, err, ErrTelegramChanged)
+}
+
+// ErrPhoneChanged: the number isn't the one the teacher signs in with (any
+// longer), or parents may not see it.
+var ErrPhoneChanged = errors.New("not the number they sign in with")
+
+// ShowPhone lets parents see the number the teacher signs in with, which the
+// school's records don't give for them; "" takes it back. ErrNotFound for
+// anyone but a teacher from HolliHop.
+func (d *Directory) ShowPhone(ctx context.Context, teacher int32, phone string) error {
+	cards, err := d.TeacherCards(ctx, []int32{teacher})
+	if err != nil {
+		return err
+	}
+	c, ok := cards[teacher]
+	if !ok {
+		return ErrNotFound
+	}
+	if phone != "" && phone != c.ToShow && (phone != c.Phone || !c.ShownByThem) {
+		return ErrPhoneChanged
+	}
+	n, err := d.q.ShowPhone(ctx, peopledb.ShowPhoneParams{ID: teacher, Phone: pgtype.Text{String: phone, Valid: phone != ""}})
+	if err != nil {
+		return fmt.Errorf("show phone: %w", err)
+	}
+	if n == 0 {
+		return ErrPhoneChanged
+	}
+	return nil
 }
 
 func telegramResult(n int64, err, none error) error {

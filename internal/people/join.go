@@ -68,6 +68,7 @@ var teacherRefs = []teacherRef{
 	{Table: "auth_sessions", Column: "person_id", Where: aTeacher},
 	{Table: "auth_tickets", Column: "person_id", Where: aTeacher},
 	{Table: "oauth_states", Column: "person_id", Where: aTeacher},
+	{Table: "email_codes", Column: "person_id", Where: aTeacher},
 	{Table: "google_links", Column: "person_id", Where: aTeacher},
 	{Table: "apple_links", Column: "person_id", Where: aTeacher},
 	{Table: "push_prefs", Column: "person_id", Where: aTeacher, Unique: []string{"device_id"}, AccountWins: true},
@@ -92,6 +93,13 @@ var teacherRefs = []teacherRef{
 	{Table: "homework_gives", Column: "teacher_id", Unique: []string{"key", "group_id"}},
 	{Table: "homework_lesson_answers", Column: "teacher_id"},
 	{Table: "homework_told", Column: "teacher_id", Unique: []string{"group_id", "day", "again"}},
+
+	// Their own practice (spec 9.7). One unfinished set each: the card's stays.
+	{Table: "practice_attempts", Column: "teacher_id"},
+	{Table: "roadmap_assessments", Column: "teacher_id", Where: "x.finished_at IS NULL", Unique: []string{"kind"}},
+	{Table: "roadmap_assessments", Column: "teacher_id"},
+	{Table: "question_answers", Column: "teacher_id"},
+	{Table: "saved_questions", Column: "teacher_id", Unique: []string{"question_id"}},
 
 	// Teaching.
 	{Table: "assignments", Column: "teacher_id"},

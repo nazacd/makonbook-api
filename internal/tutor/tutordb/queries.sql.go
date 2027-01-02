@@ -225,11 +225,11 @@ const answered = `-- name: Answered :one
 SELECT (
   EXISTS (SELECT 1 FROM question_answers a
           LEFT JOIN roadmap_assessments r ON r.id = a.assessment_id
-          WHERE a.student_client_id = $1 AND a.question_id = $2
+          WHERE a.student_client_id = $1::int AND a.question_id = $2
             AND (r.id IS NULL OR r.finished_at IS NOT NULL OR r.kind = 'practice'))
   OR EXISTS (SELECT 1 FROM practice_attempts t
              JOIN practice_test_questions q ON q.test_id = t.test_id AND q.subject = ANY (t.sections)
-             WHERE t.student_client_id = $1 AND q.question_id = $2)
+             WHERE t.student_client_id = $1::int AND q.question_id = $2)
 )::boolean
 `
 
@@ -249,7 +249,7 @@ func (q *Queries) Answered(ctx context.Context, arg AnsweredParams) (bool, error
 
 const answeredOwn = `-- name: AnsweredOwn :one
 SELECT EXISTS (SELECT 1 FROM roadmap_assessments r
-               WHERE r.student_client_id = $1 AND r.finished_at IS NOT NULL AND r.assignment_id IS NOT NULL
+               WHERE r.student_client_id = $1::int AND r.finished_at IS NOT NULL AND r.assignment_id IS NOT NULL
                  AND $2::uuid = ANY (r.question_ids))::boolean
 `
 
@@ -269,7 +269,7 @@ func (q *Queries) AnsweredOwn(ctx context.Context, arg AnsweredOwnParams) (bool,
 const assessmentFor = `-- name: AssessmentFor :one
 
 SELECT id, kind, finished_at, question_ids, practice, competition_id, assignment_id, answers
-FROM roadmap_assessments WHERE id = $1 AND student_client_id = $2
+FROM roadmap_assessments WHERE id = $1 AND student_client_id = $2::int
 `
 
 type AssessmentForParams struct {

@@ -209,7 +209,7 @@ func (s *Service) check(ctx context.Context, in Input) (assignmentsdb.InsertAssi
 				p.Course, p.LessonID = text(c.ID()), text(l.ID)
 				if in.Kind == KindLevelCheck {
 					p.Skills = l.LevelCheck.Skills
-					p.Mix, _ = json.Marshal(l.LevelCheck.Mix)
+					p.Mix, _ = json.Marshal(in.lessonMix(l.LevelCheck.Mix, bad))
 					defaultTitle = "Level check: " + l.Title
 				} else {
 					switch {
@@ -221,7 +221,7 @@ func (s *Service) check(ctx context.Context, in Input) (assignmentsdb.InsertAssi
 						h := l.Homework[*in.HomeworkIndex]
 						p.HomeworkIndex = pgtype.Int2{Int16: int16(*in.HomeworkIndex), Valid: true} //nolint:gosec // a handful of sets
 						p.Skills = h.Skills
-						p.Mix, _ = json.Marshal(mixOf(h.Difficulty, h.Questions))
+						p.Mix, _ = json.Marshal(in.lessonMix(mixOf(h.Difficulty, h.Questions), bad))
 						defaultTitle = h.Title
 					}
 				}
@@ -333,7 +333,7 @@ func ownQuestions(ids []string) ([]pgtype.UUID, string) {
 	return out, ""
 }
 
-// checkQuestions checks a set: 1–60 approved questions of the subject, no
+// checkQuestions checks a set: 1–500 approved questions of the subject, no
 // repeats. msg says what is wrong.
 func (s *Service) checkQuestions(ctx context.Context, ids []string, subject string) ([]pgtype.UUID, string, error) {
 	switch {
@@ -424,7 +424,7 @@ func cleanSkills(skills []string) ([]string, string) {
 	return out, ""
 }
 
-// checkMix says what is wrong with a mix; needed: it must ask for 1–60.
+// checkMix says what is wrong with a mix; needed: it must ask for 1–500.
 func checkMix(m roadmap.Mix, needed bool) string {
 	if m.Easy < 0 || m.Medium < 0 || m.Hard < 0 {
 		return "counts can't be negative"
@@ -433,6 +433,18 @@ func checkMix(m roadmap.Mix, needed bool) string {
 		return fmt.Sprintf("ask for 1 to %d questions", maxQuestions)
 	}
 	return ""
+}
+
+// lessonMix is the teacher's own mix for a lesson's set when they gave one,
+// the lesson's otherwise. What is wrong with theirs goes into bad.
+func (in Input) lessonMix(lesson roadmap.Mix, bad map[string]string) roadmap.Mix {
+	if in.Mix == nil {
+		return lesson
+	}
+	if msg := checkMix(*in.Mix, true); msg != "" {
+		bad["mix"] = msg
+	}
+	return *in.Mix
 }
 
 // mixOf is a homework set's difficulty and size as a mix.

@@ -98,9 +98,9 @@ func TestOperations(t *testing.T) {
 		}
 	}
 
-	// A lesson is rated on its own day only: yesterday's is closed, a Monday group has nothing on Tuesday.
-	if _, err := svc.Save(ctx, 3, 7, mon, tue, []Input{eight(11)}); !errors.Is(err, ErrClosed) {
-		t.Fatalf("yesterday's lesson: %v", err)
+	// Last week's lesson is closed; a Monday group has nothing on Tuesday.
+	if _, err := svc.Save(ctx, 3, 7, day("2026-12-04"), tue, []Input{eight(11)}); !errors.Is(err, ErrClosed) {
+		t.Fatalf("last week's lesson: %v", err)
 	}
 	if _, err := svc.Save(ctx, 3, 8, tue, tue, []Input{eight(11)}); !errors.Is(err, ErrNotLesson) {
 		t.Fatalf("no lesson that day: %v", err)
@@ -133,7 +133,7 @@ func TestOperations(t *testing.T) {
 	}
 	sh, err := svc.Sheet(ctx, 3, 7, mon, mon)
 	// Dana isn't in the group until Wednesday: two students, both due.
-	if err != nil || !sh.Required || !sh.Editable || sh.ClosesOn != "2026-12-07" || len(sh.Students) != 2 || !sh.Students[0].Due || !sh.Students[1].Due {
+	if err != nil || !sh.Required || !sh.Editable || sh.ClosesOn != "2026-12-13" || len(sh.Students) != 2 || !sh.Students[0].Due || !sh.Students[1].Due {
 		t.Fatalf("Monday's sheet: %+v %v", sh, err)
 	}
 	// Math is rated for Ali only; English for nobody.
@@ -307,7 +307,7 @@ func TestOperations(t *testing.T) {
 		t.Fatalf("the sheet:\n%s", out)
 	}
 
-	// A week's grace: Thursday's lessons are open again on Friday, and nothing more closes.
+	// A week's grace: Thursday's lessons are open again on Friday, and nothing more is fined.
 	cfg.EditDays, cfg.FineUZS = 7, 8000
 	if _, err := svc.SaveSettings(ctx, "Aziz", cfg); err != nil {
 		t.Fatal(err)

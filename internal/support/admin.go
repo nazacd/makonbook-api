@@ -52,7 +52,7 @@ func (s *Service) Teachers(ctx context.Context, sc scope.Offices) ([]AdminTeache
 	}
 	out := make([]AdminTeacher, 0, len(rows))
 	for _, r := range rows {
-		t := AdminTeacher{ID: r.TeacherID, Name: name(r.FirstName, r.LastName), PhotoURL: photoURL(r.PhotoID), Office: Office{r.OfficeID, r.OfficeName},
+		t := AdminTeacher{ID: r.TeacherID, Name: name(r.FirstName, r.LastName), PhotoURL: teacherPhoto(r.PhotoID), Office: Office{r.OfficeID, r.OfficeName},
 			Subjects: r.Subjects, Headline: r.Headline, Active: r.Active, Employed: r.Employed, MadeHere: r.MadeHere, Off: r.Ended, Waiting: int(r.Waiting), Planned: int(r.Planned),
 			Done: int(r.Done), Ratings: int(r.Ratings)}
 		if t.Ratings > 0 {

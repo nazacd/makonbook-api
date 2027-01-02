@@ -78,13 +78,14 @@ type siteCache struct {
 
 // Stats works out a student's question bank analytics. now and loc: the
 // school's clock.
-func (s *Service) Stats(ctx context.Context, student int32, now time.Time, loc *time.Location) (PracticeStats, error) {
+func (s *Service) Stats(ctx context.Context, who Who, now time.Time, loc *time.Location) (PracticeStats, error) {
 	q := roadmapdb.New(s.pool)
+	student, teacher := who.ids()
 	out := PracticeStats{Subjects: map[string]SubjectStats{}}
 	for _, subject := range Subjects {
 		out.Subjects[subject] = SubjectStats{Skills: map[string]int{}, Domains: []DomainStats{}, Difficulty: []DifficultyStat{}}
 	}
-	prog, err := q.SubjectProgress(ctx, student)
+	prog, err := q.SubjectProgress(ctx, roadmapdb.SubjectProgressParams{Student: student, Teacher: teacher})
 	if err != nil {
 		return out, err
 	}
@@ -93,25 +94,25 @@ func (s *Service) Stats(ctx context.Context, student int32, now time.Time, loc *
 		st.Total, st.Attempted, st.Solved = int(p.Total), int(p.Attempted), int(p.Solved)
 		out.Subjects[p.Subject] = st
 	}
-	skills, err := q.SkillSolved(ctx, student)
+	skills, err := q.SkillSolved(ctx, roadmapdb.SkillSolvedParams{Student: student, Teacher: teacher})
 	if err != nil {
 		return out, err
 	}
 	for _, k := range skills {
 		out.Subjects[k.Subject].Skills[k.Skill] = int(k.Solved)
 	}
-	totals, err := q.AnswerTotals(ctx, student)
+	totals, err := q.AnswerTotals(ctx, roadmapdb.AnswerTotalsParams{Student: student, Teacher: teacher})
 	if err != nil {
 		return out, err
 	}
 	out.Answers, out.Correct, out.Attempted = int(totals.Answers), int(totals.Correct), int(totals.Questions)
-	saved, err := q.SavedQuestionIDs(ctx, student)
+	saved, err := q.SavedQuestionIDs(ctx, roadmapdb.SavedQuestionIDsParams{Student: student, Teacher: teacher})
 	if err != nil {
 		return out, err
 	}
 	out.Saved = len(saved)
 
-	days, err := q.AnswerDays(ctx, roadmapdb.AnswerDaysParams{Student: student, Tz: loc.String()})
+	days, err := q.AnswerDays(ctx, roadmapdb.AnswerDaysParams{Student: student, Teacher: teacher, Tz: loc.String()})
 	if err != nil {
 		return out, err
 	}
@@ -121,7 +122,7 @@ func (s *Service) Stats(ctx context.Context, student int32, now time.Time, loc *
 	local := now.In(loc)
 	monday := time.Date(local.Year(), local.Month(), local.Day(), 0, 0, 0, 0, loc).AddDate(0, 0, -((int(local.Weekday()) + 6) % 7))
 	first := monday.AddDate(0, 0, -7*(WeeksShown-1))
-	weekly, err := q.WeeklyAnswers(ctx, roadmapdb.WeeklyAnswersParams{Student: student, Tz: loc.String(), Since: pgtype.Timestamptz{Time: first, Valid: true}})
+	weekly, err := q.WeeklyAnswers(ctx, roadmapdb.WeeklyAnswersParams{Student: student, Teacher: teacher, Tz: loc.String(), Since: pgtype.Timestamptz{Time: first, Valid: true}})
 	if err != nil {
 		return out, err
 	}
@@ -151,7 +152,7 @@ func (s *Service) Stats(ctx context.Context, student int32, now time.Time, loc *
 		out.Weeks[i] = *byWeek[out.Weeks[i].Week]
 	}
 
-	domains, err := q.DomainAccuracy(ctx, student)
+	domains, err := q.DomainAccuracy(ctx, roadmapdb.DomainAccuracyParams{Student: student, Teacher: teacher})
 	if err != nil {
 		return out, err
 	}
@@ -166,7 +167,7 @@ func (s *Service) Stats(ctx context.Context, student int32, now time.Time, loc *
 		out.Subjects[subject] = st
 	}
 
-	mine, err := q.DifficultyStats(ctx, student)
+	mine, err := q.DifficultyStats(ctx, roadmapdb.DifficultyStatsParams{Student: student, Teacher: teacher})
 	if err != nil {
 		return out, err
 	}
@@ -211,7 +212,7 @@ func (s *Service) siteDifficulty(ctx context.Context, q *roadmapdb.Queries) ([]r
 	if c != nil && time.Since(c.at) < siteTTL {
 		return c.rows, nil
 	}
-	rows, err := q.DifficultyStats(ctx, 0)
+	rows, err := q.DifficultyStats(ctx, roadmapdb.DifficultyStatsParams{Everyone: true})
 	if err != nil {
 		return nil, err
 	}

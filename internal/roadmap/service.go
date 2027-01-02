@@ -9,6 +9,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/nazacd/makonbook-api/internal/gamification"
@@ -121,6 +122,26 @@ type Who struct {
 	Kind       string // people.KindStudent or people.KindTeacher
 	ID         int32
 	Registered bool // a student who signed up themselves (a free account)
+}
+
+func (w Who) teacher() bool { return w.Kind == people.KindTeacher }
+
+// ids are the person's id as the columns of a set, an answer or a saved
+// question (spec 9.7): a student's or a teacher's, the other null.
+func (w Who) ids() (student, teacher pgtype.Int4) {
+	id := pgtype.Int4{Int32: w.ID, Valid: true}
+	if w.teacher() {
+		return pgtype.Int4{}, id
+	}
+	return id, pgtype.Int4{}
+}
+
+// ownerOf is whose an assessment is.
+func ownerOf(row roadmapdb.RoadmapAssessment) Who {
+	if row.TeacherID.Valid {
+		return Who{Kind: people.KindTeacher, ID: row.TeacherID.Int32}
+	}
+	return Who{Kind: people.KindStudent, ID: row.StudentClientID.Int32}
 }
 
 // Sources of a roadmap.
@@ -275,7 +296,11 @@ func (p progress) add(lesson, kind string, index, best int) {
 	}
 }
 
-func (s *Service) progress(ctx context.Context, student int32) (progress, error) {
+func (s *Service) progress(ctx context.Context, who Who) (progress, error) {
+	if who.teacher() {
+		return newProgress(), nil // a teacher is on no roadmap
+	}
+	student := who.ID
 	rows, err := roadmapdb.New(s.pool).Progress(ctx, student)
 	if err != nil {
 		return progress{}, err
@@ -450,7 +475,7 @@ func (s *Service) Roadmaps(ctx context.Context, who Who, today time.Time) ([]Sum
 	if len(as) == 0 {
 		return out, nil
 	}
-	p, err := s.progress(ctx, who.ID)
+	p, err := s.progress(ctx, who)
 	if err != nil {
 		return nil, err
 	}
@@ -533,7 +558,7 @@ func (s *Service) find(ctx context.Context, who Who, id string, today time.Time)
 	if i < 0 {
 		return assignment{}, progress{}, layout{}, ErrNotFound
 	}
-	p, err := s.progress(ctx, who.ID)
+	p, err := s.progress(ctx, who)
 	if err != nil {
 		return assignment{}, progress{}, layout{}, err
 	}

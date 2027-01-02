@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -111,8 +112,17 @@ func TestHandler(t *testing.T) {
 	attempt := map[string]any{"id": "3f2b8a6e-1c4d-4e5f-9a0b-1c2d3e4f5a6b", "test": "DAY1", "version": 1, "sections": []string{"math"},
 		"started_at": "2026-10-20T09:00:00Z", "finished_at": "2026-10-20T10:10:00Z",
 		"answers": []map[string]any{{"subject": "math", "module": 1, "position": 1, "answer": "B", "seconds": 40}}}
-	if status, body := do("POST", "/v1/practice/attempts", teacher, attempt); status != http.StatusForbidden {
+	// A teacher tries it too: their attempt is theirs, and in no list or figure below.
+	tried := maps.Clone(attempt)
+	tried["id"] = "9c0d1e2f-3a4b-4c5d-8e6f-7a8b9c0d1e2f"
+	if status, body := do("POST", "/v1/practice/attempts", teacher, tried); status != http.StatusOK {
 		t.Errorf("a teacher's attempt: %d %v", status, body)
+	}
+	if status, body := do("GET", "/v1/me/practice/attempts", teacher, nil); status != http.StatusOK || len(body["attempts"].([]any)) != 1 {
+		t.Errorf("a teacher's attempts: %d %v", status, body)
+	}
+	if status, _ := do("GET", "/v1/me/parked", teacher, nil); status != http.StatusForbidden {
+		t.Errorf("a teacher's questions for a teacher: %d", status)
 	}
 	for range 2 {
 		status, body := do("POST", "/v1/practice/attempts", student, attempt)

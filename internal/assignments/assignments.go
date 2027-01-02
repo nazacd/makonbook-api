@@ -49,7 +49,9 @@ const (
 const (
 	maxTitle        = 120
 	maxInstructions = 2000
-	maxQuestions    = 60
+	// How many questions is the teacher's to decide: this only stops a slip
+	// of the finger (spec 23.1).
+	maxQuestions = 500
 )
 
 var (

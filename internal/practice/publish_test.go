@@ -207,6 +207,34 @@ func TestPublishAndAttempts(t *testing.T) {
 	if err != nil || len(mine) != 1 || mine[0].Test != "DAY1" || mine[0].Title == "" || len(mine[0].Answers) != len(in.Answers) {
 		t.Errorf("student's attempts: %+v %v", mine, err)
 	}
+	// A teacher takes it too (spec 9.7), here one with a student's number: their
+	// attempts are theirs alone, and an id is one person's.
+	exec := func(sql string) {
+		t.Helper()
+		if _, err := pool.Exec(ctx, sql); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec(`INSERT INTO teachers (id, first_name, last_name, phone_raw, fired) VALUES (11, 'Same', 'Number', '', false)`)
+	teacher := Taker{ID: 11, Teacher: true}
+	if _, err := svc.SaveAttemptOf(ctx, teacher, in); !errors.Is(err, ErrAttemptTaken) {
+		t.Errorf("the id of the student with the same number: %v", err)
+	}
+	tried := in
+	tried.ID = "5b6c7d8e-9f0a-4b1c-8d2e-3f4a5b6c7d8e"
+	if a, err := svc.SaveAttemptOf(ctx, teacher, tried); err != nil || a.Scores["math"].Raw != 2 {
+		t.Errorf("a teacher's: %+v %v", a, err)
+	}
+	if _, err := svc.SaveAttempt(ctx, 11, tried); !errors.Is(err, ErrAttemptTaken) {
+		t.Errorf("the student with the teacher's id: %v", err)
+	}
+	if got, err := svc.AttemptsOf(ctx, teacher); err != nil || len(got) != 1 || got[0].ID != tried.ID || len(got[0].Answers) != len(in.Answers) {
+		t.Errorf("a teacher's attempts: %+v %v", got, err)
+	}
+	if got, err := svc.StudentAttempts(ctx, 11); err != nil || len(got) != 1 || got[0].ID != in.ID {
+		t.Errorf("the student's after it: %+v %v", got, err)
+	}
+
 	today := time.Date(2026, 10, 20, 0, 0, 0, 0, time.UTC)
 	if _, err := svc.GroupAttempts(ctx, 4, 7, today); !errors.Is(err, ErrNotTeacher) {
 		t.Errorf("another teacher: %v", err)

@@ -242,10 +242,10 @@ func (s *Service) finishIfOver(ctx context.Context, a roadmapdb.RoadmapAssessmen
 	if a.FinishedAt.Valid || !now.After(deadlineOf(c, a.CreatedAt.Time).Add(Grace)) {
 		return a, nil
 	}
-	if _, err := s.Submit(ctx, Who{ID: a.StudentClientID}, uuidString(a.ID), Answers{}); err != nil && !errors.Is(err, ErrFinished) {
+	if _, err := s.Submit(ctx, ownerOf(a), uuidString(a.ID), Answers{}); err != nil && !errors.Is(err, ErrFinished) {
 		return a, err
 	}
-	return roadmapdb.New(s.pool).CompetitionAttempt(ctx, roadmapdb.CompetitionAttemptParams{Student: a.StudentClientID, CompetitionID: a.CompetitionID})
+	return roadmapdb.New(s.pool).CompetitionAttempt(ctx, roadmapdb.CompetitionAttemptParams{Student: a.StudentClientID.Int32, CompetitionID: a.CompetitionID})
 }
 
 func (s *Service) competition(ctx context.Context, id string) (roadmapdb.Competition, error) {
@@ -294,7 +294,7 @@ func (s *Service) StartCompetition(ctx context.Context, student int32, id string
 			return Assessment{}, err
 		}
 	}
-	p, err := s.progress(ctx, student)
+	p, err := s.progress(ctx, Who{ID: student})
 	if err != nil {
 		return Assessment{}, err
 	}

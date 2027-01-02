@@ -97,7 +97,9 @@ type Settings struct {
 	MinGroups int `json:"min_groups"`
 	// Top is how many places the board shows.
 	Top int `json:"top"`
-	// EditDays after the lesson's own day that it can still be rated or changed.
+	// EditDays after the lesson's own day that a rating due for it is still in
+	// time (no fine). It can be rated and changed until its week's Sunday all
+	// the same, or this many days after it where that is later.
 	EditDays int `json:"edit_days"`
 	// RequiredPerWeek: a required group's first lessons of the week that must be rated.
 	RequiredPerWeek int `json:"required_per_week"`
@@ -658,9 +660,19 @@ func (s *Service) teaches(ctx context.Context, q *ratingdb.Queries, teacher, gro
 	return g, nil
 }
 
-// open: a lesson can be rated from its day until editDays after, never before.
+// closes is the last day a lesson can be rated or changed: the Sunday of its
+// week, or editDays after the lesson where that is later.
+func closes(day time.Time, editDays int) time.Time {
+	sunday, later := monday(day).AddDate(0, 0, 6), day.AddDate(0, 0, editDays)
+	if later.After(sunday) {
+		return later
+	}
+	return sunday
+}
+
+// open: a lesson can be rated from its day until the day it closes, never before.
 func open(day, today time.Time, editDays int) bool {
-	return !day.After(today) && !day.Before(today.AddDate(0, 0, -editDays))
+	return !day.After(today) && !today.After(closes(day, editDays))
 }
 
 // Sheet reads a group's lesson for its teacher. day and today are dates (midnight UTC).
@@ -689,7 +701,7 @@ func (s *Service) Sheet(ctx context.Context, teacher, group int32, day, today ti
 	out.Date = day.Format(dayLayout)
 	out.Lesson = cal.lesson(day)
 	out.Editable = out.Lesson && open(day, today, cfg.EditDays)
-	out.ClosesOn = day.AddDate(0, 0, cfg.EditDays).Format(dayLayout)
+	out.ClosesOn = closes(day, cfg.EditDays).Format(dayLayout)
 	out.Rules = cfg.rules()
 	out.Window.From, out.Window.To = from.Format(dayLayout), today.Format(dayLayout)
 	out.LessonDays = []string{}

@@ -14,13 +14,23 @@ const (
 	CodeInvalidTelegram = "invalid_telegram_username"
 	CodeTelegramTaken   = "telegram_username_taken"
 	CodeTelegramChanged = "telegram_username_changed"
+	CodePhoneChanged    = "phone_changed"
 )
 
 // ParentCard is what the parents of a teacher's students see of them (spec
 // 12.7), on the teacher's own profile. The phone and the photo are the
-// school's to set; the Telegram username is the teacher's.
+// school's to set; the Telegram username is the teacher's. Where the school's
+// records give no phone, the teacher may show the one they sign in with.
 type ParentCard struct {
-	Phone            *string `json:"phone"`
+	Phone *string `json:"phone"`
+	// PhoneToShow is the number they sign in with, which parents would see if
+	// they agreed (PUT /v1/me/parent-phone); null when phone is there already
+	// or it isn't to be shown.
+	PhoneToShow *string `json:"phone_to_show"`
+	// PhoneShownByTeacher: phone is there because they agreed, and they can
+	// take it back.
+	PhoneShownByTeacher bool `json:"phone_shown_by_teacher"`
+
 	TelegramUsername *string `json:"telegram_username"`
 	PhotoURL         *string `json:"photo_url"`
 	// TelegramToConfirm is a username the teacher saved and hasn't said is
@@ -41,7 +51,10 @@ func (s *Service) parentCard(ctx context.Context, p people.Person) (*ParentCard,
 	if !ok {
 		return nil, nil
 	}
-	var out ParentCard
+	out := ParentCard{PhoneShownByTeacher: c.ShownByThem}
+	if c.ToShow != "" {
+		out.PhoneToShow = &c.ToShow
+	}
 	if c.Phone != "" {
 		out.Phone = &c.Phone
 	}
@@ -56,6 +69,36 @@ func (s *Service) parentCard(ctx context.Context, p people.Person) (*ParentCard,
 		out.PhotoURL = &u
 	}
 	return &out, nil
+}
+
+// showPhone lets parents see the number the teacher signs in with, or (null)
+// takes it back.
+func (h *Handler) showPhone(w http.ResponseWriter, r *http.Request) {
+	p, _ := PrincipalFrom(r.Context())
+	var req struct {
+		Phone *string `json:"phone"`
+	}
+	if !httpx.DecodeJSON(w, r, &req) {
+		return
+	}
+	phone := ""
+	if req.Phone != nil {
+		phone = *req.Phone
+	}
+	err := people.ErrNotFound
+	if p.Kind == people.KindTeacher {
+		err = h.svc.people.ShowPhone(r.Context(), p.ID, phone)
+	}
+	switch {
+	case errors.Is(err, people.ErrPhoneChanged):
+		httpx.WriteError(w, r, http.StatusConflict, CodePhoneChanged, "this isn't the number you sign in with, or it can't be shown: look at it again")
+	case errors.Is(err, people.ErrNotFound):
+		httpx.WriteError(w, r, http.StatusForbidden, httpx.CodeForbidden, "only for teachers with groups: parents see it")
+	case err != nil:
+		h.internal(w, r, "show phone", err)
+	default:
+		h.me(w, r)
+	}
 }
 
 // setTelegramUsername saves the username parents write to; null or "" takes it

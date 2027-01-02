@@ -27,13 +27,14 @@ var (
 
 // recordAnswers writes the answered questions of an assessment (a checked
 // one keeps its row).
-func recordAnswers(ctx context.Context, q *roadmapdb.Queries, student int32, assessment pgtype.UUID, answers map[string]*string, timesJSON []byte, questions map[string]practice.PackageQuestion, at time.Time) error {
+func recordAnswers(ctx context.Context, q *roadmapdb.Queries, who Who, assessment pgtype.UUID, answers map[string]*string, timesJSON []byte, questions map[string]practice.PackageQuestion, at time.Time) error {
 	times := map[string]int{}
 	if len(timesJSON) > 0 {
 		if err := json.Unmarshal(timesJSON, &times); err != nil {
 			return fmt.Errorf("stored times: %w", err)
 		}
 	}
+	student, teacher := who.ids()
 	for qid, a := range answers {
 		pq, ok := questions[qid]
 		if !ok || pq.Own || a == nil || strings.TrimSpace(*a) == "" {
@@ -48,7 +49,7 @@ func recordAnswers(ctx context.Context, q *roadmapdb.Queries, student int32, ass
 			secs = pgtype.Int4{Int32: int32(min(t, maxSeconds)), Valid: true} //nolint:gosec // bounded above
 		}
 		if _, err := q.InsertAnswer(ctx, roadmapdb.InsertAnswerParams{
-			Student: student, QuestionID: u, AssessmentID: assessment, Answer: strings.TrimSpace(*a),
+			Student: student, Teacher: teacher, QuestionID: u, AssessmentID: assessment, Answer: strings.TrimSpace(*a),
 			Correct: pq.Correct(*a), Seconds: secs, AnsweredAt: pgtype.Timestamptz{Time: at, Valid: true},
 		}); err != nil {
 			return err
@@ -142,8 +143,9 @@ func (s *Service) Check(ctx context.Context, who Who, id, questionID, answer str
 		if seconds > 0 {
 			secs = pgtype.Int4{Int32: int32(min(seconds, maxSeconds)), Valid: true} //nolint:gosec // bounded above
 		}
+		student, teacher := who.ids()
 		n, err := q.InsertAnswer(ctx, roadmapdb.InsertAnswerParams{
-			Student: who.ID, QuestionID: qid, AssessmentID: row.ID, Answer: answer, Correct: out.Correct, Seconds: secs,
+			Student: student, Teacher: teacher, QuestionID: qid, AssessmentID: row.ID, Answer: answer, Correct: out.Correct, Seconds: secs,
 			AnsweredAt: pgtype.Timestamptz{Time: time.Now(), Valid: true},
 		})
 		if err != nil {
@@ -191,7 +193,7 @@ func (s *Service) BackfillAnswers(ctx context.Context) (int, error) {
 		if err != nil {
 			return added, err
 		}
-		if err := recordAnswers(ctx, q, r.StudentClientID, r.ID, answers, r.Times, questions, r.FinishedAt.Time); err != nil {
+		if err := recordAnswers(ctx, q, ownerOf(roadmapdb.RoadmapAssessment{StudentClientID: r.StudentClientID, TeacherID: r.TeacherID}), r.ID, answers, r.Times, questions, r.FinishedAt.Time); err != nil {
 			return added, err
 		}
 		after, err := q.CheckedAnswers(ctx, r.ID)
@@ -204,8 +206,9 @@ func (s *Service) BackfillAnswers(ctx context.Context) (int, error) {
 }
 
 // SavedQuestions are a student's saved questions, newest first.
-func (s *Service) SavedQuestions(ctx context.Context, student int32) ([]string, error) {
-	ids, err := roadmapdb.New(s.pool).SavedQuestionIDs(ctx, student)
+func (s *Service) SavedQuestions(ctx context.Context, who Who) ([]string, error) {
+	student, teacher := who.ids()
+	ids, err := roadmapdb.New(s.pool).SavedQuestionIDs(ctx, roadmapdb.SavedQuestionIDsParams{Student: student, Teacher: teacher})
 	if err != nil {
 		return nil, err
 	}
@@ -213,14 +216,15 @@ func (s *Service) SavedQuestions(ctx context.Context, student int32) ([]string, 
 }
 
 // SaveQuestion saves a question (an approved one) or unsaves it.
-func (s *Service) SaveQuestion(ctx context.Context, student int32, id string, on bool) error {
+func (s *Service) SaveQuestion(ctx context.Context, who Who, id string, on bool) error {
 	u, ok := parseUUID(id)
 	if !ok {
 		return ErrNotFound
 	}
 	q := roadmapdb.New(s.pool)
+	student, teacher := who.ids()
 	if !on {
-		return q.UnsaveQuestion(ctx, roadmapdb.UnsaveQuestionParams{Student: student, QuestionID: u})
+		return q.UnsaveQuestion(ctx, roadmapdb.UnsaveQuestionParams{Student: student, Teacher: teacher, QuestionID: u})
 	}
 	found, err := s.bank.BankQuestions(ctx, []string{id})
 	if err != nil {
@@ -233,5 +237,5 @@ func (s *Service) SaveQuestion(ctx context.Context, student int32, id string, on
 	if _, ok := found[id]; !ok || held[id] {
 		return ErrNotFound
 	}
-	return q.SaveQuestion(ctx, roadmapdb.SaveQuestionParams{Student: student, QuestionID: u})
+	return q.SaveQuestion(ctx, roadmapdb.SaveQuestionParams{Student: student, Teacher: teacher, QuestionID: u})
 }

@@ -40,8 +40,8 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/practice/tests", h.require(h.catalog))
 	mux.HandleFunc("GET /v1/practice/tests/{code}/package", h.require(h.download))
 	mux.HandleFunc("GET /v1/practice/tests/{code}/stats", h.require(h.questionStats))
-	mux.HandleFunc("POST /v1/practice/attempts", h.require(h.student(h.saveAttempt)))
-	mux.HandleFunc("GET /v1/me/practice/attempts", h.require(h.student(h.myAttempts)))
+	mux.HandleFunc("POST /v1/practice/attempts", h.require(h.taker(h.saveAttempt)))
+	mux.HandleFunc("GET /v1/me/practice/attempts", h.require(h.taker(h.myAttempts)))
 	mux.HandleFunc("GET /v1/teacher/groups/{id}/practice", h.require(h.groupPractice))
 	mux.HandleFunc("GET /v1/me/parked", h.require(h.student(h.myParked)))
 	mux.HandleFunc("PUT /v1/me/parked/{id}", h.require(h.student(h.saveParked)))
@@ -121,7 +121,7 @@ func (h *Handler) questionStats(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (h *Handler) saveAttempt(w http.ResponseWriter, r *http.Request, student int32) {
+func (h *Handler) saveAttempt(w http.ResponseWriter, r *http.Request, by Taker) {
 	var in AttemptInput
 	if !httpx.DecodeJSON(w, r, &in) {
 		return
@@ -129,7 +129,7 @@ func (h *Handler) saveAttempt(w http.ResponseWriter, r *http.Request, student in
 	if h.enrolledOnly(w, r, in.Test) {
 		return
 	}
-	a, err := h.svc.SaveAttempt(r.Context(), student, in)
+	a, err := h.svc.SaveAttemptOf(r.Context(), by, in)
 	var bad *AttemptError
 	switch {
 	case errors.As(err, &bad):
@@ -143,8 +143,8 @@ func (h *Handler) saveAttempt(w http.ResponseWriter, r *http.Request, student in
 	}
 }
 
-func (h *Handler) myAttempts(w http.ResponseWriter, r *http.Request, student int32) {
-	attempts, err := h.svc.StudentAttempts(r.Context(), student)
+func (h *Handler) myAttempts(w http.ResponseWriter, r *http.Request, by Taker) {
+	attempts, err := h.svc.AttemptsOf(r.Context(), by)
 	if err != nil {
 		h.internal(w, r, "my attempts", err)
 		return
@@ -318,6 +318,14 @@ func (h *Handler) teacherGroup(w http.ResponseWriter, r *http.Request) (teacher,
 	}
 	y, m, d := time.Now().In(h.location).Date()
 	return p.ID, int32(id), time.Date(y, m, d, 0, 0, 0, 0, time.UTC), true
+}
+
+// taker is who is signed in, as who takes a test: students and teachers do.
+func (h *Handler) taker(next func(http.ResponseWriter, *http.Request, Taker)) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		p, _ := auth.PrincipalFrom(r.Context())
+		next(w, r, Taker{ID: p.ID, Teacher: p.Kind == people.KindTeacher})
+	}
 }
 
 // student lets only students through.

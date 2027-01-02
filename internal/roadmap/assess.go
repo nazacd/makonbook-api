@@ -177,7 +177,7 @@ func (s *Service) Start(ctx context.Context, who Who, roadmapID, lessonID, kind 
 	case !errors.Is(err, pgx.ErrNoRows):
 		return Assessment{}, err
 	}
-	seenIDs, err := q.SeenQuestions(ctx, who.ID)
+	seenIDs, err := q.SeenQuestions(ctx, roadmapdb.SeenQuestionsParams{Student: pgtype.Int4{Int32: who.ID, Valid: true}})
 	if err != nil {
 		return Assessment{}, err
 	}
@@ -255,7 +255,7 @@ func (s *Service) StartAssigned(ctx context.Context, student int32, a Assigned) 
 	if err != nil {
 		return Assessment{}, err
 	}
-	p, err := s.progress(ctx, student)
+	p, err := s.progress(ctx, Who{ID: student})
 	if err != nil {
 		return Assessment{}, err
 	}
@@ -319,7 +319,7 @@ func (s *Service) Assessment(ctx context.Context, who Who, id string) (Assessmen
 	if err != nil {
 		return Assessment{}, err
 	}
-	p, err := s.progress(ctx, who.ID)
+	p, err := s.progress(ctx, who)
 	if err != nil {
 		return Assessment{}, err
 	}
@@ -340,11 +340,18 @@ func (s *Service) AssessmentOf(ctx context.Context, id string) (Assessment, erro
 	if err != nil {
 		return Assessment{}, err
 	}
-	p, err := s.progress(ctx, row.StudentClientID)
+	p, err := s.progress(ctx, ownerOf(row))
 	if err != nil {
 		return Assessment{}, err
 	}
 	return s.viewRow(ctx, row, p)
+}
+
+// mine: the assessment is the person's. A student and a teacher may have the
+// same number.
+func mine(row roadmapdb.RoadmapAssessment, who Who) bool {
+	owner := ownerOf(row)
+	return owner.ID == who.ID && owner.teacher() == who.teacher()
 }
 
 // own reads an assessment of the person's.
@@ -354,7 +361,7 @@ func (s *Service) own(ctx context.Context, who Who, id string) (roadmapdb.Roadma
 		return roadmapdb.RoadmapAssessment{}, ErrNotFound
 	}
 	row, err := roadmapdb.New(s.pool).GetAssessment(ctx, u)
-	if errors.Is(err, pgx.ErrNoRows) || (err == nil && row.StudentClientID != who.ID) {
+	if errors.Is(err, pgx.ErrNoRows) || (err == nil && !mine(row, who)) {
 		return row, ErrNotFound
 	}
 	return row, err
@@ -547,7 +554,7 @@ func (s *Service) submit(ctx context.Context, who Who, id string, in Answers) (A
 		if err != nil {
 			return err
 		}
-		if err := recordAnswers(ctx, q, row.StudentClientID, row.ID, merged, times, questions, time.Now()); err != nil {
+		if err := recordAnswers(ctx, q, ownerOf(row), row.ID, merged, times, questions, time.Now()); err != nil {
 			return err
 		}
 		finished, err = q.GetAssessment(ctx, row.ID)
@@ -557,7 +564,7 @@ func (s *Service) submit(ctx context.Context, who Who, id string, in Answers) (A
 		return Assessment{}, err
 	}
 	s.awardSubmit(ctx, who, finished, run)
-	p, err := s.progress(ctx, who.ID)
+	p, err := s.progress(ctx, who)
 	if err != nil {
 		return Assessment{}, err
 	}
@@ -640,23 +647,24 @@ func marksJSON[T any](marks map[string]T) []byte {
 // transaction: a failure here loses nothing but the XP, which the backfill
 // repairs.
 func (s *Service) awardSubmit(ctx context.Context, who Who, row roadmapdb.RoadmapAssessment, run int) {
-	if s.xp == nil || !row.FinishedAt.Valid {
+	if s.xp == nil || !row.FinishedAt.Valid || !row.StudentClientID.Valid {
 		return
 	}
+	student := row.StudentClientID.Int32
 	assigned, onTime, title := false, false, ""
 	if row.AssignmentID.Valid {
 		if a, err := roadmapdb.New(s.pool).AssessmentAssignment(ctx, row.AssignmentID); err == nil {
 			assigned, onTime, title = true, !row.FinishedAt.Time.After(a.DueAt.Time), a.Title
 		}
 	}
-	s.xp(ctx, gamification.AssessmentEvent(row.StudentClientID, uuidString(row.ID), row.Kind, title, int(row.Correct.Int16), int(row.Total.Int16), int(row.Percent.Int16), run, assigned, onTime, row.FinishedAt.Time))
+	s.xp(ctx, gamification.AssessmentEvent(student, uuidString(row.ID), row.Kind, title, int(row.Correct.Int16), int(row.Total.Int16), int(row.Percent.Int16), run, assigned, onTime, row.FinishedAt.Time))
 	// A lesson's work may have finished the whole course: Graduation, once.
 	if row.AssignmentID.Valid || !row.RoadmapID.Valid || (row.Kind != kindLevelCheck && row.Kind != kindHomework) {
 		return
 	}
 	y, m, d := time.Now().UTC().Date()
 	if g, ok := s.graduated(ctx, who, row.RoadmapID.String, time.Date(y, m, d, 0, 0, 0, 0, time.UTC)); ok {
-		s.xp(ctx, gamification.GraduationEvent(row.StudentClientID, row.RoadmapID.String, g, row.FinishedAt.Time))
+		s.xp(ctx, gamification.GraduationEvent(student, row.RoadmapID.String, g, row.FinishedAt.Time))
 	}
 }
 

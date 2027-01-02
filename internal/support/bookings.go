@@ -66,7 +66,7 @@ func (s *Service) with(ctx context.Context, q *supportdb.Queries, teacher int32)
 	if err != nil {
 		return out, nil, err
 	}
-	out.SupportTeacher = &BookWith{ID: id, Name: name(t.FirstName, t.LastName), PhotoURL: photoURL(t.PhotoID), Headline: t.Headline,
+	out.SupportTeacher = &BookWith{ID: id, Name: name(t.FirstName, t.LastName), PhotoURL: teacherPhoto(t.PhotoID), Headline: t.Headline,
 		Subjects: t.Subjects, Languages: t.Languages, Room: t.Room, Online: t.Room == "" && t.MeetingLink != "", NoticeHours: int(t.NoticeHours)}
 	if out.SupportTeacher.Subjects == nil {
 		out.SupportTeacher.Subjects = []string{}

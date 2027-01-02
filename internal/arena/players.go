@@ -53,8 +53,8 @@ func (e *Engine) cards(ctx context.Context, ids []int64) (map[int64]*Card, error
 			u := r.Username.String
 			c.Username, c.Name = &u, u
 		}
-		if r.PhotoID.Valid {
-			u := "/v1/photos/" + r.PhotoID.String
+		if r.PhotoID != "" {
+			u := "/v1/photos/" + r.PhotoID
 			c.PhotoURL = &u
 		}
 		out[r.ID] = c

@@ -36,7 +36,7 @@ type Profile struct {
 }
 
 func profileOf(r supportdb.GetSupportTeacherRow) Profile {
-	p := Profile{ID: r.TeacherID, Name: name(r.FirstName, r.LastName), PhotoURL: photoURL(r.PhotoID), Office: Office{r.OfficeID, r.OfficeName},
+	p := Profile{ID: r.TeacherID, Name: name(r.FirstName, r.LastName), PhotoURL: teacherPhoto(r.PhotoID), Office: Office{r.OfficeID, r.OfficeName},
 		Headline: r.Headline, Bio: r.Bio, Subjects: r.Subjects, Languages: r.Languages, Room: r.Room, MeetingLink: r.MeetingLink,
 		NoticeHours: int(r.NoticeHours), Active: r.Active}
 	if p.Subjects == nil {

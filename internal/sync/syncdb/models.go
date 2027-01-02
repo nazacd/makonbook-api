@@ -428,15 +428,17 @@ type DataQualityIssue struct {
 }
 
 type EmailCode struct {
-	ID        int64
-	Email     string
-	Salt      []byte
-	CodeHash  []byte
-	Ip        string
-	Tries     int16
-	CreatedAt pgtype.Timestamptz
-	ExpiresAt pgtype.Timestamptz
-	UsedAt    pgtype.Timestamptz
+	ID         int64
+	Email      string
+	Salt       []byte
+	CodeHash   []byte
+	Ip         string
+	Tries      int16
+	CreatedAt  pgtype.Timestamptz
+	ExpiresAt  pgtype.Timestamptz
+	UsedAt     pgtype.Timestamptz
+	PersonKind pgtype.Text
+	PersonID   pgtype.Int4
 }
 
 type Enrollment struct {
@@ -1399,7 +1401,7 @@ type PlacementAttempt struct {
 
 type PracticeAttempt struct {
 	ID              pgtype.UUID
-	StudentClientID int32
+	StudentClientID pgtype.Int4
 	TestID          pgtype.UUID
 	TestVersion     int32
 	Sections        []string
@@ -1408,6 +1410,7 @@ type PracticeAttempt struct {
 	Answers         []byte
 	Scores          []byte
 	ReceivedAt      pgtype.Timestamptz
+	TeacherID       pgtype.Int4
 }
 
 type PracticeImage struct {
@@ -1564,13 +1567,14 @@ type QuestionAiReview struct {
 
 type QuestionAnswer struct {
 	ID              int64
-	StudentClientID int32
+	StudentClientID pgtype.Int4
 	QuestionID      pgtype.UUID
 	AssessmentID    pgtype.UUID
 	Answer          string
 	Correct         bool
 	Seconds         pgtype.Int4
 	AnsweredAt      pgtype.Timestamptz
+	TeacherID       pgtype.Int4
 }
 
 type QuestionVersion struct {
@@ -1734,7 +1738,7 @@ type ReviewBot struct {
 
 type RoadmapAssessment struct {
 	ID              pgtype.UUID
-	StudentClientID int32
+	StudentClientID pgtype.Int4
 	RoadmapID       pgtype.Text
 	LessonID        pgtype.Text
 	Kind            string
@@ -1752,6 +1756,7 @@ type RoadmapAssessment struct {
 	CompetitionID   pgtype.UUID
 	Marks           []byte
 	MarkNotes       []byte
+	TeacherID       pgtype.Int4
 }
 
 type RoadmapChoice struct {
@@ -1901,9 +1906,10 @@ type SatTeacherMerge struct {
 }
 
 type SavedQuestion struct {
-	StudentClientID int32
+	StudentClientID pgtype.Int4
 	QuestionID      pgtype.UUID
 	SavedAt         pgtype.Timestamptz
+	TeacherID       pgtype.Int4
 }
 
 type ScheduleItem struct {
@@ -2156,6 +2162,8 @@ type Teacher struct {
 	PhoneSaidTheirs     pgtype.Bool
 	PhoneSaidBy         pgtype.Text
 	PhoneSaidAt         pgtype.Timestamptz
+	PhoneShown          pgtype.Text
+	PhoneShownAt        pgtype.Timestamptz
 }
 
 type TeacherPortrait struct {

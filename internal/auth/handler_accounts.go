@@ -30,6 +30,7 @@ const (
 	CodeGoogleUnavailable   = "google_unavailable"
 	CodeInvalidEmail        = "invalid_email"
 	CodeEmailTaken          = "email_taken"
+	CodeEmailSame           = "email_same"
 	CodeEmailUnavailable    = "email_unavailable"
 	CodeTelegramUnavailable = "telegram_unavailable"
 	CodeTelegramNoPhone     = "telegram_no_phone"
@@ -59,9 +60,12 @@ func (h *Handler) registerAccounts(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/me/phone/start", h.RequireAllowingDefaultPassword(h.myPhoneStart))
 	mux.HandleFunc("POST /v1/me/phone/verify", h.RequireAllowingDefaultPassword(h.myPhoneVerify))
 	mux.HandleFunc("POST /v1/me/phone/telegram", h.Require(h.myPhoneTelegram))
+	mux.HandleFunc("POST /v1/me/email/start", h.Require(h.myEmailStart))
+	mux.HandleFunc("POST /v1/me/email/verify", h.Require(h.myEmailVerify))
 	mux.HandleFunc("PUT /v1/me/profile", h.Require(h.setProfile))
 	mux.HandleFunc("PUT /v1/me/telegram-username", h.Require(h.setTelegramUsername))
 	mux.HandleFunc("POST /v1/me/telegram-username/confirm", h.Require(h.confirmTelegramUsername))
+	mux.HandleFunc("PUT /v1/me/parent-phone", h.Require(h.showPhone))
 	mux.HandleFunc("PUT /v1/me/ai-permission", h.RequireAllowingDefaultPassword(h.setAIPermission))
 	mux.HandleFunc("PUT /v1/me/chat-rules", h.RequireAllowingDefaultPassword(h.acceptChatRules))
 	mux.HandleFunc("GET "+photoPath+"{id}", h.servePhoto)
@@ -119,6 +123,38 @@ func (h *Handler) emailStart(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	httpx.WriteJSON(w, r, http.StatusOK, map[string]int{"resend_in": int(ResendAfter.Seconds()), "expires_in": int(CodeTTL.Seconds())})
+}
+
+// myEmailStart sends a code to the address a signed-in person wants.
+func (h *Handler) myEmailStart(w http.ResponseWriter, r *http.Request) {
+	p, _ := PrincipalFrom(r.Context())
+	req, ok := h.emailRequest(w, r)
+	if !ok {
+		return
+	}
+	err := h.svc.StartMyEmail(r.Context(), p, req.Email, httpx.ClientIP(r, h.trustProxy))
+	if h.limited(w, r, err) || h.accountsError(w, r, "send email code", err) {
+		return
+	}
+	httpx.WriteJSON(w, r, http.StatusOK, map[string]int{"resend_in": int(ResendAfter.Seconds()), "expires_in": int(CodeTTL.Seconds())})
+}
+
+// myEmailVerify makes the address theirs and answers the profile.
+func (h *Handler) myEmailVerify(w http.ResponseWriter, r *http.Request) {
+	p, _ := PrincipalFrom(r.Context())
+	req, ok := h.emailRequest(w, r)
+	if !ok {
+		return
+	}
+	err := h.svc.VerifyMyEmail(r.Context(), p, req.Email, req.Code)
+	if errors.Is(err, ErrEmailTaken) {
+		httpx.WriteError(w, r, http.StatusConflict, CodeEmailTaken, "another account signs in with this email")
+		return
+	}
+	if h.codeError(w, r, err) || h.accountsError(w, r, "change email", err) {
+		return
+	}
+	h.me(w, r)
 }
 
 type emailNew struct {
@@ -606,6 +642,8 @@ func (h *Handler) accountsError(w http.ResponseWriter, r *http.Request, what str
 		httpx.WriteError(w, r, http.StatusConflict, CodeGoogleTaken, err.Error())
 	case errors.Is(err, ErrEmailTaken):
 		httpx.WriteError(w, r, http.StatusConflict, CodeEmailTaken, err.Error())
+	case errors.Is(err, ErrSameEmail):
+		httpx.WriteError(w, r, http.StatusConflict, CodeEmailSame, err.Error())
 	case errors.Is(err, ErrPhotoTooLarge):
 		httpx.WriteError(w, r, http.StatusRequestEntityTooLarge, CodePhotoTooLarge, err.Error())
 	case errors.Is(err, ErrInvalidPhoto):

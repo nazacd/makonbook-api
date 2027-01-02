@@ -38,7 +38,7 @@ const (
 
 const (
 	maxTitle     = 120
-	maxGiven     = 60 // questions of one homework (spec 23.1)
+	maxGiven     = 500 // questions of one homework (spec 23.1)
 	fileLinkTime = 15 * time.Minute
 	setPrefix    = practice.OwnFigures // every file of a set is under it
 )

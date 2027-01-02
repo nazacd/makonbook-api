@@ -10,7 +10,6 @@ import (
 	"unicode/utf8"
 
 	"github.com/nazacd/makonbook-api/internal/auth"
-	"github.com/nazacd/makonbook-api/internal/people"
 	"github.com/nazacd/makonbook-api/internal/platform/httpx"
 	"github.com/nazacd/makonbook-api/internal/practice"
 	"github.com/nazacd/makonbook-api/internal/roadmap"
@@ -28,28 +27,29 @@ const (
 )
 
 func (h *Handler) registerPractice(mux *http.ServeMux) {
-	mux.HandleFunc("GET /v1/me/practice/topics", h.requireContent(h.student(h.practiceTopics)))
-	mux.HandleFunc("GET /v1/me/practice/questions", h.requireContent(h.student(h.practiceQuestions)))
-	mux.HandleFunc("GET /v1/me/practice/sets", h.requireContent(h.student(h.practiceSets)))
-	mux.HandleFunc("POST /v1/me/practice/sets", h.requireContent(h.student(h.startPractice)))
-	mux.HandleFunc("DELETE /v1/me/practice/sets/{id}", h.requireContent(h.student(h.discardPractice)))
-	mux.HandleFunc("POST /v1/me/assessments/{id}/check", h.requireContent(h.student(h.checkQuestion)))
-	mux.HandleFunc("GET /v1/me/practice/stats", h.requireContent(h.student(h.practiceStats)))
-	mux.HandleFunc("GET /v1/me/practice/saved", h.requireContent(h.student(h.savedQuestions)))
-	mux.HandleFunc("PUT /v1/me/practice/saved/{id}", h.requireContent(h.student(h.saveQuestion(true))))
-	mux.HandleFunc("DELETE /v1/me/practice/saved/{id}", h.requireContent(h.student(h.saveQuestion(false))))
+	mux.HandleFunc("GET /v1/me/practice/topics", h.requireContent(h.practising(h.practiceTopics)))
+	mux.HandleFunc("GET /v1/me/practice/questions", h.requireContent(h.practising(h.practiceQuestions)))
+	mux.HandleFunc("GET /v1/me/practice/sets", h.requireContent(h.practising(h.practiceSets)))
+	mux.HandleFunc("POST /v1/me/practice/sets", h.requireContent(h.practising(h.startPractice)))
+	mux.HandleFunc("DELETE /v1/me/practice/sets/{id}", h.requireContent(h.practising(h.discardPractice)))
+	mux.HandleFunc("POST /v1/me/assessments/{id}/check", h.requireContent(h.practising(h.checkQuestion)))
+	mux.HandleFunc("GET /v1/me/practice/stats", h.requireContent(h.practising(h.practiceStats)))
+	mux.HandleFunc("GET /v1/me/practice/saved", h.requireContent(h.practising(h.savedQuestions)))
+	mux.HandleFunc("PUT /v1/me/practice/saved/{id}", h.requireContent(h.practising(h.saveQuestion(true))))
+	mux.HandleFunc("DELETE /v1/me/practice/saved/{id}", h.requireContent(h.practising(h.saveQuestion(false))))
 }
 
-// student lets only students through.
-func (h *Handler) student(next func(http.ResponseWriter, *http.Request, auth.Principal)) http.HandlerFunc {
+// practising lets students and teachers through (spec 9.7): each works on
+// their own sets.
+func (h *Handler) practising(next func(http.ResponseWriter, *http.Request, auth.Principal)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		p, _ := auth.PrincipalFrom(r.Context())
-		if p.Kind != people.KindStudent {
-			httpx.WriteError(w, r, http.StatusForbidden, httpx.CodeForbidden, "only students practise")
-			return
-		}
 		next(w, r, p)
 	}
+}
+
+func whoOf(p auth.Principal) roadmap.Who {
+	return roadmap.Who{Kind: p.Kind, ID: p.ID, Registered: p.Registered}
 }
 
 func (h *Handler) practiceTopics(w http.ResponseWriter, r *http.Request, _ auth.Principal) {
@@ -88,7 +88,7 @@ func (h *Handler) practiceQuestions(w http.ResponseWriter, r *http.Request, p au
 		h.fail(w, r, "practice questions", err)
 		return
 	}
-	done, err := h.svc.roadmap.FinishedQuestions(r.Context(), p.ID)
+	done, err := h.svc.roadmap.FinishedQuestions(r.Context(), whoOf(p))
 	if err != nil {
 		h.fail(w, r, "finished questions", err)
 		return
@@ -103,7 +103,7 @@ func (h *Handler) practiceQuestions(w http.ResponseWriter, r *http.Request, p au
 }
 
 func (h *Handler) practiceSets(w http.ResponseWriter, r *http.Request, p auth.Principal) {
-	sets, err := h.svc.roadmap.PracticeSets(r.Context(), p.ID, 50)
+	sets, err := h.svc.roadmap.PracticeSets(r.Context(), whoOf(p), 50)
 	if err != nil {
 		h.fail(w, r, "practice sets", err)
 		return
@@ -116,7 +116,7 @@ func (h *Handler) startPractice(w http.ResponseWriter, r *http.Request, p auth.P
 	if !httpx.DecodeJSON(w, r, &in) {
 		return
 	}
-	a, err := h.svc.roadmap.StartPractice(r.Context(), p.ID, in)
+	a, err := h.svc.roadmap.StartPractice(r.Context(), whoOf(p), in)
 	var bad *roadmap.PracticeError
 	switch {
 	case errors.Is(err, roadmap.ErrPracticeOpen):
@@ -139,7 +139,7 @@ func (h *Handler) startPractice(w http.ResponseWriter, r *http.Request, p auth.P
 }
 
 func (h *Handler) discardPractice(w http.ResponseWriter, r *http.Request, p auth.Principal) {
-	if err := h.svc.roadmap.DiscardPractice(r.Context(), p.ID, r.PathValue("id")); err != nil {
+	if err := h.svc.roadmap.DiscardPractice(r.Context(), whoOf(p), r.PathValue("id")); err != nil {
 		h.fail(w, r, "discard practice", err)
 		return
 	}
@@ -156,7 +156,7 @@ func (h *Handler) checkQuestion(w http.ResponseWriter, r *http.Request, p auth.P
 	if !httpx.DecodeJSON(w, r, &in) {
 		return
 	}
-	c, err := h.svc.roadmap.Check(r.Context(), roadmap.Who{ID: p.ID}, r.PathValue("id"), in.QuestionID, in.Answer, in.Seconds)
+	c, err := h.svc.roadmap.Check(r.Context(), whoOf(p), r.PathValue("id"), in.QuestionID, in.Answer, in.Seconds)
 	switch {
 	case errors.Is(err, roadmap.ErrAlreadyChecked):
 		httpx.WriteError(w, r, http.StatusConflict, CodeAlreadyChecked, err.Error())
@@ -172,7 +172,7 @@ func (h *Handler) checkQuestion(w http.ResponseWriter, r *http.Request, p auth.P
 }
 
 func (h *Handler) practiceStats(w http.ResponseWriter, r *http.Request, p auth.Principal) {
-	st, err := h.svc.roadmap.Stats(r.Context(), p.ID, time.Now(), h.location)
+	st, err := h.svc.roadmap.Stats(r.Context(), whoOf(p), time.Now(), h.location)
 	if err != nil {
 		h.fail(w, r, "practice stats", err)
 		return
@@ -182,7 +182,7 @@ func (h *Handler) practiceStats(w http.ResponseWriter, r *http.Request, p auth.P
 
 // savedQuestions lists the saved questions as previews, newest first.
 func (h *Handler) savedQuestions(w http.ResponseWriter, r *http.Request, p auth.Principal) {
-	ids, err := h.svc.roadmap.SavedQuestions(r.Context(), p.ID)
+	ids, err := h.svc.roadmap.SavedQuestions(r.Context(), whoOf(p))
 	if err != nil {
 		h.fail(w, r, "saved questions", err)
 		return
@@ -197,7 +197,7 @@ func (h *Handler) savedQuestions(w http.ResponseWriter, r *http.Request, p auth.
 
 func (h *Handler) saveQuestion(on bool) func(http.ResponseWriter, *http.Request, auth.Principal) {
 	return func(w http.ResponseWriter, r *http.Request, p auth.Principal) {
-		if err := h.svc.roadmap.SaveQuestion(r.Context(), p.ID, r.PathValue("id"), on); err != nil {
+		if err := h.svc.roadmap.SaveQuestion(r.Context(), whoOf(p), r.PathValue("id"), on); err != nil {
 			h.fail(w, r, "save question", err)
 			return
 		}

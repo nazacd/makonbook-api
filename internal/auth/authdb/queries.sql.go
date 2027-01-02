@@ -551,17 +551,19 @@ func (q *Queries) InsertAppleLink(ctx context.Context, arg InsertAppleLinkParams
 }
 
 const insertEmailCode = `-- name: InsertEmailCode :exec
-INSERT INTO email_codes (email, salt, code_hash, ip, created_at, expires_at)
-VALUES ($1, $2, $3, $4, $5, $6)
+INSERT INTO email_codes (email, salt, code_hash, ip, created_at, expires_at, person_kind, person_id)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
 `
 
 type InsertEmailCodeParams struct {
-	Email     string
-	Salt      []byte
-	CodeHash  []byte
-	Ip        string
-	CreatedAt pgtype.Timestamptz
-	ExpiresAt pgtype.Timestamptz
+	Email      string
+	Salt       []byte
+	CodeHash   []byte
+	Ip         string
+	CreatedAt  pgtype.Timestamptz
+	ExpiresAt  pgtype.Timestamptz
+	PersonKind pgtype.Text
+	PersonID   pgtype.Int4
 }
 
 func (q *Queries) InsertEmailCode(ctx context.Context, arg InsertEmailCodeParams) error {
@@ -572,6 +574,8 @@ func (q *Queries) InsertEmailCode(ctx context.Context, arg InsertEmailCodeParams
 		arg.Ip,
 		arg.CreatedAt,
 		arg.ExpiresAt,
+		arg.PersonKind,
+		arg.PersonID,
 	)
 	return err
 }
@@ -762,9 +766,47 @@ func (q *Queries) KeepAppleToken(ctx context.Context, arg KeepAppleTokenParams) 
 	return result.RowsAffected(), nil
 }
 
+const latestEmailChange = `-- name: LatestEmailChange :one
+SELECT id, salt, code_hash, tries, created_at, expires_at, used_at
+FROM email_codes WHERE email = $1 AND person_kind = $2::text AND person_id = $3::int
+ORDER BY id DESC LIMIT 1
+`
+
+type LatestEmailChangeParams struct {
+	Email      string
+	PersonKind string
+	PersonID   int32
+}
+
+type LatestEmailChangeRow struct {
+	ID        int64
+	Salt      []byte
+	CodeHash  []byte
+	Tries     int16
+	CreatedAt pgtype.Timestamptz
+	ExpiresAt pgtype.Timestamptz
+	UsedAt    pgtype.Timestamptz
+}
+
+// The latest code this person asked for, to make the address theirs.
+func (q *Queries) LatestEmailChange(ctx context.Context, arg LatestEmailChangeParams) (LatestEmailChangeRow, error) {
+	row := q.db.QueryRow(ctx, latestEmailChange, arg.Email, arg.PersonKind, arg.PersonID)
+	var i LatestEmailChangeRow
+	err := row.Scan(
+		&i.ID,
+		&i.Salt,
+		&i.CodeHash,
+		&i.Tries,
+		&i.CreatedAt,
+		&i.ExpiresAt,
+		&i.UsedAt,
+	)
+	return i, err
+}
+
 const latestEmailCode = `-- name: LatestEmailCode :one
 SELECT id, salt, code_hash, tries, created_at, expires_at, used_at
-FROM email_codes WHERE email = $1
+FROM email_codes WHERE email = $1 AND person_id IS NULL
 ORDER BY id DESC LIMIT 1
 `
 
@@ -778,6 +820,7 @@ type LatestEmailCodeRow struct {
 	UsedAt    pgtype.Timestamptz
 }
 
+// The latest code to sign in or up with; those sent to change an email aren't.
 func (q *Queries) LatestEmailCode(ctx context.Context, email string) (LatestEmailCodeRow, error) {
 	row := q.db.QueryRow(ctx, latestEmailCode, email)
 	var i LatestEmailCodeRow

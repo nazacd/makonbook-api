@@ -41,12 +41,12 @@ ON CONFLICT DO NOTHING;
 SELECT coalesce(lesson_id, '')::text AS lesson_id, kind, coalesce(homework_index, -1)::int AS homework_index,
        max(percent)::int AS best
 FROM roadmap_assessments
-WHERE student_client_id = @student AND finished_at IS NOT NULL AND lesson_id IS NOT NULL
+WHERE student_client_id = @student::int AND finished_at IS NOT NULL AND lesson_id IS NOT NULL
 GROUP BY lesson_id, kind, homework_index;
 
 -- Progress of several students at once (a group's, for its teachers).
 -- name: ProgressOf :many
-SELECT student_client_id, coalesce(lesson_id, '')::text AS lesson_id, kind,
+SELECT student_client_id::int AS student_client_id, coalesce(lesson_id, '')::text AS lesson_id, kind,
        coalesce(homework_index, -1)::int AS homework_index, max(percent)::int AS best
 FROM roadmap_assessments
 WHERE student_client_id = ANY (@students::int[]) AND finished_at IS NOT NULL AND lesson_id IS NOT NULL
@@ -54,14 +54,14 @@ GROUP BY student_client_id, lesson_id, kind, homework_index;
 
 -- name: LessonAssessments :many
 SELECT * FROM roadmap_assessments
-WHERE student_client_id = @student AND lesson_id = @lesson_id
+WHERE student_client_id = @student::int AND lesson_id = @lesson_id
 ORDER BY created_at, id;
 
 -- The unfinished one of a lesson's level check or homework set: an assigned
 -- one first (spec 23.3), then the roadmap's own.
 -- name: OpenAssessment :one
 SELECT * FROM roadmap_assessments
-WHERE student_client_id = @student AND lesson_id = @lesson_id::text AND kind = @kind
+WHERE student_client_id = @student::int AND lesson_id = @lesson_id::text AND kind = @kind
   AND coalesce(homework_index, -1) = @homework_index::int AND finished_at IS NULL
 ORDER BY assignment_id IS NULL, created_at
 LIMIT 1;
@@ -70,20 +70,20 @@ LIMIT 1;
 -- may have lost a race to.
 -- name: OpenOwnAssessment :one
 SELECT * FROM roadmap_assessments
-WHERE student_client_id = @student AND lesson_id = @lesson_id::text AND kind = @kind
+WHERE student_client_id = @student::int AND lesson_id = @lesson_id::text AND kind = @kind
   AND coalesce(homework_index, -1) = @homework_index::int AND finished_at IS NULL AND assignment_id IS NULL;
 
 -- name: OpenAssigned :one
 SELECT * FROM roadmap_assessments
-WHERE student_client_id = @student AND assignment_id = @assignment_id AND finished_at IS NULL;
+WHERE student_client_id = @student::int AND assignment_id = @assignment_id AND finished_at IS NULL;
 
 -- Questions the student has had in any roadmap assessment.
 -- name: SeenQuestions :many
-SELECT DISTINCT unnest(question_ids)::uuid AS id FROM roadmap_assessments WHERE student_client_id = @student;
+SELECT DISTINCT unnest(question_ids)::uuid AS id FROM roadmap_assessments WHERE (student_client_id = sqlc.narg('student')::int OR teacher_id = sqlc.narg('teacher')::int);
 
 -- name: InsertAssessment :one
 INSERT INTO roadmap_assessments (student_client_id, roadmap_id, lesson_id, kind, homework_index, question_ids, assignment_id)
-VALUES (@student, @roadmap_id, @lesson_id, @kind, @homework_index, @question_ids::uuid[], @assignment_id)
+VALUES (@student::int, @roadmap_id, @lesson_id, @kind, @homework_index, @question_ids::uuid[], @assignment_id)
 ON CONFLICT (student_client_id, coalesce(lesson_id, ''), kind, coalesce(homework_index, -1),
              coalesce(assignment_id, '00000000-0000-0000-0000-000000000000'::uuid)) WHERE finished_at IS NULL AND kind <> 'competition' DO NOTHING
 RETURNING *;
@@ -125,36 +125,38 @@ ON CONFLICT (slug) DO UPDATE SET content_type = excluded.content_type, body = ex
 
 -- Practice sets (spec 22.8) ----------------------------------------------------
 
+-- These are a student's or a teacher's (spec 9.7): one of student and teacher
+-- is given, the other is null.
+
 -- name: InsertPractice :one
-INSERT INTO roadmap_assessments (student_client_id, kind, question_ids, practice)
-VALUES (@student, 'practice', @question_ids::uuid[], @practice)
-ON CONFLICT (student_client_id, coalesce(lesson_id, ''), kind, coalesce(homework_index, -1),
-             coalesce(assignment_id, '00000000-0000-0000-0000-000000000000'::uuid)) WHERE finished_at IS NULL AND kind <> 'competition' DO NOTHING
+INSERT INTO roadmap_assessments (student_client_id, teacher_id, kind, question_ids, practice)
+VALUES (sqlc.narg('student'), sqlc.narg('teacher'), 'practice', @question_ids::uuid[], @practice)
+ON CONFLICT DO NOTHING
 RETURNING *;
 
 -- name: OpenPractice :one
-SELECT * FROM roadmap_assessments WHERE student_client_id = @student AND kind = 'practice' AND finished_at IS NULL;
+SELECT * FROM roadmap_assessments WHERE (student_client_id = sqlc.narg('student')::int OR teacher_id = sqlc.narg('teacher')::int) AND kind = 'practice' AND finished_at IS NULL;
 
 -- name: DiscardPractice :execrows
-DELETE FROM roadmap_assessments WHERE id = @id AND student_client_id = @student AND kind = 'practice' AND finished_at IS NULL;
+DELETE FROM roadmap_assessments WHERE id = @id AND (student_client_id = sqlc.narg('student')::int OR teacher_id = sqlc.narg('teacher')::int) AND kind = 'practice' AND finished_at IS NULL;
 
 -- A student's practice sets, newest first.
 -- name: PracticeSets :many
 SELECT id, practice, cardinality(question_ids)::int AS questions, created_at, finished_at, correct, total, percent
-FROM roadmap_assessments WHERE student_client_id = @student AND kind = 'practice'
+FROM roadmap_assessments WHERE (student_client_id = sqlc.narg('student')::int OR teacher_id = sqlc.narg('teacher')::int) AND kind = 'practice'
 ORDER BY created_at DESC LIMIT @lim;
 
 -- Questions the student finished in any assessment, and whether they got
 -- each right the last time is worked out by the caller.
 -- name: FinishedQuestions :many
 SELECT DISTINCT unnest(question_ids)::uuid AS id FROM roadmap_assessments
-WHERE student_client_id = @student AND finished_at IS NOT NULL;
+WHERE (student_client_id = sqlc.narg('student')::int OR teacher_id = sqlc.narg('teacher')::int) AND finished_at IS NOT NULL;
 
 -- Answers (spec 22.8) ----------------------------------------------------------
 
 -- name: InsertAnswer :execrows
-INSERT INTO question_answers (student_client_id, question_id, assessment_id, answer, correct, seconds, answered_at)
-VALUES (@student, @question_id, @assessment_id, @answer, @correct, sqlc.narg(seconds), @answered_at)
+INSERT INTO question_answers (student_client_id, teacher_id, question_id, assessment_id, answer, correct, seconds, answered_at)
+VALUES (sqlc.narg('student'), sqlc.narg('teacher'), @question_id, @assessment_id, @answer, @correct, sqlc.narg(seconds), @answered_at)
 ON CONFLICT (assessment_id, question_id) DO NOTHING;
 
 -- The questions of an assessment already checked one at a time, and how.
@@ -163,24 +165,24 @@ SELECT question_id, correct FROM question_answers WHERE assessment_id = @assessm
 
 -- Finished assessments, for filling question_answers from them.
 -- name: FinishedAssessments :many
-SELECT id, student_client_id, question_ids, answers, times, finished_at FROM roadmap_assessments
+SELECT id, student_client_id, teacher_id, question_ids, answers, times, finished_at FROM roadmap_assessments
 WHERE finished_at IS NOT NULL ORDER BY finished_at;
 
 -- name: SolvedQuestions :many
-SELECT DISTINCT question_id FROM question_answers WHERE student_client_id = @student AND correct;
+SELECT DISTINCT question_id FROM question_answers WHERE (student_client_id = sqlc.narg('student')::int OR teacher_id = sqlc.narg('teacher')::int) AND correct;
 
 -- Saved questions ---------------------------------------------------------------
 
 -- name: SavedQuestionIDs :many
-SELECT question_id FROM saved_questions WHERE student_client_id = @student ORDER BY saved_at DESC;
+SELECT question_id FROM saved_questions WHERE (student_client_id = sqlc.narg('student')::int OR teacher_id = sqlc.narg('teacher')::int) ORDER BY saved_at DESC;
 
 -- name: SaveQuestion :exec
-INSERT INTO saved_questions (student_client_id, question_id)
-SELECT @student, id FROM questions WHERE id = @question_id AND status = 'approved'
+INSERT INTO saved_questions (student_client_id, teacher_id, question_id)
+SELECT sqlc.narg('student')::int, sqlc.narg('teacher')::int, id FROM questions WHERE id = @question_id AND status = 'approved'
 ON CONFLICT DO NOTHING;
 
 -- name: UnsaveQuestion :exec
-DELETE FROM saved_questions WHERE student_client_id = @student AND question_id = @question_id;
+DELETE FROM saved_questions WHERE (student_client_id = sqlc.narg('student')::int OR teacher_id = sqlc.narg('teacher')::int) AND question_id = @question_id;
 
 -- Stats (spec 22.8), school time (tz) -------------------------------------------
 
@@ -188,8 +190,8 @@ DELETE FROM saved_questions WHERE student_client_id = @student AND question_id =
 -- name: SubjectProgress :many
 SELECT q.subject,
        count(*)::int AS total,
-       count(*) FILTER (WHERE EXISTS (SELECT 1 FROM question_answers a WHERE a.student_client_id = @student AND a.question_id = q.id))::int AS attempted,
-       count(*) FILTER (WHERE EXISTS (SELECT 1 FROM question_answers a WHERE a.student_client_id = @student AND a.question_id = q.id AND a.correct))::int AS solved
+       count(*) FILTER (WHERE EXISTS (SELECT 1 FROM question_answers a WHERE (a.student_client_id = sqlc.narg('student')::int OR a.teacher_id = sqlc.narg('teacher')::int) AND a.question_id = q.id))::int AS attempted,
+       count(*) FILTER (WHERE EXISTS (SELECT 1 FROM question_answers a WHERE (a.student_client_id = sqlc.narg('student')::int OR a.teacher_id = sqlc.narg('teacher')::int) AND a.question_id = q.id AND a.correct))::int AS solved
 FROM questions q WHERE q.status = 'approved'
 GROUP BY q.subject;
 
@@ -198,18 +200,18 @@ GROUP BY q.subject;
 SELECT q.subject, q.skill, count(*)::int AS solved
 FROM questions q
 WHERE q.status = 'approved'
-  AND EXISTS (SELECT 1 FROM question_answers a WHERE a.student_client_id = @student AND a.question_id = q.id AND a.correct)
+  AND EXISTS (SELECT 1 FROM question_answers a WHERE (a.student_client_id = sqlc.narg('student')::int OR a.teacher_id = sqlc.narg('teacher')::int) AND a.question_id = q.id AND a.correct)
 GROUP BY q.subject, q.skill;
 
 -- name: AnswerTotals :one
 SELECT count(*)::int AS answers, count(*) FILTER (WHERE correct)::int AS correct,
        count(DISTINCT question_id)::int AS questions
-FROM question_answers WHERE student_client_id = @student;
+FROM question_answers WHERE (student_client_id = sqlc.narg('student')::int OR teacher_id = sqlc.narg('teacher')::int);
 
 -- Days (school time) the student answered on, newest first.
 -- name: AnswerDays :many
 SELECT DISTINCT (answered_at AT TIME ZONE @tz::text)::date AS day
-FROM question_answers WHERE student_client_id = @student
+FROM question_answers WHERE (student_client_id = sqlc.narg('student')::int OR teacher_id = sqlc.narg('teacher')::int)
 ORDER BY day DESC LIMIT 400;
 
 -- Answers by week (Monday, school time), right or wrong, and difficulty.
@@ -217,24 +219,24 @@ ORDER BY day DESC LIMIT 400;
 SELECT date_trunc('week', a.answered_at AT TIME ZONE @tz::text)::date AS week,
        a.correct, coalesce(q.difficulty, '')::text AS difficulty, count(*)::int AS n
 FROM question_answers a JOIN questions q ON q.id = a.question_id
-WHERE a.student_client_id = @student AND a.answered_at >= @since
+WHERE (a.student_client_id = sqlc.narg('student')::int OR a.teacher_id = sqlc.narg('teacher')::int) AND a.answered_at >= @since
 GROUP BY 1, 2, 3;
 
 -- Per subject and domain: answers and right ones.
 -- name: DomainAccuracy :many
 SELECT q.subject, q.domain, count(*)::int AS answers, count(*) FILTER (WHERE a.correct)::int AS correct
 FROM question_answers a JOIN questions q ON q.id = a.question_id
-WHERE a.student_client_id = @student
+WHERE (a.student_client_id = sqlc.narg('student')::int OR a.teacher_id = sqlc.narg('teacher')::int)
 GROUP BY q.subject, q.domain;
 
 -- Per subject and difficulty: answers, right ones, and seconds (where timed).
--- student 0: everyone (the site-wide averages).
+-- everyone: all students (the site-wide averages; never teachers).
 -- name: DifficultyStats :many
 SELECT q.subject, q.difficulty::text AS difficulty, count(*)::int AS answers, count(*) FILTER (WHERE a.correct)::int AS correct,
        coalesce(avg(a.seconds) FILTER (WHERE a.seconds > 0), 0)::float8 AS avg_seconds,
        count(a.seconds) FILTER (WHERE a.seconds > 0)::int AS timed
 FROM question_answers a JOIN questions q ON q.id = a.question_id
-WHERE (@student::int = 0 OR a.student_client_id = @student::int) AND q.difficulty IS NOT NULL
+WHERE CASE WHEN @everyone::bool THEN a.student_client_id IS NOT NULL ELSE a.student_client_id = sqlc.narg('student')::int OR a.teacher_id = sqlc.narg('teacher')::int END AND q.difficulty IS NOT NULL
 GROUP BY q.subject, q.difficulty;
 
 -- Competitions (spec 26) -------------------------------------------------------
@@ -272,27 +274,27 @@ SELECT count(*)::int FROM roadmap_assessments WHERE competition_id = @competitio
 
 -- name: InsertCompetitionAttempt :one
 INSERT INTO roadmap_assessments (student_client_id, kind, question_ids, competition_id)
-VALUES (@student, 'competition', @question_ids::uuid[], @competition_id)
+VALUES (@student::int, 'competition', @question_ids::uuid[], @competition_id)
 ON CONFLICT (student_client_id, competition_id) WHERE competition_id IS NOT NULL DO NOTHING
 RETURNING *;
 
 -- name: CompetitionAttempt :one
-SELECT * FROM roadmap_assessments WHERE student_client_id = @student AND competition_id = @competition_id;
+SELECT * FROM roadmap_assessments WHERE student_client_id = @student::int AND competition_id = @competition_id;
 
 -- A student's attempts in some competitions.
 -- name: AttemptsIn :many
-SELECT * FROM roadmap_assessments WHERE student_client_id = @student AND competition_id = ANY (@competitions::uuid[]);
+SELECT * FROM roadmap_assessments WHERE student_client_id = @student::int AND competition_id = ANY (@competitions::uuid[]);
 
 -- Open attempts whose time is up: past their limit or the competition's end.
 -- name: ExpiredAttempts :many
-SELECT a.id, a.student_client_id FROM roadmap_assessments a JOIN competitions c ON c.id = a.competition_id
+SELECT a.id, a.student_client_id::int AS student_client_id FROM roadmap_assessments a JOIN competitions c ON c.id = a.competition_id
 WHERE a.competition_id = @competition_id AND a.finished_at IS NULL
   AND (a.created_at + make_interval(mins => c.minutes) < now() OR c.ends_at < now());
 
 -- The board: every finished attempt, best first (right answers, then the
 -- seconds taken, kept within the limit; then who finished first).
 -- name: CompetitionBoard :many
-SELECT a.student_client_id, st.first_name, st.last_name, cr.photo_id, a.correct::int AS correct, a.total::int AS total,
+SELECT a.student_client_id::int AS student_client_id, st.first_name, st.last_name, cr.photo_id, a.correct::int AS correct, a.total::int AS total,
        extract(epoch FROM least(a.finished_at, a.created_at + make_interval(mins => c.minutes), c.ends_at) - a.created_at)::int AS seconds
 FROM roadmap_assessments a
 JOIN competitions c ON c.id = a.competition_id
@@ -313,7 +315,7 @@ UPDATE competitions SET settled_at = now() WHERE id = @id;
 -- Students with finished lesson work, per roadmap, for the graduation
 -- backfill (spec 27): the last finish is when a course can have been done.
 -- name: FinishedByRoadmap :many
-SELECT a.student_client_id, a.roadmap_id, max(a.finished_at)::timestamptz AS last_at, (st.source = 'self')::bool AS registered
+SELECT a.student_client_id::int AS student_client_id, a.roadmap_id, max(a.finished_at)::timestamptz AS last_at, (st.source = 'self')::bool AS registered
 FROM roadmap_assessments a JOIN students st ON st.client_id = a.student_client_id
 WHERE a.finished_at IS NOT NULL AND a.kind IN ('level_check', 'homework') AND a.assignment_id IS NULL
 GROUP BY a.student_client_id, a.roadmap_id, st.source;

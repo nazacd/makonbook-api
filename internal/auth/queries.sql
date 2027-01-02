@@ -259,12 +259,19 @@ WHERE ip = @ip AND created_at > @since::timestamptz
 ORDER BY created_at;
 
 -- name: InsertEmailCode :exec
-INSERT INTO email_codes (email, salt, code_hash, ip, created_at, expires_at)
-VALUES (@email, @salt, @code_hash, @ip, @created_at, @expires_at);
+INSERT INTO email_codes (email, salt, code_hash, ip, created_at, expires_at, person_kind, person_id)
+VALUES (@email, @salt, @code_hash, @ip, @created_at, @expires_at, sqlc.narg('person_kind'), sqlc.narg('person_id'));
 
+-- The latest code to sign in or up with; those sent to change an email aren't.
 -- name: LatestEmailCode :one
 SELECT id, salt, code_hash, tries, created_at, expires_at, used_at
-FROM email_codes WHERE email = @email
+FROM email_codes WHERE email = @email AND person_id IS NULL
+ORDER BY id DESC LIMIT 1;
+
+-- The latest code this person asked for, to make the address theirs.
+-- name: LatestEmailChange :one
+SELECT id, salt, code_hash, tries, created_at, expires_at, used_at
+FROM email_codes WHERE email = @email AND person_kind = @person_kind::text AND person_id = @person_id::int
 ORDER BY id DESC LIMIT 1;
 
 -- name: CountEmailCodeTry :one

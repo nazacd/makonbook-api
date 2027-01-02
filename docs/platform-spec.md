@@ -494,6 +494,16 @@ section (College Board uses IRT; we can't reproduce it exactly).
   `target_total` when both targets are set); `PUT /v1/me/goals {target_math, target_rw, exam_date}` replaces
   them; out of range, or an exam date before today (Tashkent) other than the one stored, is `422 invalid_goals`.
 
+### 9.7 Teachers take the tests too
+- A teacher (one whose account the office made as well) takes the mock tests and practises from the question bank (22.8)
+  with the students' own calls (31 Dec 2026): `POST /v1/practice/attempts`, `GET /v1/me/practice/…`, sets, checks, saved
+  questions, analytics. **Only for themselves**: attempts, sets, answers and saved questions have a `teacher_id` beside
+  the student's id, exactly one filled (00113), so nothing that asks for students finds them: no group's list, no
+  question's statistics or site-wide average, no XP, no board. A student and a teacher may have the same number: whose
+  something is goes by both.
+- A teacher's sets are practice sets only (a check in the table). "Ask later", reports, goals, competitions, level checks
+  and homework stay the students'.
+
 ## 10. Placement test changes (mobile, small)
 
 Stays bundled, public, offline, unscored-on-server (D1, D9). Data model changes:
@@ -730,16 +740,19 @@ It decides nothing that is decided elsewhere. Every grade is **0 to 5 with one d
     (`family_phones`). In every case the office can say that a number **is the teacher's, or isn't** (`PUT /v1/admin/teachers/{id}/phone-said {phone, theirs}`, `DELETE` takes it back; the `hollihop` right, teachers of the admin's branches), kept with who and when
     (`said_phones`); it is of that number: another one later is another question. Teachers without a number are listed in HolliHop → Issues
     (`teachers_without_phone` of `GET /v1/admin/data-quality`, by branch) with the reason and who else has it (a name only where the admin may see that person);
+  - where that gives **no** number, the one the teacher **signs in with**, once they agree (31 Dec 2026): `parent_card.phone_to_show` is it, `PUT /v1/me/parent-phone {phone}` shows it and `{phone: null}` takes it back
+    (`409 phone_changed` for any other number). Kept as the number it was (`phone_shown`), so another one to sign in with is asked about anew. It is their own word for a number somebody else has too, so the office still sees who (`family_phones`) and
+    its word is stronger: one it said isn't theirs is neither shown nor offered;
   - the **Telegram username** the teacher set and **confirmed**: `PUT /v1/me/telegram-username {username}` saves it (with or without @, or a t.me link; null takes it away), and after opening its page the teacher says it is theirs
     (`POST …/confirm {username}`). Only then parents see it. Another teacher's is refused (`409 telegram_username_taken`). The office sees them on the Employees page (in the record, and all of them below) and can take one
     away (`DELETE /v1/admin/teachers/{id}/telegram-username`, the `staff` right). It has nothing to do with the Telegram sign-in (21.3).
-- A teacher sees exactly what parents see: `parent_card {phone, telegram_username, photo_url}` in `GET /v1/me`, and `telegram_to_confirm`; null for students and support teachers' accounts (36.6).
+- A teacher sees exactly what parents see: `parent_card {phone, telegram_username, photo_url}` in `GET /v1/me`, and `telegram_to_confirm`, `phone_to_show`, `phone_shown_by_teacher`; null for students and support teachers' accounts (36.6).
 - The **support teachers** of these teachers (43.2) come with a name and portrait, **never a number**. Office staff aren't there.
 - The **school's phone**: Parents → The school's phone in the panel (`GET|PUT /v1/admin/parent-settings {school_phone}`; reading: the `parents` right; changing: also every branch). Empty: none.
 - The answers are `Cache-Control: no-store`; no name or number is in the log.
 
 ```
-teachers         + phone_said, phone_said_theirs, phone_said_by, phone_said_at, telegram_username, telegram_confirmed_at;  UNIQUE lower(telegram_username) while confirmed
+teachers         + phone_said, phone_said_theirs, phone_said_by, phone_said_at, phone_shown, phone_shown_at (00112), telegram_username, telegram_confirmed_at;  UNIQUE lower(telegram_username) while confirmed
 parent_settings  (one row) school_phone, updated_by, updated_at, known_only_since, known_only_until, known_only_by
 parent_networks  (network: a hash) trusted, first_seen, last_seen
 ```
@@ -1019,6 +1032,9 @@ POST /v1/auth/telegram/ticket          {ticket} → login (linked, by phone, or 
 POST /v1/me/phone/start                {phone} → {resend_in} (no phone yet)
 POST /v1/me/phone/verify               {phone, code} → login (the phone set, or merged into its owner)
 POST /v1/me/phone/telegram             {ticket (verify)} → login (as /v1/me/phone/verify)
+POST /v1/me/email/start                {email} → {resend_in, expires_in} (21.10)
+POST /v1/me/email/verify               {email, code} → the profile, with the new email
+PUT  /v1/me/parent-phone               {phone | null} → the profile (teachers: parents see the number they sign in with, 12.7)
 POST /v1/auth/phone/start              {phone, purpose: reset} → {resend_in, expires_in}; SMS code
 POST /v1/auth/phone/verify             {phone, code, purpose: reset} → {ticket}
 POST /v1/auth/reset                    {ticket, password} → login
@@ -1328,6 +1344,16 @@ student. A phone is added afterwards (21.4) unless Telegram shared it.
   body can stop the deletion. Without a key, or without a token and a code, the account is deleted as before and the
   log says that nothing was revoked, naming nobody.
 
+### 21.10 Changing the email
+- Everybody signed in, the school's own people too (31 Dec 2026): `POST /v1/me/email/start {email}` sends a code to the
+  new address, `POST /v1/me/email/verify {email, code}` makes it theirs → the profile. The codes, tries and limits are
+  21.2's, counted together with it.
+- A code is for one thing: one sent for a change is kept with the person (`email_codes.person_kind`, `person_id`, 00111),
+  can't sign anybody in, and is no one else's; a sign-in code can't change an email (`410 code_expired` for all of these).
+- Their own address: `409 email_same`, before anything is sent. One that another active account has: `409 email_taken`,
+  only once the code is right, so that nobody can ask who has an account. One of somebody who left becomes theirs.
+- The address they had is told by an email. Sessions stay; Google, Apple and Telegram links too.
+
 ## 22. Roadmaps (built)
 
 SAT MAKON's curriculum as a route for each student: a **course** per subject and level (`math-foundation`,
@@ -1452,7 +1478,7 @@ university_logos    (slug PK, content_type, body bytea, sha256, updated_at)     
   `/v1/logos/{slug}?v=<first 8 of the sha>` (relative, the API's origin; a new logo is a new URL), or null.
 
 ### 22.8 The question bank (built, for the web)
-Students practise outside their roadmap, open to every student with a phone (no daily limit).
+Students practise outside their roadmap, open to every student with a phone (no daily limit); teachers too, for themselves (9.7).
 - **Topics and questions:** `GET /v1/me/practice/topics` (the domains and skills with their approved
   questions) and `GET /v1/me/practice/questions` (the teachers' search, each question marked `done`).
 - **Practice sets** (`POST /v1/me/practice/sets`): chosen skills (none: the whole subject), a difficulty (easy,
@@ -1488,10 +1514,11 @@ such assignment), and students get `403` from every teacher endpoint.
 
 ### 23.1 Kinds
 - **Homework** may also be made from a teacher's own set (section 46: `set_id`), its questions the set's, not the bank's.
-- **Homework**: a fixed, ordered set of 1–60 approved questions, built from a curriculum lesson's homework set
+- **Homework**: a fixed, ordered set of approved questions, as many as the teacher likes (1–500: the
+  ceiling only stops a slip), built from a curriculum lesson's homework set
   (`course`, `lesson_id`, `homework_index`) or custom (`subject`, `skills`, `mix`; or questions picked one by one).
 - **Level check**: a curriculum lesson's level check (`course`, `lesson_id`), drawn once with the lesson's skills
-  and mix.
+  and its mix, or the teacher's own.
 - **Exam**: a published mock test (`test`), full or one section (`sections`: `english`, `math` or both, a subset
   of the test's).
 - Every student of the group gets the **same questions**, so the class can go over them and per-question
@@ -1512,20 +1539,21 @@ such assignment), and students get `403` from every teacher endpoint.
   counting attempt by a student of the group now. Its notifications go with it.
 
 ### 23.2 Drawing questions (`POST /v1/teacher/assignments/draw`)
-- From a lesson's level check, one of its homework sets, or `subject` + `skills` + `mix`: the approved questions
+- From a lesson's level check, one of its homework sets (each with the lesson's own mix, or the teacher's `mix`
+  when it is sent), or `subject` + `skills` + `mix`: the approved questions
   of the subject with one of the skills (as 22.5 resolves them), as many of each difficulty as asked, from the
   neighbouring difficulty when short, then any; fewer when still short, never none (`409 no_questions`). With
   `group_id`, questions none of the group's students has had (in any roadmap assessment or assignment) come
   first: the questions in any roadmap assessment of the group's current students, and those given to the group
   before. Random within each step; easy to hard. A lesson that isn't in the course, or a set it hasn't, is `404`;
-  a group the teacher doesn't teach `403`; a request that asks for nothing (or a mix outside 1–60) `422`.
+  a group the teacher doesn't teach `403`; a request that asks for nothing (or a mix outside 1–500) `422`.
 - With `question_ids` it returns those questions in that order instead: the preview after a swap.
   `GET /v1/teacher/questions?subject=&skill=&difficulty=&q=` lists approved questions to swap in (previews, 30 at
   a time, `total`); `GET /v1/teacher/taxonomy` the domains and skills with approved counts per difficulty;
   `GET /v1/teacher/curriculum` the imported courses with every lesson's level check and homework specs.
 - Teachers see questions whole: keys, accepted forms, explanations, figure links (6 h).
 - `POST /v1/teacher/assignments` stores `question_ids` as sent (checked: approved, of the subject, no repeats,
-  1–60). The set is never drawn again: it is the assignment.
+  1–500). The set is never drawn again: it is the assignment.
 
 ### 23.3 Students (`/v1/me/assignments`)
 - `GET /v1/me/assignments`: the assignments of the student's current groups, soonest deadline first, scheduled
@@ -1833,10 +1861,14 @@ figure and, with enough of them, a place on the school's board. It changes no sc
   characters, which the student reads. Its mean is the five's average. Whoever of the group's teachers saves it
   last is its teacher.
 - **Who and when:** a teacher of the group (the same test as assignments, 23), for a student enrolled in it now,
-  **on a day the group has a lesson** (29.7) and **on that day itself, until midnight** in school time; never for
-  a future date. Until then it can be changed or taken back; after it, it stands. Super admins can leave lessons
-  open for some days more (`edit_days`, 29.6). 409 `not_lesson_day`, 409 `rating_closed`. In a week that is rated as a
-  whole (29.12) a single lesson can be rated all the same, and nothing is due for it by itself.
+  **on a day the group has a lesson** (29.7) and **from that day until the Sunday of its week, 23:59** in school
+  time (31 Dec 2026; before, until that day's midnight); never for a future date. Until then it can be changed or
+  taken back; after it, it stands. `edit_days` (29.6) after the lesson, where that is later than the Sunday.
+  409 `not_lesson_day`, 409 `rating_closed`. In a week that is rated as a whole (29.12) a single lesson can be rated
+  all the same, and nothing is due for it by itself.
+- **Open is not the same as in time:** where a lesson's ratings are due one by one (29.7), they are due by the end of
+  the lesson's own day and `edit_days` after it, as before; one given later counts everywhere, but its fine stands
+  until an admin waives it.
 - **A hint, not a rule:** where the app's attendance (8) was taken for that lesson, the sheet says who was
   present, late or absent, and the web suggests the attendance score from it. The teacher decides.
 - **The month** (school time, by lesson date), computed on read:
@@ -1866,8 +1898,8 @@ figure and, with enough of them, a place on the school's board. It changes no sc
 ### 29.6 The rules as settings
 `rating_settings`, one row; the `rating` right (13.1) changes it in the panel (`GET|PUT /v1/admin/rating/settings`), and every
 answer to students and teachers tells the rules as they are. The newest rating's weight (0.4), ratings for a
-group to count (2), groups for a place (2), the board's length (30), days a lesson stays open after its own
-(**0**), a required group's lessons a week that must be rated (**3**), the fine (**5,000 UZS**), the hour of
+group to count (2), groups for a place (2), the board's length (30), days after a lesson that its due ratings are
+still in time (`edit_days`, **0**), a required group's lessons a week that must be rated (**3**), the fine (**5,000 UZS**), the hour of
 the evening reminder (**21**). The Monday weekly ratings begin on (`weekly_from`) is changed by itself (29.12). A change applies from then on: months are computed with the rules of the moment,
 and a fine keeps the amount it was made with.
 
@@ -1886,8 +1918,8 @@ and a fine keeps the amount it was made with.
   closes (`closes_on`).
 
 ### 29.8 Missed ratings and fines
-- **Settling** (the worker, and `POST /v1/admin/rating/settle`): when a lesson has closed, each rating that was
-  due and not given becomes a fine (`rating_penalties`, the amount of the settings at that moment, `open`), once.
+- **Settling** (the worker, and `POST /v1/admin/rating/settle`): when a lesson's time is over (its own day and
+  `edit_days`), each rating that was due and not given becomes a fine (`rating_penalties`, the amount of the settings at that moment, `open`), once.
   A lesson cancelled before then isn't billed.
 - **Review:** an admin of the group's branch waives a fine with a note, or opens it again
   (`POST /v1/admin/rating/penalties/{id}/review`). Nothing is deleted.
@@ -2458,6 +2490,10 @@ office chooses them in the admin panel among the synced teachers, or makes an ac
   teach no group (HolliHop doesn't say where those work); a role that sees every branch (13.1) among every working
   teacher. A teacher who is a support teacher of another branch already is `409 support_taken` (someone who sees every
   branch moves them).
+- their picture for students is the photo they set themselves, else the school's portrait (37.10), where there is one
+  (2 Jan 2027). The two are separate things: the **profile photo** is the teacher's own (`photo_url`) and shows wherever
+  the app draws a small face, the Arena included; the **public photo** is the school's portrait (`portrait_url`), stands
+  in where there is no profile photo, and is the only one parents see (12.7);
 - what students read (a headline, about, subjects (none = both), languages, a usual room, a meeting link for online
   lessons), the **notice** (2 hours by default, 0 to 72: online cancelling and joining a session close this long before
   it starts) and **active** (off: students no longer find them; their planner and lessons stay).

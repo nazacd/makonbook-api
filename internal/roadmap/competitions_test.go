@@ -49,10 +49,10 @@ func TestCompetitions(t *testing.T) {
 	}
 
 	// While live, its questions are out of the bank.
-	if _, err := svc.StartPractice(ctx, ali, PracticeRequest{Subject: "math", QuestionIDs: drawn, Mode: ModeOwnPace}); !errors.Is(err, ErrNoQuestions) {
+	if _, err := svc.StartPractice(ctx, Who{ID: ali}, PracticeRequest{Subject: "math", QuestionIDs: drawn, Mode: ModeOwnPace}); !errors.Is(err, ErrNoQuestions) {
 		t.Errorf("practise a held question: %v", err)
 	}
-	if err := svc.SaveQuestion(ctx, ali, drawn[0], true); !errors.Is(err, ErrNotFound) {
+	if err := svc.SaveQuestion(ctx, Who{ID: ali}, drawn[0], true); !errors.Is(err, ErrNotFound) {
 		t.Errorf("save a held question: %v", err)
 	}
 	cands, _ := practice.NewService(pool, nil).Candidates(ctx, "math", []string{"linear functions"})
@@ -122,7 +122,7 @@ func TestCompetitions(t *testing.T) {
 	if err != nil || !after.Competition.Ended || after.Questions[0].Correct == nil || len(after.Result.Items) != 3 {
 		t.Fatalf("after the end: %+v %v", after.Competition, err)
 	}
-	if err := svc.SaveQuestion(ctx, ali, drawn[0], true); err != nil {
+	if err := svc.SaveQuestion(ctx, Who{ID: ali}, drawn[0], true); err != nil {
 		t.Errorf("save after the end: %v", err)
 	}
 

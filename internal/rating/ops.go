@@ -153,9 +153,10 @@ func (s *Service) Prepare(ctx context.Context, today time.Time) (int64, error) {
 	return total, nil
 }
 
-// Settle turns every due rating of a closed lesson that wasn't given into a
-// fine, once. A lesson closes when its last day to be rated is over. Returns
-// how many fines are new. (Weeks: SettleWeeks.)
+// Settle turns every due rating that wasn't given in time into a fine, once:
+// in time is the lesson's own day and the settings' days after it, although
+// the lesson can still be rated until its week's Sunday. Returns how many
+// fines are new. (Weeks: SettleWeeks.)
 func (s *Service) Settle(ctx context.Context, today time.Time) (int64, error) {
 	cfg, err := s.freshSettings(ctx)
 	if err != nil {

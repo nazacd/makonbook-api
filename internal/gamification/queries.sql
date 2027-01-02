@@ -110,20 +110,21 @@ SELECT code, unlocked_at FROM student_achievements WHERE student_client_id = @st
 TRUNCATE xp_events, student_days, quest_progress, student_achievements;
 
 -- name: PastAttempts :many
-SELECT a.id, a.student_client_id, a.finished_at, t.title,
+SELECT a.id, a.student_client_id::int AS student_client_id, a.finished_at, t.title,
        (SELECT COALESCE(sum((v.value->>'raw')::int), 0) FROM jsonb_each(a.scores) v)::int AS right_answers,
        (SELECT COALESCE(sum((v.value->>'questions')::int), 0) FROM jsonb_each(a.scores) v)::int AS questions,
        (CASE WHEN jsonb_typeof(a.scores->'english') = 'object' AND jsonb_typeof(a.scores->'math') = 'object'
              THEN (a.scores->'english'->>'score')::int + (a.scores->'math'->>'score')::int ELSE 0 END)::int AS score
 FROM practice_attempts a JOIN practice_tests t ON t.id = a.test_id
+WHERE a.student_client_id IS NOT NULL
 ORDER BY a.finished_at;
 
 -- name: PastAssessments :many
-SELECT a.id, a.student_client_id, a.finished_at, a.kind, COALESCE(a.correct, 0)::int AS correct, COALESCE(a.total, 0)::int AS total,
+SELECT a.id, a.student_client_id::int AS student_client_id, a.finished_at, a.kind, COALESCE(a.correct, 0)::int AS correct, COALESCE(a.total, 0)::int AS total,
        COALESCE(a.percent, 0)::int AS percent, (a.assignment_id IS NOT NULL)::bool AS assigned,
        COALESCE(a.assignment_id IS NOT NULL AND a.finished_at <= s.due_at, false)::bool AS on_time, s.title AS assignment_title
 FROM roadmap_assessments a LEFT JOIN assignments s ON s.id = a.assignment_id
-WHERE a.finished_at IS NOT NULL
+WHERE a.finished_at IS NOT NULL AND a.student_client_id IS NOT NULL
 ORDER BY a.finished_at;
 
 -- name: PastReviewDays :many

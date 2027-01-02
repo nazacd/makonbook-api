@@ -25,7 +25,7 @@ func TestAnswersChecksAndStats(t *testing.T) {
 	a, b := "A", "B" // B is right (addQuestions)
 
 	// At one's own pace: checked one by one, each once; never on a rush.
-	set, err := svc.StartPractice(ctx, student, PracticeRequest{Subject: "math", QuestionIDs: []string{easy[0], easy[1], easy[2], unrated[0]}, Mode: ModeOwnPace, SecondsPerQuestion: 60})
+	set, err := svc.StartPractice(ctx, Who{ID: student}, PracticeRequest{Subject: "math", QuestionIDs: []string{easy[0], easy[1], easy[2], unrated[0]}, Mode: ModeOwnPace, SecondsPerQuestion: 60})
 	if err != nil || set.Practice.Mode != ModeOwnPace || set.Practice.SecondsPerQuestion != 0 {
 		t.Fatalf("own pace: %+v %v", set.Practice, err)
 	}
@@ -52,7 +52,7 @@ func TestAnswersChecksAndStats(t *testing.T) {
 	if err != nil || done.Result.Correct != 2 || *done.Answers[easy[0]] != "A" {
 		t.Fatalf("submit: %+v %v", done.Result, err)
 	}
-	rush, err := svc.StartPractice(ctx, student, PracticeRequest{Subject: "math", QuestionIDs: []string{easy[3]}})
+	rush, err := svc.StartPractice(ctx, Who{ID: student}, PracticeRequest{Subject: "math", QuestionIDs: []string{easy[3]}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -64,18 +64,18 @@ func TestAnswersChecksAndStats(t *testing.T) {
 	if again.Result == nil {
 		t.Fatal("rush not submitted")
 	}
-	redo, err := svc.StartPractice(ctx, student, PracticeRequest{Subject: "math", QuestionIDs: []string{easy[0]}, Mode: ModeOwnPace})
+	redo, err := svc.StartPractice(ctx, Who{ID: student}, PracticeRequest{Subject: "math", QuestionIDs: []string{easy[0]}, Mode: ModeOwnPace})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if c, err := svc.Check(ctx, Who{ID: student}, redo.ID, easy[0], "B", 30); err != nil || !c.Correct {
 		t.Fatalf("redo: %+v %v", c, err)
 	}
-	if err := svc.DiscardPractice(ctx, student, redo.ID); err != nil {
+	if err := svc.DiscardPractice(ctx, Who{ID: student}, redo.ID); err != nil {
 		t.Fatal(err)
 	}
 	// Unsolved only leaves out the solved ones.
-	fresh, err := svc.StartPractice(ctx, student, PracticeRequest{Subject: "math", Skills: []string{"Linear functions"}, Count: 10, Unsolved: true, Shuffle: true})
+	fresh, err := svc.StartPractice(ctx, Who{ID: student}, PracticeRequest{Subject: "math", Skills: []string{"Linear functions"}, Count: 10, Unsolved: true, Shuffle: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -84,15 +84,15 @@ func TestAnswersChecksAndStats(t *testing.T) {
 			t.Errorf("a solved question came back: %s", q.ID)
 		}
 	}
-	if err := svc.DiscardPractice(ctx, student, fresh.ID); err != nil {
+	if err := svc.DiscardPractice(ctx, Who{ID: student}, fresh.ID); err != nil {
 		t.Fatal(err)
 	}
 	// A chosen difficulty is kept to: two hard questions exist, so two come.
-	hardOnly, err := svc.StartPractice(ctx, student, PracticeRequest{Subject: "math", Skills: []string{"Linear functions"}, Difficulty: "hard", Count: 10})
+	hardOnly, err := svc.StartPractice(ctx, Who{ID: student}, PracticeRequest{Subject: "math", Skills: []string{"Linear functions"}, Difficulty: "hard", Count: 10})
 	if err != nil || len(hardOnly.Questions) != 2 || *hardOnly.Questions[0].Difficulty != "hard" {
 		t.Fatalf("hard only: %d %v", len(hardOnly.Questions), err)
 	}
-	if err := svc.DiscardPractice(ctx, student, hardOnly.ID); err != nil {
+	if err := svc.DiscardPractice(ctx, Who{ID: student}, hardOnly.ID); err != nil {
 		t.Fatal(err)
 	}
 
@@ -103,10 +103,10 @@ func TestAnswersChecksAndStats(t *testing.T) {
 		student, easy[2], monday.Add(-30*time.Minute)); err != nil {
 		t.Fatal(err)
 	}
-	if err := svc.SaveQuestion(ctx, student, easy[3], true); err != nil {
+	if err := svc.SaveQuestion(ctx, Who{ID: student}, easy[3], true); err != nil {
 		t.Fatal(err)
 	}
-	if err := svc.SaveQuestion(ctx, student, "00000000-0000-4000-8000-000000000000", true); !errors.Is(err, ErrNotFound) {
+	if err := svc.SaveQuestion(ctx, Who{ID: student}, "00000000-0000-4000-8000-000000000000", true); !errors.Is(err, ErrNotFound) {
 		t.Errorf("save an unknown question: %v", err)
 	}
 
@@ -115,7 +115,7 @@ func TestAnswersChecksAndStats(t *testing.T) {
 	if now.Weekday() == time.Monday {
 		wantStreak = 2
 	}
-	st, err := svc.Stats(ctx, student, time.Now(), tashkent)
+	st, err := svc.Stats(ctx, Who{ID: student}, time.Now(), tashkent)
 	if err != nil {
 		t.Fatal(err)
 	}

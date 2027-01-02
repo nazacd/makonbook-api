@@ -33,6 +33,7 @@ var (
 	ErrMailFailed   = errors.New("the email couldn't be sent; try again in a minute")
 	ErrInvalidEmail = errors.New("this isn't an email address")
 	ErrEmailTaken   = errors.New("an account already has this email; sign in, or reset the password")
+	ErrSameEmail    = errors.New("this is already your email")
 )
 
 // WithMail turns on email codes.
@@ -66,12 +67,24 @@ func normalizeEmail(raw string) (string, bool) {
 // StartEmail sends a sign-up code to an email, if the limits allow: one a
 // minute and 5 a day per address, 20 an hour per network (ip).
 func (s *Service) StartEmail(ctx context.Context, raw, ip string) error {
+	return s.sendEmailCode(ctx, raw, ip, nil)
+}
+
+// sendEmailCode sends a code to an address: to sign in or up with (owner
+// nil), or for owner to make the address theirs (StartMyEmail). The limits
+// are one for both.
+func (s *Service) sendEmailCode(ctx context.Context, raw, ip string, owner *Principal) error {
 	if s.mail == nil {
 		return ErrMailOff
 	}
 	email, ok := normalizeEmail(raw)
 	if !ok {
 		return ErrInvalidEmail
+	}
+	var kind pgtype.Text
+	var id pgtype.Int4
+	if owner != nil {
+		kind, id = pgText(owner.Kind), pgtype.Int4{Int32: owner.ID, Valid: true}
 	}
 	code, err := newCode()
 	if err != nil {
@@ -98,7 +111,7 @@ func (s *Service) StartEmail(ctx context.Context, raw, ip string) error {
 	}
 	if err := q.InsertEmailCode(ctx, authdb.InsertEmailCodeParams{
 		Email: email, Salt: salt, CodeHash: codeHash(salt, code), Ip: ip,
-		CreatedAt: timestamp(now), ExpiresAt: timestamp(now.Add(CodeTTL)),
+		CreatedAt: timestamp(now), ExpiresAt: timestamp(now.Add(CodeTTL)), PersonKind: kind, PersonID: id,
 	}); err != nil {
 		return fmt.Errorf("store code: %w", err)
 	}
@@ -109,6 +122,9 @@ func (s *Service) StartEmail(ctx context.Context, raw, ip string) error {
 	defer cancel()
 	subject := "Your SATMAKON code: " + code
 	body := fmt.Sprintf("Your SATMAKON code is %s.\n\nIt works for 10 minutes. If you didn't ask for it, ignore this email.\n", code)
+	if owner != nil {
+		body = fmt.Sprintf("Your SATMAKON code is %s. It makes this the email of your account.\n\nIt works for 10 minutes. If you didn't ask for it, ignore this email.\n", code)
+	}
 	if err := s.mail.Send(sendCtx, email, subject, body); err != nil {
 		return fmt.Errorf("%w: %w", ErrMailFailed, err)
 	}
@@ -180,6 +196,108 @@ func (s *Service) VerifyEmail(ctx context.Context, raw, code, deviceID string) (
 	}
 	ticket, err := s.newTicket(ctx, s.q, ticketData{purpose: ticketEmail, email: email}, EmailTicketTTL)
 	return EmailResult{Ticket: ticket}, err
+}
+
+// StartMyEmail sends a code to the address a signed-in person wants as
+// theirs. Whether somebody else has it isn't said here, only once the code
+// has proved who is asking (VerifyMyEmail).
+func (s *Service) StartMyEmail(ctx context.Context, p Principal, raw, ip string) error {
+	email, ok := normalizeEmail(raw)
+	if !ok {
+		return ErrInvalidEmail
+	}
+	have, err := s.emailOf(ctx, s.q, p)
+	if err != nil {
+		return err
+	}
+	if have == email {
+		return ErrSameEmail
+	}
+	return s.sendEmailCode(ctx, email, ip, &p)
+}
+
+// VerifyMyEmail makes the address the person's once the code sent to it for
+// them is right: ErrEmailTaken when somebody else active has it. The address
+// they had before is told, as whoever changes it may not be them.
+func (s *Service) VerifyMyEmail(ctx context.Context, p Principal, raw, code string) error {
+	if s.mail == nil {
+		return ErrMailOff
+	}
+	email, ok := normalizeEmail(raw)
+	if !ok {
+		return ErrInvalidEmail
+	}
+	now := s.now()
+	row, err := s.q.LatestEmailChange(ctx, authdb.LatestEmailChangeParams{Email: email, PersonKind: p.Kind, PersonID: p.ID})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrCodeExpired
+	}
+	if err != nil {
+		return fmt.Errorf("latest code: %w", err)
+	}
+	c := sentCode{id: row.ID, salt: row.Salt, hash: row.CodeHash, tries: row.Tries, expires: row.ExpiresAt, usedAt: row.UsedAt,
+		countTry:       s.q.CountEmailCodeTry,
+		waitForAnother: func() (time.Duration, error) { return emailWait(ctx, s.q, email, "", now) },
+	}
+	if err := c.check(ctx, code, now); err != nil {
+		return err
+	}
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
+	q := authdb.New(tx)
+	if err := q.LockEmail(ctx, email); err != nil {
+		return fmt.Errorf("lock email: %w", err)
+	}
+	if err := usedCode(q.UseEmailCode(ctx, authdb.UseEmailCodeParams{ID: row.ID, Now: timestamp(now)})); err != nil {
+		return err
+	}
+	before, err := s.emailOf(ctx, q, p)
+	if err != nil {
+		return err
+	}
+	dir := people.NewDirectory(tx)
+	person, err := dir.Get(ctx, p.Kind, p.ID)
+	if err != nil {
+		return err
+	}
+	if err := linkEmail(ctx, q, dir, person, email); err != nil {
+		return err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return err
+	}
+	if before != "" && before != email {
+		s.tellOldEmail(ctx, before)
+	}
+	return nil
+}
+
+// emailOf is the person's email, "" for none.
+func (s *Service) emailOf(ctx context.Context, q *authdb.Queries, p Principal) (string, error) {
+	c, err := q.GetCredential(ctx, authdb.GetCredentialParams{PersonKind: p.Kind, PersonID: p.ID})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("email: %w", err)
+	}
+	return c.Email.String, nil
+}
+
+// tellOldEmail writes to the address an account had: it doesn't sign in any
+// more. In the background, and lost if it can't be sent.
+func (s *Service) tellOldEmail(ctx context.Context, email string) {
+	go func() {
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), smsSendTimeout)
+		defer cancel()
+		if err := s.mail.Send(ctx, email, "Your SATMAKON email was changed",
+			"Your SATMAKON account has another email now, and this one doesn't sign in any more.\n\nIf you didn't change it, tell the school's office.\n"); err != nil {
+			s.log.Error("tell the old email", "err", err)
+		}
+	}()
 }
 
 // SignupInput is a sign-up with a proved email: names and a password.

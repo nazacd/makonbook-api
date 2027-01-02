@@ -18,7 +18,8 @@ import (
 // What teachers build assignments from (spec 23.2): drawn sets, the bank's
 // questions, the taxonomy and the curriculum; and a group's roadmap (23.6).
 
-// DrawInput asks for a set: a lesson's level check or homework set, custom
+// DrawInput asks for a set: a lesson's level check or homework set (with the
+// teacher's own mix in place of the lesson's, if they give one), custom
 // skills and a mix, or given questions.
 type DrawInput struct {
 	GroupID       *int32       `json:"group_id"`
@@ -80,6 +81,11 @@ func (s *Service) Draw(ctx context.Context, teacher int32, in DrawInput, day tim
 		out.Items, out.Images, err = s.questions(ctx, idStrings(ids))
 		return out, err
 	}
+	if in.Mix != nil {
+		if msg := checkMix(*in.Mix, true); msg != "" {
+			return out, invalid("mix", msg)
+		}
+	}
 	var want map[string]int
 	switch {
 	case lesson != nil && in.HomeworkIndex != nil:
@@ -88,9 +94,15 @@ func (s *Service) Draw(ctx context.Context, teacher int32, in DrawInput, day tim
 		}
 		h := lesson.Homework[*in.HomeworkIndex]
 		mix := mixOf(h.Difficulty, h.Questions)
+		if in.Mix != nil {
+			mix = *in.Mix
+		}
 		out.Skills, out.Mix, want = h.Skills, &mix, mix.Counts()
 	case lesson != nil:
 		mix := lesson.LevelCheck.Mix
+		if in.Mix != nil {
+			mix = *in.Mix
+		}
 		out.Skills, out.Mix, want = lesson.LevelCheck.Skills, &mix, mix.Counts()
 	default:
 		skills, msg := cleanSkills(in.Skills)
@@ -101,9 +113,6 @@ func (s *Service) Draw(ctx context.Context, teacher int32, in DrawInput, day tim
 			return out, invalid("skills", "name a lesson, skills and a mix, or questions")
 		case in.Mix == nil:
 			return out, invalid("mix", "say how many questions of each difficulty")
-		}
-		if msg := checkMix(*in.Mix, true); msg != "" {
-			return out, invalid("mix", msg)
 		}
 		mix := *in.Mix
 		out.Skills, out.Mix, want = skills, &mix, mix.Counts()

@@ -290,3 +290,31 @@ func TestRating(t *testing.T) {
 		t.Fatalf("removing an old one: %v", err)
 	}
 }
+
+// A lesson is open from its own day to the Sunday of its week, and closed on Monday.
+func TestLessonClosesOnSunday(t *testing.T) {
+	for _, c := range []struct {
+		lesson, today string
+		edit          int
+		open          bool
+	}{
+		{"2026-12-08", "2026-12-07", 0, false}, // Tuesday's, on Monday: not yet
+		{"2026-12-08", "2026-12-08", 0, true},
+		{"2026-12-08", "2026-12-13", 0, true},  // Sunday
+		{"2026-12-08", "2026-12-14", 0, false}, // the next Monday
+		{"2026-12-13", "2026-12-13", 0, true},  // Sunday's own lesson
+		{"2026-12-13", "2026-12-14", 0, false},
+		{"2026-12-08", "2026-12-13", 2, true}, // two days would end on Thursday
+		{"2026-12-12", "2026-12-14", 2, true}, // Saturday's and two days: Monday
+		{"2026-12-12", "2026-12-15", 2, false},
+		{"2026-12-31", "2027-01-03", 0, true}, // over the new year
+		{"2026-12-31", "2027-01-04", 0, false},
+	} {
+		if got := open(day(c.lesson), day(c.today), c.edit); got != c.open {
+			t.Errorf("the lesson of %s on %s with %d days: open %v", c.lesson, c.today, c.edit, got)
+		}
+	}
+	if got := closes(day("2026-12-08"), 0).Format(dayLayout); got != "2026-12-13" {
+		t.Errorf("closes on %s", got)
+	}
+}

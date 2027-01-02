@@ -663,14 +663,15 @@ func (q *Queries) FigureFiles(ctx context.Context, keys []string) ([]FigureFiles
 }
 
 const getAttempt = `-- name: GetAttempt :one
-SELECT a.id, a.student_client_id, t.code, t.title, a.test_version, a.sections, a.started_at, a.finished_at, a.scores
+SELECT a.id, a.student_client_id, a.teacher_id, t.code, t.title, a.test_version, a.sections, a.started_at, a.finished_at, a.scores
 FROM practice_attempts a JOIN practice_tests t ON t.id = a.test_id
 WHERE a.id = $1
 `
 
 type GetAttemptRow struct {
 	ID              pgtype.UUID
-	StudentClientID int32
+	StudentClientID pgtype.Int4
+	TeacherID       pgtype.Int4
 	Code            string
 	Title           string
 	TestVersion     int32
@@ -686,6 +687,7 @@ func (q *Queries) GetAttempt(ctx context.Context, id pgtype.UUID) (GetAttemptRow
 	err := row.Scan(
 		&i.ID,
 		&i.StudentClientID,
+		&i.TeacherID,
 		&i.Code,
 		&i.Title,
 		&i.TestVersion,
@@ -867,29 +869,31 @@ func (q *Queries) InsertAIReview(ctx context.Context, arg InsertAIReviewParams) 
 
 const insertAttempt = `-- name: InsertAttempt :execrows
 
-INSERT INTO practice_attempts (id, student_client_id, test_id, test_version, sections, started_at, finished_at,
+INSERT INTO practice_attempts (id, student_client_id, teacher_id, test_id, test_version, sections, started_at, finished_at,
                                answers, scores)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
 ON CONFLICT (id) DO NOTHING
 `
 
 type InsertAttemptParams struct {
-	ID              pgtype.UUID
-	StudentClientID int32
-	TestID          pgtype.UUID
-	TestVersion     int32
-	Sections        []string
-	StartedAt       pgtype.Timestamptz
-	FinishedAt      pgtype.Timestamptz
-	Answers         []byte
-	Scores          []byte
+	ID          pgtype.UUID
+	Student     pgtype.Int4
+	Teacher     pgtype.Int4
+	TestID      pgtype.UUID
+	TestVersion int32
+	Sections    []string
+	StartedAt   pgtype.Timestamptz
+	FinishedAt  pgtype.Timestamptz
+	Answers     []byte
+	Scores      []byte
 }
 
 // Attempts --------------------------------------------------------------------
 func (q *Queries) InsertAttempt(ctx context.Context, arg InsertAttemptParams) (int64, error) {
 	result, err := q.db.Exec(ctx, insertAttempt,
 		arg.ID,
-		arg.StudentClientID,
+		arg.Student,
+		arg.Teacher,
 		arg.TestID,
 		arg.TestVersion,
 		arg.Sections,
@@ -1354,28 +1358,33 @@ func (q *Queries) LockQuestion(ctx context.Context, id pgtype.UUID) (Question, e
 }
 
 const ownAttempts = `-- name: OwnAttempts :many
-SELECT a.id, a.student_client_id, t.code, t.title, a.test_version, a.sections, a.started_at, a.finished_at, a.scores, a.answers
+SELECT a.id, t.code, t.title, a.test_version, a.sections, a.started_at, a.finished_at, a.scores, a.answers
 FROM practice_attempts a JOIN practice_tests t ON t.id = a.test_id
-WHERE a.student_client_id = $1::int
+WHERE a.student_client_id = $1::int OR a.teacher_id = $2::int
 ORDER BY a.finished_at DESC
 `
 
-type OwnAttemptsRow struct {
-	ID              pgtype.UUID
-	StudentClientID int32
-	Code            string
-	Title           string
-	TestVersion     int32
-	Sections        []string
-	StartedAt       pgtype.Timestamptz
-	FinishedAt      pgtype.Timestamptz
-	Scores          []byte
-	Answers         []byte
+type OwnAttemptsParams struct {
+	Student pgtype.Int4
+	Teacher pgtype.Int4
 }
 
-// A student's own attempts with their answers (their history on a new phone).
-func (q *Queries) OwnAttempts(ctx context.Context, clientID int32) ([]OwnAttemptsRow, error) {
-	rows, err := q.db.Query(ctx, ownAttempts, clientID)
+type OwnAttemptsRow struct {
+	ID          pgtype.UUID
+	Code        string
+	Title       string
+	TestVersion int32
+	Sections    []string
+	StartedAt   pgtype.Timestamptz
+	FinishedAt  pgtype.Timestamptz
+	Scores      []byte
+	Answers     []byte
+}
+
+// A person's own attempts with their answers (their history on a new phone):
+// a student's or a teacher's, the other null.
+func (q *Queries) OwnAttempts(ctx context.Context, arg OwnAttemptsParams) ([]OwnAttemptsRow, error) {
+	rows, err := q.db.Query(ctx, ownAttempts, arg.Student, arg.Teacher)
 	if err != nil {
 		return nil, err
 	}
@@ -1385,7 +1394,6 @@ func (q *Queries) OwnAttempts(ctx context.Context, clientID int32) ([]OwnAttempt
 		var i OwnAttemptsRow
 		if err := rows.Scan(
 			&i.ID,
-			&i.StudentClientID,
 			&i.Code,
 			&i.Title,
 			&i.TestVersion,
@@ -1780,7 +1788,7 @@ func (q *Queries) SetGoals(ctx context.Context, arg SetGoalsParams) (StudentGoal
 }
 
 const setOwned = `-- name: SetOwned :one
-SELECT EXISTS (SELECT 1 FROM roadmap_assessments WHERE id = $1 AND student_client_id = $2)
+SELECT EXISTS (SELECT 1 FROM roadmap_assessments WHERE id = $1 AND student_client_id = $2::int)
 `
 
 type SetOwnedParams struct {
@@ -1799,7 +1807,7 @@ const setQuestion = `-- name: SetQuestion :one
 SELECT a.kind, q.subject
 FROM roadmap_assessments a
 JOIN questions q ON q.id = $1
-WHERE a.id = $2 AND a.student_client_id = $3 AND $1 = ANY (a.question_ids)
+WHERE a.id = $2 AND a.student_client_id = $3::int AND $1 = ANY (a.question_ids)
 `
 
 type SetQuestionParams struct {
@@ -1851,7 +1859,7 @@ SELECT a.test_id, a.test_version, (x.value->>'subject')::text AS subject,
        (x.value->>'answer')::text AS answer, count(*)::int AS answers
 FROM practice_attempts a
 CROSS JOIN LATERAL jsonb_array_elements(a.answers) AS x(value)
-WHERE a.student_client_id NOT BETWEEN -999999 AND -1 AND x.value->>'answer' IS NOT NULL
+WHERE a.student_client_id IS NOT NULL AND a.student_client_id NOT BETWEEN -999999 AND -1 AND x.value->>'answer' IS NOT NULL
 GROUP BY a.test_id, a.test_version, x.value->>'subject', x.value->>'module', x.value->>'position', x.value->>'answer'
 `
 
@@ -1901,7 +1909,7 @@ WITH taken AS (
     SELECT a.test_id, a.test_version, s.subject::text AS subject, count(*)::int AS attempts
     FROM practice_attempts a
     CROSS JOIN LATERAL unnest(a.sections) AS s(subject)
-    WHERE a.student_client_id NOT BETWEEN -999999 AND -1
+    WHERE a.student_client_id IS NOT NULL AND a.student_client_id NOT BETWEEN -999999 AND -1
     GROUP BY a.test_id, a.test_version, s.subject
 )
 SELECT t.test_id, t.test_version, t.subject,
@@ -1961,7 +1969,7 @@ func (q *Queries) StatsSlots(ctx context.Context) ([]StatsSlotsRow, error) {
 }
 
 const studentAttempts = `-- name: StudentAttempts :many
-SELECT a.id, a.student_client_id, t.code, t.title, a.test_version, a.sections, a.started_at, a.finished_at, a.scores
+SELECT a.id, a.student_client_id::int AS student_client_id, t.code, t.title, a.test_version, a.sections, a.started_at, a.finished_at, a.scores
 FROM practice_attempts a JOIN practice_tests t ON t.id = a.test_id
 WHERE a.student_client_id = ANY ($1::int[])
 ORDER BY a.finished_at DESC

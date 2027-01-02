@@ -13,9 +13,11 @@ WITH s AS (
 UPDATE support_requests SET status = 'done', updated_at = now()
 WHERE session_id IN (SELECT id FROM s) AND status = 'booked';
 
+-- A support teacher's photo is the one they chose themselves, else the
+-- school's portrait.
 -- name: GetSupportTeacher :one
 SELECT st.teacher_id, coalesce(t.first_name_custom, t.first_name)::text AS first_name,
-       coalesce(t.last_name_custom, t.last_name)::text AS last_name, c.photo_id,
+       coalesce(t.last_name_custom, t.last_name)::text AS last_name, coalesce(c.photo_id, tp.photo_id, '')::text AS photo_id,
        st.office_id, o.name AS office_name, st.headline, st.bio, st.subjects, st.languages, st.room,
        st.meeting_link, st.notice_hours, st.active, st.added_by, st.created_at,
        (t.deactivated_at IS NULL AND NOT t.fired)::bool AS employed,
@@ -27,6 +29,7 @@ FROM support_teachers st
 JOIN teachers t ON t.id = st.teacher_id
 JOIN offices o ON o.id = st.office_id
 LEFT JOIN credentials c ON c.person_kind = 'teacher' AND c.person_id = st.teacher_id
+LEFT JOIN teacher_portraits tp ON tp.teacher_id = coalesce((SELECT m.into_id FROM sat_teacher_merges m WHERE m.teacher_id = st.teacher_id), st.teacher_id)
 WHERE st.teacher_id = @teacher_id;
 
 -- name: LockSupportTeacher :one
@@ -80,7 +83,7 @@ SELECT DISTINCT x.office_id::int AS office_id FROM (
 
 -- name: TeachersIn :many
 SELECT st.teacher_id, coalesce(t.first_name_custom, t.first_name)::text AS first_name,
-       coalesce(t.last_name_custom, t.last_name)::text AS last_name, c.photo_id,
+       coalesce(t.last_name_custom, t.last_name)::text AS last_name, coalesce(c.photo_id, tp.photo_id, '')::text AS photo_id,
        st.office_id, o.name AS office_name, st.headline, st.bio, st.subjects, st.languages, st.room,
        st.notice_hours, (st.teacher_id = ANY (@own_ids::int[]))::bool AS own,
        (SELECT count(*) FROM support_sessions s WHERE s.teacher_id = st.teacher_id AND s.status = 'done')::int AS lessons_done
@@ -88,6 +91,7 @@ FROM support_teachers st
 JOIN teachers t ON t.id = st.teacher_id
 JOIN offices o ON o.id = st.office_id
 LEFT JOIN credentials c ON c.person_kind = 'teacher' AND c.person_id = st.teacher_id
+LEFT JOIN teacher_portraits tp ON tp.teacher_id = coalesce((SELECT m.into_id FROM sat_teacher_merges m WHERE m.teacher_id = st.teacher_id), st.teacher_id)
 WHERE st.active AND t.deactivated_at IS NULL AND NOT t.fired AND (st.office_id = ANY (@office_ids::int[]) OR st.teacher_id = ANY (@own_ids::int[]))
 ORDER BY (st.teacher_id = ANY (@own_ids::int[])) DESC, lower(coalesce(t.first_name_custom, t.first_name)), st.teacher_id;
 
@@ -323,7 +327,7 @@ DELETE FROM support_requests WHERE id = @id;
 
 -- name: AdminTeachers :many
 SELECT st.teacher_id, coalesce(t.first_name_custom, t.first_name)::text AS first_name,
-       coalesce(t.last_name_custom, t.last_name)::text AS last_name, c.photo_id,
+       coalesce(t.last_name_custom, t.last_name)::text AS last_name, coalesce(c.photo_id, tp.photo_id, '')::text AS photo_id,
        st.office_id, o.name AS office_name, st.subjects, st.headline, st.active,
        (t.deactivated_at IS NULL AND NOT t.fired)::bool AS employed,
        (t.source = 'office')::bool AS made_here,
@@ -337,6 +341,7 @@ FROM support_teachers st
 JOIN teachers t ON t.id = st.teacher_id
 JOIN offices o ON o.id = st.office_id
 LEFT JOIN credentials c ON c.person_kind = 'teacher' AND c.person_id = st.teacher_id
+LEFT JOIN teacher_portraits tp ON tp.teacher_id = coalesce((SELECT m.into_id FROM sat_teacher_merges m WHERE m.teacher_id = st.teacher_id), st.teacher_id)
 WHERE (@all_offices::bool OR st.office_id = ANY (@office_ids::int[]))
 ORDER BY o.name, lower(coalesce(t.first_name_custom, t.first_name)), st.teacher_id;
 

@@ -124,6 +124,7 @@ INSERT INTO auth_tickets (token_hash, purpose, expires_at, person_kind, person_i
 INSERT INTO oauth_states (state_hash, purpose, verifier, expires_at, person_kind, person_id) VALUES ('s', 'verify', 'v', now() + interval '1 day', 'teacher', -1000001);
 INSERT INTO credentials (person_kind, person_id, username, password_hash, password_changed_at, email, failed_attempts) VALUES
   ('teacher', -1000001, 'aziza', 'hash-account', now(), 'aziza@example.com', 2), ('teacher', 50, 'aziza_hh', 'hash-card', now(), NULL, 0);
+INSERT INTO email_codes (email, salt, code_hash, ip, expires_at, person_kind, person_id) VALUES ('new@example.com', '', '', '', now(), 'teacher', -1000001);
 INSERT INTO google_links (sub, person_kind, person_id, email) VALUES ('g1', 'teacher', -1000001, 'aziza@example.com'), ('g2', 'teacher', 50, 'two@example.com');
 INSERT INTO apple_links (sub, person_kind, person_id) VALUES ('a1', 'teacher', -1000001);
 INSERT INTO telegram_links (telegram_id, person_kind, person_id) VALUES (777, 'teacher', -1000001), (778, 'teacher', 50);
@@ -157,6 +158,13 @@ INSERT INTO homework_uploads (teacher_id, key, size, name, subject, title) VALUE
 INSERT INTO homework_gives (teacher_id, key, group_id, assignment_id) VALUES (-1000001, '00000000-0000-0000-0000-0000000000d3', 7, gen_random_uuid());
 INSERT INTO homework_lesson_answers (group_id, day, answer, teacher_id) VALUES (7, '2026-12-01', 'paper', -1000001);
 INSERT INTO homework_told (teacher_id, group_id, day, again) VALUES (-1000001, 7, '2026-12-01', false);
+INSERT INTO practice_attempts (id, teacher_id, test_id, test_version, sections, started_at, finished_at, answers, scores) VALUES
+  ('00000000-0000-0000-0000-0000000000e1', -1000001, gen_random_uuid(), 1, '{math}', now(), now(), '[]', '{}');
+INSERT INTO roadmap_assessments (id, teacher_id, kind, question_ids, practice, finished_at, percent) VALUES
+  ('00000000-0000-0000-0000-0000000000e2', -1000001, 'practice', ARRAY[gen_random_uuid()], '{}', now(), 50), ('00000000-0000-0000-0000-0000000000e3', -1000001, 'practice', ARRAY[gen_random_uuid()], '{}', NULL, NULL),
+  ('00000000-0000-0000-0000-0000000000e4', 50, 'practice', ARRAY[gen_random_uuid()], '{}', NULL, NULL);
+INSERT INTO question_answers (teacher_id, question_id, answer, correct) VALUES (-1000001, gen_random_uuid(), 'A', true);
+INSERT INTO saved_questions (teacher_id, question_id) VALUES (-1000001, '00000000-0000-0000-0000-0000000000e5'), (50, '00000000-0000-0000-0000-0000000000e5'), (-1000001, '00000000-0000-0000-0000-0000000000e6');
 INSERT INTO assignments (group_id, teacher_id, kind, title, subject, opens_at, due_at, question_ids) VALUES
   (7, -1000001, 'homework', 'x', 'math', now(), now() + interval '1 day', ARRAY[gen_random_uuid()]);
 INSERT INTO attendance_sessions (id, group_id, date, teacher_id, secret, starts_at, ends_at) VALUES ('00000000-0000-0000-0000-0000000000c1', 7, '2026-12-01', -1000001, 's', now(), now() + interval '1 hour');
@@ -274,6 +282,7 @@ func TestJoinMovesEverything(t *testing.T) {
 	// No row went but those only one of the two can have.
 	gone := map[string]int{"teachers": 1, "support_teachers": 1, "support_hours": 2, "credentials": 1, "telegram_links": 1, "push_prefs": 1,
 		"activity_days": 1, "library_progress": 1, "rating_reminders": 1, "support_joins": 1,
+		"roadmap_assessments": 1, "saved_questions": 1, // a set begun on both, a question saved on both
 		"person_permissions": 1, "moderation_waiting": 2, // what they answered and typed last, and a name
 		"support_attachments": 1,  // the card's own support teacher was the account
 		"support_clashes":     1,  // the account against the card

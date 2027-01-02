@@ -16,7 +16,8 @@ import (
 	"github.com/nazacd/makonbook-api/internal/roadmap/roadmapdb"
 )
 
-// Practice sets (spec 22.8): a student builds a set from the question bank
+// Practice sets (spec 22.8), for students and for teachers (spec 9.7), who
+// both are "the student" here: a student builds a set from the question bank
 // (topics, difficulty, how many, time a question) and takes it like a level
 // check, graded on submit. One unfinished set at a time.
 
@@ -135,16 +136,17 @@ func practiceTitle(r PracticeRequest, n int) string {
 
 // StartPractice makes a practice set. An unfinished set comes back with
 // ErrPracticeOpen.
-func (s *Service) StartPractice(ctx context.Context, student int32, r PracticeRequest) (Assessment, error) {
+func (s *Service) StartPractice(ctx context.Context, who Who, r PracticeRequest) (Assessment, error) {
 	if err := r.check(); err != nil {
 		return Assessment{}, err
 	}
 	q := roadmapdb.New(s.pool)
-	p, err := s.progress(ctx, student)
+	student, teacher := who.ids()
+	p, err := s.progress(ctx, who)
 	if err != nil {
 		return Assessment{}, err
 	}
-	open, err := q.OpenPractice(ctx, student)
+	open, err := q.OpenPractice(ctx, roadmapdb.OpenPracticeParams{Student: student, Teacher: teacher})
 	switch {
 	case err == nil:
 		a, err := s.viewRow(ctx, open, p)
@@ -175,7 +177,7 @@ func (s *Service) StartPractice(ctx context.Context, student int32, r PracticeRe
 			return Assessment{}, ErrNoQuestions
 		}
 	} else {
-		seenIDs, err := q.SeenQuestions(ctx, student)
+		seenIDs, err := q.SeenQuestions(ctx, roadmapdb.SeenQuestionsParams{Student: student, Teacher: teacher})
 		if err != nil {
 			return Assessment{}, err
 		}
@@ -185,7 +187,7 @@ func (s *Service) StartPractice(ctx context.Context, student int32, r PracticeRe
 		}
 		var leaveOut map[string]bool
 		if r.Unsolved {
-			solved, err := q.SolvedQuestions(ctx, student)
+			solved, err := q.SolvedQuestions(ctx, roadmapdb.SolvedQuestionsParams{Student: student, Teacher: teacher})
 			if err != nil {
 				return Assessment{}, err
 			}
@@ -225,9 +227,9 @@ func (s *Service) StartPractice(ctx context.Context, student int32, r PracticeRe
 	if err != nil {
 		return Assessment{}, err
 	}
-	row, err := q.InsertPractice(ctx, roadmapdb.InsertPracticeParams{Student: student, QuestionIds: uuids(ids), Practice: body})
+	row, err := q.InsertPractice(ctx, roadmapdb.InsertPracticeParams{Student: student, Teacher: teacher, QuestionIds: uuids(ids), Practice: body})
 	if errors.Is(err, pgx.ErrNoRows) { // another started at the same moment
-		if open, err := q.OpenPractice(ctx, student); err == nil {
+		if open, err := q.OpenPractice(ctx, roadmapdb.OpenPracticeParams{Student: student, Teacher: teacher}); err == nil {
 			a, err := s.viewRow(ctx, open, p)
 			if err != nil {
 				return Assessment{}, err
@@ -263,12 +265,13 @@ func (s *Service) drawLeavingOut(ctx context.Context, subject string, skills []s
 }
 
 // DiscardPractice deletes a student's unfinished set. ErrNotFound otherwise.
-func (s *Service) DiscardPractice(ctx context.Context, student int32, id string) error {
+func (s *Service) DiscardPractice(ctx context.Context, who Who, id string) error {
 	u, ok := parseUUID(id)
 	if !ok {
 		return ErrNotFound
 	}
-	n, err := roadmapdb.New(s.pool).DiscardPractice(ctx, roadmapdb.DiscardPracticeParams{ID: u, Student: student})
+	student, teacher := who.ids()
+	n, err := roadmapdb.New(s.pool).DiscardPractice(ctx, roadmapdb.DiscardPracticeParams{ID: u, Student: student, Teacher: teacher})
 	if err == nil && n == 0 {
 		return ErrNotFound
 	}
@@ -276,8 +279,9 @@ func (s *Service) DiscardPractice(ctx context.Context, student int32, id string)
 }
 
 // PracticeSets are a student's latest sets, newest first.
-func (s *Service) PracticeSets(ctx context.Context, student int32, limit int32) ([]PracticeSummary, error) {
-	rows, err := roadmapdb.New(s.pool).PracticeSets(ctx, roadmapdb.PracticeSetsParams{Student: student, Lim: limit})
+func (s *Service) PracticeSets(ctx context.Context, who Who, limit int32) ([]PracticeSummary, error) {
+	student, teacher := who.ids()
+	rows, err := roadmapdb.New(s.pool).PracticeSets(ctx, roadmapdb.PracticeSetsParams{Student: student, Teacher: teacher, Lim: limit})
 	if err != nil {
 		return nil, err
 	}
@@ -299,8 +303,9 @@ func (s *Service) PracticeSets(ctx context.Context, student int32, limit int32) 
 
 // FinishedQuestions are the questions a student has submitted in any
 // assessment (the bank marks them done).
-func (s *Service) FinishedQuestions(ctx context.Context, student int32) (map[string]bool, error) {
-	ids, err := roadmapdb.New(s.pool).FinishedQuestions(ctx, student)
+func (s *Service) FinishedQuestions(ctx context.Context, who Who) (map[string]bool, error) {
+	student, teacher := who.ids()
+	ids, err := roadmapdb.New(s.pool).FinishedQuestions(ctx, roadmapdb.FinishedQuestionsParams{Student: student, Teacher: teacher})
 	if err != nil {
 		return nil, err
 	}

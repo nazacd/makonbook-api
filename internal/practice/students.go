@@ -207,17 +207,40 @@ type Attempt struct {
 
 const maxSeconds = 6 * 60 * 60
 
-// SaveAttempt grades an attempt from its version's keys and stores it. The
-// same attempt sent again returns the stored one; an id another student used
-// is ErrAttemptTaken.
+// Taker is who took a test: a student, or a teacher trying it for themselves
+// (spec 9.7). A teacher's attempts are kept apart from the students': they
+// are in no group, no figure and earn nothing.
+type Taker struct {
+	ID      int32
+	Teacher bool
+}
+
+// ids are the taker's id as the columns of an attempt: a student's or a
+// teacher's, the other null.
+func (t Taker) ids() (student, teacher pgtype.Int4) {
+	id := pgtype.Int4{Int32: t.ID, Valid: true}
+	if t.Teacher {
+		return pgtype.Int4{}, id
+	}
+	return id, pgtype.Int4{}
+}
+
+// SaveAttempt saves a student's attempt (SaveAttemptOf).
 func (s *Service) SaveAttempt(ctx context.Context, student int32, in AttemptInput) (Attempt, error) {
+	return s.SaveAttemptOf(ctx, Taker{ID: student}, in)
+}
+
+// SaveAttemptOf grades an attempt from its version's keys and stores it. The
+// same attempt sent again returns the stored one; an id another person used
+// is ErrAttemptTaken.
+func (s *Service) SaveAttemptOf(ctx context.Context, by Taker, in AttemptInput) (Attempt, error) {
 	id, ok := parseUUID(in.ID)
 	if !ok {
 		return Attempt{}, &AttemptError{"id must be a UUID"}
 	}
 	q := practicedb.New(s.pool)
 	if a, err := s.attempt(ctx, q, id); err == nil {
-		if a.student != student {
+		if a.by != by {
 			return Attempt{}, ErrAttemptTaken
 		}
 		return a.Attempt, nil
@@ -244,8 +267,9 @@ func (s *Service) SaveAttempt(ctx context.Context, student int32, in AttemptInpu
 	}
 	answers, _ := json.Marshal(in.Answers)
 	scoresJSON, _ := json.Marshal(scores)
+	student, teacher := by.ids()
 	stored, err := q.InsertAttempt(ctx, practicedb.InsertAttemptParams{
-		ID: id, StudentClientID: student, TestID: row.ID, TestVersion: row.Version, Sections: in.Sections,
+		ID: id, Student: student, Teacher: teacher, TestID: row.ID, TestVersion: row.Version, Sections: in.Sections,
 		StartedAt:  pgtype.Timestamptz{Time: in.StartedAt, Valid: true},
 		FinishedAt: pgtype.Timestamptz{Time: in.FinishedAt, Valid: true},
 		Answers:    answers, Scores: scoresJSON,
@@ -257,10 +281,10 @@ func (s *Service) SaveAttempt(ctx context.Context, student int32, in AttemptInpu
 	if err != nil {
 		return Attempt{}, err
 	}
-	if a.student != student {
+	if a.by != by {
 		return Attempt{}, ErrAttemptTaken
 	}
-	if stored > 0 && s.xp != nil {
+	if stored > 0 && s.xp != nil && !by.Teacher {
 		right, questions, total := 0, 0, 0
 		for _, sc := range scores {
 			right += sc.Raw
@@ -269,7 +293,7 @@ func (s *Service) SaveAttempt(ctx context.Context, student int32, in AttemptInpu
 		if a.Total != nil {
 			total = *a.Total
 		}
-		s.xp(ctx, gamification.AttemptEvent(student, in.ID, a.Title, right, questions, total, longestRun(pkg, in), in.FinishedAt))
+		s.xp(ctx, gamification.AttemptEvent(by.ID, in.ID, a.Title, right, questions, total, longestRun(pkg, in), in.FinishedAt))
 	}
 	return a.Attempt, nil
 }
@@ -368,7 +392,7 @@ func grade(pkg Package, in AttemptInput) (map[string]Score, error) {
 
 type storedAttempt struct {
 	Attempt
-	student int32
+	by Taker
 }
 
 func (s *Service) attempt(ctx context.Context, q *practicedb.Queries, id pgtype.UUID) (storedAttempt, error) {
@@ -379,8 +403,15 @@ func (s *Service) attempt(ctx context.Context, q *practicedb.Queries, id pgtype.
 	if err != nil {
 		return storedAttempt{}, err
 	}
-	a, err := attemptOf(practicedb.StudentAttemptsRow(r))
-	return storedAttempt{a, r.StudentClientID}, err
+	a, err := attemptOf(practicedb.StudentAttemptsRow{
+		ID: r.ID, Code: r.Code, Title: r.Title, TestVersion: r.TestVersion,
+		Sections: r.Sections, StartedAt: r.StartedAt, FinishedAt: r.FinishedAt, Scores: r.Scores,
+	})
+	by := Taker{ID: r.StudentClientID.Int32}
+	if r.TeacherID.Valid {
+		by = Taker{ID: r.TeacherID.Int32, Teacher: true}
+	}
+	return storedAttempt{a, by}, err
 }
 
 func attemptOf(r practicedb.StudentAttemptsRow) (Attempt, error) {
@@ -407,16 +438,22 @@ type OwnAttempt struct {
 	Answers []Answer `json:"answers"`
 }
 
-// StudentAttempts lists a student's attempts, latest first, with answers.
+// StudentAttempts are a student's attempts (AttemptsOf).
 func (s *Service) StudentAttempts(ctx context.Context, student int32) ([]OwnAttempt, error) {
-	rows, err := practicedb.New(s.pool).OwnAttempts(ctx, student)
+	return s.AttemptsOf(ctx, Taker{ID: student})
+}
+
+// AttemptsOf lists a person's own attempts, latest first, with answers.
+func (s *Service) AttemptsOf(ctx context.Context, by Taker) ([]OwnAttempt, error) {
+	student, teacher := by.ids()
+	rows, err := practicedb.New(s.pool).OwnAttempts(ctx, practicedb.OwnAttemptsParams{Student: student, Teacher: teacher})
 	if err != nil {
 		return nil, err
 	}
 	out := make([]OwnAttempt, 0, len(rows))
 	for _, r := range rows {
 		a, err := attemptOf(practicedb.StudentAttemptsRow{
-			ID: r.ID, StudentClientID: r.StudentClientID, Code: r.Code, Title: r.Title, TestVersion: r.TestVersion,
+			ID: r.ID, Code: r.Code, Title: r.Title, TestVersion: r.TestVersion,
 			Sections: r.Sections, StartedAt: r.StartedAt, FinishedAt: r.FinishedAt, Scores: r.Scores,
 		})
 		if err != nil {

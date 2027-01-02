@@ -401,6 +401,9 @@ func (s *Service) inHours(windows []Window, start, end time.Time) bool {
 
 func name(first, last string) string { return strings.TrimSpace(first + " " + last) }
 
+// teacherPhoto is photoURL for a query that answers "" for none.
+func teacherPhoto(id string) *string { return photoURL(pgtype.Text{String: id, Valid: id != ""}) }
+
 func photoURL(id pgtype.Text) *string {
 	if !id.Valid || id.String == "" {
 		return nil

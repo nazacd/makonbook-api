@@ -365,7 +365,7 @@ func (q *Queries) DeleteStudentArena(ctx context.Context, clientID int32) error 
 }
 
 const deleteStudentAttempts = `-- name: DeleteStudentAttempts :exec
-DELETE FROM practice_attempts WHERE student_client_id = $1
+DELETE FROM practice_attempts WHERE student_client_id = $1::int
 `
 
 // Rows a teacher can't take: removed with the student.
@@ -1040,7 +1040,7 @@ func (q *Queries) MoveStudentAchievements(ctx context.Context, arg MoveStudentAc
 }
 
 const moveStudentAnswers = `-- name: MoveStudentAnswers :exec
-UPDATE question_answers SET student_client_id = $1 WHERE student_client_id = $2
+UPDATE question_answers SET student_client_id = $1::int WHERE student_client_id = $2::int
 `
 
 type MoveStudentAnswersParams struct {
@@ -1073,7 +1073,7 @@ func (q *Queries) MoveStudentArena(ctx context.Context, arg MoveStudentArenaPara
 }
 
 const moveStudentAssessments = `-- name: MoveStudentAssessments :exec
-UPDATE roadmap_assessments SET student_client_id = $1 WHERE student_client_id = $2
+UPDATE roadmap_assessments SET student_client_id = $1::int WHERE student_client_id = $2::int
 `
 
 type MoveStudentAssessmentsParams struct {
@@ -1087,7 +1087,7 @@ func (q *Queries) MoveStudentAssessments(ctx context.Context, arg MoveStudentAss
 }
 
 const moveStudentAttempts = `-- name: MoveStudentAttempts :exec
-UPDATE practice_attempts SET student_client_id = $1 WHERE student_client_id = $2
+UPDATE practice_attempts SET student_client_id = $1::int WHERE student_client_id = $2::int
 `
 
 type MoveStudentAttemptsParams struct {
@@ -1675,6 +1675,19 @@ func (q *Queries) ParentDropsLastDay(ctx context.Context) (int32, error) {
 	return column_1, err
 }
 
+const portrait = `-- name: Portrait :one
+SELECT p.photo_id FROM teacher_portraits p
+WHERE p.teacher_id = coalesce((SELECT m.into_id FROM sat_teacher_merges m WHERE m.teacher_id = $1::int), $1::int)
+`
+
+// The school's portrait of a teacher (through merges).
+func (q *Queries) Portrait(ctx context.Context, id int32) (string, error) {
+	row := q.db.QueryRow(ctx, portrait, id)
+	var photo_id string
+	err := row.Scan(&photo_id)
+	return photo_id, err
+}
+
 const reactivateStudents = `-- name: ReactivateStudents :many
 UPDATE students
 SET deactivated_at = NULL, activated_at = now(), updated_at = now()
@@ -2144,6 +2157,25 @@ func (q *Queries) SharedParentPhones(ctx context.Context, maxStudents int32) ([]
 	return items, nil
 }
 
+const showPhone = `-- name: ShowPhone :execrows
+UPDATE teachers SET phone_shown = $1::text, phone_shown_at = CASE WHEN $1::text IS NOT NULL THEN now() END, updated_at = now()
+WHERE id = $2 AND source = 'hollihop' AND deactivated_at IS NULL AND ($1::text IS NULL OR login_phone = $1::text)
+`
+
+type ShowPhoneParams struct {
+	Phone pgtype.Text
+	ID    int32
+}
+
+// The number a teacher lets parents see, or none. It is the one they sign in with.
+func (q *Queries) ShowPhone(ctx context.Context, arg ShowPhoneParams) (int64, error) {
+	result, err := q.db.Exec(ctx, showPhone, arg.Phone, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const studentGroups = `-- name: StudentGroups :many
 SELECT g.id, g.name, g.discipline, g.level, g.learning_type, coalesce(o.name, '')::text AS office
 FROM groups g
@@ -2308,6 +2340,7 @@ const teacherCards = `-- name: TeacherCards :many
 SELECT t.id, t.first_name, t.last_name, t.phone_raw, coalesce(s.phone, '')::text AS staff_phone,
        coalesce(t.telegram_username, '')::text AS telegram_username, (t.telegram_confirmed_at IS NOT NULL)::bool AS telegram_confirmed,
        coalesce(t.phone_said, '')::text AS phone_said, coalesce(t.phone_said_theirs, false)::bool AS phone_said_theirs, coalesce(t.phone_said_by, '')::text AS phone_said_by, t.phone_said_at,
+       coalesce(t.login_phone, '')::text AS login_phone, coalesce(t.phone_shown, '')::text AS phone_shown,
        coalesce(p.photo_id, '')::text AS photo_id
 FROM teachers t
 LEFT JOIN staff s ON s.teacher_id = t.id AND s.left_at IS NULL
@@ -2328,6 +2361,8 @@ type TeacherCardsRow struct {
 	PhoneSaidTheirs   bool
 	PhoneSaidBy       string
 	PhoneSaidAt       pgtype.Timestamptz
+	LoginPhone        string
+	PhoneShown        string
 	PhotoID           string
 }
 
@@ -2356,6 +2391,8 @@ func (q *Queries) TeacherCards(ctx context.Context, ids []int32) ([]TeacherCards
 			&i.PhoneSaidTheirs,
 			&i.PhoneSaidBy,
 			&i.PhoneSaidAt,
+			&i.LoginPhone,
+			&i.PhoneShown,
 			&i.PhotoID,
 		); err != nil {
 			return nil, err
