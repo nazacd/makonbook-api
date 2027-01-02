@@ -14,6 +14,7 @@ import (
 	"github.com/nazacd/makonbook-api/internal/people"
 	"github.com/nazacd/makonbook-api/internal/platform/postgres"
 	"github.com/nazacd/makonbook-api/internal/platform/scope"
+	"github.com/nazacd/makonbook-api/internal/satresults"
 	"github.com/nazacd/makonbook-api/internal/support/supportdb"
 )
 
@@ -23,9 +24,11 @@ import (
 
 // AdminTeacher is a support teacher in the office's list.
 type AdminTeacher struct {
-	ID       int32    `json:"id"`
-	Name     string   `json:"name"`
-	PhotoURL *string  `json:"photo_url"`
+	ID       int32   `json:"id"`
+	Name     string  `json:"name"`
+	PhotoURL *string `json:"photo_url"`
+	// Portrait: has the public photo (spec 37.10) students and parents see.
+	Portrait bool     `json:"portrait"`
 	Office   Office   `json:"office"`
 	Subjects []string `json:"subjects"`
 	Headline string   `json:"headline"`
@@ -52,7 +55,7 @@ func (s *Service) Teachers(ctx context.Context, sc scope.Offices) ([]AdminTeache
 	}
 	out := make([]AdminTeacher, 0, len(rows))
 	for _, r := range rows {
-		t := AdminTeacher{ID: r.TeacherID, Name: name(r.FirstName, r.LastName), PhotoURL: teacherPhoto(r.PhotoID), Office: Office{r.OfficeID, r.OfficeName},
+		t := AdminTeacher{ID: r.TeacherID, Name: name(r.FirstName, r.LastName), PhotoURL: teacherPhoto(r.PhotoID), Portrait: r.HasPortrait, Office: Office{r.OfficeID, r.OfficeName},
 			Subjects: r.Subjects, Headline: r.Headline, Active: r.Active, Employed: r.Employed, MadeHere: r.MadeHere, Off: r.Ended, Waiting: int(r.Waiting), Planned: int(r.Planned),
 			Done: int(r.Done), Ratings: int(r.Ratings)}
 		if t.Ratings > 0 {
@@ -166,18 +169,21 @@ func (in *TeacherInput) check(sc scope.Offices) error {
 
 // AdminTeacherDetail is a support teacher's page in the panel.
 type AdminTeacherDetail struct {
-	Profile   Profile        `json:"profile"`
-	Employed  bool           `json:"employed"`
-	AddedBy   string         `json:"added_by"`
-	AddedAt   time.Time      `json:"added_at"`
-	Hours     []Window       `json:"hours"`
-	Sessions  []Session      `json:"sessions"` // planned
-	History   []Session      `json:"history"`
-	Waiting   []WaitingTopic `json:"waiting"`
-	Reviews   []NamedReview  `json:"reviews"`
-	Average   float64        `json:"average"`
-	Removable bool           `json:"removable"` // never had a request or a session
-	Offices   []Office       `json:"offices"`   // the admin's branches, to move them to
+	Profile Profile `json:"profile"`
+	// PortraitURL is the public photo (spec 37.10), null without one;
+	// Profile.PhotoURL is the one they chose, else this one.
+	PortraitURL *string        `json:"portrait_url"`
+	Employed    bool           `json:"employed"`
+	AddedBy     string         `json:"added_by"`
+	AddedAt     time.Time      `json:"added_at"`
+	Hours       []Window       `json:"hours"`
+	Sessions    []Session      `json:"sessions"` // planned
+	History     []Session      `json:"history"`
+	Waiting     []WaitingTopic `json:"waiting"`
+	Reviews     []NamedReview  `json:"reviews"`
+	Average     float64        `json:"average"`
+	Removable   bool           `json:"removable"` // never had a request or a session
+	Offices     []Office       `json:"offices"`   // the admin's branches, to move them to
 	// Account: someone the office added here (null: HolliHop's teacher).
 	Account *Account `json:"account"`
 	// OffAt: switched off then, by OffBy (null: on).
@@ -272,7 +278,7 @@ func (s *Service) Teacher(ctx context.Context, sc scope.Offices, teacher int32) 
 	if err != nil {
 		return AdminTeacherDetail{}, err
 	}
-	out := AdminTeacherDetail{Profile: p.Profile, Employed: t.Employed, AddedBy: t.AddedBy, AddedAt: t.CreatedAt.Time.UTC(), Hours: p.Hours,
+	out := AdminTeacherDetail{Profile: p.Profile, PortraitURL: teacherPhoto(t.PortraitID), Employed: t.Employed, AddedBy: t.AddedBy, AddedAt: t.CreatedAt.Time.UTC(), Hours: p.Hours,
 		Sessions: p.Sessions, History: p.History, Waiting: p.Waiting, Reviews: []NamedReview{}, Average: p.Reviews.Average}
 	reviews, err := q.ReviewsOf(ctx, teacher)
 	if err != nil {
@@ -448,6 +454,42 @@ func (s *Service) SetHours(ctx context.Context, sc scope.Offices, by string, tea
 		}
 		return saveWindows(ctx, q, teacher, raw)
 	})
+	if err != nil {
+		return AdminTeacherDetail{}, err
+	}
+	return s.Teacher(ctx, sc, teacher)
+}
+
+// SetPortrait gives a support teacher of the admin's branches their public
+// photo (spec 37.10: what students see while they have none of their own,
+// and the only one parents see); nil takes it away.
+func (s *Service) SetPortrait(ctx context.Context, sc scope.Offices, by string, teacher int32, data []byte) (AdminTeacherDetail, error) {
+	if s.portraits == nil {
+		return AdminTeacherDetail{}, ErrNotFound
+	}
+	if data != nil {
+		if _, err := satresults.CheckPortrait(data); err != nil {
+			return AdminTeacherDetail{}, err
+		}
+	}
+	err := postgres.InTx(ctx, s.pool, func(tx pgx.Tx) error {
+		q := supportdb.New(tx)
+		if _, err := s.lockTeacher(ctx, tx, q, sc, teacher); err != nil {
+			return err
+		}
+		return s.logChange(ctx, q, teacher, by, "photo", map[string]any{"removed": data == nil})
+	})
+	if err != nil {
+		return AdminTeacherDetail{}, err
+	}
+	if data == nil {
+		err = s.portraits.RemovePortrait(ctx, teacher)
+	} else {
+		_, err = s.portraits.SetPortrait(ctx, teacher, data)
+	}
+	if errors.Is(err, satresults.ErrNotFound) {
+		err = ErrNotFound
+	}
 	if err != nil {
 		return AdminTeacherDetail{}, err
 	}

@@ -163,14 +163,15 @@ func (q *Queries) BlockedEitherWay(ctx context.Context, player int64) ([]int64, 
 
 const board = `-- name: Board :many
 SELECT r.player_id, r.rating, r.games, r.wins, r.losses, r.draws,
-       (SELECT count(*) FROM arena_ratings x WHERE x.subject = r.subject AND x.games > 0
+       (SELECT count(*) FROM arena_ratings x JOIN arena_players xp ON xp.id = x.player_id
+        WHERE x.subject = r.subject AND x.games > 0 AND xp.person_id NOT BETWEEN -999999 AND -1
           AND (x.rating > r.rating OR x.rating = r.rating AND (x.games > r.games OR x.games = r.games AND x.player_id < r.player_id)))::int + 1 AS rank
 FROM arena_ratings r
 JOIN arena_players p ON p.id = r.player_id
 LEFT JOIN students s ON p.person_kind = 'student' AND s.client_id = p.person_id
 LEFT JOIN teachers t ON p.person_kind = 'teacher' AND t.id = p.person_id
 LEFT JOIN credentials c ON c.person_kind = p.person_kind AND c.person_id = p.person_id
-WHERE r.subject = $1 AND r.games > 0
+WHERE r.subject = $1 AND r.games > 0 AND p.person_id NOT BETWEEN -999999 AND -1
   AND (s.client_id IS NOT NULL AND s.deactivated_at IS NULL OR t.id IS NOT NULL AND t.deactivated_at IS NULL)
   AND (cardinality($2::bigint[]) = 0 OR r.player_id = ANY ($2::bigint[]))
   AND ($3::text = '' OR
@@ -198,7 +199,7 @@ type BoardRow struct {
 	Rank     int32
 }
 
-// The leaderboard: ranked players (only), optionally those whose name or
+// The leaderboard, without the demo accounts (internal/demo): ranked players (only), optionally those whose name or
 // username has q, or only these ids (friends).
 func (q *Queries) Board(ctx context.Context, arg BoardParams) ([]BoardRow, error) {
 	rows, err := q.db.Query(ctx, board,
@@ -236,7 +237,7 @@ func (q *Queries) Board(ctx context.Context, arg BoardParams) ([]BoardRow, error
 
 const boardCount = `-- name: BoardCount :one
 SELECT count(*)::int FROM arena_ratings r JOIN arena_players p ON p.id = r.player_id
-WHERE r.subject = $1 AND r.games > 0 AND (cardinality($2::bigint[]) = 0 OR r.player_id = ANY ($2::bigint[]))
+WHERE r.subject = $1 AND r.games > 0 AND p.person_id NOT BETWEEN -999999 AND -1 AND (cardinality($2::bigint[]) = 0 OR r.player_id = ANY ($2::bigint[]))
 `
 
 type BoardCountParams struct {
@@ -2102,7 +2103,7 @@ SELECT (count(*) FILTER (WHERE r.rating > $1::int
           OR r.rating = $1::int AND (r.games > $2::int OR r.games = $2::int AND r.player_id < $3::bigint)) + 1)::int AS rank,
        count(*)::int AS total
 FROM arena_ratings r JOIN arena_players p ON p.id = r.player_id
-WHERE r.subject = $4 AND r.games > 0
+WHERE r.subject = $4 AND r.games > 0 AND p.person_id NOT BETWEEN -999999 AND -1
 `
 
 type RankParams struct {
@@ -2585,6 +2586,8 @@ LEFT JOIN teachers t ON p.person_kind = 'teacher' AND t.id = p.person_id
 LEFT JOIN credentials c ON c.person_kind = p.person_kind AND c.person_id = p.person_id
 WHERE (s.client_id IS NOT NULL AND s.deactivated_at IS NULL OR t.id IS NOT NULL AND t.deactivated_at IS NULL)
   AND p.id <> $1
+  -- A demo account finds the other ones, and nobody else finds it.
+  AND (p.person_id BETWEEN -999999 AND -1) = (SELECT v.person_id BETWEEN -999999 AND -1 FROM arena_players v WHERE v.id = $1)
   AND concat_ws(' ', coalesce(s.first_name_custom, s.first_name, t.first_name_custom, t.first_name),
                      coalesce(s.last_name_custom, s.last_name, t.last_name_custom, t.last_name), c.username) ILIKE $2::text
 ORDER BY p.id DESC

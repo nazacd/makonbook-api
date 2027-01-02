@@ -77,14 +77,15 @@ SELECT id, coalesce(first_name_custom, first_name)::text AS first_name, coalesce
 FROM teachers WHERE id = ANY (@ids::int[]);
 
 -- The teachers an admin may attach: working, teaching a group of the
--- admin's branches now, by name.
+-- admin's branches now, by name. (Here and in the panel's lists below: not the
+-- demo's, internal/demo, whose ids are all below zero.)
 -- name: AttachCandidates :many
 SELECT t.id, coalesce(t.first_name_custom, t.first_name)::text AS first_name,
        coalesce(t.last_name_custom, t.last_name)::text AS last_name,
        coalesce(a.support_teacher_id, 0)::int AS support_teacher_id
 FROM teachers t
 LEFT JOIN support_attachments a ON a.teacher_id = t.id
-WHERE t.deactivated_at IS NULL AND NOT t.fired AND t.source = 'hollihop'
+WHERE t.deactivated_at IS NULL AND NOT t.fired AND t.source = 'hollihop' AND t.id > 0
   AND EXISTS (SELECT 1 FROM schedule_items s JOIN groups g ON g.id = s.group_id AND g.removed_at IS NULL
               WHERE t.id = ANY (s.teacher_ids) AND (s.end_date IS NULL OR s.end_date >= @today::date)
                 AND (@all_offices::bool OR g.office_id = ANY (@office_ids::int[])))
@@ -119,7 +120,7 @@ SELECT c.*, st.office_id, o.name AS office_name
 FROM support_clashes c
 JOIN support_teachers st ON st.teacher_id = c.support_teacher_id
 JOIN offices o ON o.id = st.office_id
-WHERE (@all_offices::bool OR st.office_id = ANY (@office_ids::int[]))
+WHERE st.office_id > 0 AND (@all_offices::bool OR st.office_id = ANY (@office_ids::int[]))
   AND (c.resolved_at IS NULL OR c.resolved_at > now() - interval '30 days')
 ORDER BY (c.resolved_at IS NULL) DESC, c.found_at DESC;
 
@@ -212,6 +213,47 @@ WHERE c.support_teacher_id = @support_teacher_id AND c.day = @day::date
               JOIN teachers t ON t.id = a.support_teacher_id AND t.deactivated_at IS NULL AND NOT t.fired
               WHERE a.support_teacher_id = c.support_teacher_id AND a.teacher_id = ANY (c.teacher_ids))
 ORDER BY c.starts_at, g.name;
+
+-- The group lessons of a day whose teachers include one the support teacher
+-- is attached to (while they work and are on), but not one they give
+-- themselves: that one is among their own lessons.
+-- name: AttachedLessons :many
+SELECT d.group_id, g.name AS group_name, g.discipline, g.learning_type, coalesce(o.name, '')::text AS office,
+       min(s.begin_time)::time AS begin_time, max(s.end_time)::time AS end_time,
+       coalesce(string_agg(DISTINCT s.classroom, ', ') FILTER (WHERE s.classroom <> ''), '')::text AS classroom,
+       (SELECT coalesce(array_agg(DISTINCT x ORDER BY x), '{}')
+          FROM schedule_items s2, unnest(s2.teacher_ids) x
+         WHERE s2.group_id = d.group_id AND s2.id = ANY (d.schedule_item_ids))::int[] AS teacher_ids,
+       (SELECT count(DISTINCT e.student_client_id)
+          FROM enrollments e
+          JOIN students st ON st.client_id = e.student_client_id AND st.deactivated_at IS NULL
+         WHERE e.group_id = d.group_id
+           AND (e.begin_date IS NULL OR e.begin_date <= d.date)
+           AND (e.end_date IS NULL OR e.end_date >= d.date)
+           AND (e.weekdays = 0 OR e.weekdays & (1 << (extract(isodow FROM d.date)::int - 1)) <> 0))::int AS students
+FROM lesson_days d
+JOIN groups g ON g.id = d.group_id AND g.removed_at IS NULL
+LEFT JOIN offices o ON o.id = g.office_id
+JOIN schedule_items s ON s.group_id = d.group_id AND s.id = ANY (d.schedule_item_ids)
+WHERE d.date = @day::date
+GROUP BY d.group_id, d.date, g.name, g.discipline, g.learning_type, o.name, d.schedule_item_ids
+HAVING EXISTS (SELECT 1 FROM schedule_items s3
+               JOIN support_attachments a ON a.teacher_id = ANY (s3.teacher_ids) AND a.support_teacher_id = @support_teacher_id::int
+               JOIN support_teachers sp ON sp.teacher_id = a.support_teacher_id AND sp.active
+               JOIN teachers t ON t.id = a.support_teacher_id AND t.deactivated_at IS NULL AND NOT t.fired
+               WHERE s3.group_id = d.group_id AND s3.id = ANY (d.schedule_item_ids))
+   AND NOT EXISTS (SELECT 1 FROM schedule_items s4
+                   WHERE s4.group_id = d.group_id AND s4.id = ANY (d.schedule_item_ids) AND @support_teacher_id::int = ANY (s4.teacher_ids))
+ORDER BY min(s.begin_time), g.name;
+
+-- Teachers with the photo they chose, else the school's portrait.
+-- name: TeacherFaces :many
+SELECT t.id, coalesce(t.first_name_custom, t.first_name)::text AS first_name, coalesce(t.last_name_custom, t.last_name)::text AS last_name,
+       coalesce(c.photo_id, tp.photo_id, '')::text AS photo_id
+FROM teachers t
+LEFT JOIN credentials c ON c.person_kind = 'teacher' AND c.person_id = t.id
+LEFT JOIN teacher_portraits tp ON tp.teacher_id = coalesce((SELECT m.into_id FROM sat_teacher_merges m WHERE m.teacher_id = t.id), t.id)
+WHERE t.id = ANY (@ids::int[]);
 
 -- The students of a group on a day (HolliHop's names: staff work from
 -- HolliHop, spec 21.6), with their photo and the day they joined the group
@@ -372,7 +414,7 @@ FROM homework_checks c
 JOIN groups g ON g.id = c.group_id
 LEFT JOIN offices o ON o.id = g.office_id
 JOIN teachers t ON t.id = c.support_teacher_id
-WHERE c.day = @day::date AND (@all_offices::bool OR g.office_id = ANY (@office_ids::int[]))
+WHERE c.day = @day::date AND c.group_id > 0 AND (@all_offices::bool OR g.office_id = ANY (@office_ids::int[]))
   AND (sqlc.narg('office_id')::int IS NULL OR g.office_id = sqlc.narg('office_id'))
 ORDER BY c.starts_at, g.name;
 
@@ -505,7 +547,7 @@ UPDATE homework_alerts SET status = @status, error = @error, to_report = @status
 SELECT told_at FROM homework_alert_reports WHERE told_at <= @not_after::timestamptz FOR UPDATE SKIP LOCKED;
 
 -- name: AlertsToReport :many
-SELECT id, kind, channel, status, error FROM homework_alerts WHERE to_report ORDER BY id;
+SELECT id, kind, channel, status, error FROM homework_alerts WHERE to_report AND student_client_id NOT BETWEEN -999999 AND -1 ORDER BY id;
 
 -- name: AlertsReported :exec
 UPDATE homework_alerts SET to_report = false WHERE id = ANY (@ids::bigint[]);
@@ -531,7 +573,7 @@ LEFT JOIN attendance_sessions se ON se.id = a.session_id
 JOIN groups g ON g.id = coalesce(c.group_id, se.group_id)
 LEFT JOIN offices o ON o.id = g.office_id
 JOIN students s ON s.client_id = a.student_client_id
-WHERE coalesce(c.day, se.date) = @day::date AND (@all_offices::bool OR g.office_id = ANY (@office_ids::int[]))
+WHERE coalesce(c.day, se.date) = @day::date AND g.id > 0 AND (@all_offices::bool OR g.office_id = ANY (@office_ids::int[]))
   AND (sqlc.narg('office_id')::int IS NULL OR g.office_id = sqlc.narg('office_id'))
 ORDER BY g.name, s.last_name, s.first_name, a.kind, a.channel, a.id;
 

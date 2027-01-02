@@ -118,7 +118,7 @@ type Config struct {
 	PlayMobileAbsenceTemplate string
 
 	// DemoPassword is the password of the demo accounts store reviewers sign
-	// in with (internal/demo; demo.student and demo.teacher). Secret.
+	// in with (internal/demo; demo.student, demo.teacher, demo.support). Secret.
 	// Optional: without it there are no demo accounts.
 	DemoPassword string
 

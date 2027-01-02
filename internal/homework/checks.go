@@ -23,8 +23,9 @@ import (
 // teacher, from OpensBefore its lesson's start to the end of the day: they
 // mark each student enrolled done or not done, can take the last mark back,
 // and finish it (the parents of the students not done are told). Left
-// unfinished, it is closed after its day without alerts. Online lessons have
-// none (no classroom). A check covers the homework given since the group's
+// unfinished, it is closed after its day without alerts. Only group lessons
+// in a classroom have one: an individual lesson (one to one) or an online one
+// has none. A check covers the homework given since the group's
 // previous finished check: the app's homework of the lessons the group's
 // flow started (or set) from that check's day until the day before this
 // one (a lesson started on a lesson day is that day's, whatever the minute:
@@ -40,8 +41,8 @@ const (
 	StatusClosed   = "closed"
 )
 
-// Plan lays out today's checks: one for each lesson day today (not online)
-// of a group whose teacher has a support teacher who works and is on. An
+// Plan lays out today's checks: one for each lesson day today of a group
+// (never an individual or online one) whose teacher has a support teacher who works and is on. An
 // open check follows the attachments (its marks go with it) and, while
 // nothing is marked in it, the schedule; one nothing was marked in for a
 // group that no longer has a support teacher goes. Checks of past days left
@@ -72,7 +73,7 @@ func (s *Service) plan(ctx context.Context, q *homeworkdb.Queries) error {
 	}
 	planned := []int32{}
 	for _, d := range days {
-		if lessons.Online(d.LearningType, d.Office) {
+		if !lessons.AttendanceEnabled(d.LearningType, d.Office) {
 			continue
 		}
 		var support int32

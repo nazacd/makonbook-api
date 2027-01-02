@@ -234,7 +234,7 @@ full|incremental` runs one by hand.
 - **Sign-up, SMS codes, Google sign-in, own names:** section 21. Self-registered students have **no default password**: without their own they sign in with Google only.
 - **Errors:** unknown account and wrong password both answer 401 `invalid_credentials`; a locked account answers 429 `account_locked` with `Retry-After`.
 - **Admins:** HolliHop staff on our access list, signing in with their HolliHop login (D18). Practice-content editors: a list of trusted teachers (D21).
-- **Demo accounts (app store review):** `demo.student` and `demo.teacher` with the `DEMO_PASSWORD` setting (`internal/demo`, `makonbook demo [remove]`, refreshed daily by the worker): a fictional student (two classes, eight weeks of attendance, practice results rising, with ups and downs, from 1240 to 1520) and a fictional teacher (the Math class and an "open all day" class, so attendance can be taken at any hour), with ten fictional classmates. It lives in the mirror tables under **negative ids** (−1 … −999999; further down are self-registered students and the support teachers the office added (36.6), real people, which the demo's commands never touch), which the sync never touches; admins' lessons, reports and code search leave them out, attendance in demo groups is never queued for HolliHop, and parents' reports about the demo child skip Telegram.
+- **Demo accounts (app store review):** `demo.student`, `demo.teacher` and `demo.support` with the `DEMO_PASSWORD` setting (`internal/demo`, `makonbook demo [remove]`, refreshed daily by the worker): a fictional student (two classes, eight weeks of attendance, practice results rising, with ups and downs, from 1240 to 1520) and a fictional teacher (the Math class and an "open all day" class, so attendance can be taken at any hour), and a fictional support teacher (attached to both classes' teachers; an individual lesson of their own, hours, a support lesson held, two planned, two students waiting, two weeks of finished homework checks and the open class's to mark at any hour), with ten fictional classmates. It lives in the mirror tables under **negative ids** (−1 … −999999; further down are self-registered students and the support teachers the office added (36.6), real people, which the demo's commands never touch), which the sync never touches; admins' lessons, support teachers and their lessons, homework checks, parents' messages, reports and code search leave them out, attendance in demo groups is never queued for HolliHop, and parents' reports about the demo child skip Telegram. Their sign-in is known to many, so **in the Arena** they are kept apart from real players, both ways (`internal/arena/demo.go`): the queue pairs them with each other or a bot, a friend request, a room's code and a cup are refused (`403 demo_account`), a challenge too (`not_accepting`), they write only in a direct chat with each other and in their own match, search and the open rooms show each side its own, and they are on no board and not on Live. Reading, blocking and reporting stay open.
 
 ## 8. Attendance (phase 2)
 
@@ -2503,8 +2503,9 @@ office chooses them in the admin panel among the synced teachers, or makes an ac
 
 ### 36.2 The office's side
 The panel's Support section: the support teachers (by branch, with what is waiting, planned and held, and the ratings),
-"Add a support teacher" ("From HolliHop": search HolliHop's teachers, choose the branch; "New support teacher": 36.6), a teacher's page (the record, the weekly hours,
-the sessions and requests, the ratings with the students' names), **the topics** (subject, name, description, a
+"Add a support teacher" ("From HolliHop": search HolliHop's teachers, choose the branch; "New support teacher": 36.6), a teacher's page (the record, **the public
+photo** (`PUT|DELETE …/teachers/{id}/portrait`: the portrait of 37.10, what parents see, and students while the teacher has
+no photo of their own; the list says who has none), the weekly hours, the sessions and requests, the ratings with the students' names), **the topics** (subject, name, description, a
 session's length and seats by default; one list for every branch, so only the `support_topics` right (13.1); retired, never deleted; the
 old MakonBook's topics come with the migration: each section's four domains, a review of its mistakes, and time
 management, module strategy, a full test review and "Other question" under each subject), and
@@ -2566,8 +2567,10 @@ numbers, the join); migrations 00093 to 00095. The `support` right, within the a
   proves one) does it one at a time. A fired teacher's or a former student's number is free.
 - **Who they are not:** they teach nobody, so they are in no list made from the schedule (ratings, fines, exam rooms,
   attendance, the teachers one may attach), nor among the SAT results' teachers, the panel's staff search (its sign-in
-  asks HolliHop; a SATMAKON account is for them, 13.2), the sync's counts and its phone issues; every `/v1/arena` path
-  answers them `403 forbidden` (`Profile.arena` false).
+  asks HolliHop; a SATMAKON account is for them, 13.2), the sync's counts and its phone issues.
+- **What is open to them** (the owner's word, 2 Jan 2027): everything a teacher has that needs no group: Universities, the
+  mock tests and the question bank (9.7), the Library, competitions to look at, and **the Arena** (32; closed to them
+  before, `Profile.arena` is always true now). No other gamification, as for any teacher.
 - **Joining.** The sync joins an account to a card (6.2) when the card is the only one in HolliHop with the number, a
   working teacher's (they have a lesson on the schedule: 5), and the first name and the surname are exactly the same, each
   in its place (`internal/platform/names`: only the case, the spaces, the apostrophes and Latin or Cyrillic letters may
@@ -2986,6 +2989,9 @@ one gets a new id and the old one is deleted. It is not the teacher's account ph
 statistics show the portrait first, then the account photo. A teacher merged into another (37.8) is shown as that one,
 portrait included: setting a portrait for a merged teacher sets the other's.
 The portraits themselves are never committed.
+**Support teachers** (36) have one like everybody who teaches: those the office added too (36.6, ids below zero; on the
+list, with its own filter, while their account is on), also from their page in Support (36.2). Migration 00114 made the
+photos they had on the Employees page (44) their portraits, where there was none.
 
 ### 37.11 Bonuses
 SAT results → Bonuses (D66), for whoever sees SAT results (the `results` right): what each teacher earns for their
@@ -3877,7 +3883,7 @@ Built in `internal/foundation` (the rule), `internal/tutor` (Mako on a course's 
 - **No clashes**: attaching is refused (`409 lesson_clash`, `error.overlaps`: weekdays, both lessons' teacher, group
   and start) when a lesson of the teacher's groups starts **less than 15 minutes** from a lesson of another teacher
   already attached, on a weekday both have, while both schedule items run (`schedule_items`); the same group, and
-  online lessons (no check in a classroom), never clash. `409 support_attached`: the teacher has another support
+  lessons without a check (online and individual ones, 43.3), never clash. `409 support_attached`: the teacher has another support
   teacher (detach there first).
 - After each successful HolliHop sync the worker looks again (`ScanClashes`): a clash a schedule change made is
   kept (`support_clashes`) and told **once** to the managers (the admins' chat, `alert.Notifier`, with a link to the
@@ -3887,10 +3893,14 @@ Built in `internal/foundation` (the rule), `internal/tutor` (Mako on a course's 
 
 ### 43.3 The check
 - The worker lays out the day's checks every two minutes (and after an attach or detach): one per **lesson day**
-  (`lesson_days`) of a group, not online, whose teachers that day include one with a support teacher (who works and
+  (`lesson_days`) of a **group lesson in a classroom** (`lessons.AttendanceEnabled`: the learning type is `GROUP` and the
+  office not an online one; the owner's rule of 2 Jan 2027: individual lessons have no homework check), whose teachers that day include one with a support teacher (who works and
   is on), for that support teacher. A check nothing was marked in follows the schedule and the attachments (one
   whose group has no support teacher any more goes). One with marks keeps its times and its marks, and goes to the
   support teacher attached now.
+- **Their day** (`GET /v1/teacher/lessons?date=`, 8): beside their own lessons (`lessons`: individual ones too, when
+  HolliHop's schedule has them), a support teacher gets `attached`: that day's group lessons of the teachers they serve,
+  with the room, the teachers' photos and the check's state (`check`; null on another day, or before it is laid out).
 - **Only while attached**: a support teacher marks, takes back, finishes and reads only the checks of teachers they
   serve now, while they work and are on; otherwise `404` and the check isn't in their list.
 - It **opens** 15 minutes before the lesson's start and can be marked until the day ends; then, unfinished, it is

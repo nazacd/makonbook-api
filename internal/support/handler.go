@@ -2,6 +2,7 @@ package support
 
 import (
 	"errors"
+	"io"
 	"log/slog"
 	"net/http"
 	"strconv"
@@ -14,6 +15,7 @@ import (
 	"github.com/nazacd/makonbook-api/internal/people"
 	"github.com/nazacd/makonbook-api/internal/platform/httpx"
 	"github.com/nazacd/makonbook-api/internal/platform/postgres"
+	"github.com/nazacd/makonbook-api/internal/satresults"
 )
 
 const (
@@ -62,6 +64,8 @@ func (h *Handler) RegisterAdmin(mux *http.ServeMux, teachers, lessons, topics, a
 	mux.HandleFunc("PUT /v1/admin/support/teachers/{id}", teachers(h.adminChange))
 	mux.HandleFunc("DELETE /v1/admin/support/teachers/{id}", teachers(h.adminRemove))
 	mux.HandleFunc("PUT /v1/admin/support/teachers/{id}/hours", teachers(h.adminHours))
+	mux.HandleFunc("PUT /v1/admin/support/teachers/{id}/portrait", teachers(h.adminPortrait))
+	mux.HandleFunc("DELETE /v1/admin/support/teachers/{id}/portrait", teachers(h.adminRemovePortrait))
 	mux.HandleFunc("POST /v1/admin/support/accounts", teachers(h.adminCreateAccount))
 	mux.HandleFunc("PUT /v1/admin/support/teachers/{id}/account", teachers(h.adminChangeAccount))
 	mux.HandleFunc("POST /v1/admin/support/teachers/{id}/off", teachers(h.adminOff))
@@ -101,6 +105,10 @@ func (h *Handler) fail(w http.ResponseWriter, r *http.Request, what string, err 
 		httpx.WriteError(w, r, http.StatusUnprocessableEntity, CodeInvalid, bad.Message)
 	case errors.As(err, &state):
 		httpx.WriteError(w, r, http.StatusConflict, state.Code, state.Message)
+	case errors.Is(err, satresults.ErrPortraitTooLarge):
+		httpx.WriteError(w, r, http.StatusRequestEntityTooLarge, satresults.CodePortraitTooLarge, err.Error())
+	case errors.Is(err, satresults.ErrInvalidPortrait):
+		httpx.WriteError(w, r, http.StatusUnprocessableEntity, satresults.CodeInvalidPortrait, err.Error())
 	case errors.Is(err, ErrAskManager):
 		httpx.WriteError(w, r, http.StatusForbidden, CodeAskManager, err.Error())
 	case errors.Is(err, ErrNotFound), errors.Is(err, pgx.ErrNoRows): // no rows: gone at the same moment
@@ -383,6 +391,41 @@ func (h *Handler) adminHours(w http.ResponseWriter, r *http.Request) {
 	p, _ := admin.PrincipalFrom(r.Context())
 	out, err := h.svc.SetHours(r.Context(), p.Scope(), p.Name, id, in.Hours)
 	h.adminDetail(w, r, "support teacher hours", http.StatusOK, out, err)
+}
+
+// adminPortrait takes the public photo as the raw body (JPEG, PNG or WebP, at
+// most 512 KB); its bytes decide what it is.
+func (h *Handler) adminPortrait(w http.ResponseWriter, r *http.Request) {
+	id, ok := teacherID(w, r)
+	if !ok {
+		return
+	}
+	data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, satresults.MaxPortraitBytes+1))
+	var tooLarge *http.MaxBytesError
+	switch {
+	case errors.As(err, &tooLarge):
+		h.fail(w, r, "support portrait", satresults.ErrPortraitTooLarge)
+		return
+	case err != nil:
+		httpx.WriteError(w, r, http.StatusBadRequest, httpx.CodeBadRequest, "couldn't read the photo")
+		return
+	case len(data) == 0:
+		h.fail(w, r, "support portrait", satresults.ErrInvalidPortrait)
+		return
+	}
+	p, _ := admin.PrincipalFrom(r.Context())
+	out, err := h.svc.SetPortrait(r.Context(), p.Scope(), p.Name, id, data)
+	h.adminDetail(w, r, "support portrait", http.StatusOK, out, err)
+}
+
+func (h *Handler) adminRemovePortrait(w http.ResponseWriter, r *http.Request) {
+	id, ok := teacherID(w, r)
+	if !ok {
+		return
+	}
+	p, _ := admin.PrincipalFrom(r.Context())
+	out, err := h.svc.SetPortrait(r.Context(), p.Scope(), p.Name, id, nil)
+	h.adminDetail(w, r, "support portrait", http.StatusOK, out, err)
 }
 
 func (h *Handler) adminRemove(w http.ResponseWriter, r *http.Request) {

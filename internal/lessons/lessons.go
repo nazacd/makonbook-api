@@ -116,6 +116,48 @@ type SessionRef struct {
 	Status string `json:"status"` // "open" or "finished"
 }
 
+// Attached is a lesson of a teacher a support teacher is attached to
+// (spec 43.2), on the support teacher's day: a group lesson in a classroom,
+// where they check the homework.
+type Attached struct {
+	GroupID    int32             `json:"group_id"`
+	GroupName  string            `json:"group_name"`
+	Discipline string            `json:"discipline"`
+	Office     string            `json:"office"`
+	Classroom  string            `json:"classroom"`
+	BeginTime  string            `json:"begin_time"` // "14:00", school time
+	EndTime    string            `json:"end_time"`
+	StartsAt   time.Time         `json:"starts_at"`
+	EndsAt     time.Time         `json:"ends_at"`
+	Students   int32             `json:"students"`
+	Teachers   []AttachedTeacher `json:"teachers"`
+	// Check is the support teacher's homework check of it; null while there
+	// is none (another day, or not laid out yet).
+	Check *AttachedCheck `json:"check"`
+}
+
+// AttachedTeacher is who gives the lesson, with the photo they chose, else
+// the school's portrait.
+type AttachedTeacher struct {
+	ID       int32   `json:"id"`
+	Name     string  `json:"name"`
+	PhotoURL *string `json:"photo_url"`
+}
+
+// AttachedCheck says where the lesson's homework check stands (spec 43.3).
+type AttachedCheck struct {
+	ID         string    `json:"id"`
+	Status     string    `json:"status"` // open, finished, closed
+	OpensAt    time.Time `json:"opens_at"`
+	CanMarkNow bool      `json:"can_mark_now"`
+	Students   int       `json:"students"`
+	Marked     int       `json:"marked"`
+	NotDone    int       `json:"not_done"`
+}
+
+// Clock writes a time of day as the schedule has it: "14:00".
+func Clock(t pgtype.Time) string { return clock(t) }
+
 // Service answers lesson queries.
 type Service struct {
 	q        *lessondb.Queries

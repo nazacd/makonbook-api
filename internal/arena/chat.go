@@ -226,6 +226,9 @@ func (e *Engine) Send(ctx context.Context, sender int64, name, body string) (Mes
 	if err := e.mayWrite(ctx, sender); err != nil {
 		return Message{}, err
 	}
+	if err := e.demoMayWrite(ctx, sender, c); err != nil {
+		return Message{}, err
+	}
 	q := arenadb.New(e.pool)
 	n, err := q.MessagesSince(ctx, arenadb.MessagesSinceParams{PlayerID: int8Of(sender), Since: ts(e.now().Add(-paceSpan))})
 	if err != nil {
@@ -416,6 +419,16 @@ func (e *Engine) Edit(ctx context.Context, player, id int64, body string) (Messa
 		return Message{}, &InvalidError{"a message of 1 to 500 characters"}
 	}
 	if err := e.mayWrite(ctx, player); err != nil {
+		return Message{}, err
+	}
+	old, err := arenadb.New(e.pool).GetMessage(ctx, id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Message{}, ErrNotFound
+	}
+	if err != nil {
+		return Message{}, err
+	}
+	if err := e.demoMayWrite(ctx, player, channelOf(old.Channel)); err != nil {
 		return Message{}, err
 	}
 	row, err := arenadb.New(e.pool).EditMessage(ctx, arenadb.EditMessageParams{ID: id, PlayerID: int8Of(player), Body: body, Review: e.newReview()})

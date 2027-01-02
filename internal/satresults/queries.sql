@@ -447,6 +447,8 @@ WHERE p.id = @id
 -- The teachers the office gives portraits to: those working now, and anyone
 -- credited with a counted result (the board shows them, left or not). One
 -- who left before MakonBook kept teachers has only the name on the credits.
+-- Support teachers among them, those the office added too (spec 36.6) while
+-- their account is on.
 WITH credited AS (
     SELECT DISTINCT coalesce(m.into_id, c.teacher_id) AS id
     FROM sat_credits c
@@ -460,7 +462,7 @@ WITH credited AS (
     LEFT JOIN sat_teacher_merges m ON m.teacher_id = s.teacher_id
     WHERE r.status = 'counted'
 ), people AS (
-    SELECT t.id FROM teachers t WHERE NOT t.fired
+    SELECT t.id FROM teachers t WHERE NOT t.fired AND (t.source <> 'office' OR t.deactivated_at IS NULL)
     UNION
     SELECT id FROM credited
 )
@@ -472,12 +474,13 @@ SELECT x.id::integer AS id,
        coalesce(t.last_name_custom, t.last_name, '')::text AS last_name,
        coalesce(t.fired, true)::bool AS fired,
        tp.photo_id AS portrait_id, cr.photo_id,
-       EXISTS (SELECT 1 FROM credited k WHERE k.id = x.id)::bool AS credited
+       EXISTS (SELECT 1 FROM credited k WHERE k.id = x.id)::bool AS credited,
+       EXISTS (SELECT 1 FROM support_teachers st WHERE st.teacher_id = x.id AND (st.ended_at IS NULL OR st.active))::bool AS support
 FROM people x
 LEFT JOIN teachers t ON t.id = x.id
 LEFT JOIN teacher_portraits tp ON tp.teacher_id = x.id
 LEFT JOIN credentials cr ON cr.person_kind = 'teacher' AND cr.person_id = x.id
-WHERE x.id > 0 AND NOT EXISTS (SELECT 1 FROM sat_teacher_merges m WHERE m.teacher_id = x.id)
+WHERE (x.id > 0 OR t.source = 'office') AND NOT EXISTS (SELECT 1 FROM sat_teacher_merges m WHERE m.teacher_id = x.id)
 ORDER BY 3, 2, 1;
 
 -- name: PortraitOwner :one

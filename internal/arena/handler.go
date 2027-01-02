@@ -28,6 +28,7 @@ const (
 	CodeBlocked       = "blocked"
 	CodeNotFriends    = "not_friends"
 	CodeNotAccepting  = "not_accepting"
+	CodeDemo          = "demo_account"
 	CodeNoRoom        = "no_room"
 	CodeSlowDown      = "slow_down"
 	CodeSelf          = "yourself"
@@ -106,10 +107,6 @@ func (h *Handler) Register(mux *http.ServeMux) {
 func (h *Handler) with(next func(http.ResponseWriter, *http.Request, arenadb.ArenaPlayer)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		p, _ := auth.PrincipalFrom(r.Context())
-		if p.Office { // a support teacher with no HolliHop card isn't a player (spec 36.6)
-			httpx.WriteError(w, r, http.StatusForbidden, httpx.CodeForbidden, "the Arena is for SAT MAKON's students and teachers")
-			return
-		}
 		key := p.Kind + ":" + strconv.Itoa(int(p.ID))
 		var player arenadb.ArenaPlayer
 		var err error
@@ -174,6 +171,8 @@ func (h *Handler) fail(w http.ResponseWriter, r *http.Request, what string, err 
 		httpx.WriteError(w, r, http.StatusForbidden, CodeNotFriends, "direct messages are between friends")
 	case errors.Is(err, ErrNotAccepting):
 		httpx.WriteError(w, r, http.StatusForbidden, CodeNotAccepting, "they don't take challenges from you")
+	case errors.Is(err, ErrDemo):
+		httpx.WriteError(w, r, http.StatusForbidden, CodeDemo, "demo accounts play bots and each other only")
 	case errors.Is(err, ErrNoRoom):
 		httpx.WriteError(w, r, http.StatusNotFound, CodeNoRoom, "no room with that code")
 	case errors.Is(err, ErrNoCup):
@@ -284,7 +283,7 @@ func (h *Handler) joinQueue(w http.ResponseWriter, r *http.Request, p arenadb.Ar
 		h.fail(w, r, "queue", err)
 		return
 	}
-	httpx.WriteJSON(w, r, http.StatusOK, h.e.joinQueue(p.ID, in, int(rating.Rating), blocked, p.ShowLive))
+	httpx.WriteJSON(w, r, http.StatusOK, h.e.joinQueue(p.ID, in, int(rating.Rating), blocked, p.ShowLive, isDemo(p)))
 }
 
 func (h *Handler) leaveQueue(w http.ResponseWriter, r *http.Request, p arenadb.ArenaPlayer) {
@@ -322,7 +321,7 @@ func (h *Handler) playBot(w http.ResponseWriter, r *http.Request, p arenadb.Aren
 	h.e.leaveQueue(p.ID)
 	l, err := h.e.Start(r.Context(), MatchSpec{
 		Subject: in.Subject, Format: in.Format, Questions: in.Questions, Seconds: in.Seconds, BestOf: in.BestOf, Topics: in.Topics,
-		Kind: KindBot, Public: p.ShowLive, Seats: [2]SeatSpec{{Player: p.ID}, {Bot: &b}},
+		Kind: KindBot, Public: p.ShowLive && !isDemo(p), Seats: [2]SeatSpec{{Player: p.ID}, {Bot: &b}},
 	})
 	if err != nil {
 		h.fail(w, r, "play a bot", err)

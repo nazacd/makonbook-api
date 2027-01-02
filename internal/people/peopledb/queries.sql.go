@@ -2405,6 +2405,42 @@ func (q *Queries) TeacherCards(ctx context.Context, ids []int32) ([]TeacherCards
 	return items, nil
 }
 
+const teacherFaces = `-- name: TeacherFaces :many
+SELECT t.id, coalesce(c.photo_id, p.photo_id, '')::text AS photo_id
+FROM teachers t
+LEFT JOIN credentials c ON c.person_kind = 'teacher' AND c.person_id = t.id
+LEFT JOIN teacher_portraits p
+       ON p.teacher_id = coalesce((SELECT m.into_id FROM sat_teacher_merges m WHERE m.teacher_id = t.id), t.id)
+WHERE t.id = ANY ($1::int[])
+`
+
+type TeacherFacesRow struct {
+	ID      int32
+	PhotoID string
+}
+
+// The teachers' pictures as their students see them in a small circle: the
+// photo they chose, else the school's portrait (through merges).
+func (q *Queries) TeacherFaces(ctx context.Context, ids []int32) ([]TeacherFacesRow, error) {
+	rows, err := q.db.Query(ctx, teacherFaces, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []TeacherFacesRow
+	for rows.Next() {
+		var i TeacherFacesRow
+		if err := rows.Scan(&i.ID, &i.PhotoID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const teacherGroups = `-- name: TeacherGroups :many
 SELECT g.id, g.name, g.discipline, g.level, g.learning_type, coalesce(o.name, '')::text AS office
 FROM groups g

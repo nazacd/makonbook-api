@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -364,6 +365,20 @@ type GroupInfo struct {
 	LearningType string `json:"learning_type"`
 	Office       string `json:"office"`
 	Schedule     []Slot `json:"schedule"`
+	// Teachers are those of the schedule, each once, with their pictures:
+	// only where AddTeachers was asked for (/v1/me of a student).
+	Teachers []GroupTeacher `json:"teachers,omitempty"`
+
+	teachers []GroupTeacher // the schedule's, without pictures
+}
+
+// GroupTeacher is a teacher of a group as its students see them.
+type GroupTeacher struct {
+	ID   int32  `json:"id"`
+	Name string `json:"name"`
+	// PhotoURL is the photo they chose, else the school's portrait; null
+	// with neither.
+	PhotoURL *string `json:"photo_url"`
 }
 
 // Slot is a recurring lesson time of a group.
@@ -449,8 +464,46 @@ func (d *Directory) Groups(ctx context.Context, kind string, id int32, today tim
 		}
 		g := &groups[index[it.GroupID]]
 		g.Schedule = append(g.Schedule, slot)
+		for _, tid := range it.TeacherIds {
+			if n, ok := names[tid]; ok && !slices.ContainsFunc(g.teachers, func(t GroupTeacher) bool { return t.ID == tid }) {
+				g.teachers = append(g.teachers, GroupTeacher{ID: tid, Name: n})
+			}
+		}
 	}
 	return groups, nil
+}
+
+// AddTeachers fills the groups' Teachers, with the pictures students see.
+// Parents see only the school's portraits (spec 12.7), so their groups go
+// without.
+func (d *Directory) AddTeachers(ctx context.Context, groups []GroupInfo) error {
+	var ids []int32
+	for _, g := range groups {
+		for _, t := range g.teachers {
+			ids = append(ids, t.ID)
+		}
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	rows, err := d.q.TeacherFaces(ctx, ids)
+	if err != nil {
+		return fmt.Errorf("teacher faces: %w", err)
+	}
+	faces := map[int32]string{}
+	for _, r := range rows {
+		faces[r.ID] = r.PhotoID
+	}
+	for i := range groups {
+		groups[i].Teachers = slices.Clone(groups[i].teachers)
+		for j := range groups[i].Teachers {
+			if id := faces[groups[i].Teachers[j].ID]; id != "" {
+				u := "/v1/photos/" + id
+				groups[i].Teachers[j].PhotoURL = &u
+			}
+		}
+	}
+	return nil
 }
 
 var weekdayNames = [...]string{"mon", "tue", "wed", "thu", "fri", "sat", "sun"}

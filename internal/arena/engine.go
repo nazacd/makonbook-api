@@ -292,10 +292,13 @@ func (e *Engine) leaveQueue(player int64) bool {
 	return ok
 }
 
-func (e *Engine) joinQueue(player int64, in QueueInput, rating int, blocked map[int64]bool, showLive bool) QueueStatus {
+func (e *Engine) joinQueue(player int64, in QueueInput, rating int, blocked map[int64]bool, showLive, demo bool) QueueStatus {
 	topics := slices.Clone(in.Topics)
 	slices.Sort(topics)
 	key := strings.Join([]string{in.Subject, in.Format, strconv.Itoa(in.BestOf), boolKey(in.Ranked), strings.Join(topics, "|")}, "/")
+	if demo { // demo accounts meet each other, or a bot
+		key, showLive = "demo/"+key, false
+	}
 	t := &ticket{player: player, in: in, key: key, rating: rating, since: e.now(), blocked: blocked, showLive: showLive}
 	e.mu.Lock()
 	e.queue[player] = t

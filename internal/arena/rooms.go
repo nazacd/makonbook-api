@@ -47,6 +47,7 @@ type room struct {
 	invited  int64
 	spec     MatchSpec
 	open     bool
+	demo     bool // a demo account's: only the others see it or come in
 	created  time.Time
 }
 
@@ -119,7 +120,11 @@ func (e *Engine) OpenRoom(ctx context.Context, host int64, in RoomInput) (Room, 
 	if m := e.matchOf(host); m != "" {
 		return Room{}, &InMatchError{MatchID: m}
 	}
-	r := &room{id: newID(), code: newCode(), host: host, spec: spec, open: in.Open && in.Invite == nil, created: e.now()}
+	me, err := arenadb.New(e.pool).GetPlayer(ctx, host)
+	if err != nil {
+		return Room{}, err
+	}
+	r := &room{id: newID(), code: newCode(), host: host, spec: spec, open: in.Open && in.Invite == nil, demo: isDemo(me), created: e.now()}
 	if in.Invite != nil {
 		other := *in.Invite
 		if other == host {
@@ -189,6 +194,10 @@ func (e *Engine) Rooms(ctx context.Context, viewer int64) (Rooms, error) {
 	if err != nil {
 		return Rooms{}, err
 	}
+	me, err := arenadb.New(e.pool).GetPlayer(ctx, viewer)
+	if err != nil {
+		return Rooms{}, err
+	}
 	e.mu.Lock()
 	list := make([]*room, 0, len(e.rooms))
 	for _, r := range e.rooms {
@@ -211,7 +220,7 @@ func (e *Engine) Rooms(ctx context.Context, viewer int64) (Rooms, error) {
 				return Rooms{}, err
 			}
 			out.Invites = append(out.Invites, ro)
-		case r.open && r.invited == 0 && !blocked[r.host] && len(out.Open) < 50:
+		case r.open && r.invited == 0 && r.demo == isDemo(me) && !blocked[r.host] && len(out.Open) < 50:
 			ro, err := e.roomOut(ctx, r)
 			if err != nil {
 				return Rooms{}, err
@@ -247,6 +256,9 @@ func (e *Engine) JoinRoom(ctx context.Context, player int64, code string) (Match
 	if err != nil {
 		return MatchView{}, err
 	}
+	if isDemo(host) != isDemo(me) {
+		return MatchView{}, ErrDemo
+	}
 	e.mu.Lock()
 	if e.rooms[r.id] != r {
 		e.mu.Unlock()
@@ -255,7 +267,7 @@ func (e *Engine) JoinRoom(ctx context.Context, player int64, code string) (Match
 	delete(e.rooms, r.id)
 	e.mu.Unlock()
 	spec := r.spec
-	spec.Public = host.ShowLive && me.ShowLive
+	spec.Public = host.ShowLive && me.ShowLive && !r.demo
 	spec.Seats = [2]SeatSpec{{Player: r.host}, {Player: player}}
 	l, err := e.Start(ctx, spec)
 	if err != nil {

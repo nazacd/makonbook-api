@@ -5,6 +5,8 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"image"
+	"image/png"
 	"io"
 	"log/slog"
 	"net/http"
@@ -190,7 +192,7 @@ func TestSupportAccounts(t *testing.T) {
 	}
 
 	// They sign in as teachers do, and have the homework checks and support
-	// lessons, no groups and no Arena.
+	// lessons, no groups; the Arena is open to them like to any teacher.
 	s, token := p.signIn("90 111 22 33", "2233")
 	if s != 200 {
 		t.Fatalf("first sign-in: %d", s)
@@ -202,7 +204,7 @@ func TestSupportAccounts(t *testing.T) {
 		t.Fatalf("password: %d %v", s, b)
 	}
 	s, b = p.do("GET", "/v1/me", "", token, nil)
-	if groups, _ := b["groups"].([]any); s != 200 || b["kind"] != "teacher" || b["support"] != true || b["arena"] != false || len(groups) != 0 {
+	if groups, _ := b["groups"].([]any); s != 200 || b["kind"] != "teacher" || b["support"] != true || b["arena"] != true || len(groups) != 0 {
 		t.Errorf("me: %d %v", s, b)
 	}
 	if s, b := p.do("POST", page+"/attached", "novza", "", map[string]any{"teacher_id": 3}); s != 200 {
@@ -215,13 +217,51 @@ func TestSupportAccounts(t *testing.T) {
 	if checks, _ := b["checks"].([]any); s != 200 || len(checks) != 1 {
 		t.Errorf("homework checks: %d %v", s, b)
 	}
-	for path, want := range map[string]int{"/v1/teacher/support": 200, "/v1/arena/me": 403, "/v1/me/notifications": 200, "/v1/teacher/lessons": 200} {
+	for path, want := range map[string]int{"/v1/teacher/support": 200, "/v1/arena/me": 200, "/v1/universities": 200, "/v1/practice/tests": 200, "/v1/competitions": 200, "/v1/me/notifications": 200, "/v1/teacher/lessons": 200} {
 		if s, b := p.do("GET", path, "", token, nil); s != want {
 			t.Errorf("GET %s: %d %v", path, s, b)
 		}
 	}
-	if n := p.value(`SELECT count(*) FROM arena_players`); n != 0 {
-		t.Error("they are an Arena player")
+	if n := p.value(`SELECT count(*) FROM arena_players WHERE person_kind = 'teacher' AND person_id = -1000001`); n != 1 {
+		t.Error("they aren't an Arena player")
+	}
+
+	// Their public photo, set on their page: theirs until they choose one of
+	// their own; another branch's admin can't.
+	var picture bytes.Buffer
+	if err := png.Encode(&picture, image.NewRGBA(image.Rect(0, 0, 3, 4))); err != nil {
+		t.Fatal(err)
+	}
+	photo := func(method, who string, data []byte) (int, map[string]any) {
+		t.Helper()
+		r, _ := http.NewRequestWithContext(t.Context(), method, p.srv.URL+page+"/portrait", bytes.NewReader(data))
+		r.AddCookie(&http.Cookie{Name: "mb_admin", Value: who})
+		r.Header.Set("X-MakonBook-Admin", "1")
+		res, err := p.srv.Client().Do(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = res.Body.Close() }()
+		var out map[string]any
+		_ = json.NewDecoder(res.Body).Decode(&out)
+		return res.StatusCode, out
+	}
+	s, b = photo("PUT", "buxoro", picture.Bytes())
+	want("another branch's admin sets the photo", s, b, 404, "not_found")
+	s, b = photo("PUT", "novza", []byte("words"))
+	want("not a picture", s, b, 422, "invalid_photo")
+	s, b = photo("PUT", "novza", picture.Bytes())
+	want("the public photo", s, b, 200, "")
+	if at(b, "portrait_url") == nil || at(b, "profile.photo_url") != at(b, "portrait_url") {
+		t.Errorf("the photo on their page: %v %v", at(b, "portrait_url"), at(b, "profile.photo_url"))
+	}
+	if _, me := p.do("GET", "/v1/me", "", token, nil); me["portrait_url"] != at(b, "portrait_url") || me["photo_url"] != nil {
+		t.Errorf("the photo in /v1/me: %v %v", me["portrait_url"], me["photo_url"])
+	}
+	s, b = photo("DELETE", "novza", nil)
+	want("take it away", s, b, 200, "")
+	if at(b, "portrait_url") != nil || p.value(`SELECT count(*) FROM photos`) != 0 {
+		t.Errorf("the photo stays: %v", at(b, "portrait_url"))
 	}
 
 	// Names and phone: only of accounts made here; a new number signs out.
@@ -316,7 +356,7 @@ func TestSupportAccounts(t *testing.T) {
 	for _, e := range b["log"].([]any) {
 		actions = append(actions, e.(map[string]any)["action"].(string))
 	}
-	if got := strings.Join(actions, " "); got != "on off changed changed attached added" {
+	if got := strings.Join(actions, " "); got != "on off changed changed photo photo attached added" {
 		t.Errorf("log: %s", got)
 	}
 	if raw, _ := json.Marshal(b["log"]); strings.Contains(string(raw), "901112244") || strings.Contains(string(raw), "1112233") {

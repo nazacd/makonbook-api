@@ -619,6 +619,71 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/me/email/start": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Send a code to the address you want as your email
+         * @description Spec 21.10. The rules and limits of `/v1/auth/email/start`, counted
+         *     together with it. The code only makes the address yours: it doesn't
+         *     sign in. Whether somebody else has the address isn't said here.
+         */
+        post: operations["startMyEmail"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/me/email/verify": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Make the address yours with its code
+         * @description Spec 21.10. From then on it signs in in place of the one before, which
+         *     is told by an email. Other sessions stay.
+         */
+        post: operations["verifyMyEmail"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/me/parent-phone": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Let parents see the number you sign in with (teachers)
+         * @description Spec 12.7. Only where the school's records give none for you: the
+         *     number is `parent_card.phone_to_show`. Null takes it back. When you
+         *     sign in with another number later, it is asked about anew.
+         */
+        put: operations["showParentPhone"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/me/telegram-username": {
         parameters: {
             query?: never;
@@ -988,8 +1053,10 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Upload a finished attempt (students)
-         * @description Sent when the device is online, with the id the device gave the
+         * Upload a finished attempt
+         * @description A student's, or a teacher's own try (spec 9.7), which no student's
+         *     list, group or figure has.
+         *     Sent when the device is online, with the id the device gave the
          *     attempt: sending it again returns the stored attempt, so a retry
          *     after a lost answer is safe. The server grades it from the version's
          *     keys; its scores are the ones teachers see.
@@ -1034,7 +1101,7 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * The student's attempts, latest first, with their answers
+         * Your own attempts, latest first, with their answers
          * @description With the answers the attempt was sent with, so a phone that doesn't have
          *     an attempt (a new phone) can store it and show its review.
          */
@@ -2956,8 +3023,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * The question bank's domains and skills, with their approved questions (students)
-         * @description The same answer as /v1/teacher/taxonomy, for building a practice set (spec 22.8).
+         * The question bank's domains and skills, with their approved questions, to practise
+         * @description The same answer as /v1/teacher/taxonomy, for building a practice set (spec 22.8). Students and teachers practise alike, each on their own sets (spec 9.7).
          */
         get: operations["practiceTopics"];
         put?: never;
@@ -2976,7 +3043,7 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Approved questions to browse (students)
+         * Approved questions to browse, to practise
          * @description The teachers' question search; `done` lists the questions on this page the student has submitted in any assessment.
          */
         get: operations["practiceQuestions"];
@@ -2995,7 +3062,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The student's practice sets, newest first (the last 50) */
+        /** Your practice sets, newest first (the last 50) */
         get: operations["practiceSets"];
         put?: never;
         /**
@@ -3268,7 +3335,7 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * The question bank's analytics for the student
+         * The question bank's analytics of your own answers
          * @description Spec 22.8. From every answer to a bank question in a level check,
          *     homework or practice set (mock tests aren't counted). School time.
          *     Site-wide figures are null below 100 answers.
@@ -3884,9 +3951,10 @@ export interface paths {
          * A group's lesson to rate
          * @description The group's students now, each with that lesson's rating if there is
          *     one, what the app's attendance says of the lesson (to suggest a score
-         *     from) and the student's month in this group. A lesson can be rated on
-         *     its own day and for `rules.edit_days` after (by default none: until
-         *     midnight, school time), and only on a day the group has a lesson;
+         *     from) and the student's month in this group. A lesson can be rated from
+         *     its own day until the Sunday of its week, 23:59 school time
+         *     (`closes_on`; `rules.edit_days` after the lesson where that is
+         *     later), and only on a day the group has a lesson;
          *     in a week rated as a whole (29.12) too, but none is due then;
          *     anything else reads with `editable` false. Opening today's sheet of a
          *     lesson that must be rated writes what is due for it. 403 for a group
@@ -4118,7 +4186,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The questions the student saved, newest first */
+        /** The questions you saved, newest first */
         get: operations["savedQuestions"];
         put?: never;
         post?: never;
@@ -4155,7 +4223,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** One of the student's assessments */
+        /** One of your assessments */
         get: operations["myAssessment"];
         put?: never;
         post?: never;
@@ -4807,7 +4875,7 @@ export interface paths {
          * Give a group an assignment
          * @description Any teacher of the group (on its schedule now or later). A homework's
          *     or level check's questions are sent as drawn (`POST …/draw`) and
-         *     swapped: 1–60 approved questions of the subject, in order. An exam
+         *     swapped: 1–500 approved questions of the subject, in order. An exam
          *     names a published test and the sections to take. The title defaults
          *     to the lesson's, the set's or the test's. Every student of the group
          *     gets a notification.
@@ -6465,6 +6533,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/admin/support/teachers/{id}/portrait": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set a support teacher's public photo
+         * @description Spec 36.2. The same picture as the teachers' portraits (spec 37.10): what students see while the support
+         *     teacher has no photo of their own, and the only one parents see. The picture is the raw body (JPEG, PNG or
+         *     WebP, at most 512 KB and 4096 pixels a side).
+         */
+        put: operations["adminSetSupportPortrait"];
+        post?: never;
+        /** Take a support teacher's public photo away */
+        delete: operations["adminRemoveSupportPortrait"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/admin/support/accounts": {
         parameters: {
             query?: never;
@@ -7557,9 +7648,8 @@ export interface paths {
         };
         /**
          * The signed-in person in the Arena (students with a phone, free accounts included, and teachers)
-         * @description Spec 32. Not for a support teacher whose account the office made
-         *     (36.6): every /v1/arena path answers them 403 `forbidden`, and
-         *     `Profile.arena` is false. Their card (a teacher's says so), settings, ratings per
+         * @description Spec 32. Support teachers whose account the office made (36.6) play
+         *     too, since 2 Jan 2027. Their card (a teacher's says so), settings, ratings per
          *     subject with rank, record, place in the queue, the match they are
          *     playing, how many are online and playing, and the formats.
          */
@@ -11448,6 +11538,41 @@ export interface components {
             /** @description Waiting or coming requests a student may have at once */
             open_limit: number;
         };
+        AttachedLesson: {
+            group_id: number;
+            group_name: string;
+            discipline: string;
+            office: string;
+            classroom: string;
+            /** @example 14:00 */
+            begin_time: string;
+            /** @example 15:30 */
+            end_time: string;
+            /** Format: date-time */
+            starts_at: string;
+            /** Format: date-time */
+            ends_at: string;
+            students: number;
+            /** @description Who gives the lesson, with the photo they chose, else the school's portrait */
+            teachers: {
+                id: number;
+                name: string;
+                photo_url: string | null;
+            }[];
+            /** @description The homework check of it; null while there is none (another day, or not laid out yet) */
+            check: {
+                /** Format: uuid */
+                id: string;
+                /** @enum {string} */
+                status: "open" | "finished" | "closed";
+                /** Format: date-time */
+                opens_at: string;
+                can_mark_now: boolean;
+                students: number;
+                marked: number;
+                not_done: number;
+            } | null;
+        };
         SupportProfile: {
             id: number;
             name: string;
@@ -11730,6 +11855,8 @@ export interface components {
             id: number;
             name: string;
             photo_url: string | null;
+            /** @description Has the public photo (spec 37.10) that students and parents see */
+            portrait: boolean;
             office: components["schemas"]["SupportOffice"];
             subjects: ("english" | "math")[];
             headline: string;
@@ -11762,6 +11889,8 @@ export interface components {
         };
         AdminSupportTeacherDetail: {
             profile: components["schemas"]["SupportProfile"];
+            /** @description The public photo (spec 37.10), null without one */
+            portrait_url: string | null;
             employed: boolean;
             added_by: string;
             /** Format: date-time */
@@ -11830,10 +11959,12 @@ export interface components {
             /** @description The admin, or "HolliHop sync" */
             by: string;
             /** @enum {string} */
-            action: "added" | "changed" | "hours" | "off" | "on" | "removed" | "attached" | "detached" | "joined" | "left_apart";
+            action: "added" | "changed" | "hours" | "photo" | "off" | "on" | "removed" | "attached" | "detached" | "joined" | "left_apart";
             /** @description What changed: `fields` with `name_from`, `name_to`, `phone_from`, `phone_to` (last two digits only), `office_from`, `office_to`, `active`; `made_here`; `sessions`, `waiting`, `teachers`, `reason` of switching off; `teacher` attached or detached; `dropped`: what both had when joined and only one can; `overlaps`: planned lessons at one hour then; `served_each_other`: one was the other's support teacher */
             detail: {
                 made_here?: boolean;
+                /** @description `photo`: taken away, not set */
+                removed?: boolean;
                 fields?: string[];
                 name_from?: string;
                 name_to?: string;
@@ -14561,6 +14692,7 @@ export interface components {
             /** @enum {string} */
             subject?: "math" | "english";
             skills?: string[];
+            /** @description The teacher's own numbers; for a lesson's set in place of the lesson's (left out: the lesson's) */
             mix?: components["schemas"]["AssignmentMix"];
             /** @description These questions */
             question_ids?: string[];
@@ -15386,7 +15518,7 @@ export interface components {
             min_groups: number;
             /** @description Places the board shows */
             top: number;
-            /** @description Days after a lesson's own day that it can still be rated or changed (0: that day only) */
+            /** @description Days after a lesson's own day that a rating due for it is still in time (0: that day only). It can be rated and changed until its week's Sunday whatever this says, and later where this reaches further */
             edit_days: number;
             /** @description A required group's first lessons of the week that must be rated */
             required_per_week: number;
@@ -15471,7 +15603,7 @@ export interface components {
             lesson: boolean;
             /**
              * Format: date
-             * @description The last day the lesson can be rated or changed, until its midnight in school time
+             * @description The last day the lesson can be rated or changed, until 23:59 school time: the Sunday of its week, or `rules.edit_days` after the lesson where that is later
              */
             closes_on: string;
             /** @description This lesson must be rated: a required group, one of its first lessons of the week (29.7) */
@@ -16506,7 +16638,7 @@ export interface components {
             onboarded?: boolean;
             /** @description Teachers the office made support teachers (spec 36): they have GET /v1/teacher/support. Always false for students */
             support?: boolean;
-            /** @description The Arena is open to them: false for a support teacher whose account the office made (spec 36.6), who has no groups either */
+            /** @description The Arena is open to them. Always true since 2 Jan 2027: before, false for a support teacher whose account the office made (spec 36.6) */
             arena?: boolean;
             /** @description Whether the AI may read what they write (`PUT /v1/me/ai-permission`, spec 45.1) */
             ai_permission?: {
@@ -16521,10 +16653,16 @@ export interface components {
                 /** Format: date-time */
                 accepted_at: string | null;
             };
+            /** @description A teacher's public photo, taken by the school: what parents see of them, and everybody else while they have no photo of their own (`photo_url`). Null: none, and for students */
+            portrait_url?: string | null;
             /** @description A teacher from HolliHop: exactly what the parents of their students see of them (spec 12.7). Null for everybody else */
             parent_card?: {
-                /** @description The office's to set: HolliHop's, or the staff list's */
+                /** @description HolliHop's, or the staff list's; where they give none, the one the teacher signs in with, if they agreed (`PUT /v1/me/parent-phone`) */
                 phone: string | null;
+                /** @description The number they sign in with, which parents would see if they agreed. Null: there is nothing to agree to */
+                phone_to_show?: string | null;
+                /** @description `phone` is there because they agreed, and they can take it back */
+                phone_shown_by_teacher?: boolean;
                 /** @description Their own (`PUT /v1/me/telegram-username`), without @, once they have confirmed it */
                 telegram_username: string | null;
                 /** @description The school's portrait */
@@ -16558,6 +16696,18 @@ export interface components {
             /** @example NOVZA */
             office: string;
             schedule: components["schemas"]["Slot"][];
+            /**
+             * @description The schedule's teachers, each once, with the picture students see
+             *     (the photo they chose, else the school's portrait). Only in a
+             *     student's own /v1/me: a parent's groups don't have it.
+             */
+            teachers?: {
+                id: number;
+                /** @example Nodira Aliyeva */
+                name: string;
+                /** @example /v1/photos/8f3c */
+                photo_url: string | null;
+            }[];
         };
         Slot: {
             weekdays: ("mon" | "tue" | "wed" | "thu" | "fri" | "sat" | "sun")[];
@@ -16737,7 +16887,7 @@ export interface components {
                  * @description Stable machine-readable code.
                  * @enum {string}
                  */
-                code: "not_found" | "internal" | "unavailable" | "bad_request" | "unauthorized" | "forbidden" | "rate_limited" | "invalid_credentials" | "account_locked" | "password_change_required" | "wrong_password" | "weak_password" | "invalid_username" | "username_taken" | "attendance_disabled" | "too_early" | "lesson_over" | "session_closed" | "invalid_code" | "code_expired" | "not_in_roster" | "device_already_used" | "marked_absent" | "edit_window_closed" | "not_admin" | "set_by_admin" | "role_protected" | "own_access" | "fired" | "version_conflict" | "invalid_question" | "invalid_attempt" | "attempt_id_taken" | "invalid_reviews" | "invalid_parent_code" | "invalid_report" | "test_not_found" | "invalid_parked" | "report_id_taken" | "invalid_goals" | "sms_unavailable" | "invalid_phone" | "too_many_tries" | "invalid_ticket" | "invalid_profile" | "no_account" | "google_taken" | "invalid_email" | "email_taken" | "email_unavailable" | "telegram_unavailable" | "telegram_no_phone" | "phone_already_set" | "phone_required" | "photo_too_large" | "invalid_photo" | "google_unavailable" | "apple_unavailable" | "school_account" | "enrolled_only" | "invalid_onboarding" | "not_needed" | "lesson_locked" | "no_questions" | "finished" | "invalid_answers" | "invalid_assessment" | "invalid_assignment" | "assignment_closed" | "not_open" | "not_an_assessment" | "has_work" | "invalid_page" | "invalid_games" | "invalid_deck" | "too_many_decks" | "deck_too_small" | "own_deck" | "invalid_practice" | "practice_open" | "already_checked" | "not_mergeable" | "competition_locked" | "invalid_competition" | "time_up" | "already_attempted" | "not_live" | "not_checkable" | "in_match" | "invalid_arena" | "not_your_match" | "match_over" | "question_closed" | "already_answered" | "invalid_choice" | "match_not_over" | "blocked" | "not_friends" | "not_accepting" | "no_room" | "slow_down" | "yourself" | "no_cup" | "cup_full" | "cup_started" | "wrong_password" | "not_cup_creator" | "too_few_players" | "too_many_cups" | "muted" | "name_not_allowed" | "tutor_off" | "tutor_limit" | "tutor_busy" | "tutor_unavailable" | "not_remixable" | "similar_done" | "similar_open" | "support_attached" | "support_not_available" | "phone_hollihop_teacher" | "phone_support_teacher" | "phone_switched_off" | "phone_taken" | "support_confirm" | "support_off" | "support_on" | "support_not_joinable" | "support_ask_manager" | "lesson_clash" | "check_not_open" | "check_closed" | "mark_changed" | "nothing_to_take_back" | "invalid_homework" | "import_off" | "import_day_limit" | "import_month_limit" | "parts_missing" | "same_file" | "set_state" | "set_used" | "set_not_ready" | "no_lesson" | "students_unmarked" | "invalid_homework_check" | "not_support_teacher" | "remix_failed" | "remix_limit" | "invalid_tutor" | "ai_not_allowed" | "not_possible" | "invalid_push_token" | "invalid_push" | "no_course" | "marker_unavailable" | "not_markable" | "no_items" | "no_extra_practice" | "attempt_finished" | "not_own_pace" | "not_a_test" | "item_final" | "self_item" | "not_self_item" | "invalid_answer" | "students_only" | "not_foundation_group" | "not_course_group" | "place_not_ready" | "place_not_learning" | "extra_stop_not_here" | "nothing_to_undo" | "flow_changed" | "parent_sign_in_paused" | "invalid_parent_settings" | "invalid_telegram_username" | "telegram_username_taken" | "telegram_username_changed" | "not_their_number" | "position_retired" | "reason_required";
+                code: "not_found" | "internal" | "unavailable" | "bad_request" | "unauthorized" | "forbidden" | "rate_limited" | "invalid_credentials" | "account_locked" | "password_change_required" | "wrong_password" | "weak_password" | "invalid_username" | "username_taken" | "attendance_disabled" | "too_early" | "lesson_over" | "session_closed" | "invalid_code" | "code_expired" | "not_in_roster" | "device_already_used" | "marked_absent" | "edit_window_closed" | "not_admin" | "set_by_admin" | "role_protected" | "own_access" | "fired" | "version_conflict" | "invalid_question" | "invalid_attempt" | "attempt_id_taken" | "invalid_reviews" | "invalid_parent_code" | "invalid_report" | "test_not_found" | "invalid_parked" | "report_id_taken" | "invalid_goals" | "sms_unavailable" | "invalid_phone" | "too_many_tries" | "invalid_ticket" | "invalid_profile" | "no_account" | "google_taken" | "invalid_email" | "email_taken" | "email_unavailable" | "telegram_unavailable" | "telegram_no_phone" | "phone_already_set" | "phone_required" | "photo_too_large" | "invalid_photo" | "google_unavailable" | "apple_unavailable" | "school_account" | "enrolled_only" | "invalid_onboarding" | "not_needed" | "lesson_locked" | "no_questions" | "finished" | "invalid_answers" | "invalid_assessment" | "invalid_assignment" | "assignment_closed" | "not_open" | "not_an_assessment" | "has_work" | "invalid_page" | "invalid_games" | "invalid_deck" | "too_many_decks" | "deck_too_small" | "own_deck" | "invalid_practice" | "practice_open" | "already_checked" | "not_mergeable" | "competition_locked" | "invalid_competition" | "time_up" | "already_attempted" | "not_live" | "not_checkable" | "in_match" | "invalid_arena" | "not_your_match" | "match_over" | "question_closed" | "already_answered" | "invalid_choice" | "match_not_over" | "blocked" | "not_friends" | "not_accepting" | "demo_account" | "no_room" | "slow_down" | "yourself" | "no_cup" | "cup_full" | "cup_started" | "wrong_password" | "not_cup_creator" | "too_few_players" | "too_many_cups" | "muted" | "name_not_allowed" | "tutor_off" | "tutor_limit" | "tutor_busy" | "tutor_unavailable" | "not_remixable" | "similar_done" | "similar_open" | "support_attached" | "support_not_available" | "phone_hollihop_teacher" | "phone_support_teacher" | "phone_switched_off" | "phone_taken" | "support_confirm" | "support_off" | "support_on" | "support_not_joinable" | "support_ask_manager" | "lesson_clash" | "check_not_open" | "check_closed" | "mark_changed" | "nothing_to_take_back" | "invalid_homework" | "import_off" | "import_day_limit" | "import_month_limit" | "parts_missing" | "same_file" | "set_state" | "set_used" | "set_not_ready" | "no_lesson" | "students_unmarked" | "invalid_homework_check" | "not_support_teacher" | "remix_failed" | "remix_limit" | "invalid_tutor" | "ai_not_allowed" | "not_possible" | "invalid_push_token" | "invalid_push" | "no_course" | "marker_unavailable" | "not_markable" | "no_items" | "no_extra_practice" | "attempt_finished" | "not_own_pace" | "not_a_test" | "item_final" | "self_item" | "not_self_item" | "invalid_answer" | "students_only" | "not_foundation_group" | "not_course_group" | "place_not_ready" | "place_not_learning" | "extra_stop_not_here" | "nothing_to_undo" | "flow_changed" | "parent_sign_in_paused" | "invalid_parent_settings" | "invalid_telegram_username" | "telegram_username_taken" | "telegram_username_changed" | "not_their_number" | "position_retired" | "reason_required";
                 /** @description Human-readable explanation; may change. */
                 message: string;
                 /** @description For a rejected form (`invalid_question`): what is wrong, per field (e.g. `stem`, `choices.B`). For `lesson_locked` and `enrolled_only` (the courses, spec 42.3): `lock`, why it is locked: `enrolled_only`, `not_started` (the group's teacher has not started it nor done the place before) or `previous_lesson`. */
@@ -17767,6 +17917,8 @@ export interface components {
             employed: boolean;
             /** @description Has counted results */
             credited: boolean;
+            /** @description A support teacher, whose portrait students and parents see too */
+            support: boolean;
             /** @description The office's portrait */
             portrait_url: string | null;
             /** @description The teacher's own account photo */
@@ -19706,6 +19858,182 @@ export interface operations {
             };
         };
     };
+    startMyEmail: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    email: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Sent */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @example 60 */
+                        resend_in: number;
+                        /** @example 600 */
+                        expires_in: number;
+                    };
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            /** @description `email_same`: it is your email already */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description `invalid_email` */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description `rate_limited` */
+            429: {
+                headers: {
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description `email_unavailable`: email isn't configured, or sending failed (try again in a minute) */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    verifyMyEmail: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    email: string;
+                    /** @example 123456 */
+                    code: string;
+                };
+            };
+        };
+        responses: {
+            /** @description The profile, with the new `email` */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Profile"];
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            /** @description `email_taken`: another account signs in with it */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description `code_expired`: expired, used, replaced, or never sent for this account */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description `invalid_code` (tries left in the message) or `invalid_email` */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description `too_many_tries` (`Retry-After`) */
+            429: {
+                headers: {
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    showParentPhone: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @example +998901234567 */
+                    phone: string | null;
+                };
+            };
+        };
+        responses: {
+            /** @description The profile, with it in `parent_card.phone` */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Profile"];
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            /** @description `phone_changed`: not the number you sign in with, or not to be shown (the office said it isn't yours) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
     setTelegramUsername: {
         parameters: {
             query?: never;
@@ -19936,6 +20264,12 @@ export interface operations {
                         /** Format: date */
                         date: string;
                         lessons: components["schemas"]["Lesson"][];
+                        /**
+                         * @description Only a support teacher's (`support` in /v1/me): the group lessons that day of the teachers they are
+                         *     attached to, by time, each with their homework check of it (spec 43.3). A lesson they give
+                         *     themselves is in `lessons` only; individual and online lessons have no check and aren't here.
+                         */
+                        attached?: components["schemas"]["AttachedLesson"][];
                     };
                 };
             };
@@ -31387,6 +31721,86 @@ export interface operations {
             422: components["responses"]["Error"];
         };
     };
+    adminSetSupportPortrait: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Any value. Proves the request comes from the admin panel's own page. */
+                "X-MakonBook-Admin": components["parameters"]["AdminCSRF"];
+            };
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "image/jpeg": string;
+                "image/png": string;
+                "image/webp": string;
+            };
+        };
+        responses: {
+            /** @description The support teacher */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminSupportTeacherDetail"];
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            /** @description `photo_too_large`: over 512 KB */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description `invalid_photo`: not a JPEG, PNG or WebP picture, or over 4096 pixels a side */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    adminRemoveSupportPortrait: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Any value. Proves the request comes from the admin panel's own page. */
+                "X-MakonBook-Admin": components["parameters"]["AdminCSRF"];
+            };
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The support teacher */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminSupportTeacherDetail"];
+                };
+            };
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+        };
+    };
     adminAddSupportAccount: {
         parameters: {
             query?: never;
@@ -37163,7 +37577,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description `invalid_homework`: no groups, no questions, more than 60 */
+            /** @description `invalid_homework`: no groups, no questions, more than 500 */
             422: {
                 headers: {
                     [name: string]: unknown;

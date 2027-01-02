@@ -18,10 +18,10 @@ SET first_name = EXCLUDED.first_name, last_name = EXCLUDED.last_name, fired = fa
 
 -- name: UpsertGroup :exec
 INSERT INTO groups (id, name, discipline, level, learning_type, office_id)
-VALUES (@id, @name, @discipline, @level, 'GROUP', @office_id)
+VALUES (@id, @name, @discipline, @level, @learning_type, @office_id)
 ON CONFLICT (id) DO UPDATE
 SET name = EXCLUDED.name, discipline = EXCLUDED.discipline, level = EXCLUDED.level,
-    learning_type = 'GROUP', office_id = EXCLUDED.office_id, removed_at = NULL, updated_at = now();
+    learning_type = EXCLUDED.learning_type, office_id = EXCLUDED.office_id, removed_at = NULL, updated_at = now();
 
 -- name: DeleteScheduleItems :exec
 DELETE FROM schedule_items WHERE group_id < 0;
@@ -83,13 +83,79 @@ ON CONFLICT (person_kind, person_id) DO UPDATE
 SET username = EXCLUDED.username, password_hash = EXCLUDED.password_hash,
     password_changed_at = now(), failed_attempts = 0, locked_until = NULL;
 
+-- The support teacher (spec 36 and 43): their card and hours, the two
+-- teachers they are attached to, and what is planned, waiting and held, all
+-- made again each time.
+-- name: UpsertSupportTeacher :exec
+INSERT INTO support_teachers (teacher_id, office_id, headline, bio, subjects, languages, room, active, added_by)
+VALUES (@teacher_id, @office_id, @headline, @bio, '{}', @languages, @room, true, 'demo')
+ON CONFLICT (teacher_id) DO UPDATE
+SET office_id = EXCLUDED.office_id, headline = EXCLUDED.headline, bio = EXCLUDED.bio, subjects = '{}', languages = EXCLUDED.languages,
+    room = EXCLUDED.room, meeting_link = '', notice_hours = 2, active = true, ended_at = NULL, ended_by = NULL, updated_at = now();
+
+-- name: DeleteSupportHours :exec
+DELETE FROM support_hours WHERE teacher_id = @teacher_id;
+
+-- name: InsertSupportHours :exec
+INSERT INTO support_hours (teacher_id, weekday, starts, ends)
+SELECT @teacher_id, unnest(@weekdays::smallint[]), @starts, @ends;
+
+-- name: Attach :exec
+INSERT INTO support_attachments (teacher_id, support_teacher_id, attached_by)
+SELECT unnest(@teacher_ids::int[]), @support_teacher_id::int, 'demo'
+ON CONFLICT (teacher_id) DO UPDATE SET support_teacher_id = EXCLUDED.support_teacher_id;
+
+-- name: DeleteSupportRequests :exec
+DELETE FROM support_requests WHERE teacher_id BETWEEN -999999 AND -1 OR student_client_id BETWEEN -999999 AND -1;
+
+-- name: DeleteSupportBookings :exec
+DELETE FROM support_bookings WHERE teacher_id BETWEEN -999999 AND -1;
+
+-- name: DeleteSupportSessions :exec
+DELETE FROM support_sessions WHERE teacher_id BETWEEN -999999 AND -1;
+
+-- The office's own topics of a subject, as students choose from.
+-- name: SupportTopics :many
+SELECT id, minutes FROM support_topics WHERE subject = @subject AND active AND NOT written ORDER BY position, lower(name), id LIMIT 3;
+
+-- A topic in the demo's own words (never in a list), when the office has none.
+-- name: WrittenTopic :one
+INSERT INTO support_topics (subject, name, written) VALUES (@subject, @name, true)
+ON CONFLICT (subject, lower(name)) WHERE written DO UPDATE SET name = EXCLUDED.name
+RETURNING id, minutes;
+
+-- name: InsertSupportSession :one
+INSERT INTO support_sessions (teacher_id, topic_id, starts_at, ends_at, capacity, room, note, status)
+VALUES (@teacher_id, @topic_id, @starts_at, @ends_at, @capacity, @room, @note, @status)
+RETURNING id;
+
+-- name: InsertSupportRequest :exec
+INSERT INTO support_requests (student_client_id, teacher_id, topic_id, note, session_id, status, rating, feedback, rated_at, created_at)
+VALUES (@student_client_id, @teacher_id, @topic_id, @note, @session_id, @status, sqlc.narg('rating'), @feedback,
+        CASE WHEN sqlc.narg('rating')::smallint IS NULL THEN NULL ELSE @created_at::timestamptz END, @created_at);
+
+-- The homework checks before today, finished; today's is laid out by the
+-- worker like any (spec 43.3) and stays as the reviewer marked it.
+-- name: DeleteOldChecks :exec
+DELETE FROM homework_checks WHERE group_id < 0 AND day < @today::date;
+
+-- name: InsertCheck :one
+INSERT INTO homework_checks (group_id, day, support_teacher_id, teacher_ids, starts_at, ends_at, covers_from, status, finished_at)
+VALUES (@group_id, @day, @support_teacher_id, @teacher_ids::int[], @starts_at, @ends_at, @covers_from, 'finished', @finished_at)
+RETURNING id;
+
+-- name: InsertMarks :exec
+INSERT INTO homework_marks (check_id, student_client_id, done, marked_by, marked_at)
+SELECT @check_id, unnest(@student_ids::int[]), unnest(@done::bool[]), @marked_by, @marked_at;
+
 -- The results Setup makes (fixed ids), made again each time.
 -- name: DeleteSeededAttempts :exec
 DELETE FROM practice_attempts WHERE student_client_id BETWEEN -999999 AND -1 AND id = ANY (@ids::uuid[]);
 
 -- Removing the account: everything under the negative ids. Parent codes,
 -- sessions and reports, attendance records and enrollments go with the
--- student (ON DELETE CASCADE); schedule items with the groups.
+-- student (ON DELETE CASCADE); schedule items and homework checks with the
+-- groups.
 
 -- name: DeleteCredentials :exec
 DELETE FROM credentials WHERE person_id BETWEEN -999999 AND -1;
@@ -111,6 +177,10 @@ DELETE FROM students WHERE client_id BETWEEN -999999 AND -1;
 
 -- name: DeleteGroups :exec
 DELETE FROM groups WHERE id < 0;
+
+-- Their hours, attachments and the clashes found go with them.
+-- name: DeleteSupportTeachers :exec
+DELETE FROM support_teachers WHERE teacher_id BETWEEN -999999 AND -1;
 
 -- name: DeleteTeachers :exec
 DELETE FROM teachers WHERE id BETWEEN -999999 AND -1;

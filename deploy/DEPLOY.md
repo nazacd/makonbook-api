@@ -1040,7 +1040,7 @@ one. The portraits are never committed.
 ## Demo accounts for app store review
 
 Google Play (and the App Store) ask for accounts the reviewer can sign in
-with. MakonBook has two, both with the password `DEMO_PASSWORD`:
+with. MakonBook has three, all with the password `DEMO_PASSWORD`:
 
 - **`demo.student`**, a fictional "Demo Student" in two fictional classes (SAT
   Math and SAT English, branch "SAT MAKON (demo)"), with their schedule, eight
@@ -1051,11 +1051,18 @@ with. MakonBook has two, both with the password `DEMO_PASSWORD`:
   class and "SAT Practice (demo, open all day)", a class every day from 00:00
   to 23:59 so the reviewer can open attendance (QR, marks) whenever they look.
   The classes have ten fictional classmates with practice results.
+- **`demo.support`**, the fictional support teacher "Kamola Rashidova": helps
+  both classes' teachers, has an individual lesson of their own (Monday to
+  Saturday, 11:00), evening hours with one lesson held and two planned, two
+  students waiting, and the homework checks. The open class's check can be
+  marked at any hour of the day.
 
 None of it is in HolliHop, and it stays apart from the school's data: the sync
-never touches it, admins' lessons, reports and code search leave it out,
-attendance taken in it is never written to HolliHop, and a parent's report
-about the demo child doesn't go to Telegram.
+never touches it, admins' lessons, support teachers, homework checks, reports
+and code search leave it out, attendance taken in it is never written to HolliHop, and a parent's report
+about the demo child doesn't go to Telegram. In the Arena a demo account plays
+bots and the other demo accounts only: it reads everything, and nothing it
+writes reaches a real student.
 
 Once:
 
@@ -1064,10 +1071,11 @@ Once:
 2. `docker compose run --rm api demo`: it makes the accounts and prints the
    parent code and the practice results.
 3. In Play Console → **App content → App access**: "All or some functionality
-   is restricted", then add the logins (`demo.student` and `demo.teacher`, the
-   password) and a note such as: *Sign in on the "Sign in" screen. The student
+   is restricted", then add the logins (`demo.student`, `demo.teacher` and
+   `demo.support`, the password) and a note such as: *Sign in on the "Sign in" screen. The student
    account shows classes, attendance and practice results; the teacher account
-   can take attendance in "SAT Practice (demo, open all day)" at any time.
+   can take attendance in "SAT Practice (demo, open all day)" at any time;
+   the support teacher account can check its homework.
    Parent mode: on the first screen tap "Ota-onalar uchun" and enter the parent
    code shown in the student's Profile.*
 

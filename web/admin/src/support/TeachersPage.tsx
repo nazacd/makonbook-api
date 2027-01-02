@@ -72,6 +72,7 @@ export function SupportTeachersPage() {
                   <tr key={x.id} className="clickable" tabIndex={0} onClick={open} onKeyDown={(k) => (k.key === 'Enter' || k.key === ' ') && open()} aria-label={t('{name}: open', { name: x.name })}>
                     <td>
                       <b>{x.name}</b> {x.made_here && <span className="chip accent">{t('Added here')}</span>}
+                      {!x.portrait && !x.off && <span className="chip plain">{t('No public photo')}</span>}
                       {x.headline && <div className="small muted">{x.headline}</div>}
                     </td>
                     <td>{x.office.name}</td>

@@ -18,6 +18,7 @@ WHERE session_id IN (SELECT id FROM s) AND status = 'booked';
 -- name: GetSupportTeacher :one
 SELECT st.teacher_id, coalesce(t.first_name_custom, t.first_name)::text AS first_name,
        coalesce(t.last_name_custom, t.last_name)::text AS last_name, coalesce(c.photo_id, tp.photo_id, '')::text AS photo_id,
+       coalesce(tp.photo_id, '')::text AS portrait_id,
        st.office_id, o.name AS office_name, st.headline, st.bio, st.subjects, st.languages, st.room,
        st.meeting_link, st.notice_hours, st.active, st.added_by, st.created_at,
        (t.deactivated_at IS NULL AND NOT t.fired)::bool AS employed,
@@ -328,6 +329,7 @@ DELETE FROM support_requests WHERE id = @id;
 -- name: AdminTeachers :many
 SELECT st.teacher_id, coalesce(t.first_name_custom, t.first_name)::text AS first_name,
        coalesce(t.last_name_custom, t.last_name)::text AS last_name, coalesce(c.photo_id, tp.photo_id, '')::text AS photo_id,
+       (tp.photo_id IS NOT NULL)::bool AS has_portrait,
        st.office_id, o.name AS office_name, st.subjects, st.headline, st.active,
        (t.deactivated_at IS NULL AND NOT t.fired)::bool AS employed,
        (t.source = 'office')::bool AS made_here,
@@ -342,7 +344,8 @@ JOIN teachers t ON t.id = st.teacher_id
 JOIN offices o ON o.id = st.office_id
 LEFT JOIN credentials c ON c.person_kind = 'teacher' AND c.person_id = st.teacher_id
 LEFT JOIN teacher_portraits tp ON tp.teacher_id = coalesce((SELECT m.into_id FROM sat_teacher_merges m WHERE m.teacher_id = st.teacher_id), st.teacher_id)
-WHERE (@all_offices::bool OR st.office_id = ANY (@office_ids::int[]))
+WHERE st.office_id > 0 -- not the demo's (internal/demo), here and below
+  AND (@all_offices::bool OR st.office_id = ANY (@office_ids::int[]))
 ORDER BY o.name, lower(coalesce(t.first_name_custom, t.first_name)), st.teacher_id;
 
 -- HolliHop's teachers who could become support teachers: working, not one
@@ -360,7 +363,7 @@ SELECT t.id, coalesce(t.first_name_custom, t.first_name)::text AS first_name,
        coalesce(array_agg(DISTINCT tg.office_id) FILTER (WHERE tg.office_id IS NOT NULL), '{}')::int[] AS office_ids
 FROM teachers t
 LEFT JOIN taught tg ON tg.teacher_id = t.id
-WHERE t.deactivated_at IS NULL AND NOT t.fired AND t.source = 'hollihop'
+WHERE t.deactivated_at IS NULL AND NOT t.fired AND t.source = 'hollihop' AND t.id > 0
   AND NOT EXISTS (SELECT 1 FROM support_teachers st WHERE st.teacher_id = t.id)
   AND (@query::text = '' OR (coalesce(t.first_name_custom, t.first_name) || ' ' || coalesce(t.last_name_custom, t.last_name)) ILIKE '%' || @query::text || '%'
        OR (coalesce(t.last_name_custom, t.last_name) || ' ' || coalesce(t.first_name_custom, t.first_name)) ILIKE '%' || @query::text || '%')
@@ -378,7 +381,7 @@ WHERE @teacher_id::int = ANY (si.teacher_ids) AND (si.end_date IS NULL OR si.end
 SELECT (deactivated_at IS NULL AND NOT fired)::bool AS employed FROM teachers WHERE id = @id AND source = 'hollihop';
 
 -- name: Offices :many
-SELECT id, name FROM offices WHERE @all_offices::bool OR id = ANY (@office_ids::int[]) ORDER BY name;
+SELECT id, name FROM offices WHERE id > 0 AND (@all_offices::bool OR id = ANY (@office_ids::int[])) ORDER BY name;
 
 -- name: InsertSupportTeacher :exec
 INSERT INTO support_teachers (teacher_id, office_id, headline, bio, subjects, languages, room, meeting_link, notice_hours, active, added_by)
@@ -428,7 +431,7 @@ JOIN support_teachers st ON st.teacher_id = s.teacher_id
 JOIN teachers t ON t.id = s.teacher_id
 JOIN offices o ON o.id = st.office_id
 JOIN support_topics tp ON tp.id = s.topic_id
-WHERE (@all_offices::bool OR st.office_id = ANY (@office_ids::int[]))
+WHERE st.office_id > 0 AND (@all_offices::bool OR st.office_id = ANY (@office_ids::int[]))
   AND s.starts_at >= @since AND s.starts_at < @until
   AND (@teacher_id::int = 0 OR s.teacher_id = @teacher_id::int)
 ORDER BY s.starts_at
@@ -445,7 +448,7 @@ JOIN support_teachers st ON st.teacher_id = r.teacher_id
 JOIN teachers t ON t.id = r.teacher_id
 JOIN students s ON s.client_id = r.student_client_id
 JOIN support_topics tp ON tp.id = r.topic_id
-WHERE r.status = 'waiting' AND (@all_offices::bool OR st.office_id = ANY (@office_ids::int[]))
+WHERE r.status = 'waiting' AND st.office_id > 0 AND (@all_offices::bool OR st.office_id = ANY (@office_ids::int[]))
   AND (@teacher_id::int = 0 OR r.teacher_id = @teacher_id::int)
 ORDER BY r.created_at
 LIMIT 500;

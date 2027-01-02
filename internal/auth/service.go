@@ -67,6 +67,7 @@ type People interface {
 	ByLoginPhone(ctx context.Context, phone string) (people.Person, error)
 	Get(ctx context.Context, kind string, id int32) (people.Person, error)
 	Groups(ctx context.Context, kind string, id int32, today time.Time) ([]people.GroupInfo, error)
+	AddTeachers(ctx context.Context, groups []people.GroupInfo) error
 	SetNames(ctx context.Context, kind string, id int32, firstName, lastName *string) error
 	SetName(ctx context.Context, kind string, id int32, first bool, name *string) error
 	AcceptName(ctx context.Context, kind string, id int32, first bool, name string) error
@@ -531,8 +532,8 @@ type Profile struct {
 	// Support: a teacher the office made a support teacher (spec 36); always
 	// false for students.
 	Support bool `json:"support"`
-	// Arena: the Arena is open to them: not to a support teacher the office
-	// added, with no HolliHop card (spec 36.6).
+	// Arena: the Arena is open to them. Everybody's since 2 Jan 2027 (spec
+	// 36.6); the apps read it, for servers that still say no.
 	Arena bool `json:"arena"`
 	// AIPermission is whether the AI may read what they write, ChatRules the
 	// edition of the Arena chat's rules they accepted, NamesWaiting the names
@@ -566,6 +567,11 @@ func (s *Service) Profile(ctx context.Context, pr Principal, today time.Time) (P
 	if err != nil {
 		return Profile{}, err
 	}
+	if p.Kind == people.KindStudent {
+		if err := s.people.AddTeachers(ctx, groups); err != nil {
+			return Profile{}, err
+		}
+	}
 	google, err := s.q.HasGoogleLink(ctx, authdb.HasGoogleLinkParams{PersonKind: p.Kind, PersonID: p.ID})
 	if err != nil {
 		return Profile{}, fmt.Errorf("google link: %w", err)
@@ -587,7 +593,7 @@ func (s *Service) Profile(ctx context.Context, pr Principal, today time.Time) (P
 		HasPassword:        hasPassword,
 		Groups:             groups,
 	}
-	prof.Onboarded, prof.Arena = true, !p.Office
+	prof.Onboarded, prof.Arena = true, true
 	if p.Registered {
 		prof.Status = StatusRegistered
 		prof.Onboarded = false

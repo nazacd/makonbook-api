@@ -21,9 +21,10 @@ import (
 )
 
 const demoUsage = `
-  demo [remove]             the demo accounts for app store reviewers (demo.student and
-                            demo.teacher, password DEMO_PASSWORD): make them or bring them up
-                            to date now (the worker also does it daily), or delete them
+  demo [remove]             the demo accounts for app store reviewers (demo.student,
+                            demo.teacher and demo.support, password DEMO_PASSWORD): make them
+                            or bring them up to date now (the worker also does it daily), or
+                            delete them
 `
 
 func validDemoArgs(args []string) bool {
@@ -58,8 +59,8 @@ func runDemo(ctx context.Context, cfg config.Config, args []string, log *slog.Lo
 	if err != nil {
 		return err
 	}
-	fmt.Fprintf(stdout, "Demo accounts ready (password: DEMO_PASSWORD from .env).\n  student      %s\n  teacher      %s\n  parent code  %s\n  practice\n",
-		res.Username, res.TeacherUsername, res.ParentCode)
+	fmt.Fprintf(stdout, "Demo accounts ready (password: DEMO_PASSWORD from .env).\n  student      %s\n  teacher      %s\n  support      %s\n  parent code  %s\n  practice\n",
+		res.Username, res.TeacherUsername, res.SupportUsername, res.ParentCode)
 	for _, line := range res.Practice {
 		fmt.Fprintf(stdout, "    %s\n", line)
 	}

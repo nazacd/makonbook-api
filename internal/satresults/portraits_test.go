@@ -60,6 +60,27 @@ func TestPortraits(t *testing.T) {
 	if to, err := s.SetPortrait(ctx, 11, picture(4)); err != nil || to != 10 {
 		t.Fatalf("merged: %d %v", to, err)
 	}
+	// A support teacher the office added is on the list while their account is on; the demo's never.
+	for _, sql := range []string{
+		`INSERT INTO offices (id, name) VALUES (1, 'NOVZA') ON CONFLICT DO NOTHING`,
+		`INSERT INTO teachers (id, first_name, last_name, phone_raw, fired, source, deactivated_at)
+			VALUES (-1000001, 'Aziza', 'Yordam', '', false, 'office', NULL), (-1000002, 'Eski', 'Yordam', '', false, 'office', now()), (-1, 'Demo', 'Teacher', '', false, 'hollihop', NULL)`,
+		`INSERT INTO support_teachers (teacher_id, office_id, added_by) VALUES (-1000001, 1, 'boss'), (-1000002, 1, 'boss')`,
+	} {
+		if _, err := pool.Exec(ctx, sql); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := list(); len(got) != 2 || got[1].ID != -1000001 || !got[1].Support || got[0].Support {
+		t.Fatalf("with a support teacher: %+v", got)
+	}
+	if _, err := s.SetPortrait(ctx, -1000001, picture(4)); err != nil {
+		t.Fatalf("the support teacher's portrait: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `DELETE FROM teacher_portraits WHERE teacher_id = -1000001; DELETE FROM photos WHERE id NOT IN (SELECT photo_id FROM teacher_portraits);
+		UPDATE teachers SET deactivated_at = now() WHERE id = -1000001`); err != nil {
+		t.Fatal(err)
+	}
 	got := list()
 	if len(got) != 1 || got[0].ID != 10 || got[0].PortraitURL == nil || got[0].Credited {
 		t.Fatalf("portraits: %+v", got)

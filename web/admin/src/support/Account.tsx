@@ -218,6 +218,8 @@ function words({ action, detail: d }: Entry): [string, string[]] {
       return [d.made_here ? t('Added here, without HolliHop') : t('Added from HolliHop'), []];
     case 'hours':
       return [t('Changed the weekly hours'), []];
+    case 'photo':
+      return [d.removed ? t('Removed the public photo') : t('Set the public photo'), []];
     case 'removed':
       return [t('Taken off the list'), []];
     case 'attached':

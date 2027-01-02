@@ -11,8 +11,8 @@ import placeholder from './art/placeholder.jpg';
 // A picture chosen here is cropped to 3 by 4 and sent as a JPEG of at most
 // 960 by 1280 (lib/portrait.ts, which the Employees page shares).
 
-type Show = 'missing' | 'credited' | 'all';
-const SHOW: Record<Show, string> = { missing: msg('Without a portrait'), credited: msg('With results'), all: msg('Everyone') };
+type Show = 'missing' | 'credited' | 'support' | 'all';
+const SHOW: Record<Show, string> = { missing: msg('Without a portrait'), credited: msg('With results'), support: msg('Support teachers'), all: msg('Everyone') };
 
 export function Portraits() {
   const q = useSatPortraits();
@@ -22,7 +22,7 @@ export function Portraits() {
     const all = q.data?.teachers ?? [];
     const words = find.trim().toLowerCase();
     return all
-      .filter((t) => (show === 'missing' ? !t.portrait_url : show === 'credited' ? t.credited : true))
+      .filter((t) => (show === 'missing' ? !t.portrait_url : show === 'credited' ? t.credited : show === 'support' ? t.support : true))
       .filter((t) => !words || t.name.toLowerCase().includes(words))
       .sort((a, b) => Number(b.credited) - Number(a.credited) || a.name.localeCompare(b.name));
   }, [q.data, show, find]);
@@ -48,7 +48,7 @@ export function Portraits() {
       </div>
       <div className="toolbar">
         <div className="seg" role="group" aria-label={t('Show')}>
-          {(['missing', 'credited', 'all'] as const).map((s) => (
+          {(['missing', 'credited', 'support', 'all'] as const).map((s) => (
             <button key={s} type="button" className={show === s ? 'on' : ''} aria-pressed={show === s} onClick={() => setShow(s)}>
               {t(SHOW[s])}
             </button>
@@ -94,7 +94,7 @@ function PortraitCard({ t: x }: { t: SatPortrait }) {
       <img className={`sat-portrait${x.portrait_url ? '' : ' none'}`} src={x.portrait_url ?? placeholder} alt={x.portrait_url ? t('{name}’s portrait', { name: x.name }) : ''} loading="lazy" />
       <b>{x.name}</b>
       <span className="small muted">
-        {x.credited ? t('Has results') : t('No results yet')}
+        {x.support ? t('Support teacher') : x.credited ? t('Has results') : t('No results yet')}
         {!x.employed && `, ${t('left|teacher')}`}
       </span>
       <span className="sat-portrait-actions">

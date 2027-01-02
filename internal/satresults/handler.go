@@ -212,9 +212,9 @@ func (h *Handler) setPortrait(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxPortraitBytes+1))
+	data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, MaxPortraitBytes+1))
 	var tooLarge *http.MaxBytesError
-	if errors.As(err, &tooLarge) || len(data) > maxPortraitBytes {
+	if errors.As(err, &tooLarge) || len(data) > MaxPortraitBytes {
 		httpx.WriteError(w, r, http.StatusRequestEntityTooLarge, CodePortraitTooLarge, ErrPortraitTooLarge.Error())
 		return
 	}

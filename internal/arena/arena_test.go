@@ -361,11 +361,11 @@ func TestQueue(t *testing.T) {
 	_, c := w.student(t, "Cho", "Lee", "+998935551013")
 	_, d := w.student(t, "Dil", "Saidova", "+998935551014")
 	in := QueueInput{Subject: "math", Format: "bullet", BestOf: 1, Ranked: true, Topics: []string{}}
-	w.e.joinQueue(a, in, 1000, nil, true)
+	w.e.joinQueue(a, in, 1000, nil, true, false)
 	other := in
 	other.Ranked = false
-	w.e.joinQueue(c, other, 1000, nil, true) // casual: not with the ranked ones
-	w.e.joinQueue(b, in, 1050, nil, true)
+	w.e.joinQueue(c, other, 1000, nil, true, false) // casual: not with the ranked ones
+	w.e.joinQueue(b, in, 1050, nil, true, false)
 	deadline := time.Now().Add(3 * time.Second)
 	for w.e.matchOf(a) == "" && time.Now().Before(deadline) {
 		time.Sleep(10 * time.Millisecond)
@@ -386,7 +386,7 @@ func TestQueue(t *testing.T) {
 	}
 	botsOn := in
 	botsOn.Bots = true
-	w.e.joinQueue(d, botsOn, 1000, nil, true)
+	w.e.joinQueue(d, botsOn, 1000, nil, true, false)
 	deadline = time.Now().Add(3 * time.Second)
 	for w.e.matchOf(d) == "" && time.Now().Before(deadline) {
 		time.Sleep(10 * time.Millisecond)

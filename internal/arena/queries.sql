@@ -54,20 +54,21 @@ SELECT (count(*) FILTER (WHERE r.rating > @rating::int
           OR r.rating = @rating::int AND (r.games > @games::int OR r.games = @games::int AND r.player_id < @player_id::bigint)) + 1)::int AS rank,
        count(*)::int AS total
 FROM arena_ratings r JOIN arena_players p ON p.id = r.player_id
-WHERE r.subject = @subject AND r.games > 0;
+WHERE r.subject = @subject AND r.games > 0 AND p.person_id NOT BETWEEN -999999 AND -1;
 
--- The leaderboard: ranked players (only), optionally those whose name or
+-- The leaderboard, without the demo accounts (internal/demo): ranked players (only), optionally those whose name or
 -- username has q, or only these ids (friends).
 -- name: Board :many
 SELECT r.player_id, r.rating, r.games, r.wins, r.losses, r.draws,
-       (SELECT count(*) FROM arena_ratings x WHERE x.subject = r.subject AND x.games > 0
+       (SELECT count(*) FROM arena_ratings x JOIN arena_players xp ON xp.id = x.player_id
+        WHERE x.subject = r.subject AND x.games > 0 AND xp.person_id NOT BETWEEN -999999 AND -1
           AND (x.rating > r.rating OR x.rating = r.rating AND (x.games > r.games OR x.games = r.games AND x.player_id < r.player_id)))::int + 1 AS rank
 FROM arena_ratings r
 JOIN arena_players p ON p.id = r.player_id
 LEFT JOIN students s ON p.person_kind = 'student' AND s.client_id = p.person_id
 LEFT JOIN teachers t ON p.person_kind = 'teacher' AND t.id = p.person_id
 LEFT JOIN credentials c ON c.person_kind = p.person_kind AND c.person_id = p.person_id
-WHERE r.subject = @subject AND r.games > 0
+WHERE r.subject = @subject AND r.games > 0 AND p.person_id NOT BETWEEN -999999 AND -1
   AND (s.client_id IS NOT NULL AND s.deactivated_at IS NULL OR t.id IS NOT NULL AND t.deactivated_at IS NULL)
   AND (cardinality(@only_ids::bigint[]) = 0 OR r.player_id = ANY (@only_ids::bigint[]))
   AND (@q::text = '' OR
@@ -78,7 +79,7 @@ LIMIT @lim OFFSET @off;
 
 -- name: BoardCount :one
 SELECT count(*)::int FROM arena_ratings r JOIN arena_players p ON p.id = r.player_id
-WHERE r.subject = @subject AND r.games > 0 AND (cardinality(@only_ids::bigint[]) = 0 OR r.player_id = ANY (@only_ids::bigint[]));
+WHERE r.subject = @subject AND r.games > 0 AND p.person_id NOT BETWEEN -999999 AND -1 AND (cardinality(@only_ids::bigint[]) = 0 OR r.player_id = ANY (@only_ids::bigint[]));
 
 -- Matches of a player ---------------------------------------------------------
 
@@ -250,6 +251,8 @@ LEFT JOIN teachers t ON p.person_kind = 'teacher' AND t.id = p.person_id
 LEFT JOIN credentials c ON c.person_kind = p.person_kind AND c.person_id = p.person_id
 WHERE (s.client_id IS NOT NULL AND s.deactivated_at IS NULL OR t.id IS NOT NULL AND t.deactivated_at IS NULL)
   AND p.id <> @viewer
+  -- A demo account finds the other ones, and nobody else finds it.
+  AND (p.person_id BETWEEN -999999 AND -1) = (SELECT v.person_id BETWEEN -999999 AND -1 FROM arena_players v WHERE v.id = @viewer)
   AND concat_ws(' ', coalesce(s.first_name_custom, s.first_name, t.first_name_custom, t.first_name),
                      coalesce(s.last_name_custom, s.last_name, t.last_name_custom, t.last_name), c.username) ILIKE @q::text
 ORDER BY p.id DESC

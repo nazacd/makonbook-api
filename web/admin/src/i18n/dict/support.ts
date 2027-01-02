@@ -22,6 +22,12 @@ export const ru: Dict = {
 
   // A support teacher (TeacherPage).
   'Support teachers': 'Преподаватели поддержки',
+  'Public photo': 'Публичное фото',
+  'No public photo': 'Нет публичного фото',
+  'Set the public photo': 'Публичное фото добавлено',
+  'Removed the public photo': 'Публичное фото удалено',
+  'Parents see this photo. Students see it too, until the teacher chooses a photo of their own in the app.':
+    'Это фото видят родители. Ученики тоже видят его, пока преподаватель не выберет в приложении своё.',
   'Support teacher of {branch}. Added by {who} on {when}.': 'Преподаватель поддержки филиала {branch}. Кто добавил: {who}, {when}.',
   'Support teacher of {branch}. Added by someone on {when}.': 'Преподаватель поддержки филиала {branch}. Добавлено {when}.',
   'Students find them': 'Показывается ученикам',
@@ -316,6 +322,12 @@ export const uz: Dict = {
   'Nothing in these days.': 'Bu kunlarda hech narsa yoʻq.',
 
   'Support teachers': 'Qoʻshimcha yordam oʻqituvchilari',
+  'Public photo': 'Ommaviy surat',
+  'No public photo': 'Ommaviy surati yoʻq',
+  'Set the public photo': 'Ommaviy surat qoʻyildi',
+  'Removed the public photo': 'Ommaviy surat olib tashlandi',
+  'Parents see this photo. Students see it too, until the teacher chooses a photo of their own in the app.':
+    'Bu suratni ota-onalar koʻradi. Oʻqituvchi ilovada oʻz suratini tanlamaguncha, uni oʻquvchilar ham koʻradi.',
   'Support teacher of {branch}. Added by {who} on {when}.': '{branch} filialining qoʻshimcha yordam oʻqituvchisi. {when} da {who} qoʻshgan.',
   'Support teacher of {branch}. Added by someone on {when}.': '{branch} filialining qoʻshimcha yordam oʻqituvchisi. {when} da qoʻshilgan.',
   'Students find them': 'Oʻquvchilarga koʻrinadi',

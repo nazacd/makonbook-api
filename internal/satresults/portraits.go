@@ -25,7 +25,8 @@ import (
 // token, like a profile photo; a new portrait gets a new id (old URLs are
 // cached as immutable) and the old one is deleted.
 
-const maxPortraitBytes = 512 << 10
+// MaxPortraitBytes is the largest picture kept as a portrait or a photo.
+const MaxPortraitBytes = 512 << 10
 
 var (
 	ErrPortraitTooLarge = errors.New("the portrait must be at most 512 KB")
@@ -39,6 +40,9 @@ type Portrait struct {
 	Employed bool   `json:"employed"`
 	// Credited: has counted results (the statistics show them).
 	Credited bool `json:"credited"`
+	// Support: a support teacher (spec 36), whose portrait their students
+	// and the parents see like a teacher's.
+	Support bool `json:"support"`
 	// PortraitURL is the office's portrait, PhotoURL the teacher's own
 	// account photo (both on the admin panel's origin).
 	PortraitURL *string `json:"portrait_url"`
@@ -58,6 +62,7 @@ func (s *Service) Portraits(ctx context.Context) ([]Portrait, error) {
 			Name:        strings.Join(strings.Fields(r.Name), " "),
 			Employed:    !r.Fired,
 			Credited:    r.Credited,
+			Support:     r.Support,
 			PortraitURL: photoURL(r.PortraitID),
 			PhotoURL:    photoURL(r.PhotoID),
 		})
@@ -125,7 +130,7 @@ func CheckPortrait(data []byte) (string, error) { return portraitType(data) }
 // portraitType checks the bytes are an image we keep, by what they are, not
 // what they say.
 func portraitType(data []byte) (string, error) {
-	if len(data) > maxPortraitBytes {
+	if len(data) > MaxPortraitBytes {
 		return "", ErrPortraitTooLarge
 	}
 	typ := http.DetectContentType(data)

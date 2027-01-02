@@ -268,13 +268,14 @@ func TestSyncKeepsIt(t *testing.T) {
 		(SELECT count(*) FROM lesson_days WHERE group_id < 0)`).Scan(&active, &groups, &items, &enrolled, &records, &issues, &days); err != nil {
 		t.Fatal(err)
 	}
-	// The demo student and 10 classmates; Math, English, the open class.
-	if active != 11 || groups != 3 || items != 3 || enrolled != 22 || records != 48 || issues != 0 || days == 0 {
+	// The demo student and 10 classmates; Math, English, the open class and
+	// the support teacher's one student.
+	if active != 11 || groups != 4 || items != 4 || enrolled != 23 || records != 48 || issues != 0 || days == 0 {
 		t.Errorf("after the sync: active %d, groups %d, schedule %d, enrolled %d, records %d, issues %d, lesson days %d",
 			active, groups, items, enrolled, records, issues, days)
 	}
 	var teachers int
-	if err := pool.QueryRow(ctx, `SELECT count(*) FROM teachers WHERE id < 0 AND deactivated_at IS NULL`).Scan(&teachers); err != nil || teachers != 2 {
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM teachers WHERE id < 0 AND deactivated_at IS NULL`).Scan(&teachers); err != nil || teachers != 3 {
 		t.Errorf("demo teachers after the sync: %d %v", teachers, err)
 	}
 }

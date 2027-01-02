@@ -437,6 +437,16 @@ ORDER BY group_id, begin_time;
 -- name: TeacherNames :many
 SELECT id, first_name, last_name FROM teachers WHERE id = ANY (@ids::int[]);
 
+-- The teachers' pictures as their students see them in a small circle: the
+-- photo they chose, else the school's portrait (through merges).
+-- name: TeacherFaces :many
+SELECT t.id, coalesce(c.photo_id, p.photo_id, '')::text AS photo_id
+FROM teachers t
+LEFT JOIN credentials c ON c.person_kind = 'teacher' AND c.person_id = t.id
+LEFT JOIN teacher_portraits p
+       ON p.teacher_id = coalesce((SELECT m.into_id FROM sat_teacher_merges m WHERE m.teacher_id = t.id), t.id)
+WHERE t.id = ANY (@ids::int[]);
+
 -- Open data-quality issues for the admin panel (spec 13), in the admin's
 -- branches: students by their HolliHop offices or their groups' branches,
 -- teachers by the branches they teach in. People with no branch at all are

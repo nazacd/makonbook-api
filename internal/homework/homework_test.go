@@ -195,6 +195,8 @@ func newWorld(t *testing.T) *world {
 			{ID: 200, Name: "Pre SAT Math 2", Discipline: "PRE SAT MATH", LearningType: "GROUP", OfficeID: 3, Schedule: item(2, 14*time.Hour+10*time.Minute, 11)},
 			{ID: 300, Name: "English 3", Discipline: "PRE SAT ENG", LearningType: "GROUP", OfficeID: 3, Schedule: item(3, 16*time.Hour, 12)},
 			{ID: 400, Name: "Online 4", Discipline: "PRE SAT ENG", LearningType: "ONLINE", OfficeID: 4, Schedule: item(4, 14*time.Hour, 13)},
+			// An individual lesson of teacher 12 (one to one): it has no check (spec 43.3).
+			{ID: 700, Name: "IV NODIR", Discipline: "PRE SAT ENG", LearningType: "IV OFFLINE", OfficeID: 3, Schedule: item(7, 18*time.Hour, 12)},
 			// The support teachers' own groups (teachers are stored while they teach).
 			{ID: 500, Name: "Own 5", Discipline: "PRE SAT ENG", LearningType: "GROUP", OfficeID: 3, Schedule: item(5, 9*time.Hour, 20)},
 			{ID: 600, Name: "Own 6", Discipline: "PRE SAT ENG", LearningType: "GROUP", OfficeID: 3, Schedule: item(6, 9*time.Hour, 21)},
@@ -214,12 +216,12 @@ func newWorld(t *testing.T) *world {
 			{ClientID: 3, FirstName: "Nodir", LastName: "Three", PhoneRaw: "+998902000003", StatusID: people.StatusStudying},
 		},
 		Enrollments: []people.Enrollment{{GroupID: 100, StudentClientID: 1, Weekdays: 127}, {GroupID: 100, StudentClientID: 2, Weekdays: 127},
-			{GroupID: 300, StudentClientID: 3, Weekdays: 127}},
+			{GroupID: 300, StudentClientID: 3, Weekdays: 127}, {GroupID: 700, StudentClientID: 3, Weekdays: 127}},
 	}); err != nil {
 		t.Fatal(err)
 	}
 	var days []lessons.Day
-	for _, g := range []int32{100, 200, 300, 400} {
+	for _, g := range []int32{100, 200, 300, 400, 700} {
 		for d := -1; d <= 1; d++ {
 			days = append(days, lessons.Day{GroupID: g, Date: today.AddDate(0, 0, d), Minutes: 90, ScheduleItemIDs: []int32{g / 100}})
 		}
@@ -305,6 +307,50 @@ func TestAttach(t *testing.T) {
 }
 
 // The check (spec 43.3) and the alerts (43.4).
+// A support teacher's day has the group lessons of the teachers they serve,
+// with the check of each; never an individual or online lesson, nor anybody
+// else's.
+func TestAttachedLessons(t *testing.T) {
+	w := newWorld(t)
+	ctx := t.Context()
+	w.exec(`INSERT INTO photos (id, content_type, data) VALUES ('p12', 'image/jpeg', '\x01')`)
+	w.exec(`INSERT INTO teacher_portraits (teacher_id, photo_id) VALUES (12, 'p12')`)
+	for _, tch := range []int32{10, 12, 13} {
+		if _, err := w.svc.Attach(ctx, all, "Manager", 20, tch); err != nil {
+			t.Fatal(err)
+		}
+	}
+	today := w.svc.today()
+	got, err := w.svc.AttachedLessons(ctx, 20, today)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 || got[0].GroupID != 100 || got[1].GroupID != 300 { // not 400 (online) or 700 (individual)
+		t.Fatalf("the day: %+v", got)
+	}
+	l := got[0]
+	if l.BeginTime != "14:00" || l.Classroom != "4" || l.Students != 2 || len(l.Teachers) != 1 || l.Teachers[0].Name != "Ali Valiyev" || l.Teachers[0].PhotoURL != nil {
+		t.Errorf("the first lesson: %+v", l)
+	}
+	if l.Check == nil || l.Check.Status != StatusOpen || !l.Check.CanMarkNow || l.Check.Students != 2 || l.Check.Marked != 0 {
+		t.Errorf("its check: %+v", l.Check)
+	}
+	if u := got[1].Teachers[0].PhotoURL; u == nil || *u != "/v1/photos/p12" {
+		t.Errorf("the teacher's photo: %v", u)
+	}
+	if got[1].Check == nil || got[1].Check.CanMarkNow {
+		t.Errorf("the 16:00 lesson's check at 14:05: %+v", got[1].Check)
+	}
+	// Tomorrow's lessons are there, with no check yet; another support teacher has none.
+	tomorrow, err := w.svc.AttachedLessons(ctx, 20, today.AddDate(0, 0, 1))
+	if err != nil || len(tomorrow) != 2 || tomorrow[0].Check != nil {
+		t.Errorf("tomorrow: %+v %v", tomorrow, err)
+	}
+	if other, err := w.svc.AttachedLessons(ctx, 21, today); err != nil || other == nil || len(other) != 0 {
+		t.Errorf("another support teacher: %+v %v", other, err)
+	}
+}
+
 func TestCheckAndAlerts(t *testing.T) {
 	w := newWorld(t)
 	ctx := t.Context()
@@ -331,7 +377,7 @@ func TestCheckAndAlerts(t *testing.T) {
 	}
 	_, body, raw := w.do(get, "/v1/teacher/homework-checks", support, "")
 	checks, _ := body["checks"].([]any)
-	if len(checks) != 2 { // 100 and 300; the online group has none
+	if len(checks) != 2 { // 100 and 300; the online group and the individual lesson have none
 		t.Fatalf("today's checks: %s", raw)
 	}
 	first := checks[0].(map[string]any)

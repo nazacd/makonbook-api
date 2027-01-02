@@ -166,6 +166,11 @@ func (e *Engine) Befriend(ctx context.Context, player, other int64) (string, err
 	if blocked[other] {
 		return "", ErrBlocked
 	}
+	if apart, err := e.apart(ctx, player, other); err != nil {
+		return "", err
+	} else if apart {
+		return "", ErrDemo
+	}
 	q := arenadb.New(e.pool)
 	n, err := q.AcceptFriend(ctx, arenadb.AcceptFriendParams{Requester: other, Addressee: player})
 	if err != nil {
@@ -256,6 +261,9 @@ func (e *Engine) mayChallenge(ctx context.Context, player, other int64) (bool, e
 	}
 	blocked, err := e.blockedEitherWay(ctx, player)
 	if err != nil || blocked[other] {
+		return false, err
+	}
+	if apart, err := e.apart(ctx, player, other); err != nil || apart {
 		return false, err
 	}
 	p, err := arenadb.New(e.pool).GetPlayer(ctx, other)

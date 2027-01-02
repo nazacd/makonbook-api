@@ -57,8 +57,8 @@ func (s *Service) slots(ctx context.Context, q *homeworkdb.Queries, teachers []i
 	}
 	var out []slot
 	for _, r := range rows {
-		if lessons.Online(r.LearningType, r.Office) {
-			continue // no check in a classroom: no clash
+		if !lessons.AttendanceEnabled(r.LearningType, r.Office) {
+			continue // no check of an online or an individual lesson: no clash
 		}
 		for _, t := range r.TeacherIds {
 			if !slices.Contains(teachers, t) {
@@ -352,6 +352,9 @@ func (s *Service) ScanClashes(ctx context.Context) (int, error) {
 	bySupport := map[int32][]int32{}
 	var teachers []int32
 	for _, a := range atts {
+		if people.IsDemo(a.SupportTeacherID) {
+			continue // nothing for the managers
+		}
 		bySupport[a.SupportTeacherID] = append(bySupport[a.SupportTeacherID], a.TeacherID)
 		teachers = append(teachers, a.TeacherID)
 	}

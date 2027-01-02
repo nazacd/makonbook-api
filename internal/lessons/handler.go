@@ -1,6 +1,7 @@
 package lessons
 
 import (
+	"context"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -17,6 +18,7 @@ type Handler struct {
 	location *time.Location
 	require  func(http.HandlerFunc) http.HandlerFunc
 	now      func() time.Time
+	attached func(ctx context.Context, teacher int32, day time.Time) ([]Attached, error)
 }
 
 // NewHandler: require is auth's Require middleware.
@@ -31,6 +33,16 @@ func (h *Handler) Register(mux *http.ServeMux) {
 type lessonsResponse struct {
 	Date    string   `json:"date"`
 	Lessons []Lesson `json:"lessons"`
+	// Attached: a support teacher's only, the lessons of the teachers they
+	// are attached to.
+	Attached *[]Attached `json:"attached,omitempty"`
+}
+
+// WithAttached adds the lessons of a support teacher's teachers: f answers
+// nil for a teacher who isn't one (homework.Service.AttachedLessons).
+func (h *Handler) WithAttached(f func(ctx context.Context, teacher int32, day time.Time) ([]Attached, error)) *Handler {
+	h.attached = f
+	return h
 }
 
 var errBadDate = errors.New("date must be YYYY-MM-DD")
@@ -52,7 +64,19 @@ func (h *Handler) teacherLessons(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, r, http.StatusInternalServerError, httpx.CodeInternal, "something went wrong")
 		return
 	}
-	httpx.WriteJSON(w, r, http.StatusOK, lessonsResponse{Date: day.Format(time.DateOnly), Lessons: lessons})
+	out := lessonsResponse{Date: day.Format(time.DateOnly), Lessons: lessons}
+	if h.attached != nil {
+		attached, err := h.attached(r.Context(), p.ID, day)
+		if err != nil {
+			httpx.Logger(r.Context()).Error("attached teachers' lessons", slog.Any("err", err))
+			httpx.WriteError(w, r, http.StatusInternalServerError, httpx.CodeInternal, "something went wrong")
+			return
+		}
+		if attached != nil {
+			out.Attached = &attached
+		}
+	}
+	httpx.WriteJSON(w, r, http.StatusOK, out)
 }
 
 // day parses ?date=, defaulting to today in the school's time zone.

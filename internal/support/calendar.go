@@ -181,8 +181,8 @@ func (c *calendar) addDay(periods []supportdb.LessonPeriodsRow, supports []int32
 		}
 		teachers = append(teachers, p.TeacherIds...)
 	}
-	if lessons.Online(first.LearningType, first.Office) {
-		return // no classroom, no check
+	if !lessons.AttendanceEnabled(first.LearningType, first.Office) {
+		return // checks are for groups in a classroom (43.3)
 	}
 	// The check is the support teacher's of the first of the day's teachers
 	// with one (homework.Service.plan).

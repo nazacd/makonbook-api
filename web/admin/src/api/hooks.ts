@@ -1682,6 +1682,29 @@ export function useSupportHours(id: number) {
   );
 }
 
+/** Sets a support teacher's public photo (the picture is sent as it is: a JPEG the page made); null takes it away. */
+export function useSupportPortrait(id: number) {
+  const qc = useQueryClient();
+  const change = useSupportTeacherChange((image: Blob | null) => {
+    const params = { header: CSRF, path: { id } };
+    return call(
+      image
+        ? api.PUT("/v1/admin/support/teachers/{id}/portrait", {
+            params,
+            body: image as unknown as string,
+            bodySerializer: (b: unknown) => b as BodyInit,
+            headers: { "Content-Type": image.type || "image/jpeg" },
+          })
+        : api.DELETE("/v1/admin/support/teachers/{id}/portrait", { params }),
+    );
+  });
+  return {
+    ...change,
+    // The portraits' own page shows it too.
+    save: (image: Blob | null) => change.mutateAsync(image).then(() => qc.invalidateQueries({ queryKey: ["sat", "portraits"] })),
+  };
+}
+
 export function useRemoveSupportTeacher(id: number) {
   const qc = useQueryClient();
   return useMutation({

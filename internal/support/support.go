@@ -103,6 +103,19 @@ type Service struct {
 	// wired (tests).
 	plan        func(ctx context.Context) error
 	ownPassword func(ctx context.Context, kind string, id int32) (bool, error)
+	portraits   Portraits
+}
+
+// Portraits keeps the teachers' public photos (satresults.Service).
+type Portraits interface {
+	SetPortrait(ctx context.Context, teacher int32, data []byte) (int32, error)
+	RemovePortrait(ctx context.Context, teacher int32) error
+}
+
+// WithPortraits lets the office set a support teacher's public photo.
+func (s *Service) WithPortraits(p Portraits) *Service {
+	s.portraits = p
+	return s
 }
 
 // WithPlan has the day's homework checks laid out again after a support

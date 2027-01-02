@@ -176,7 +176,8 @@ func Handler(d Deps) http.Handler {
 	authHandler := auth.NewHandler(authSvc, d.Location, d.TrustProxy).WithActivity(seen.Seen)
 	authHandler.Register(mux)
 	lessonsSvc := lessons.NewService(d.Pool, d.Location)
-	lessons.NewHandler(lessonsSvc, d.Location, authHandler.Require).Register(mux)
+	lessonsHandler := lessons.NewHandler(lessonsSvc, d.Location, authHandler.Require)
+	lessonsHandler.Register(mux)
 	xpSvc := gamification.NewService(d.Pool, d.Location, d.Log)
 	gamification.NewHandler(xpSvc, authHandler.RequireContent).Register(mux)
 	ratingSvc := rating.NewService(d.Pool)
@@ -289,7 +290,8 @@ func Handler(d Deps) http.Handler {
 	}
 	// Support lessons (spec 36): the support teachers admins choose among
 	// HolliHop's, or make an account for, branch by branch.
-	supportSvc := support.NewService(d.Pool, d.Location, d.Log).WithOwnPassword(authSvc.HasOwnPassword)
+	supportSvc := support.NewService(d.Pool, d.Location, d.Log).WithOwnPassword(authSvc.HasOwnPassword).
+		WithPortraits(satresults.NewService(d.Pool, nil))
 	authSvc.WithSupport(supportSvc.IsSupportTeacher)
 	supportHandler := support.NewHandler(supportSvc, authHandler.Require)
 	supportHandler.Register(mux)
@@ -301,6 +303,13 @@ func Handler(d Deps) http.Handler {
 		homeworkSvc.WithApp(appHomework)
 	}
 	supportSvc.WithPlan(homeworkSvc.Plan)
+	// A support teacher's day has the lessons of the teachers they serve too.
+	lessonsHandler.WithAttached(func(ctx context.Context, teacher int32, day time.Time) ([]lessons.Attached, error) {
+		if ok, err := supportSvc.IsSupportTeacher(ctx, teacher); err != nil || !ok {
+			return nil, err
+		}
+		return homeworkSvc.AttachedLessons(ctx, teacher, day)
+	})
 	homeworkHandler := homework.NewHandler(homeworkSvc, authHandler.Require, supportSvc.IsSupportTeacher)
 	homeworkHandler.Register(mux)
 	homeworkHandler.RegisterParent(mux, func(next func(http.ResponseWriter, *http.Request, int32)) http.HandlerFunc {

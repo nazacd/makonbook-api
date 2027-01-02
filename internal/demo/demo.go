@@ -1,23 +1,30 @@
 // Package demo keeps the demo accounts app store reviewers sign in with
-// (Google Play and the App Store ask for one), both with the DEMO_PASSWORD
+// (Google Play and the App Store ask for one), all with the DEMO_PASSWORD
 // setting:
 //   - demo.student: a fictional student with two classes, their schedule,
 //     eight weeks of attendance and practice results that get better over the
 //     weeks;
 //   - demo.teacher: the fictional teacher of the Math class and of an "open
 //     all day" class, so a reviewer can take attendance at any hour; the
-//     classes have fictional classmates with practice results of their own.
+//     classes have fictional classmates with practice results of their own;
+//   - demo.support: the fictional support teacher of both classes' teachers,
+//     with an individual lesson of their own, hours, a lesson held, two
+//     planned, a request waiting, and the homework checks: two weeks of them
+//     finished, and the all-day class's to mark at any hour of today.
 //
 // It lives in the HolliHop mirror tables under negative ids (-1 … -999999;
 // further down are self-registered students and the support teachers the
-// office added, real people, which it never touches), so every screen shows it like the real thing, and stays apart
-// from the school's data:
+// office added, real people, which it never touches), so every screen shows
+// it like the real thing, and stays apart from the school's data:
 //   - the sync leaves negative ids alone (people, lesson days, attendance);
 //   - admins' lists and reports leave out negative ids (lessons, groups to
-//     fix, corrections, parent codes, the branch list), and attendance taken
+//     fix, corrections, parent codes, the branch list, support teachers and
+//     their lessons, homework checks and parents' messages), and attendance taken
 //     in the demo groups is never written to HolliHop;
 //   - parents' reports about a demo child don't go to Telegram;
-//   - nobody in it has a phone number; only the two demo accounts can sign in.
+//   - in the Arena they play and write to bots and each other only
+//     (internal/arena/demo.go);
+//   - nobody in it has a phone number; only the demo accounts can sign in.
 //
 // Setup is safe to run any time: the worker runs it every day, which moves
 // the attendance along with the calendar and puts back the password and
@@ -47,6 +54,8 @@ const (
 	Username        = "demo.student"
 	TeacherID       = -1
 	TeacherUsername = "demo.teacher"
+	SupportID       = -3
+	SupportUsername = "demo.support"
 
 	officeID = -1
 	weeks    = 8  // of attendance
@@ -57,7 +66,7 @@ const (
 // student: the demo student is in it; classmates: who else is.
 var classes = []struct {
 	group, teacher            int32
-	name, discipline          string
+	name, discipline, kind    string // kind: HolliHop's learning type
 	teacherFirst, teacherLast string
 	weekdays                  int16
 	begin, end                time.Duration
@@ -65,13 +74,16 @@ var classes = []struct {
 	student                   bool
 	classmates                []int32
 }{
-	{-1, TeacherID, "SAT Math (demo)", "SAT Math", "Nodira", "Aliyeva", 1 | 4 | 16, 14 * time.Hour, 15*time.Hour + 30*time.Minute, "204",
+	{-1, TeacherID, "SAT Math (demo)", "SAT Math", "GROUP", "Nodira", "Aliyeva", 1 | 4 | 16, 14 * time.Hour, 15*time.Hour + 30*time.Minute, "204",
 		true, []int32{-2, -3, -4, -5, -6, -7}},
-	{-2, -2, "SAT English (demo)", "SAT English", "Sardor", "Karimov", 2 | 8 | 32, 16 * time.Hour, 17*time.Hour + 30*time.Minute, "305",
+	{-2, -2, "SAT English (demo)", "SAT English", "GROUP", "Sardor", "Karimov", 2 | 8 | 32, 16 * time.Hour, 17*time.Hour + 30*time.Minute, "305",
 		true, []int32{-6, -7, -8, -9, -10, -11}},
 	// Every day, all day: a reviewer can open attendance whenever they look.
-	{-3, TeacherID, "SAT Practice (demo, open all day)", "SAT Practice", "Nodira", "Aliyeva", 127, 0, 23*time.Hour + 59*time.Minute, "101",
+	{-3, TeacherID, "SAT Practice (demo, open all day)", "SAT Practice", "GROUP", "Nodira", "Aliyeva", 127, 0, 23*time.Hour + 59*time.Minute, "101",
 		false, []int32{-2, -3, -4, -5, -8, -9, -10, -11}},
+	// The support teacher's own: one student, so no attendance and no check.
+	{-4, SupportID, "SAT Math IV Otabek", "SAT Math", "IV OFFLINE", "Kamola", "Rashidova", 63, 11 * time.Hour, 12 * time.Hour, "108",
+		false, []int32{-8}},
 }
 
 // The demo student's fictional classmates; nobody signs in as them.
@@ -123,7 +135,7 @@ func classmateResults() []result {
 }
 
 // ErrUsernameTaken: a real person chose one of the demo usernames.
-var ErrUsernameTaken = errors.New("someone already uses the username " + Username + " or " + TeacherUsername)
+var ErrUsernameTaken = errors.New("someone already uses the username " + Username + ", " + TeacherUsername + " or " + SupportUsername)
 
 // Codes gives a student's parent code (parents.Service).
 type Codes interface {
@@ -144,8 +156,9 @@ func NewService(pool *pgxpool.Pool, practice *practice.Service, codes Codes, loc
 
 // Result says what Setup made.
 type Result struct {
-	Username, TeacherUsername string
-	ParentCode                string
+	Username, TeacherUsername, SupportUsername string
+
+	ParentCode string
 	// Practice is each practice result ("DAY2 v1: 1290, english 630, math
 	// 660"), or why it is missing.
 	Practice []string
@@ -175,7 +188,7 @@ func (s *Service) Setup(ctx context.Context, password string, now time.Time) (Re
 	for _, acc := range []struct {
 		username, kind string
 		id             int32
-	}{{Username, people.KindStudent, StudentID}, {TeacherUsername, people.KindTeacher, TeacherID}} {
+	}{{Username, people.KindStudent, StudentID}, {TeacherUsername, people.KindTeacher, TeacherID}, {SupportUsername, people.KindTeacher, SupportID}} {
 		owner, err := q.UsernameOwner(ctx, pgtype.Text{String: acc.username, Valid: true})
 		if err == nil && (owner.PersonKind != acc.kind || owner.PersonID != acc.id) {
 			return Result{}, ErrUsernameTaken
@@ -195,7 +208,7 @@ func (s *Service) Setup(ctx context.Context, password string, now time.Time) (Re
 			return Result{}, fmt.Errorf("teacher: %w", err)
 		}
 		if err := q.UpsertGroup(ctx, demodb.UpsertGroupParams{ID: c.group, Name: c.name, Discipline: c.discipline,
-			Level: "Intermediate", OfficeID: pgtype.Int4{Int32: officeID, Valid: true}}); err != nil {
+			Level: "Intermediate", LearningType: c.kind, OfficeID: pgtype.Int4{Int32: officeID, Valid: true}}); err != nil {
 			return Result{}, fmt.Errorf("group: %w", err)
 		}
 		if err := q.InsertScheduleItem(ctx, demodb.InsertScheduleItemParams{
@@ -280,9 +293,14 @@ func (s *Service) Setup(ctx context.Context, password string, now time.Time) (Re
 		return Result{}, fmt.Errorf("attendance: %w", err)
 	}
 
+	if err := s.setupSupport(ctx, q, today, start, now); err != nil {
+		return Result{}, err
+	}
+
 	for _, c := range []demodb.SetCredentialParams{
 		{PersonKind: people.KindStudent, PersonID: StudentID, Username: pgtype.Text{String: Username, Valid: true}},
 		{PersonKind: people.KindTeacher, PersonID: TeacherID, Username: pgtype.Text{String: TeacherUsername, Valid: true}},
+		{PersonKind: people.KindTeacher, PersonID: SupportID, Username: pgtype.Text{String: SupportUsername, Valid: true}},
 	} {
 		c.PasswordHash = pgtype.Text{String: hash, Valid: true}
 		if err := q.SetCredential(ctx, c); err != nil {
@@ -293,7 +311,7 @@ func (s *Service) Setup(ctx context.Context, password string, now time.Time) (Re
 		return Result{}, err
 	}
 
-	res := Result{Username: Username, TeacherUsername: TeacherUsername, Practice: s.practiceResults(ctx, today)}
+	res := Result{Username: Username, TeacherUsername: TeacherUsername, SupportUsername: SupportUsername, Practice: s.practiceResults(ctx, today)}
 	if res.ParentCode, err = s.codes.Code(ctx, StudentID); err != nil {
 		return res, fmt.Errorf("parent code: %w", err)
 	}
@@ -460,6 +478,7 @@ func (s *Service) Remove(ctx context.Context) error {
 	q := demodb.New(tx)
 	for _, del := range []func(context.Context) error{
 		q.DeleteAttempts, q.DeleteVocabReviews, q.DeleteSessions, q.DeleteCredentials, q.DeleteAttendance,
+		q.DeleteSupportRequests, q.DeleteSupportBookings, q.DeleteSupportSessions, q.DeleteSupportTeachers,
 		q.DeleteStudents, q.DeleteGroups, q.DeleteTeachers, q.DeleteOffices,
 	} {
 		if err := del(ctx); err != nil {

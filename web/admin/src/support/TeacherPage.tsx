@@ -18,6 +18,7 @@ import { useNow } from '../lib/now';
 import { quoted } from '../school/charts';
 import { AttachedTeachers } from './Attached';
 import { AccountPanel, DeletedNotice, SupportLog, SwitchPanel } from './Account';
+import { PublicPhoto } from './PublicPhoto';
 import { AboutFields, BookedBy, BranchAndSubjects, HoursEditor, recordInput, SessionChip, sessionWhen, Stars, STUDENT_STATUS, SUBJECT, type SupportRecord } from './common';
 
 // A support teacher (spec 36.2): the record the office keeps, the weekly
@@ -145,6 +146,8 @@ function Teacher({ data }: { data: SupportTeacherDetail }) {
       </div>
 
       {data.account && <AccountPanel key={JSON.stringify(data.account)} data={data} account={data.account} />}
+
+      {!data.off_at && <PublicPhoto data={data} />}
 
       {!data.off_at && <AttachedTeachers id={p.id} name={p.name} />}
 

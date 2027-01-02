@@ -1278,6 +1278,13 @@ paths:
                   lessons:
                     type: array
                     items: { $ref: "#/components/schemas/Lesson" }
+                  attached:
+                    type: array
+                    description: |
+                      Only a support teacher's (`support` in /v1/me): the group lessons that day of the teachers they are
+                      attached to, by time, each with their homework check of it (spec 43.3). A lesson they give
+                      themselves is in `lessons` only; individual and online lessons have no check and aren't here.
+                    items: { $ref: "#/components/schemas/AttachedLesson" }
         "400": { $ref: "#/components/responses/Error" }
         "401": { $ref: "#/components/responses/Error" }
         "403":
@@ -9094,6 +9101,53 @@ paths:
         "403": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
         "422": { $ref: "#/components/responses/Error" }
+  /v1/admin/support/teachers/{id}/portrait:
+    put:
+      summary: Set a support teacher's public photo
+      description: |
+        Spec 36.2. The same picture as the teachers' portraits (spec 37.10): what students see while the support
+        teacher has no photo of their own, and the only one parents see. The picture is the raw body (JPEG, PNG or
+        WebP, at most 512 KB and 4096 pixels a side).
+      operationId: adminSetSupportPortrait
+      tags: [admin]
+      security: [{ adminCookie: [] }]
+      parameters:
+        - $ref: "#/components/parameters/AdminCSRF"
+        - { name: id, in: path, required: true, schema: { type: integer } }
+      requestBody:
+        required: true
+        content:
+          image/jpeg: { schema: { type: string, format: binary } }
+          image/png: { schema: { type: string, format: binary } }
+          image/webp: { schema: { type: string, format: binary } }
+      responses:
+        "200":
+          description: The support teacher
+          content: { application/json: { schema: { $ref: "#/components/schemas/AdminSupportTeacherDetail" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "413":
+          description: "`photo_too_large`: over 512 KB"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "422":
+          description: "`invalid_photo`: not a JPEG, PNG or WebP picture, or over 4096 pixels a side"
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+    delete:
+      summary: Take a support teacher's public photo away
+      operationId: adminRemoveSupportPortrait
+      tags: [admin]
+      security: [{ adminCookie: [] }]
+      parameters:
+        - $ref: "#/components/parameters/AdminCSRF"
+        - { name: id, in: path, required: true, schema: { type: integer } }
+      responses:
+        "200":
+          description: The support teacher
+          content: { application/json: { schema: { $ref: "#/components/schemas/AdminSupportTeacherDetail" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
   /v1/admin/support/accounts:
     post:
       summary: Make the account of a support teacher HolliHop has no card for
@@ -10630,9 +10684,8 @@ paths:
     get:
       summary: The signed-in person in the Arena (students with a phone, free accounts included, and teachers)
       description: |
-        Spec 32. Not for a support teacher whose account the office made
-        (36.6): every /v1/arena path answers them 403 `forbidden`, and
-        `Profile.arena` is false. Their card (a teacher's says so), settings, ratings per
+        Spec 32. Support teachers whose account the office made (36.6) play
+        too, since 2 Jan 2027. Their card (a teacher's says so), settings, ratings per
         subject with rank, record, place in the queue, the match they are
         playing, how many are online and playing, and the formats.
       operationId: arenaMe
@@ -15045,6 +15098,45 @@ components:
         requests: { type: array, items: { $ref: "#/components/schemas/SupportRequest" } }
         open_limit: { type: integer, description: Waiting or coming requests a student may have at once }
 
+    AttachedLesson:
+      type: object
+      required: [group_id, group_name, discipline, office, classroom, begin_time, end_time, starts_at, ends_at, students, teachers, check]
+      properties:
+        group_id: { type: integer }
+        group_name: { type: string }
+        discipline: { type: string }
+        office: { type: string }
+        classroom: { type: string }
+        begin_time: { type: string, example: "14:00" }
+        end_time: { type: string, example: "15:30" }
+        starts_at: { type: string, format: date-time }
+        ends_at: { type: string, format: date-time }
+        students: { type: integer }
+        teachers:
+          type: array
+          description: Who gives the lesson, with the photo they chose, else the school's portrait
+          items:
+            type: object
+            required: [id, name, photo_url]
+            properties:
+              id: { type: integer }
+              name: { type: string }
+              photo_url: { type: [string, "null"] }
+        check:
+          description: The homework check of it; null while there is none (another day, or not laid out yet)
+          oneOf:
+            - type: object
+              required: [id, status, opens_at, can_mark_now, students, marked, not_done]
+              properties:
+                id: { type: string, format: uuid }
+                status: { type: string, enum: [open, finished, closed] }
+                opens_at: { type: string, format: date-time }
+                can_mark_now: { type: boolean }
+                students: { type: integer }
+                marked: { type: integer }
+                not_done: { type: integer }
+            - type: "null"
+
     SupportProfile:
       type: object
       required: [id, name, photo_url, office, headline, bio, subjects, languages, room, meeting_link, notice_hours, active]
@@ -15328,11 +15420,12 @@ components:
 
     AdminSupportTeacher:
       type: object
-      required: [id, name, photo_url, office, subjects, headline, active, employed, made_here, off, waiting, planned, done, ratings, average]
+      required: [id, name, photo_url, portrait, office, subjects, headline, active, employed, made_here, off, waiting, planned, done, ratings, average]
       properties:
         id: { type: integer, description: "Below zero for an account made here" }
         name: { type: string }
         photo_url: { type: [string, "null"] }
+        portrait: { type: boolean, description: "Has the public photo (spec 37.10) that students and parents see" }
         office: { $ref: "#/components/schemas/SupportOffice" }
         subjects: { type: array, items: { type: string, enum: [english, math] } }
         headline: { type: string }
@@ -15363,9 +15456,10 @@ components:
 
     AdminSupportTeacherDetail:
       type: object
-      required: [profile, employed, added_by, added_at, hours, sessions, history, waiting, reviews, average, removable, offices, account, off_at, off_by, can_switch_on, joined, deleted, overlaps, log]
+      required: [profile, portrait_url, employed, added_by, added_at, hours, sessions, history, waiting, reviews, average, removable, offices, account, off_at, off_by, can_switch_on, joined, deleted, overlaps, log]
       properties:
         profile: { $ref: "#/components/schemas/SupportProfile" }
+        portrait_url: { type: [string, "null"], description: "The public photo (spec 37.10), null without one" }
         employed: { type: boolean }
         added_by: { type: string }
         added_at: { type: string, format: date-time }
@@ -15446,12 +15540,13 @@ components:
       properties:
         at: { type: string, format: date-time }
         by: { type: string, description: "The admin, or \"HolliHop sync\"" }
-        action: { type: string, enum: [added, changed, hours, "off", "on", removed, attached, detached, joined, left_apart] }
+        action: { type: string, enum: [added, changed, hours, photo, "off", "on", removed, attached, detached, joined, left_apart] }
         detail:
           type: object
           description: "What changed: `fields` with `name_from`, `name_to`, `phone_from`, `phone_to` (last two digits only), `office_from`, `office_to`, `active`; `made_here`; `sessions`, `waiting`, `teachers`, `reason` of switching off; `teacher` attached or detached; `dropped`: what both had when joined and only one can; `overlaps`: planned lessons at one hour then; `served_each_other`: one was the other's support teacher"
           properties:
             made_here: { type: boolean }
+            removed: { type: boolean, description: "`photo`: taken away, not set" }
             fields: { type: array, items: { type: string } }
             name_from: { type: string }
             name_to: { type: string }
@@ -20065,7 +20160,7 @@ components:
         has_password: { type: boolean, description: "Their own password (false while on the default one, or signed up with Google only)" }
         onboarded: { type: boolean, description: "Registered students: they have sent onboarding (POST /v1/me/onboarding). Always true for enrolled students and teachers" }
         support: { type: boolean, description: "Teachers the office made support teachers (spec 36): they have GET /v1/teacher/support. Always false for students" }
-        arena: { type: boolean, description: "The Arena is open to them: false for a support teacher whose account the office made (spec 36.6), who has no groups either" }
+        arena: { type: boolean, description: "The Arena is open to them. Always true since 2 Jan 2027: before, false for a support teacher whose account the office made (spec 36.6)" }
         ai_permission:
           type: object
           description: "Whether the AI may read what they write (`PUT /v1/me/ai-permission`, spec 45.1)"
@@ -20126,6 +20221,19 @@ components:
         schedule:
           type: array
           items: { $ref: "#/components/schemas/Slot" }
+        teachers:
+          type: array
+          description: |
+            The schedule's teachers, each once, with the picture students see
+            (the photo they chose, else the school's portrait). Only in a
+            student's own /v1/me: a parent's groups don't have it.
+          items:
+            type: object
+            required: [id, name, photo_url]
+            properties:
+              id: { type: integer }
+              name: { type: string, example: Nodira Aliyeva }
+              photo_url: { type: [string, "null"], example: /v1/photos/8f3c }
 
     Slot:
       type: object
@@ -20378,6 +20486,7 @@ components:
                 - blocked
                 - not_friends
                 - not_accepting
+                - demo_account
                 - no_room
                 - slow_down
                 - yourself
@@ -21461,12 +21570,13 @@ components:
         count: { type: integer }
     SatPortrait:
       type: object
-      required: [id, name, employed, credited, portrait_url, photo_url]
+      required: [id, name, employed, credited, support, portrait_url, photo_url]
       properties:
         id: { type: integer, format: int32, description: HolliHop's teacher id }
         name: { type: string }
         employed: { type: boolean }
         credited: { type: boolean, description: Has counted results }
+        support: { type: boolean, description: "A support teacher, whose portrait students and parents see too" }
         portrait_url: { type: [string, "null"], description: The office's portrait, on the admin panel's origin }
         photo_url: { type: [string, "null"], description: The teacher's own account photo, on the admin panel's origin }
     SatPortraits:

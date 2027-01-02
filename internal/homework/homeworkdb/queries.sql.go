@@ -160,7 +160,7 @@ LEFT JOIN attendance_sessions se ON se.id = a.session_id
 JOIN groups g ON g.id = coalesce(c.group_id, se.group_id)
 LEFT JOIN offices o ON o.id = g.office_id
 JOIN students s ON s.client_id = a.student_client_id
-WHERE coalesce(c.day, se.date) = $1::date AND ($2::bool OR g.office_id = ANY ($3::int[]))
+WHERE coalesce(c.day, se.date) = $1::date AND g.id > 0 AND ($2::bool OR g.office_id = ANY ($3::int[]))
   AND ($4::int IS NULL OR g.office_id = $4)
 ORDER BY g.name, s.last_name, s.first_name, a.kind, a.channel, a.id
 `
@@ -248,7 +248,7 @@ FROM homework_checks c
 JOIN groups g ON g.id = c.group_id
 LEFT JOIN offices o ON o.id = g.office_id
 JOIN teachers t ON t.id = c.support_teacher_id
-WHERE c.day = $1::date AND ($2::bool OR g.office_id = ANY ($3::int[]))
+WHERE c.day = $1::date AND c.group_id > 0 AND ($2::bool OR g.office_id = ANY ($3::int[]))
   AND ($4::int IS NULL OR g.office_id = $4)
 ORDER BY c.starts_at, g.name
 `
@@ -327,7 +327,7 @@ SELECT c.id, c.support_teacher_id, c.teacher_a, c.teacher_b, c.detail, c.told, c
 FROM support_clashes c
 JOIN support_teachers st ON st.teacher_id = c.support_teacher_id
 JOIN offices o ON o.id = st.office_id
-WHERE ($1::bool OR st.office_id = ANY ($2::int[]))
+WHERE st.office_id > 0 AND ($1::bool OR st.office_id = ANY ($2::int[]))
   AND (c.resolved_at IS NULL OR c.resolved_at > now() - interval '30 days')
 ORDER BY (c.resolved_at IS NULL) DESC, c.found_at DESC
 `
@@ -455,7 +455,7 @@ func (q *Queries) AlertsReported(ctx context.Context, ids []int64) error {
 }
 
 const alertsToReport = `-- name: AlertsToReport :many
-SELECT id, kind, channel, status, error FROM homework_alerts WHERE to_report ORDER BY id
+SELECT id, kind, channel, status, error FROM homework_alerts WHERE to_report AND student_client_id NOT BETWEEN -999999 AND -1 ORDER BY id
 `
 
 type AlertsToReportRow struct {
@@ -521,7 +521,7 @@ SELECT t.id, coalesce(t.first_name_custom, t.first_name)::text AS first_name,
        coalesce(a.support_teacher_id, 0)::int AS support_teacher_id
 FROM teachers t
 LEFT JOIN support_attachments a ON a.teacher_id = t.id
-WHERE t.deactivated_at IS NULL AND NOT t.fired AND t.source = 'hollihop'
+WHERE t.deactivated_at IS NULL AND NOT t.fired AND t.source = 'hollihop' AND t.id > 0
   AND EXISTS (SELECT 1 FROM schedule_items s JOIN groups g ON g.id = s.group_id AND g.removed_at IS NULL
               WHERE t.id = ANY (s.teacher_ids) AND (s.end_date IS NULL OR s.end_date >= $1::date)
                 AND ($2::bool OR g.office_id = ANY ($3::int[])))
@@ -546,7 +546,8 @@ type AttachCandidatesRow struct {
 }
 
 // The teachers an admin may attach: working, teaching a group of the
-// admin's branches now, by name.
+// admin's branches now, by name. (Here and in the panel's lists below: not the
+// demo's, internal/demo, whose ids are all below zero.)
 func (q *Queries) AttachCandidates(ctx context.Context, arg AttachCandidatesParams) ([]AttachCandidatesRow, error) {
 	rows, err := q.db.Query(ctx, attachCandidates,
 		arg.Today,
@@ -612,6 +613,88 @@ func (q *Queries) Attached(ctx context.Context, supportTeacherID int32) ([]Attac
 			&i.AttachedBy,
 			&i.AttachedAt,
 			&i.Employed,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const attachedLessons = `-- name: AttachedLessons :many
+SELECT d.group_id, g.name AS group_name, g.discipline, g.learning_type, coalesce(o.name, '')::text AS office,
+       min(s.begin_time)::time AS begin_time, max(s.end_time)::time AS end_time,
+       coalesce(string_agg(DISTINCT s.classroom, ', ') FILTER (WHERE s.classroom <> ''), '')::text AS classroom,
+       (SELECT coalesce(array_agg(DISTINCT x ORDER BY x), '{}')
+          FROM schedule_items s2, unnest(s2.teacher_ids) x
+         WHERE s2.group_id = d.group_id AND s2.id = ANY (d.schedule_item_ids))::int[] AS teacher_ids,
+       (SELECT count(DISTINCT e.student_client_id)
+          FROM enrollments e
+          JOIN students st ON st.client_id = e.student_client_id AND st.deactivated_at IS NULL
+         WHERE e.group_id = d.group_id
+           AND (e.begin_date IS NULL OR e.begin_date <= d.date)
+           AND (e.end_date IS NULL OR e.end_date >= d.date)
+           AND (e.weekdays = 0 OR e.weekdays & (1 << (extract(isodow FROM d.date)::int - 1)) <> 0))::int AS students
+FROM lesson_days d
+JOIN groups g ON g.id = d.group_id AND g.removed_at IS NULL
+LEFT JOIN offices o ON o.id = g.office_id
+JOIN schedule_items s ON s.group_id = d.group_id AND s.id = ANY (d.schedule_item_ids)
+WHERE d.date = $1::date
+GROUP BY d.group_id, d.date, g.name, g.discipline, g.learning_type, o.name, d.schedule_item_ids
+HAVING EXISTS (SELECT 1 FROM schedule_items s3
+               JOIN support_attachments a ON a.teacher_id = ANY (s3.teacher_ids) AND a.support_teacher_id = $2::int
+               JOIN support_teachers sp ON sp.teacher_id = a.support_teacher_id AND sp.active
+               JOIN teachers t ON t.id = a.support_teacher_id AND t.deactivated_at IS NULL AND NOT t.fired
+               WHERE s3.group_id = d.group_id AND s3.id = ANY (d.schedule_item_ids))
+   AND NOT EXISTS (SELECT 1 FROM schedule_items s4
+                   WHERE s4.group_id = d.group_id AND s4.id = ANY (d.schedule_item_ids) AND $2::int = ANY (s4.teacher_ids))
+ORDER BY min(s.begin_time), g.name
+`
+
+type AttachedLessonsParams struct {
+	Day              pgtype.Date
+	SupportTeacherID int32
+}
+
+type AttachedLessonsRow struct {
+	GroupID      int32
+	GroupName    string
+	Discipline   string
+	LearningType string
+	Office       string
+	BeginTime    pgtype.Time
+	EndTime      pgtype.Time
+	Classroom    string
+	TeacherIds   []int32
+	Students     int32
+}
+
+// The group lessons of a day whose teachers include one the support teacher
+// is attached to (while they work and are on), but not one they give
+// themselves: that one is among their own lessons.
+func (q *Queries) AttachedLessons(ctx context.Context, arg AttachedLessonsParams) ([]AttachedLessonsRow, error) {
+	rows, err := q.db.Query(ctx, attachedLessons, arg.Day, arg.SupportTeacherID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []AttachedLessonsRow
+	for rows.Next() {
+		var i AttachedLessonsRow
+		if err := rows.Scan(
+			&i.GroupID,
+			&i.GroupName,
+			&i.Discipline,
+			&i.LearningType,
+			&i.Office,
+			&i.BeginTime,
+			&i.EndTime,
+			&i.Classroom,
+			&i.TeacherIds,
+			&i.Students,
 		); err != nil {
 			return nil, err
 		}
@@ -2306,6 +2389,48 @@ func (q *Queries) Teacher(ctx context.Context, id int32) (TeacherRow, error) {
 		&i.Employed,
 	)
 	return i, err
+}
+
+const teacherFaces = `-- name: TeacherFaces :many
+SELECT t.id, coalesce(t.first_name_custom, t.first_name)::text AS first_name, coalesce(t.last_name_custom, t.last_name)::text AS last_name,
+       coalesce(c.photo_id, tp.photo_id, '')::text AS photo_id
+FROM teachers t
+LEFT JOIN credentials c ON c.person_kind = 'teacher' AND c.person_id = t.id
+LEFT JOIN teacher_portraits tp ON tp.teacher_id = coalesce((SELECT m.into_id FROM sat_teacher_merges m WHERE m.teacher_id = t.id), t.id)
+WHERE t.id = ANY ($1::int[])
+`
+
+type TeacherFacesRow struct {
+	ID        int32
+	FirstName string
+	LastName  string
+	PhotoID   string
+}
+
+// Teachers with the photo they chose, else the school's portrait.
+func (q *Queries) TeacherFaces(ctx context.Context, ids []int32) ([]TeacherFacesRow, error) {
+	rows, err := q.db.Query(ctx, teacherFaces, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []TeacherFacesRow
+	for rows.Next() {
+		var i TeacherFacesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.FirstName,
+			&i.LastName,
+			&i.PhotoID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const teacherNames = `-- name: TeacherNames :many

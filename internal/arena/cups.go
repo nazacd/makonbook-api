@@ -222,6 +222,9 @@ type CupBrief struct {
 
 // MakeCup makes a cup; a teacher's is official. The maker joins it if asked.
 func (e *Engine) MakeCup(ctx context.Context, p arenadb.ArenaPlayer, in CupInput) (Cup, error) {
+	if isDemo(p) {
+		return Cup{}, ErrDemo
+	}
 	if err := in.check(e.now()); err != nil {
 		return Cup{}, err
 	}
@@ -354,6 +357,11 @@ func (e *Engine) JoinCup(ctx context.Context, player int64, id, code, password s
 	}
 	err := pgx.BeginFunc(ctx, e.pool, func(tx pgx.Tx) error {
 		q := arenadb.New(tx)
+		if p, err := q.GetPlayer(ctx, player); err != nil {
+			return err
+		} else if isDemo(p) {
+			return ErrDemo
+		}
 		c, err := e.cupOf(ctx, q, id, true)
 		if err != nil {
 			return err

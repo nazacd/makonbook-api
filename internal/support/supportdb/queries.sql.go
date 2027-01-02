@@ -62,7 +62,7 @@ JOIN support_teachers st ON st.teacher_id = s.teacher_id
 JOIN teachers t ON t.id = s.teacher_id
 JOIN offices o ON o.id = st.office_id
 JOIN support_topics tp ON tp.id = s.topic_id
-WHERE ($1::bool OR st.office_id = ANY ($2::int[]))
+WHERE st.office_id > 0 AND ($1::bool OR st.office_id = ANY ($2::int[]))
   AND s.starts_at >= $3 AND s.starts_at < $4
   AND ($5::int = 0 OR s.teacher_id = $5::int)
 ORDER BY s.starts_at
@@ -147,6 +147,7 @@ const adminTeachers = `-- name: AdminTeachers :many
 
 SELECT st.teacher_id, coalesce(t.first_name_custom, t.first_name)::text AS first_name,
        coalesce(t.last_name_custom, t.last_name)::text AS last_name, coalesce(c.photo_id, tp.photo_id, '')::text AS photo_id,
+       (tp.photo_id IS NOT NULL)::bool AS has_portrait,
        st.office_id, o.name AS office_name, st.subjects, st.headline, st.active,
        (t.deactivated_at IS NULL AND NOT t.fired)::bool AS employed,
        (t.source = 'office')::bool AS made_here,
@@ -161,7 +162,8 @@ JOIN teachers t ON t.id = st.teacher_id
 JOIN offices o ON o.id = st.office_id
 LEFT JOIN credentials c ON c.person_kind = 'teacher' AND c.person_id = st.teacher_id
 LEFT JOIN teacher_portraits tp ON tp.teacher_id = coalesce((SELECT m.into_id FROM sat_teacher_merges m WHERE m.teacher_id = st.teacher_id), st.teacher_id)
-WHERE ($1::bool OR st.office_id = ANY ($2::int[]))
+WHERE st.office_id > 0 -- not the demo's (internal/demo), here and below
+  AND ($1::bool OR st.office_id = ANY ($2::int[]))
 ORDER BY o.name, lower(coalesce(t.first_name_custom, t.first_name)), st.teacher_id
 `
 
@@ -171,23 +173,24 @@ type AdminTeachersParams struct {
 }
 
 type AdminTeachersRow struct {
-	TeacherID  int32
-	FirstName  string
-	LastName   string
-	PhotoID    string
-	OfficeID   int32
-	OfficeName string
-	Subjects   []string
-	Headline   string
-	Active     bool
-	Employed   bool
-	MadeHere   bool
-	Ended      bool
-	Waiting    int32
-	Planned    int32
-	Done       int32
-	Ratings    int32
-	Average    float64
+	TeacherID   int32
+	FirstName   string
+	LastName    string
+	PhotoID     string
+	HasPortrait bool
+	OfficeID    int32
+	OfficeName  string
+	Subjects    []string
+	Headline    string
+	Active      bool
+	Employed    bool
+	MadeHere    bool
+	Ended       bool
+	Waiting     int32
+	Planned     int32
+	Done        int32
+	Ratings     int32
+	Average     float64
 }
 
 // Admins --------------------------------------------------------------------------
@@ -205,6 +208,7 @@ func (q *Queries) AdminTeachers(ctx context.Context, arg AdminTeachersParams) ([
 			&i.FirstName,
 			&i.LastName,
 			&i.PhotoID,
+			&i.HasPortrait,
 			&i.OfficeID,
 			&i.OfficeName,
 			&i.Subjects,
@@ -240,7 +244,7 @@ JOIN support_teachers st ON st.teacher_id = r.teacher_id
 JOIN teachers t ON t.id = r.teacher_id
 JOIN students s ON s.client_id = r.student_client_id
 JOIN support_topics tp ON tp.id = r.topic_id
-WHERE r.status = 'waiting' AND ($1::bool OR st.office_id = ANY ($2::int[]))
+WHERE r.status = 'waiting' AND st.office_id > 0 AND ($1::bool OR st.office_id = ANY ($2::int[]))
   AND ($3::int = 0 OR r.teacher_id = $3::int)
 ORDER BY r.created_at
 LIMIT 500
@@ -913,7 +917,7 @@ SELECT t.id, coalesce(t.first_name_custom, t.first_name)::text AS first_name,
        coalesce(array_agg(DISTINCT tg.office_id) FILTER (WHERE tg.office_id IS NOT NULL), '{}')::int[] AS office_ids
 FROM teachers t
 LEFT JOIN taught tg ON tg.teacher_id = t.id
-WHERE t.deactivated_at IS NULL AND NOT t.fired AND t.source = 'hollihop'
+WHERE t.deactivated_at IS NULL AND NOT t.fired AND t.source = 'hollihop' AND t.id > 0
   AND NOT EXISTS (SELECT 1 FROM support_teachers st WHERE st.teacher_id = t.id)
   AND ($1::text = '' OR (coalesce(t.first_name_custom, t.first_name) || ' ' || coalesce(t.last_name_custom, t.last_name)) ILIKE '%' || $1::text || '%'
        OR (coalesce(t.last_name_custom, t.last_name) || ' ' || coalesce(t.first_name_custom, t.first_name)) ILIKE '%' || $1::text || '%')
@@ -1230,6 +1234,7 @@ func (q *Queries) GetSession(ctx context.Context, id pgtype.UUID) (GetSessionRow
 const getSupportTeacher = `-- name: GetSupportTeacher :one
 SELECT st.teacher_id, coalesce(t.first_name_custom, t.first_name)::text AS first_name,
        coalesce(t.last_name_custom, t.last_name)::text AS last_name, coalesce(c.photo_id, tp.photo_id, '')::text AS photo_id,
+       coalesce(tp.photo_id, '')::text AS portrait_id,
        st.office_id, o.name AS office_name, st.headline, st.bio, st.subjects, st.languages, st.room,
        st.meeting_link, st.notice_hours, st.active, st.added_by, st.created_at,
        (t.deactivated_at IS NULL AND NOT t.fired)::bool AS employed,
@@ -1250,6 +1255,7 @@ type GetSupportTeacherRow struct {
 	FirstName    string
 	LastName     string
 	PhotoID      string
+	PortraitID   string
 	OfficeID     int32
 	OfficeName   string
 	Headline     string
@@ -1285,6 +1291,7 @@ func (q *Queries) GetSupportTeacher(ctx context.Context, teacherID int32) (GetSu
 		&i.FirstName,
 		&i.LastName,
 		&i.PhotoID,
+		&i.PortraitID,
 		&i.OfficeID,
 		&i.OfficeName,
 		&i.Headline,
@@ -2070,7 +2077,7 @@ func (q *Queries) Notify(ctx context.Context, arg NotifyParams) error {
 }
 
 const offices = `-- name: Offices :many
-SELECT id, name FROM offices WHERE $1::bool OR id = ANY ($2::int[]) ORDER BY name
+SELECT id, name FROM offices WHERE id > 0 AND ($1::bool OR id = ANY ($2::int[])) ORDER BY name
 `
 
 type OfficesParams struct {

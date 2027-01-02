@@ -11,6 +11,22 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const attach = `-- name: Attach :exec
+INSERT INTO support_attachments (teacher_id, support_teacher_id, attached_by)
+SELECT unnest($1::int[]), $2::int, 'demo'
+ON CONFLICT (teacher_id) DO UPDATE SET support_teacher_id = EXCLUDED.support_teacher_id
+`
+
+type AttachParams struct {
+	TeacherIds       []int32
+	SupportTeacherID int32
+}
+
+func (q *Queries) Attach(ctx context.Context, arg AttachParams) error {
+	_, err := q.db.Exec(ctx, attach, arg.TeacherIds, arg.SupportTeacherID)
+	return err
+}
+
 const deleteAttempts = `-- name: DeleteAttempts :exec
 DELETE FROM practice_attempts WHERE student_client_id BETWEEN -999999 AND -1
 `
@@ -36,7 +52,8 @@ DELETE FROM credentials WHERE person_id BETWEEN -999999 AND -1
 
 // Removing the account: everything under the negative ids. Parent codes,
 // sessions and reports, attendance records and enrollments go with the
-// student (ON DELETE CASCADE); schedule items with the groups.
+// student (ON DELETE CASCADE); schedule items and homework checks with the
+// groups.
 func (q *Queries) DeleteCredentials(ctx context.Context) error {
 	_, err := q.db.Exec(ctx, deleteCredentials)
 	return err
@@ -77,6 +94,17 @@ DELETE FROM offices WHERE id < 0
 
 func (q *Queries) DeleteOffices(ctx context.Context) error {
 	_, err := q.db.Exec(ctx, deleteOffices)
+	return err
+}
+
+const deleteOldChecks = `-- name: DeleteOldChecks :exec
+DELETE FROM homework_checks WHERE group_id < 0 AND day < $1::date
+`
+
+// The homework checks before today, finished; today's is laid out by the
+// worker like any (spec 43.3) and stays as the reviewer marked it.
+func (q *Queries) DeleteOldChecks(ctx context.Context, today pgtype.Date) error {
+	_, err := q.db.Exec(ctx, deleteOldChecks, today)
 	return err
 }
 
@@ -137,6 +165,52 @@ func (q *Queries) DeleteStudents(ctx context.Context) error {
 	return err
 }
 
+const deleteSupportBookings = `-- name: DeleteSupportBookings :exec
+DELETE FROM support_bookings WHERE teacher_id BETWEEN -999999 AND -1
+`
+
+func (q *Queries) DeleteSupportBookings(ctx context.Context) error {
+	_, err := q.db.Exec(ctx, deleteSupportBookings)
+	return err
+}
+
+const deleteSupportHours = `-- name: DeleteSupportHours :exec
+DELETE FROM support_hours WHERE teacher_id = $1
+`
+
+func (q *Queries) DeleteSupportHours(ctx context.Context, teacherID int32) error {
+	_, err := q.db.Exec(ctx, deleteSupportHours, teacherID)
+	return err
+}
+
+const deleteSupportRequests = `-- name: DeleteSupportRequests :exec
+DELETE FROM support_requests WHERE teacher_id BETWEEN -999999 AND -1 OR student_client_id BETWEEN -999999 AND -1
+`
+
+func (q *Queries) DeleteSupportRequests(ctx context.Context) error {
+	_, err := q.db.Exec(ctx, deleteSupportRequests)
+	return err
+}
+
+const deleteSupportSessions = `-- name: DeleteSupportSessions :exec
+DELETE FROM support_sessions WHERE teacher_id BETWEEN -999999 AND -1
+`
+
+func (q *Queries) DeleteSupportSessions(ctx context.Context) error {
+	_, err := q.db.Exec(ctx, deleteSupportSessions)
+	return err
+}
+
+const deleteSupportTeachers = `-- name: DeleteSupportTeachers :exec
+DELETE FROM support_teachers WHERE teacher_id BETWEEN -999999 AND -1
+`
+
+// Their hours, attachments and the clashes found go with them.
+func (q *Queries) DeleteSupportTeachers(ctx context.Context) error {
+	_, err := q.db.Exec(ctx, deleteSupportTeachers)
+	return err
+}
+
 const deleteTeachers = `-- name: DeleteTeachers :exec
 DELETE FROM teachers WHERE id BETWEEN -999999 AND -1
 `
@@ -164,6 +238,39 @@ DELETE FROM person_permissions WHERE person_id BETWEEN -999999 AND -1
 func (q *Queries) ForgetAnswers(ctx context.Context) error {
 	_, err := q.db.Exec(ctx, forgetAnswers)
 	return err
+}
+
+const insertCheck = `-- name: InsertCheck :one
+INSERT INTO homework_checks (group_id, day, support_teacher_id, teacher_ids, starts_at, ends_at, covers_from, status, finished_at)
+VALUES ($1, $2, $3, $4::int[], $5, $6, $7, 'finished', $8)
+RETURNING id
+`
+
+type InsertCheckParams struct {
+	GroupID          int32
+	Day              pgtype.Date
+	SupportTeacherID int32
+	TeacherIds       []int32
+	StartsAt         pgtype.Timestamptz
+	EndsAt           pgtype.Timestamptz
+	CoversFrom       pgtype.Date
+	FinishedAt       pgtype.Timestamptz
+}
+
+func (q *Queries) InsertCheck(ctx context.Context, arg InsertCheckParams) (pgtype.UUID, error) {
+	row := q.db.QueryRow(ctx, insertCheck,
+		arg.GroupID,
+		arg.Day,
+		arg.SupportTeacherID,
+		arg.TeacherIds,
+		arg.StartsAt,
+		arg.EndsAt,
+		arg.CoversFrom,
+		arg.FinishedAt,
+	)
+	var id pgtype.UUID
+	err := row.Scan(&id)
+	return id, err
 }
 
 const insertEnrollment = `-- name: InsertEnrollment :exec
@@ -196,6 +303,30 @@ type InsertLessonDaysParams struct {
 
 func (q *Queries) InsertLessonDays(ctx context.Context, arg InsertLessonDaysParams) error {
 	_, err := q.db.Exec(ctx, insertLessonDays, arg.GroupIds, arg.Dates, arg.Minutes)
+	return err
+}
+
+const insertMarks = `-- name: InsertMarks :exec
+INSERT INTO homework_marks (check_id, student_client_id, done, marked_by, marked_at)
+SELECT $1, unnest($2::int[]), unnest($3::bool[]), $4, $5
+`
+
+type InsertMarksParams struct {
+	CheckID    pgtype.UUID
+	StudentIds []int32
+	Done       []bool
+	MarkedBy   int32
+	MarkedAt   pgtype.Timestamptz
+}
+
+func (q *Queries) InsertMarks(ctx context.Context, arg InsertMarksParams) error {
+	_, err := q.db.Exec(ctx, insertMarks,
+		arg.CheckID,
+		arg.StudentIds,
+		arg.Done,
+		arg.MarkedBy,
+		arg.MarkedAt,
+	)
 	return err
 }
 
@@ -251,6 +382,94 @@ func (q *Queries) InsertScheduleItem(ctx context.Context, arg InsertScheduleItem
 	return err
 }
 
+const insertSupportHours = `-- name: InsertSupportHours :exec
+INSERT INTO support_hours (teacher_id, weekday, starts, ends)
+SELECT $1, unnest($2::smallint[]), $3, $4
+`
+
+type InsertSupportHoursParams struct {
+	TeacherID int32
+	Weekdays  []int16
+	Starts    pgtype.Time
+	Ends      pgtype.Time
+}
+
+func (q *Queries) InsertSupportHours(ctx context.Context, arg InsertSupportHoursParams) error {
+	_, err := q.db.Exec(ctx, insertSupportHours,
+		arg.TeacherID,
+		arg.Weekdays,
+		arg.Starts,
+		arg.Ends,
+	)
+	return err
+}
+
+const insertSupportRequest = `-- name: InsertSupportRequest :exec
+INSERT INTO support_requests (student_client_id, teacher_id, topic_id, note, session_id, status, rating, feedback, rated_at, created_at)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8,
+        CASE WHEN $7::smallint IS NULL THEN NULL ELSE $9::timestamptz END, $9)
+`
+
+type InsertSupportRequestParams struct {
+	StudentClientID int32
+	TeacherID       int32
+	TopicID         int64
+	Note            string
+	SessionID       pgtype.UUID
+	Status          string
+	Rating          pgtype.Int2
+	Feedback        string
+	CreatedAt       pgtype.Timestamptz
+}
+
+func (q *Queries) InsertSupportRequest(ctx context.Context, arg InsertSupportRequestParams) error {
+	_, err := q.db.Exec(ctx, insertSupportRequest,
+		arg.StudentClientID,
+		arg.TeacherID,
+		arg.TopicID,
+		arg.Note,
+		arg.SessionID,
+		arg.Status,
+		arg.Rating,
+		arg.Feedback,
+		arg.CreatedAt,
+	)
+	return err
+}
+
+const insertSupportSession = `-- name: InsertSupportSession :one
+INSERT INTO support_sessions (teacher_id, topic_id, starts_at, ends_at, capacity, room, note, status)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+RETURNING id
+`
+
+type InsertSupportSessionParams struct {
+	TeacherID int32
+	TopicID   int64
+	StartsAt  pgtype.Timestamptz
+	EndsAt    pgtype.Timestamptz
+	Capacity  int16
+	Room      string
+	Note      string
+	Status    string
+}
+
+func (q *Queries) InsertSupportSession(ctx context.Context, arg InsertSupportSessionParams) (pgtype.UUID, error) {
+	row := q.db.QueryRow(ctx, insertSupportSession,
+		arg.TeacherID,
+		arg.TopicID,
+		arg.StartsAt,
+		arg.EndsAt,
+		arg.Capacity,
+		arg.Room,
+		arg.Note,
+		arg.Status,
+	)
+	var id pgtype.UUID
+	err := row.Scan(&id)
+	return id, err
+}
+
 const setCredential = `-- name: SetCredential :exec
 INSERT INTO credentials (person_kind, person_id, username, password_hash, password_changed_at)
 VALUES ($1, $2, $3, $4, now())
@@ -276,20 +495,51 @@ func (q *Queries) SetCredential(ctx context.Context, arg SetCredentialParams) er
 	return err
 }
 
+const supportTopics = `-- name: SupportTopics :many
+SELECT id, minutes FROM support_topics WHERE subject = $1 AND active AND NOT written ORDER BY position, lower(name), id LIMIT 3
+`
+
+type SupportTopicsRow struct {
+	ID      int64
+	Minutes int16
+}
+
+// The office's own topics of a subject, as students choose from.
+func (q *Queries) SupportTopics(ctx context.Context, subject string) ([]SupportTopicsRow, error) {
+	rows, err := q.db.Query(ctx, supportTopics, subject)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []SupportTopicsRow
+	for rows.Next() {
+		var i SupportTopicsRow
+		if err := rows.Scan(&i.ID, &i.Minutes); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const upsertGroup = `-- name: UpsertGroup :exec
 INSERT INTO groups (id, name, discipline, level, learning_type, office_id)
-VALUES ($1, $2, $3, $4, 'GROUP', $5)
+VALUES ($1, $2, $3, $4, $5, $6)
 ON CONFLICT (id) DO UPDATE
 SET name = EXCLUDED.name, discipline = EXCLUDED.discipline, level = EXCLUDED.level,
-    learning_type = 'GROUP', office_id = EXCLUDED.office_id, removed_at = NULL, updated_at = now()
+    learning_type = EXCLUDED.learning_type, office_id = EXCLUDED.office_id, removed_at = NULL, updated_at = now()
 `
 
 type UpsertGroupParams struct {
-	ID         int32
-	Name       string
-	Discipline string
-	Level      string
-	OfficeID   pgtype.Int4
+	ID           int32
+	Name         string
+	Discipline   string
+	Level        string
+	LearningType string
+	OfficeID     pgtype.Int4
 }
 
 func (q *Queries) UpsertGroup(ctx context.Context, arg UpsertGroupParams) error {
@@ -298,6 +548,7 @@ func (q *Queries) UpsertGroup(ctx context.Context, arg UpsertGroupParams) error 
 		arg.Name,
 		arg.Discipline,
 		arg.Level,
+		arg.LearningType,
 		arg.OfficeID,
 	)
 	return err
@@ -354,6 +605,38 @@ func (q *Queries) UpsertStudent(ctx context.Context, arg UpsertStudentParams) er
 	return err
 }
 
+const upsertSupportTeacher = `-- name: UpsertSupportTeacher :exec
+INSERT INTO support_teachers (teacher_id, office_id, headline, bio, subjects, languages, room, active, added_by)
+VALUES ($1, $2, $3, $4, '{}', $5, $6, true, 'demo')
+ON CONFLICT (teacher_id) DO UPDATE
+SET office_id = EXCLUDED.office_id, headline = EXCLUDED.headline, bio = EXCLUDED.bio, subjects = '{}', languages = EXCLUDED.languages,
+    room = EXCLUDED.room, meeting_link = '', notice_hours = 2, active = true, ended_at = NULL, ended_by = NULL, updated_at = now()
+`
+
+type UpsertSupportTeacherParams struct {
+	TeacherID int32
+	OfficeID  int32
+	Headline  string
+	Bio       string
+	Languages string
+	Room      string
+}
+
+// The support teacher (spec 36 and 43): their card and hours, the two
+// teachers they are attached to, and what is planned, waiting and held, all
+// made again each time.
+func (q *Queries) UpsertSupportTeacher(ctx context.Context, arg UpsertSupportTeacherParams) error {
+	_, err := q.db.Exec(ctx, upsertSupportTeacher,
+		arg.TeacherID,
+		arg.OfficeID,
+		arg.Headline,
+		arg.Bio,
+		arg.Languages,
+		arg.Room,
+	)
+	return err
+}
+
 const upsertTeacher = `-- name: UpsertTeacher :exec
 INSERT INTO teachers (id, first_name, last_name, phone_raw, fired)
 VALUES ($1, $2, $3, '', false)
@@ -386,5 +669,29 @@ func (q *Queries) UsernameOwner(ctx context.Context, username pgtype.Text) (User
 	row := q.db.QueryRow(ctx, usernameOwner, username)
 	var i UsernameOwnerRow
 	err := row.Scan(&i.PersonKind, &i.PersonID)
+	return i, err
+}
+
+const writtenTopic = `-- name: WrittenTopic :one
+INSERT INTO support_topics (subject, name, written) VALUES ($1, $2, true)
+ON CONFLICT (subject, lower(name)) WHERE written DO UPDATE SET name = EXCLUDED.name
+RETURNING id, minutes
+`
+
+type WrittenTopicParams struct {
+	Subject string
+	Name    string
+}
+
+type WrittenTopicRow struct {
+	ID      int64
+	Minutes int16
+}
+
+// A topic in the demo's own words (never in a list), when the office has none.
+func (q *Queries) WrittenTopic(ctx context.Context, arg WrittenTopicParams) (WrittenTopicRow, error) {
+	row := q.db.QueryRow(ctx, writtenTopic, arg.Subject, arg.Name)
+	var i WrittenTopicRow
+	err := row.Scan(&i.ID, &i.Minutes)
 	return i, err
 }
